@@ -58,6 +58,7 @@ import {
   listEventRemoteStatesByRemoteIds,
   listSyncedAccountCalendars,
   recordCalendarSyncFailure,
+  readDatabaseTime,
   recordManualCalendarSyncRequest,
   resolveCalendarSyncIds,
   type CalendarSyncFailureStatus,
@@ -138,6 +139,7 @@ export async function handleCalendarAccountSyncTask(
     if (account === null) return null;
     const tracked = await listSyncedAccountCalendars(client, ids, accountItemId);
     return {
+      readSince: await readDatabaseTime(client),
       ids,
       account,
       syncMode: account.syncMode,
@@ -196,6 +198,7 @@ export async function handleCalendarAccountSyncTask(
       accountItemId,
       ids: prologue.ids,
       tracked: trackedCalendarsSnapshot(prologue.tracked),
+      readSince: prologue.readSince,
       fetched,
       guardWaitMs: CALENDAR_SYNC_GUARD_WAIT_MS,
       ...(options.batchEvents === undefined ? {} : { batchEvents: options.batchEvents }),
@@ -399,14 +402,14 @@ async function readExceptionSeries(
   for (const [seriesRemoteId, exceptions] of exceptionsOf) {
     const series = refs.get(seriesRemoteId);
     if (series === undefined) continue;
-    const fields = await readSeriesOnDays(
+    const read = await readSeriesOnDays(
       adapter,
       { calendarItemId, account: { accountItemId }, remote: calendar },
       { remoteId: series.remoteId, href: series.href, etag: series.etag },
       exceptions.flatMap(({ days }) => days),
       signal,
     );
-    for (const { remoteId } of exceptions) found.set(remoteId, fields);
+    for (const { remoteId } of exceptions) found.set(remoteId, typeof read === "string" ? null : read);
   }
   return found;
 }
@@ -421,8 +424,8 @@ export function exceptionDaysOf({ recurrenceId, date }: Record<string, unknown>)
 }
 
 /**
- * The series as the provider has it, its `exceptionDates` those from the first to the last of `days`; `null` when it is
- * gone or cannot be read.
+ * The series as the provider has it, its `exceptionDates` those from the first to the last of `days`; `gone` when the
+ * provider has none, `unreadable` when the adapter cannot read the one it has.
  */
 export async function readSeriesOnDays(
   adapter: CalendarSyncAdapter,
@@ -430,18 +433,18 @@ export async function readSeriesOnDays(
   ref: RemoteEventRef,
   days: readonly string[],
   signal: AbortSignal,
-): Promise<RemoteEventFields | null> {
+): Promise<RemoteEventFields | "gone" | "unreadable"> {
   const sorted = [...days].sort();
   const [start = ""] = sorted;
   try {
     const series = await adapter.getEvent(remote, ref, { window: { start, end: sorted.at(-1) ?? start }, signal });
-    return series === null ? null : parseRemoteEvent(series).fields;
+    return series === null ? "gone" : parseRemoteEvent(series).fields;
   } catch (error) {
     const { status, code } = failureRecordOf(error, signal);
     if (status !== "error" || code !== "invalidResponse") throw error;
     const { accountItemId } = account;
     logger.warn({ accountItemId, calendarItemId, code }, "Calendar sync could not read the series of an exception");
-    return null;
+    return "unreadable";
   }
 }
 

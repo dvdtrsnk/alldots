@@ -15,12 +15,8 @@ import type { ItemRow } from "../types.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import { RESET_SYSTEM_KEYS, resetPatch } from "./occurrenceReset.js";
-import {
-  getEventAccountCalendar,
-  getEventPushState,
-  getEventRemoteState,
-  type CalendarSyncIds,
-} from "./sync/calendarSyncStore.js";
+import { getEventAccountCalendar, getEventRemoteState, type CalendarSyncIds } from "./sync/calendarSyncStore.js";
+import { getEventPushState } from "./sync/eventPushStore.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY } from "./syncedEventFields.js";
 
 /** The values of a personal Event that become its member's own values in the space. */

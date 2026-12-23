@@ -77,11 +77,11 @@ import {
   bindEventRemoteStates,
   getBoundEventRemoteStateOfSpaceEvent,
   getEventAccountCalendar,
-  getEventPushState,
   getEventRemoteState,
   resolveCalendarSyncIds,
   type CalendarSyncIds,
 } from "./sync/calendarSyncStore.js";
+import { getEventPushState } from "./sync/eventPushStore.js";
 import { baseSnapshotSchema } from "./sync/calendarSyncSchemas.js";
 import { snapshotFields } from "./sync/remoteEventPatch.js";
 import { copyRoleOf } from "./sync/syncedInvitations.js";

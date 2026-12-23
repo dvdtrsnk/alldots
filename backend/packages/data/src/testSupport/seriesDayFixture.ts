@@ -2,7 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
 import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
-import { recordEventPushIntent, recordEventPushOutcome } from "../calendar/sync/calendarSyncStore.js";
+import { recordEventPushIntent, recordEventPushOutcome } from "../calendar/sync/eventPushStore.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";

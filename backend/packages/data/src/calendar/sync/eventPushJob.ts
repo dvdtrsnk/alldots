@@ -23,16 +23,12 @@ import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
 import { exceptionDatesWith, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
+import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
+import { readSyncedEventSeries } from "../eventSeries.js";
 import { logger } from "../logger.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
-import {
-  clearsRecurrenceReplacedByProviderRule,
-  readExceptionDates,
-  readEventTimeZone,
-  SYNCED_EVENT_PROPERTY_KEYS,
-} from "../syncedEventFields.js";
+import { clearsRecurrenceReplacedByProviderRule, SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
@@ -46,49 +42,62 @@ import {
   type CalendarSyncAdapterRegistry,
   type CalendarSyncWindow,
   type PutRemoteEventResult,
-  type RemoteCalendar,
-  type RemoteEvent,
   type RemoteEventFields,
   type RemoteEventRef,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
-import { enqueueCalendarEventPush } from "./calendarAccountSyncEnqueue.js";
+import { enqueueCalendarAccountSync, enqueueCalendarEventPush } from "./calendarAccountSyncEnqueue.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import {
   failureRecordOf,
   openCalendarSyncAdapter,
-  readCalendarSyncAccount,
-  exceptionDaysOf,
-  readSeriesOnDays,
   recordCalendarAccountFailure,
-  requireListedCalendar,
   syncWindow,
-  type CalendarSyncAccountContext,
 } from "./calendarAccountSyncJob.js";
 import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
-import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
-import { REMOTE_EVENT_FIELD_KEYS, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 import {
-  claimEventPush,
+  baseFieldsOf,
+  localEventFields,
+  REMOTE_EVENT_FIELD_KEYS,
+  snapshotFields,
+  snapshotOf,
+  textOf,
+} from "./remoteEventPatch.js";
+import {
   deleteEventRemoteStates,
   findEventByRemoteId,
-  getAccountOfCalendar,
-  getCalendarRemoteState,
   getEventAccountCalendar,
-  getEventPushState,
   getEventRemoteState,
   listEventRemoteStatesByRemoteIds,
-  recordEventPushAttemptFailure,
-  recordEventPushOutcome,
-  releaseEventPush,
   resolveCalendarSyncIds,
   upsertEventRemoteState,
-  type CalendarEventPushOperation,
   type CalendarSyncIds,
   type StoredRemoteEvent as StoredRemoteEventRow,
 } from "./calendarSyncStore.js";
 import {
+  claimEventPush,
+  getEventPushState,
+  hasExceptionOfDay,
+  recordEventPushAttemptFailure,
+  recordEventPushOutcome,
+  recordEventPushRefusal,
+  releaseEventPush,
+  RESTORED_DAY_REFUSED_PUSH_CODE,
+  SERIES_CHANGED_PUSH_CODE,
+  type CalendarEventPushOperation,
+  type EventPushClaim,
+} from "./eventPushStore.js";
+import {
+  endpointOf,
+  exceptionFateOf,
+  participantsOf,
+  readPushedEvent,
+  refOf,
+  type Endpoint,
+} from "./eventPushEndpoint.js";
+import {
   changedEventFields,
+  lostEventFields,
   mergeEventFields,
   withMergedExceptionDates,
   type RemoteEventFieldKey,
@@ -116,21 +125,6 @@ const EVENT_PUSH_LEASE_MARGIN_MS = 8 * 60_000;
 const payloadSchema = z.strictObject({ eventItemId: z.uuid() });
 const SYNC_EVENT_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
 
-const participantSchema = z.object({
-  email: z.string().nullable(),
-  name: z.string().nullable(),
-  role: z.string().nullable(),
-  status: z.string().nullable(),
-});
-const snapshotParticipantsSchema = z.object({
-  organizer: participantSchema.nullable().catch(null),
-  attendees: z.array(participantSchema).catch([]),
-  icalUid: z.string().nullable().optional().catch(undefined),
-  sequence: z.number().int().nullable().optional().catch(undefined),
-  selfStatus: z.string().nullable().optional().catch(undefined),
-  guestsCanInviteOthers: z.boolean().nullable().optional().catch(undefined),
-});
-
 export type CalendarEventPushResult =
   /** No pending push, or nothing the provider needs. */
   | { kind: "nothing" }
@@ -140,7 +134,10 @@ export type CalendarEventPushResult =
   /** The provider refused the merged version as well. */
   | { kind: "conflict" }
   | { kind: "failed"; code: string }
-  /** The account needs a new sign-in or grant; the push stays pending until a sync pass reaches the provider. */
+  /**
+   * The account needs a new sign-in or grant, or the provider has a version the next sync pass brings; the push stays
+   * pending until a pass was applied.
+   */
   | { kind: "waiting"; code: string }
   /** A newer local change was recorded meanwhile; its own push carries on. */
   | { kind: "superseded" }
@@ -154,18 +151,13 @@ export interface CalendarEventPushOptions {
   timeoutMs?: number;
 }
 
-/** An account calendar the sync tracks, with what its adapter is opened with. */
-export interface Endpoint {
-  calendarItemId: string;
-  account: CalendarSyncAccountContext;
-  remote: RemoteCalendar;
-}
-
 type Plan =
   | { kind: "nothing" }
   /** The Event no longer exists. */
   | { kind: "gone" }
   | { kind: "failed"; code: string }
+  /** Another Event here holds the provider's exception for the cancelled day, which the cancellation would delete. */
+  | { kind: "conflict" }
   | { kind: "delete"; endpoint: Endpoint; stored: StoredRemoteEvent }
   | { kind: "create"; endpoint: Endpoint; fields: RemoteEventFields; icalUid: string | null; series: Series | null }
   | { kind: "update"; endpoint: Endpoint; stored: StoredRemoteEvent; fields: RemoteEventFields }
@@ -177,7 +169,20 @@ type Plan =
       fields: RemoteEventFields;
       icalUid: string | null;
     }
-  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; day: string; fields: RemoteEventFields };
+  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; day: string; fields: RemoteEventFields }
+  /**
+   * The provider took the day of a changed occurrence off the series, or the series away, while the change waited:
+   * `overwritten` are the fields it changed, `version` that of the series here. `restored`: the change is the restore
+   * of the day, which is lost also when it changed no field.
+   */
+  | {
+      kind: "lostDay";
+      endpoint: Endpoint;
+      name: string | null;
+      overwritten: RemoteEventFieldKey[];
+      restored: boolean;
+      version: string | null;
+    };
 
 /** The series of an override, as the sync stored it. */
 interface Series {
@@ -222,7 +227,7 @@ export async function handleCalendarEventPushTask(
     const item = await getItemById(client, ids.eventsDatabaseId, eventItemId);
     const tenantZone = await getSystemTimezone(client);
     assertValidTimezone(tenantZone);
-    const plan: Plan = item === null ? { kind: "gone" } : await planPush(client, ids, item, tenantZone);
+    const plan: Plan = item === null ? { kind: "gone" } : await planPush(client, ids, item, tenantZone, claim);
     return { kind: "claimed", ids, revision: claim.desiredRevision, tenantZone, plan } as const;
   });
   if (prologue.kind === "none") return { kind: "nothing" };
@@ -254,6 +259,11 @@ async function runPush(
     return plan.kind === "nothing" ? { kind: "nothing" } : plan;
   }
 
+  if (plan.kind === "conflict") {
+    await withTransaction(pool, (client) => recordConflict(client, eventItemId, prologue.revision));
+    return plan;
+  }
+
   const signal = AbortSignal.timeout(timeoutMs);
   const context: PushContext = {
     pool,
@@ -273,6 +283,10 @@ async function runPush(
   } catch (error) {
     return await recordPushFailure(context, accountItemId, error, options.jobId ?? randomUUID());
   }
+}
+
+function recordConflict(client: PoolClient, eventItemId: string, revision: number): Promise<boolean> {
+  return recordEventPushOutcome(client, eventItemId, revision, { status: "conflict", errorCode: "remoteConflict" });
 }
 
 /**
@@ -354,7 +368,17 @@ async function recordPushFailure(
 // ---------------------------------------------------------------------------------------------------------------
 // What the provider needs
 
-async function planPush(client: PoolClient, ids: CalendarSyncIds, item: ItemRow, tenantZone: string): Promise<Plan> {
+/**
+ * `lastErrorCode`: what earlier runs left on the push. The day of a series it was refused for is looked for in the
+ * series before it is sent again (`isDayGone`).
+ */
+async function planPush(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  item: ItemRow,
+  tenantZone: string,
+  { lastErrorCode }: Extract<EventPushClaim, { kind: "claimed" }>,
+): Promise<Plan> {
   const stored = await getEventRemoteState(client, item.id);
   const target = await getEventAccountCalendar(client, ids, item.id);
   const targetEndpoint =
@@ -380,7 +404,10 @@ async function planPush(client: PoolClient, ids: CalendarSyncIds, item: ItemRow,
     const day = occurrenceDayOf(item.properties);
     const series = await seriesOf(client, ids, seriesId);
     if (day === null || series === null || series.item.deletedAt !== null) return { kind: "nothing" };
-    const endpoint = await endpointOf(client, ids, series.series.stored.calendarItemId);
+    if (await isDayGone(client, item, series.item, lastErrorCode)) return { kind: "nothing" };
+    const { calendarItemId, remoteId } = series.series.stored;
+    if (await hasExceptionOfDay(client, calendarItemId, remoteId, day)) return { kind: "conflict" };
+    const endpoint = await endpointOf(client, ids, calendarItemId);
     const fields = localEventFields(series.item.properties, tenantZone, false);
     if (endpoint === null || fields === null) return { kind: "nothing" };
     const exceptionDates = exceptionDatesWith(series.item.properties, [day]);
@@ -400,10 +427,27 @@ async function planPush(client: PoolClient, ids: CalendarSyncIds, item: ItemRow,
       };
     }
     const series = await seriesOf(client, ids, seriesId);
+    const seriesGone = series === null || series.item.deletedAt !== null;
+    if (seriesGone ? wasRefused(lastErrorCode) : await isDayGone(client, item, series.item, lastErrorCode)) {
+      const former = series?.item ?? (await getItemById(client, ids.eventsDatabaseId, seriesId));
+      const version = series?.series.stored.etag ?? null;
+      return {
+        kind: "lostDay",
+        endpoint: targetEndpoint,
+        name: fields.name,
+        overwritten: lostOccurrenceFields(fields, former, tenantZone, item),
+        restored: lastErrorCode === RESTORED_DAY_REFUSED_PUSH_CODE,
+        version,
+      };
+    }
     const recurrenceId = series === null ? null : originalStartOf(item.properties, series.item.properties);
     if (series === null || recurrenceId === null) return { kind: "failed", code: "seriesNotSynced" };
     if (series.series.stored.calendarItemId !== targetEndpoint.calendarItemId)
       return { kind: "failed", code: "moveUnsupported" };
+    // The write would replace the provider's exception, which came here while the occurrence was in the trash.
+    const { calendarItemId, remoteId } = series.series.stored;
+    if (await hasExceptionOfDay(client, calendarItemId, remoteId, recurrenceId.slice(0, 10)))
+      return { kind: "conflict" };
     return {
       kind: "create",
       endpoint: targetEndpoint,
@@ -437,22 +481,43 @@ async function planPush(client: PoolClient, ids: CalendarSyncIds, item: ItemRow,
   };
 }
 
-export async function endpointOf(
+/** Whether the provider refused an earlier write of the day because its series changed there. */
+function wasRefused(lastErrorCode: string | null): boolean {
+  return lastErrorCode === SERIES_CHANGED_PUSH_CODE || lastErrorCode === RESTORED_DAY_REFUSED_PUSH_CODE;
+}
+
+/**
+ * Whether the series lost the day of the occurrence while its push waited for the series. Not for a restore, which
+ * brings back a day the series leaves out. A rule that cannot be read loses no day.
+ */
+async function isDayGone(
   client: PoolClient,
-  ids: CalendarSyncIds,
-  calendarItemId: string,
-): Promise<Endpoint | null> {
-  const remote = await getCalendarRemoteState(client, calendarItemId);
-  if (remote === null) return null;
-  const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
-  if (accountItemId === null) return null;
-  const account = await readCalendarSyncAccount(client, ids, accountItemId);
-  if (account === null) return null;
-  return {
-    calendarItemId,
-    account,
-    remote: { remoteId: remote.remoteId, url: remote.remoteUrl, name: null, color: null, readOnly: false, ctag: null },
-  };
+  occurrence: ItemRow,
+  series: ItemRow,
+  lastErrorCode: string | null,
+): Promise<boolean> {
+  if (lastErrorCode !== SERIES_CHANGED_PUSH_CODE) return false;
+  const start = originalStartOf(occurrence.properties, series.properties);
+  if (start === null || readSyncedEventSeries(series.properties)?.rule === null) return false;
+  return !(await hasOccurrenceAt(client, series.properties, start));
+}
+
+/** What the occurrence, sent as `fields`, changed of the content its series gives the day; everything without a series. */
+function lostOccurrenceFields(
+  fields: RemoteEventFields,
+  series: ItemRow | null,
+  tenantZone: string,
+  { properties }: ItemRow,
+): RemoteEventFieldKey[] {
+  const day = series === null ? null : occurrenceDayOf(properties);
+  const content = series === null ? null : localEventFields(series.properties, tenantZone, true);
+  if (series === null || day === null || content === null) return [...REMOTE_EVENT_FIELD_KEYS];
+  const { recurrenceId, exceptionDates } = fields;
+  const endDate = copiedEndDate(series.properties, day, undefined) ?? null;
+  return lostEventFields(
+    { ...content, date: day, endDate, recurrenceRule: null, recurrenceId, exceptionDates },
+    fields,
+  );
 }
 
 async function seriesOf(
@@ -464,45 +529,6 @@ async function seriesOf(
   const item = await getItemById(client, ids.eventsDatabaseId, seriesId);
   if (stored === null || item === null) return null;
   return { series: { eventItemId: seriesId, stored }, item };
-}
-
-function textOf(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/**
- * The Event as the provider should have it. A timed Event without a zone of its own is sent in the tenant's zone,
- * the zone its times are wall clock in; a `recurrence` rule is sent as its RRULE. `null` without a readable date.
- */
-export function localEventFields(
-  properties: Record<string, unknown>,
-  tenantZone: string,
-  isOverride: boolean,
-): RemoteEventFields | null {
-  const date = textOf(properties.date);
-  if (date === null) return null;
-  const timeFrom = textOf(properties.timeFrom);
-  const zone = readEventTimeZone(properties);
-  const rawRule = textOf(properties[EVENT_RECURRENCE_RULE_PROPERTY_KEY]);
-  const recurrence = properties[EVENT_RECURRENCE_PROPERTY_KEY];
-  const alertMinutes = properties.alertMinutes;
-  return {
-    name: textOf(properties.name),
-    date,
-    endDate: textOf(properties.endDate),
-    timeFrom,
-    timeTo: textOf(properties.timeTo),
-    timeZone: zone ?? (timeFrom !== null ? tenantZone : null),
-    recurrenceRule:
-      rawRule ??
-      (recurrence === undefined || recurrence === null || isOverride ? null : rruleOfEventRecurrence(recurrence)),
-    exceptionDates: readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]),
-    recurrenceId: isOverride ? textOf(properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) : null,
-    place: textOf(properties.place),
-    description: textOf(properties.description),
-    url: textOf(properties.url),
-    alertMinutes: typeof alertMinutes === "number" && Number.isInteger(alertMinutes) ? alertMinutes : null,
-  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -519,7 +545,7 @@ async function adapterFor(context: PushContext, endpoint: Endpoint): Promise<Cal
 
 async function executePlan(
   context: PushContext,
-  plan: Exclude<Plan, { kind: "nothing" | "gone" | "failed" }>,
+  plan: Exclude<Plan, { kind: "nothing" | "gone" | "failed" | "conflict" }>,
 ): Promise<CalendarEventPushResult> {
   switch (plan.kind) {
     case "delete":
@@ -532,6 +558,8 @@ async function executePlan(
       return cancelOccurrence(context, plan);
     case "move":
       return moveRemote(context, plan);
+    case "lostDay":
+      return loseDay(context, plan);
   }
 }
 
@@ -561,25 +589,6 @@ async function storeResult(
     }
     return current;
   });
-}
-
-/** The participants and invitation identity of a stored snapshot, which a push of the fields leaves as they are. */
-export function participantsOf(
-  snapshot: Record<string, unknown>,
-): Pick<RemoteEvent, "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus" | "guestsCanInviteOthers"> {
-  const { icalUid, sequence, selfStatus, guestsCanInviteOthers, ...participants } =
-    snapshotParticipantsSchema.parse(snapshot);
-  return {
-    ...participants,
-    ...(icalUid === undefined ? {} : { icalUid }),
-    ...(sequence === undefined ? {} : { sequence }),
-    ...(selfStatus === undefined ? {} : { selfStatus }),
-    ...(guestsCanInviteOthers === undefined ? {} : { guestsCanInviteOthers }),
-  };
-}
-
-export function refOf(stored: { remoteId: string; href: string | null; etag: string | null }): RemoteEventRef {
-  return { remoteId: stored.remoteId, href: stored.href, etag: stored.etag };
 }
 
 function seriesRemoteIdOf(stored: StoredRemoteEvent): string | null {
@@ -621,6 +630,42 @@ async function deleteRemote(
   return { kind: "sent", operation };
 }
 
+/**
+ * The provider refused the write of one day of a series, for the series changed there. The attempt is counted, and the
+ * change waits for the account's next applied sync pass, which it queues: that one stores the series the next write is
+ * built from. The version met here is not stored, so the pass still finds the provider's change. After
+ * `MAX_EVENT_PUSH_ATTEMPTS` on the same version the push is a `conflict` (`upsertEventRemoteState` starts the count
+ * again).
+ */
+async function waitForSeries(context: PushContext, endpoint: Endpoint): Promise<CalendarEventPushResult> {
+  const { eventItemId, revision } = context;
+  return withTransaction(context.pool, async (client): Promise<CalendarEventPushResult> => {
+    const attempts = await recordEventPushRefusal(client, eventItemId, revision);
+    if (attempts === null) return { kind: "superseded" };
+    if (attempts >= MAX_EVENT_PUSH_ATTEMPTS) {
+      await recordConflict(client, eventItemId, revision);
+      return { kind: "conflict" };
+    }
+    await enqueueCalendarAccountSync(client, endpoint.account.accountItemId);
+    return { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+  });
+}
+
+/** Ends the push of a change whose day the provider took away with nothing sent, and tells what it lost. */
+async function loseDay(
+  context: PushContext,
+  { endpoint, name, overwritten, restored, version }: Extract<Plan, { kind: "lostDay" }>,
+): Promise<CalendarEventPushResult> {
+  const current = await storeResult(context, endpoint.account.accountItemId, async (client, isCurrent) => {
+    if (!isCurrent) return null;
+    if (restored || overwritten.length > 0) {
+      await notifyOverwritten(client, context, endpoint, name, `deleted:${version ?? ""}`);
+    }
+    return "sent";
+  });
+  return current ? { kind: "merged", overwritten } : { kind: "superseded" };
+}
+
 async function createRemote(
   context: PushContext,
   endpoint: Endpoint,
@@ -646,6 +691,7 @@ async function createRemote(
     );
   } catch (error) {
     if (!(error instanceof CalendarSyncEventConflictError)) throw error;
+    if (series !== null) return waitForSeries(context, endpoint);
     await storeResult(context, endpoint.account.accountItemId, async () => "conflict");
     return { kind: "conflict" };
   }
@@ -712,15 +758,6 @@ async function updateRemote(
   return { kind: "sent", operation };
 }
 
-/** The base's fields with every missing one `null`, held to the fields' contract the sync stores them by. */
-export function baseFieldsOf(base: Record<string, unknown>): RemoteEventFields {
-  const parsed = remoteEventFieldsSchema.safeParse(
-    Object.fromEntries(REMOTE_EVENT_FIELD_KEYS.map((key) => [key, base[key] ?? null])),
-  );
-  if (!parsed.success) throw new Error("The Event's stored base snapshot has invalid fields");
-  return parsed.data;
-}
-
 /** The pushed fields become the base: what the provider holds now, so the next fetch of it is not a change. */
 async function storePushed(
   client: PoolClient,
@@ -742,39 +779,6 @@ async function storePushed(
       ...participantsOf(stored.baseSnapshot),
     }),
   });
-}
-
-/**
- * Whether the provider set the exception it no longer has back to its series: the series there, read around the
- * exception's days, still has the occurrence. `series` is the stored state of the series, if there is one.
- */
-export async function isExceptionReset(
-  { pool, signal }: { pool: Pool; signal: AbortSignal },
-  adapter: CalendarSyncAdapter,
-  endpoint: Endpoint,
-  exception: { baseSnapshot: Record<string, unknown> },
-  series: { remoteId: string; href: string | null; etag: string | null } | undefined,
-): Promise<boolean> {
-  const base = snapshotFields(exception.baseSnapshot);
-  const start = textOf(base.recurrenceId);
-  if (start === null || series === undefined) return false;
-  const fields = await readSeriesOnDays(adapter, endpoint, refOf(series), exceptionDaysOf(base), signal);
-  return fields !== null && (await withTransaction(pool, (client) => hasOccurrenceAt(client, { ...fields }, start)));
-}
-
-/**
- * The provider's version of the Event a push changes; `null` when it was deleted. Fails while the account does not list
- * the calendar, which the next sync pass handles.
- */
-export async function readPushedEvent(
-  adapter: CalendarSyncAdapter,
-  calendar: RemoteCalendar,
-  ref: RemoteEventRef,
-  options: { window: CalendarSyncWindow; signal: AbortSignal },
-): Promise<RemoteEvent | null> {
-  const remote = await adapter.getEvent(calendar, ref, { window: options.window, signal: options.signal });
-  if (remote === null) await requireListedCalendar(adapter, calendar, options.signal);
-  return remote;
 }
 
 async function mergeWithRemote(
@@ -801,7 +805,7 @@ async function mergeWithRemote(
               seriesRemoteId,
             ),
           );
-    const isReset = await isExceptionReset(context, adapter, endpoint, stored, series);
+    const isReset = (await exceptionFateOf(context, adapter, endpoint, stored, series)) === "reset";
     const current = await storeResult(context, accountItemId, async (client, isCurrent) => {
       if (!isCurrent) return null;
       const queueAffinity = createActionQueueAffinity();
@@ -968,8 +972,7 @@ async function cancelOccurrence(
     ref = await adapter.putEvent(endpoint.remote, { ref: refOf(series.stored), fields, base }, context.signal);
   } catch (error) {
     if (!(error instanceof CalendarSyncEventConflictError)) throw error;
-    await storeResult(context, endpoint.account.accountItemId, async () => "conflict");
-    return { kind: "conflict" };
+    return waitForSeries(context, endpoint);
   }
   await storeResult(context, endpoint.account.accountItemId, async (client) => {
     const row = await lockItemById(client, context.ids.eventsDatabaseId, series.eventItemId);
