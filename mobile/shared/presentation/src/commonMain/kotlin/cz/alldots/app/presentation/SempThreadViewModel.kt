@@ -107,11 +107,12 @@ class SempThreadViewModel internal constructor(
         loader.stopPolling()
         store.change { copy(phase = SempThreadPhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
+            val read = loader.startRead()
             val opened = services.reader.open(origin.start, origin.threadId, origin.inboxItemId)
             currentCoroutineContext().ensureActive()
             when (opened) {
                 is SempOpened.Found -> {
-                    loader.adopt(opened.conversation)
+                    loader.adopt(opened.conversation, read)
                     if (origin.start == SempThreadStart.LATEST) loader.notice()
                 }
                 SempOpened.Empty -> store.change { copy(phase = SempThreadPhase.READY) }

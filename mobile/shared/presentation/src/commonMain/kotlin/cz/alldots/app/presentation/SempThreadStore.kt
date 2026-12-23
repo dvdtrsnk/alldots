@@ -41,6 +41,11 @@ internal class SempThreadLoader(
     private var pollJob: Job? = null
     private var olderJob: Job? = null
 
+    private var readsStarted = 0
+
+    /** The number of the read whose conversation is shown. */
+    private var shownRead = 0
+
     private var spacesJob: Job? = null
 
     /** Whether the spaces are read again when the read under way ends. */
@@ -87,33 +92,30 @@ internal class SempThreadLoader(
         store.change { copy(summary = summary) }
     }
 
+    /** The number of a read of the conversation that starts now, for [adopt]. */
+    fun startRead(): Int {
+        readsStarted += 1
+        return readsStarted
+    }
+
     /**
-     * Takes a conversation just read as the newest state of the thread, and asks again if a reply is awaited.
-     * [spacesAgain] also asks again which spaces of its hand-offs the person has.
+     * Shows the conversation that the read [read] answered, unless one that started later is shown already, and asks
+     * again if a reply is awaited. [spacesAgain] also asks again which spaces of its hand-offs the person has.
      */
-    suspend fun adopt(conversation: SempConversation, spacesAgain: Boolean = false) {
+    suspend fun adopt(conversation: SempConversation, read: Int, spacesAgain: Boolean = false) {
         val approvals = reader.approvals(conversation.messages, store.data.approvals)
         currentCoroutineContext().ensureActive()
-        store.change {
-            copy(
-                phase = SempThreadPhase.READY,
-                failure = null,
-                type = conversation.thread.kind.toType(),
-                thread = conversation.thread,
-                tickRunning = conversation.thread.activeRunId != null,
-                newest = conversation.messages,
-                olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
-                approvals = approvals,
-            )
-        }
+        if (read > shownRead) store.change { showing(conversation, approvals) }
+        shownRead = maxOf(shownRead, read)
         readSpaces(spacesAgain)
         ensurePolling()
     }
 
     suspend fun reload(threadId: String, spacesAgain: Boolean = false) {
+        val read = startRead()
         val opened = reader.read(threadId)
         currentCoroutineContext().ensureActive()
-        if (opened is SempOpened.Found) adopt(opened.conversation, spacesAgain)
+        if (opened is SempOpened.Found) adopt(opened.conversation, read, spacesAgain)
     }
 
     fun refreshNow() {
@@ -158,3 +160,14 @@ internal class SempThreadLoader(
 
 internal fun SempThreadData.failedAction(kind: FailureKind?): SempThreadData =
     copy(actionFailed = true, actionFailure = kind)
+
+private fun SempThreadData.showing(conversation: SempConversation, approvals: Map<String, SempApprovalItem>) = copy(
+    phase = SempThreadPhase.READY,
+    failure = null,
+    type = conversation.thread.kind.toType(),
+    thread = conversation.thread,
+    tickRunning = conversation.thread.activeRunId != null,
+    newest = conversation.messages,
+    olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
+    approvals = approvals,
+)

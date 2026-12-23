@@ -400,6 +400,34 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a refresh that answers after a message was sent does not take the message away`() = runTest(dispatcher) {
+        val first = sempUser("u1", "Hi", T1)
+        val chats = FakeSempRepository(
+            messageAnswers = mutableListOf(
+                sempConversationPage(first),
+                sempConversationPage(sempReply("a2", "u2", T3), sempUser("u2", "More", T2), first),
+                sempConversationPage(first),
+            ),
+            sendAnswers = mutableListOf(sempReceipt()),
+        )
+        val vm = thread(chats)
+        runCurrent()
+        val gate = CompletableDeferred<Unit>()
+        chats.threadGate = gate
+        vm.onAction(SempThreadAction.Refresh)
+        runCurrent()
+
+        chats.threadGate = null
+        vm.onAction(SempThreadAction.Send("More"))
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(3, chats.messageCalls.size)
+        assertEquals(listOf("u1", "u2", "a2"), vm.state.value.entries.map { it.id })
+        vm.close()
+    }
+
     @Test fun `older messages are added in front when asked for`() = runTest(dispatcher) {
         val chats = FakeSempRepository(
             messageAnswers = mutableListOf(
