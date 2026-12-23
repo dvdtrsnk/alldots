@@ -16,7 +16,9 @@ final class InboxCaptureDraft: ObservableObject {
     }
 
     // MARK: - Published Properties
-    @Published var text = ""
+    @Published var text = "" {
+        didSet { follow(oldValue) }
+    }
     @Published var notice: Notice?
     /// A request to put the keyboard into the field.
     @Published var focusRequests = 0
@@ -29,7 +31,10 @@ final class InboxCaptureDraft: ObservableObject {
     @Published private var readings = 0
 
     // MARK: - Properties
-    private var submitted = ""
+    /// For each character of `text` whether it is one of the capture that was sent last; empty when none was.
+    private var isSent: [Bool] = []
+    /// How many characters the capture that was sent last has.
+    private var sentCount = 0
     /// The file of the capture that was sent last, until it goes through or the person takes the file off.
     var submittedFile: InboxCaptureAttachment?
     /// The reading that was asked for last.
@@ -52,20 +57,22 @@ final class InboxCaptureDraft: ObservableObject {
     }
 
     func submit(with attachment: InboxCaptureAttachment?) {
-        submitted = text
+        sentCount = text.count
+        isSent = Array(repeating: true, count: sentCount)
         submittedFile = attachment
         notice = nil
     }
 
     /// The capture went through: its text goes, and what was typed into it or after it since stays. A text that
-    /// replaced it meanwhile is a new one and stays whole.
+    /// replaced it, or a part of it, meanwhile is a new one and stays whole.
     func captured() {
-        if let sent = text.range(of: submitted) {
-            text.removeSubrange(sent)
-        } else {
-            text = remainder
-        }
-        submitted = ""
+        let typed = String(zip(text, isSent).filter { !$0.1 }.map(\.0))
+        let isWhole = isSent.count { $0 } == sentCount
+        let hadText = sentCount > 0
+        // The text that is left is followed no more.
+        isSent = []
+        sentCount = 0
+        if hadText, isWhole || typed.isEmpty { text = typed }
         submittedFile = nil
         // Sending cleared the notice, so one that is there tells of a file given since.
         notice = notice ?? .captured
@@ -99,11 +106,22 @@ final class InboxCaptureDraft: ObservableObject {
     }
 
     // MARK: - Private
-    /// The text without what is left of the submitted one, when that was changed in one place only.
-    private var remainder: String {
-        let start = zip(text, submitted).prefix { $0 == $1 }.count
-        let end = zip(text.reversed(), submitted.reversed()).prefix { $0 == $1 }.count
-        let shorter = min(text.count, submitted.count)
-        return start + end >= shorter ? String(text.dropFirst(start).dropLast(shorter - start)) : text
+    /// Keeps `isSent` true to `text`, which was `old`. The field tells only the new text, so what was changed is what
+    /// the two do not share at their ends.
+    private func follow(_ old: String) {
+        guard sentCount > 0, text != old else { return }
+        let start = zip(old, text).prefix { $0 == $1 }.count
+        let shared = zip(old.reversed(), text.reversed()).prefix { $0 == $1 }.count
+        let end = min(shared, min(old.count, text.count) - start)
+        let removed = start..<(old.count - end)
+        let inserted = text.count - start - end
+        // Several characters at once before the end of what was sent may as well be a text pasted over all of it.
+        let isReplaced = inserted > 0 && isSent[removed].contains(true)
+            || inserted > 1 && isSent[start...].contains(true)
+        if isReplaced {
+            isSent = Array(repeating: false, count: text.count)
+        } else {
+            isSent.replaceSubrange(removed, with: Array(repeating: false, count: inserted))
+        }
     }
 }

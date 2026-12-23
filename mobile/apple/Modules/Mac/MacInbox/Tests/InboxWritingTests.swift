@@ -146,17 +146,31 @@ final class InboxWritingTests: XCTestCase {
     }
 
     func testACaptureThatWentThroughLeavesWhatWasTypedSince() {
-        for (typed, rest) in [
-            ("Buy milk", ""), ("Buy milk and eggs", " and eggs"), ("Call", "Call"),
-            ("Buy oat milk", "oat "), ("Buy", ""), ("Buy milk milk", " milk"), ("", ""),
-            ("Bread", "Bread"), ("Buy silk", "Buy silk"), ("- Buy milk!", "- !")
-        ] {
+        let cases: [(sent: String, steps: [String], rest: String)] = [
+            ("Buy milk", [], ""),
+            ("Buy milk", ["Buy milk and eggs"], " and eggs"),
+            ("Buy milk", ["Buy milk milk"], " milk"),
+            ("Buy milk", ["Buy omilk", "Buy oamilk", "Buy oatmilk", "Buy oat milk"], "oat "),
+            ("Buy milk", [" Buy milk", "- Buy milk", "- Buy milk!"], "- !"),
+            ("Buy milk", ["Buy milk?", "Buy milk"], ""),
+            ("Buy milk", ["Buy"], ""),
+            ("Buy milk", [""], ""),
+            ("Buy milk", ["Call"], "Call"),
+            ("Buy milk", ["Bread"], "Bread"),
+            ("Buy milk", ["Buy silk"], "Buy silk"),
+            ("Buy milk", ["Buy ilk", "Buy silk"], "Buy silk"),
+            ("a", ["", "b", "ba", "ban"], "ban"),
+            ("a", ["", "a", "ap", "app"], "app"),
+            ("a", ["banana"], "banana"),
+            ("", ["Bread"], "Bread")
+        ]
+        for (sent, steps, rest) in cases {
             let draft = InboxCaptureDraft()
-            draft.text = "Buy milk"
+            draft.text = sent
             draft.submit(with: nil)
-            draft.text = typed
+            steps.forEach { draft.text = $0 }
             draft.captured()
-            XCTAssertEqual(draft.text, rest)
+            XCTAssertEqual(draft.text, rest, "\(sent), then \(steps)")
             XCTAssertEqual(draft.notice, .captured)
         }
     }
