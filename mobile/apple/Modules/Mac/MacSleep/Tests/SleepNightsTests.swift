@@ -2,6 +2,7 @@ import CoreKit
 @testable import MacSleep
 import XCTest
 
+@MainActor
 final class SleepNightsTests: XCTestCase {
 
     private func sleep(_ night: String, bed: Int, wake: Int, duration: Int) -> CalendarSleep {
@@ -42,6 +43,18 @@ final class SleepNightsTests: XCTestCase {
         XCTAssertEqual(wide.place(wide.start), 0)
         XCTAssertEqual(wide.place(wide.end), 1)
         XCTAssertEqual(SleepChartRange([]).start, 600)
+    }
+
+    func testWeeksThatCouldNotBeReadAreAFailureAndNotHiddenNights() {
+        let night = sleep("2026-12-21", bed: 1_380, wake: 405, duration: 465)
+        let days = [CalendarDayState(date: "2026-12-21", sleepEvening: night)]
+        let cases = [("2026-12-21", true, false), ("2027-02-01", true, true), ("2027-02-01", false, false)]
+        for (day, problem, isFailure) in cases {
+            let state = CalendarState(
+                phase: .content, selectedDay: day, today: "2026-12-21", days: days, problem: problem
+            )
+            XCTAssertEqual(SleepNights.lacksNights([day], in: state), isFailure, "\(day), \(problem)")
+        }
     }
 
     func testDaysMoveOverMonthsAndClockChanges() {

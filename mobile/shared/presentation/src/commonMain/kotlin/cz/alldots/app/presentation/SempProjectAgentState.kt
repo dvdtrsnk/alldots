@@ -66,7 +66,7 @@ data class SempAgentRunRow(
 /**
  * The page of a project's agent. [sections] are the instructions as the person wrote them here, saved or not, else as the
  * server has them. [hasUnsavedInstructions] tells that the server lacks something of them. [refusedInstructions] are the
- * parts written here that newer instructions took the place of; they are kept until the next save.
+ * parts written here that newer instructions took the place of; each is kept until it is written again.
  */
 data class SempProjectAgentState(
     val phase: SempAgentPhase = SempAgentPhase.LOADING,

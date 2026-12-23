@@ -79,7 +79,8 @@ class SempProjectAgentViewModel internal constructor(
                 return@launch
             }
             // What a save or an answer left while this was read is newer than what was read.
-            if (saveJob?.isActive != true && instructions.version == version) instructions.take(guidance.value)
+            val isCurrent = saveJob?.isActive != true && instructions.version == version
+            val clashes = isCurrent && instructions.take(guidance.value)
             if (!resolving && finding === findingBefore) {
                 finding = (drift as? RepositoryResult.Content)?.value?.findings?.firstOrNull()
             }
@@ -91,6 +92,7 @@ class SempProjectAgentViewModel internal constructor(
                     saveState = when {
                         saveJob?.isActive == true -> SempSaveState.SAVING
                         instructions.unsaved != null -> SempSaveState.FAILED
+                        clashes -> SempSaveState.CONFLICT
                         // How a save that ended during the read came out.
                         else -> it.saveState
                     },
@@ -178,9 +180,8 @@ class SempProjectAgentViewModel internal constructor(
         return when (val content = (result as? RepositoryResult.Content)?.value) {
             null -> SempSaveState.FAILED
             is SempGuidanceSave.Saved -> {
-                instructions.take(content.document)
                 finding = null
-                SempSaveState.SAVED
+                if (instructions.take(content.document)) SempSaveState.CONFLICT else SempSaveState.SAVED
             }
             is SempGuidanceSave.Conflict -> {
                 instructions.take(content.current)

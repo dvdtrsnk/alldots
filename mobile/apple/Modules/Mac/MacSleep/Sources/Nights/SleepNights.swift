@@ -41,6 +41,12 @@ struct SleepNights: View {
         }
         .observing(calendar)
     }
+
+    /// Whether `days` are empty because they could not be read: the calendar then keeps the days it read before.
+    static func lacksNights(_ days: [String], in state: CalendarState) -> Bool {
+        let nights = SleepNightBar.nights(of: state.days)
+        return state.problem && !days.contains { nights[$0] != nil }
+    }
 }
 
 // MARK: - Subviews
@@ -75,8 +81,8 @@ private extension SleepNights {
     @ViewBuilder var chart: some View {
         switch calendar.state.phase {
         case .loading: MacStatusView(.loading).frame(height: Self.height + 34)
-        case .failure(let failure):
-            MacStatusView(.failure(failure) { calendar.send(.navigation(.retry)) }).frame(height: Self.height + 34)
+        case .failure(let failure): failed(failure)
+        case .content where Self.lacksNights(days, in: calendar.state): failed(calendar.state.problemFailure)
         case .content:
             let nights = SleepNightBar.nights(of: calendar.state.days)
             let shown = days.compactMap { nights[$0] }
@@ -107,6 +113,10 @@ private extension SleepNights {
                 }
             }
         }
+    }
+
+    func failed(_ failure: FailureKind?) -> some View {
+        MacStatusView(.failure(failure) { calendar.send(.navigation(.retry)) }).frame(height: Self.height + 34)
     }
 
     func lines(_ range: SleepChartRange) -> some View {

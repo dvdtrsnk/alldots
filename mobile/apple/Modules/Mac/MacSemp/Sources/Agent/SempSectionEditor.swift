@@ -5,7 +5,7 @@ import SwiftUI
 
 /// One part of the project's instructions. The text is edited here and sent to Kotlin when the person leaves the field
 /// or stops writing for a while, since a click elsewhere in a window does not always take the focus from a text; a text
-/// the server changed meanwhile replaces the draft, unless it is being written.
+/// the server changed meanwhile replaces the draft, unless the person is writing another one.
 struct SempSectionEditor: View {
 
     // MARK: - Dependencies
@@ -65,8 +65,8 @@ struct SempSectionEditor: View {
         .onChange(of: isFocused) { _, focused in
             if !focused { save() }
         }
-        .onChange(of: text) { _, newText in
-            if !isFocused { draft = newText }
+        .onChange(of: text) { oldText, newText in
+            draft = Self.draft(draft, whenTextChanges: oldText, to: newText, isFocused: isFocused)
         }
         .onChange(of: draft) { _, written in write(written) }
         .task(id: draft) {
@@ -75,6 +75,16 @@ struct SempSectionEditor: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
+    }
+
+    /// What the field shows once the model has `newText` instead of `oldText`: only words being written stay.
+    static func draft(
+        _ draft: String,
+        whenTextChanges oldText: String,
+        to newText: String,
+        isFocused: Bool
+    ) -> String {
+        isFocused && draft != oldText ? draft : newText
     }
 
     /// Escape ends the writing; every other key is the text's own.

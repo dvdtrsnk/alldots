@@ -19,6 +19,8 @@ final class SempInstructionsWork {
         private(set) var drafts: [SempSection: String] = [:]
         /// Whether the page left the screen; it then lives on only for what is not saved yet.
         fileprivate var isClosed = false
+        /// The trying of a closed page.
+        fileprivate var trying: Task<Void, Never>?
         private var following: AnyCancellable?
 
         init(projectId: String, _ model: any SempProjectAgentScreenModel) {
@@ -89,6 +91,7 @@ final class SempInstructionsWork {
     func open(_ page: Page) {
         openWork.register(self)
         page.isClosed = false
+        page.trying?.cancel()
         pages[ObjectIdentifier(page)] = page
     }
 
@@ -97,15 +100,15 @@ final class SempInstructionsWork {
     func close(_ page: Page) {
         page.flushAll()
         page.isClosed = true
-        Task {
+        page.trying?.cancel()
+        page.trying = Task {
             await settle(page)
             while isKept(page), page.canRetry {
-                try? await Task.sleep(for: pause)
-                guard isKept(page) else { return }
+                guard (try? await Task.sleep(for: pause)) != nil, isKept(page) else { return }
                 page.flushAll()
                 await settle(page)
             }
-            if isKept(page), !page.hasUnsaved { pages[ObjectIdentifier(page)] = nil }
+            if !Task.isCancelled, isKept(page), !page.hasUnsaved { pages[ObjectIdentifier(page)] = nil }
         }
     }
 
@@ -116,7 +119,7 @@ final class SempInstructionsWork {
     private func settle(_ page: Page) async {
         let deadline = ContinuousClock.now + Self.patience
         while page.isSaving, ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(50))
+            guard (try? await Task.sleep(for: .milliseconds(50))) != nil else { return }
         }
     }
 
@@ -147,5 +150,8 @@ extension SempInstructionsWork: MacWorkKeeping {
         return !open.contains(where: \.hasUnsaved) || confirmsLoss(openWork.isSigningOut)
     }
 
-    func sessionEnded() { pages = [:] }
+    func sessionEnded() {
+        pages.values.forEach { $0.trying?.cancel() }
+        pages = [:]
+    }
 }

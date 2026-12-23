@@ -7,7 +7,7 @@ import cz.alldots.app.domain.SempGuidanceDocument
 internal class SempInstructions {
     private var document: SempGuidanceDocument? = null
 
-    /** The parts newer instructions took the place of, until the next save. */
+    /** The parts newer instructions took the place of, until the person writes them again. */
     private var refused: Map<SempSection, String> = emptyMap()
 
     /** The whole text with what the server does not have yet; `null` when it has everything. */
@@ -34,18 +34,29 @@ internal class SempInstructions {
         return isChange
     }
 
-    /** Takes [newer] as what the server has; the parts the person changed and did not save stay theirs over it. */
-    fun take(newer: SempGuidanceDocument) {
+    /**
+     * Takes [newer] as what the server has. The parts the person changed and did not save stay theirs over it, with the
+     * lines [newer] adds to them; a part that [newer] changed in another way is refused. Whether any was.
+     */
+    fun take(newer: SempGuidanceDocument): Boolean {
+        val before = document?.guidance
         val changes = changes()
-        if (unsaved != null) unsaved = newer.guidance.with(changes).takeIf { it != newer.guidance }
         document = newer
+        if (before == null || changes.isEmpty()) return false
+        val merged = changes.mapValues { (section, mine) ->
+            merge(mine, before.text(section), newer.guidance.text(section))
+        }
+        val clashes = changes.filterKeys { merged[it] == null }
+        val kept = merged.mapNotNull { (section, text) -> text?.let { section to it } }.toMap()
+        unsaved = newer.guidance.with(kept).takeIf { it != newer.guidance }
+        refused = refused + clashes
+        return clashes.isNotEmpty()
     }
 
     /** The server took [sent] and has [current] now; what was written meanwhile still waits. */
     fun saved(sent: SempGuidance, current: SempGuidanceDocument) {
         document = current
         if (unsaved == sent) unsaved = null
-        refused = emptyMap()
     }
 
     /** The server has newer instructions, which take the place of what was written here. */
@@ -58,5 +69,17 @@ internal class SempInstructions {
     private fun changes(): Map<SempSection, String> {
         val before = document?.guidance ?: return emptyMap()
         return unsaved?.changesFrom(before).orEmpty()
+    }
+}
+
+/** [mine] and what [theirs] made of [base] in one text; `null` when they changed the same words. */
+private fun merge(mine: String, base: String, theirs: String): String? {
+    val added = theirs.removePrefix(base)
+    val addsLines = theirs.startsWith(base) && (base.isEmpty() || base.endsWith("\n") || added.startsWith("\n"))
+    return when {
+        theirs == base || theirs == mine -> mine
+        !addsLines -> null
+        mine.isBlank() -> added.trimStart('\n')
+        else -> mine.trimEnd('\n') + "\n" + added.trimStart('\n')
     }
 }

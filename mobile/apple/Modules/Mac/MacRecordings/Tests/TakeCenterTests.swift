@@ -151,6 +151,25 @@ final class TakeCenterTests: XCTestCase {
         XCTAssertEqual(TakePurpose.event(id: "e", title: "Meeting").page, .meeting(eventId: "e"))
     }
 
+    func testARetryThatStartsAMomentLaterIsNotAskedAboutAgain() async {
+        var kinds: [TakeQuestion.Kind] = []
+        let center = TakeCenter(openWork: MacOpenWork(), ask: {
+            kinds.append($0.kind)
+            return kinds.count == 1 ? .save : .stay
+        })
+        await startRecording(in: center)
+        recorder.publish(RecorderState(phase: .failed, problem: .uploadFailed))
+        let leaving = Task { await center.finish() }
+        await until { self.recorder.actions.last == .retry }
+        try? await Task.sleep(for: .milliseconds(20))
+        await publish(RecorderState(phase: .uploading, busy: true), to: center)
+        recorder.publish(RecorderState())
+        recorder.emit(.uploaded)
+        let left = await leaving.value
+        XCTAssertTrue(left)
+        XCTAssertEqual(kinds, [.unsent(nil)])
+    }
+
     func testARecordingThatCannotBeSentIsAskedAboutAgain() async {
         var kinds: [TakeQuestion.Kind] = []
         let answers: [TakeQuestion.Answer] = [.save, .save, .stay]

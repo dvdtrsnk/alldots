@@ -158,6 +158,32 @@ final class SempInstructionsWorkTests: XCTestCase {
         XCTAssertFalse(openWork.hasWork)
     }
 
+    func testAPageOpenedAndClosedAgainTriesOnlyOnce() async {
+        let model = model()
+        let work = SempInstructionsWork(openWork: openWork, pause: .milliseconds(400)) { _ in false }
+        let page = failedPage(model)
+        work.open(page)
+        for _ in 0..<4 {
+            work.close(page)
+            work.open(page)
+        }
+        work.close(page)
+        let sent = model.actions.count
+        try? await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(model.actions.count, sent + 1)
+        openWork.sessionEnded()
+    }
+
+    // MARK: - Fields
+    func testAFieldTakesANewerTextUnlessAnotherOneIsBeingWritten() {
+        let cases = [("Old", false, "New"), ("Old", true, "New"), ("Mine", true, "Mine"), ("Mine", false, "New")]
+        for (draft, isFocused, shown) in cases {
+            let result = SempSectionEditor.draft(draft, whenTextChanges: "Old", to: "New", isFocused: isFocused)
+            XCTAssertEqual(result, shown, "\(draft), \(isFocused)")
+        }
+    }
+
+    // MARK: - Newer instructions
     func testAClosedPageKeepsTheWordsNewerInstructionsTookThePlaceOfWithoutTryingAgain() async {
         let model = model()
         let work = SempInstructionsWork(openWork: openWork, pause: .milliseconds(10)) { _ in false }
