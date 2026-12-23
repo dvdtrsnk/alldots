@@ -112,6 +112,7 @@ let project = Project(
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
                 .project(target: "MacKit", path: "../../Modules/Mac/MacKit"),
+                .project(target: "MacRecordings", path: "../../Modules/Mac/MacRecordings"),
                 .project(target: "MacShell", path: "../../Modules/Mac/MacShell"),
             ],
             resources: [.folderReference(path: "Entitlements")]

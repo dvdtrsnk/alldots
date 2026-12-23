@@ -11,8 +11,21 @@ struct SempThreadFace: Equatable {
     var title: String?
     /// Changes when the list of chats has something new to show of this one.
     var revision = 0
+    /// Whether it takes objects into the next message.
+    var canAttach = true
+    /// Whether anything was said in it, also a message that is on its way or failed.
+    var hasEntries = false
     /// Whether something in it would be lost with it: a draft, a message on its way or one that failed.
     var hasUnsent = false
+}
+
+// MARK: - Revision
+extension SempThreadFace {
+
+    /// How much of `entries` is settled: the messages the server has and the replies that came or failed.
+    static func revision(of entries: [SempEntry]) -> Int {
+        entries.count { $0.delivery == nil && ($0.replyPhase == .done || $0.replyPhase == .failed) }
+    }
 }
 
 /// A conversation with Semp: the latest chat, a new one, a thread of the history, the thread of an Inbox item or the
@@ -71,15 +84,22 @@ struct SempConversation: View {
                 // Whoever took the keyboard while the conversation was being read keeps it.
                 if !active { composerFocus = 0 }
             }
-            .onDisappear {
-                // Closing the page does not call back a message that is on its way.
-                store.keep { $0.sending }
-            }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 if isActive { store.send(.refresh) }
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSempIdentifiers.thread)
+    }
+}
+
+// MARK: - Older messages
+private extension SempConversation {
+
+    /// What tells that the older messages came, or that they did not.
+    struct OlderLoad: Equatable {
+
+        let first: String?
+        let isLoading: Bool
     }
 }
 
@@ -90,16 +110,23 @@ private extension SempConversation {
 
     func send(_ action: SempThreadAction) {
         switch action {
-        case .askAgain, .decide, .runAgain: store.write(action)
-        // A message on its way is kept when the page goes away.
-        case .send, .resolveUnsent, .retry, .refresh, .toggleRun, .loadOlder, .dismiss, .open: store.send(action)
+        case .decide(let approvalId, _):
+            store.write(action) { state in
+                state.entries.contains { $0.approvals.contains { $0.id == approvalId && $0.isSendingDecision } }
+            }
+        // Nothing in the state tells when these two requests end.
+        case .askAgain, .runAgain: store.write(action)
+        // Closing the page does not call back a message that is on its way.
+        case .send, .resolveUnsent: store.send(action, keepingWhile: \.sending)
+        case .retry, .refresh, .toggleRun, .loadOlder, .dismiss, .open: store.send(action)
         }
     }
 
     var face: SempThreadFace {
         SempThreadFace(
             type: state.type, threadId: state.threadId, title: title,
-            revision: state.entries.count { $0.delivery == nil && $0.replyPhase != .working },
+            revision: SempThreadFace.revision(of: state.entries), canAttach: state.canAttach,
+            hasEntries: !state.entries.isEmpty,
             hasUnsent: !draft.isEmpty || state.entries.contains { $0.delivery != nil }
         )
     }
@@ -187,10 +214,10 @@ private extension SempConversation {
                 guard isAtEnd, phase == .done, let last = state.entries.last, last.role == .assistant else { return }
                 withAnimation(MacMetrics.animation) { proxy.scrollTo(last.id, anchor: .top) }
             }
-            .onChange(of: state.entries.first?.id) { _, first in
-                guard let anchor = firstBeforeOlder, first != anchor else { return }
+            .onChange(of: OlderLoad(first: state.entries.first?.id, isLoading: state.loadingOlder)) { _, load in
+                guard let anchor = firstBeforeOlder, load.first != anchor || !load.isLoading else { return }
                 firstBeforeOlder = nil
-                proxy.scrollTo(anchor, anchor: .top)
+                if load.first != anchor { proxy.scrollTo(anchor, anchor: .top) }
             }
             .overlay(alignment: .bottom) {
                 if !isAtEnd {
@@ -278,23 +305,6 @@ private extension SempConversation {
                 .foregroundStyle(.secondary)
         })
         .accessibilityIdentifier(MacSempIdentifiers.actionFailure)
-    }
-}
-
-/// A page of Semp that could not be read, in Semp's words.
-struct SempFailureView: View {
-
-    // MARK: - Dependencies
-    let failure: FailureKind?
-    let retry: @MainActor () -> Void
-
-    // MARK: - Body
-    var body: some View {
-        MacStatusView(.empty(
-            title: Text(verbatim: FailureKind.sempMessage(for: failure)),
-            symbol: "exclamationmark.triangle",
-            action: MacStatusView.Action(Text("semp.action.retry", bundle: .module), run: retry)
-        ))
     }
 }
 

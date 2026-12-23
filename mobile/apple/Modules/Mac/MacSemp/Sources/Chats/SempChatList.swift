@@ -235,8 +235,18 @@ private extension SempChatList {
             SempApprovalRow(
                 item: item,
                 openAll: { store.send(.openApprovals) },
-                decide: { store.write(.decide(approvalId: item.id, approve: $0)) }
+                decide: { decide(item.id, approve: $0) }
             )
+        }
+    }
+}
+
+// MARK: - Deciding
+private extension SempChatList {
+
+    func decide(_ id: String, approve: Bool) {
+        store.write(.decide(approvalId: id, approve: approve)) { state in
+            state.approvals.contains { $0.id == id && $0.isSendingDecision }
         }
     }
 }

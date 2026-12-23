@@ -103,7 +103,7 @@ private extension SempRunPage {
         VStack(alignment: .leading, spacing: 10) {
             SempProblemLabel(summary)
             if canRetry {
-                Button { store.write(.retryRun) } label: {
+                Button { store.write(.retryRun, while: \.retrying) } label: {
                     HStack(spacing: 6) {
                         if state.retrying { ProgressView().controlSize(.mini) }
                         Text("semp.run.retry", bundle: .module)

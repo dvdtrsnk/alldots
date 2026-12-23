@@ -46,7 +46,8 @@ private extension SempStatusPage {
 
     func send(_ action: SempStatusAction) {
         switch action {
-        case .fix: store.write(action)
+        case .fix(let issueId):
+            store.write(action) { state in state.issues.contains { $0.id == issueId && $0.busy } }
         case .retry, .open, .toggleHistory: store.send(action)
         }
     }

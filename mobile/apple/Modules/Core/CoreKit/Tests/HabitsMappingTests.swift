@@ -61,6 +61,22 @@ final class HabitsMappingTests: XCTestCase {
         XCTAssertNil(row.todayMark)
     }
 
+    @MainActor
+    func testHabitsMapsEverySectionAndTheCountOfToday() {
+        let habits = [
+            habit(todayMark: .done, days: []), habit(todayMark: nil, days: [], openDay: nil),
+            habit(todayMark: .done, days: [], ended: true)
+        ]
+        let mapped = SharedHabitsScreenModel.state(
+            SharedSDK.HabitsState(
+                phase: .content, failure: nil, refreshing: false, today: "2026-10-16", habits: habits, completing: [],
+                writeFailed: false, writeFailure: nil
+            )
+        )
+        XCTAssertEqual(mapped.habits.map(\.section), [.today, .running, .ended])
+        XCTAssertEqual(mapped.doneToday, 1)
+    }
+
     // MARK: - Actions and effects
     @MainActor
     func testHabitsMapsEveryActionAndEffect() {
@@ -90,11 +106,16 @@ final class HabitsMappingTests: XCTestCase {
     }
 
     // MARK: - Helpers
-    private func habit(todayMark: SharedSDK.HabitMark?, days: [SharedSDK.HabitDayItem]) -> SharedSDK.HabitItem {
+    private func habit(
+        todayMark: SharedSDK.HabitMark?,
+        days: [SharedSDK.HabitDayItem],
+        openDay: String? = "2026-10-16",
+        ended: Bool = false
+    ) -> SharedSDK.HabitItem {
         SharedSDK.HabitItem(
             seriesId: "s1",
             name: "Stretch",
-            ended: false,
+            ended: ended,
             currentStreak: 5,
             bestStreak: 12,
             doneCount: 40,
@@ -104,7 +125,7 @@ final class HabitsMappingTests: XCTestCase {
             weekdayRates: [KotlinDouble(double: 1), nil, KotlinDouble(double: 0.5), nil, nil, nil, nil],
             lastDoneOn: "2026-10-15",
             todayMark: todayMark,
-            openDay: "2026-10-16",
+            openDay: openDay,
             currentItemId: "item-1",
             days: days
         )

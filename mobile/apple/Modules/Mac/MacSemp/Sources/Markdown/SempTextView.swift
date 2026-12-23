@@ -1,4 +1,5 @@
 import AppKit
+import MacKit
 import SwiftUI
 
 /// Text to read and select: a reply or a message of the person. It is an `NSTextView` because SwiftUI's `Text` lets a
@@ -43,7 +44,7 @@ struct SempTextAction {
 
 /// The text view of a message: it does not scroll, draws no background, lets go of its selection with the focus and
 /// shows a copy button over the code the pointer is on.
-final class SempReadingTextView: NSTextView, NSTextViewDelegate {
+final class SempReadingTextView: NSTextView, NSTextViewDelegate, MacReadOnlyText {
 
     // MARK: - Properties
     var openLink: @MainActor (URL) -> Void = { _ in }

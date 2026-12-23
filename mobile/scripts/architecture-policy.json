@@ -87,7 +87,7 @@
       "MacSleep": { "project": "Modules/Mac/MacSleep", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacSleepTests": { "project": "Modules/Mac/MacSleep", "sources": "Tests", "allowed": ["MacSleep", "CoreKit", "MacKit"], "mac": true },
       "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacHabits", "MacKit", "MacNotes", "MacRecordings", "MacSemp", "MacSettings", "MacShell", "MacSleep"], "mac": true },
-      "AlldotsMacTests": { "project": "Projects/MacApp", "sources": "Tests", "allowed": ["AlldotsMac", "CoreKit", "DesignSystem", "MacKit", "MacShell"], "mac": true }
+      "AlldotsMacTests": { "project": "Projects/MacApp", "sources": "Tests", "allowed": ["AlldotsMac", "CoreKit", "DesignSystem", "MacKit", "MacRecordings", "MacShell"], "mac": true }
     }
   },
   "viewModels": {

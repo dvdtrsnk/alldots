@@ -20,16 +20,13 @@ final class MacSleepPagesTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setSwitch(.muteSemp, isOn: false), .commitSettings])
     }
 
-    func testASettingChangedDuringAWriteWaitsForIt() async throws {
+    /// The shared session shows it and writes it after the one that runs.
+    func testASettingChangedDuringAWriteIsHandedOverAtOnce() {
         var saving = SleepState(phase: .ready)
         saving.saving = true
         let model = ScriptedSleepScreenModel(state: saving)
         let store = SleepStore(model)
         store.setting(.pickSound(.birds))
-        XCTAssertEqual(model.actions, [])
-        saving.saving = false
-        model.publish(saving)
-        for _ in 0..<50 where model.actions.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(model.actions, [.pickSound(.birds), .commitSettings])
     }
 
@@ -57,9 +54,9 @@ final class MacSleepPagesTests: XCTestCase {
     }
 
     func testTheCodesAreShortAndNeverMistakenForADigit() {
-        XCTAssertEqual(SleepShortcutCodes.all.count, 32)
-        XCTAssertEqual(SleepShortcutCodes.all.first, "2A")
-        XCTAssertEqual(SleepShortcutCodes.all.last, "3H")
-        XCTAssertFalse(SleepShortcutCodes.all.contains { $0.contains("I") || $0.contains("O") })
+        XCTAssertEqual(SleepTriggerPlan.shortcutCodes.count, 32)
+        XCTAssertEqual(SleepTriggerPlan.shortcutCodes.first, "2A")
+        XCTAssertEqual(SleepTriggerPlan.shortcutCodes.last, "3H")
+        XCTAssertFalse(SleepTriggerPlan.shortcutCodes.contains { $0.contains("I") || $0.contains("O") })
     }
 }

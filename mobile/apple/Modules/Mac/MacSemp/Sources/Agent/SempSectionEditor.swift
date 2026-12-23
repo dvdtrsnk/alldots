@@ -10,7 +10,8 @@ struct SempSectionEditor: View {
 
     // MARK: - Dependencies
     let section: SempSection
-    /// The text last read from the server; it only seeds and refreshes the draft, Kotlin decides whether a save is due.
+    /// The text the model has, saved or not; it only seeds and refreshes the draft. Kotlin decides whether a save is
+    /// due.
     let text: String
     /// Told every change at once, so that nothing written is lost when the app quits.
     let write: (String) -> Void

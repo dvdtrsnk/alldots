@@ -94,6 +94,31 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `it saves until the settings are written and the alarms follow them`() = runTest(dispatcher) {
+        val write = CompletableDeferred<Unit>()
+        val sync = CompletableDeferred<Unit>()
+        val vm = viewModel()
+        repository.gate = write
+        device.held = sync
+        vm.onAction(WakeSettingsAction.AddCode("123"))
+        runCurrent()
+        assertEquals(0, device.heldReads)
+        assertTrue(vm.state.value.saving)
+
+        repository.gate = null
+        write.complete(Unit)
+        runCurrent()
+        assertEquals(1, repository.settingsWrites.size)
+        assertEquals(1, device.heldReads)
+        assertTrue(vm.state.value.saving)
+
+        device.held = null
+        sync.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
     @Test fun `no change is taken before the settings asked for have been read`() = runTest(dispatcher) {
         device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
         wake.changeSettings { WakeSettings(requiresCode = false, codes = listOf("somebody else's")) }

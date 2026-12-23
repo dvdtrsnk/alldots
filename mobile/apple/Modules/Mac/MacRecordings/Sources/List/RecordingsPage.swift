@@ -143,9 +143,9 @@ private extension RecordingsPage {
 
     func open(_ id: String) { store.send(.open(recordingId: id)) }
 
-    func record() { center.record(.noEvent, models: models, navigator: navigator) }
+    func record() { center.record(.noEvent, models: models) }
 
-    func importFile(_ url: URL) { center.importFile(url, for: .noEvent, models: models, navigator: navigator) }
+    func importFile(_ url: URL) { center.importFile(url, for: .noEvent, models: models) }
 }
 
 // MARK: - Preview

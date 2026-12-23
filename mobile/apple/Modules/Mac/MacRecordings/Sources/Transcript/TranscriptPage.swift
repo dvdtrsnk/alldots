@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -45,6 +44,8 @@ struct TranscriptPage: View {
                 case .close: navigator.leave()
                 }
             }
+            // A change that still runs keeps the store, and with it the player, for a moment longer.
+            .onDisappear { if store.currentState.player.playing { store.send(.togglePlay) } }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacRecordingsIdentifiers.transcript)
     }
@@ -63,7 +64,7 @@ private extension TranscriptPage {
         case .loading: MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content:
-            if state.isFinished {
+            if state.readable {
                 finished
                     .macNotice(failureText) { store.send(.dismissFailure) }
                     .safeAreaInset(edge: .bottom, spacing: 0) { TranscriptPlayerBar(store: store) }
@@ -142,7 +143,7 @@ private extension TranscriptPage {
             MacCommand(
                 "transcript.search", title: String(localized: "transcript.search", bundle: .module),
                 symbol: "magnifyingglass", menu: .edit, shortcut: MacShortcut("f"),
-                isEnabled: state.phase == .content && state.isFinished
+                isEnabled: state.phase == .content && state.readable
             ) { search() },
             MacCommand(
                 "transcript.refresh", title: String(localized: "transcript.refresh", bundle: .module), menu: .view,
@@ -169,13 +170,6 @@ private extension TranscriptPage {
         }
         return true
     }
-}
-
-// MARK: - Finished
-extension TranscriptState {
-
-    /// Whether there are words to show: the server is done, or a search left nothing of them.
-    var isFinished: Bool { status == .done || !segments.isEmpty || !query.isEmpty }
 }
 
 // MARK: - Store
@@ -209,7 +203,8 @@ extension ScreenStore where State == TranscriptState, Action == TranscriptAction
                 index: 0, speaker: "s1", label: "Speaker 1", text: "Let us start with the release.", startsAt: 0,
                 mapped: false, active: true
             )],
-            player: TranscriptPlayer(available: true, position: 12, duration: 2_720)
+            player: TranscriptPlayer(available: true, position: 12, duration: 2_720),
+            readable: true
         ))
     }
     return TranscriptPage(recordingId: "r1", models: models).frame(width: 960, height: 600)

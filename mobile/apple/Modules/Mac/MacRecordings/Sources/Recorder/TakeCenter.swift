@@ -16,6 +16,9 @@ enum TakePurpose: Equatable {
     var eventId: String? {
         if case .event(let id, _) = self { id } else { nil }
     }
+
+    /// The page that shows the recording.
+    var page: MacDestination { eventId.map { .meeting(eventId: $0) } ?? .recordings }
 }
 
 /// One recording on its way, from the first second to the server.
@@ -43,8 +46,6 @@ final class TakeCenter: ObservableObject {
     @Published private(set) var uploads = 0
 
     // MARK: - Properties
-    /// The place the recording was started from, where its page opens again.
-    private(set) var navigator = MacNavigator()
     /// The pages in front that show the recording.
     private var places: Set<UUID> = []
     private var tasks: [Task<Void, Never>] = []
@@ -72,14 +73,14 @@ final class TakeCenter: ObservableObject {
 
     // MARK: - Methods
     /// Records with the microphone; with a recording in hand it does nothing.
-    func record(_ purpose: TakePurpose, models: any ScreenModelFactory, navigator: MacNavigator) {
-        begin(purpose, models: models, navigator: navigator)?.store.send(.start)
+    func record(_ purpose: TakePurpose, models: any ScreenModelFactory) {
+        begin(purpose, models: models)?.store.send(.start)
     }
 
     /// Sends the audio or video file at `url` as a recording. The recorder copies it while the app may still read it,
     /// which is only while this call runs.
-    func importFile(_ url: URL, for purpose: TakePurpose, models: any ScreenModelFactory, navigator: MacNavigator) {
-        guard let take = begin(purpose, models: models, navigator: navigator) else { return }
+    func importFile(_ url: URL, for purpose: TakePurpose, models: any ScreenModelFactory) {
+        guard let take = begin(purpose, models: models) else { return }
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         take.store.send(.importFile(path: url.path))
@@ -110,10 +111,9 @@ final class TakeCenter: ObservableObject {
 // MARK: - Life of a recording
 private extension TakeCenter {
 
-    func begin(_ purpose: TakePurpose, models: any ScreenModelFactory, navigator: MacNavigator) -> Take? {
+    func begin(_ purpose: TakePurpose, models: any ScreenModelFactory) -> Take? {
         if let take, take.store.currentState.phase != .idle { return nil }
         end()
-        self.navigator = navigator
         let take = Take(purpose: purpose, store: ScreenStore(models.makeRecorder(eventId: purpose.eventId)))
         self.take = take
         openWork.register(self)
@@ -159,11 +159,12 @@ private extension TakeCenter {
         if isUploaded { uploads += 1 }
     }
 
-    /// Lets go of the recorder; one that still records ends its take and drops it.
+    /// Lets go of the recorder. What it still does ends at once: a view that shows it can hold it for longer.
     func end() {
         tasks.forEach { $0.cancel() }
         tasks = []
         observations = []
+        take?.store.send(.discard)
         take = nil
         placeWindow()
     }

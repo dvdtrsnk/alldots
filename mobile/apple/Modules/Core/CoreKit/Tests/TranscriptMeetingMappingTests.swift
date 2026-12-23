@@ -33,6 +33,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         )
         XCTAssertEqual(state.writeFailure, Failed(kind: .rejected))
         XCTAssertTrue(state.working)
+        XCTAssertTrue(state.readable)
     }
 
     @MainActor
@@ -63,13 +64,14 @@ final class TranscriptMeetingMappingTests: XCTestCase {
                 summary: nil, decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
                 speakerMenu: nil, candidates: [], candidatesLoading: false, player: SharedSDK.TranscriptPlayer(
                     available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
-                ), working: false, writeFailure: nil
+                ), working: false, writeFailure: nil, readable: false
             )
             let mapped = SharedTranscriptScreenModel.state(state)
             XCTAssertEqual(mapped.phase, expected)
             XCTAssertEqual(mapped.failure, .notFound)
             XCTAssertEqual(mapped.tab, .summary)
             XCTAssertNil(mapped.durationSeconds)
+            XCTAssertFalse(mapped.readable)
         }
         XCTAssertEqual(SharedTranscriptScreenModel.sharedTab(.transcript), .transcript)
         XCTAssertEqual(SharedTranscriptScreenModel.tab(.summary), .summary)
@@ -128,6 +130,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertEqual(state.suggestions[0].id, "tr1#4")
         XCTAssertEqual(state.recordings.map(\.id), ["r1"])
         XCTAssertEqual(state.writeFailure, Failed(kind: nil))
+        XCTAssertEqual(state.refusedTask, "Call Eva")
         XCTAssertTrue(state.working)
     }
 
@@ -217,7 +220,8 @@ private func transcriptState() -> SharedSDK.TranscriptState {
             available: true, failed: false, playing: true, position: 12.5, duration: 100, rate: 1.5
         ),
         working: true,
-        writeFailure: SharedSDK.Failed(kind: .rejected)
+        writeFailure: SharedSDK.Failed(kind: .rejected),
+        readable: true
     )
 }
 
@@ -275,6 +279,7 @@ private func meetingState(
         recordings: [recordingRow(status: .done, pairing: .event)],
         working: true,
         writeFailure: SharedSDK.Failed(kind: nil),
-        transcriptsEnabled: transcriptsEnabled
+        transcriptsEnabled: transcriptsEnabled,
+        refusedTask: "Call Eva"
     )
 }

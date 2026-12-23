@@ -23,7 +23,7 @@ final class TakeCenterTests: XCTestCase {
     // MARK: - Tests
     func testARecordingStaysWhilePagesComeAndGoAndEndsWhenItIsUploaded() async {
         let center = TakeCenter(openWork: MacOpenWork())
-        center.record(.event(id: "e", title: "Meeting"), models: models, navigator: MacNavigator())
+        center.record(.event(id: "e", title: "Meeting"), models: models)
         XCTAssertEqual(asked.ids, ["e"])
         XCTAssertEqual(recorder.actions, [.start])
         await until { self.recorder.observations == 1 }
@@ -31,7 +31,7 @@ final class TakeCenterTests: XCTestCase {
         // Idle until the microphone is allowed, which must not read as the end.
         XCTAssertNotNil(center.take)
         await publish(RecorderState(phase: .recording, busy: true), to: center)
-        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.record(.noEvent, models: models)
         XCTAssertEqual(recorder.actions, [.start], "a second recording does not touch the one in hand")
 
         await publish(RecorderState(phase: .uploading, busy: true), to: center)
@@ -44,7 +44,7 @@ final class TakeCenterTests: XCTestCase {
     func testAFileThatIsUploadedBeforeAnybodyLookedEndsTheRecording() async {
         let center = TakeCenter(openWork: MacOpenWork())
         center.importFile(
-            URL(fileURLWithPath: "/tmp/short.m4a"), for: .noEvent, models: models, navigator: MacNavigator()
+            URL(fileURLWithPath: "/tmp/short.m4a"), for: .noEvent, models: models
         )
         XCTAssertEqual(recorder.actions, [.importFile(path: "/tmp/short.m4a")])
         recorder.emit(.uploaded)
@@ -55,11 +55,12 @@ final class TakeCenterTests: XCTestCase {
 
     func testAQuestionForTheMicrophoneThatNobodyAnswersCanBeGivenUp() async {
         let center = TakeCenter(openWork: MacOpenWork())
-        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.record(.noEvent, models: models)
         center.cancelStart()
         XCTAssertNil(center.take)
+        XCTAssertEqual(recorder.actions, [.start, .discard], "an answer that comes later starts nothing")
 
-        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.record(.noEvent, models: models)
         await until { self.recorder.observations > 0 }
         await publish(RecorderState(phase: .recording, busy: true), to: center)
         center.cancelStart()
@@ -68,7 +69,7 @@ final class TakeCenterTests: XCTestCase {
 
     func testARefusedMicrophoneStaysUntilItIsClosedAndANewRecordingCanStart() async {
         let center = TakeCenter(openWork: MacOpenWork())
-        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.record(.noEvent, models: models)
         await until { self.recorder.observations == 1 }
         await publish(RecorderState(phase: .failed, problem: .permissionDenied), to: center)
         XCTAssertNotNil(center.take)
@@ -82,17 +83,18 @@ final class TakeCenterTests: XCTestCase {
         var losses = 0
         let work = MacOpenWork()
         let center = TakeCenter(openWork: work, tellLoss: { losses += 1 })
-        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.record(.noEvent, models: models)
         await until { self.recorder.observations == 1 }
         work.sessionEnded()
         XCTAssertNil(center.take)
         XCTAssertEqual(losses, 0, "nothing was recorded yet")
 
-        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.record(.noEvent, models: models)
         await until { self.recorder.observations == 2 }
         await publish(RecorderState(phase: .recording, busy: true), to: center)
         work.sessionEnded()
         XCTAssertNil(center.take)
+        XCTAssertEqual(recorder.actions.last, .discard)
         XCTAssertEqual(losses, 1)
     }
 
@@ -115,6 +117,7 @@ final class TakeCenterTests: XCTestCase {
             let left = await work.finish()
             XCTAssertEqual(left, leaves)
             XCTAssertEqual(center.take == nil, leaves)
+            XCTAssertEqual(recorder.actions.last, leaves ? .discard : .start, "the microphone closes at once")
             recorder.publish(RecorderState())
         }
     }
@@ -130,6 +133,22 @@ final class TakeCenterTests: XCTestCase {
         let left = await leaving.value
         XCTAssertTrue(left)
         XCTAssertEqual(center.uploads, 1)
+    }
+
+    func testARecordingThatWasToBeSavedAndLeftNoFileKeepsTheAppAndItsMessage() async {
+        let center = TakeCenter(openWork: MacOpenWork(), ask: { _ in .save })
+        await startRecording(in: center)
+        let leaving = Task { await center.finish() }
+        await until { self.recorder.actions.last == .stop }
+        await publish(RecorderState(phase: .failed, problem: .captureFailed, canRetry: true), to: center)
+        let left = await leaving.value
+        XCTAssertFalse(left)
+        XCTAssertEqual(center.take?.store.state.problem, .captureFailed)
+    }
+
+    func testARecordingIsShownOnThePageItIsFor() {
+        XCTAssertEqual(TakePurpose.noEvent.page, .recordings)
+        XCTAssertEqual(TakePurpose.event(id: "e", title: "Meeting").page, .meeting(eventId: "e"))
     }
 
     func testARecordingThatCannotBeSentIsAskedAboutAgain() async {
@@ -171,7 +190,7 @@ final class TakeCenterTests: XCTestCase {
     // MARK: - Helpers
     private func startRecording(in center: TakeCenter) async {
         let before = recorder.observations
-        center.record(.noEvent, models: models, navigator: MacNavigator())
+        center.record(.noEvent, models: models)
         await until { self.recorder.observations == before + 1 }
         await publish(RecorderState(phase: .recording, busy: true), to: center)
     }

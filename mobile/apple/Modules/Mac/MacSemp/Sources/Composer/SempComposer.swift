@@ -20,6 +20,8 @@ struct SempComposer: View {
     private var objects
     @Environment(\.macTextScale)
     private var scale
+    @Environment(\.macPageIsActive)
+    private var isActive
 
     // MARK: - Properties
     @State private var recall = SempRecall()
@@ -33,7 +35,8 @@ struct SempComposer: View {
             if !state.attachments.isEmpty { attachments }
             SempField(
                 text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.composerField,
-                fontSize: SempStyle.textSize * scale, focus: focus, dictation: dictation, onKey: take
+                fontSize: SempStyle.textSize * scale, isActive: isActive, focus: focus, dictation: dictation,
+                onKey: take
             ) { isFocused = $0 }
                 .padding(.horizontal, 4)
             tools
@@ -184,9 +187,9 @@ private struct SempSubjectButton: View {
         )
     }
 
+    /// Whether there is nothing to offer: the page is attached already, or cannot be sent.
     private func isAttached(_ subject: SempTarget) -> Bool {
-        let id = subject.itemId ?? subject.mailThreadId ?? subject.runId
-        guard let id else { return true }
-        return attached.contains { $0.id.hasSuffix(":" + id) }
+        guard let key = subject.attachmentKey else { return true }
+        return attached.contains { $0.id == key }
     }
 }

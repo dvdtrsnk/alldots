@@ -65,8 +65,8 @@ struct SempOpenChats: Equatable {
 private extension SempOpenChats.Chat {
 
     func shows(_ other: MacSempPlace) -> Bool {
-        // A new chat that got its first message is not new any more.
-        if other == .new { return place == .new && face.threadId == nil }
+        // A new chat with a first message is not new any more, also while the message is on its way or failed.
+        if other == .new { return place == .new && face.threadId == nil && !face.hasEntries }
         if case .thread(.existing, let threadId?, _, _, _) = other, threadId == face.threadId { return true }
         return place == other
     }

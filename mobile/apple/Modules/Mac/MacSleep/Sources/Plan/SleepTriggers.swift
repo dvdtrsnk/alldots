@@ -121,7 +121,7 @@ private extension SleepTriggers {
     func editor(_ editing: SleepTriggerEditing) -> some View {
         SleepTriggerEditor(
             editing: editing,
-            save: { trigger in replace { $0.saving(trigger) } },
+            save: { trigger in replace(store.currentState.shortcutTriggers.saving(trigger)) },
             delete: { delete(editing.trigger) },
             close: { self.editing = nil }
         )
@@ -136,17 +136,16 @@ private extension SleepTriggers {
     }
 
     var newTrigger: SleepShortcutTrigger? {
-        SleepTriggerPlan.newCode(avoiding: Set(triggers.custom.map(\.code)), among: SleepShortcutCodes.all)
+        SleepTriggerPlan.newCode(avoiding: Set(triggers.custom.map(\.code)), among: SleepTriggerPlan.shortcutCodes)
             .map { SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: $0) }
     }
 
     func delete(_ trigger: SleepShortcutTrigger) {
-        replace { $0.removing(id: trigger.id) }
+        replace(store.currentState.shortcutTriggers.removing(id: trigger.id))
     }
 
-    /// The list is changed when its turn to be written comes, so that a change that waits keeps the one before it.
-    func replace(_ change: @escaping ([SleepShortcutTrigger]) -> [SleepShortcutTrigger]) {
-        store.setting(.triggers(.replace(change(store.currentState.shortcutTriggers))))
+    func replace(_ triggers: [SleepShortcutTrigger]) {
+        store.setting(.triggers(.replace(triggers)))
     }
 }
 
@@ -159,26 +158,42 @@ struct SleepTriggerEditing: Identifiable {
     var id: String { trigger.id }
 }
 
-/// The codes the iPhone app brings a ready-made shortcut for (`Modules/Features/Sleep/Resources/Shortcuts`): a trigger
-/// takes one of them, and the iPhone gives any other code a new one when the trigger is opened there.
-enum SleepShortcutCodes {
+/// When a trigger comes, as its popover asks for it: before, at or after its moment, and by how many minutes.
+struct SleepTriggerTiming: Equatable {
 
-    static let all: [String] = {
-        let letters = "ABCDEFGHJKLMNPQRSTUVWXYZ".map(String.init)
-        return letters.map { "2" + $0 } + letters.prefix(8).map { "3" + $0 }
-    }()
+    // MARK: - Direction
+    enum Direction: Hashable {
+
+        case before, exactly, after
+    }
+
+    var direction: Direction
+    /// Kept while the direction is `exactly`, for the way back.
+    var minutes: Int
+
+    // MARK: - Init
+    init(offsetMinutes: Int) {
+        switch offsetMinutes {
+        case ..<0: direction = .before
+        case 0: direction = .exactly
+        default: direction = .after
+        }
+        minutes = offsetMinutes == 0 ? 15 : abs(offsetMinutes)
+    }
+
+    var offsetMinutes: Int {
+        switch direction {
+        case .before: -minutes
+        case .exactly: 0
+        case .after: minutes
+        }
+    }
 }
 
 // MARK: - Editor
 /// One trigger: around which moment of the night its notification comes, how long before or after it, and what the
 /// notification says.
 private struct SleepTriggerEditor: View {
-
-    // MARK: - Direction
-    private enum Direction: Hashable {
-
-        case before, exactly, after
-    }
 
     // MARK: - Dependencies
     let editing: SleepTriggerEditing
@@ -188,8 +203,7 @@ private struct SleepTriggerEditor: View {
 
     // MARK: - State
     @State private var anchor: SleepTriggerAnchor
-    @State private var direction: Direction
-    @State private var minutes: Int
+    @State private var timing: SleepTriggerTiming
 
     // MARK: - Init
     init(
@@ -202,11 +216,8 @@ private struct SleepTriggerEditor: View {
         self.save = save
         self.delete = delete
         self.close = close
-        let offset = editing.trigger.offsetMinutes
         _anchor = State(initialValue: editing.trigger.anchor)
-        _direction = State(initialValue: offset < 0 ? .before : .exactly)
-        if offset > 0 { _direction = State(initialValue: .after) }
-        _minutes = State(initialValue: offset == 0 ? 15 : abs(offset))
+        _timing = State(initialValue: SleepTriggerTiming(offsetMinutes: editing.trigger.offsetMinutes))
     }
 
     // MARK: - Body
@@ -215,7 +226,7 @@ private struct SleepTriggerEditor: View {
             Text("sleep.trigger.title", bundle: .module).font(MacTypography.bodyStrong)
             if editing.trigger.kind == .custom { anchorPicker }
             directionPicker
-            if direction != .exactly { minutesField }
+            if timing.direction != .exactly { minutesField }
             preview
             HStack {
                 if !editing.isNew {
@@ -241,14 +252,9 @@ private struct SleepTriggerEditor: View {
 private extension SleepTriggerEditor {
 
     var trigger: SleepShortcutTrigger {
-        let offset = switch direction {
-        case .before: -minutes
-        case .exactly: 0
-        case .after: minutes
-        }
         var trigger = editing.trigger
         trigger.anchor = anchor
-        trigger.offsetMinutes = offset
+        trigger.offsetMinutes = timing.offsetMinutes
         return trigger
     }
 
@@ -264,10 +270,10 @@ private extension SleepTriggerEditor {
     }
 
     var directionPicker: some View {
-        Picker(selection: $direction) {
-            Text("sleep.trigger.when.before", bundle: .module).tag(Direction.before)
-            Text("sleep.trigger.when.at", bundle: .module).tag(Direction.exactly)
-            Text("sleep.trigger.when.after", bundle: .module).tag(Direction.after)
+        Picker(selection: $timing.direction) {
+            Text("sleep.trigger.when.before", bundle: .module).tag(SleepTriggerTiming.Direction.before)
+            Text("sleep.trigger.when.at", bundle: .module).tag(SleepTriggerTiming.Direction.exactly)
+            Text("sleep.trigger.when.after", bundle: .module).tag(SleepTriggerTiming.Direction.after)
         } label: {
             Text("sleep.trigger.when", bundle: .module)
         }
@@ -278,11 +284,11 @@ private extension SleepTriggerEditor {
     }
 
     var minutesField: some View {
-        Stepper(value: $minutes, in: 5...480, step: 5) {
+        Stepper(value: $timing.minutes, in: 5...480, step: 5) {
             HStack {
                 Text("sleep.trigger.minutes", bundle: .module)
                 Spacer()
-                Text("sleep.trigger.minutes.value \(minutes)", bundle: .module)
+                Text("sleep.trigger.minutes.value \(timing.minutes)", bundle: .module)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }

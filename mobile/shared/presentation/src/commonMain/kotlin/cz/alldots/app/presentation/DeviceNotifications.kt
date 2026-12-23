@@ -186,7 +186,7 @@ private fun UpcomingReminder.toDeviceReminder() = DeviceReminder(
     startsAt = startsAt.toString(),
 )
 
-private fun parseInstant(text: String): Instant? = try {
+internal fun parseInstant(text: String): Instant? = try {
     Instant.parse(text)
 } catch (_: IllegalArgumentException) {
     null

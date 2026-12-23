@@ -1,3 +1,4 @@
+import CoreKit
 import MacKit
 @testable import MacSemp
 import XCTest
@@ -22,6 +23,31 @@ final class SempOpenChatsTests: XCTestCase {
         open.show(.new)
         XCTAssertEqual(open.chats.count, 2)
         XCTAssertNotEqual(open.front.id, 0)
+    }
+
+    func testANewChatWhoseFirstMessageIsOnItsWayOrFailedIsNotNewAnyMore() {
+        var open = SempOpenChats(.new)
+        open.describe(0, SempThreadFace(hasEntries: true, hasUnsent: true))
+        open.show(.new)
+        XCTAssertNotEqual(open.front.id, 0)
+        open.describe(open.front.id, SempThreadFace(hasUnsent: true))
+        open.show(.new)
+        XCTAssertEqual(open.chats.count, 2, "A new chat with only a draft is still the new one")
+    }
+
+    func testTheRevisionCountsWhatIsSettled() {
+        func reply(_ phase: SempReplyPhase) -> SempEntry {
+            SempEntry(id: "a", role: .assistant, text: nil, replyPhase: phase)
+        }
+        let sent = SempEntry(id: "u", role: .user, text: "Hi")
+        let sending = SempEntry(id: "l", role: .user, text: "Hi", delivery: .sending)
+        let failed = SempEntry(id: "l", role: .user, text: "Hi", delivery: .failed)
+        XCTAssertEqual(SempThreadFace.revision(of: [sending]), 0)
+        XCTAssertEqual(SempThreadFace.revision(of: [failed]), 0)
+        XCTAssertEqual(SempThreadFace.revision(of: [sent, reply(.thinking)]), 1)
+        XCTAssertEqual(SempThreadFace.revision(of: [sent, reply(.working)]), 1)
+        XCTAssertEqual(SempThreadFace.revision(of: [sent, reply(.done)]), 2)
+        XCTAssertEqual(SempThreadFace.revision(of: [sent, reply(.failed)]), 2)
     }
 
     func testOldChatsCloseButNotTheOnesWithSomethingUnsent() {

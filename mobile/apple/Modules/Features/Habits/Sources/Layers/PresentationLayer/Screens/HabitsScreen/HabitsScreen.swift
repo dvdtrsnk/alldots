@@ -70,10 +70,10 @@ private extension HabitsScreen {
     var list: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Theme.Spacing.medium) {
-                HabitsSummaryCard(scheduled: scheduledToday.count, done: scheduledToday.filter(isDoneToday).count)
-                section("habits.section.today", habits: scheduledToday)
-                section("habits.section.running", habits: runningOthers)
-                section("habits.section.ended", habits: ended)
+                HabitsSummaryCard(scheduled: habits(.today).count, done: viewModel.state.doneToday)
+                section("habits.section.today", habits: habits(.today))
+                section("habits.section.running", habits: habits(.running))
+                section("habits.section.ended", habits: habits(.ended))
             }
             .padding(Theme.Spacing.medium)
         }
@@ -101,21 +101,8 @@ private extension HabitsScreen {
         }
     }
 
-    /// Running habits that have a day to do today or an occurrence still open.
-    var scheduledToday: [HabitRow] {
-        viewModel.state.habits.filter { !$0.ended && ($0.todayMark != nil || $0.openDay != nil) }
-    }
-
-    var runningOthers: [HabitRow] {
-        viewModel.state.habits.filter { !$0.ended && $0.todayMark == nil && $0.openDay == nil }
-    }
-
-    var ended: [HabitRow] {
-        viewModel.state.habits.filter(\.ended)
-    }
-
-    func isDoneToday(_ habit: HabitRow) -> Bool {
-        habit.todayMark == .done
+    func habits(_ section: HabitSection) -> [HabitRow] {
+        viewModel.state.habits.filter { $0.section == section }
     }
 }
 

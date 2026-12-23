@@ -1,4 +1,3 @@
-import AppKit
 import CoreKit
 import DesignSystem
 import MacKit
@@ -22,6 +21,9 @@ struct TakeBar: View {
     private let style: Style
     private let open: () -> Void
     @ObservedObject private var store: RecorderStore
+
+    @Environment(\.openURL)
+    private var openURL
 
     // MARK: - State
     @State private var isDiscarding = false
@@ -180,7 +182,7 @@ private extension TakeBar {
         }
         .buttonStyle(.macQuiet)
         .accessibilityIdentifier(MacRecordingsIdentifiers.discard)
-        if state.problem != .importFailed {
+        if state.canRetry {
             Button { store.send(.retry) } label: { Text("recorder.retry", bundle: .module) }
                 .buttonStyle(.macPrimary)
                 .fixedSize()
@@ -190,7 +192,7 @@ private extension TakeBar {
 
     func openPrivacySettings() {
         let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
-        if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
+        if let url = URL(string: pane) { openURL(url) }
     }
 }
 

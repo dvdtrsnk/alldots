@@ -49,11 +49,6 @@ public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Ef
     /// otherwise release the shared ViewModel and cancel the write with it.
     public func send(_ action: Action, keepingWhile isWriting: @escaping @MainActor (State) -> Bool) {
         send(action)
-        keep(while: isWriting)
-    }
-
-    /// Keeps the store of a page that goes away until `isWriting` ends.
-    public func keep(while isWriting: @escaping @MainActor (State) -> Bool) {
         Task { @MainActor in
             while isWriting(currentState) {
                 try? await Task.sleep(for: .milliseconds(100))

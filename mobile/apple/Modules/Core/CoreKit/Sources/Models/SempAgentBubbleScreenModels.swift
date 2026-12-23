@@ -176,6 +176,7 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
     }
 }
 
+/// `sections` are the instructions as the person wrote them here, saved or not, else as the server has them.
 public struct SempProjectAgentState: Equatable, Sendable {
 
     public var phase: SempPhase
@@ -188,6 +189,10 @@ public struct SempProjectAgentState: Equatable, Sendable {
     public var runs: [SempAgentRunRow]
     public var partialFailure: Bool
     public var changeFailed: Bool
+    /// Whether the server lacks something of `sections`.
+    public var hasUnsavedInstructions: Bool
+    /// The parts written here that newer instructions took the place of; they are kept until the next save.
+    public var refusedInstructions: [SempSection: String]
 
     public init(
         phase: SempPhase,
@@ -199,7 +204,9 @@ public struct SempProjectAgentState: Equatable, Sendable {
         tasks: [SempTaskRow] = [],
         runs: [SempAgentRunRow] = [],
         partialFailure: Bool = false,
-        changeFailed: Bool = false
+        changeFailed: Bool = false,
+        hasUnsavedInstructions: Bool = false,
+        refusedInstructions: [SempSection: String] = [:]
     ) {
         self.phase = phase
         self.projectName = projectName
@@ -211,6 +218,8 @@ public struct SempProjectAgentState: Equatable, Sendable {
         self.runs = runs
         self.partialFailure = partialFailure
         self.changeFailed = changeFailed
+        self.hasUnsavedInstructions = hasUnsavedInstructions
+        self.refusedInstructions = refusedInstructions
     }
 }
 

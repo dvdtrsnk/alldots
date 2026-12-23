@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -53,32 +52,35 @@ private extension HabitsPage {
             if state.habits.isEmpty {
                 MacStatusView(.empty(title: Text("habits.empty", bundle: .module), symbol: "flame"))
             } else {
-                list(HabitSections(state.habits))
+                list(today: habits(.today), running: habits(.running), ended: habits(.ended))
             }
         }
     }
 
-    func list(_ sections: HabitSections) -> some View {
-        ScrollViewReader { reader in
+    func habits(_ section: HabitSection) -> [HabitRow] {
+        state.habits.filter { $0.section == section }
+    }
+
+    func list(today: [HabitRow], running: [HabitRow], ended: [HabitRow]) -> some View {
+        let ids = (today + running + ended).map(\.id)
+        return ScrollViewReader { reader in
             MacReadingPage(width: 1_080) {
                 VStack(alignment: .leading, spacing: 0) {
-                    HabitsSummary(scheduled: sections.today.count, done: sections.doneToday)
+                    HabitsSummary(scheduled: today.count, done: state.doneToday)
                         .padding(.bottom, 20)
                     if width > 0 {
                         let layout = HabitGridLayout(width: width)
-                        section("habits.section.today", sections.today, layout, isFirst: true)
-                        section("habits.section.running", sections.running, layout, isFirst: sections.today.isEmpty)
-                        section(
-                            "habits.section.ended", sections.ended, layout,
-                            isFirst: sections.today.isEmpty && sections.running.isEmpty
-                        )
+                        section("habits.section.today", today, layout, isFirst: true)
+                        section("habits.section.running", running, layout, isFirst: today.isEmpty)
+                        section("habits.section.ended", ended, layout, isFirst: today.isEmpty && running.isEmpty)
                     }
                 }
                 // The width there is, also while the lines are still laid out for a wider place.
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             }
-            .macListKeys($cursor, ids: sections.ids, onOpen: { open($0) }, onToggle: { $0.forEach(complete) })
+            .macListKeys($cursor, ids: ids, onOpen: { open($0) }, onToggle: { $0.forEach(complete) })
+            .macPageOrder(ids.map { .habit(seriesId: $0) })
             .onChange(of: cursor.current) { _, id in if let id { reader.scrollTo(id) } }
         }
     }
@@ -213,18 +215,18 @@ extension HabitsState {
     /// A habit that waits for today and one that ended.
     static let preview = HabitsState(phase: .content, today: "2026-12-22", habits: [
         HabitRow(
-            id: "s1", name: "Read 20 pages", ended: false, currentStreak: 4, bestStreak: 21, doneCount: 96, rate30: 0.9,
-            rate90: 0.84, rateAll: 0.8, weekdayRates: [1, 0.9, 0.8, 0.9, 0.7, 0.5, 0.6], lastDoneOn: "2026-12-21",
-            todayMark: .pending, openDay: "2026-12-22", currentItemId: "t1",
+            id: "s1", name: "Read 20 pages", ended: false, section: .today, currentStreak: 4, bestStreak: 21,
+            doneCount: 96, rate30: 0.9, rate90: 0.84, rateAll: 0.8, weekdayRates: [1, 0.9, 0.8, 0.9, 0.7, 0.5, 0.6],
+            lastDoneOn: "2026-12-21", todayMark: .pending, openDay: "2026-12-22", currentItemId: "t1",
             days: [
                 HabitDayRow(date: "2026-12-19", mark: .missed), HabitDayRow(date: "2026-12-20", mark: .done),
                 HabitDayRow(date: "2026-12-21", mark: .done), HabitDayRow(date: "2026-12-22", mark: .pending)
             ]
         ),
         HabitRow(
-            id: "s2", name: "Stretch", ended: true, currentStreak: 0, bestStreak: 5, doneCount: 12, rate30: nil,
-            rate90: 0.4, rateAll: 0.4, weekdayRates: Array(repeating: nil, count: 7), lastDoneOn: "2026-10-02",
-            todayMark: nil, openDay: nil, currentItemId: nil, days: []
+            id: "s2", name: "Stretch", ended: true, section: .ended, currentStreak: 0, bestStreak: 5, doneCount: 12,
+            rate30: nil, rate90: 0.4, rateAll: 0.4, weekdayRates: Array(repeating: nil, count: 7),
+            lastDoneOn: "2026-10-02", todayMark: nil, openDay: nil, currentItemId: nil, days: []
         )
     ])
 }

@@ -13,18 +13,6 @@ final class MacHabitsPagesTests: XCTestCase {
         XCTAssertNil(MacHabitsPages.view(for: .inbox, models: models))
     }
 
-    func testAHabitThatWasDoneTodayOrIsOpenBelongsToToday() {
-        let sections = HabitSections([
-            .test("free"), .test("open", todayMark: .pending, openDay: "2026-12-22"), .test("done", todayMark: .done),
-            .test("late", openDay: "2026-12-21"), .test("ended", ended: true, todayMark: .done)
-        ])
-        XCTAssertEqual(sections.today.map(\.id), ["open", "done", "late"])
-        XCTAssertEqual(sections.running.map(\.id), ["free"])
-        XCTAssertEqual(sections.ended.map(\.id), ["ended"])
-        XCTAssertEqual(sections.doneToday, 1)
-        XCTAssertEqual(sections.ids, ["open", "done", "late", "free", "ended"])
-    }
-
     func testCompletingAnEarlierDayNamesIt() {
         let today = "2026-12-22"
         let plain = HabitRow.test("a", openDay: today).completeText(today: today)
@@ -52,14 +40,13 @@ extension HabitRow {
 
     static func test(
         _ id: String,
-        ended: Bool = false,
         todayMark: HabitMark? = nil,
         openDay: String? = nil
     ) -> HabitRow {
         HabitRow(
-            id: id, name: id, ended: ended, currentStreak: 0, bestStreak: 0, doneCount: 0, rate30: nil, rate90: nil,
-            rateAll: nil, weekdayRates: Array(repeating: nil, count: 7), lastDoneOn: nil, todayMark: todayMark,
-            openDay: openDay, currentItemId: nil, days: []
+            id: id, name: id, ended: false, section: .today, currentStreak: 0, bestStreak: 0, doneCount: 0,
+            rate30: nil, rate90: nil, rateAll: nil, weekdayRates: Array(repeating: nil, count: 7), lastDoneOn: nil,
+            todayMark: todayMark, openDay: openDay, currentItemId: nil, days: []
         )
     }
 }

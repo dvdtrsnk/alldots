@@ -23,6 +23,8 @@ struct SempField: NSViewRepresentable {
     var fontSize: CGFloat = 14
     var minHeight: CGFloat = 0
     var maxHeight: CGFloat = 200
+    /// Whether the page of the field is in front; a field that goes behind another page lets go of the keyboard.
+    var isActive = true
     /// Asks for the focus whenever it changes to another number than 0.
     var focus = 0
     /// Takes the focus and starts the dictation of the system whenever it changes.
@@ -55,6 +57,8 @@ struct SempField: NSViewRepresentable {
             field.replaceText(with: text)
             coordinator.isReplacing = false
         }
+        if coordinator.isActive, !isActive { Task { field.releaseFocus() } }
+        coordinator.isActive = isActive
         let wantsFocus = coordinator.focus != focus && focus != 0
         let wantsDictation = coordinator.dictation != dictation
         coordinator.focus = focus
@@ -79,6 +83,7 @@ struct SempField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
 
         var parent: SempField
+        var isActive = true
         var focus = 0
         var dictation = 0
         /// While the text is replaced from outside, which knows it already.
@@ -232,6 +237,12 @@ final class SempFieldTextView: NSTextView {
         guard let window else { return wantsFocus = true }
         wantsFocus = false
         window.makeFirstResponder(self)
+    }
+
+    /// Lets go of the keyboard, unless somebody else has it already.
+    func releaseFocus() {
+        wantsFocus = false
+        if window?.firstResponder === self { window?.makeFirstResponder(nil) }
     }
 
     // MARK: - NSView

@@ -88,6 +88,20 @@ final class SempEffectsTests: XCTestCase {
     }
 
     // MARK: - Writing
+    func testAWriteThatEndsLetsThePageGoBeforeTheLimit() async throws {
+        let run = SempRunState(phase: .ready, retrying: true)
+        let model = ScriptedSempRunScreenModel(state: run)
+        var store: ScreenStore<SempRunState, SempRunAction, SempRunEffect>? = ScreenStore(model)
+        weak var kept = store
+        store?.write(.retryRun, while: \.retrying)
+        store = nil
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNotNil(kept)
+        model.publish(SempRunState(phase: .ready))
+        for _ in 0..<200 where kept != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(kept)
+    }
+
     func testAWriteOutlivesThePageForAsLongAsARequestMayTake() async throws {
         let model = ScriptedSempApprovalsScreenModel(state: SempApprovalsState(phase: .ready))
         var store: ScreenStore<SempApprovalsState, SempApprovalsAction, SempApprovalsEffect>? = ScreenStore(model)

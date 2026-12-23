@@ -238,9 +238,9 @@ private extension MeetingPage {
         }
     }
 
-    func record() { center.record(purpose, models: models, navigator: navigator) }
+    func record() { center.record(purpose, models: models) }
 
-    func importFile(_ url: URL) { center.importFile(url, for: purpose, models: models, navigator: navigator) }
+    func importFile(_ url: URL) { center.importFile(url, for: purpose, models: models) }
 }
 
 // MARK: - Store

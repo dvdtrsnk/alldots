@@ -226,10 +226,10 @@ private extension SempThreadPage {
         }
     }
 
-    /// Gives `target` to the next message. Only a chat takes objects, so an item's or a task's thread makes room for
-    /// the latest chat; an Inbox item answers with an effect that opens a thread of its own.
+    /// Gives `target` to the next message. A conversation that takes no objects makes room for the latest chat; an
+    /// Inbox item answers with an effect that opens a thread of its own.
     func attach(_ target: SempTarget) {
-        if open.front.face.type != .chat, target.kind != .inbox { show(.latest) }
+        if !open.front.face.canAttach, target.kind != .inbox { show(.latest) }
         bubble.send(.drop(target))
         focus += 1
     }

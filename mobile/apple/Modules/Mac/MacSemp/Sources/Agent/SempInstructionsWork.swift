@@ -17,8 +17,6 @@ final class SempInstructionsWork {
         let store: ScreenStore<SempProjectAgentState, SempProjectAgentAction, SempProjectAgentEffect>
         /// The texts changed since they were last handed to the model.
         private(set) var drafts: [SempSection: String] = [:]
-        /// The texts handed to the model since the last time it had saved everything.
-        private var sent: [SempSection: String] = [:]
         /// Whether the page left the screen; it then lives on only for what is not saved yet.
         fileprivate var isClosed = false
         private var following: AnyCancellable?
@@ -26,55 +24,36 @@ final class SempInstructionsWork {
         init(projectId: String, _ model: any SempProjectAgentScreenModel) {
             self.projectId = projectId
             store = ScreenStore(model)
-            following = store.objectWillChange.sink { [weak self] in
-                self?.forgetSaved()
-                self?.objectWillChange.send()
-            }
+            following = store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
         }
 
         func write(_ text: String, in section: SempSection) { drafts[section] = text }
 
         /// Hands the texts over; the model saves them one after another.
         func flush() {
-            forgetSaved()
-            sent.merge(drafts) { _, newer in newer }
             for (section, text) in drafts { store.send(.saveSection(section, text: text)) }
             drafts = [:]
         }
 
-        /// Hands over everything the server does not have, also what an earlier save did not take. Over newer
-        /// instructions only what a field on the screen still holds, as leaving that field does.
+        /// Hands over everything the server does not have, also what an earlier save did not take. Words that newer
+        /// instructions took the place of are not sent over them.
         func flushAll() {
-            let refused = refused
-            if !isClosed, store.currentState.saveState == .conflict { drafts.merge(refused) { newer, _ in newer } }
             flush()
-            if !refused.isEmpty { store.send(.retrySave) }
+            if store.currentState.hasUnsavedInstructions, !isSaving { store.send(.retrySave) }
         }
 
-        /// What was last written in `section`, as long as it may not be saved.
-        func written(in section: SempSection) -> String? { drafts[section] ?? sent[section] }
-
-        /// The texts handed over that the server does not have and no save is under way for.
-        private var refused: [SempSection: String] {
-            let state = store.currentState
-            switch state.saveState {
-            case .saving, .saved: return [:]
-            case .failed: return sent
-            // Loading the page again after a failure ends at `.idle` too.
-            case .idle, .conflict: return sent.filter { state.sections.text(of: $0.key) != $0.value }
-            }
-        }
-
-        private func forgetSaved() {
-            if store.currentState.saveState == .saved { sent = [:] }
+        /// What was last written in `section`, when it is not what the model shows there.
+        func written(in section: SempSection) -> String? {
+            drafts[section] ?? store.currentState.refusedInstructions[section]
         }
 
         var isSaving: Bool { store.currentState.saveState == .saving }
 
+        /// Whether trying to save again may help.
+        fileprivate var canRetry: Bool { !drafts.isEmpty || store.currentState.hasUnsavedInstructions }
+
         /// Whether the server lacks something that was written here.
-        var hasUnsaved: Bool {
-            !drafts.isEmpty || isSaving || !refused.isEmpty
-        }
+        var hasUnsaved: Bool { canRetry || !store.currentState.refusedInstructions.isEmpty }
     }
 
     // MARK: - Properties
@@ -113,19 +92,20 @@ final class SempInstructionsWork {
         pages[ObjectIdentifier(page)] = page
     }
 
-    /// The page is gone. It is kept, and goes on trying, until its words are saved.
+    /// The page is gone. It is kept, and goes on trying, until its words are saved. Words that newer instructions took
+    /// the place of are only kept: the person sees them on the way back, or is asked about them before they are lost.
     func close(_ page: Page) {
         page.flushAll()
         page.isClosed = true
         Task {
             await settle(page)
-            while isKept(page), page.hasUnsaved {
+            while isKept(page), page.canRetry {
                 try? await Task.sleep(for: pause)
                 guard isKept(page) else { return }
                 page.flushAll()
                 await settle(page)
             }
-            if isKept(page) { pages[ObjectIdentifier(page)] = nil }
+            if isKept(page), !page.hasUnsaved { pages[ObjectIdentifier(page)] = nil }
         }
     }
 

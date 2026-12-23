@@ -59,6 +59,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 
 fun sempContent(): RepositoryResult.Content<Unit> = RepositoryResult.Content(Unit)
 
@@ -459,4 +461,16 @@ fun sempFactory(
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     changes: Flow<Unit> = emptyFlow(),
     approvalChanges: Flow<Unit> = emptyFlow(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules, changes, approvalChanges)
+    now: () -> Instant = { Clock.System.now() },
+) = SempViewModelFactory(
+    chats,
+    status,
+    runs,
+    approvals,
+    agent,
+    session,
+    enabledAppModules,
+    changes,
+    approvalChanges,
+    now,
+)

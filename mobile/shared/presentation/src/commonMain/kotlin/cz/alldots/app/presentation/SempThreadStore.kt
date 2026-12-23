@@ -10,6 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.datetime.Instant
 
 private const val FAST_POLL_MILLIS = 1_500L
 private const val SLOW_POLL_MILLIS = 5_000L
@@ -37,6 +38,7 @@ internal class SempThreadLoader(
     private val store: SempThreadStore,
     private val reader: SempThreadReader,
     private val olderMessages: LoadOlderSempMessages,
+    private val now: () -> Instant,
 ) {
     private var pollJob: Job? = null
     private var olderJob: Job? = null
@@ -67,6 +69,7 @@ internal class SempThreadLoader(
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
                 // A decision that moved on during the read is newer than what the read found.
+                askedAt = now(),
                 approvals = read.mapValues { (id, item) -> approvals[id]?.takeIf { it != known[id] } ?: item },
             )
         }
@@ -93,6 +96,8 @@ internal class SempThreadLoader(
                 delay(if (polls < FAST_POLLS) FAST_POLL_MILLIS else SLOW_POLL_MILLIS)
                 polls++
                 store.data.threadId?.let { reload(it) }
+                // Also when the server did not answer: the wait goes on.
+                store.change { copy(askedAt = now()) }
             }
             store.change { copy(asking = false) }
         }

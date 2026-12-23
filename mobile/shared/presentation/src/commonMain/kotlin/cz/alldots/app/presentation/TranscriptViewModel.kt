@@ -33,6 +33,9 @@ class TranscriptViewModel internal constructor(
     private var loadJob: Job? = null
     private var detail: TranscriptDetail? = null
     private var audioRequested = false
+
+    /** Whether a refresh was asked for while a change ran; it runs after the change. */
+    private var refreshWaits = false
     private val playback = TranscriptPlayback(player, { state.value.player }, ::changePlayer)
 
     init {
@@ -56,10 +59,7 @@ class TranscriptViewModel internal constructor(
         if (isClosed) return
         when (action) {
             TranscriptAction.Retry -> read(showWait = true)
-            TranscriptAction.Refresh -> {
-                val showWait = state.value.phase != TranscriptPhase.CONTENT
-                read(showWait = showWait, refreshing = !showWait)
-            }
+            TranscriptAction.Refresh -> read(showWait = state.value.phase != TranscriptPhase.CONTENT)
             is TranscriptAction.SelectTab -> update { it.copy(tab = action.tab) }
             is TranscriptAction.Search -> search(action.query)
             is TranscriptAction.Player -> player(action)
@@ -103,9 +103,14 @@ class TranscriptViewModel internal constructor(
         }
     }
 
-    private fun read(showWait: Boolean, refreshing: Boolean = false) {
+    /** Reads the transcript, after the change that runs: a read supersedes what runs, which would cut it short. */
+    private fun read(showWait: Boolean) {
+        if (state.value.working) {
+            refreshWaits = true
+            return
+        }
         loadJob?.cancel()
-        update { if (showWait) TranscriptState(tab = it.tab, query = it.query) else it.copy(refreshing = refreshing) }
+        update { if (showWait) TranscriptState(tab = it.tab, query = it.query) else it.copy(refreshing = true) }
         loadJob = viewModelScope.launch {
             val result = answer { transcripts.detail(transcriptId) }
             ensureActive()
@@ -207,6 +212,10 @@ class TranscriptViewModel internal constructor(
                             update { it.copy(working = false, writeFailure = Failed(fresh.kind)).idle() }
                     }
                 }
+            }
+            if (refreshWaits) {
+                refreshWaits = false
+                read(showWait = false)
             }
         }
     }

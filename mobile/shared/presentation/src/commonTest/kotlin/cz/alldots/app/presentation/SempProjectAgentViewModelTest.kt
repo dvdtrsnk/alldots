@@ -239,6 +239,110 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `what could not be saved is shown and told until it is`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        val vm = agent(fake)
+        runCurrent()
+        assertFalse(vm.state.value.hasUnsavedInstructions)
+
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Saved"))
+        assertTrue(vm.state.value.hasUnsavedInstructions)
+        runCurrent()
+        assertFalse(vm.state.value.hasUnsavedInstructions)
+        assertEquals("Saved", vm.state.value.sections.purpose)
+
+        fake.saveAnswer = sempFailure()
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Unsaved"))
+        runCurrent()
+        assertTrue(vm.state.value.hasUnsavedInstructions)
+        assertEquals(SempSections("Saved", "- read", "", "Unsaved"), vm.state.value.sections)
+
+        fake.guidanceAnswer =
+            RepositoryResult.Content(SempGuidanceDocument(SempGuidance("Theirs", "- read", "", "Czech"), "v7"))
+        vm.onAction(SempProjectAgentAction.Retry)
+        assertTrue(vm.state.value.hasUnsavedInstructions)
+        runCurrent()
+        assertEquals(SempSections("Theirs", "- read", "", "Unsaved"), vm.state.value.sections)
+        assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+
+        fake.saveAnswer = null
+        vm.onAction(SempProjectAgentAction.RetrySave)
+        runCurrent()
+        assertEquals(SempGuidance("Theirs", "- read", "", "Unsaved") to "v7", fake.saves.last())
+        assertFalse(vm.state.value.hasUnsavedInstructions)
+        vm.close()
+    }
+
+    @Test fun `the parts newer instructions took the place of are told until the next save`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        val newer = SempGuidanceDocument(SempGuidance("Theirs", "- read", "", "Same"), "v7")
+        fake.saveAnswer = RepositoryResult.Content(SempGuidanceSave.Conflict(newer))
+        val vm = agent(fake)
+        runCurrent()
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Same"))
+        runCurrent()
+        assertEquals(mapOf(SempSection.PURPOSE to "Mine"), vm.state.value.refusedInstructions)
+        assertFalse(vm.state.value.hasUnsavedInstructions)
+
+        // The field took the newer text, so there is nothing to save and nothing left to lose.
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Theirs"))
+        assertEquals(emptyMap(), vm.state.value.refusedInstructions)
+        assertEquals(1, fake.saves.size)
+
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        runCurrent()
+        assertEquals(1, vm.state.value.refusedInstructions.size)
+        fake.saveAnswer = null
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Rule"))
+        runCurrent()
+        assertEquals(emptyMap(), vm.state.value.refusedInstructions)
+        assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
+        vm.close()
+    }
+
+    @Test fun `answering a finding keeps the words that could not be saved and saves them over its line`() =
+        runTest(dispatcher) {
+            val fake = FakeSempProjectAgentRepository()
+            fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(behaviorFinding)))
+            fake.saveAnswer = sempFailure()
+            val vm = agent(fake)
+            runCurrent()
+            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            runCurrent()
+
+            vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+            runCurrent()
+            assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+            assertTrue(vm.state.value.hasUnsavedInstructions)
+            assertNull(vm.state.value.finding)
+
+            fake.saveAnswer = null
+            vm.onAction(SempProjectAgentAction.RetrySave)
+            runCurrent()
+            assertEquals(SempGuidance("Mine", "- read\n- tasks", "", "Czech") to "v9", fake.saves.last())
+            assertFalse(vm.state.value.hasUnsavedInstructions)
+            vm.close()
+        }
+
+    @Test fun `an answer that failed says so also when the words after it were saved`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(behaviorFinding)))
+        fake.resolveAnswer = sempFailure()
+        val vm = agent(fake)
+        runCurrent()
+        vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+        vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        runCurrent()
+        assertEquals(1, fake.resolutions.size)
+        assertEquals("Mine", fake.saves.single().first.purpose)
+        assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+        assertFalse(vm.state.value.hasUnsavedInstructions)
+        assertEquals("f1", vm.state.value.finding?.id)
+        vm.close()
+    }
+
     @Test fun `a drift finding of Semp's behaviour can be allowed which adds its line to the instructions`() =
         runTest(dispatcher) {
             val fake = FakeSempProjectAgentRepository()

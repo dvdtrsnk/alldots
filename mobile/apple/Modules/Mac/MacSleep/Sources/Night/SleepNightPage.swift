@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -180,7 +179,7 @@ private extension SleepNightPage {
     /// An edit that still waits to be written must not come after the way back to the plan.
     func reset() {
         edits = 0
-        store.resetNight()
+        store.write(.resetNight)
     }
 
     /// Whether the night follows its plan, differs from it or has none, and when the reminder comes.

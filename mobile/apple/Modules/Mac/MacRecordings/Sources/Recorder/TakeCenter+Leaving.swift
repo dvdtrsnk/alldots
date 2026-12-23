@@ -81,12 +81,13 @@ struct TakeQuestion: Equatable {
     }
 }
 
-// MARK: - Open work
+// MARK: - Protocol conformance
 extension TakeCenter: MacWorkKeeping {
 
     var hasWork: Bool { question != nil }
 
-    /// Asks what becomes of the recording until it reached the server or was discarded; false when the person stays.
+    /// Asks what becomes of the recording until it reached the server or was discarded; false when the person stays,
+    /// and when the recording they wanted to save left no file, which its bar tells them.
     func finish() async -> Bool {
         while let question {
             switch await ask(question) {
@@ -101,6 +102,7 @@ extension TakeCenter: MacWorkKeeping {
                 case .unsent: take?.store.send(.retry)
                 }
                 await sent()
+                if self.question == nil, take?.store.currentState.phase == .failed { return false }
             }
         }
         return true

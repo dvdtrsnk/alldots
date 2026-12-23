@@ -31,7 +31,7 @@ struct NewRecordingPanel: View {
             guard !hasStarted else { return }
             hasStarted = true
             let purpose = eventId.map { TakePurpose.event(id: $0, title: nil) } ?? .noEvent
-            center.record(purpose, models: models, navigator: navigator)
+            center.record(purpose, models: models)
         }
         .onChange(of: center.take == nil) { _, isOver in if isOver, hasStarted { navigator.endCreate() } }
     }

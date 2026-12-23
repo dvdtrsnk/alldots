@@ -103,6 +103,13 @@ public enum SleepTriggerPlan {
     /// The identifier prefix of the notifications of the triggers, so a new plan replaces only them.
     public static let identifierPrefix = "trigger."
 
+    /// The codes the iPhone app brings a ready-made shortcut for (`Modules/Features/Sleep/Resources/Shortcuts`): a new
+    /// trigger takes one of them, and the iPhone gives any other code a new one when the trigger is opened there.
+    public static let shortcutCodes: [String] = {
+        let letters = "ABCDEFGHJKLMNPQRSTUVWXYZ".map(String.init)
+        return letters.map { "2" + $0 } + letters.prefix(8).map { "3" + $0 }
+    }()
+
     /// The notifications `triggers` post for `moments` after `now`, soonest first. A trigger on the alarm skips a
     /// night whose alarm is off, and none posts on a night the person turned it off. Whole seconds, as the system's
     /// calendar trigger holds them.

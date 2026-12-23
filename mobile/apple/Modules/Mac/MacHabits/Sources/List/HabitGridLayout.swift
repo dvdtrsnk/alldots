@@ -1,5 +1,4 @@
 import CoreGraphics
-import CoreKit
 
 /// How the columns of the list share its width: the names keep a readable width, the numbers give way in a narrow
 /// place, and the rest is filled with days.
@@ -33,25 +32,4 @@ struct HabitGridLayout: Equatable {
         let used = CGFloat(dayCount) * Self.cell + CGFloat((dayCount + 6) / 7) * Self.weekGap
         name = max(free - used, 90)
     }
-}
-
-// MARK: - Sections
-/// The habits as the list groups them.
-struct HabitSections: Equatable {
-
-    /// Running habits that have a day to do today or an occurrence still open.
-    let today: [HabitRow]
-    let running: [HabitRow]
-    let ended: [HabitRow]
-
-    init(_ habits: [HabitRow]) {
-        let isForToday = { (habit: HabitRow) in habit.todayMark != nil || habit.openDay != nil }
-        today = habits.filter { !$0.ended && isForToday($0) }
-        running = habits.filter { !$0.ended && !isForToday($0) }
-        ended = habits.filter(\.ended)
-    }
-
-    var doneToday: Int { today.count { $0.todayMark == .done } }
-    /// The rows in the order they show.
-    var ids: [String] { (today + running + ended).map(\.id) }
 }

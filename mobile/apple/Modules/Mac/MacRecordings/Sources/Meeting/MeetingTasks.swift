@@ -65,7 +65,7 @@ private extension MeetingTasks {
         Task { @MainActor in
             // Every request ends by its time limit.
             while store.currentState.working { try? await Task.sleep(for: .milliseconds(50)) }
-            draft.finish(failed: store.currentState.writeFailure != nil)
+            draft.finish(failed: store.currentState.refusedTask != nil)
         }
     }
 
@@ -91,7 +91,7 @@ struct MeetingTaskDraft {
         return sent
     }
 
-    /// The task was added or not. A title that was not comes back, unless another one is typed by now.
+    /// The task was added or refused. A title that was refused comes back, unless another one is typed by now.
     mutating func finish(failed: Bool) {
         if failed, text.isEmpty, let sent { text = sent }
         sent = nil

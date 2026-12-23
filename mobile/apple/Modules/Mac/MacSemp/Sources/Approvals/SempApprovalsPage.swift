@@ -127,7 +127,7 @@ private extension SempApprovalsPage {
     }
 
     func card(_ item: SempApprovalItem) -> some View {
-        SempApprovalCard(item: item, decide: { store.write(.decide(approvalId: item.id, approve: $0)) }, details: {
+        SempApprovalCard(item: item, decide: { decide(item.id, approve: $0) }, details: {
             details(item, isOpen: state.expanded.contains(item.id))
         })
         .overlay {
@@ -206,7 +206,13 @@ private extension SempApprovalsPage {
         guard !(NSApp.keyWindow?.firstResponder is any NSTextInputClient) else { return }
         let current = store.state.items.first { $0.id == cursor.current }
         guard let current, current.decision == .pending else { return }
-        store.write(.decide(approvalId: current.id, approve: approve))
+        decide(current.id, approve: approve)
+    }
+
+    func decide(_ id: String, approve: Bool) {
+        store.write(.decide(approvalId: id, approve: approve)) { state in
+            state.items.contains { $0.id == id && $0.isSendingDecision }
+        }
     }
 }
 

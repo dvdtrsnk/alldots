@@ -56,14 +56,6 @@ final class RecordingEditsTests: XCTestCase {
         XCTAssertNil(scrub.position, "The slider follows the player again")
     }
 
-    // MARK: - Transcript
-    func testATranscriptIsFinishedOnceThereAreWordsAlsoWhenASearchFindsNone() {
-        XCTAssertFalse(TranscriptState(phase: .content, status: .processing).isFinished)
-        XCTAssertFalse(TranscriptState(phase: .content, status: .error).isFinished)
-        XCTAssertTrue(TranscriptState(phase: .content, status: .done).isFinished)
-        XCTAssertTrue(TranscriptState(phase: .content, status: .processing, query: "x").isFinished)
-    }
-
     // MARK: - Dates
     func testAMomentAndADueDateAreWrittenInTheLocale() throws {
         let english = Locale(identifier: "en_US")

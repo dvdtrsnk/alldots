@@ -16,6 +16,11 @@ import cz.alldots.app.domain.SempStepStatus
 import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempTimeline
+import kotlinx.datetime.Instant
+import kotlin.time.Duration.Companion.seconds
+
+/** How long a message may wait for its turn before the chat says that nobody has taken it up. */
+private val TURN_PATIENCE = 60.seconds
 
 /** A message of the person on its way to the server, or one that did not get there. */
 internal data class SempLocalMessage(
@@ -58,6 +63,8 @@ internal data class SempThreadData(
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
     val asking: Boolean = false,
+    /** When the thread was last asked for, which tells how long a reply has waited for its turn. */
+    val askedAt: Instant? = null,
 ) {
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
@@ -66,6 +73,13 @@ internal data class SempThreadData(
     val awaitsReply: Boolean get() = SempTimeline.awaitsReply(messages) || tickRunning
 
     val threadId: String? get() = thread?.id
+
+    /** Whether the reply [message] has waited for its turn longer than the chat finds usual. */
+    fun isNotTaken(message: SempMessage): Boolean {
+        val since = parseInstant(message.createdAt)
+        return message.status == SempMessageStatus.QUEUED &&
+            askedAt != null && since != null && askedAt - since >= TURN_PATIENCE
+    }
 }
 
 internal fun SempThreadData.render(): SempThreadState {
@@ -142,6 +156,7 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
     incomplete = incomplete,
     canRegenerate = role == SempRole.ASSISTANT && status == SempMessageStatus.DONE && isLastAssistant,
     createdAt = createdAt,
+    notTaken = data.isNotTaken(this),
 )
 
 private fun SempMessage.toRunChip(data: SempThreadData): SempRunChip? {

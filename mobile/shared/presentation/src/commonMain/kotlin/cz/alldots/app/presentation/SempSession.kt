@@ -43,7 +43,10 @@ data class SempTarget(
     val databaseId: String?,
     val mailThreadId: String?,
     val runId: String?,
-)
+) {
+    /** The [SempAttachment.key] this object is staged under; `null` when it cannot be sent. */
+    val attachmentKey: String? get() = toRef()?.let { "${it.kind}:${it.id}" }
+}
 
 /** An object attached to the next message to Semp. [key] tells two attachments of the same object apart. */
 data class SempAttachment(val key: String, val kind: SempTargetKind, val title: String, val meta: String?)
@@ -71,7 +74,7 @@ class SempSession {
     /** Stages [target] for the next message, unless it is already staged or cannot be sent. */
     internal fun stage(target: SempTarget): SempStaging {
         val ref = target.toRef()
-        val key = ref?.let { "${it.kind}:${it.id}" }
+        val key = target.attachmentKey
         return when {
             ref == null || key == null -> SempStaging.UNSENDABLE
             key in refsByKey -> SempStaging.DUPLICATE

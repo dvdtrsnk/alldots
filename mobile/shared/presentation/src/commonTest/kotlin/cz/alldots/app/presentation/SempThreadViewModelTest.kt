@@ -20,11 +20,13 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 private const val T1 = "2026-10-21T13:24:00.000000Z"
 private const val T2 = "2026-10-21T13:24:06.000000Z"
@@ -41,7 +43,8 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
         status: FakeSempStatusRepository = FakeSempStatusRepository(),
         runs: FakeSempRunRepository = FakeSempRunRepository(),
-    ) = sempFactory(chats, status, runs, approvals, agent, session)
+        now: () -> Instant = { Instant.parse(T2) },
+    ) = sempFactory(chats, status, runs, approvals, agent, session, now = now)
         .threadViewModel(
             start,
             "t1".takeIf {
@@ -258,6 +261,31 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         assertEquals(calls, chats.messageCalls.size)
         vm.close()
     }
+
+    @Test fun `a message nobody takes up for a minute says so also while the server does not answer`() =
+        runTest(dispatcher) {
+            val waiting = sempConversationPage(
+                sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.QUEUED, null),
+            )
+            val working = sempConversationPage(
+                sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.RUNNING, null),
+            )
+            val chats = FakeSempRepository(messageAnswers = mutableListOf(waiting, waiting, sempFailure(), working))
+            var now = Instant.parse(T2) + 59.seconds
+            val vm = thread(chats, now = { now })
+            fun notTaken() = vm.state.value.entries.last().notTaken
+            runCurrent()
+            assertFalse(notTaken())
+            advanceTimeBy(1_600)
+            assertFalse(notTaken())
+            now += 1.seconds
+            advanceTimeBy(1_600)
+            assertTrue(notTaken())
+            advanceTimeBy(1_600)
+            assertEquals(SempReplyPhase.WORKING, vm.state.value.entries.last().replyPhase)
+            assertFalse(notTaken())
+            vm.close()
+        }
 
     @Test fun `the asking gives up after a while and says so until the chat is refreshed`() = runTest(dispatcher) {
         val waiting =

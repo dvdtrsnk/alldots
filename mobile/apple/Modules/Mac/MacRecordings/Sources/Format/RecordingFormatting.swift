@@ -69,7 +69,8 @@ enum RecordingFormatting {
         components.month = parts[1]
         components.day = parts[2]
         components.hour = 12
-        return Calendar.current.date(from: components)
+        // The server writes its days in this calendar, whichever one the Mac shows.
+        return Calendar(identifier: .gregorian).date(from: components)
     }
 
     private static func format(_ date: Date, template: String, locale: Locale, timeZone: TimeZone) -> String {
