@@ -16,7 +16,7 @@
 //
 // Lock order in the space: the membership, the UID, the private details, the bindings, then the Events, a series before
 // its occurrences. In the personal tenant: the account calendar, the Events, a series before its
-// exceptions as a sync pass locks them, the private details, the binding.
+// occurrence items as a sync pass locks them, the private details, the binding.
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { errorName, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
@@ -37,7 +37,7 @@ import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItems } from "../chokePoint/relationsStore.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
-import { hasPageContent, hasPageContentLocked } from "../docs/pageContent.js";
+import { hasPageContentLocked } from "../docs/pageContent.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
@@ -61,6 +61,15 @@ import { exceptionDatesWith, namesStart, readCancelledDays } from "./cancelledOc
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { logger } from "./logger.js";
+import {
+  hasEdges,
+  hasLinkedContent,
+  listLiveOccurrenceIds,
+  lockEventsForRemoval,
+  readSeriesDays,
+  REMINDER_KEYS,
+  resetSpaceDay,
+} from "./seriesDays.js";
 import { listSpaceEventsByUid } from "./sync/boundEventPairing.js";
 import { recordBoundEventPushIntent } from "./sync/boundEventPushStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./sync/calendarAccountSyncEnqueue.js";
@@ -130,13 +139,15 @@ const SHARED_CONTENT_KEYS = [
 /** Never copied to a space Event on a private attach; the member keeps them as their private note. */
 const PRIVATE_DETAIL_KEYS = ["description", "url"] as const;
 
-/** The values of an Event that become the member's personal values in the space. */
-const PERSONAL_VALUE_KEYS = ["alertMinutes", "travelMinutes"] as const;
-
 /** The provider's own identity, taken from the base snapshot and written by the binding. */
 const IDENTITY_KEYS = ["icalUid", "icalSequence"] as const;
 
-const BINDING_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY, ...IDENTITY_KEYS] as const;
+const BINDING_SYSTEM_KEYS = [
+  ...SYNCED_EVENT_PROPERTY_KEYS,
+  EVENT_SERIES_ID_PROPERTY_KEY,
+  "occurrenceDate",
+  ...IDENTITY_KEYS,
+] as const;
 
 /** An Event of the personal tenant with the remote state that makes it an Event of an account calendar. */
 interface PlannedEvent {
@@ -153,6 +164,8 @@ interface AttachPlan {
   master: PlannedEvent;
   /** The series' live exceptions, by id. */
   exceptions: PlannedEvent[];
+  /** The live occurrence items that hold nothing of their own (`readSeriesDays`), by id: removed, never bound. */
+  plainDays: ItemRow[];
   /** The days the member cancelled, whose trashed items stay behind (`readCancelledDays`). */
   cancelledDays: string[];
 }
@@ -186,47 +199,6 @@ function attachConflict(): ConflictError {
 
 function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
-}
-
-export async function listLiveExceptionIds(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  masterId: string,
-): Promise<string[]> {
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id FROM items
-      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$3 = $2
-      ORDER BY id`,
-    [eventsDatabaseId, masterId, EVENT_SERIES_ID_PROPERTY_KEY],
-  );
-  return rows.map((row) => row.id);
-}
-
-/** Whether any Event of `eventIds` has an edge on the relation `propertyKey` of `databaseId`, from either side. */
-async function hasEdges(
-  client: PoolClient,
-  databaseId: string,
-  propertyKey: string,
-  eventIds: string[],
-): Promise<boolean> {
-  const property = await getPropertyByKey(client, databaseId, propertyKey);
-  const definition = property ? await getRelationDefinitionByPropertyId(client, property.id) : null;
-  if (!property || !definition) throw new Error(`The '${propertyKey}' relation is missing`);
-  return (await listRelationsForItems(client, definition.id, eventIds)).length > 0;
-}
-
-const LINKED_CONTENT_KEYS = ["transcript", "actionItems", "hostedTasks", "completedTasks", "files"] as const;
-
-/** Whether any Event of `eventIds` has a transcript, action items, hosted or completed tasks, files or page content. */
-export async function hasLinkedContent(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  eventIds: string[],
-): Promise<boolean> {
-  for (const key of LINKED_CONTENT_KEYS) {
-    if (await hasEdges(client, eventsDatabaseId, key, eventIds)) return true;
-  }
-  return hasPageContent(client, eventIds);
 }
 
 /**
@@ -264,8 +236,9 @@ async function isAttendeesCopy(
 }
 
 /**
- * Reads the series master or single Event and its live exceptions with their remote states and refuses what cannot be
- * attached, in the order of `EVENT_NOT_ATTACHABLE_REASONS`; `alreadyInSpace` is the space transaction's.
+ * Reads the series master or single Event, its live exceptions with their remote states and the live days that go with
+ * it, and refuses what cannot be attached, in the order of `EVENT_NOT_ATTACHABLE_REASONS`; `alreadyInSpace` is the space
+ * transaction's.
  */
 async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId: string): Promise<AttachPlan> {
   const item = await getItemById(client, ids.eventsDatabaseId, masterId);
@@ -275,15 +248,9 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
   const tenantZone = await getSystemTimezone(client);
   const master = plannedEvent(item, remote, tenantZone);
   const seriesZone = text(item.properties[EVENT_TIME_ZONE_PROPERTY_KEY]) ?? snapshotZone(remote) ?? tenantZone;
-  const exceptions: PlannedEvent[] = [];
-  for (const id of await listLiveExceptionIds(client, ids.eventsDatabaseId, item.id)) {
-    const exception = await getItemById(client, ids.eventsDatabaseId, id);
-    const exceptionRemote = await getEventRemoteState(client, id);
-    if (exception === null || exceptionRemote?.calendarItemId !== remote.calendarItemId) {
-      throw new EventNotAttachableError("notAccountCalendar");
-    }
-    exceptions.push(plannedEvent(exception, exceptionRemote, seriesZone));
-  }
+  const days = await readSeriesDays(client, ids, item.id, remote.calendarItemId);
+  if (days === null) throw new EventNotAttachableError("notAccountCalendar");
+  const exceptions = days.exceptions.map((day) => plannedEvent(day.item, day.remote, seriesZone));
   const calendar = await getItemById(client, ids.calendarsDatabaseId, remote.calendarItemId);
   const onCalendar = (await listRelationsForItems(client, ids.calendarEventsRelationDefinitionId, [item.id])).some(
     (edge) => edge.itemA === remote.calendarItemId || edge.itemB === remote.calendarItemId,
@@ -292,7 +259,7 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
     throw new EventNotAttachableError("notAccountCalendar");
   }
   if (calendar.properties.readOnly === true) throw new EventNotAttachableError("readOnlyCalendar");
-  const allIds = [item.id, ...exceptions.map((exception) => exception.item.id)];
+  const allIds = [item, ...days.plainDays, ...days.exceptions.map((day) => day.item)].map((event) => event.id);
   const invitations = await getDatabaseByModuleId(client, INVITATIONS_MODULE_ID);
   if (
     (invitations !== null && (await hasEdges(client, invitations.id, "event", allIds))) ||
@@ -300,9 +267,9 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
   ) {
     throw new EventNotAttachableError("invitation");
   }
-  if (await hasLinkedContent(client, ids.eventsDatabaseId, allIds)) throw new EventNotAttachableError("linkedContent");
+  if (await hasLinkedContent(client, ids, item.id, days)) throw new EventNotAttachableError("linkedContent");
   const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, item);
-  return { calendarItemId: remote.calendarItemId, master, exceptions, cancelledDays };
+  return { calendarItemId: remote.calendarItemId, master, exceptions, plainDays: days.plainDays, cancelledDays };
 }
 
 interface SpaceEventContent {
@@ -341,7 +308,7 @@ function spaceEventContent(
     typeof sequence === "number" && Number.isSafeInteger(sequence) && sequence >= 0 ? sequence : 0;
 
   const personalValues: Record<string, unknown> = {};
-  for (const key of PERSONAL_VALUE_KEYS) {
+  for (const key of REMINDER_KEYS) {
     const value = item.properties[key];
     if (typeof value === "number") personalValues[key] = value;
   }
@@ -416,7 +383,8 @@ async function ensureSpaceEvent(
   );
   if (!created) {
     const patch: Record<string, unknown> = {};
-    for (const key of [...SHARED_CONTENT_KEYS, EVENT_SERIES_ID_PROPERTY_KEY, "recurrenceId"]) {
+    // A provider's exception names its original start, not the day an earlier `resetSpaceDay` gave the item.
+    for (const key of [...SHARED_CONTENT_KEYS, EVENT_SERIES_ID_PROPERTY_KEY, "recurrenceId", "occurrenceDate"]) {
       const next = content.properties[key] ?? null;
       if (!isDeepStrictEqual(item.properties[key] ?? null, next)) patch[key] = next;
     }
@@ -509,7 +477,7 @@ async function readVersions(
   const master = await read(client, eventsDatabaseId, eventId);
   if (master === null || master.deletedAt !== null) return null;
   const versions = new Map([[master.id, master.version]]);
-  for (const id of await listLiveExceptionIds(client, eventsDatabaseId, eventId)) {
+  for (const id of await listLiveOccurrenceIds(client, eventsDatabaseId, eventId)) {
     const occurrence = await read(client, eventsDatabaseId, id);
     if (occurrence !== null && occurrence.deletedAt === null) versions.set(id, occurrence.version);
   }
@@ -747,7 +715,8 @@ async function writeSpaceEvents(
     }
     return { planned, spaceEventId };
   };
-  const master = await write(plan.master, null, spaceMasterContent(plan, privateDetails));
+  const masterContent = spaceMasterContent(plan, privateDetails);
+  const master = await write(plan.master, null, masterContent);
   const writes = [master];
   for (const exception of plan.exceptions) {
     const content = spaceEventContent(exception, master.spaceEventId, privateDetails);
@@ -756,14 +725,20 @@ async function writeSpaceEvents(
 
   if (resumed !== null) {
     const written = new Set(writes.map((event) => event.spaceEventId));
-    const others = (await listLiveExceptionIds(client, eventsDatabaseId, master.spaceEventId)).filter(
+    const others = (await listLiveOccurrenceIds(client, eventsDatabaseId, master.spaceEventId)).filter(
       (id) => !written.has(id),
     );
     if (resumed.choiceChanged && privateDetails) await clearPrivateDetails(client, eventsDatabaseId, userId, others);
     const gone: string[] = [];
+    const reset = { eventsDatabaseId, userId, spaceSeriesId: master.spaceEventId, privateDetails };
     for (const id of others) {
       // An occurrence item another member's change or sync made has no such key and stays.
-      if ((await readPersonalEventId(client, eventsDatabaseId, id)) !== null) gone.push(id);
+      const personalId = await readPersonalEventId(client, eventsDatabaseId, id);
+      if (personalId === null) continue;
+      const day = plan.plainDays.find((plainDay) => plainDay.id === personalId);
+      if (day === undefined) gone.push(id);
+      else
+        await resetSpaceDay(client, { ...reset, spaceEventId: id, day, personalValues: masterContent.personalValues });
     }
     await trashSpaceEvents(client, eventsDatabaseId, userId, gone);
   }
@@ -782,6 +757,8 @@ async function writeSpaceEvents(
   return { eventId: master.spaceEventId, bindingId: binding.id, privateDetails, writes };
 }
 
+const versionsOf = (items: readonly ItemRow[]) => items.map(({ id, version }) => ({ id, version }));
+
 /** `true` while the Event is as the plan read it: same version, same provider snapshot. */
 function unchanged(planned: PlannedEvent, current: ItemRow | null, snapshot: Record<string, unknown> | null): boolean {
   return (
@@ -794,13 +771,14 @@ function unchanged(planned: PlannedEvent, current: ItemRow | null, snapshot: Rec
 }
 
 /**
- * The personal transaction: the Events and the cancelled days must still be as the plan read them, the Events in its
- * calendar and without linked content, their remote states move to the space Events they bind, and the personal Events
- * are removed for good (`removePersonalItems`). The trash purge is locked before any row, the order a purge takes them
- * in, the account calendar before the Events, the order an Event write takes them in, and a series before its
- * exceptions, the order a sync pass takes them in; the binding is held `FOR SHARE` last and must still be the member's
- * active source, so the move never follows an undo. Answers the space Events whose personal Event had an edit still
- * waiting for its push, and the series when the provider does not have a cancelled day yet.
+ * The personal transaction: the Events, the days that go with the series and the cancelled days must still be as the plan
+ * read them, the Events in its calendar and all of them without linked content, the Events' remote states move to the
+ * space Events they bind, and the personal items are removed for good (`removePersonalItems`). The trash purge is locked
+ * before any row, the order a purge takes them in, the account calendar before the Events, the order an Event write takes
+ * them in, and a series before its occurrence items, the order a sync pass takes them in; the binding is held `FOR SHARE`
+ * last and must still be the member's active source, so the move never follows an undo. Answers the space Events whose
+ * personal Event had an edit still waiting for its push, and the series when the provider does not have a cancelled day
+ * yet.
  */
 async function moveToSpace(
   client: PoolClient,
@@ -812,8 +790,13 @@ async function moveToSpace(
   if (ids === null) throw new NotFoundError("Not found");
   await lockTrashPurge(client);
   await lockItemForShare(client, ids.calendarsDatabaseId, plan.calendarItemId);
+  const occurrences = [...plan.exceptions.map((exception) => exception.item), ...plan.plainDays];
+  const locked = await lockEventsForRemoval(client, ids.eventsDatabaseId, [
+    plan.master.item.id,
+    ...occurrences.map((occurrence) => occurrence.id).sort(),
+  ]);
   for (const { planned: event } of writes) {
-    const current = await lockItemById(client, ids.eventsDatabaseId, event.item.id);
+    const current = locked.get(event.item.id) ?? null;
     const state = await getEventRemoteState(client, event.item.id);
     if (!unchanged(event, current, state?.baseSnapshot ?? null)) throw attachOutdated();
     if (state?.calendarItemId !== plan.calendarItemId) throw attachOutdated();
@@ -821,10 +804,18 @@ async function moveToSpace(
   // The member moves an Event to another calendar by its edge alone, which changes no version.
   const calendar = await getEventAccountCalendar(client, ids, plan.master.item.id);
   if (calendar?.calendarItemId !== plan.calendarItemId) throw attachOutdated();
-  const liveExceptions = await listLiveExceptionIds(client, ids.eventsDatabaseId, plan.master.item.id);
-  if (!isDeepStrictEqual(liveExceptions, plan.exceptions.map((exception) => exception.item.id).sort())) {
+  const days = await readSeriesDays(client, ids, plan.master.item.id, plan.calendarItemId);
+  if (days === null || !isDeepStrictEqual(versionsOf(days.plainDays), versionsOf(plan.plainDays))) {
     throw attachOutdated();
   }
+  const plannedIds = plan.exceptions.map((exception) => exception.item.id);
+  if (
+    !isDeepStrictEqual(
+      days.exceptions.map((day) => day.item.id),
+      plannedIds,
+    )
+  )
+    throw attachOutdated();
   // Cancelling an occurrence takes the series row first, which is held here.
   const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, plan.master.item);
   if (!isDeepStrictEqual(cancelledDays, plan.cancelledDays)) throw attachOutdated();
@@ -833,7 +824,7 @@ async function moveToSpace(
   if (binding?.state !== "active" || binding.role !== "sourceOfTruth" || binding.userId !== userId) {
     throw attachOutdated();
   }
-  if (await hasLinkedContent(client, ids.eventsDatabaseId, [plan.master.item.id, ...liveExceptions])) {
+  if (await hasLinkedContent(client, ids, plan.master.item.id, days)) {
     throw attachOutdated();
   }
   // The purge below deletes the push state, and the waiting push then finds nothing to send. A waiting cancellation has
@@ -849,11 +840,11 @@ async function moveToSpace(
     writes.map(({ planned: event, spaceEventId }) => ({ eventItemId: event.item.id, spaceEventId })),
   );
   if (moved !== writes.length) throw attachOutdated();
-  // Exceptions before their series.
+  // The series last.
   await removePersonalItems(
     client,
     ids.eventsDatabaseId,
-    [...writes].reverse().map(({ planned: event }) => event.item.id),
+    [...occurrences.map((occurrence) => occurrence.id), plan.master.item.id],
     attachOutdated,
   );
   return unsent;

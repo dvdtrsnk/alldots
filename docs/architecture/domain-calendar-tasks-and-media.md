@@ -195,10 +195,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   the bound sync for a new exception, copies every member's own values of the series to it (`copyItemMemberValues`)
   except `timelineVisibility`, which a read takes from the series while the occurrence has none. A split copies all of
   them to the new series. The memberships of the members with values are held before the bindings and the series row
-  (`lockMembersWithValues`), the order a membership change takes them in. Nothing is copied later, so what a member sets
-  or clears on an occurrence stays. When a member changes their own `alertMinutes` or `travelMinutes` of the series,
-  every live occurrence item where their value was still the old one takes the new one in the same transaction, a
-  provider's exception included (`seriesOccurrenceFollowPersonalWriteHook`); `response` and `privateNote` do not follow.
+  (`lockMembersWithValues`), the order a membership change takes them in. What a member sets on an occurrence stays:
+  later the pairing of their own copy gives a value only where they have none (*Pairing a copy that existed before*).
+  Only a repeated attach writes over the values the attaching member has, with those of their personal Event (*Who
+  finishes or undoes an attach*). When a member changes their own `alertMinutes` or `travelMinutes` of the series, every
+  live occurrence item
+  where their value was still the old one takes the new one in the same transaction, a provider's exception included
+  (`seriesOccurrenceFollowPersonalWriteHook`); `response` and `privateNote` do not follow.
 - An occurrence item no provider holds follows its series (`calendar/eventOccurrenceFollow.ts`): when a series write
   changes `name`, `type`, `place`, `url`, `description`, `alertMinutes`, `travelMinutes`, `timeFrom`, `timeTo` or the
   series' length, every such live occurrence item whose value was the series' old one takes the new one, in the series
@@ -360,18 +363,27 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   into a space they write in: body `{ spaceId, projectId, privateDetails }`, answer `{ spaceId, eventId }`. `:id` is an
   Event, or an occurrence or exception id of a series, which attaches the whole series. The user is the session's; the
   space must be one where they are an `active` `owner` or `editor` (404 for a non-member, `403 space_read_only` for a
-  viewer). The Event and each live exception of its series must have an `event_remote_state` in one calendar of `kind`
-  `account` that is not `readOnly`, no `Invitations.event` edge, no `transcript`, `actionItems`, `hostedTasks`,
+  viewer). The Event and each live occurrence item of its series must have an `event_remote_state` in one calendar of
+  `kind` `account` that is not `readOnly`, no `Invitations.event` edge, no `transcript`, `actionItems`, `hostedTasks`,
   `completedTasks` or `files` edge and no content on its page; otherwise the answer is `409 event_not_attachable` with
-  `details.reason` `notAccountCalendar`, `readOnlyCalendar`, `invitation` or `linkedContent`. A meeting the account only
+  `details.reason` `notAccountCalendar`, `readOnlyCalendar`, `invitation` or `linkedContent`. An occurrence item without
+  a remote state is no reason to refuse while it is a plain day (`readSeriesDays`, `calendar/seriesDays.ts`), as one
+  that was only opened or that the provider set back to its series is: it is in the series' calendar, has no push that
+  is `pending`, `conflict` or `failed`, its `date` is its `occurrenceDate`, and its `name`, `type`, `place`, `url`,
+  `description`, `timeFrom`, `timeTo`, `timeZone`, length in days, `alertMinutes` and `travelMinutes` are the series'.
+  It goes with the series: the space gets no item for it, and the personal one is removed with the others. Any other one
+  is `notAccountCalendar`. A plain day with an edge of its own is `linkedContent` (`hasLinkedContent`), so that the edge
+  is not lost with it: one the series does not have, on any relation and from either side, as another project, company
+  or person, the same person in another role or the link of a Journal page to that day. The edges to its calendar and to
+  an invitation are judged as above. The `project`, `people` and `company` edges and the Journal links of the series and
+  its exceptions are no reason to refuse and stay behind. A meeting the account only
   attends is an `invitation` too, answered or not and with or without an Invitations item: the master's snapshot makes
   the account an attendee of an event someone else organizes, by the rule that gives a paired copy the role `attendee`
   (`copyRoleOf`, `calendar/sync/syncedInvitations.ts`). `alreadyInSpace` is below. A page has content
   (`docs/pageContent.ts`) when it holds a block other than an empty text one, or an inline database (a trashed one
   included, because the removal would delete it or be refused) or a live subpage hangs under the item (one trashed
-  earlier does not count, because it stays in the trash); a page that was opened and left empty has
-  none. `projectId` is `null` or a live Projects item of the space (`400
-  validation_failed`, `field: projectId`).
+  earlier does not count, because it stays in the trash); a page that was opened and left empty has none. `projectId` is
+  `null` or a live Projects item of the space (`400 validation_failed`, `field: projectId`).
 - An attempt of the attach is three steps, one scope at a time: it reads the space Event an earlier attempt left, then,
   in the member's personal tenant, looks for the bound state and reads and checks the plan; creates or refreshes the
   space Events, their `project` edge and the binding in the space as the member; then, in the personal tenant, moves the
@@ -383,7 +395,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   for an exception else its series', else that of the member's personal tenant. Its values are not converted, so the
   rule, `exceptionDates` and `recurrenceId` hold across a change of the clocks. An all-day Event without a zone stays
   without one. The `exceptionDates` of the space series also name the days of the personal series' trashed occurrence
-  items, which are not copied, at the time the series starts.
+  items, which are not copied, at the time the series starts; a plain day is not among them.
 - **A UID is attached once per space.** The space step first takes the transaction advisory lock
   `space-event-uid:<space id>:<UID>`, before the bindings and any item, and looks for another live, not cancelled
   series master or single Event with the UID. When there is one, or when another member's calendar became the source of
@@ -398,17 +410,23 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     whoever finished it. The move writes it with the binding held `FOR SHARE`, and only while that binding is the member's
     active source, so a space transaction that holds the binding `FOR UPDATE` and finds no bound state (a short read in a
     transaction of its own in the member's tenant) knows that no move is done and none can end before it does.
-  - The personal transaction share-locks the calendar, locks the Events and then takes the binding. It moves nothing when
-    an Event's version, provider snapshot or calendar, the set of live exceptions of the series, its cancelled days, or
-    the choice of private details differs from what the attempt read, or when one has linked content by then: the Event is not removed unless
-    it is as the plan read it. The attach then starts over with a new plan, with at most three attempts in all.
+  - The personal transaction share-locks the calendar, locks the Events `FOR UPDATE` (`lockEventsForRemoval`) and then
+    takes the binding. A link to one of them or a first page text that is not committed by then waits for the end of the
+    transaction, and one of the two fails: the row is gone, or Postgres reports a deadlock. It moves nothing when
+    an Event's version, provider snapshot or calendar, the live exceptions or plain days of the series or the version of
+    one, its cancelled days, or the choice of private details differs from what the attempt read, or when one of the
+    items has linked content, or a plain day an edge of its own, by then: an item is not removed unless it is as the
+    plan read it. The attach then starts
+    over with a new plan, with at most three attempts in all.
   - A repeated space transaction holds the Event's bindings (its `sourceOfTruth` rows, ended ones included, then the
     active ones in id order), looks for the bound state again, and locks the items, a series before its occurrences. It
     starts over when the move is done by then or an item is not at the version the attempt read, so it never overwrites a
-    change made after the attach was finished. It refreshes the content, ends the member's source binding of another
+    change made after the attach was finished. It refreshes the content and gives the member's own values those the
+    personal Events have, ends the member's source binding of another
     calendar when the event was moved in between and makes one for the new calendar, and trashes the occurrence item of an
-    exception the series no longer has. A cancelled Event is trashed, without
-    `description` and `url` when the attach is private, and a new one made under its key.
+    exception the series no longer has. The item of an exception that is a plain day by then is set back to the space
+    series instead, with the member's own values of the personal series, as the trash would cancel the day. A cancelled
+    Event is trashed, without `description` and `url` when the attach is private, and a new one made under its key.
   - The choice of the member's own request applies until one of its space transactions has committed: it gives every
     active binding of the Event, the observers' included, the request's `private_details` (`setEventPrivateDetails`)
     before the content is refreshed, the order in which a sync takes its binding and the item. Its later attempts and the
@@ -433,9 +451,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   tenant names no space Event: it is of an exception whose series is bound anew while the exception's own change has not
   been applied (`bindEventRemoteStates`, `pairOne`), and the next pass takes it for a new exception of the series. In
   the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a series
-  before its exceptions, as a sync pass does, the personal Event is deleted
-  and purged at once, exceptions before their series and all of them trashed before the first is purged, so the trash
-  holds nothing to restore and no purge puts a day on the series that goes too. The page goes with the
+  before its occurrence items, as a sync pass does, the personal Event is deleted
+  and purged at once, exceptions and plain days before their series and all of them trashed before the first is purged,
+  so the trash holds nothing to restore and no purge puts a day on the series that goes too. The page goes with the
   item, so between the delete and the purge of each item its page is checked again (`removePersonalItems`), with the
   item held `FOR UPDATE` and the document's stored rows locked: a first page write, a later one and a new inline
   database (`createDatabase` holds its parent item `FOR KEY SHARE`) either committed before and roll the transaction
@@ -566,25 +584,37 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   with none taking its place. `{ eventId }` first finishes or undoes an attach that a request left between its transactions
   (above).
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
-    space, entered as the member, records the invitation's answer; the personal tenant pairs. The plan lists the
+    space, entered as the member, records the invitation's answer and the copy's alert and travel time; the personal
+    tenant pairs. The plan lists the
     member's `event_remote_state` rows of live account calendars whose `base_snapshot.icalUid` is the Event's `icalUid`
     (series masters and single Events). The pairing transaction takes the tenant's trash purge lock, as
     a purge does before any row, then locks the calendars, then the
-    membership `FOR SHARE` (it writes nothing when the member has left), then the Events, every series before the
-    exceptions, and reads the plan again: a plan that changed fails the job, which the queue retries. Then, as the
+    membership `FOR SHARE` (it writes nothing when the member has left), then the Events as the attach does, every series
+    before its occurrence items, and reads the plan again: a plan that changed, the version of a plain day included, fails the job,
+    which the queue retries. Then, as the
     sync's pairing does, it writes the binding (`attendee` when the account is an attendee of an event someone else
     organizes, else `observer`; `writable` the calendar's `readOnly` negated), moves the remote states to
-    `bound_event_remote_state`, deletes and purges the invitation and the personal Events, exceptions first. Nothing is
-    written to the space Event except the member's `response`, and, the states having moved and the writer being
+    `bound_event_remote_state`, deletes and purges the invitation and the personal Events, plain days and exceptions
+    first. Nothing is written to the space Event except the member's own values (`response`, `alertMinutes` and
+    `travelMinutes`), and, the states having moved and the writer being
     `CALENDAR_BINDING_WRITER`, no push is recorded and no delete reaches the provider. A series pairs with its
     exceptions by `recurrenceId`: each exception's state names the occurrence item of the space series that replaces the
-    same start. A retry, or a second job, finds no copy left, and one after a failure between the space and the personal
-    step writes the same `response` and pairs once.
-  - A copy stays a personal Event, with its remote state and no binding, when it cannot pair as a whole: the Event or an
-    exception has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge or content on its page
-    (as for the attach), the Invitations item linked to the Event has content on its page, or an exception has no state
-    in the same calendar or no occurrence item of the same `recurrenceId` in the space series. Content that commits
-    after the plan was read fails the job like any other changed plan, and its retry leaves the copy personal.
+    same start; a plain day pairs with nothing. A retry, or a second job, finds no copy left, and one after a failure
+    between the space and the personal step writes the same `response`, pairs once and
+    leaves the alert and travel time it finds, whatever the copy has by then.
+  - The `alertMinutes` and `travelMinutes` of the copy become the member's own values in the space, whatever their role,
+    in the transaction that writes their `response` (`writeMemberValues`). It locks the space Event and then its live
+    occurrence items before it reads the member's values, and gives a value only to an item where the member had none of
+    that key: the series first, whose value its occurrence items take over (*Event series and occurrences*), then each
+    paired exception the value of its own copy, an empty one included. Of two copies, the first with a value counts.
+  - A copy stays a personal Event, with its remote state and no binding, when it cannot pair as a whole: the Event or a
+    live occurrence item has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge or content
+    on its page, or a plain day an edge of its own (as for the attach), the Invitations item linked to the Event has
+    content on its page, a live occurrence
+    item is neither an exception with a state in the same calendar nor a plain day (as for the attach), or an exception
+    has no occurrence item of the same `recurrenceId` in the space series. When the pairing
+    transaction finds such content or such an edge that the plan did not, it fails the job like any other changed plan,
+    and the retry leaves the copy personal.
   - **One copy per binding.** In this job, the merge proposals' job and an accept a copy also stays personal when the member has an active binding of the Event, in any role,
     through the copy's calendar, and of two copies with the UID in one calendar only one is paired. Two remote events
     under one binding could not be told apart: the deletion of the second would count as the deletion of the Event. The
@@ -624,9 +654,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     pair read the proposal again after the personal copy, so it answers 404 when the proposal is not open, whatever
     became of the Event, or the member is no longer active in the space; a personal tenant without calendar databases is
     an unexpected error. It answers 409 `event_not_mergeable` with `details.reason` `spaceEventGone`,
-    `linkedContent` (the Event or an exception has a transcript, task or file edge or content on its page, or its
-    invitation has content on its page) or `notPairable` (an exception
-    without a state of the same calendar or an occurrence item of the space series with its `recurrenceId`, an Event
+    `linkedContent` (the Event or a live occurrence item has a transcript, task or file edge or content on its page, a
+    plain day an edge of its own, or its invitation content on its page) or `notPairable` (a live occurrence item that
+    is neither an exception with a
+    state of the same calendar nor a plain day, an exception without an occurrence item of the space series with its
+    `recurrenceId`, an Event
     that is no longer an account calendar's, a calendar through which the member already follows the space Event),
     changing nothing. `POST /api/calendar/merge-proposals/:id/dismiss` marks
     an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.

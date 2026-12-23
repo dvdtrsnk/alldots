@@ -14,7 +14,7 @@ import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
 import { calendarEventPushJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
@@ -41,6 +41,18 @@ import {
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import {
+  changeSeriesDay,
+  inviteGuest,
+  holdRemoteState,
+  linkFromJournal,
+  linkNewItem,
+  linkSeries,
+  makeAttendee,
+  openSeriesDay,
+  OWN_DAY_CHANGES,
+  SERIES_DAY_STATES,
+} from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Attaching an Event of a member's account calendar to a space: what moves, what is refused, the retry after a failure
@@ -617,10 +629,260 @@ describe("attaching an account calendar Event to a space", () => {
     });
   });
 
+  const personal = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.editor.tenantId, fn);
+
+  /** A new series with one exception. */
+  async function newSeries(remoteId: string): Promise<{ master: string; exception: string }> {
+    const at = { timeFrom: "09:00", timeTo: "09:30", timeZone: "Europe/Prague" };
+    world.fake.putEvent(
+      "work",
+      remoteEvent(remoteId, {
+        name: remoteId,
+        date: "2026-12-02",
+        ...at,
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      }),
+    );
+    world.fake.putEvent(
+      "work",
+      remoteEvent(
+        `${remoteId}-1`,
+        { name: `${remoteId}-1`, date: "2026-12-10", ...at, recurrenceId: "2026-12-09T09:00" },
+        { seriesRemoteId: remoteId },
+      ),
+    );
+    await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
+    return {
+      master: await personalEventByRemoteId(remoteId),
+      exception: await personalEventByRemoteId(`${remoteId}-1`),
+    };
+  }
+
+  /** Attaches while `work` is written but not committed, commits it once the attach waits for it, and returns the answer. */
+  async function attachDuring(id: string, work: (client: PoolClient) => Promise<unknown>): Promise<unknown> {
+    const held = await holdTransaction(personal, pool, work);
+    const attached = outcomeOf(attach(id));
+    try {
+      await waitForBackendBlockedBy(admin, held.pid);
+    } finally {
+      held.release();
+    }
+    await held.done;
+    return attached;
+  }
+
+  describe("the stored days of a series", () => {
+    const space = () => spaceEvents(world.space);
+
+    const occurrencesOf = async (masterId: string) =>
+      (await space()).filter((event) => event.properties.seriesId === masterId).map((event) => event.properties.name);
+
+    const personalItems = (ids: string[]) =>
+      count("SELECT count(*)::int AS n FROM items WHERE id = ANY($1::uuid[])", [ids]);
+
+    const open = (seriesId: string, day: string) =>
+      personal(() => openSeriesDay(pool, seriesId, day, world.editor.userId));
+
+    it("go with it when they were only opened: only the exception is stored in the space, and no day is cancelled", async () => {
+      const { master, exception } = await newSeries("opened days");
+      const days = [await open(master, "2026-12-16"), await open(master, "2026-12-23")];
+
+      const { eventId } = await attach(days[0]!);
+
+      expect(await occurrencesOf(eventId)).toEqual(["opened days-1"]);
+      const series = (await space()).find((event) => event.id === eventId);
+      expect(series?.properties.exceptionDates ?? null).toBeNull();
+      expect(
+        await count("SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND properties->>'seriesId' = $2", [
+          world.space,
+          eventId,
+        ]),
+      ).toBe(1);
+      expect(await personalItems([master, exception, ...days])).toBe(0);
+      expect(
+        await count(
+          "SELECT count(*)::int AS n FROM bound_event_remote_state WHERE remote_id IN ('opened days', 'opened days-1')",
+          [],
+        ),
+      ).toBe(2);
+      expect(await pushJobs([master, exception, ...days])).toBe(0);
+    });
+
+    it("go with it when it lasts whole days", async () => {
+      world.fake.putEvent(
+        "work",
+        remoteEvent("offsite", {
+          name: "offsite",
+          date: "2026-12-02",
+          endDate: "2026-12-03",
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        }),
+      );
+      await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
+      const master = await personalEventByRemoteId("offsite");
+      const day = await open(master, "2026-12-16");
+
+      const { eventId } = await attach(master);
+
+      expect(await occurrencesOf(eventId)).toEqual([]);
+      expect(await personalItems([master, day])).toBe(0);
+    });
+
+    it("go with it while their edges are the series', and refuse it when a person has another role or an invitation on one", async () => {
+      const { master } = await newSeries("linked series");
+      const { organizer, guest } = await personal(() => linkSeries(pool, master));
+      const day = await open(master, "2026-12-16");
+      await personal(() => makeAttendee(pool, day, guest));
+      const { master: other } = await newSeries("linked series two");
+      const otherPeople = await personal(() => linkSeries(pool, other));
+      const otherDay = await open(other, "2026-12-16");
+      await personal(() => makeAttendee(pool, otherDay, otherPeople.organizer));
+      const { master: third } = await newSeries("linked series three");
+      const thirdPeople = await personal(() => linkSeries(pool, third));
+      const thirdDay = await open(third, "2026-12-16");
+      await personal(() => inviteGuest(pool, thirdDay, thirdPeople.guest));
+
+      await attach(master);
+      for (const id of [other, third]) {
+        await expect(attach(id)).rejects.toMatchObject({ details: { reason: "linkedContent" } });
+      }
+
+      expect(await personalItems([master, day])).toBe(0);
+      expect(await personalItems([organizer, guest, other, otherDay, third, thirdDay])).toBe(6);
+    });
+
+    it("go with it when the provider set them back to the series", async () => {
+      const { master, exception } = await newSeries("set back");
+      world.fake.deleteEvent("work", "set back-1");
+      await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
+      expect(await personalItems([exception])).toBe(1);
+
+      const { eventId } = await attach(master);
+
+      expect(await occurrencesOf(eventId)).toEqual([]);
+      expect(await personalItems([master, exception])).toBe(0);
+    });
+
+    it("are cancelled in the space when they are in the trash", async () => {
+      const { master } = await newSeries("cancelled day");
+      const day = await open(master, "2026-12-16");
+      await personal(() => chokePoint.softDeleteItem(world.eventsDatabaseId, day));
+
+      const { eventId } = await attach(master);
+
+      expect((await space()).find((event) => event.id === eventId)?.properties.exceptionDates).toEqual([
+        "2026-12-16T09:00",
+      ]);
+    });
+
+    it("refuse it while one of them differs from it in any value, and changes nothing", async () => {
+      const { master } = await newSeries("own values");
+      const day = await open(master, "2026-12-16");
+      const { rows } = await admin.query("SELECT properties FROM items WHERE id = $1", [day]);
+      const opened = z.object({ properties: z.record(z.string(), z.unknown()) }).parse(rows[0]).properties;
+      const before = await footprint();
+
+      for (const change of OWN_DAY_CHANGES) {
+        await personal(() => changeSeriesDay(pool, day, change));
+        await expect(attach(master), JSON.stringify(change)).rejects.toMatchObject({
+          code: "event_not_attachable",
+          details: { reason: "notAccountCalendar" },
+        });
+        expect(await footprint()).toEqual(before);
+        const restored = Object.fromEntries(Object.keys(change).map((key) => [key, opened[key] ?? null]));
+        await personal(() => changeSeriesDay(pool, day, restored));
+      }
+
+      await attach(master);
+      expect(await personalItems([master, day])).toBe(0);
+    });
+
+    it.each(SERIES_DAY_STATES)("with $what answer $attach", async ({ what, make, attach: reason }) => {
+      const { master } = await newSeries(`day with ${what}`);
+      const day = await open(master, "2026-12-16");
+      await personal(() => make(pool, day));
+      const before = await footprint();
+
+      const answer = await outcomeOf(attach(master));
+
+      if (reason === null) {
+        expect(answer).toBe("committed");
+        expect(await personalItems([master, day])).toBe(0);
+      } else {
+        expect(answer).toMatchObject({ code: "event_not_attachable", details: { reason } });
+        expect(await footprint()).toEqual(before);
+      }
+    });
+
+    it.each([
+      {
+        what: "renamed",
+        reason: "notAccountCalendar",
+        write: async (client: PoolClient, id: string) => {
+          await updateItemWithClient(
+            client,
+            { databaseId: world.eventsDatabaseId, itemId: id, propertiesPatch: { name: "Renamed" } },
+            { writer: USER_WRITER, actingUserId: world.editor.userId },
+          );
+        },
+        kept: async (id: string) =>
+          (await count("SELECT count(*)::int AS n FROM items WHERE id = $1 AND properties->>'name' = 'Renamed'", [
+            id,
+          ])) === 1,
+      },
+      {
+        what: "given a page",
+        reason: "linkedContent",
+        write: (client: PoolClient, id: string) => writeFirstPageText(client, id, "Ask about the budget"),
+        kept: async (id: string) =>
+          (await inTenant(world.editor.tenantId, (client) => readPageMarkdown(client, id))).markdown.includes("budget"),
+      },
+      {
+        what: "given a person",
+        reason: "linkedContent",
+        write: (client: PoolClient, id: string) => linkNewItem(client, id, "people"),
+        kept: async (id: string) =>
+          (await count("SELECT count(*)::int AS n FROM item_relations WHERE item_b = $1 OR item_a = $1", [id])) === 2,
+      },
+    ])("refuse it, undone, when one is $what while it is attached", async ({ what, reason, write, kept }) => {
+      const { master, exception } = await newSeries(`day ${what}`);
+      const day = await open(master, "2026-12-16");
+
+      const answer = await attachDuring(master, (client) => write(client, day));
+
+      expect(answer).toMatchObject({ code: "event_not_attachable", details: { reason } });
+      expect(await kept(day)).toBe(true);
+      expect(await personalItems([master, exception, day])).toBe(3);
+      expect((await space()).filter((event) => String(event.properties.name).startsWith(`day ${what}`))).toEqual([]);
+    });
+
+    it("never lose a Journal link that commits after they were judged: the link or the attach fails", async () => {
+      const { master } = await newSeries("late link");
+      const day = await open(master, "2026-12-16");
+      // What the attach waits for once it has judged the days.
+      const held = await holdTransaction(personal, pool, (client) => holdRemoteState(client, master));
+      const attached = outcomeOf(attach(master));
+      let linked: Promise<unknown>;
+      try {
+        const attachPid = await waitForBackendBlockedBy(admin, held.pid);
+        linked = outcomeOf(personal(() => withTransaction(pool, (client) => linkFromJournal(client, day))));
+        await waitForBackendBlockedBy(admin, attachPid);
+      } finally {
+        held.release();
+      }
+      await held.done;
+
+      const outcomes = [await attached, await linked];
+      const linkStays = outcomes[1] === "committed";
+      // The link finds the day gone, or Postgres ends one of the two as a deadlock, which its caller retries.
+      expect(outcomes[linkStays ? 0 : 1]).toMatchObject({ code: expect.stringMatching(/^(23503|40P01)$/) });
+      expect(outcomes[linkStays ? 1 : 0]).toBe("committed");
+      expect(await personalItems([master, day])).toBe(linkStays ? 2 : 0);
+    });
+  });
+
   describe("the page of the Event", () => {
     const note = "Ask about the budget";
-
-    const personal = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(world.editor.tenantId, fn);
 
     /** The personal Event a sync made of a new event of the provider. */
     async function newEvent(remoteId: string): Promise<string> {
@@ -630,33 +892,6 @@ describe("attaching an account calendar Event to a space", () => {
       );
       await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
       return personalEventByRemoteId(remoteId);
-    }
-
-    /** A new series with one exception. */
-    async function newSeries(remoteId: string): Promise<{ master: string; exception: string }> {
-      const at = { timeFrom: "09:00", timeTo: "09:30", timeZone: "Europe/Prague" };
-      world.fake.putEvent(
-        "work",
-        remoteEvent(remoteId, {
-          name: remoteId,
-          date: "2026-12-02",
-          ...at,
-          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
-        }),
-      );
-      world.fake.putEvent(
-        "work",
-        remoteEvent(
-          `${remoteId}-1`,
-          { name: `${remoteId}-1`, date: "2026-12-10", ...at, recurrenceId: "2026-12-09T09:00" },
-          { seriesRemoteId: remoteId },
-        ),
-      );
-      await runAccountSyncPass(pool, world.editor.tenantId, world.accountId, world.fake);
-      return {
-        master: await personalEventByRemoteId(remoteId),
-        exception: await personalEventByRemoteId(`${remoteId}-1`),
-      };
     }
 
     const inlineDatabase = (parentItemId: string) =>
@@ -751,19 +986,6 @@ describe("attaching an account calendar Event to a space", () => {
     });
 
     const hasNote = async (id: string) => (await markdownOf(id)).includes(note);
-
-    /** Attaches while `work` is written but not committed, commits it once the attach waits for it, and returns the answer. */
-    async function attachDuring(id: string, work: (client: PoolClient) => Promise<unknown>): Promise<unknown> {
-      const held = await holdTransaction(personal, pool, work);
-      const attached = outcomeOf(attach(id));
-      try {
-        await waitForBackendBlockedBy(admin, held.pid);
-      } finally {
-        held.release();
-      }
-      await held.done;
-      return attached;
-    }
 
     it.each([
       {

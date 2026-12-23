@@ -45,7 +45,10 @@ const proposals = z.array(
   }),
 );
 const attached = z.object({ spaceId: z.string(), eventId: z.string() });
-const errorBody = z.object({ error: z.object({ code: z.string() }) });
+const errorBody = z.object({
+  error: z.object({ code: z.string(), details: z.record(z.string(), z.unknown()).nullish() }),
+});
+const openedDay = z.object({ id: z.string(), version: z.string() });
 const idRow = z.object({ id: z.string() });
 const offers = z.object({ invitations: z.array(z.object({ id: z.string() })) });
 
@@ -56,7 +59,7 @@ interface Caller {
   headers: Record<string, string>;
 }
 
-type Method = "GET" | "POST";
+type Method = "GET" | "POST" | "PATCH";
 
 describe("event merge proposal routes", () => {
   let adminPool: Pool;
@@ -99,14 +102,19 @@ describe("event merge proposal routes", () => {
     if (!offer) throw new Error("The invitation was not offered");
     expect((await call(member, "POST", `/api/space-invitations/${offer.id}/accept`)).status).toBe(200);
 
-    const names = ["lunch", "dinner"];
+    const names = ["lunch", "dinner", "weekly"];
+    const fieldsOf = (name: string) => ({
+      date: "2026-12-10",
+      timeFrom: "12:00",
+      timeTo: "13:00",
+      ...(name === "weekly" ? { timeZone: "Europe/Prague", recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" } : {}),
+    });
     const [ownerFake, memberFake] = [new FakeCalendarProvider(), new FakeCalendarProvider()];
     for (const fake of [ownerFake, memberFake]) {
       fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
     }
     for (const name of names) {
-      const fields = { name, date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" };
-      ownerFake.putEvent("work", remoteEvent(name, fields));
+      ownerFake.putEvent("work", remoteEvent(name, { name, ...fieldsOf(name) }));
     }
     const ownerAccount = await syncAccountCalendars(runtimePool, owner.tenantId, owner.userId, ownerFake);
     expect(ownerAccount).toEqual(expect.any(String));
@@ -129,10 +137,7 @@ describe("event merge proposal routes", () => {
 
     const memberAccount = await syncAccountCalendars(runtimePool, member.tenantId, member.userId, memberFake);
     for (const name of names) {
-      memberFake.putEvent(
-        "work",
-        remoteEvent(`${name}-b`, { name: name.toUpperCase(), date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" }),
-      );
+      memberFake.putEvent("work", remoteEvent(`${name}-b`, { name: name.toUpperCase(), ...fieldsOf(name) }));
     }
     await runAccountSyncPass(runtimePool, member.tenantId, memberAccount, memberFake);
     await runQueuedMergeProposalJobs(adminPool, runtimePool, member.tenantId);
@@ -252,6 +257,37 @@ describe("event merge proposal routes", () => {
       const again = await call(member, "POST", `/api/calendar/merge-proposals/${proposal("dinner")}/${action}`);
       expect(await refusal(again)).toEqual([404, "not_found"]);
     }
+  });
+
+  it("accepts a series one of whose days was opened, and refuses it while that day has a travel time of its own", async () => {
+    const seriesId = personalEvent("weekly");
+    const opened = await call(member, "POST", `/api/events/series/${seriesId}/occurrences/2026-12-17`);
+    expect(opened.status).toBe(201);
+    let day = openedDay.parse(await opened.json());
+    const dayId = day.id;
+    const setTravel = async (travelMinutes: number | null) => {
+      const patched = await call(member, "PATCH", `/api/items/${dayId}`, {
+        properties: { travelMinutes },
+        ifVersion: day.version,
+      });
+      expect(patched.status).toBe(200);
+      day = openedDay.parse(await patched.json());
+    };
+    const accept = () => call(member, "POST", `/api/calendar/merge-proposals/${proposal("weekly")}/accept`);
+
+    await setTravel(20);
+    const refused = await accept();
+    expect(refused.status).toBe(409);
+    expect(errorBody.parse(await refused.json()).error).toMatchObject({
+      code: "event_not_mergeable",
+      details: { reason: "notPairable" },
+    });
+    expect(await stateOf("weekly")).toBe("open");
+
+    await setTravel(null);
+    const accepted = await accept();
+    expect([accepted.status, await accepted.json()]).toEqual([200, { spaceId, eventId: spaceEvents.get("weekly") }]);
+    for (const id of [seriesId, dayId]) expect((await call(member, "GET", `/api/items/${id}`)).status).toBe(404);
   });
 
   it("accepts a proposal: the personal event is paired into the space event and gone", async () => {

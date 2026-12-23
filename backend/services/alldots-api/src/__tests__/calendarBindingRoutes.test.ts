@@ -44,6 +44,7 @@ const binding = z.object({
 });
 const writeThrough = z.object({ writeThrough: z.boolean() });
 const idList = z.object({ id: z.string() });
+const openedDay = z.object({ id: z.string(), version: z.string() });
 const offers = z.object({ invitations: z.array(z.object({ id: z.string(), role: z.string() })) });
 const databases = z.object({ databases: z.array(z.object({ id: z.string(), key: z.string().nullable() })) });
 const itemList = z.object({
@@ -57,7 +58,7 @@ interface Caller {
   headers: Record<string, string>;
 }
 
-type Method = "GET" | "POST" | "PUT";
+type Method = "GET" | "POST" | "PUT" | "PATCH";
 
 describe("calendar binding routes", () => {
   let adminPool: Pool;
@@ -111,20 +112,22 @@ describe("calendar binding routes", () => {
         }),
       );
     }
-    fake.putEvent(
-      "work",
-      remoteEvent("weekly", {
-        name: "Weekly",
-        date: "2026-12-02",
-        timeFrom: "09:00",
-        timeTo: "09:30",
-        timeZone: "Europe/Prague",
-        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
-      }),
-    );
+    for (const remoteId of ["weekly", "opened"]) {
+      fake.putEvent(
+        "work",
+        remoteEvent(remoteId, {
+          name: "Weekly",
+          date: "2026-12-02",
+          timeFrom: "09:00",
+          timeTo: "09:30",
+          timeZone: "Europe/Prague",
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        }),
+      );
+    }
     fake.putEvent("holidays", remoteEvent("new-year", { name: "New Year", date: "2027-01-01" }));
     await syncAccountCalendars(runtimePool, member.tenantId, member.userId, fake);
-    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "weekly", "new-year"]) {
+    for (const remoteId of ["lunch", "private", "refused", "hosted", "listed", "weekly", "opened", "new-year"]) {
       const { rows } = await adminPool.query<{ id: string }>(
         "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
         [member.tenantId, remoteId],
@@ -332,6 +335,33 @@ describe("calendar binding routes", () => {
       expect(read.status).toBe(200);
       expect(binding.parse(await read.json()).bindings).toMatchObject([{ role: "sourceOfTruth", state: "active" }]);
     }
+  });
+
+  it("attaches a series one of whose days was opened, and refuses it while that day has a travel time of its own", async () => {
+    const seriesId = events.get("opened")!;
+    const opened = await call(member, "POST", `/api/events/series/${seriesId}/occurrences/2026-12-16`);
+    expect(opened.status).toBe(201);
+    let day = openedDay.parse(await opened.json());
+    const dayId = day.id;
+    const setTravel = async (travelMinutes: number | null) => {
+      const patched = await call(member, "PATCH", `/api/items/${dayId}`, {
+        properties: { travelMinutes },
+        ifVersion: day.version,
+      });
+      expect(patched.status).toBe(200);
+      day = openedDay.parse(await patched.json());
+    };
+
+    await setTravel(20);
+    const before = await footprint();
+    expect(await refusal(await attach(member, seriesId))).toEqual([409, "event_not_attachable", "notAccountCalendar"]);
+    expect(await footprint()).toEqual(before);
+
+    await setTravel(null);
+    const response = await attach(member, dayId);
+    expect(response.status).toBe(200);
+    expect(attached.parse(await response.json()).spaceId).toBe(spaceId);
+    for (const id of [seriesId, dayId]) expect((await call(member, "GET", `/api/items/${id}`)).status).toBe(404);
   });
 
   describe("the switch that writes members' changes to the member's calendar", () => {
