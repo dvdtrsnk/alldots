@@ -147,7 +147,7 @@ class ItemDetailsChangesTest : MainDispatcherTest() {
             secondWrite.complete(Unit)
             runCurrent()
             assertEquals("Second", vm.state.value.title)
-            assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+            assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
             vm.close()
         }
 

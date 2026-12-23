@@ -16,6 +16,10 @@ import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -38,6 +42,10 @@ class HttpMailDraftRepository internal constructor(
 
     /** The drafts the last list read, by id. A change of a draft's files need not change its version, so it leaves here. */
     private var listed = emptyMap<String, MailDraft>()
+
+    /** How many changes of files were made here, and which was the last of each draft: a list read before it is stale. */
+    private var fileChanges = 0
+    private val lastFileChange = mutableMapOf<String, Int>()
 
     override suspend fun create(
         fields: MailDraftFields,
@@ -86,6 +94,7 @@ class HttpMailDraftRepository internal constructor(
     /** Reads the drafts of [messages]; one whose version was read before is not read again. */
     private suspend fun readAll(messages: List<ItemDto>): RepositoryResult<List<MailDraft>> {
         val drafts = mutableListOf<MailDraft>()
+        val before = fileChanges
         for (message in messages) {
             val known = listed[message.id]?.takeIf { it.version == message.version }
             when (val answer = if (known == null) read(message.id) else RepositoryResult.Content(known)) {
@@ -94,7 +103,7 @@ class HttpMailDraftRepository internal constructor(
                     if (answer.kind != FailureKind.NOT_FOUND && answer.kind != FailureKind.REJECTED) return answer
             }
         }
-        listed = drafts.associateBy { it.id }
+        listed = drafts.filter { (lastFileChange[it.id] ?: 0) <= before }.associateBy { it.id }
         return RepositoryResult.Content(drafts.sortedByDescending { it.updatedAt })
     }
 
@@ -113,7 +122,11 @@ class HttpMailDraftRepository internal constructor(
     override suspend fun discard(draftId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Delete, draftPath(draftId)).ignoreBody()
 
-    /** The upload comes first; a file the draft then does not take is deleted again, so no stray copy stays in Files. */
+    /**
+     * The upload comes first; a file the draft then refuses is deleted again, also when the caller was cancelled, so no
+     * stray copy stays in Files. Without an answer the draft may have taken the file, so the draft is asked; a file it
+     * does not tell of stays in Files, because the attaching may still go through.
+     */
     override suspend fun attach(draftId: String, file: MailDraftFile): RepositoryResult<MailOutcome<MailDraft>> {
         val uploaded = api.upload(
             "/api/files",
@@ -124,24 +137,55 @@ class HttpMailDraftRepository internal constructor(
             is RepositoryResult.Failure -> return uploaded
             is RepositoryResult.Content -> uploaded.value.id
         }
-        val attached = attachStored(draftId, fileItemId)
-        val taken = attached is RepositoryResult.Content && attached.value is MailOutcome.Done
-        if (!taken) api.send(HttpMethod.Delete, "/api/items/${fileItemId.encodeURLPathPart()}")
+        val attached = withContext(NonCancellable) { attachUploaded(draftId, fileItemId) }
+        currentCoroutineContext().ensureActive()
         return attached
+    }
+
+    private suspend fun attachUploaded(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>> {
+        val answer = sendAttach(draftId, fileItemId)
+        val attached = answer.draftOutcome()
+        val isRefused = answer.isRefused() ||
+            (attached is RepositoryResult.Content && attached.value is MailOutcome.Refused)
+        if (isRefused) api.send(HttpMethod.Delete, "/api/items/${fileItemId.encodeURLPathPart()}")
+        if (isRefused || attached is RepositoryResult.Content) return attached
+        val draft = (read(draftId) as? RepositoryResult.Content)?.value
+        val holdsFile = draft?.attachments.orEmpty().any { it.fileItemId == fileItemId }
+        return if (draft != null && holdsFile) RepositoryResult.Content(MailOutcome.Done(draft)) else attached
     }
 
     override suspend fun attachStored(
         draftId: String,
         fileItemId: String,
-    ): RepositoryResult<MailOutcome<MailDraft>> {
-        val body = buildJsonObject { put("fileItemId", fileItemId) }
-        return api.send(HttpMethod.Post, "${draftPath(draftId)}/attachments", body = body.toString())
-            .draftOutcome().also { listed = listed - draftId }
-    }
+    ): RepositoryResult<MailOutcome<MailDraft>> = sendAttach(draftId, fileItemId).draftOutcome()
 
     override suspend fun detach(draftId: String, fileItemId: String): RepositoryResult<MailOutcome<MailDraft>> =
-        api.send(HttpMethod.Delete, "${draftPath(draftId)}/attachments/${fileItemId.encodeURLPathPart()}")
-            .draftOutcome().also { listed = listed - draftId }
+        changingFiles(draftId) {
+            api.send(HttpMethod.Delete, "${draftPath(draftId)}/attachments/${fileItemId.encodeURLPathPart()}")
+        }.draftOutcome()
+
+    private suspend fun sendAttach(draftId: String, fileItemId: String): ApiResponse {
+        val body = buildJsonObject { put("fileItemId", fileItemId) }
+        return changingFiles(draftId) {
+            api.send(HttpMethod.Post, "${draftPath(draftId)}/attachments", body = body.toString())
+        }
+    }
+
+    /**
+     * Runs [change] of the draft's files to its answer, also when the caller is cancelled, and then forgets the draft as
+     * a list knows it or is just reading it.
+     */
+    private suspend fun changingFiles(draftId: String, change: suspend () -> ApiResponse): ApiResponse {
+        val answer = withContext(NonCancellable) {
+            change().also {
+                fileChanges += 1
+                lastFileChange[draftId] = fileChanges
+                listed = listed - draftId
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        return answer
+    }
 
     override suspend fun send(draftId: String): RepositoryResult<MailOutcome<MailSentDraft>> =
         api.send(HttpMethod.Post, "${draftPath(draftId)}/send", body = "{}").mailOutcome {

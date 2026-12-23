@@ -10,10 +10,13 @@ import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSearchResult
 import cz.alldots.app.domain.MailThreadList
 import cz.alldots.app.domain.MailThreadSummary
+import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncMailThreadList
 import cz.alldots.app.domain.key
+import cz.alldots.app.domain.mailAttempt
+import cz.alldots.app.domain.mailWrite
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive

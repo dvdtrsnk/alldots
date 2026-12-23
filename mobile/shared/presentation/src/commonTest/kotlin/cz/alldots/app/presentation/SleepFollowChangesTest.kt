@@ -37,6 +37,67 @@ class SleepFollowChangesTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a change during a load is read once the load has shown its result`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeSleepRepository(sleepContent(), onePlan, gate = gate)
+        val vm = sleep(repository)
+        vm.onAction(SleepAction.FollowChanges)
+        runCurrent()
+        changes.emit(Unit)
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(1, repository.overviewCalls)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, repository.overviewCalls)
+        assertEquals(listOf("p1"), vm.state.value.plans.map { it.id })
+        vm.close()
+    }
+
+    @Test fun `a retry over a shown overview neither loses a change nor answers over a newer read`() =
+        runTest(dispatcher) {
+            val held = CompletableDeferred<Unit>()
+            val repository = FakeSleepRepository(sleepContent(), sleepUnavailable(), onePlan)
+            val vm = sleep(repository)
+            vm.onAction(SleepAction.FollowChanges)
+            runCurrent()
+            repository.gate = held
+            vm.onAction(SleepAction.Retry)
+            runCurrent()
+            repository.gate = null
+            changes.emit(Unit)
+            runCurrent()
+            held.complete(Unit)
+            runCurrent()
+            assertEquals(SleepPhase.READY, vm.state.value.phase)
+            assertEquals(listOf("p1"), vm.state.value.plans.map { it.id })
+            vm.close()
+        }
+
+    @Test fun `a write during a retry stops the older read and is read after itself`() = runTest(dispatcher) {
+        for (isRefused in listOf(false, true)) {
+            val held = CompletableDeferred<Unit>()
+            val repository = FakeSleepRepository(sleepContent(), sleepUnavailable(), onePlan)
+            if (isRefused) repository.writeAnswer = sleepUnavailable()
+            val vm = sleep(repository)
+            runCurrent()
+            repository.gate = held
+            vm.onAction(SleepAction.Retry)
+            runCurrent()
+            repository.gate = null
+            vm.onAction(SleepAction.SetSwitch(SleepSwitch.MUTE_SEMP, false))
+            vm.onAction(SleepAction.CommitSettings)
+            runCurrent()
+            held.complete(Unit)
+            runCurrent()
+            assertEquals(SleepPhase.READY, vm.state.value.phase)
+            assertEquals(isRefused, vm.state.value.saveFailed)
+            assertEquals(listOf("p1"), vm.state.value.plans.map { it.id })
+            vm.close()
+        }
+    }
+
     @Test fun `a change keeps an open editor and a switch that is not written and shows no waiting`() =
         runTest(dispatcher) {
             val vm = sleep(FakeSleepRepository(sleepContent(), onePlan))

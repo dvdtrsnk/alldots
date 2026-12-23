@@ -7,7 +7,10 @@ import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailThreadDetail
+import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
+import cz.alldots.app.domain.mailWrite
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -115,6 +118,7 @@ class MailThreadViewModel internal constructor(
     }
 
     private fun leave() {
+        if (left) return
         left = true
         emit(MailThreadEffect.Close)
     }

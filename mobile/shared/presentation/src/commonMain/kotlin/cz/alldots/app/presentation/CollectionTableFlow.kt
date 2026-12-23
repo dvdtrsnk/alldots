@@ -5,7 +5,7 @@ import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
-import cz.alldots.app.domain.ValueKind
+import cz.alldots.app.domain.canWrite
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -69,12 +69,10 @@ internal class CollectionTableFlow(
         if (current == null || key == null) return
         val database = current.opened.database
         val items = ids.mapNotNull(current::item)
-        val writable = items.filter { it.origins[key]?.kind != ValueKind.DERIVED }
-        val isOwn = database.property(key)?.system == false
-        if (!isOwn || writable.size < items.size) {
-            host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
-        }
-        val changing = writable.filter { isOwn && it.values[key] != changes[key] }
+        val property = database.property(key)
+        val writable = items.filter { property != null && it.canWrite(property) }
+        if (writable.size < items.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
+        val changing = writable.filter { it.values[key] != changes[key] }
         val (written, free) = changing.partition { it.id in edited }
         written.forEach { item ->
             val now = edited.getValue(item.id)
@@ -111,9 +109,9 @@ internal class CollectionTableFlow(
             } finally {
                 // A retry of the collection cancels the write; nothing waits for it any more.
                 items.forEach { edited.remove(it.id) }
+                // What went through can be taken back also then. The last change of an item is taken back first.
+                undo?.record(UndoKind.EDIT_ITEM, undone.reversed(), redone)
             }
-            // The last change of an item is taken back first.
-            undo?.record(UndoKind.EDIT_ITEM, undone.reversed(), redone)
         }
 
     /** Writes [change] of [held] and shows what came of it: the item as saved, or for `null` as it was before. */
@@ -139,10 +137,12 @@ internal class CollectionTableFlow(
     /** Runs [work] with the ids of [items] once nothing writes them any more. */
     private fun afterWrites(items: List<CollectionItem>, work: (List<String>) -> Unit) {
         if (items.isEmpty()) return
-        host.scope.launch {
-            items.forEach { writing.finished(it.id) }
-            work(items.map { it.id })
-        }
+        writing.waits(
+            host.scope.launch {
+                items.forEach { writing.finished(it.id) }
+                work(items.map { it.id })
+            },
+        )
     }
 
     private fun delete(ids: List<String>) {
@@ -154,15 +154,18 @@ internal class CollectionTableFlow(
         show(current.withItems(current.items.filter { it.id !in gone }))
         start(items) {
             val deleted = mutableListOf<String>()
-            for (item in items) {
-                val answered = answer { writes.delete(item.id) }
-                currentCoroutineContext().ensureActive()
-                when (answered) {
-                    is Answer.Done -> deleted += item.id
-                    is Answer.Rejected -> host.update { it.copy(writeFailure = Failed(answered.kind)) }
+            try {
+                for (item in items) {
+                    val answered = answer { writes.delete(item.id) }
+                    currentCoroutineContext().ensureActive()
+                    when (answered) {
+                        is Answer.Done -> deleted += item.id
+                        is Answer.Rejected -> host.update { it.copy(writeFailure = Failed(answered.kind)) }
+                    }
                 }
+            } finally {
+                undo?.deleted(deleted)
             }
-            undo?.deleted(deleted)
             // An item that was refused comes back in its place, and a tree follows the projects that lost a parent.
             change { this }
         }

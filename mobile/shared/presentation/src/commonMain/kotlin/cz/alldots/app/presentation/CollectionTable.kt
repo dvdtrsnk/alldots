@@ -6,6 +6,8 @@ import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.SortSpec
+import cz.alldots.app.domain.canWrite
+import cz.alldots.app.domain.isWritable
 
 /**
  * One property of the collection as a column of a table. [editable] is false for a property the system or a module
@@ -90,7 +92,7 @@ private fun CollectionProperty.toColumn(): CollectionColumn? = fieldKind()?.let 
         kind = field,
         options = optionViews(),
         system = system,
-        editable = !system && field != FieldKind.FILE,
+        editable = isWritable(),
         sortable = kind in SORTABLE_KINDS,
     )
 }
@@ -100,7 +102,7 @@ private fun CollectionItem.cellOf(property: CollectionProperty): CollectionCell 
     return CollectionCell(
         propertyKey = property.key,
         content = contentOf(property, values[property.key]),
-        editable = !property.system && property.fieldKind() != FieldKind.FILE && origin?.kind != OriginKind.DERIVED,
+        editable = canWrite(property),
         origin = origin,
     )
 }

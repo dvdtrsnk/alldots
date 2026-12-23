@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive

@@ -92,6 +92,58 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `no change is taken before the settings asked for have been read`() = runTest(dispatcher) {
+        device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+        wake.changeSettings { WakeSettings(requiresCode = false, codes = listOf("somebody else's")) }
+        val changes = listOf(
+            WakeSettingsAction.SetRequiresCode(true),
+            WakeSettingsAction.AddCode("3"),
+            WakeSettingsAction.RemoveCode("somebody else's"),
+        )
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeSleepRepository(sleepUnavailable(), sleepContent(), gate = gate)
+        val vm = viewModel(repository)
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        changes.forEach(vm::onAction)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.loaded)
+        vm.onAction(WakeSettingsAction.DismissFailure)
+        changes.forEach(vm::onAction)
+        runCurrent()
+        assertEquals(WakeSettingsFailure.READ_FAILED, vm.state.value.failure)
+        assertEquals(emptyList(), repository.settingsWrites)
+        assertEquals(listOf("somebody else's"), wake.settings.value.codes)
+
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        vm.onAction(WakeSettingsAction.AddCode("3"))
+        runCurrent()
+        assertEquals(listOf("3"), repository.settingsWrites.single().wakeCodes)
+        vm.close()
+    }
+
+    @Test fun `a read that a change stopped runs after the write also when that is refused`() = runTest(dispatcher) {
+        device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+        val told = sleepContent(sleepOverview(settings = sleepSettings().copy(wakeCodes = listOf("1"))))
+        val repository = FakeSleepRepository(sleepContent(), told, writeAnswer = sleepUnavailable())
+        val vm = viewModel(repository)
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        val read = CompletableDeferred<Unit>()
+        repository.gate = read
+        changes.emit(Unit)
+        runCurrent()
+        vm.onAction(WakeSettingsAction.AddCode("3"))
+        read.complete(Unit)
+        runCurrent()
+
+        assertEquals(WakeSettingsFailure.SAVE_FAILED, vm.state.value.failure)
+        assertEquals(listOf("1"), vm.state.value.codes)
+        vm.close()
+    }
+
     @Test fun `codes the server tells behind the kept answer are shown before one is added to them`() =
         runTest(dispatcher) {
             device.authorization = DeviceAlarmAuthorization.UNSUPPORTED

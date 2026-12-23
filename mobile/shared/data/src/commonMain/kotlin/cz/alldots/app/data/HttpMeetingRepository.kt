@@ -11,6 +11,10 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -46,8 +50,9 @@ internal data class MeetingSuggestionDto(
 )
 
 /**
- * The tasks of an event over the event routes of the server. A task is made in the tasks database and then put
- * into the event by the route of its own (the server takes `Tasks.hostEvents` from no item write), and finished through the same item write the Podrobnosti sheet uses.
+ * The tasks of an event over the event routes of the server. A task is made in the tasks database and then put into the
+ * event by the route of its own, because the server takes `Tasks.hostEvents` from no item write; it is finished through
+ * the same item write the Podrobnosti sheet uses.
  */
 internal class HttpMeetingRepository(
     private val api: AuthenticatedApi,
@@ -70,14 +75,32 @@ internal class HttpMeetingRepository(
                 found.map { MeetingSuggestion(it.transcriptId, it.actionItemId, it.text, it.ownerLabel, it.due) }
             }
 
-    override suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit> =
-        items.databaseId(WorkKeys.TASKS).then { database ->
+    override suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit> {
+        val made = items.databaseId(WorkKeys.TASKS).then { database ->
             val properties = buildJsonObject {
                 put(WorkKeys.NAME, title)
                 put(WorkKeys.STATUS, "notDone")
             }
             writes.create(database, properties)
-        }.then { task -> api.send(HttpMethod.Put, "/api/tasks/${task.id}/host-events/$eventId").ignoreBody() }
+        }
+        // A task that was made must not stay outside the event because the screen closed.
+        val hosted = withContext(NonCancellable) { made.then { task -> host(eventId, task.id) } }
+        currentCoroutineContext().ensureActive()
+        return hosted
+    }
+
+    /**
+     * Puts the task just made into the event. A task the server refuses there is deleted again. Without an answer the
+     * server may have taken it, so the event is asked; a task the event does not tell of stays in the tasks database.
+     */
+    private suspend fun host(eventId: String, taskId: String): RepositoryResult<Unit> {
+        val put = api.send(HttpMethod.Put, "/api/tasks/$taskId/host-events/$eventId")
+        val hosted = put.ignoreBody()
+        if (put.isRefused()) writes.delete(taskId)
+        if (put.isRefused() || hosted is RepositoryResult.Content) return hosted
+        val found = (tasks(eventId) as? RepositoryResult.Content)?.value.orEmpty()
+        return if (found.any { it.id == taskId }) RepositoryResult.Content(Unit) else hosted
+    }
 
     override suspend fun setDone(taskId: String, done: Boolean): RepositoryResult<Unit> =
         details.load(ItemKind.TASK, taskId).then { task -> details.update(task, ItemChange.Done(done)) }.map { }

@@ -27,7 +27,10 @@ interface MeetingRepository {
 
     suspend fun suggestions(eventId: String): RepositoryResult<List<MeetingSuggestion>>
 
-    /** Makes a task of [title] that the event hosts. */
+    /**
+     * Makes a task of [title] that the event hosts. A refusal leaves no task behind; after a failure with no answer from
+     * the server ([cz.alldots.app.core.FailureKind.UNAVAILABLE]) the task may have been made without the event.
+     */
     suspend fun addTask(eventId: String, title: String): RepositoryResult<Unit>
 
     suspend fun setDone(taskId: String, done: Boolean): RepositoryResult<Unit>

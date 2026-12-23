@@ -12,6 +12,8 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.WorkItem
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -157,6 +159,81 @@ class HttpMeetingRepositoryTest {
         val host = recorder.requests.last()
         assertEquals(HttpMethod.Put, host.method)
         assertEquals("/api/tasks/new/host-events/e1", host.url.encodedPath)
+    }
+
+    /** The calls after the task was made, when the server answers the hosting with [answer] and lists [hosted]. */
+    private suspend fun afterHosting(
+        answer: HttpStatusCode,
+        hosted: String,
+    ): Pair<RepositoryResult<Unit>, List<String>> {
+        val failing = Recorder { request ->
+            when (request.url.encodedPath) {
+                "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
+                "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
+                "/api/tasks/new/host-events/e1" -> json("{}", answer)
+                "/api/events/e1/tasks" -> json("""{"tasks":[$hosted]}""")
+                else -> json("{}")
+            }
+        }
+        val result = repository(failing).addTask("e1", "Book room")
+        return result to failing.requests.drop(3).map { "${it.method.value} ${it.url.encodedPath}" }
+    }
+
+    @Test
+    fun `a task the event refuses is deleted again`() = runTest {
+        val refusals = mapOf(
+            HttpStatusCode.NotFound to FailureKind.NOT_FOUND,
+            HttpStatusCode.UnprocessableEntity to FailureKind.REJECTED,
+        )
+        for ((status, kind) in refusals) {
+            assertEquals(
+                RepositoryResult.Failure(kind) to listOf("DELETE /api/items/new"),
+                afterHosting(status, hosted = ""),
+            )
+        }
+    }
+
+    @Test
+    fun `a hosting without a clear answer asks the event and deletes nothing`() = runTest {
+        val asked = listOf("GET /api/events/e1/tasks")
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to asked,
+            afterHosting(HttpStatusCode.BadGateway, hosted = ""),
+        )
+        assertEquals(
+            RepositoryResult.Content(Unit) to asked,
+            afterHosting(HttpStatusCode.BadGateway, """{"taskId":"new","state":{"kind":"open"}}"""),
+        )
+    }
+
+    @Test
+    fun `a task that was made is put into the event also when the caller is gone`() = runTest {
+        val made = CompletableDeferred<Unit>()
+        val hosting = CompletableDeferred<Unit>()
+        val server = Recorder { request ->
+            when (request.url.encodedPath) {
+                "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
+                "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
+                "/api/tasks/new/host-events/e1" -> {
+                    made.complete(Unit)
+                    hosting.await()
+                    json("{}", HttpStatusCode.NotFound)
+                }
+                else -> json("{}")
+            }
+        }
+        var answered = false
+        val adding = launch {
+            repository(server).addTask("e1", "Book room")
+            answered = true
+        }
+        made.await()
+        adding.cancel()
+        hosting.complete(Unit)
+        adding.join()
+
+        assertEquals("/api/items/new", server.requests.last().url.encodedPath)
+        assertEquals(false, answered)
     }
 
     @Test

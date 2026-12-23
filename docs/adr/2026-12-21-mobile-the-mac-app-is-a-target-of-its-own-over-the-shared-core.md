@@ -43,6 +43,12 @@ values, so a second UI repeats no rule.
   for what the test or preview is about, and for every other place the real, signed-out model over a session kept in
   memory. A page builds many models, and a script for each would only repeat what the real one answers anyway. Neither
   reaches the network or a store on the disk.
+- The Mac's note editor is a text view of its own over the shared note, by the split of
+  [[2026-11-19-apple-apps-edit-pages-with-a-native-note-editor]]: what a paste, a Markdown prefix or mark, a fold, an
+  indent or a drop does to the blocks is decided in Kotlin (`NotePastedText`, `NoteInlineMarks`, `NoteOutline`), and
+  the Mac code reads the pasteboard and draws. Two results differ from the iPhone on purpose, as a Mac is where text
+  comes from other apps and is typed with marks: a paste keeps its formats (Paste and Match Style leaves them out), and
+  a closing Markdown mark formats the text it ends. The iPhone asks for neither.
 - One composition, with one Kotlin SDK, serves all windows of the Mac app; each window has its own navigation. The
   iPhone app keeps one composition per scene.
 - The String Catalog of a Mac module names its own keys (`catalogDefinesKeys` in the architecture policy), each with

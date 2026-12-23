@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.InboxApproval
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardStatus
@@ -8,7 +9,7 @@ import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxRisk
 import cz.alldots.app.domain.InboxValue
-import kotlinx.serialization.SerializationException
+import cz.alldots.app.domain.RepositoryResult
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -149,10 +150,14 @@ private fun JsonObject?.toUserValues(): Map<String, InboxValue> {
 internal fun InboxItemDto.outcome(): InboxOutcome? = results.outcome()
 
 /** The outcome the card item itself keeps once it is confirmed; `null` for a card that is not. */
-internal fun InboxItemDto.storedOutcome(): InboxOutcome? = try {
-    (properties["results"] as? JsonArray)?.let { ApiJson.decodeFromJsonElement<List<InboxResultDto>>(it) }?.outcome()
-} catch (_: SerializationException) {
-    null
+internal fun InboxItemDto.storedOutcome(): RepositoryResult<InboxOutcome?> {
+    val stored = properties["results"]
+    return try {
+        val results = stored?.let { ApiJson.decodeFromJsonElement<List<InboxResultDto>?>(it) }
+        RepositoryResult.Content(results?.outcome())
+    } catch (_: IllegalArgumentException) {
+        RepositoryResult.Failure(FailureKind.INVALID_DATA)
+    }
 }
 
 private fun List<InboxResultDto>.outcome(): InboxOutcome? =

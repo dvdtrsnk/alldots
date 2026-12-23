@@ -302,33 +302,62 @@ class FakeSempApprovalRepository : SempApprovalRepository {
     var pending = mutableListOf(sempApproval())
     var decided = mutableListOf<SempApproval>()
     var listAnswer: RepositoryResult<SempApprovalsPage>? = null
+    var decideGate: CompletableDeferred<Unit>? = null
     var decideAnswer: RepositoryResult<SempApproval?> =
         RepositoryResult.Content(
             sempApproval(status = SempApprovalStatus.APPROVED, execution = SempApprovalExecution.QUEUED),
         )
     val getAnswers = mutableListOf<RepositoryResult<SempApproval>>()
     var getCalls = 0
+
+    /** The next read of one request waits for it before it answers. */
+    var holdNextGet: CompletableDeferred<Unit>? = null
     val decisions = mutableListOf<Pair<String, Boolean>>()
     val listCalls = mutableListOf<Pair<Boolean, String?>>()
     var listDelay = 0L
 
+    /** The next list, or count, waits for it and then answers what the server held when it was asked. */
+    var holdNextList: CompletableDeferred<Unit>? = null
+    var holdNextCount: CompletableDeferred<Unit>? = null
+
     override suspend fun list(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage> {
         listCalls += pending to cursor
+        holdNextList?.let { gate ->
+            holdNextList = null
+            val asked = answer(pending)
+            gate.await()
+            return asked
+        }
         delay(listDelay)
-        return listAnswer ?: RepositoryResult.Content(SempApprovalsPage(if (pending) this.pending else decided, null))
+        return answer(pending)
     }
 
-    override suspend fun pendingCount(): RepositoryResult<Int> = RepositoryResult.Content(pending.size)
+    private fun answer(pending: Boolean): RepositoryResult<SempApprovalsPage> = listAnswer
+        ?: RepositoryResult.Content(SempApprovalsPage((if (pending) this.pending else decided).toList(), null))
+
+    override suspend fun pendingCount(): RepositoryResult<Int> {
+        val asked = pending.size
+        holdNextCount?.let { gate ->
+            holdNextCount = null
+            gate.await()
+        }
+        return RepositoryResult.Content(asked)
+    }
 
     override suspend fun get(approvalId: String): RepositoryResult<SempApproval> {
         val answer = getAnswers.getOrNull(getCalls) ?: getAnswers.lastOrNull()
             ?: RepositoryResult.Content(pending.first { it.id == approvalId })
         getCalls += 1
+        holdNextGet?.let { gate ->
+            holdNextGet = null
+            gate.await()
+        }
         return answer
     }
 
     override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval?> {
         decisions += approvalId to approve
+        decideGate?.await()
         return decideAnswer
     }
 }

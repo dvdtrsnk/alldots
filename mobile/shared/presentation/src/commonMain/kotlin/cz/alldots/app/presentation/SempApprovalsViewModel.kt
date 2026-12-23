@@ -64,10 +64,11 @@ sealed interface SempApprovalsEffect {
  */
 class SempApprovalsViewModel internal constructor(
     private val list: ListSempApprovals,
-    private val count: CountSempApprovals,
+    count: CountSempApprovals,
     private val approvalFlow: SempApprovalFlow,
     approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempApprovalsState, SempApprovalsAction, SempApprovalsEffect>(SempApprovalsState()) {
+    private val counts = SempApprovalCounts(count)
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private var cursor: String? = null
@@ -75,6 +76,9 @@ class SempApprovalsViewModel internal constructor(
     /** A refresh asked for while the list was being read, which runs after it. */
     private var refreshesAgain = false
     private val decisions = mutableMapOf<String, Job>()
+
+    /** How often a decision moved on; a page whose read began before it last did shows what was before the decision. */
+    private var decisionSteps = 0
 
     init {
         load()
@@ -112,9 +116,8 @@ class SempApprovalsViewModel internal constructor(
         moreJob?.cancel()
         update { it.copy(phase = SempApprovalsPhase.LOADING, failure = null, loadingMore = false) }
         loadJob = viewModelScope.launch {
-            val page = guarded { list(state.value.tab == SempApprovalsTab.PENDING, null) }
-            val pending = guarded { count() }
-            currentCoroutineContext().ensureActive()
+            val (page, count) = readNewest()
+            val pending = counts.take(count)
             when (page) {
                 is RepositoryResult.Content -> {
                     cursor = page.value.nextCursor
@@ -122,7 +125,7 @@ class SempApprovalsViewModel internal constructor(
                         it.copy(
                             phase = SempApprovalsPhase.READY,
                             items = page.value.rows.map { row -> row.toItem() },
-                            pendingCount = (pending as? RepositoryResult.Content)?.value ?: it.pendingCount,
+                            pendingCount = pending ?: it.pendingCount,
                             hasMore = cursor != null,
                         )
                     }
@@ -131,6 +134,17 @@ class SempApprovalsViewModel internal constructor(
                 null -> update { it.copy(phase = SempApprovalsPhase.ERROR, failure = null) }
             }
             readDone()
+        }
+    }
+
+    /** The newest requests of the tab and how many wait, read again when a decision moved on during the read. */
+    private suspend fun readNewest(): Pair<RepositoryResult<SempApprovalsPage>?, SempApprovalCount?> {
+        while (true) {
+            val before = decisionSteps
+            val page = guarded { list(state.value.tab == SempApprovalsTab.PENDING, null) }
+            val count = counts.read()
+            currentCoroutineContext().ensureActive()
+            if (before == decisionSteps) return page to count
         }
     }
 
@@ -150,11 +164,9 @@ class SempApprovalsViewModel internal constructor(
         moreJob?.cancel()
         update { it.copy(loadingMore = false) }
         loadJob = viewModelScope.launch {
-            val page = guarded { list(state.value.tab == SempApprovalsTab.PENDING, null) }
-            val pending = guarded { count() }
-            currentCoroutineContext().ensureActive()
+            val (page, count) = readNewest()
             (page as? RepositoryResult.Content)?.value?.let(::adoptNewest)
-            update { it.copy(pendingCount = (pending as? RepositoryResult.Content)?.value ?: it.pendingCount) }
+            counts.take(count)?.let { pending -> update { it.copy(pendingCount = pending) } }
             readDone()
         }
     }
@@ -170,7 +182,8 @@ class SempApprovalsViewModel internal constructor(
             val isOlder = page.nextCursor != null && oldest != null && item.requestedAt <= oldest
             item.id !in ids && (isOlder || waits && item.decision != SempDecisionState.PENDING)
         }
-        if (kept.none { it.requestedAt <= oldest.orEmpty() }) cursor = page.nextCursor
+        // Without older pages on the server, what is kept was decided here, and there is nothing more to read.
+        if (page.nextCursor == null || kept.none { it.requestedAt <= oldest.orEmpty() }) cursor = page.nextCursor
         update {
             it.copy(items = (newest + kept).sortedByDescending { item -> item.requestedAt }, hasMore = cursor != null)
         }
@@ -186,7 +199,7 @@ class SempApprovalsViewModel internal constructor(
             if (result is RepositoryResult.Content) {
                 cursor = result.value.nextCursor
                 val more = result.value.rows.map { row -> row.toItem() }
-                update { it.copy(items = it.items + more, hasMore = cursor != null) }
+                update { it.copy(items = (it.items + more).distinctBy { item -> item.id }, hasMore = cursor != null) }
             }
             update { it.copy(loadingMore = false) }
         }
@@ -195,21 +208,18 @@ class SempApprovalsViewModel internal constructor(
     private fun decide(approvalId: String, approve: Boolean) {
         if (item(approvalId) == null || decisions[approvalId]?.isActive == true) return
         decisions[approvalId] = viewModelScope.launch {
+            var last: SempApprovalUpdate? = null
             approvalFlow.run(approvalId, approve) { change ->
                 update { current ->
                     current.copy(items = current.items.map { if (it.id == approvalId) it.after(change) else it })
                 }
-                if (change !is SempApprovalUpdate.Deciding) recount()
+                if (change != last) decisionSteps += 1
+                last = change
+                // A decision changes at once how many wait.
+                if (change !is SempApprovalUpdate.Deciding) {
+                    launch { counts.newest()?.let { waiting -> update { it.copy(pendingCount = waiting) } } }
+                }
             }
-        }
-    }
-
-    /** Reads how many requests wait, which a decision changes at once. */
-    private fun recount() {
-        viewModelScope.launch {
-            val pending = guarded { count() }
-            currentCoroutineContext().ensureActive()
-            (pending as? RepositoryResult.Content)?.let { result -> update { it.copy(pendingCount = result.value) } }
         }
     }
 }

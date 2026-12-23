@@ -60,7 +60,7 @@ data class WakeSettingsState(
 sealed interface WakeSettingsAction {
     /**
      * Reads the settings from the server, for a device that no sync of the alarms keeps in step. Until it answered,
-     * this device's copy can be anything, and a change would write it over the server's.
+     * this device's copy can be anything, and a change would write it over the server's, so none is taken.
      */
     data object Load : WakeSettingsAction
 
@@ -94,7 +94,7 @@ class WakeSettingsViewModel internal constructor(
     private var loading: Job? = null
     private var follows = false
 
-    /** Whether a read was asked for while a change was written; it runs after the write. */
+    /** Whether a read was asked for while a change was written, or stopped by one; it runs after the write. */
     private var loadWaits = false
 
     init {
@@ -160,8 +160,18 @@ class WakeSettingsViewModel internal constructor(
         }
     }
 
+    /**
+     * Changes the settings; on a screen that asked for the server's, only once it has them, because what it would write
+     * before is this device's copy.
+     */
     private fun change(transform: (WakeSettings) -> WakeSettings) {
-        // A read that began before the change would bring back what was before it.
+        val isReading = loading?.isActive == true
+        if (follows && !state.value.loaded) {
+            if (!isReading) update { it.copy(failure = WakeSettingsFailure.READ_FAILED) }
+            return
+        }
+        // A read that began before the change would bring back what was before it, so it runs after the write.
+        if (isReading) loadWaits = true
         loading?.cancel()
         if (wanted == null) held = wake.settings.value
         val next = transform(wanted ?: wake.settings.value)

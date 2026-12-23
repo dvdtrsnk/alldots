@@ -38,8 +38,8 @@ object PointerScheduling {
 
     /**
      * Drags [edge] of an item to [rawMinutes] (snapped) of [day]: an event stretches over midnight and over days, and
-     * without [rawMinutes], or when it lasts all day, by whole days. The two edges stay a step, or a day, apart. A
-     * task stays on its day.
+     * without [rawMinutes], or when it lasts all day, by whole days. The end stays behind the start: a step behind it
+     * when a time is dragged. A task stays on its day.
      */
     fun stretch(
         kind: CalendarEntryKind,
@@ -74,10 +74,14 @@ object PointerScheduling {
         }
     }
 
+    /** An item that ends at an earlier time of day than it starts, or at the same one, keeps a midnight between them. */
     private fun stretchDays(schedule: CalendarSchedule, edge: ScheduleEdge, day: CalendarDay): CalendarSchedule {
         val last = schedule.endDate ?: schedule.date
-        val first = if (edge == ScheduleEdge.START) minOf(day, last) else schedule.date
-        val end = if (edge == ScheduleEdge.END) maxOf(day, schedule.date) else last
+        val from = schedule.timeFrom
+        val to = schedule.timeTo
+        val apart = if (from != null && to != null && to.minutes <= from.minutes) 1 else 0
+        val first = if (edge == ScheduleEdge.START) minOf(day, last.plusDays(-apart)) else schedule.date
+        val end = if (edge == ScheduleEdge.END) maxOf(day, schedule.date.plusDays(apart)) else last
         return schedule.copy(date = first, endDate = end.takeIf { it > first })
     }
 

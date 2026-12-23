@@ -2,8 +2,10 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailAddress
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -161,5 +163,32 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
             assertEquals(null, vm.state.value.draft)
             vm.close()
         }
+    }
+
+    @Test fun `an older read of the offered draft never replaces a newer one or a sent one`() = runTest(dispatcher) {
+        val old = CompletableDeferred<Unit>()
+        val drafts = ScriptedMailDraftRepository(
+            read = MailCall(
+                answersLate(old, RepositoryResult.Content(mailDraft())),
+                mailContent(mailDraft(body = "Nově", version = "v2")),
+                answersLate(old, RepositoryResult.Content(mailDraft(body = "Nově", version = "v2"))),
+            ),
+        )
+        val vm = factory(drafts).threadViewModel("t1")
+        runCurrent()
+        vm.onAction(MailThreadAction.ShowDraft("d1"))
+        runCurrent()
+        vm.onAction(MailThreadAction.ShowDraft("d1"))
+        runCurrent()
+        assertEquals("Nově", vm.state.value.draft?.body)
+        vm.onAction(MailThreadAction.ShowDraft("d1"))
+        runCurrent()
+        vm.onAction(MailThreadAction.SendDraft("Nově"))
+        runCurrent()
+        old.complete(Unit)
+        runCurrent()
+
+        assertEquals(MailSendPhase.SENT to null, vm.state.value.let { it.sendPhase to it.draft })
+        vm.close()
     }
 }

@@ -10,6 +10,7 @@ import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncTopic
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -72,6 +73,23 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
         assertEquals(1, vm.state.value.badge)
 
         sync.raise(setOf(SyncTopic.APPROVALS))
+        runCurrent()
+        assertEquals(2, vm.state.value.badge)
+        vm.close()
+    }
+
+    @Test fun `an older count that answers last does not replace the newer one`() = runTest(dispatcher) {
+        val approvals = FakeSempApprovalRepository()
+        val older = CompletableDeferred<Unit>()
+        approvals.holdNextCount = older
+        val vm = bubble(approvals = approvals)
+        runCurrent()
+        approvals.pending += sempApproval("ap2")
+        vm.onAction(SempBubbleAction.Refresh)
+        runCurrent()
+        assertEquals(2, vm.state.value.badge)
+
+        older.complete(Unit)
         runCurrent()
         assertEquals(2, vm.state.value.badge)
         vm.close()

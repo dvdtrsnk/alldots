@@ -7,20 +7,6 @@ import cz.alldots.app.domain.MailSyncStatus
 import cz.alldots.app.domain.MailThreadList
 import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.MailThreadSummary
-import cz.alldots.app.domain.RepositoryResult
-import kotlinx.coroutines.CancellationException
-
-/**
- * Runs a repository call and answers `null` when it crashed with an exception nobody expects, so that the screen can
- * show an error without a failure kind. Cancellation is never turned into an answer.
- */
-internal suspend fun <T> mailAttempt(call: suspend () -> RepositoryResult<T>): RepositoryResult<T>? = try {
-    call()
-} catch (cancelled: CancellationException) {
-    throw cancelled
-} catch (_: Exception) {
-    null
-}
 
 /**
  * The row of [this]; [subtreeOf] is the project whose subprojects' threads the list holds too, if it is such a list (a

@@ -209,4 +209,29 @@ class NoteEditorHistoryTest : NoteEditorTest() {
             assertEquals(listOf(UndoKind.EDIT_NOTE), kinds)
             vm.close()
         }
+
+    @Test fun `a subpage that cannot be restored takes the undo back so it can be tried again`() =
+        runTest(dispatcher) {
+            pages.put("p1", "One\n\n[Trip](alldots://page/t1)\n\nTwo")
+            val vm = editor()
+            vm.onAction(NoteEditorAction.SetRuns(vm.block(0).id, listOf(NoteEditorRun("First"))))
+            vm.onAction(NoteEditorAction.Delete(listOf(vm.block(1).id)))
+            settle()
+            pages.failing = "restore"
+
+            vm.onAction(NoteEditorAction.Undo)
+            settle()
+
+            assertEquals(NoteEditorProblem.FAILED, vm.state.value.problem)
+            assertEquals(listOf("First", "Two"), vm.texts())
+            assertEquals("First\n\nTwo", pages.markdown["p1"])
+            assertEquals(false, vm.state.value.working)
+            assertTrue(vm.state.value.canUndo && !vm.state.value.canRedo)
+
+            pages.failing = null
+            vm.onAction(NoteEditorAction.Undo)
+            settle()
+            assertEquals("t1", vm.block(1).pageId)
+            vm.close()
+        }
 }
