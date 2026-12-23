@@ -175,14 +175,14 @@ Reference implementation: project agent guidance drift
   next pass. With no intent pending, the source's pass reads the stored state of the event again while it holds that
   row, in a short transaction of the member's tenant that waits for no lock, and writes nothing when a push stored
   another version since the pass was prepared. The push writes its own merge only while its revision is current. Every
-  applied pass queues again the intents that waited for the member's account or for the pass itself, and in that
-  transaction notes on the days of a series that waited since before the pass read the calendars, and whose series has
-  no pending intent of its own, that it was applied: a
-  day whose write the provider refused, for which the transaction that queues the pass follows the one that counts the
-  attempt, and a push that waits for a pass to tell what became of its deleted remote event
-  (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*, says which do) first records that in the
-  space, then marks the state and queues the pass in the member's tenant (`data/calendar/sync/boundEventSync.ts`,
-  `data/calendar/sync/boundEventPass.ts`).
+  applied pass queues again the intents that waited for the member's account or for the pass itself. In the same
+  transaction it notes that it was applied on each waiting day of a series that waited since before the pass read the
+  calendars and whose series has no pending intent of its own. Two kinds of push wait for the pass itself. The push of a
+  day of a series whose write the provider refused, or whose exception a pass may still bring, counts the attempt in the
+  space and then queues the pass in the member's tenant. A push that waits for a pass to tell what
+  became of its deleted remote event (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*, says which
+  do) first records that in the space, then marks the state and queues the pass in the member's tenant
+  (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
 
 ## Exactly-once approved operations
 
