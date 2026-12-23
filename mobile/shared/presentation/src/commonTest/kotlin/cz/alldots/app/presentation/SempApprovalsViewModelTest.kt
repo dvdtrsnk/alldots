@@ -664,4 +664,54 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("a20", "s15", "a10"), ids(vm))
         vm.close()
     }
+
+    @Test fun `a request a space got while it could not be read is shown once the space answers`() =
+        runTest(dispatcher) {
+            val spaces = FakeSempSpaces(FAMILY)
+            val inSpace = spaces.approvalsOf(FAMILY.id)
+            inSpace.listAnswer = spacePage("n1", 45)
+            val personal = FakeSempApprovalRepository()
+            personal.listAnswer = page("c1", 50, 40)
+            val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
+            runCurrent()
+
+            inSpace.listAnswer = sempFailure(FailureKind.UNAVAILABLE)
+            personal.listAnswer = page("c1", 57, 56, 50)
+            vm.onAction(SempApprovalsAction.Refresh)
+            runCurrent()
+
+            inSpace.listAnswer = spacePage("n1", 55, 45)
+            personal.listAnswer = page("c2", 59, 58, 57)
+            vm.onAction(SempApprovalsAction.Refresh)
+            runCurrent()
+            personal.listAnswer = page("c1", 56, 50)
+            vm.onAction(SempApprovalsAction.LoadMore)
+            runCurrent()
+
+            assertEquals(listOf("a59", "a58", "a57", "a56", "s55", "a50"), ids(vm))
+            vm.close()
+        }
+
+    @Test fun `the older requests of a space owned again after it was lost are read again`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val inSpace = spaces.approvalsOf(FAMILY.id)
+        inSpace.listAnswer = spacePage(null, 45, 35)
+        val personal = FakeSempApprovalRepository()
+        personal.listAnswer = page("c1", 50, 40)
+        val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
+        runCurrent()
+
+        spaces.lose(FAMILY.id)
+        runCurrent()
+        assertEquals(listOf("a50", "a40"), ids(vm))
+        spaces.answer = RepositoryResult.Content(listOf(FAMILY))
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        personal.listAnswer = page(null, 30)
+        vm.onAction(SempApprovalsAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf("a50", "s45", "a40", "s35", "a30"), ids(vm))
+        vm.close()
+    }
 }

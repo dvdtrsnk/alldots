@@ -107,7 +107,7 @@ class SempApprovalsViewModel internal constructor(
     private var countJob: Job? = null
     private var unavailable: List<SempApprovalSpace> = emptyList()
 
-    /** The spaces the shown list goes on with at [cursor], or has read to their end. */
+    /** The spaces whose requests the shown list has without a gap: it goes on with them at [cursor] or has them all. */
     private var listedSpaces: Set<String> = emptySet()
     private val decisions = SempDecisions(viewModelScope)
 
@@ -244,6 +244,9 @@ class SempApprovalsViewModel internal constructor(
         if (kept.none { it.id != firstId && it.isOlder() }) {
             cursor = page.next
             listedSpaces = page.readSpaces.orEmpty()
+        } else {
+            // A space this page does not have may have newer requests, which the older pages would never bring.
+            listedSpaces = listedSpaces intersect page.readSpaces.orEmpty()
         }
         unavailable = page.unavailableSpaces
         update {
@@ -303,6 +306,7 @@ class SempApprovalsViewModel internal constructor(
         if (opening?.spaceId == spaceId) opening = null
         decisions.stopOf(spaceId)
         unavailable = unavailable.filterNot { it.id == spaceId }
+        listedSpaces -= spaceId
         update { current ->
             current.copy(
                 items = current.items.filterNot { it.spaceId == spaceId },

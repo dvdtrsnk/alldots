@@ -167,6 +167,7 @@ internal class CalendarWritesShown {
             val calendars = shown.calendars.filterNot { it.tenant == tenant }
             Triple(shown.copy(timeline = timeline, calendars = calendars), from, to)
         }
+        creations = creations.filterNot { it.entry.tenant == tenant }
     }
 
     /** The days of the window shown with everything still drawn ahead of it, `null` before a window is shown. */

@@ -10,6 +10,7 @@ import cz.alldots.app.domain.EditSleepNight
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.SyncAccountCalendars
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -28,7 +29,7 @@ import kotlinx.datetime.Instant
  *
  * Each moment of [clock] (the device's clock as each minute turns, [deviceMinutes]) moves the line of the present
  * time; without it the line stays at the time the server last answered. A space [lostSpaces] names leaves the
- * calendar with its entries.
+ * calendar with its entries, the one the clipboard holds among them.
  */
 class CalendarViewModel internal constructor(
     initialDay: String,
@@ -48,7 +49,15 @@ class CalendarViewModel internal constructor(
         reloadOnChanges(dataChanges) { if (idle) reload(restart = false) }
         start(clock) { idle }
         requestAccountSync(syncAccounts)
-        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
+        viewModelScope.launch {
+            lostSpaces.collect { spaceId ->
+                if (copied?.tenant == Tenant.Space(spaceId)) {
+                    copied = null
+                    update { it.copy(clipboard = null) }
+                }
+                dropSpace(spaceId)
+            }
+        }
     }
 
     override fun onAction(action: CalendarAction) {
