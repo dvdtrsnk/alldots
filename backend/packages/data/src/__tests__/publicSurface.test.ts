@@ -1132,6 +1132,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "toApprovalRequestArgumentValues",
   "toApprovalRequestDecisionView",
   "toManifestLocale",
+  "toRecipients",
   "today",
   "touchSessionLastSeen",
   "transcriptCardRecomputeJobKey",

@@ -7,6 +7,14 @@ import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 
 const ASSIGNEES_KEY = "assignees";
 
+/** The name of a task has no maximum length, and a push that carries this notification has one. */
+const NAME_MAX_CHARACTERS = 120;
+
+/** Cut by code points, so an emoji of two UTF-16 units is never halved. */
+function capped(name: string): string {
+  return Array.from(name).slice(0, NAME_MAX_CHARACTERS).join("");
+}
+
 const assigneesSchema = z.array(z.uuid()).nullable();
 
 export function assigneesOf(value: unknown): readonly string[] {
@@ -38,8 +46,8 @@ async function notifyAssigned(
   if (writer === null) return;
   const recipients = added.filter((userId) => userId !== writer);
   if (recipients.length === 0) return;
-  const assigner = await assignerName(client, writer);
-  const name = typeof task.properties.name === "string" ? task.properties.name : null;
+  const assigner = capped(await assignerName(client, writer));
+  const name = typeof task.properties.name === "string" ? capped(task.properties.name) : null;
   for (const userId of recipients) {
     await writeNotification(client, {
       userId,
@@ -55,9 +63,12 @@ async function notifyAssigned(
   }
 }
 
-/** A task created with assignees tells each of them who is not its creator. */
-export const taskAssignedCreateHook: ItemCreateHook = async ({ client, database, item, properties }) => {
-  if (database.ownerModuleId !== TASKS_MODULE_ID) return;
+/**
+ * A task created with assignees tells each of them who is not its creator. An occurrence the Tasks module stores tells
+ * nobody: its assignees are those of the series, carried over.
+ */
+export const taskAssignedCreateHook: ItemCreateHook = async ({ client, database, item, properties, writer }) => {
+  if (database.ownerModuleId !== TASKS_MODULE_ID || writer.systemProcess === "taskSeries") return;
   await notifyAssigned(client, item, assigneesOf(properties[ASSIGNEES_KEY]));
 };
 

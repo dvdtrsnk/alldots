@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { runInSpace, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import {
   notifyInvalidation,
   publishInvalidation,
   setInvalidationHook,
+  setInvalidationPublisher,
+  toRecipients,
   type InvalidationEvent,
 } from "../realtimeHook.js";
 
@@ -40,49 +42,60 @@ const personalValueChange: InvalidationEvent = {
   memberOnly: true,
 };
 
-function recordHook(): InvalidationEvent[] {
-  const sent: InvalidationEvent[] = [];
-  setInvalidationHook((event) => sent.push(event));
-  return sent;
-}
+const ADDRESSED: Array<[string, InvalidationEvent]> = [
+  ["approvalRequest", { scope: "approvalRequest", approvalRequestId: ITEM, userId: WRITER }],
+  ["mailThread", { scope: "mailThread", threadId: THREAD, userId: WRITER }],
+  ["agentRuns", { scope: "agentRuns", projectItemId: null, agentRunId: ITEM, userId: WRITER }],
+  ["notificationPreferences", { scope: "notificationPreferences", userId: WRITER }],
+  ["badgeCounts", { scope: "badgeCounts", userId: WRITER }],
+  ["account", { scope: "account", userId: WRITER }],
+];
 
-afterEach(() => {
-  setInvalidationHook(() => {});
+/** Every scope a write announces from: the rule is the same in each. */
+const SCOPES: Array<[string, <T>(fn: () => T) => T]> = [
+  ["a space with its member", (fn) => runInSpace(TENANT, { userId: WRITER, role: "editor" }, fn)],
+  ["a tenant without a member", (fn) => runInTenant(TENANT, fn)],
+  ["a personal request", (fn) => runInTenant(TENANT, fn, WRITER)],
+  ["a system scope", (fn) => runAsSystem("test", fn)],
+];
+
+describe.each(SCOPES)("the recipients of an invalidation announced from %s", (_name, inScope) => {
+  it.each(SHARED)("are the whole tenant for %s, not the writer alone", (_scope, event) => {
+    const { userId: _writer, ...unaddressed } = event;
+    expect(JSON.parse(JSON.stringify(inScope(() => toRecipients(event))))).toEqual(unaddressed);
+  });
+
+  it("are the member whose personal values changed, and the marker is not sent", () => {
+    const { memberOnly: _marker, ...addressed } = personalValueChange;
+    expect(inScope(() => toRecipients(personalValueChange))).toStrictEqual(addressed);
+  });
+
+  it.each(ADDRESSED)("are the user a %s invalidation is addressed to", (_scope, event) => {
+    expect(inScope(() => toRecipients(event))).toStrictEqual(event);
+  });
 });
 
-describe("the recipient of an invalidation of shared content", () => {
-  it.each(SHARED)("keeps the writer of a %s invalidation in a personal tenant", (_scope, event) => {
-    const sent = recordHook();
-    runInTenant(TENANT, () => notifyInvalidation(event), WRITER);
-    expect(sent).toEqual([event]);
+describe("the invalidation hook and the awaited publisher", () => {
+  afterEach(() => {
+    setInvalidationHook(() => {});
+    setInvalidationPublisher(async (event) => notifyInvalidation(event));
   });
 
-  it.each(SHARED)("drops the writer of a %s invalidation in a space, so every member is told", (_scope, event) => {
-    const sent = recordHook();
-    runInSpace(TENANT, { userId: WRITER, role: "editor" }, () => notifyInvalidation(event));
-    expect(sent).toEqual([{ ...event, userId: undefined }]);
-  });
+  it.each([...SHARED, ["personal value", personalValueChange] as const])(
+    "are handed a %s event as it was written, with the acting user and the marker",
+    async (_scope, event) => {
+      const hooked: InvalidationEvent[] = [];
+      const published: InvalidationEvent[] = [];
+      setInvalidationHook((sent) => hooked.push(sent));
+      setInvalidationPublisher(async (sent) => void published.push(sent));
 
-  it("keeps the member a personal-value change names, and never sends the marker", () => {
-    const sent = recordHook();
-    runInSpace(TENANT, { userId: WRITER, role: "viewer" }, () => notifyInvalidation(personalValueChange));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ scope: "item", userId: WRITER });
-    expect(sent[0]).not.toHaveProperty("memberOnly");
-  });
+      await runInSpace(TENANT, { userId: WRITER, role: "editor" }, async () => {
+        notifyInvalidation(event);
+        await publishInvalidation(event);
+      });
 
-  it("leaves an invalidation that is addressed to a user as it was, in a space too", () => {
-    const sent = recordHook();
-    const event: InvalidationEvent = { scope: "mailThread", threadId: THREAD, userId: WRITER };
-    runInSpace(TENANT, { userId: WRITER, role: "editor" }, () => notifyInvalidation(event));
-    expect(sent).toEqual([event]);
-  });
-
-  it("applies the same rule to the awaited publisher", async () => {
-    const sent: InvalidationEvent[] = [];
-    setInvalidationHook((event) => sent.push(event));
-    const [, event] = SHARED[0]!;
-    await runInSpace(TENANT, { userId: WRITER, role: "editor" }, () => publishInvalidation(event));
-    expect(sent).toEqual([{ ...event, userId: undefined }]);
-  });
+      expect(hooked).toStrictEqual([event]);
+      expect(published).toStrictEqual([event]);
+    },
+  );
 });

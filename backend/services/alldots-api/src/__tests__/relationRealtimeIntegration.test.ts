@@ -74,7 +74,7 @@ describe("relation invalidations across REST, agent and realtime", () => {
     await admin.end();
   });
 
-  it("routes actual REST and agent edge writes only to the acting tenant and user after commit", async () => {
+  it("routes actual REST and agent edge writes only to the acting tenant after commit", async () => {
     await resetDatabase(admin);
     const tenantA = await createTestTenant(admin);
     const tenantB = await createTestTenant(admin);
@@ -142,7 +142,6 @@ describe("relation invalidations across REST, agent and realtime", () => {
       };
     });
     wireRealtimeHooks(pool);
-    const otherUser = randomUUID();
     let sync: Awaited<ReturnType<typeof createSyncServer>> | undefined;
     let server: Server | undefined;
     const sockets: WebSocket[] = [];
@@ -153,7 +152,6 @@ describe("relation invalidations across REST, agent and realtime", () => {
         authenticate: async (req) => {
           const token = new URL(req.url ?? "/", "http://localhost").searchParams.get("token");
           if (token === "owner") return { tenantId: tenantA, userId: userA.id, sessionId: randomUUID() };
-          if (token === "other") return { tenantId: tenantA, userId: otherUser, sessionId: randomUUID() };
           if (token === "foreign") return { tenantId: tenantB, userId: userB.id, sessionId: randomUUID() };
           return null;
         },
@@ -204,13 +202,10 @@ describe("relation invalidations across REST, agent and realtime", () => {
       }
       const owner = await connect("owner");
       const foreign = await connect("foreign");
-      const other = await connect("other");
       const ownerFrames: unknown[] = [];
       const foreignFrames: unknown[] = [];
-      const otherFrames: unknown[] = [];
       owner.on("message", (data) => ownerFrames.push(parseFrame(data)));
       foreign.on("message", (data) => foreignFrames.push(parseFrame(data)));
-      other.on("message", (data) => otherFrames.push(parseFrame(data)));
       const sentinel = async (tenantId: string, userId: string, databaseId: string) =>
         runInTenant(tenantId, () =>
           publishRealtimeMessage(pool, { type: "invalidation", scope: "schema", databaseId, userId }),
@@ -241,14 +236,11 @@ describe("relation invalidations across REST, agent and realtime", () => {
       });
       const ownerMarker = randomUUID();
       const foreignMarker = randomUUID();
-      const otherMarker = randomUUID();
       await sentinel(tenantA, userA.id, ownerMarker);
       await sentinel(tenantB, userB.id, foreignMarker);
-      await sentinel(tenantA, otherUser, otherMarker);
       await vi.waitFor(() => {
         expect(ownerFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: ownerMarker });
         expect(foreignFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: foreignMarker });
-        expect(otherFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: otherMarker });
       });
       expect(ownerFrames).toContainEqual({
         type: "invalidate",
@@ -267,7 +259,6 @@ describe("relation invalidations across REST, agent and realtime", () => {
         op: "put",
       });
       expect(foreignFrames).toEqual([{ type: "invalidate", scope: "schema", databaseId: foreignMarker }]);
-      expect(otherFrames).toEqual([{ type: "invalidate", scope: "schema", databaseId: otherMarker }]);
       ownerFrames.length = 0;
       const deleted = await fetch(`${baseUrl}/api/items/${fixture.from.id}/relations/links/${fixture.to.id}`, {
         method: "DELETE",
@@ -347,20 +338,13 @@ describe("relation invalidations across REST, agent and realtime", () => {
       );
       expect(moveFrames()).toHaveLength(3);
       const foreignMoveMarker = randomUUID();
-      const otherMoveMarker = randomUUID();
       await sentinel(tenantB, userB.id, foreignMoveMarker);
-      await sentinel(tenantA, otherUser, otherMoveMarker);
       await vi.waitFor(() => {
         expect(foreignFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: foreignMoveMarker });
-        expect(otherFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: otherMoveMarker });
       });
       expect(foreignFrames).toEqual([
         { type: "invalidate", scope: "schema", databaseId: foreignMarker },
         { type: "invalidate", scope: "schema", databaseId: foreignMoveMarker },
-      ]);
-      expect(otherFrames).toEqual([
-        { type: "invalidate", scope: "schema", databaseId: otherMarker },
-        { type: "invalidate", scope: "schema", databaseId: otherMoveMarker },
       ]);
       ownerFrames.length = 0;
       for (const [method, op] of [
@@ -397,22 +381,14 @@ describe("relation invalidations across REST, agent and realtime", () => {
         ownerFrames.length = 0;
       }
       const foreignFileMarker = randomUUID();
-      const otherFileMarker = randomUUID();
       await sentinel(tenantB, userB.id, foreignFileMarker);
-      await sentinel(tenantA, otherUser, otherFileMarker);
       await vi.waitFor(() => {
         expect(foreignFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: foreignFileMarker });
-        expect(otherFrames).toContainEqual({ type: "invalidate", scope: "schema", databaseId: otherFileMarker });
       });
       expect(foreignFrames).toEqual([
         { type: "invalidate", scope: "schema", databaseId: foreignMarker },
         { type: "invalidate", scope: "schema", databaseId: foreignMoveMarker },
         { type: "invalidate", scope: "schema", databaseId: foreignFileMarker },
-      ]);
-      expect(otherFrames).toEqual([
-        { type: "invalidate", scope: "schema", databaseId: otherMarker },
-        { type: "invalidate", scope: "schema", databaseId: otherMoveMarker },
-        { type: "invalidate", scope: "schema", databaseId: otherFileMarker },
       ]);
       await runInTenant(tenantA, () =>
         gateway.invoke(
@@ -587,10 +563,8 @@ describe("relation invalidations across REST, agent and realtime", () => {
           op: "put",
         };
         await vi.waitFor(() => {
-          for (const frames of [ownerFrames, otherFrames]) {
-            expect(frames).toContainEqual(sourceFrame);
-            expect(frames).toContainEqual(targetFrame);
-          }
+          expect(ownerFrames).toContainEqual(sourceFrame);
+          expect(ownerFrames).toContainEqual(targetFrame);
         });
         const foreignAfterInternal = randomUUID();
         await sentinel(tenantB, userB.id, foreignAfterInternal);

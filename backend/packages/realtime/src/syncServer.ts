@@ -117,17 +117,16 @@ function rejectUpgrade(socket: Duplex): void {
  * hint and carries no authority.
  *
  * - `session_revoked` closes every socket of that exact session with 4401.
- * - `invalidation` sends a thin frame; the client refetches over REST. Item/schema invalidations go to the acting
- *   user's sockets in a personal tenant, or the whole tenant for a system write; in a space they reach every member,
- *   except one that names a member whose personal values changed. Owner/actor-scoped invalidations (`approvalRequest`,
- *   `agentRuns`, `notificationPreferences`, `badgeCounts`, `account`) go only to the named user and are dropped when no
- *   user is named; the other scopes go tenant-wide, narrowed to one user when the message names one. An `item`,
- *   `relation` or `schema` invalidation is dropped while a database it names is closed because its app module is off,
- *   an `inboxCards` one while a disabled app module hides its card, and a document invalidation while the page is one
- *   that module closes (`isPageOpenToPerson`); the closed databases are read from the database, in the tenant's scope,
- *   after the message arrived, never from a cache; a `relation` one names both ends of its edge and is dropped when
- *   either is closed. The `schema` invalidation of an app module switch is not checked: it is delivered even for a
- *   closed database, so a client drops it.
+ * - `invalidation` sends a thin frame; the client refetches over REST. Item, relation and schema invalidations name no
+ *   writer and go to the whole tenant, except one that names a member whose personal values changed.
+ *   Owner/actor-scoped invalidations (`approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts`,
+ *   `account`) go only to the named user and are dropped when no user is named; the other scopes go tenant-wide,
+ *   narrowed to one user when the message names one. An `item`, `relation` or `schema` invalidation is dropped while a
+ *   database it names is closed because its app module is off, an `inboxCards` one while a disabled app module hides
+ *   its card, and a document invalidation while the page is one that module closes (`isPageOpenToPerson`); the closed
+ *   databases are read from the database, in the tenant's scope, after the message arrived, never from a cache; a
+ *   `relation` one names both ends of its edge and is dropped when either is closed. The `schema` invalidation of an
+ *   app module switch is not checked: it is delivered even for a closed database, so a client drops it.
  * - `notification_created` / `notification_read_state` fetch the current row and send it only to its own `userId`:
  *   the one place a full row is sent, because a notification's pre-rendered `title` has no second enforcement layer.
  * - `doc_update` fans out to `docSync`, which forwards it only to sockets that have that document open, and not while
