@@ -19,11 +19,19 @@ public struct MacKeyPress: Equatable, Sendable {
     public let isCommand: Bool
     public let isOption: Bool
     public let isControl: Bool
-    /// Whether the key is held down and this is not its first press. What moves takes these too; what decides or
-    /// deletes does not.
-    public let isRepeat: Bool
+    /// Whether the key is held down and this is not its first press.
+    let isRepeat: Bool
     /// Whether no modifier but Shift is held.
     public var isPlain: Bool { !isCommand && !isOption && !isControl }
+    /// Whether the key only moves through what is shown, so that holding it down goes on moving. Any other key acts
+    /// once for each press: a held Delete would delete row after row.
+    var isMove: Bool {
+        switch key {
+        case .upArrow, .downArrow, .leftArrow, .rightArrow, .home, .end, .pageUp, .pageDown: true
+        case .character(let key): isPlain && ["j", "k"].contains(key)
+        case .return, .escape, .space, .tab, .delete: false
+        }
+    }
 
     // MARK: - Init
     public init(
@@ -31,9 +39,14 @@ public struct MacKeyPress: Equatable, Sendable {
         isShift: Bool = false,
         isCommand: Bool = false,
         isOption: Bool = false,
-        isControl: Bool = false,
-        isRepeat: Bool = false
+        isControl: Bool = false
     ) {
+        self.init(
+            key, isShift: isShift, isCommand: isCommand, isOption: isOption, isControl: isControl, isRepeat: false
+        )
+    }
+
+    init(_ key: Key, isShift: Bool, isCommand: Bool, isOption: Bool, isControl: Bool, isRepeat: Bool) {
         self.key = key
         self.isShift = isShift
         self.isCommand = isCommand
@@ -76,7 +89,8 @@ extension View {
 
     /// Hands the keys pressed while this page is in front to `handle`, which answers whether it used the key. Nothing
     /// has to have the focus. Keys typed into a text (a `MacReadOnlyText` takes only those with ⌘), and keys pressed
-    /// while a sheet, a popover or a panel of the shell is open or the page is behind another tab, never arrive.
+    /// while a sheet, a popover or a panel of the shell is open or the page is behind another tab, never arrive. A key
+    /// held down arrives again only when it moves.
     /// `isEnabled` is for a page with several lists, of which one takes the keys.
     public func onMacKeyDown(
         isEnabled: Bool = true,
@@ -142,6 +156,12 @@ final class MacKeyDownView: NSView {
             !window.hasOpenPopover, !isHiddenOrHasHiddenAncestor, let press = MacKeyPress(event: event),
             !Self.isTaken(press, by: window.firstResponder)
         else { return false }
+        return Self.hand(press, to: handle)
+    }
+
+    /// The repeats of a key that does not move are used up here, so that nothing else takes them either.
+    static func hand(_ press: MacKeyPress, to handle: @MainActor (MacKeyPress) -> Bool) -> Bool {
+        if press.isRepeat, !press.isMove { return true }
         return handle(press)
     }
 }

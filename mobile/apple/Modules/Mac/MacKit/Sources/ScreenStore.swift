@@ -50,7 +50,7 @@ public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Ef
     public func send(_ action: Action, keepingWhile isWriting: @escaping @MainActor (State) -> Bool) {
         send(action)
         Task { @MainActor in
-            for _ in 0..<300 where isWriting(currentState) {
+            while isWriting(currentState) {
                 try? await Task.sleep(for: .milliseconds(100))
             }
         }

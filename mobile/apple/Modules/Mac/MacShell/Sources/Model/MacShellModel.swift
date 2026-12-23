@@ -1,6 +1,6 @@
+import AppKit
 import Combine
 import CoreKit
-import Foundation
 import MacKit
 
 /// What the windows of a signed-in person share: the overview with its counts, the projects, the sync status, the pages
@@ -44,6 +44,8 @@ public final class MacShellModel: ObservableObject {
         projects = ScreenStore(pages.models.makeCollection(target: .whole(databaseKey: "projects", databaseId: nil)))
         sync = ScreenStore(pages.models.makeSyncStatus())
         bubble = ScreenStore(models.makeSempBubble())
+        // The columns of the table say what the status of a project may be.
+        projects.send(.table(.show))
         projectEdits = MacProjectEdits(models: pages.models)
         observations = [
             Task { [overview] in await overview.observe() },
@@ -70,13 +72,17 @@ public final class MacShellModel: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] message in
                 MainActor.assumeIsolated {
-                    MacProjectEdits.tell(String(localized: "project.move.refused", bundle: .module), message)
                     self?.projects.send(.dismissWriteFailure)
+                    let alert = MacAlert(
+                        title: String(localized: "project.move.refused", bundle: .module), message: message
+                    )
+                    let window = NSApp.keyWindow
+                    Task { await alert.present(over: window) }
                 }
             }
     }
 
-    private static func refusal(_ state: CollectionState) -> String? {
+    static func refusal(_ state: CollectionState) -> String? {
         switch state.tree?.refusal {
         case .ownParent: String(localized: "project.move.ownParent", bundle: .module)
         case .systemNotNestable: String(localized: "project.move.systemNotNestable", bundle: .module)
@@ -110,6 +116,11 @@ public final class MacShellModel: ObservableObject {
 
     /// Forgets what the shell kept of the person who signed out.
     public func forgetPerson() { recents.clear() }
+
+    /// The status property of the projects, with its choices; nil until the projects are read.
+    var projectStatus: CollectionColumn? {
+        projects.state.table?.columns.first { $0.propertyKey == "status" }
+    }
 
     var content: OverviewContent? {
         if case .content(let content) = overview.state { content } else { nil }

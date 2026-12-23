@@ -91,8 +91,8 @@ private extension CollectionGalleryView {
         switch press.key {
         case .leftArrow: steps = -1
         case .rightArrow: steps = 1
-        case .upArrow: steps = -perRow
-        case .downArrow: steps = perRow
+        case .upArrow: steps = cursor.cell == nil ? -1 : -perRow
+        case .downArrow: steps = cursor.cell == nil ? 1 : perRow
         case .home: steps = -refs.count
         case .end: steps = refs.count
         default:

@@ -13,12 +13,13 @@ public struct MacWindowSnapshot: Codable, Equatable {
 
     struct Tab: Codable, Equatable {
 
-        let pages: MacLossyPages
+        /// The history without the pages this build cannot read, and the place of the current one in it.
+        let pages: [Page]
         let index: Int
         let peek: MacDestination?
         let isPinned: Bool
 
-        init(pages: MacLossyPages, index: Int, peek: MacDestination?, isPinned: Bool) {
+        init(pages: [Page], index: Int, peek: MacDestination?, isPinned: Bool) {
             self.pages = pages
             self.index = index
             self.peek = peek
@@ -27,8 +28,10 @@ public struct MacWindowSnapshot: Codable, Equatable {
 
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
-            pages = try container.decode(MacLossyPages.self, forKey: .pages)
-            index = try container.decode(Int.self, forKey: .index)
+            let stored = try container.decode(MacLossyList<Page>.self, forKey: .pages)
+            let current = try container.decode(Int.self, forKey: .index)
+            pages = stored.values
+            index = stored.elements.prefix(max(current, 0)).compactMap(\.self).count
             // A peek this build cannot read stays closed.
             peek = try? container.decodeIfPresent(MacDestination.self, forKey: .peek)
             isPinned = try container.decode(Bool.self, forKey: .isPinned)
@@ -51,24 +54,6 @@ public struct MacWindowSnapshot: Codable, Equatable {
     }
 }
 
-/// The pages of a stored history. A page this build cannot read is left out.
-struct MacLossyPages: Codable, Equatable {
-
-    let values: [MacWindowSnapshot.Page]
-
-    init(_ values: [MacWindowSnapshot.Page]) {
-        self.values = values
-    }
-
-    init(from decoder: any Decoder) throws {
-        values = try MacLossyList<MacWindowSnapshot.Page>(from: decoder).values
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        try MacLossyList(values: values).encode(to: encoder)
-    }
-}
-
 // MARK: - Snapshot
 extension MacWindowModel {
 
@@ -83,9 +68,9 @@ extension MacWindowModel {
                 let first = max(0, tab.pages.index - Self.storedHistory + 1)
                 let kept = tab.pages.entries[first...].prefix(Self.storedHistory)
                 return MacWindowSnapshot.Tab(
-                    pages: MacLossyPages(kept.map {
+                    pages: kept.map {
                         .init(destination: $0.destination, title: $0.context.title, icon: $0.context.icon)
-                    }),
+                    },
                     index: tab.pages.index - first,
                     peek: tab.peek?.current.destination,
                     isPinned: tab.isPinned
@@ -100,7 +85,7 @@ extension MacWindowModel {
     /// the start page.
     public convenience init(shell: MacShellModel?, snapshot: MacWindowSnapshot) {
         let tabs = snapshot.tabs.compactMap { stored -> MacTab? in
-            let entries = stored.pages.values.map {
+            let entries = stored.pages.map {
                 MacPageEntry($0.destination, placement: .tab, hint: MacPageHint(title: $0.title, icon: $0.icon))
             }
             let index = min(stored.index, entries.count - 1)
@@ -115,7 +100,7 @@ extension MacWindowModel {
         self.init(
             shell: shell,
             tabs: tabs,
-            active: snapshot.active,
+            active: snapshot.tabs.prefix(max(snapshot.active, 0)).count { !$0.pages.isEmpty },
             panel: snapshot.isSempOpen ? MacPageStack(MacPageEntry(.semp(), placement: .panel)) : nil,
             isPanelOpen: snapshot.isSempOpen
         )

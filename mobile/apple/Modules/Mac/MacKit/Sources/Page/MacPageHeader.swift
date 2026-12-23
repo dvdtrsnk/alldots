@@ -146,6 +146,7 @@ private struct MacBreadcrumb: View {
                 .menuStyle(.button)
                 .menuIndicator(.hidden)
                 .fixedSize()
+                .macHelp(Text("header.path", bundle: .module))
                 separator
             }
             HStack(spacing: 6) {

@@ -32,7 +32,7 @@ struct SempChipView: View {
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(removeLabel)
+                .macHelp(Text(verbatim: removeLabel))
             }
         }
         .padding(.leading, 7)

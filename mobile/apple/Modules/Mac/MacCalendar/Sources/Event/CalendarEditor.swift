@@ -179,7 +179,7 @@ extension CalendarEditor {
     private func tell(_ state: ItemDetailsState) {
         guard let notice = state.notice, !isTelling else { return }
         isTelling = true
-        asker.tell(notice, near: board?.window) { [weak self] in
+        asker.tell(notice.kind, near: board?.window) { [weak self] in
             self?.isTelling = false
             self?.store.send(.dismissNotice)
         }

@@ -6,7 +6,7 @@ import MacKit
 /// the server answers does not close the one the person went on to. A page its place no longer shows opens no link and
 /// goes nowhere; it can only leave.
 @MainActor
-final class MacPlaceNavigation: MacNavigating {
+final class MacPlaceNavigation {
 
     // MARK: - Dependencies
     private(set) weak var window: MacWindowModel?
@@ -17,8 +17,11 @@ final class MacPlaceNavigation: MacNavigating {
         self.window = window
         self.page = page
     }
+}
 
-    // MARK: - MacNavigating
+// MARK: - Protocol conformance
+extension MacPlaceNavigation: MacNavigating {
+
     func open(_ destination: MacDestination, _ disposition: MacDisposition) {
         page.map { window?.open(destination, disposition, from: $0) }
     }
@@ -52,7 +55,7 @@ final class MacPlaceNavigation: MacNavigating {
 /// The shell of the content of one quick create panel. Once the person closed the panel, its content does nothing: it
 /// neither closes the next panel nor opens what it made.
 @MainActor
-final class MacCreateNavigation: MacNavigating {
+final class MacCreateNavigation {
 
     // MARK: - Properties
     let what: MacQuickCreate
@@ -79,8 +82,11 @@ final class MacCreateNavigation: MacNavigating {
         self.window = window
         tabId = window.activeTabId
     }
+}
 
-    // MARK: - MacNavigating
+// MARK: - Protocol conformance
+extension MacCreateNavigation: MacNavigating {
+
     func open(_ destination: MacDestination, _ disposition: MacDisposition) {
         guard let window, window.isInUse(self) else { return }
         window.open(destination, disposition, in: tabId)

@@ -82,35 +82,9 @@ private extension MacDestination {
     var isWorthReturning: Bool {
         switch self {
         case .start, .settings, .mailCompose, .pending, .semp: false
-        default: true
-        }
-    }
-}
-
-/// A stored list whose elements an older or a newer build may not read: the ones it cannot read are left out.
-struct MacLossyList<Element: Codable>: Codable {
-
-    let values: [Element]
-
-    init(values: [Element]) {
-        self.values = values
-    }
-
-    init(from decoder: any Decoder) throws {
-        values = try decoder.singleValueContainer().decode([Lossy].self).compactMap(\.value)
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.singleValueContainer()
-        try container.encode(values)
-    }
-
-    private struct Lossy: Decodable {
-
-        let value: Element?
-
-        init(from decoder: any Decoder) throws {
-            value = try? Element(from: decoder)
+        case .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .collectionItem, .note,
+             .mail, .mailThread, .projectMailSignals, .projectAgent, .habits, .habit, .sleep, .recordings, .transcript,
+             .trash: true
         }
     }
 }

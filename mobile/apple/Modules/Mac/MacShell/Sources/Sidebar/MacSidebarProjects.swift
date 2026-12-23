@@ -65,9 +65,9 @@ private extension MacSidebarProjects {
                     // A pinned project the list leaves out, as a closed one, still has its row.
                     let rows = outline.rows(from: [project.id]) { preferences.expanded.contains("pinned." + $0) }
                     if rows.isEmpty {
-                        row(.init(node: .init(project), depth: 0, isExpanded: false), outline, prefix: "pinned.")
+                        row(.init(node: .init(project), depth: 0, isExpanded: false), prefix: "pinned.")
                     } else {
-                        ForEach(rows) { row($0, outline, prefix: "pinned.") }
+                        ForEach(rows) { row($0, prefix: "pinned.") }
                     }
                 }
             }
@@ -78,7 +78,7 @@ private extension MacSidebarProjects {
     func tree(_ outline: ProjectOutline) -> some View {
         MacSidebarItemRow(item: MacSidebarItem("allProjects", .allProjects), window: window)
         ForEach(outline.rows(from: outline.roots, isExpanded: preferences.expanded.contains)) {
-            row($0, outline, prefix: "")
+            row($0, prefix: "")
         }
         if outline.isEmpty, store.state.phase == .error {
             Button { store.send(.retry) } label: {
@@ -88,10 +88,8 @@ private extension MacSidebarProjects {
         }
     }
 
-    func row(_ row: ProjectOutline.Row, _ outline: ProjectOutline, prefix: String) -> some View {
-        MacProjectRow(
-            row: row, prefix: prefix, outline: outline, window: window, shell: shell, preferences: preferences
-        )
+    func row(_ row: ProjectOutline.Row, prefix: String) -> some View {
+        MacProjectRow(row: row, prefix: prefix, window: window, shell: shell, preferences: preferences)
     }
 }
 
@@ -103,7 +101,6 @@ private struct MacProjectRow: View {
     let row: ProjectOutline.Row
     /// Tells the rows of the pinned projects from the tree's.
     let prefix: String
-    let outline: ProjectOutline
     @ObservedObject var window: MacWindowModel
     let shell: MacShellModel
     @ObservedObject var preferences: MacShellPreferences
@@ -193,7 +190,7 @@ private extension MacProjectRow {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(row.isExpanded ? "sidebar.collapse" : "sidebar.expand", bundle: .module))
+            .macHelp(Text(row.isExpanded ? "sidebar.collapse" : "sidebar.expand", bundle: .module))
             .accessibilityIdentifier(MacShellIdentifiers.projectTogglePrefix + prefix + row.id)
         } else {
             MacPageIconView(
@@ -233,18 +230,26 @@ private extension MacProjectRow {
 
     @ViewBuilder var menu: some View {
         MacOpenActions(destination: destination, window: window)
+        if !row.node.children.isEmpty {
+            Button { toggle() } label: {
+                Text(row.isExpanded ? "sidebar.collapse" : "sidebar.expand", bundle: .module)
+            }
+        }
         Divider()
         Button { addSubproject() } label: { Text("project.newSubproject", bundle: .module) }
         Button { title = row.node.title; isRenaming = true } label: { Text("project.rename", bundle: .module) }
-        Menu {
-            ForEach(ProjectStatus.allCases, id: \.self) { status in
-                Toggle(isOn: Binding(
-                    get: { row.node.status == status.rawValue },
-                    set: { _ in shell.projectEdits.setStatus(row.id, status.rawValue) }
-                )) { Text(status.title, bundle: .module) }
+        if let status = shell.projectStatus {
+            Menu {
+                ForEach(status.options, id: \.key) { option in
+                    Toggle(isOn: Binding(
+                        get: { row.node.status == option.key },
+                        set: { _ in shell.projectEdits.setStatus(row.id, option.key) }
+                    )) { Text(verbatim: option.label) }
+                }
+            } label: {
+                Text("project.status", bundle: .module)
             }
-        } label: {
-            Text("project.status", bundle: .module)
+            .disabled(!status.isEditable)
         }
         let isPinned = shell.content?.projects.contains { $0.id == row.id } ?? false
         Button { shell.projectEdits.setPinned(row.id, !isPinned) } label: {
@@ -254,7 +259,7 @@ private extension MacProjectRow {
         Button {
             shell.projects.send(.tree(.openMovePicker(projectId: row.id)))
             // Without the list of the projects there is nothing to choose from.
-            window.isMovingProject = shell.projects.currentState.tree?.picker != nil
+            window.movingProjectId = shell.projects.currentState.tree?.picker?.projectId
         } label: {
             Text("project.moveUnder", bundle: .module)
         }
@@ -283,8 +288,10 @@ private extension MacProjectRow {
         window.create(.project(parentId: row.id))
     }
 
+    /// The shared tree decides whether a project may go here and tells why not.
     func drop(_ drags: [MacSempDrag]) -> Bool {
-        let moved = drags.compactMap(\.projectId).filter { outline.accepts($0, under: row.id) }
+        // Let go of on its own row, the project was only picked up.
+        let moved = drags.compactMap(\.projectId).filter { $0 != row.id }
         moved.forEach { shell.projects.send(.tree(.move(projectId: $0, parentId: row.id))) }
         if !moved.isEmpty { preferences.expand(prefix + row.id) }
         return !moved.isEmpty
@@ -295,21 +302,6 @@ private extension MacProjectRow {
         guard isTargeted, !row.isExpanded, !row.node.children.isEmpty else { return }
         guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
         toggle()
-    }
-}
-
-/// The statuses of a project, by the keys the server stores.
-enum ProjectStatus: String, CaseIterable {
-
-    case inProgress, longTerm, done, archived
-
-    var title: LocalizedStringKey {
-        switch self {
-        case .inProgress: "project.status.inProgress"
-        case .longTerm: "project.status.longTerm"
-        case .done: "project.status.done"
-        case .archived: "project.status.archived"
-        }
     }
 }
 
@@ -324,7 +316,7 @@ extension MacSempDrag {
 private extension ProjectOutline.Node {
 
     /// Whether the row is drawn back: the project is closed, or shown only for the ones below it.
-    var isQuiet: Bool { isDimmed || status == ProjectStatus.done.rawValue || status == ProjectStatus.archived.rawValue }
+    var isQuiet: Bool { isDimmed || status == "done" || status == "archived" }
 
     init(_ project: OverviewProject) {
         self.init(
@@ -332,28 +324,4 @@ private extension ProjectOutline.Node {
             hasParent: false
         )
     }
-}
-
-/// A button on a row, smaller than one of a header.
-struct MacRowIconButtonStyle: ButtonStyle {
-
-    @State private var isHovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .frame(width: 22, height: 22)
-            .background(
-                Color.primary.opacity(isHovering ? MacMetrics.Fill.selected : 0), in: .rect(cornerRadius: 5)
-            )
-            .contentShape(.rect)
-            .onHover { isHovering = $0 }
-    }
-}
-
-// MARK: - Style
-extension ButtonStyle where Self == MacRowIconButtonStyle {
-
-    static var macRowIcon: MacRowIconButtonStyle { MacRowIconButtonStyle() }
 }

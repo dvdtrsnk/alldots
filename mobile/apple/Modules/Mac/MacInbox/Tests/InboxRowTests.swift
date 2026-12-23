@@ -80,13 +80,6 @@ final class InboxRowTests: XCTestCase {
         for (press, command) in keys { XCTAssertEqual(InboxCommand(press), command, "\(press)") }
     }
 
-    func testAHeldKeyMovesAndNeverDecides() {
-        XCTAssertEqual(InboxCommand(MacKeyPress(.downArrow, isRepeat: true))?.repeats, true)
-        for key in [MacKeyPress.Key.return, .delete, .character("z")] {
-            XCTAssertEqual(InboxCommand(MacKeyPress(key, isRepeat: true))?.repeats, false)
-        }
-    }
-
     // MARK: - Columns
     func testTheListGivesWayToTheCardAndThenTakesTurnsWithIt() {
         XCTAssertEqual(InboxColumns(width: 1000, listWidth: 330).list, 330)

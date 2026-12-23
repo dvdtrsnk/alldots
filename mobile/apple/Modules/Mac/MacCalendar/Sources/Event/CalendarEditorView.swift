@@ -134,7 +134,7 @@ private extension CalendarEditorView {
                 .font(.system(size: 16))
                 .foregroundStyle(Color(calendar: item.color))
         })
-        .accessibilityLabel(Text(item.isClosed ? "calendar.menu.markOpen" : "calendar.menu.markDone", bundle: .module))
+        .macHelp(Text(item.isClosed ? "calendar.menu.markOpen" : "calendar.menu.markDone", bundle: .module))
         .accessibilityIdentifier(MacCalendarIdentifiers.editorDone)
     }
 

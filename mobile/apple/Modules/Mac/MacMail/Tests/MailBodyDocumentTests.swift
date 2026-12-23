@@ -61,13 +61,7 @@ final class MailBodyDocumentTests: XCTestCase {
     }
 
     // MARK: - Links
-    func testOnlyWebAndMailLinksOpen() throws {
-        for (link, opens) in [
-            "https://x.cz": true, "HTTP://x.cz": true, "mailto:a@x.cz": true, "file:///etc/passwd": false,
-            "javascript:alert(1)": false, "alldots://oauth": false
-        ] {
-            XCTAssertEqual(MailLink.opens(try XCTUnwrap(URL(string: link))), opens, link)
-        }
+    func testAMailLinkWritesAMessageToItsPeopleAndNeverInSecret() throws {
         let link = "mailto:a@x.cz,b@x.cz?Subject=Odhl%C3%A1sit%20odb%C4%9Br&cc=c@x.cz&bcc=d@x.cz"
             + "&body=Ahoj%0D%0AEva&attach=/etc/passwd"
         XCTAssertEqual(MailLink.letter(try XCTUnwrap(URL(string: link))), MailLetter(

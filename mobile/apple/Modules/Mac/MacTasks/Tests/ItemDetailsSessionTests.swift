@@ -43,7 +43,8 @@ final class ItemDetailsSessionTests: XCTestCase {
     }
 
     func testAChangeClosesTheNoticeOfAnEarlierOneAndAReadDoesNot() {
-        let failed = AskingScreenModel(state: ItemDetailsState(phase: .content, kind: .event, notice: .rejected))
+        let state = ItemDetailsState(phase: .content, kind: .event, notice: Failed(kind: .rejected))
+        let failed = AskingScreenModel(state: state)
         let session = ItemDetailsSession(failed) { nil }
         session.send(.loadChoices)
         session.send(.setFlagged(true))

@@ -45,7 +45,9 @@ struct TableCursor: Equatable {
     mutating func move(rows down: Int, columns right: Int, in rows: [RowRef], columns: [String]) {
         guard !rows.isEmpty, !columns.isEmpty else { return }
         guard let cell, let row = rows.firstIndex(of: cell.row) else {
-            let start = down < 0 ? rows[rows.count - 1] : rows[0]
+            // The first press lands on the end it comes from; one over all rows, Home or End, on the end it goes to.
+            let isJump = abs(down) >= rows.count
+            let start = (down > 0) == isJump ? rows[rows.count - 1] : rows[0]
             return place(at: Cell(row: start, column: columns[0]))
         }
         let column = columns.firstIndex(of: cell.column) ?? 0

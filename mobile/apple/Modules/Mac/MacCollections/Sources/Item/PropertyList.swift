@@ -237,7 +237,7 @@ private extension PropertyRow {
     }
 
     @ViewBuilder var trailing: some View {
-        if case .link(let text) = field.content, isHovering, let url = URL(string: text) {
+        if case .link(let text) = field.content, isHovering, let url = URL(string: text), url.isOpenable {
             Button { openURL(url) } label: { Image(systemName: "arrow.up.right.square") }
                 .buttonStyle(.macIcon)
                 .macHelp(Text("field.openLink", bundle: .module))

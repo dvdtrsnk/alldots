@@ -128,7 +128,7 @@ private struct InboxChip: View {
                 }
                 .buttonStyle(.plain)
                 .opacity(isHovering ? 1 : 0.45)
-                .accessibilityLabel(Text("inbox.remove", bundle: .module))
+                .macHelp(Text("inbox.remove", bundle: .module))
             }
         }
         .font(.system(size: 13))

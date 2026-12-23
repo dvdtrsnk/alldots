@@ -119,11 +119,15 @@ private extension FilePanel {
     func save(_ url: URL, as name: String) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
-        guard panel.runModal() == .OK, let target = panel.url else { return }
-        do {
-            try Data(contentsOf: url).write(to: target, options: .atomic)
-        } catch {
-            NSAlert(error: error).runModal()
+        let window = NSApp.keyWindow
+        Task {
+            let answer = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
+            guard answer == .OK, let target = panel.url else { return }
+            do {
+                try Data(contentsOf: url).write(to: target, options: .atomic)
+            } catch {
+                await MacAlert(title: name, message: error.localizedDescription).present(over: window)
+            }
         }
     }
 }

@@ -54,7 +54,10 @@ public struct MacListCursor<ID: Hashable>: Equatable {
         if let current, let index = ids.firstIndex(of: current) {
             target = min(max(index + steps, 0), ids.count - 1)
         } else {
-            target = steps > 0 ? 0 : ids.count - 1
+            // The first press lands on the end it comes from; one over the whole list, Home or End, on the end it goes
+            // to.
+            let isJump = abs(steps) >= ids.count
+            target = (steps > 0) == isJump ? ids.count - 1 : 0
         }
         let id = ids[target]
         if extending, let anchor, let range = Self.range(from: anchor, to: id, in: ids) {

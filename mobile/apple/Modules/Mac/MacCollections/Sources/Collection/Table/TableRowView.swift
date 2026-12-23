@@ -138,7 +138,7 @@ private extension TableRowView {
             }
             .buttonStyle(.plain)
             .disabled(row.isDimmed)
-            .accessibilityLabel(Text(
+            .macHelp(Text(
                 row.isExpanded ? "collection.tree.collapse" : "collection.tree.expand",
                 bundle: .module
             ))

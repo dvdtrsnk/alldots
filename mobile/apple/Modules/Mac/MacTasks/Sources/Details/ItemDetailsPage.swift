@@ -198,11 +198,11 @@ private extension ItemDetailsPage {
     }
 
     /// The server refuses a skip on a series' last date, which the details cannot always tell from the rule alone.
-    func noticeText(_ notice: FailureKind) -> String {
-        if session.isSkipping, notice == .rejected {
+    func noticeText(_ notice: Failed) -> String {
+        if session.isSkipping, notice.kind == .rejected {
             return String(localized: "details.skipOccurrence.refused", bundle: .module)
         }
-        return String(localized: "tasks.notice.title", bundle: .module) + ". " + Optional(notice).macMessage
+        return String(localized: "tasks.notice.title", bundle: .module) + ". " + notice.kind.macMessage
     }
 }
 

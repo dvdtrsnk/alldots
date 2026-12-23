@@ -45,7 +45,6 @@ extension InboxPage {
     func take(_ press: MacKeyPress) -> Bool {
         guard let command = InboxCommand(press) else { return false }
         guard isPossible(command) else { return false }
-        guard !press.isRepeat || command.repeats else { return true }
         switch command {
         case .move(let steps): desk.move(steps, in: listed)
         case .process: process()

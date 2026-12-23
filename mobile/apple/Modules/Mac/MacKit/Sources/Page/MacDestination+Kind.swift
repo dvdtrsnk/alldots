@@ -16,7 +16,7 @@ extension MacDestination {
         case .item(let kind, _): Self.itemTitle(kind)
         case .meeting: String(localized: "page.event", bundle: .module)
         case .collection(let target): Self.collectionTitle(target)
-        case .collectionItem(let id, let databaseKey): Self.collectionItemTitle(id: id, databaseKey: databaseKey)
+        case .collectionItem(_, let databaseKey): Self.collectionItemTitle(databaseKey: databaseKey)
         case .note: String(localized: "page.note", bundle: .module)
         case .mail(_, let title): title ?? String(localized: "page.mail", bundle: .module)
         case .mailThread: String(localized: "page.mailThread", bundle: .module)
@@ -86,7 +86,7 @@ private extension MacDestination {
         return String(localized: "page.collection", bundle: .module)
     }
 
-    static func collectionItemTitle(id: String, databaseKey: String?) -> String {
+    static func collectionItemTitle(databaseKey: String?) -> String {
         databaseKey == "projects"
             ? String(localized: "page.project", bundle: .module)
             : String(localized: "page.item", bundle: .module)

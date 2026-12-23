@@ -32,7 +32,9 @@ extension MacDestination {
         switch self {
         case .item, .habit: .peek
         case .collectionItem(_, let databaseKey): Self.pageDatabases.contains(databaseKey) ? .current : .peek
-        default: .current
+        case .start, .inbox, .journal, .calendar, .invitations, .tasks, .meeting, .collection, .note, .mail,
+             .mailThread, .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .sleep, .recordings,
+             .transcript, .trash, .settings, .pending: .current
         }
     }
 

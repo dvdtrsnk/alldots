@@ -242,7 +242,7 @@ private extension MacTabItem {
         .buttonStyle(.macRowIcon)
         .scaleEffect(0.82)
         .padding(.trailing, showsOnlyClose ? 0 : 4)
-        .accessibilityLabel(Text("tab.close", bundle: .module))
+        .macHelp(Text("tab.close", bundle: .module))
         .accessibilityIdentifier(MacShellIdentifiers.tabClosePrefix + context.displayTitle)
     }
 

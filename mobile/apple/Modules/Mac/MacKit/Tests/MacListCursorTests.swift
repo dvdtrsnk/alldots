@@ -34,6 +34,20 @@ final class MacListCursorTests: XCTestCase {
         XCTAssertEqual(cursor.selected, [5])
     }
 
+    func testHomeAndEndGoToTheirEndsWithoutACurrentRowToo() {
+        for (steps, end) in [(-ids.count, 1), (ids.count, 5)] {
+            var cursor = MacListCursor<Int>()
+            cursor.move(steps, in: ids)
+            XCTAssertEqual(cursor.current, end)
+            cursor.click(3, in: ids)
+            cursor.move(steps, in: ids, extending: true)
+            XCTAssertEqual(cursor.selected, Set(min(3, end)...max(3, end)))
+        }
+        var cursor = MacListCursor<Int>()
+        cursor.move(-1, in: ids)
+        XCTAssertEqual(cursor.current, 5)
+    }
+
     func testDeletingRowAfterRowKeepsACurrentRow() {
         var cursor = MacListCursor(3)
         cursor.follow(from: ids, to: [1, 2, 4, 5])

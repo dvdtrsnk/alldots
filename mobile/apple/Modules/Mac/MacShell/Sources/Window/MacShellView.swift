@@ -55,6 +55,11 @@ public struct MacShellView: View {
             .overlay(alignment: .leading) { if preferences.isSidebarHidden { slidingSidebar } }
         }
         .overlay { floating }
+        .onChange(of: window.movingProjectId) { moved, _ in closeMovePicker(of: moved) }
+        .onChange(of: projects.state.tree?.picker?.projectId) { _, picked in
+            // Another window has begun or ended a choice in the projects they share.
+            if window.movingProjectId != picked { window.movingProjectId = nil }
+        }
         .alert(Text("create.discard.title", bundle: .module), isPresented: isDiscarding) {
             Button(role: .destructive, action: window.discardDraft) {
                 Text("create.discard.confirm", bundle: .module)
@@ -238,7 +243,7 @@ private extension MacShellView {
                     .background { MacDraftProbe(creation: creation, close: window.endCreate).accessibilityHidden(true) }
                     .id(ObjectIdentifier(creation))
             }
-        } else if window.isMovingProject, let picker = projects.state.tree?.picker {
+        } else if let picker = projects.state.tree?.picker, picker.projectId == window.movingProjectId {
             MacFloatingPanel(width: 520, close: endMove) {
                 MacMoveProjectView(
                     picker: picker,
@@ -266,8 +271,11 @@ private extension MacShellView {
 // MARK: - Moving a project
 private extension MacShellView {
 
-    func endMove() {
-        window.isMovingProject = false
+    func endMove() { window.movingProjectId = nil }
+
+    /// Lets go of the choice this window had open, however it ended. One another window has begun since is not its own.
+    func closeMovePicker(of projectId: String?) {
+        guard let projectId, projects.currentState.tree?.picker?.projectId == projectId else { return }
         projects.send(.tree(.closeMovePicker))
     }
 }

@@ -36,7 +36,7 @@ struct SempMessageText: View {
     private func open(_ url: URL) {
         if let link = SempLink(url) {
             navigator.follow(.item(id: link.itemId, databaseKey: databaseKeys[link.itemId]))
-        } else if ["https", "http", "mailto", "tel"].contains(url.scheme?.lowercased()) {
+        } else if url.isOpenable || url.scheme?.lowercased() == "tel" {
             // An answer can quote a mail or a page of anybody, so no other scheme opens an app or a file.
             openURL(url)
         }

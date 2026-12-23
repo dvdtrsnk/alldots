@@ -26,11 +26,6 @@ enum InboxCommand: Equatable {
         self = command
     }
 
-    /// Whether holding the key down goes on doing it. A held Return would decide card after card.
-    var repeats: Bool {
-        if case .move = self { true } else { false }
-    }
-
     private static func plain(_ press: MacKeyPress) -> InboxCommand? {
         switch press.key {
         case .downArrow: .move(1)

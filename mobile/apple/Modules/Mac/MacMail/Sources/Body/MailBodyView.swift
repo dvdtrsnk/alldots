@@ -67,7 +67,7 @@ final class MailWebViewCoordinator: NSObject, WKNavigationDelegate, WKScriptMess
     ) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
         if action.navigationType == .linkActivated {
-            if MailLink.opens(url) { openLink(url) }
+            if url.isOpenable { openLink(url) }
             return .cancel
         }
         return url.absoluteString == "about:blank" ? .allow : .cancel

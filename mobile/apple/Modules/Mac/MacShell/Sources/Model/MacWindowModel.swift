@@ -15,8 +15,8 @@ public final class MacWindowModel: ObservableObject {
     @Published private(set) var isPanelOpen = false
     @Published var creating: MacCreateNavigation? { didSet { tellCovered() } }
     @Published var isSearching = false { didSet { tellCovered() } }
-    /// Whether the choice of the project another one goes under is open.
-    @Published var isMovingProject = false { didSet { tellCovered() } }
+    /// The project this window chooses a parent for. The choice itself is in the projects all windows share.
+    @Published var movingProjectId: String? { didSet { tellCovered() } }
     /// Whether the person is asked if what they typed into the quick create panel may go.
     @Published var isDiscarding = false
 
@@ -86,7 +86,7 @@ public final class MacWindowModel: ObservableObject {
     public var isSempOpen: Bool { isPanelOpen }
     public var tabCount: Int { tabs.count }
     /// Whether something floats over the page: the search or the quick create panel.
-    public var isCovered: Bool { isSearching || creating != nil || isMovingProject }
+    public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil }
     /// The page of the active tab.
     public var pageContext: MacPageContext { current.context }
     /// The pages in front, the one whose commands count first at the start.
@@ -125,7 +125,7 @@ extension MacWindowModel {
         case .newTab: newTab(destination)
         case .backgroundTab: newTab(destination, isBehind: true)
         case .peek:
-            if showsOnePanel, tabId == activeTabId { isPanelOpen = false }
+            if showsOnePanel, tabId == activeTabId, isPanelOpen { closePanel() }
             guard tab?.peek?.current.destination != destination else { return }
             let entry = entry(destination, .peek)
             change(tabId) { $0.peek = MacPageStack(entry) }
@@ -326,7 +326,7 @@ extension MacWindowModel {
     public func escape() -> Bool {
         if isSearching { endSearch(); return true }
         if creating != nil { endCreate(); return true }
-        if isMovingProject { isMovingProject = false; return true }
+        if movingProjectId != nil { movingProjectId = nil; return true }
         if activeTab.peek != nil { closePeek(); return true }
         return false
     }

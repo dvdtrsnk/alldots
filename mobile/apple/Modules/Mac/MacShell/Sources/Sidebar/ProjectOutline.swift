@@ -70,18 +70,6 @@ struct ProjectOutline: Equatable {
         return rows
     }
 
-    /// Whether the project `id` may be put under `target`, as far as the outline knows: not under itself, a project
-    /// below it or the parent it has.
-    func accepts(_ id: String, under target: String) -> Bool {
-        guard id != target, parents[id] != target else { return false }
-        var above = parents[target]
-        while let project = above {
-            if project == id { return false }
-            above = parents[project]
-        }
-        return true
-    }
-
     private func append(_ ids: [String], depth: Int, isExpanded: (String) -> Bool, to rows: inout [Row]) {
         for node in ids.compactMap({ nodes[$0] }) {
             let expanded = !node.children.isEmpty && isExpanded(node.id)

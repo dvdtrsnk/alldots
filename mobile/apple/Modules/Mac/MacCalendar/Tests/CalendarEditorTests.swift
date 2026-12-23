@@ -8,7 +8,7 @@ final class CalendarEditorTests: XCTestCase {
 
     private let asker = ScriptedCalendarAsking()
 
-    private func details(asking: Bool = false, notice: FailureKind? = nil) -> ItemDetailsState {
+    private func details(asking: Bool = false, notice: Failed? = nil) -> ItemDetailsState {
         ItemDetailsState(
             phase: .content, kind: .event, title: "Lunch", notice: notice, repeating: true, askingScope: asking
         )
@@ -108,7 +108,7 @@ final class CalendarEditorTests: XCTestCase {
 
     func testARefusalIsToldOnceAndDismissed() async {
         let (editor, model) = editor()
-        await publish(details(notice: .rejected), by: model, to: editor)
+        await publish(details(notice: Failed(kind: .rejected)), by: model, to: editor)
         XCTAssertEqual(asker.told, [.rejected])
         asker.done[0]()
         XCTAssertEqual(model.actions, [.dismissNotice])

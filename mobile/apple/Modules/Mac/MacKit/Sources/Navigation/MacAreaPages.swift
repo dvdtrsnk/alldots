@@ -65,21 +65,33 @@ public struct MacEmbeddedPage: View {
 
     // MARK: - Dependencies
     private let destination: MacDestination
+
+    // MARK: - Init
+    public init(_ destination: MacDestination) { self.destination = destination }
+
+    // MARK: - Body
+    public var body: some View { MacEmbeddedPlace(destination: destination).id(destination) }
+}
+
+/// The place of one destination, made anew with its context when the page inside another one changes.
+private struct MacEmbeddedPlace: View {
+
+    // MARK: - Dependencies
+    private let destination: MacDestination
     @Environment(\.macPages)
     private var pages
     @StateObject private var context: MacPageContext
 
     // MARK: - Init
-    public init(_ destination: MacDestination) {
+    init(destination: MacDestination) {
         self.destination = destination
         _context = StateObject(wrappedValue: MacPageContext(destination: destination, placement: .embedded))
     }
 
     // MARK: - Body
-    public var body: some View {
+    var body: some View {
         pages?.view(for: destination)
             .environment(\.macPageContext, context)
             .environment(\.macPagePlacement, .embedded)
-            .id(destination)
     }
 }

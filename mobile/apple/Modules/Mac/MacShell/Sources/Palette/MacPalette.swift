@@ -70,7 +70,7 @@ private extension MacPalette {
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text("search.clear", bundle: .module))
+                    .macHelp(Text("search.clear", bundle: .module))
             }
         }
         .padding(.horizontal, 16)

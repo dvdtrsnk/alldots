@@ -178,6 +178,23 @@
         }
       }
     },
+    "header.path" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kde stránka je"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Where the page is"
+          }
+        }
+      }
+    },
     "header.previous" : {
       "extractionState" : "manual",
       "localizations" : {

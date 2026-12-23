@@ -31,15 +31,6 @@ final class ProjectOutlineTests: XCTestCase {
         XCTAssertEqual(outline.roots, ["a"])
     }
 
-    func testAProjectGoesNeitherUnderItselfNorBelowItselfNorWhereItIs() {
-        let expected: [(String, String, Bool)] = [
-            ("a", "a", false), ("a", "c", false), ("c", "b", false), ("c", "a", true), ("d", "c", true)
-        ]
-        for (project, target, accepts) in expected {
-            XCTAssertEqual(outline.accepts(project, under: target), accepts, "\(project) under \(target)")
-        }
-    }
-
     // MARK: - Values
     private static func section(_ key: String, _ tree: [ProjectTreeRow]) -> CollectionSection {
         CollectionSection(kind: .option, key: key, label: key, color: nil, rows: tree.map(\.row), tree: tree)

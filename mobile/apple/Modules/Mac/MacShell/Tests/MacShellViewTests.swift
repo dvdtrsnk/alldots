@@ -90,6 +90,30 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertNil(model.creating)
     }
 
+    func testAWindowEndsItsChoiceOfAParentHoweverItClosesAndLosesItToAnotherWindow() async throws {
+        let projects = ScriptedCollectionScreenModel(state: CollectionState())
+        let model = try await show { $0.collection = { _ in projects } }
+        let closes = { projects.actions.filter { $0 == .tree(.closeMovePicker) }.count }
+        func pick(_ id: String?) {
+            let picker = id.map { MovePicker(projectId: $0, search: "", candidates: []) }
+            projects.publish(CollectionState(tree: ProjectTreeView(picker: picker)))
+        }
+        pick("a")
+        model.movingProjectId = "a"
+        try await field()
+        XCTAssertTrue(model.escape())
+        try await wait { closes() == 1 }
+        pick(nil)
+        try await settle()
+        pick("a")
+        model.movingProjectId = "a"
+        try await field()
+        pick("b")
+        try await wait { model.movingProjectId == nil }
+        XCTAssertFalse(model.isCovered)
+        XCTAssertEqual(closes(), 1)
+    }
+
     private var probe: MacDraftProbe.ProbeView? {
         var views = window.contentView.map { [$0] } ?? []
         while let view = views.popLast() {
@@ -125,9 +149,11 @@ final class MacShellViewTests: XCTestCase {
         func updateNSView(_ view: NSTextField, context: Context) {}
     }
 
-    private func show() async throws -> MacWindowModel {
+    private func show(_ script: (ScriptedScreenModelFactory) -> Void = { _ in }) async throws -> MacWindowModel {
+        let models = ScriptedScreenModelFactory()
+        script(models)
         let shell = MacShellModel(
-            pages: MacPageFactory(models: ScriptedScreenModelFactory(), areas: [FieldPages.self]),
+            pages: MacPageFactory(models: models, areas: [FieldPages.self]),
             preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
         )
         let model = MacWindowModel(shell: shell, destination: .inbox)
@@ -151,6 +177,7 @@ final class MacShellViewTests: XCTestCase {
         return found
     }
 
+    @discardableResult
     private func field() async throws -> NSTextField {
         try await wait { !fields.isEmpty }
         return try XCTUnwrap(fields.first)

@@ -1,4 +1,5 @@
 import Foundation
+import MacKit
 
 /// The HTML page that shows the body of one message. What the server sends is sanitized: it has no script, no style
 /// sheet and no address of an image on another server unless the person asked for them. The page keeps to that by
@@ -137,7 +138,7 @@ extension MailBodyDocument {
         var html = ""
         var rest = text.startIndex
         for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let range = Range(match.range, in: text), let url = match.url, MailLink.opens(url) else { continue }
+            guard let range = Range(match.range, in: text), let url = match.url, url.isOpenable else { continue }
             html += escaped(text[rest..<range.lowerBound])
             html += "<a href=\"\(escaped(url.absoluteString))\">\(escaped(text[range]))</a>"
             rest = range.upperBound
@@ -151,12 +152,8 @@ extension MailBodyDocument {
     }
 }
 
-/// The links of a message the app opens.
+/// The links of a message that write another one.
 enum MailLink {
-
-    static func opens(_ url: URL) -> Bool {
-        ["https", "http", "mailto"].contains(url.scheme?.lowercased())
-    }
 
     /// The message a `mailto:` link writes. Its other headers are left out: whom it would copy in secret above all.
     static func letter(_ url: URL) -> MailLetter? {
