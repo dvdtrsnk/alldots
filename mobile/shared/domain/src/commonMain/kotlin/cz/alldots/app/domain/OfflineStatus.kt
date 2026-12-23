@@ -1,6 +1,7 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
@@ -10,9 +11,16 @@ enum class ChangeKind { CREATED, CHANGED, DELETED, OTHER }
 /**
  * A change the device made that the server refused: [id] names it for [OfflineStatusSource.retry] and
  * [OfflineStatusSource.discard], [title] is what the item it was made to is called when the device knew it, [kind]
- * what it did and [reason] why the server refused it.
+ * what it did and [reason] why the server refused it; [inboxItem] says more for a captured Inbox item whose card is in
+ * a space.
  */
-data class RefusedChange(val id: String, val title: String?, val kind: ChangeKind, val reason: FailureKind)
+data class RefusedChange(
+    val id: String,
+    val title: String?,
+    val kind: ChangeKind,
+    val reason: FailureKind,
+    val inboxItem: InboxItemRefusal? = null,
+)
 
 /**
  * What the device has not brought to the server yet

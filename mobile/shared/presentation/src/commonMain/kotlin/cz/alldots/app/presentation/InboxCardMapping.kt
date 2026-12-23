@@ -10,6 +10,7 @@ import cz.alldots.app.domain.InboxReadiness
 import cz.alldots.app.domain.InboxRisk
 import cz.alldots.app.domain.readiness
 import cz.alldots.app.domain.visibleGroups
+import cz.alldots.app.domain.visibleGroupsInSpace
 
 /** Every card of the stack as the screen shows it, the top one first. */
 internal fun InboxModel.cardStates(): List<InboxCardState> = cards.map { cardState(it) }
@@ -17,6 +18,7 @@ internal fun InboxModel.cardStates(): List<InboxCardState> = cards.map { cardSta
 internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
     val speaker = card.context as? InboxContext.Speaker
     val meeting = card.context as? InboxContext.Meeting
+    val destination = destinationState(card)
     return InboxCardState(
         id = card.id,
         type = card.kind.toType(),
@@ -28,12 +30,36 @@ internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
         invalidText = card.invalid?.text,
         invalidField = card.invalid?.field,
         approval = card.approval?.toState(),
-        groups = groupStates(card, card.visibleGroups()),
+        groups = groupStates(
+            card,
+            if (destination?.target == null) card.visibleGroups() else card.visibleGroupsInSpace(),
+        ),
         quotes = speaker?.quotes.orEmpty(),
         reason = speaker?.reason ?: meeting?.reason,
         edited = card.editedKeys.isNotEmpty(),
         saving = (writing[card.id] ?: 0) > 0,
+        destination = destination,
+        refusal = refusals[card.id],
+        confirming = card.id == confirming?.cardId,
     )
+}
+
+private fun InboxModel.destinationState(card: InboxCard): InboxDestinationState? {
+    val fit = card.space
+    if (fit == null || spaces.isEmpty()) return null
+    val target = destinations[card.id]?.let { chosen ->
+        spaces.firstOrNull { it.id == chosen.spaceId }?.let { InboxSpaceTarget(it.id, it.name, chosen.project) }
+    }
+    return InboxDestinationState(
+        target = target,
+        omitted = fit.omitted.filterNotNull(),
+        omitsUnnamed = null in fit.omitted,
+    )
+}
+
+/** The open choice of a destination as the screen shows it. */
+internal fun InboxModel.destinationPicker(): InboxDestinationPicker? = picking?.let {
+    InboxDestinationPicker(it.cardId, spaces, it.spaceId, it.projects, it.phase)
 }
 
 private fun InboxOrigin.toState(): InboxOriginState = when (this) {

@@ -1,5 +1,8 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
+
 /** An Inbox item type a capture can have. */
 data class InboxCaptureTypeState(val id: String, val label: String, val emoji: String)
 
@@ -10,6 +13,12 @@ data class InboxCaptureAttachmentState(val filename: String, val mimeType: Strin
 enum class InboxCaptureAttachmentSource { CAMERA, PHOTO_LIBRARY, FILES }
 
 enum class InboxCapturePhase { IDLE, LOADING, READY, FAILED }
+
+/**
+ * Why the last change of an item already captured was not written: [refusal] when the card of the item is in a space,
+ * else [kind], which is `null` for an unexpected failure.
+ */
+data class InboxItemChangeFailure(val kind: FailureKind?, val refusal: InboxItemRefusal? = null)
 
 /**
  * The capture row of the diary's Inbox. [types] load when the type picker first opens ([typesPhase]); [typeId] is the
@@ -25,7 +34,7 @@ data class InboxCaptureState(
     val sending: Boolean = false,
     val failure: Failed? = null,
     val changing: Set<String> = emptySet(),
-    val changeFailure: Failed? = null,
+    val changeFailure: InboxItemChangeFailure? = null,
 )
 
 sealed interface InboxCaptureAction {

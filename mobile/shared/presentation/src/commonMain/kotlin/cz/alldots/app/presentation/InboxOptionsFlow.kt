@@ -36,7 +36,7 @@ internal class InboxOptionsFlow(private val context: InboxFlowContext) {
     }
 
     private fun open(cardId: String, key: String) {
-        val card = model.card(cardId)
+        val card = model.editable(cardId)
         val field = card?.visibleFields()?.firstOrNull { it.key == key }
         if (card == null || field == null || !field.opensPicker()) return
         model.picker = InboxPickerRef(cardId, key)

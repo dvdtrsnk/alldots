@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * A throwaway backend for the Apple UI tests: a Postgres and the API of the built `backend/`, on free loopback ports,
- * in a new temporary directory, with one owner who is a member of one space and holds projects of their own.
+ * in a new temporary directory, with one owner who is a member of one space, holds projects of their own and has one
+ * card in the Inbox.
  *
  *   mobile/scripts/ui-test-server.mjs [--backend <directory>]
  *
@@ -30,6 +31,9 @@ const SPACE_NAME = "UI test space";
 const PROJECT_NAME = "UI test project";
 const TASK_TITLE = "UI test task";
 const EVENT_TITLE = "UI test event";
+const INBOX_CARD_NAME = "UI test Inbox card";
+/** Before any day a flow opens, so that the captured item shows in no Journal a flow looks at. */
+const INBOX_ITEM_DATE = "2026-01-05";
 /**
  * The projects of the owner's own tenant, which the all-projects list shows, each with the one tag that puts it in its
  * section of that list: three sections in this order, the first holding two projects, so that the project tree and the
@@ -44,6 +48,7 @@ export const OWN_PROJECTS = [
 ];
 const HTTP_TIMEOUT_MS = 30_000;
 const HEALTH_TIMEOUT_MS = 90_000;
+const CARD_TIMEOUT_MS = 30_000;
 
 const run = promisify(execFile);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -350,7 +355,7 @@ function startApi(backend, directory, port, databaseUrl, setupToken) {
   return { child, stop, logFile, hasEnded: () => ended, secrets: [databaseUrl, setupToken, aiGatewayToken, credentialsKey] };
 }
 
-/** The owner, signed in, and the space with its project and task, all made through the API. */
+/** The owner, signed in, the space with its project and task, and the Inbox card, all made through the API. */
 async function createOwnerAndContent(serverUrl, setupToken, owner) {
   await request(serverUrl, "POST", "/api/setup", {
     token: setupToken,
@@ -362,6 +367,42 @@ async function createOwnerAndContent(serverUrl, setupToken, owner) {
   const created = await request(serverUrl, "POST", "/api/spaces", { token: login.token, body: { name: SPACE_NAME } });
   await createSpaceContent(serverUrl, login.token, created.space, login.user.id);
   await createOwnProjects(serverUrl, login.token);
+  await createInboxCard(serverUrl, login.token);
+}
+
+/**
+ * One Inbox card that proposes a task and may go into a space. The server has no model that would propose one: an item
+ * without text gets a card that asks for clarification without a model, and the revision gives that card its proposal.
+ */
+export async function createInboxCard(serverUrl, token, send = request, { timeoutMs = CARD_TIMEOUT_MS, pollMs = 200 } = {}) {
+  const { databases } = await send(serverUrl, "GET", "/api/databases", { token });
+  const inbox = databases.find((database) => database.ownerModuleId === "inbox");
+  const tasks = databases.find((database) => database.key === "tasks");
+  if (!inbox || !tasks) throw new Error("the owner has no Inbox or no tasks database");
+  await send(serverUrl, "POST", `/api/databases/${inbox.id}/items`, {
+    token,
+    body: { properties: { text: "", date: INBOX_ITEM_DATE, time: "09:00" } },
+  });
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const { cards } = await send(serverUrl, "GET", "/api/inbox/cards", { token });
+    if (cards.length > 0) {
+      const [card] = cards;
+      await send(serverUrl, "POST", `/api/proposals/${card.cardId}/revise`, {
+        token,
+        body: {
+          entityKind: "database",
+          target: tasks.id,
+          properties: { name: INBOX_CARD_NAME, status: "notDone" },
+          message: "Seeded for the UI tests",
+          ifVersion: card.version,
+        },
+      });
+      return;
+    }
+    if (Date.now() >= deadline) throw new Error(`the Inbox item got no card within ${timeoutMs / 1000} s`);
+    await sleep(pollMs);
+  }
 }
 
 /** The projects of `OWN_PROJECTS` in the owner's own tenant, each tagged with its tag, which is made first. */

@@ -5,6 +5,13 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.EventMergeOutcome
 import cz.alldots.app.domain.EventShareOutcome
+import cz.alldots.app.domain.InboxCard
+import cz.alldots.app.domain.InboxCardKind
+import cz.alldots.app.domain.InboxCardStatus
+import cz.alldots.app.domain.InboxOutcome
+import cz.alldots.app.domain.InboxSpaceConfirmation
+import cz.alldots.app.domain.InboxSpaceProject
+import cz.alldots.app.domain.InboxSpaceReopening
 import cz.alldots.app.domain.MailSpaceItemRef
 import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
@@ -276,8 +283,8 @@ class AuthenticatedApiOfflineTest {
     }
 
     /**
-     * A write that needs the server's own answer (it moves the event `e1` out of the personal calendar, or puts mail
-     * into a space), what it comes to, how it is made and what the server answers it.
+     * A write that needs the server's own answer (it moves the event `e1` out of the personal calendar, puts mail into
+     * a space, or takes an Inbox card there and back), what it comes to, how it is made and what the server answers it.
      */
     private class Move(
         val request: String,
@@ -287,6 +294,18 @@ class AuthenticatedApiOfflineTest {
     )
 
     private val spaceProject = MailSpaceProject("s1", "p1")
+
+    private val spaceCard = InboxCard(
+        id = "c1",
+        kind = InboxCardKind.TASK,
+        baseKind = InboxCardKind.TASK,
+        status = InboxCardStatus.PROPOSED,
+        version = "3",
+        origin = null,
+        targets = emptyList(),
+        envelope = null,
+        schema = null,
+    )
 
     private val moves = listOf(
         Move(ATTACH, EventShareOutcome.Shared(SharedEvent("s1", "space-e1"))) { share(it) },
@@ -303,6 +322,17 @@ class AuthenticatedApiOfflineTest {
             MailSpaceOutcome.Done(MailSpaceItemRef("s1", "f1")),
             """{"spaceId":"s1","fileItemId":"f1"}""",
         ) { HttpMailSpaceRepository(it).copyAttachment("m1", "a1", spaceProject) },
+        Move(
+            "POST /api/proposals/c1/confirm",
+            InboxSpaceConfirmation.Confirmed(InboxOutcome("Call", "tasks", "k1", "s1")),
+            """{"results":[{"itemId":"k1","databaseKey":"tasks","label":"Call","role":"primary","spaceId":"s1"}]}""",
+        ) { HttpInboxSpaceRepository(it).confirm(spaceCard, InboxSpaceProject("s1", "p1")) },
+        Move(
+            "POST /api/proposals/c1/reopen",
+            InboxSpaceReopening.Reopened(listOf("Plan")),
+            """{"keptItems":[{"itemId":"k2","label":"Plan","reason":"spaceNotOwned"}]}""",
+        ) { HttpInboxSpaceRepository(it).reopen("c1") },
+        Move("POST /api/proposals/c1/reject", Unit, "{}") { HttpInboxSpaceRepository(it).reject(spaceCard) },
     )
 
     private suspend fun share(api: AuthenticatedApi, event: String = "e1") =
@@ -339,6 +369,17 @@ class AuthenticatedApiOfflineTest {
 
             assertEquals(listOf(move.request), requests)
             assertEquals(started, currentTime)
+        }
+    }
+
+    @Test fun `a refused write that needs the server's own answer makes the kept reads stale`() = runTest {
+        eachMove { move, _, api ->
+            answers[move.request] = HttpStatusCode.Forbidden to "{}"
+            api.send(HttpMethod.Get, "/api/inbox/cards")
+            move.make(api)
+            api.send(HttpMethod.Get, "/api/inbox/cards")
+
+            assertEquals(2, count("GET /api/inbox/cards"), move.request)
         }
     }
 

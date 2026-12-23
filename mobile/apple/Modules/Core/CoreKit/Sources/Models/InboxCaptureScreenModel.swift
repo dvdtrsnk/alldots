@@ -56,7 +56,7 @@ public struct InboxCaptureState: Equatable, Sendable {
     public var sending: Bool
     public var failure: Failed?
     public var changing: Set<String>
-    public var changeFailure: Failed?
+    public var changeFailure: InboxItemChangeFailure?
 
     public init(
         types: [InboxCaptureType] = [],
@@ -66,7 +66,7 @@ public struct InboxCaptureState: Equatable, Sendable {
         sending: Bool = false,
         failure: Failed? = nil,
         changing: Set<String> = [],
-        changeFailure: Failed? = nil
+        changeFailure: InboxItemChangeFailure? = nil
     ) {
         self.types = types
         self.typesPhase = typesPhase

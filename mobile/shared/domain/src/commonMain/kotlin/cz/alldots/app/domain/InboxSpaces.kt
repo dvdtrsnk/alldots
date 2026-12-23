@@ -1,0 +1,97 @@
+package cz.alldots.app.domain
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxSpaceRefusal
+import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.core.SpaceRole
+
+/** That a card may go into a space, and the labels of its values that would stay behind, `null` where none is known. */
+data class InboxSpaceFit(val omitted: List<String?>)
+
+/** The open project [projectId] of the space [spaceId], where a card goes in the place of the personal tenant. */
+data class InboxSpaceProject(val spaceId: String, val projectId: String)
+
+/**
+ * How a confirmation into a space ended: [Confirmed], [Refused] for a reason the person can read, or [Unanswered] when
+ * no answer that can be read arrived, so the server may have carried it out.
+ */
+sealed interface InboxSpaceConfirmation {
+    data class Confirmed(val outcome: InboxOutcome?) : InboxSpaceConfirmation
+
+    data class Refused(val refusal: InboxSpaceRefusal) : InboxSpaceConfirmation
+
+    /** [kind] is the failure the person is told. */
+    data class Unanswered(val kind: FailureKind) : InboxSpaceConfirmation
+}
+
+/**
+ * How taking back a confirmation into a space ended: [Reopened], with the names of the items that stay in the space
+ * ([Reopened.kept]), or [ItemChanged] when someone changed the item [ItemChanged.label] since, which leaves the card
+ * confirmed.
+ */
+sealed interface InboxSpaceReopening {
+    data class Reopened(val kept: List<String>) : InboxSpaceReopening
+
+    data class ItemChanged(val label: String) : InboxSpaceReopening
+}
+
+/** The decisions that reach a space. Neither waits on the device: each needs the server's own answer. */
+interface InboxSpaceDecisions {
+    /**
+     * Approves the proposal of [card] into [project] of a space the person owns, or into the personal tenant without
+     * one. A card the server confirmed before is answered as it is, wherever it went.
+     */
+    suspend fun confirm(card: InboxCard, project: InboxSpaceProject?): RepositoryResult<InboxSpaceConfirmation>
+
+    /** Discards [card] unless the server confirmed it before, which refuses it. */
+    suspend fun reject(card: InboxCard): RepositoryResult<Unit>
+
+    /** Returns the card [cardId], which was confirmed into a space, to the stack. */
+    suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening>
+}
+
+/**
+ * What the Inbox needs of the spaces: the ones the person owns, the projects of one of them ([catalogOf] reads the
+ * catalog bound to that space), and the [decisions] that reach one.
+ */
+class InboxSpaces(
+    private val spaces: SpacesRepository,
+    private val decisions: InboxSpaceDecisions,
+    private val catalogOf: (String) -> CatalogRepository,
+) {
+    suspend fun owned(): RepositoryResult<List<Space>> =
+        spaces.spaces().map { all -> all.filter { it.role == SpaceRole.OWNER } }
+
+    /** The open projects of the space [spaceId]. */
+    suspend fun projects(spaceId: String): RepositoryResult<List<ProjectRef>> = catalogOf(spaceId).projects()
+
+    /**
+     * Approves [card] into [project]; it has to be ready, as for [DecideInboxCard.approve]. A failure that leaves open
+     * whether the server carried it out is [InboxSpaceConfirmation.Unanswered].
+     */
+    suspend fun confirm(
+        card: InboxCard,
+        answers: InboxAnswers,
+        project: InboxSpaceProject?,
+    ): RepositoryResult<InboxSpaceConfirmation> =
+        if (card.readiness(answers) == InboxReadiness.READY) {
+            decisions.confirm(card, project).orUnanswered()
+        } else {
+            RepositoryResult.Failure(FailureKind.REJECTED)
+        }
+
+    /** Discards [card], whose confirmation into a space may have been carried out, with the server's own answer. */
+    suspend fun reject(card: InboxCard): RepositoryResult<Unit> = decisions.reject(card)
+
+    suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> = decisions.reopen(cardId)
+}
+
+private fun RepositoryResult<InboxSpaceConfirmation>.orUnanswered(): RepositoryResult<InboxSpaceConfirmation> =
+    when (this) {
+        is RepositoryResult.Content -> this
+        is RepositoryResult.Failure -> when (kind) {
+            FailureKind.UNAVAILABLE, FailureKind.INVALID_DATA ->
+                RepositoryResult.Content(InboxSpaceConfirmation.Unanswered(kind))
+            FailureKind.UNAUTHORIZED, FailureKind.NOT_FOUND, FailureKind.REJECTED -> this
+        }
+    }

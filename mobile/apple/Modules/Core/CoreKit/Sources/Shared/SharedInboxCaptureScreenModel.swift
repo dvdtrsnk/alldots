@@ -57,7 +57,9 @@ extension SharedInboxCaptureScreenModel {
             sending: state.sending,
             failure: state.failure.map(Failed.init),
             changing: state.changing,
-            changeFailure: state.changeFailure.map(Failed.init)
+            changeFailure: state.changeFailure.map {
+                InboxItemChangeFailure(kind: $0.kind.map(FailureKind.init), refusal: $0.refusal?.refusal)
+            }
         )
     }
 

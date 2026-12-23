@@ -61,17 +61,30 @@ extension SharedInboxScreenModel {
             canUndo: state.canUndo,
             refreshing: state.refreshing,
             busy: state.busy,
-            result: state.result.map { InboxResult(label: $0.label, databaseKey: $0.databaseKey, itemId: $0.itemId) },
+            result: state.result.map(result),
             problem: state.problem.map(problem),
             problemFailure: state.problemFailure.map(FailureKind.init),
             picker: state.picker.map(picker),
-            attachment: state.attachment.map(AttachmentPreview.init)
+            attachment: state.attachment.map(AttachmentPreview.init),
+            destinations: state.destinations.map { InboxDestinationPicker($0) },
+            kept: state.kept,
+            changedItem: state.changedItem
+        )
+    }
+
+    private static func result(_ result: SharedSDK.InboxResultState) -> InboxResult {
+        InboxResult(
+            label: result.label,
+            databaseKey: result.databaseKey,
+            itemId: result.itemId,
+            spaceId: result.spaceId,
+            spaceName: result.spaceName
         )
     }
 
     static func effect(_ effect: any SharedSDK.InboxEffect) -> InboxEffect {
         switch onEnum(of: effect) {
-        case .openItem(let item): .openItem(databaseKey: item.databaseKey, itemId: item.itemId)
+        case .openItem(let item): .openItem(databaseKey: item.databaseKey, itemId: item.itemId, spaceId: item.spaceId)
         }
     }
 
@@ -93,6 +106,11 @@ extension InboxAction {
         case .openResult: SharedSDK.InboxActionOpenResult.shared
         case .dismissResult: SharedSDK.InboxActionDismissResult.shared
         case .dismissProblem: SharedSDK.InboxActionDismissProblem.shared
+        case .dismissKept: SharedSDK.InboxActionDismissKept.shared
+        case .openDestinations(let cardId): SharedSDK.InboxActionOpenDestinations(cardId: cardId)
+        case .pickSpace(let spaceId): SharedSDK.InboxActionPickSpace(spaceId: spaceId)
+        case .pickProject(let projectId): SharedSDK.InboxActionPickProject(projectId: projectId)
+        case .closeDestinations: SharedSDK.InboxActionCloseDestinations.shared
         case .reset(let cardId): SharedSDK.InboxActionReset(cardId: cardId)
         case .recompute(let cardId): SharedSDK.InboxActionRecompute(cardId: cardId)
         case .openAttachment(let cardId, let attachmentId):
@@ -140,7 +158,10 @@ extension SharedInboxScreenModel {
             quotes: card.quotes,
             reason: card.reason,
             edited: card.edited,
-            saving: card.saving
+            saving: card.saving,
+            destination: card.destination.map(InboxDestination.init),
+            refusal: card.refusal?.refusal,
+            confirming: card.confirming
         )
     }
 

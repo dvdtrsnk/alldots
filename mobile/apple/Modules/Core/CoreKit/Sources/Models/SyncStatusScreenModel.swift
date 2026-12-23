@@ -10,19 +10,28 @@ public enum RefusedChangeKind: Equatable, Sendable {
 }
 
 /// A change the server refused: `id` names it for a retry or a discard, `title` is what its item is called when the
-/// device knew it, `kind` what it did and `reason` why the server refused it.
+/// device knew it, `kind` what it did and `reason` why the server refused it. `inboxItem` is set for a change of a
+/// captured Inbox item that was refused because its card is in a space.
 public struct RefusedChange: Equatable, Sendable, Identifiable {
 
     public let id: String
     public let title: String?
     public let kind: RefusedChangeKind
     public let reason: FailureKind
+    public let inboxItem: InboxItemRefusal?
 
-    public init(id: String, title: String?, kind: RefusedChangeKind, reason: FailureKind) {
+    public init(
+        id: String,
+        title: String?,
+        kind: RefusedChangeKind,
+        reason: FailureKind,
+        inboxItem: InboxItemRefusal? = nil
+    ) {
         self.id = id
         self.title = title
         self.kind = kind
         self.reason = reason
+        self.inboxItem = inboxItem
     }
 }
 

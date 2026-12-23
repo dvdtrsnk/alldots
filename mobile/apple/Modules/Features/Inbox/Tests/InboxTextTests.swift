@@ -50,6 +50,42 @@ final class InboxTextTests: XCTestCase {
         XCTAssertEqual(InboxChoice(id: "p", label: "Jana", initials: "JJ").avatarInitials, "JJ")
     }
 
+    // MARK: - Spaces
+    func testEveryRefusalOfASpaceHasItsOwnText() {
+        let messages = InboxSpaceRefusal.allCases.map(\.message)
+        XCTAssertEqual(Set(messages).count, InboxSpaceRefusal.allCases.count)
+        XCTAssertFalse(messages.contains { $0.hasPrefix("inbox.") })
+    }
+
+    func testADestinationNamesItsSpaceAndTheValuesThatStayBehind() throws {
+        let target = InboxSpaceTarget(
+            spaceId: "s1",
+            spaceName: "Family",
+            project: ProjectRef(id: "p1", title: "Garden")
+        )
+        XCTAssertTrue(target.sharedText.contains("Family"), target.sharedText)
+        XCTAssertNil(InboxDestination(target: target).omittedText)
+        let named = try XCTUnwrap(InboxDestination(target: target, omitted: ["People", "Tags"]).omittedText)
+        XCTAssertTrue(named.contains("People") && named.contains("Tags"), named)
+        XCTAssertFalse(named.contains("other values"), named)
+        let unnamed = try XCTUnwrap(InboxDestination(target: target, omitsUnnamed: true).omittedText)
+        XCTAssertTrue(unnamed.contains("other values"), unnamed)
+    }
+
+    func testTheNoticeNamesTheItemAndItsSpace() {
+        let known = InboxResult(label: "Call", databaseKey: "tasks", itemId: "t1", spaceId: "s1", spaceName: "Family")
+        XCTAssertTrue(known.savedInSpaceText.contains("Call") && known.savedInSpaceText.contains("Family"))
+        let lost = InboxResult(label: "Call", databaseKey: "tasks", itemId: "t1", spaceId: "s1")
+        XCTAssertTrue(lost.savedInSpaceText.contains("Call"))
+        XCTAssertNotEqual(lost.savedInSpaceText, known.savedInSpaceText)
+    }
+
+    func testAnUndoNamesTheItemsOfTheSpace() {
+        let kept = InboxSpaceUndoText.kept(["Call", ""])
+        XCTAssertTrue(kept.contains("Call") && kept.contains("an item without a name"), kept)
+        XCTAssertTrue(InboxSpaceUndoText.changed("Call").contains("Call"))
+    }
+
     // MARK: - Dates
     func testADayIsShownWithItsWeekdayInTheLocaleOfThePerson() throws {
         let english = try XCTUnwrap(InboxFormatting.day("2026-10-16", locale: Locale(identifier: "en_US")))

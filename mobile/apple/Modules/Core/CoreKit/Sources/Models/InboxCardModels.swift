@@ -255,6 +255,12 @@ public struct InboxCard: Equatable, Sendable, Identifiable {
     public let reason: String?
     public let edited: Bool
     public let saving: Bool
+    /// `nil` for a card that cannot go into a space and for a person who owns none.
+    public let destination: InboxDestination?
+    /// Why the last confirmation of the card into a space was refused.
+    public let refusal: InboxSpaceRefusal?
+    /// `true` while a decision on the card waits for the server's own answer; the card cannot be changed then.
+    public let confirming: Bool
 
     public init(
         id: String,
@@ -271,7 +277,10 @@ public struct InboxCard: Equatable, Sendable, Identifiable {
         quotes: [String] = [],
         reason: String? = nil,
         edited: Bool = false,
-        saving: Bool = false
+        saving: Bool = false,
+        destination: InboxDestination? = nil,
+        refusal: InboxSpaceRefusal? = nil,
+        confirming: Bool = false
     ) {
         self.id = id
         self.type = type
@@ -288,5 +297,8 @@ public struct InboxCard: Equatable, Sendable, Identifiable {
         self.reason = reason
         self.edited = edited
         self.saving = saving
+        self.destination = destination
+        self.refusal = refusal
+        self.confirming = confirming
     }
 }
