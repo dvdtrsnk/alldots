@@ -58,7 +58,17 @@ import {
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
-import { changeSeriesDay, openSeriesDay, OWN_DAY_CHANGES, SERIES_DAY_STATES } from "../testSupport/seriesDayFixture.js";
+import {
+  changeSeriesDay,
+  holdRemoteState,
+  linkFromJournal,
+  linkNewItem,
+  linkSeries,
+  makeAttendee,
+  openSeriesDay,
+  OWN_DAY_CHANGES,
+  SERIES_DAY_STATES,
+} from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // The pairing of the personal copies members had before a space Event was attached or before they joined the space:
@@ -808,6 +818,31 @@ describe("the stored days of a member's copy of a series", () => {
     expect(await personalEventCount(world.b, "Weekly")).toBe(0);
   });
 
+  it("go with it while their edges are the series', and keep it personal when a person has another role on one", async () => {
+    const world = await newWorld({ aEvents: [weekly("weekly")] });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    await pass(world.b);
+    const copyId = await personalEventId(world.b, "weekly-b");
+    const inB = <T>(work: () => Promise<T>) => runInTenant(world.b.tenantId, work);
+    const { organizer } = await inB(() => linkSeries(pool, copyId));
+    const days = [await openDay(world.b, copyId, DAY), await openDay(world.b, copyId, "2026-12-23")];
+    await inB(() => makeAttendee(pool, days[0]!, organizer));
+    const masterId = await attach(world, "weekly");
+
+    await runPairing(world, { eventId: masterId });
+    await expectPersonal(world, masterId);
+    await inTenant(world.b.tenantId, async (client) =>
+      itemDeleteWithClient(client, await eventsDatabaseId(client), days[0]!, {
+        queueAffinity: createActionQueueAffinity(),
+        writer: CALENDAR_BINDING_WRITER,
+      }),
+    );
+    await runPairing(world, { eventId: masterId });
+
+    expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [days[1]])).toBe(0);
+  });
+
   it("are left behind when they are in the trash", async () => {
     const { world, dayId, masterId } = await openedCopy();
     await inTenant(world.b.tenantId, async (client) =>
@@ -871,6 +906,12 @@ describe("the stored days of a member's copy of a series", () => {
         runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, dayId, ["Ask about the budget"])),
     },
     {
+      what: "given a project",
+      pairs: false,
+      write: (world: World, dayId: string) =>
+        inTenant(world.b.tenantId, (client) => linkNewItem(client, dayId, "project")),
+    },
+    {
       what: "changed and changed back",
       pairs: true,
       write: async (world: World, dayId: string) => {
@@ -889,6 +930,32 @@ describe("the stored days of a member's copy of a series", () => {
     await runPairing(world, { eventId: masterId });
     if (pairs) expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
     else await expectPersonal(world, masterId);
+  });
+
+  it("never lose a Journal link that commits after they were judged: the link or the pairing fails", async () => {
+    const { world, dayId, masterId } = await openedCopy();
+    const copyId = await personalEventId(world.b, "weekly-b");
+    const inB = <T>(work: () => Promise<T>) => runInTenant(world.b.tenantId, work);
+    // What the pairing waits for once it has judged the days.
+    const held = await holdTransaction(inB, pool, (client) => holdRemoteState(client, copyId));
+    const paired = outcomeOf(runPairing(world, { eventId: masterId }));
+    let linked: Promise<unknown>;
+    try {
+      const pairingPid = await waitForBackendBlockedBy(admin, held.pid);
+      linked = outcomeOf(inB(() => withTransaction(pool, (client) => linkFromJournal(client, dayId))));
+      await waitForBackendBlockedBy(admin, pairingPid);
+    } finally {
+      held.release();
+    }
+    await held.done;
+
+    const outcomes = [await paired, await linked];
+    const linkStays = outcomes[1] === "committed";
+    // The link finds the day gone, or Postgres ends one of the two as a deadlock, which its caller retries.
+    expect(outcomes[linkStays ? 0 : 1]).toMatchObject({ code: expect.stringMatching(/^(23503|40P01)$/) });
+    expect(outcomes[linkStays ? 1 : 0]).toBe("committed");
+    expect(await boundRows(world.b)).toHaveLength(linkStays ? 0 : 1);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [dayId])).toBe(linkStays ? 1 : 0);
   });
 });
 
@@ -1038,6 +1105,18 @@ describe("the alert and travel time of a paired copy", () => {
       first: { alertMinutes: 10 },
       second: {},
     });
+  });
+
+  it("stay as a first run wrote them when the copy changes before the retry", async () => {
+    const { world, ids, read } = await reminderWorld();
+    const copyId = await personalEventId(world.b, "weekly-b");
+    betweenTheTransactions(() => editPersonalEvent(world.b, copyId, { travelMinutes: 45 }));
+    await expect(runPairing(world, { eventId: ids.series })).rejects.toBeInstanceOf(ConflictError);
+
+    await runPairing(world, { eventId: ids.series });
+
+    expect(await boundRows(world.b)).toHaveLength(3);
+    expect((await read()).series).toEqual({ alertMinutes: 15, travelMinutes: 20 });
   });
 
   it.each(["series", "first"] as const)(
@@ -1786,11 +1865,11 @@ describe("the private details of an attach", () => {
     const world = await worldWithDetails();
     const eventId = await unfinishedAttach(world, false);
     const copyId = await personalEventId(world.b, "lunch-b");
-    // The pairing has read the setting and written its binding when it waits for this lock to remove the copy.
+    // The pairing has read the setting and written its binding when it waits for this lock to move the copy's state.
     const held = await holdTransaction(
       (fn) => runInTenant(world.b.tenantId, fn),
       pool,
-      (client) => client.query("SELECT id FROM items WHERE id = $1 FOR KEY SHARE", [copyId]),
+      (client) => holdRemoteState(client, copyId),
     );
     const pairing = outcomeOf(runPairing(world, { userId: world.b.userId }));
     let repeated: Promise<unknown>;

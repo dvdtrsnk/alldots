@@ -37,7 +37,7 @@ import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItems } from "../chokePoint/relationsStore.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
-import { hasPageContent, hasPageContentLocked } from "../docs/pageContent.js";
+import { hasPageContentLocked } from "../docs/pageContent.js";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
@@ -61,7 +61,15 @@ import { exceptionDatesWith, namesStart, readCancelledDays } from "./cancelledOc
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { logger } from "./logger.js";
-import { listLiveOccurrenceIds, readSeriesDays, REMINDER_KEYS, resetSpaceDay } from "./seriesDays.js";
+import {
+  hasEdges,
+  hasLinkedContent,
+  listLiveOccurrenceIds,
+  lockEventsForRemoval,
+  readSeriesDays,
+  REMINDER_KEYS,
+  resetSpaceDay,
+} from "./seriesDays.js";
 import { listSpaceEventsByUid } from "./sync/boundEventPairing.js";
 import { recordBoundEventPushIntent } from "./sync/boundEventPushStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./sync/calendarAccountSyncEnqueue.js";
@@ -193,33 +201,6 @@ function text(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-/** Whether any Event of `eventIds` has an edge on the relation `propertyKey` of `databaseId`, from either side. */
-async function hasEdges(
-  client: PoolClient,
-  databaseId: string,
-  propertyKey: string,
-  eventIds: string[],
-): Promise<boolean> {
-  const property = await getPropertyByKey(client, databaseId, propertyKey);
-  const definition = property ? await getRelationDefinitionByPropertyId(client, property.id) : null;
-  if (!property || !definition) throw new Error(`The '${propertyKey}' relation is missing`);
-  return (await listRelationsForItems(client, definition.id, eventIds)).length > 0;
-}
-
-const LINKED_CONTENT_KEYS = ["transcript", "actionItems", "hostedTasks", "completedTasks", "files"] as const;
-
-/** Whether any Event of `eventIds` has a transcript, action items, hosted or completed tasks, files or page content. */
-export async function hasLinkedContent(
-  client: PoolClient,
-  eventsDatabaseId: string,
-  eventIds: string[],
-): Promise<boolean> {
-  for (const key of LINKED_CONTENT_KEYS) {
-    if (await hasEdges(client, eventsDatabaseId, key, eventIds)) return true;
-  }
-  return hasPageContent(client, eventIds);
-}
-
 /**
  * An Event without `timeZone` is wall clock in its own tenant's zone, which the space need not share: a timed one takes
  * the zone the provider has it in, else `fallback`, into the space.
@@ -286,7 +267,7 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
   ) {
     throw new EventNotAttachableError("invitation");
   }
-  if (await hasLinkedContent(client, ids.eventsDatabaseId, allIds)) throw new EventNotAttachableError("linkedContent");
+  if (await hasLinkedContent(client, ids, item.id, days)) throw new EventNotAttachableError("linkedContent");
   const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, item);
   return { calendarItemId: remote.calendarItemId, master, exceptions, plainDays: days.plainDays, cancelledDays };
 }
@@ -810,10 +791,10 @@ async function moveToSpace(
   await lockTrashPurge(client);
   await lockItemForShare(client, ids.calendarsDatabaseId, plan.calendarItemId);
   const occurrences = [...plan.exceptions.map((exception) => exception.item), ...plan.plainDays];
-  const locked = new Map<string, ItemRow | null>();
-  for (const id of [plan.master.item.id, ...occurrences.map((occurrence) => occurrence.id).sort()]) {
-    locked.set(id, await lockItemById(client, ids.eventsDatabaseId, id));
-  }
+  const locked = await lockEventsForRemoval(client, ids.eventsDatabaseId, [
+    plan.master.item.id,
+    ...occurrences.map((occurrence) => occurrence.id).sort(),
+  ]);
   for (const { planned: event } of writes) {
     const current = locked.get(event.item.id) ?? null;
     const state = await getEventRemoteState(client, event.item.id);
@@ -843,7 +824,7 @@ async function moveToSpace(
   if (binding?.state !== "active" || binding.role !== "sourceOfTruth" || binding.userId !== userId) {
     throw attachOutdated();
   }
-  if (await hasLinkedContent(client, ids.eventsDatabaseId, [...locked.keys()])) {
+  if (await hasLinkedContent(client, ids, plan.master.item.id, days)) {
     throw attachOutdated();
   }
   // The purge below deletes the push state, and the waiting push then finds nothing to send. A waiting cancellation has

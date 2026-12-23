@@ -19,7 +19,7 @@
 //
 // A copy is left as it is, with its remote state, when it cannot be paired as a whole: the Event or one of its exceptions
 // or stored days has a transcript, action items, hosted or completed tasks, files or page content, its invitation has
-// page content, a stored day holds something the calendar does not have, or an exception has no occurrence of the space
+// page content, a stored day holds something the calendar does not have or an edge the series does not have, or an exception has no occurrence of the space
 // series with its `recurrenceId`. So is a copy in a calendar through which the member follows the Event already, whatever
 // the binding's role: under one binding the deletion of the second copy would count as the deletion of the Event.
 //
@@ -53,11 +53,17 @@ import {
   listEventIdsToPairFor,
   type BindingRole,
 } from "../calendarBindingStore.js";
-import { hasLinkedContent, removePersonalItems, settleSpaceEventAttach } from "../calendarBinding.js";
+import { removePersonalItems, settleSpaceEventAttach } from "../calendarBinding.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { takeOverSpaceEventSource } from "../calendarSourceTakeover.js";
 import { proposeMergesOfSpaceEvent } from "../eventMergeProposals.js";
-import { listLiveOccurrenceIds, readSeriesDays, REMINDER_KEYS } from "../seriesDays.js";
+import {
+  hasLinkedContent,
+  listLiveOccurrenceIds,
+  lockEventsForRemoval,
+  readSeriesDays,
+  REMINDER_KEYS,
+} from "../seriesDays.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import { listSeriesOccurrences } from "./boundEventPairing.js";
 import {
@@ -115,7 +121,7 @@ export class CalendarAlreadyBoundError extends ConflictError {
 
 /**
  * Why a personal Event stays personal: `linkedContent` is a transcript, task, file or page content of it or of a
- * stored occurrence, or page content of its invitation.
+ * stored occurrence, an edge of a stored day that the series does not have, or page content of its invitation.
  */
 export type CopyRefusal = "linkedContent" | "notPairable";
 
@@ -232,8 +238,7 @@ export async function readCopy(
   const master = await getItemById(client, ids.eventsDatabaseId, state.eventItemId);
   const days = await readSeriesDays(client, ids, state.eventItemId, state.calendarItemId);
   if (master === null || days === null) return "notPairable";
-  const dayIds = [...days.exceptions.map(({ item }) => item.id), ...days.plainDays.map((day) => day.id)];
-  if (await hasLinkedContent(client, ids.eventsDatabaseId, [master.id, ...dayIds])) return "linkedContent";
+  if (await hasLinkedContent(client, ids, master.id, days)) return "linkedContent";
   const events = [{ eventItemId: master.id, spaceEventId: target.eventId, reminders: remindersOf(master.properties) }];
   for (const { item, remote } of days.exceptions) {
     const exceptionSnapshot = baseSnapshotSchema.safeParse(remote.baseSnapshot);
@@ -401,7 +406,7 @@ async function pairCopies(
   const occurrenceIds = planned
     .flatMap((copy) => [...copy.events.slice(1), ...copy.plainDays].map((occurrence) => occurrence.eventItemId))
     .sort();
-  for (const eventId of [...seriesIds, ...occurrenceIds]) await lockItemById(client, ids.eventsDatabaseId, eventId);
+  await lockEventsForRemoval(client, ids.eventsDatabaseId, [...seriesIds, ...occurrenceIds]);
   const current = await source(client, ids);
   if (!isDeepStrictEqual(current, planned)) throw changedWhilePairing();
   await input.beforePairing?.(client);

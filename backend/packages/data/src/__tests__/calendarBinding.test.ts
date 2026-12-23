@@ -41,7 +41,18 @@ import {
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
-import { changeSeriesDay, openSeriesDay, OWN_DAY_CHANGES, SERIES_DAY_STATES } from "../testSupport/seriesDayFixture.js";
+import {
+  changeSeriesDay,
+  inviteGuest,
+  holdRemoteState,
+  linkFromJournal,
+  linkNewItem,
+  linkSeries,
+  makeAttendee,
+  openSeriesDay,
+  OWN_DAY_CHANGES,
+  SERIES_DAY_STATES,
+} from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Attaching an Event of a member's account calendar to a space: what moves, what is refused, the retry after a failure
@@ -717,6 +728,29 @@ describe("attaching an account calendar Event to a space", () => {
       expect(await personalItems([master, day])).toBe(0);
     });
 
+    it("go with it while their edges are the series', and refuse it when a person has another role or an invitation on one", async () => {
+      const { master } = await newSeries("linked series");
+      const { organizer, guest } = await personal(() => linkSeries(pool, master));
+      const day = await open(master, "2026-12-16");
+      await personal(() => makeAttendee(pool, day, guest));
+      const { master: other } = await newSeries("linked series two");
+      const otherPeople = await personal(() => linkSeries(pool, other));
+      const otherDay = await open(other, "2026-12-16");
+      await personal(() => makeAttendee(pool, otherDay, otherPeople.organizer));
+      const { master: third } = await newSeries("linked series three");
+      const thirdPeople = await personal(() => linkSeries(pool, third));
+      const thirdDay = await open(third, "2026-12-16");
+      await personal(() => inviteGuest(pool, thirdDay, thirdPeople.guest));
+
+      await attach(master);
+      for (const id of [other, third]) {
+        await expect(attach(id)).rejects.toMatchObject({ details: { reason: "linkedContent" } });
+      }
+
+      expect(await personalItems([master, day])).toBe(0);
+      expect(await personalItems([organizer, guest, other, otherDay, third, thirdDay])).toBe(6);
+    });
+
     it("go with it when the provider set them back to the series", async () => {
       const { master, exception } = await newSeries("set back");
       world.fake.deleteEvent("work", "set back-1");
@@ -803,6 +837,13 @@ describe("attaching an account calendar Event to a space", () => {
         kept: async (id: string) =>
           (await inTenant(world.editor.tenantId, (client) => readPageMarkdown(client, id))).markdown.includes("budget"),
       },
+      {
+        what: "given a person",
+        reason: "linkedContent",
+        write: (client: PoolClient, id: string) => linkNewItem(client, id, "people"),
+        kept: async (id: string) =>
+          (await count("SELECT count(*)::int AS n FROM item_relations WHERE item_b = $1 OR item_a = $1", [id])) === 2,
+      },
     ])("refuse it, undone, when one is $what while it is attached", async ({ what, reason, write, kept }) => {
       const { master, exception } = await newSeries(`day ${what}`);
       const day = await open(master, "2026-12-16");
@@ -813,6 +854,30 @@ describe("attaching an account calendar Event to a space", () => {
       expect(await kept(day)).toBe(true);
       expect(await personalItems([master, exception, day])).toBe(3);
       expect((await space()).filter((event) => String(event.properties.name).startsWith(`day ${what}`))).toEqual([]);
+    });
+
+    it("never lose a Journal link that commits after they were judged: the link or the attach fails", async () => {
+      const { master } = await newSeries("late link");
+      const day = await open(master, "2026-12-16");
+      // What the attach waits for once it has judged the days.
+      const held = await holdTransaction(personal, pool, (client) => holdRemoteState(client, master));
+      const attached = outcomeOf(attach(master));
+      let linked: Promise<unknown>;
+      try {
+        const attachPid = await waitForBackendBlockedBy(admin, held.pid);
+        linked = outcomeOf(personal(() => withTransaction(pool, (client) => linkFromJournal(client, day))));
+        await waitForBackendBlockedBy(admin, attachPid);
+      } finally {
+        held.release();
+      }
+      await held.done;
+
+      const outcomes = [await attached, await linked];
+      const linkStays = outcomes[1] === "committed";
+      // The link finds the day gone, or Postgres ends one of the two as a deadlock, which its caller retries.
+      expect(outcomes[linkStays ? 0 : 1]).toMatchObject({ code: expect.stringMatching(/^(23503|40P01)$/) });
+      expect(outcomes[linkStays ? 1 : 0]).toBe("committed");
+      expect(await personalItems([master, day])).toBe(linkStays ? 2 : 0);
     });
   });
 
