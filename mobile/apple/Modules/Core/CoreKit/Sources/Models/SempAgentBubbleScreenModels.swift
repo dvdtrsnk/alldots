@@ -296,7 +296,9 @@ public enum SempServerAction: Equatable, Sendable {
 public enum SempProjectAgentAction: Equatable, Sendable {
 
     case retry
-    case saveSection(SempSection, text: String)
+    /// Leaves the field of a section with `text` in it; `from` is what the field showed when the person began to change
+    /// it. A changed `text` gives way when the section holds another one by now.
+    case saveSection(SempSection, from: String, text: String)
     case retrySave
     case resolveDrift(SempDriftAnswer)
     case setTool(registrationId: String, granted: Bool)

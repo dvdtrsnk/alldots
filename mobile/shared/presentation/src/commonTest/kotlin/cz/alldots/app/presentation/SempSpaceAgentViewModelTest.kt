@@ -64,6 +64,11 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         runCurrent()
     }
 
+    private fun TestScope.leave(vm: SempProjectAgentViewModel, section: SempSection, text: String) {
+        vm.leave(section, text)
+        runCurrent()
+    }
+
     private fun writes() =
         agent.saves.size + agent.resolutions.size + agent.taskWrites.size + agent.ran.size + agent.grantWrites.size
 
@@ -115,7 +120,7 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         runTest(dispatcher) {
             val editor = page(SempSpaceFixture(SpaceRole.EDITOR))
             EDITS.forEach { act(editor, it) }
-            act(editor, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "New"))
+            leave(editor, SempSection.PURPOSE, "New")
             assertEquals(4, writes())
             assertNull(editor.state.value.form?.taskId)
             assertTrue(editor.state.value.form != null)
@@ -302,14 +307,14 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
             val vm = page(fixture)
             val save = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
             agent.heldSaves += save
-            act(vm, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            leave(vm, SempSection.PURPOSE, "Mine")
             fixture.access.writeRefused()
             save.complete(sempFailure())
             runCurrent()
             assertFalse(vm.state.value.canEdit)
             assertEquals("Mine", vm.state.value.sections.purpose)
 
-            act(vm, SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Also mine"))
+            leave(vm, SempSection.GENERAL, "Also mine")
             act(vm, SempProjectAgentAction.RetrySave)
 
             assertEquals(1, agent.saves.size)
@@ -318,13 +323,33 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a part another member changed gives way also once the right to edit ended`() = runTest(dispatcher) {
+        val fixture = SempSpaceFixture(SpaceRole.EDITOR)
+        val vm = page(fixture)
+        val theirs = SempGuidance("Help", "- read", "", "Theirs")
+        val conflict = SempGuidanceSave.Conflict(SempGuidanceDocument(theirs, "v7"))
+        agent.heldSaves += CompletableDeferred(RepositoryResult.Content(conflict))
+        leave(vm, SempSection.ALLOWED, "- write")
+        agent.saves.clear()
+        fixture.access.writeRefused()
+
+        vm.leave(SempSection.GENERAL, "Mine", from = "Czech")
+        runCurrent()
+
+        assertFalse(vm.state.value.canEdit)
+        assertTrue(agent.saves.isEmpty())
+        assertEquals("Theirs", vm.state.value.sections.general)
+        assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
+        vm.close()
+    }
+
     @Test fun `a part typed during a save is not sent once the right to edit ended`() = runTest(dispatcher) {
         val fixture = SempSpaceFixture(SpaceRole.EDITOR)
         val vm = page(fixture)
         val save = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
         agent.heldSaves += save
-        act(vm, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
-        act(vm, SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Later"))
+        leave(vm, SempSection.PURPOSE, "Mine")
+        leave(vm, SempSection.GENERAL, "Later")
 
         fixture.access.writeRefused()
         val saved = SempGuidanceDocument(SempGuidance("Mine", "- read", "", "Czech"), "v2")
@@ -343,7 +368,7 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
             val vm = page(fixture)
             agent.resolveGate = CompletableDeferred()
             act(vm, SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
-            act(vm, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            leave(vm, SempSection.PURPOSE, "Mine")
 
             fixture.access.writeRefused()
             agent.resolveGate?.complete(Unit)

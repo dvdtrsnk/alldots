@@ -64,7 +64,7 @@ class SempProjectAgentViewModel internal constructor(
         if (isClosed) return
         when (action) {
             SempProjectAgentAction.Retry -> load()
-            is SempProjectAgentAction.SaveSection -> instructions.save(action.section, action.text)
+            is SempProjectAgentAction.SaveSection -> instructions.save(action.section, action.from, action.text)
             is SempProjectAgentAction.Edit -> if (state.value.canEdit) edit(action)
             SempProjectAgentAction.CloseTaskForm -> tasks.close()
             is SempProjectAgentAction.Manage -> if (state.value.canManage) tools.onAction(action)
@@ -80,7 +80,7 @@ class SempProjectAgentViewModel internal constructor(
 
     private fun edit(action: SempProjectAgentAction.Edit) {
         when (action) {
-            is SempProjectAgentAction.SaveSection -> instructions.save(action.section, action.text)
+            is SempProjectAgentAction.SaveSection -> instructions.save(action.section, action.from, action.text)
             SempProjectAgentAction.RetrySave -> instructions.retry()
             is SempProjectAgentAction.ResolveDrift -> instructions.resolve(action.answer)
             is SempProjectAgentAction.SetTask -> tasks.setEnabled(action.taskId, action.enabled)
@@ -93,6 +93,7 @@ class SempProjectAgentViewModel internal constructor(
     private fun load() {
         loadJob?.cancel()
         managedJob?.cancel()
+        instructions.loading()
         update { SempProjectAgentState() }
         loadJob = viewModelScope.launch {
             access?.refresh()

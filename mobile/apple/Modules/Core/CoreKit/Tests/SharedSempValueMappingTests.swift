@@ -54,9 +54,10 @@ final class SharedSempValueMappingTests: XCTestCase {
             (.notAllowed, .notAllowed),
             (.general, .general)
         ] {
-            let save = SharedSempProjectAgentScreenModel.action(.saveSection(section, text: "t"))
+            let save = SharedSempProjectAgentScreenModel.action(.saveSection(section, from: "f", text: "t"))
                 as? SharedSDK.SempProjectAgentActionSaveSection
             XCTAssertEqual(save?.section, expected)
+            XCTAssertEqual(save?.from, "f")
             XCTAssertEqual(save?.text, "t")
         }
         for (answer, expected) in [
