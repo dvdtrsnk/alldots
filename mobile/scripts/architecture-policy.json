@@ -328,10 +328,8 @@
       "apple": "AuthFeature",
       "keys": [],
       "appleOnly": [
-        "login.subtitle",
         "login.email",
         "login.password",
-        "login.password.placeholder",
         "login.signIn",
         "login.signingIn",
         "login.forgot",
@@ -340,7 +338,6 @@
         "login.error.unauthorized",
         "login.error.unavailable",
         "login.error.unexpected",
-        "login.provider.or",
         "login.provider.continue",
         "login.provider.error.notLinked",
         "login.provider.error.unavailable",

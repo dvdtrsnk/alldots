@@ -53,6 +53,7 @@ means to "remember them as it goes" reliably does not.
 | `error-handling` | a `catch`, an error mapping, a rollback path, or any decision about what happens on failure |
 | `db-migrations` | a schema change, constraint, index, or the seed |
 | `canonical-keys` | a stored key, option value, view type, or any string a user will see |
+| `brand` | the logo, app icon, name or brand colors, any public or marketing material, or the launch animation |
 | `ai-gateway` | any model call, provider SDK, or provider credential |
 | `adr-conventions` | changing a rule `docs/architecture/` states, or adding or superseding a mobile/web ADR |
 | `testing` | writing or changing any test, or claiming a change is covered |

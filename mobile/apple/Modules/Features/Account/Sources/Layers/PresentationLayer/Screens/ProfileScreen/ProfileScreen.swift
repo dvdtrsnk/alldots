@@ -44,17 +44,6 @@ struct ProfileScreen: View {
                     .accessibilityIdentifier(AccountIdentifiers.profileDone)
             }
         }
-        .confirmationDialog(
-            Text("profile.signOut.confirm", bundle: .module),
-            isPresented: $confirmsSignOut,
-            titleVisibility: .visible
-        ) {
-            Button(role: .destructive) { viewModel.signOut() } label: { Text("profile.signOut", bundle: .module) }
-        } message: {
-            if viewModel.state.unsentChanges > 0 {
-                Text(Self.unsentText(count: viewModel.state.unsentChanges))
-            }
-        }
         .alert(
             Text("profile.failed.title", bundle: .module),
             isPresented: Binding(get: { viewModel.state.writeFailure != nil }, set: { _ in viewModel.dismissFailure() })
@@ -202,6 +191,18 @@ private extension ProfileScreen {
                 Text("profile.signOut", bundle: .module).frame(maxWidth: .infinity)
             }
             .accessibilityIdentifier(AccountIdentifiers.profileSignOut)
+            // On the button itself, so the dialog comes out of it.
+            .confirmationDialog(
+                Text("profile.signOut.confirm", bundle: .module),
+                isPresented: $confirmsSignOut,
+                titleVisibility: .visible
+            ) {
+                Button(role: .destructive) { viewModel.signOut() } label: { Text("profile.signOut", bundle: .module) }
+            } message: {
+                if viewModel.state.unsentChanges > 0 {
+                    Text(Self.unsentText(count: viewModel.state.unsentChanges))
+                }
+            }
         }
     }
 

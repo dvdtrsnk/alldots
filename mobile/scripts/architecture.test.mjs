@@ -661,11 +661,11 @@ describe("COPY-PARITY", () => {
   it("fails an Apple copy key without a translated, non-empty English value", () => {
     const root = copyOfTree();
     editJson(root, AUTH_CATALOG, (catalog) => {
-      delete catalog.strings["login.subtitle"].localizations.en;
+      delete catalog.strings["login.signIn"].localizations.en;
       catalog.strings["login.password"].localizations.en.stringUnit.value = "";
       catalog.strings["login.email"].localizations.en.stringUnit.state = "new";
     });
-    const violations = assertViolations(root, ["COPY-PARITY"], /^login.subtitle has no translated, non-empty English \(en\) value$/, /^login.password has no translated, non-empty English \(en\) value$/, /^login.email has no translated, non-empty English \(en\) value$/);
+    const violations = assertViolations(root, ["COPY-PARITY"], /^login.signIn has no translated, non-empty English \(en\) value$/, /^login.password has no translated, non-empty English \(en\) value$/, /^login.email has no translated, non-empty English \(en\) value$/);
     assert.equal(violations.length, 3);
   });
 
