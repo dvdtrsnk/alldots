@@ -43,6 +43,7 @@ internal class SempThreadLoader(
 
     fun stopPolling() {
         pollJob?.cancel()
+        store.change { copy(asking = false) }
     }
 
     suspend fun notice() {
@@ -53,7 +54,8 @@ internal class SempThreadLoader(
 
     /** Takes a conversation just read as the newest state of the thread, and asks again if a reply is awaited. */
     suspend fun adopt(conversation: SempConversation) {
-        val approvals = reader.approvals(conversation.messages, store.data.approvals)
+        val known = store.data.approvals
+        val read = reader.approvals(conversation.messages, known)
         currentCoroutineContext().ensureActive()
         store.change {
             copy(
@@ -64,7 +66,8 @@ internal class SempThreadLoader(
                 tickRunning = conversation.thread.activeRunId != null,
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
-                approvals = approvals,
+                // A decision that moved on during the read is newer than what the read found.
+                approvals = read.mapValues { (id, item) -> approvals[id]?.takeIf { it != known[id] } ?: item },
             )
         }
         ensurePolling()
@@ -83,6 +86,7 @@ internal class SempThreadLoader(
 
     fun ensurePolling() {
         if (pollJob?.isActive == true || !store.data.awaitsReply) return
+        store.change { copy(asking = true) }
         pollJob = store.scope.launch {
             var polls = 0
             while (store.data.awaitsReply && polls < MAX_POLLS) {
@@ -90,6 +94,7 @@ internal class SempThreadLoader(
                 polls++
                 store.data.threadId?.let { reload(it) }
             }
+            store.change { copy(asking = false) }
         }
     }
 

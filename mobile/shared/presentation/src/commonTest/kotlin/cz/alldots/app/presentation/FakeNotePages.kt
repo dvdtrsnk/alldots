@@ -9,6 +9,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageInfo
 import cz.alldots.app.domain.note.NotePageRepository
+import cz.alldots.app.domain.note.NotePathStep
 import kotlinx.coroutines.CompletableDeferred
 
 /**
@@ -24,6 +25,9 @@ class FakeNotePages : NotePageRepository {
     /** The Markdown each replacement said it was edited from, in order. */
     val bases = mutableListOf<String>()
     var failing: String? = null
+
+    /** The way to each page that is a subpage. */
+    val paths = mutableMapOf<String, List<NotePathStep>>()
 
     /** When set, a replacement is written at once but answered only once it completes, as a slow server does. */
     var replaceGate: CompletableDeferred<Unit>? = null
@@ -49,6 +53,10 @@ class FakeNotePages : NotePageRepository {
      */
     var writeAnswer: ((itemId: String, markdown: String) -> PageWrite)? = null
 
+    /** Whether the server cannot be reached: the device keeps what is written in [kept] and answers summaries, nothing else. */
+    var offline = false
+    val kept = mutableMapOf<String, String>()
+
     fun put(itemId: String, page: String) {
         markdown[itemId] = page
         versions[itemId] = (versions[itemId] ?: 0) + 1
@@ -58,7 +66,7 @@ class FakeNotePages : NotePageRepository {
 
     private fun <T> answer(call: String, value: () -> T): RepositoryResult<T> {
         calls += call
-        val refused = failing?.let(call::startsWith) == true
+        val refused = (offline && !call.startsWith("info")) || failing?.let(call::startsWith) == true
         return if (refused) {
             RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         } else {
@@ -67,7 +75,10 @@ class FakeNotePages : NotePageRepository {
     }
 
     override suspend fun read(itemId: String): RepositoryResult<PageDocument> {
-        val document = answer("read $itemId") { PageDocument(markdown[itemId].orEmpty(), etag(itemId)) }
+        val page = markdown[itemId].orEmpty()
+        val held = kept[itemId]
+        if (held != null) return RepositoryResult.Content(PageDocument(held, etag(itemId), onServer = page))
+        val document = answer("read $itemId") { PageDocument(page, etag(itemId)) }
         readGate?.await()
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else document
     }
@@ -80,6 +91,10 @@ class FakeNotePages : NotePageRepository {
     ): RepositoryResult<PageWrite> {
         bases += base
         replaceHold?.await()
+        if (offline) {
+            kept[itemId] = markdown
+            return RepositoryResult.Content(PageWrite.Kept)
+        }
         val written = replaced(itemId, markdown, etag)
         replaceGate?.await()
         return written
@@ -101,7 +116,7 @@ class FakeNotePages : NotePageRepository {
     override suspend fun info(itemId: String): RepositoryResult<NotePageInfo> {
         val summary = answer("info $itemId") {
             val count = if (markdown[itemId].isNullOrBlank()) 0 else blocks(itemId).size
-            NotePageInfo("Title of $itemId", List(count) { "s$it" }, "2026-11-01T10:00:00Z")
+            NotePageInfo("Title of $itemId", List(count) { "s$it" }, "2026-11-01T10:00:00Z", paths[itemId].orEmpty())
         }
         infoGate?.await()
         return if (itemId in gone) RepositoryResult.Failure(FailureKind.NOT_FOUND) else summary
@@ -131,6 +146,13 @@ class FakeNotePages : NotePageRepository {
                 original.copy(runs = listOf(InlineRun(original.plainText + " (kopie)")), pageId = "$pageItemId-copy"),
             )
             put(itemId, NoteDocument.markdown(blocks))
+        }
+
+    /** Puts the blocks of the pages at the end of `p1`, as the server puts them back into the page above. */
+    override suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit> =
+        answer("restore ${pageItemIds.joinToString()}") {
+            val links = pageItemIds.joinToString("\n\n") { "[Restored](alldots://page/$it)" }
+            put("p1", "${markdown["p1"]}\n\n$links")
         }
 
     override suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit> =

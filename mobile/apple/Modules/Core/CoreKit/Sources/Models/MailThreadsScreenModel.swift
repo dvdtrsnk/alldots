@@ -252,6 +252,12 @@ public enum MailThreadsAction: Equatable, Sendable {
     case clearContext
     case toggleRead(threadId: String)
     case dismissFailure
+    /// Marks the shown threads read or unread, as one change.
+    case setRead(threadIds: [String], Bool)
+    /// Flags or unflags the shown threads, as one change.
+    case setFlagged(threadIds: [String], Bool)
+    /// Moves the shown threads to the archive or the trash, or back to the inbox, as one change.
+    case move(threadIds: [String], MailThreadMove)
     case open(MailThreadsEffect)
 }
 

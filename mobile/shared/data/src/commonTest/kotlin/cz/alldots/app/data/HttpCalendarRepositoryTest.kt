@@ -25,6 +25,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -33,6 +35,7 @@ import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -126,6 +129,12 @@ class HttpCalendarRepositoryTest {
         id, kind, "T", null, DAY, null, ClockTime(600), ClockTime(660), ClockTime(660), false, null, null, readOnly,
         "4", seriesId = seriesId, occurrenceDate = DAY,
     )
+
+    @Test fun `a window without a session fails without waiting for the decoding thread`() = runTest {
+        val api = AuthenticatedApi(ApiClient(MockEngine { error("no request") }), InMemorySessionStorage()) {}
+        val repository = HttpCalendarRepository(api, CalendarChanges(), decoding = NeverRuns)
+        assertEquals(RepositoryResult.Failure(FailureKind.UNAUTHORIZED), repository.window(DAY, DAY))
+    }
 
     @Test fun `the window asks for the range and carries the calendars and the badge`() = runTest {
         val window = repository { reads(it) }.loaded()
@@ -624,3 +633,8 @@ class HttpCalendarRepositoryTest {
 }
 
 private val EVENT = CalendarEntryKind.EVENT
+
+/** A thread that never gets to what is sent to it. */
+private object NeverRuns : CoroutineDispatcher() {
+    override fun dispatch(context: CoroutineContext, block: Runnable) = Unit
+}

@@ -97,6 +97,7 @@ class HttpMailContentTest {
             messages.map { it.contentState },
         )
         assertEquals(listOf("Plný", "Z mezipaměti", ""), messages.map { it.bodyText })
+        assertEquals("<p>Plný</p>", messages.first().bodyHtml)
         assertEquals("Jen náhled", messages.last().preview)
         val file = messages.last().attachments.single()
         assertEquals(ATTACHMENT, file.attachmentId)
@@ -124,11 +125,22 @@ class HttpMailContentTest {
 
         val answer = server.mail().messageContent(EMAIL)
 
-        assertEquals(
-            RepositoryResult.Content(MailContentOutcome.Done(MailMessageContent(EMAIL, "Celý text"))),
-            answer,
-        )
+        val content = assertIs<RepositoryResult.Content<MailContentOutcome<MailMessageContent>>>(answer).value
+        val message = assertIs<MailContentOutcome.Done<MailMessageContent>>(content).value
+        assertEquals(EMAIL, message.emailId)
+        assertEquals("Celý text", message.bodyText)
+        assertTrue(message.bodyHtml.startsWith("<p>Celý"))
         assertEquals(HttpMethod.Get, server.requests.single().method)
+        assertNull(server.requests.single().query("allowRemoteImages"))
+    }
+
+    @Test
+    fun theImagesOfOtherServersComeOnlyWhenAskedFor() = runTest {
+        val server = server { ok(CONTENT) }
+
+        server.mail().messageContent(EMAIL, allowRemoteImages = true)
+
+        assertEquals("true", server.requests.single().query("allowRemoteImages"))
     }
 
     @Test

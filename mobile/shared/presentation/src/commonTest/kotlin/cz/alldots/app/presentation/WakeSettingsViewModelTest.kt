@@ -17,12 +17,14 @@ import cz.alldots.app.domain.SleepNight
 import cz.alldots.app.domain.SleepSettingsChange
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -42,6 +44,8 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         keepsSettingsWrites = true,
     )
 
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
     private fun viewModel(repository: FakeSleepRepository = this.repository) = WakeSettingsViewModel(
         wake,
         SleepAlarmSync(
@@ -53,6 +57,7 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             zone = { TimeZone.of("Europe/Prague") },
         ),
         EditWakeSettings(repository, EditSleepSettings(repository)),
+        changes,
     )
 
     @Test fun `the settings the device holds are the first state`() = runTest(dispatcher) {
@@ -61,6 +66,130 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         val vm = viewModel()
 
         assertEquals(WakeSettingsState(true, listOf("123"), WakeMode.ACTIVE, null), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `a device without alarms reads the codes of the server before one is added to them`() =
+        runTest(dispatcher) {
+            device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+            wake.changeSettings { WakeSettings(requiresCode = false, codes = listOf("somebody else's")) }
+            val stored = sleepSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("1", "2"))
+            val repository = FakeSleepRepository(
+                sleepContent(sleepOverview(settings = stored)),
+                keepsSettingsWrites = true,
+            )
+            val vm = viewModel(repository)
+            assertFalse(vm.state.value.loaded)
+
+            vm.onAction(WakeSettingsAction.Load)
+            runCurrent()
+            assertEquals(WakeSettingsState(true, listOf("1", "2"), WakeMode.ACTIVE, null, true), vm.state.value)
+
+            vm.onAction(WakeSettingsAction.AddCode("3"))
+            runCurrent()
+            assertEquals(listOf("1", "2", "3"), repository.settingsWrites.single().wakeCodes)
+            assertTrue(vm.state.value.loaded)
+            vm.close()
+        }
+
+    @Test fun `no change is taken before the settings asked for have been read`() = runTest(dispatcher) {
+        device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+        wake.changeSettings { WakeSettings(requiresCode = false, codes = listOf("somebody else's")) }
+        val changes = listOf(
+            WakeSettingsAction.SetRequiresCode(true),
+            WakeSettingsAction.AddCode("3"),
+            WakeSettingsAction.RemoveCode("somebody else's"),
+        )
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeSleepRepository(sleepUnavailable(), sleepContent(), gate = gate)
+        val vm = viewModel(repository)
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        changes.forEach(vm::onAction)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.loaded)
+        vm.onAction(WakeSettingsAction.DismissFailure)
+        changes.forEach(vm::onAction)
+        runCurrent()
+        assertEquals(WakeSettingsFailure.READ_FAILED, vm.state.value.failure)
+        assertEquals(emptyList(), repository.settingsWrites)
+        assertEquals(listOf("somebody else's"), wake.settings.value.codes)
+
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        vm.onAction(WakeSettingsAction.AddCode("3"))
+        runCurrent()
+        assertEquals(listOf("3"), repository.settingsWrites.single().wakeCodes)
+        vm.close()
+    }
+
+    @Test fun `a read that a change stopped runs after the write also when that is refused`() = runTest(dispatcher) {
+        device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+        val told = sleepContent(sleepOverview(settings = sleepSettings().copy(wakeCodes = listOf("1"))))
+        val repository = FakeSleepRepository(sleepContent(), told, writeAnswer = sleepUnavailable())
+        val vm = viewModel(repository)
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        val read = CompletableDeferred<Unit>()
+        repository.gate = read
+        changes.emit(Unit)
+        runCurrent()
+        vm.onAction(WakeSettingsAction.AddCode("3"))
+        read.complete(Unit)
+        runCurrent()
+
+        assertEquals(WakeSettingsFailure.SAVE_FAILED, vm.state.value.failure)
+        assertEquals(listOf("1"), vm.state.value.codes)
+        vm.close()
+    }
+
+    @Test fun `codes the server tells behind the kept answer are shown before one is added to them`() =
+        runTest(dispatcher) {
+            device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+            val kept = sleepContent()
+            val fresh = sleepContent(
+                sleepOverview(settings = sleepSettings().copy(wakeRequiresCode = true, wakeCodes = listOf("1", "2"))),
+            )
+            val repository = FakeSleepRepository(kept, fresh, keepsSettingsWrites = true)
+            val vm = viewModel(repository)
+            vm.onAction(WakeSettingsAction.Load)
+            runCurrent()
+            assertEquals(emptyList(), vm.state.value.codes)
+
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("1", "2"), vm.state.value.codes)
+
+            vm.onAction(WakeSettingsAction.AddCode("3"))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("1", "2", "3"), repository.settingsWrites.single().wakeCodes)
+            assertEquals(listOf("1", "2", "3"), vm.state.value.codes)
+            vm.close()
+        }
+
+    @Test fun `a screen that never asked for the server's settings does not follow the changes`() =
+        runTest(dispatcher) {
+            val vm = viewModel()
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(0, repository.overviewCalls)
+            vm.close()
+        }
+
+    @Test fun `settings that could not be read are not loaded and a later read recovers`() = runTest(dispatcher) {
+        device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
+        val vm = viewModel(FakeSleepRepository(sleepUnavailable(), sleepContent()))
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        assertFalse(vm.state.value.loaded)
+        assertEquals(WakeSettingsFailure.READ_FAILED, vm.state.value.failure)
+
+        vm.onAction(WakeSettingsAction.Load)
+        runCurrent()
+        assertTrue(vm.state.value.loaded)
+        assertNull(vm.state.value.failure)
         vm.close()
     }
 

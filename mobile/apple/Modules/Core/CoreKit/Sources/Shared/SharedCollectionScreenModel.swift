@@ -69,7 +69,8 @@ extension SharedCollectionScreenModel {
             canUpload: state.canUpload,
             creating: state.creating,
             writeFailure: state.writeFailure.map(Failed.init),
-            tree: state.tree.map(tree)
+            tree: state.tree.map(tree),
+            table: state.table.map(table)
         )
     }
 
@@ -89,6 +90,7 @@ extension SharedCollectionScreenModel {
         case .editSection(let key, let label, let color, let icon):
             SharedSDK.CollectionActionEditSection(key: key, label: label, color: color, icon: icon)
         case .tree(let tree): treeAction(tree)
+        case .table(let table): tableAction(table)
         case .filter(let filter): filterAction(filter)
         case .write(let write): writeAction(write)
         }
@@ -246,7 +248,8 @@ extension SharedCollectionScreenModel {
             fileType: row.fileType,
             rating: row.rating.map { Int(truncating: $0) },
             subproject: row.subproject,
-            subprojectColor: row.subprojectColor
+            subprojectColor: row.subprojectColor,
+            color: row.color
         )
     }
 

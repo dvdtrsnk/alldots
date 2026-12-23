@@ -3,7 +3,7 @@ import Foundation
 /// Which collection a screen shows: a database, named by its canonical key (or, for a database a person created, by
 /// its id), and the items of it that belong. Projects, People, Companies, Events and Files are one screen over
 /// different targets.
-public enum CollectionTarget: Equatable, Sendable, Hashable {
+public enum CollectionTarget: Equatable, Sendable, Hashable, Codable {
 
     /// Every item of the database. `ownerModuleId` is the module that owns it when the caller knows it without reading
     /// the schema, as the overview row that opens a database by its id does: it tells the screen which app module's
@@ -110,6 +110,8 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
     public let subproject: String?
     /// The `#RRGGBB` colour of `subproject`, when it has one.
     public let subprojectColor: String?
+    /// The `#RRGGBB` colour the item was given, as a project is; nil for an item without one.
+    public let color: String?
 
     public init(
         id: String,
@@ -120,7 +122,8 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         fileType: String?,
         rating: Int? = nil,
         subproject: String? = nil,
-        subprojectColor: String? = nil
+        subprojectColor: String? = nil,
+        color: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -131,6 +134,7 @@ public struct CollectionRow: Equatable, Sendable, Identifiable {
         self.rating = rating
         self.subproject = subproject
         self.subprojectColor = subprojectColor
+        self.color = color
     }
 }
 
@@ -250,6 +254,8 @@ public struct CollectionState: Equatable, Sendable {
     /// What the whole Projects database, whose projects nest, keeps besides its sections: the "Move under..." choice
     /// and the last refused move. The nested rows are in each section's `tree`.
     public var tree: ProjectTreeView?
+    /// The collection as a table, once the screen asked for one with `.table(.show)`.
+    public var table: CollectionTable?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -274,7 +280,8 @@ public struct CollectionState: Equatable, Sendable {
         canUpload: Bool = false,
         creating: Bool = false,
         writeFailure: Failed? = nil,
-        tree: ProjectTreeView? = nil
+        tree: ProjectTreeView? = nil,
+        table: CollectionTable? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -299,6 +306,7 @@ public struct CollectionState: Equatable, Sendable {
         self.creating = creating
         self.writeFailure = writeFailure
         self.tree = tree
+        self.table = table
     }
 }
 
@@ -323,6 +331,7 @@ public enum CollectionAction: Equatable, Sendable {
     /// colour (`#RRGGBB`), an icon (an SF Symbol name or an emoji) or any of them; nil leaves that part as it is.
     case editSection(key: String, label: String?, color: String?, icon: String?)
     case tree(Tree)
+    case table(Table)
     case filter(Filter)
     case write(Write)
 

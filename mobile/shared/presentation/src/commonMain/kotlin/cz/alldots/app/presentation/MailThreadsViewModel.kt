@@ -2,15 +2,21 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailFacets
 import cz.alldots.app.domain.MailProjectNames
 import cz.alldots.app.domain.MailRepository
 import cz.alldots.app.domain.MailSearchResult
 import cz.alldots.app.domain.MailThreadList
+import cz.alldots.app.domain.MailThreadSummary
+import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SyncMailThreadList
+import cz.alldots.app.domain.key
+import cz.alldots.app.domain.mailAttempt
+import cz.alldots.app.domain.mailWrite
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -58,11 +64,18 @@ class MailThreadsViewModel internal constructor(
     /** The rows of the shown view with its cursors; `null` while a search is shown or before the first answer. */
     private var list: MailThreadList? = null
 
+    private val batch = MailBatchFlow(viewModelScope, mail, undo, BatchRows())
+
+    /** The rows a move hid from the shown list until the server answers, by thread. */
+    private val hidden = mutableMapOf<String, MailThreadSummary>()
+
     init {
-        reloadOnChanges(changes) { onAction(MailThreadsAction.Refresh) }
+        reloadOnChanges(changes) { if (!batch.running) onAction(MailThreadsAction.Refresh) }
         reloadOnChanges(remoteChanges.debounce(REMOTE_REFRESH_DELAY_MILLIS)) {
             val shown = state.value
-            if (!isClosed && shown.search.isEmpty()) load(showWait = shown.phase != MailThreadsPhase.CONTENT)
+            if (!isClosed && !batch.running && shown.search.isEmpty()) {
+                load(showWait = shown.phase != MailThreadsPhase.CONTENT)
+            }
         }
         load(showWait = true)
         loadFacets()
@@ -80,12 +93,9 @@ class MailThreadsViewModel internal constructor(
                 loadMailboxes()
             }
             MailThreadsAction.LoadMore -> loadMore()
-            is MailThreadsAction.Search -> change { it.copy(search = action.text.trim()) }
-            is MailThreadsAction.SelectFilter -> change { it.copy(filter = action.filter) }
-            is MailThreadsAction.SelectMailbox -> change { it.togglingMailbox(action.mailboxId) }
-            is MailThreadsAction.SetProject -> change { it.withProject(action.projectId) }
+            is MailThreadsAction.View -> change { it.showing(action) }
             is MailThreadsAction.SetIncludeSubprojects -> includeSubprojects(action.include)
-            MailThreadsAction.ClearContext -> change { it.withoutContext() }
+            is MailThreadsAction.Batch -> batch.onAction(action)
             is MailThreadsAction.ToggleRead -> toggleRead(action.threadId)
             MailThreadsAction.DismissFailure -> update { it.copy(actionFailed = false, actionRefusal = null) }
             is MailThreadsAction.Open -> emit(action.target)
@@ -94,11 +104,13 @@ class MailThreadsViewModel internal constructor(
 
     /**
      * Applies a change of what the list shows and loads the list again behind a wait. A change that does not alter
-     * the state loads nothing.
+     * the state loads nothing. The rows of the view before are never shown as those of the new one.
      */
     private fun change(transform: (MailThreadsState) -> MailThreadsState) {
         if (transform(state.value) == state.value) return
-        update(transform)
+        // A move that fails puts its rows back only into the list it took them from.
+        hidden.clear()
+        update { transform(it).copy(phase = MailThreadsPhase.LOADING, threads = emptyList()) }
         load(showWait = true)
     }
 
@@ -226,7 +238,7 @@ class MailThreadsViewModel internal constructor(
             when (result) {
                 is MailWrite.Done -> {
                     showUnread(threadId, result.value)
-                    undo?.read(threadId, read = markRead)
+                    undo?.read(listOf(threadId), read = markRead)
                 }
                 is MailWrite.Failed -> {
                     showUnread(threadId, unread = markRead)
@@ -238,15 +250,58 @@ class MailThreadsViewModel internal constructor(
 
     /** Marks the thread in the rows shown and in [list], which the next page and a refresh start from. */
     private fun showUnread(threadId: String, unread: Boolean) {
-        list = list?.let { kept ->
-            kept.copy(threads = kept.threads.map { if (it.threadId == threadId) it.copy(unread = unread) else it })
-        }
+        list = list?.changing(threadId) { it.copy(unread = unread) }
         update { it.withUnread(threadId, unread) }
+    }
+
+    private inner class BatchRows : MailBatchRows {
+        override fun shown() = state.value.threads
+
+        override fun showUnread(threadId: String, unread: Boolean) =
+            this@MailThreadsViewModel.showUnread(threadId, unread)
+
+        override fun showFlagged(threadId: String, flagged: Boolean) {
+            list = list?.changing(threadId) { it.copy(flagged = flagged) }
+            update { it.copy(threads = it.threads.withFlagged(threadId, flagged)) }
+        }
+
+        override fun hide(threadIds: List<String>, to: MailThreadMove) {
+            val shown = list ?: return
+            if (!state.value.losesRowsTo(to)) return
+            // An answer under way still has the rows.
+            loadJob?.cancel()
+            val (moved, kept) = shown.threads.partition { it.threadId in threadIds }
+            moved.associateByTo(hidden) { it.threadId }
+            show(shown.copy(threads = kept))
+        }
+
+        override fun bringBack(threadIds: List<String>) {
+            val shown = list ?: return
+            val present = shown.threads.mapTo(HashSet()) { it.threadId }
+            val back = threadIds.mapNotNull(hidden::remove).filter { it.threadId !in present }
+            if (back.isNotEmpty()) show(shown.copy(threads = (shown.threads + back).sortedBy { it.key }))
+        }
+
+        override fun ended(failed: Boolean, refusal: MailRefusal?) {
+            if (!batch.running) {
+                hidden.clear()
+                onAction(MailThreadsAction.Refresh)
+            }
+            if (failed) update { it.copy(actionFailed = true, actionRefusal = refusal) }
+        }
+
+        private fun show(rows: MailThreadList) {
+            list = rows
+            update { it.copy(threads = rows.threads.map { row -> row.toItem(it.subtreeOf) }) }
+        }
     }
 }
 
 /** How long the server's change reports must pause before the list asks for the changes. */
 internal const val REMOTE_REFRESH_DELAY_MILLIS = 500L
+
+private fun MailThreadList.changing(threadId: String, change: (MailThreadSummary) -> MailThreadSummary) =
+    copy(threads = threads.map { if (it.threadId == threadId) change(it) else it })
 
 private fun MailThreadsState.withUnread(threadId: String, unread: Boolean) =
     copy(threads = threads.map { if (it.threadId == threadId) it.copy(unread = unread) else it })
@@ -324,11 +379,11 @@ private fun MailThreadsState.afterFacets(result: RepositoryResult<MailFacets>?):
     is RepositoryResult.Failure, null -> copy(facets = facets.copy(phase = MailFacetsPhase.ERROR))
 }
 
-private fun MailThreadsState.togglingMailbox(mailboxId: String) =
-    copy(mailboxId = if (this.mailboxId == mailboxId) null else mailboxId)
-
-private fun MailThreadsState.withProject(projectId: String?) =
-    copy(projectId = projectId, projectName = facets.projects.firstOrNull { it.id == projectId }?.name)
-
-private fun MailThreadsState.withoutContext() =
-    copy(projectId = null, projectName = null)
+private fun MailThreadsState.showing(view: MailThreadsAction.View): MailThreadsState = when (view) {
+    is MailThreadsAction.Search -> copy(search = view.text.trim())
+    is MailThreadsAction.SelectFilter -> copy(filter = view.filter)
+    is MailThreadsAction.SelectMailbox -> copy(mailboxId = view.mailboxId.takeIf { it != mailboxId })
+    is MailThreadsAction.SetProject ->
+        copy(projectId = view.projectId, projectName = facets.projects.firstOrNull { it.id == view.projectId }?.name)
+    MailThreadsAction.ClearContext -> copy(projectId = null, projectName = null)
+}

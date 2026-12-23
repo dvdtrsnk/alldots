@@ -120,9 +120,23 @@ function containsFacetCondition(node: FilterNode, facet: FacetTarget): boolean {
   }
 }
 
+/** Whether `node` is a condition on the facet itself or an `or` of nothing else: a choice of several of its values. */
+function isFacetSelection(node: FilterNode, facet: FacetTarget): boolean {
+  switch (node.type) {
+    case "or":
+      return node.nodes.every((child) => isFacetSelection(child, facet));
+    case "and":
+    case "not":
+      return false;
+    default:
+      return isFacetCondition(node, facet);
+  }
+}
+
 /**
- * `filter` without its conditions on the facet itself; `undefined` when nothing remains. Only conditions reached
- * from the root through `and` nodes are removed; one inside an `or` or `not` cannot be removed without changing
+ * `filter` without its conditions on the facet itself; `undefined` when nothing remains. Only what is reached from the
+ * root through `and` nodes is removed: a condition on the facet, or an `or` of nothing but those, which is how several
+ * targets of a relation are chosen. A condition inside any other `or` or a `not` cannot be removed without changing
  * what the rest matches, so it is refused.
  */
 export function excludeFacetConditions(filter: FilterNode, facet: FacetTarget): FilterNode | undefined {
@@ -136,6 +150,7 @@ export function excludeFacetConditions(filter: FilterNode, facet: FacetTarget): 
     }
     case "or":
     case "not":
+      if (isFacetSelection(filter, facet)) return undefined;
       if (containsFacetCondition(filter, facet)) {
         throw new ValidationError("A condition on the facet itself inside 'or' or 'not' cannot be left out", {
           field: "filter",

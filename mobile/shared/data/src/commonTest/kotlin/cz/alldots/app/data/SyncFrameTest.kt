@@ -27,6 +27,10 @@ class SyncFrameTest {
             parseSyncFrame("""{"type":"invalidate","scope":"mailThread","threadId":"$ITEM"}"""),
         )
         assertEquals(
+            SyncFrame.ApprovalsChanged,
+            parseSyncFrame("""{"type":"invalidate","scope":"approvalRequest","approvalRequestId":"$ITEM"}"""),
+        )
+        assertEquals(
             SyncFrame.Notified("calendar_event_changed"),
             parseSyncFrame(notification.replace("calendar_invitation", "calendar_event_changed")),
         )
@@ -96,6 +100,7 @@ class SyncFrameTest {
             SyncFrame.Notified("mail_sync_stalled") to mail,
             SyncFrame.Notified("approval_pending") to emptySet(),
             SyncFrame.MailThreadChanged(ITEM) to setOf(SyncTopic.MAIL_THREADS),
+            SyncFrame.ApprovalsChanged to setOf(SyncTopic.APPROVALS),
         ).forEach { (frame, topics) -> assertEquals(topics, frame.topics(keys), frame.toString()) }
     }
 

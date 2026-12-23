@@ -68,6 +68,27 @@ class QueuedMoreRoutesTest : QueueReplayFixture() {
     }
 
     @Test
+    fun `a queued decision shows in the approval reads until the server has it`() = runTest {
+        val pending = ApiRequest(HttpMethod.Get, "/api/approval-requests", listOf("status" to "pending"))
+        val waiting = ApiRequest(HttpMethod.Get, "/api/approval-requests/count", listOf("status" to "pending"))
+        val one = ApiRequest(HttpMethod.Get, "/api/approval-requests/a1")
+        val layer = layer()
+        layer.keep(pending, """{"rows":[{"id":"a1"},{"id":"a2"}]}""")
+        layer.keep(waiting, """{"count":2}""")
+        layer.keep(one, """{"id":"a1","status":"pending","executionStatus":"not_approved"}""")
+
+        val decision = ApiRequest(HttpMethod.Patch, "/api/approval-requests/a1", body = """{"decision":"approved"}""")
+        layer.write(QUEUE_SESSION, QueuedRoute.APPROVAL_DECISION, decision) {
+            CompletableDeferred<ApiResponse>().await()
+        }
+
+        assertEquals("""[{"id":"a2"}]""", layer.readKept(pending)["rows"].toString())
+        assertEquals("1", layer.readKept(waiting)["count"].toString())
+        assertEquals("\"approved\"", layer.readKept(one)["status"].toString())
+        assertEquals("\"queued\"", layer.readKept(one)["executionStatus"].toString())
+    }
+
+    @Test
     fun `a confirmation that carries a credential is never queued`() {
         assertTrue(QueuedRoute.PROPOSAL_CONFIRM.accepts("""{"ifVersion":"v1"}"""))
         assertEquals(false, QueuedRoute.PROPOSAL_CONFIRM.accepts("""{"ifVersion":"v1","credential":"secret"}"""))

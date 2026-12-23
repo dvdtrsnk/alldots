@@ -17,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 
 /** One answer of a scripted repository: it runs when the call is made and may suspend, fail or crash. */
@@ -102,4 +104,5 @@ fun overviewFactory(
     search: ScriptedSearchRepository = ScriptedSearchRepository({ RepositoryResult.Content(emptyList()) }),
     recents: RecentSearches = InMemoryRecentSearches(),
     auth: FakeAuthRepository = FakeAuthRepository(),
-) = OverviewViewModelFactory(LoadOverview(overview), SearchEverything(search), recents, auth)
+    mailChanges: Flow<Unit> = emptyFlow(),
+) = OverviewViewModelFactory(LoadOverview(overview), SearchEverything(search), recents, auth, mailChanges = mailChanges)

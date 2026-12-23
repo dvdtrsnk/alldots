@@ -57,6 +57,14 @@ data class WorkItem(
     val series: SeriesPlace? = null,
     /** The last day the series of a repeating event occurs on (`YYYY-MM-DD`), `null` for a series without an end. */
     val seriesEnd: String? = null,
+    /** The calendar an event is on. */
+    val calendar: EntityRef? = null,
+    /** How many minutes before its start an event alerts, `null` for no alert. */
+    val alertMinutes: Int? = null,
+    /** The minutes of travel before an event, `null` for none. */
+    val travelMinutes: Int? = null,
+    /** The link of an event. */
+    val url: String = "",
 ) {
     /** An occurrence the calendar projects but the server has not stored, named `series@YYYY-MM-DD`. */
     val isUnstoredOccurrence: Boolean get() = '@' in id
@@ -77,6 +85,9 @@ data class WorkItem(
 
     /** Whether this task may be a subtask or have subtasks: the server keeps repeating tasks out of task trees. */
     val canJoinTaskTree: Boolean get() = repeat == TaskRepeat.NONE
+
+    /** Whether a tick finishes the item; a tick on one that is done or was given up opens it again. */
+    val finishesOnTick: Boolean get() = status == TaskStatus.NOT_DONE || status == TaskStatus.MISSED
 }
 
 /** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */
@@ -114,6 +125,17 @@ sealed interface ItemChange {
     data class Description(val text: String) : ItemChange
     data class Place(val text: String) : ItemChange
     data class Flagged(val flagged: Boolean) : ItemChange
+
+    /** What only an event has. */
+    sealed interface OfEvent : ItemChange
+
+    /** `null` is no alert, and no travel time. */
+    data class Alert(val minutes: Int?) : OfEvent
+    data class Travel(val minutes: Int?) : OfEvent
+    data class Url(val text: String) : OfEvent
+
+    /** Puts an event on another calendar. */
+    data class Calendar(val calendarId: String) : ItemChange
 
     /** How a task reminds of itself at its time. */
     data class Reminder(val reminder: TaskReminder) : ItemChange
@@ -156,4 +178,6 @@ data class NewTask(
     val timeFrom: String? = null,
     val flagged: Boolean = false,
     val description: String = "",
+    /** The task the new one is a subtask of, `null` for a task at the top. */
+    val parentId: String? = null,
 )

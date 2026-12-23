@@ -11,7 +11,7 @@ extension SharedScreenModelFactory {
         meta: String?
     ) -> any SempThreadScreenModel {
         SharedSempThreadScreenModel(
-            sdk.semp.threadViewModel(
+            semp.threadViewModel(
                 start: start.shared,
                 threadId: threadId,
                 inboxItemId: inboxItemId,
@@ -22,26 +22,26 @@ extension SharedScreenModelFactory {
     }
 
     public func makeSempChats() -> any SempChatsScreenModel {
-        SharedSempChatsScreenModel(sdk.semp.chatsViewModel())
+        SharedSempChatsScreenModel(semp.chatsViewModel())
     }
 
     public func makeSempStatus() -> any SempStatusScreenModel {
-        SharedSempStatusScreenModel(sdk.semp.statusViewModel())
+        SharedSempStatusScreenModel(semp.statusViewModel())
     }
 
     public func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel {
-        SharedSempRunScreenModel(sdk.semp.runViewModel(runId: runId, messageId: messageId))
+        SharedSempRunScreenModel(semp.runViewModel(runId: runId, messageId: messageId))
     }
 
     public func makeSempApprovals() -> any SempApprovalsScreenModel {
-        SharedSempApprovalsScreenModel(sdk.semp.approvalsViewModel())
+        SharedSempApprovalsScreenModel(semp.approvalsViewModel())
     }
 
     public func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel {
-        SharedSempProjectAgentScreenModel(sdk.semp.projectAgentViewModel(projectId: projectId))
+        SharedSempProjectAgentScreenModel(semp.projectAgentViewModel(projectId: projectId))
     }
 
     public func makeSempBubble() -> any SempBubbleScreenModel {
-        SharedSempBubbleScreenModel(sdk.semp.bubbleViewModel())
+        SharedSempBubbleScreenModel(semp.bubbleViewModel())
     }
 }

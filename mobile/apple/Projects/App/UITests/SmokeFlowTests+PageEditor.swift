@@ -11,10 +11,7 @@ extension SmokeFlowTests {
         let typed = "abcdefghijklmnop"
         let app = XCUIApplication()
         app.launch()
-        let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
-        try XCTSkipUnless(people.waitForExistence(timeout: 15), "The app is signed out, so it has no people")
-        Self.scrollUntilHittable(people, in: app)
-        people.tap()
+        try Self.openPeople(app)
 
         let add = app.descendants(matching: .any)[CollectionsIdentifiers.addButton].firstMatch
         XCTAssertTrue(add.waitForExistence(timeout: 15), "People must offer a new person")
@@ -54,10 +51,7 @@ extension SmokeFlowTests {
     func testCollectionSearchOpensSubmitsClosesAndReopens() throws {
         let app = XCUIApplication()
         app.launch()
-        let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
-        try XCTSkipUnless(people.waitForExistence(timeout: 15), "Requires a signed-in session")
-        Self.scrollUntilHittable(people, in: app)
-        people.tap()
+        try Self.openPeople(app)
         let search = app.buttons[CollectionsIdentifiers.searchButton].firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 15))
         search.tap()
@@ -83,6 +77,22 @@ extension SmokeFlowTests {
     }
 
     // MARK: - Helpers
+    /// Opens People from the Overview of the launched app, and skips the test only when nobody is signed in. The
+    /// Overview makes its rows as they come on screen, so the row of People shows once the list is scrolled to it,
+    /// however many projects are pinned above it.
+    @MainActor
+    static func openPeople(_ app: XCUIApplication) throws {
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no people")
+        let people = app.descendants(matching: .any)[OverviewIdentifiers.collectionPrefix + "people"].firstMatch
+        let aboveTabBar = app.windows.firstMatch.frame.height * 0.8
+        for _ in 0..<10 where !(people.exists && people.isHittable && people.frame.maxY < aboveTabBar) {
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(people.exists, "The Overview of a signed-in person must offer People")
+        people.tap()
+    }
+
     /// Swipes the screen up until `element` can be tapped, at most ten times.
     @MainActor
     private static func scrollUntilHittable(_ element: XCUIElement, in app: XCUIApplication) {

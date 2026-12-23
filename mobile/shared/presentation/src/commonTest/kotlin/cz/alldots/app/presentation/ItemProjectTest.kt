@@ -72,6 +72,19 @@ class ItemProjectTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a project tells its own colour or that it has none`() = runTest(dispatcher) {
+        everyone = listOf(
+            projectItem("a", "Blue project", extra = mapOf("color" to FieldValue.Text("#007AFF"))),
+            otherProject,
+        )
+        val coloured = open("a")
+        assertEquals("#007AFF", coloured.project().color)
+        coloured.close()
+        val plain = open("d")
+        assertNull(plain.project().color)
+        plain.close()
+    }
+
     @Test fun `a top level project has no parent`() = runTest(dispatcher) {
         val vm = open("d")
 

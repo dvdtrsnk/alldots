@@ -21,23 +21,37 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     /// Opens the wake settings from the sleep sheet of the Calendar. It needs a signed-in session, which a fresh
-    /// simulator does not have, so it is skipped there and runs on a simulator that is signed in to a server.
+    /// simulator does not have, so it is skipped there and runs on a simulator that is signed in to a server. The
+    /// system's tab buttons expose no identifier to XCUITest, so the Calendar is the tab bar's second button, and the
+    /// sleep calendar's button is told from the other calendars' by its label, as its identifier holds a server id.
     @MainActor
     func testTheWakeSettingsOpenFromTheSleepSheet() throws {
         let app = XCUIApplication()
         app.launch()
-        let calendarTab = app.descendants(matching: .any)[AppIdentifiers.calendarTab].firstMatch
-        try XCTSkipUnless(calendarTab.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
+        let calendarTab = app.tabBars.firstMatch.buttons.element(boundBy: 1)
+        XCTAssertTrue(calendarTab.waitForExistence(timeout: 10), "The tab bar must offer the Calendar")
         calendarTab.tap()
         let calendars = app.descendants(matching: .any)["calendar.calendars"].firstMatch
         XCTAssertTrue(calendars.waitForExistence(timeout: 10), "The Calendar must offer its calendars")
         calendars.tap()
-        let sleepInfo = app.descendants(matching: .any)["calendars.info.sleep"].firstMatch
-        XCTAssertTrue(sleepInfo.waitForExistence(timeout: 10), "The sleep calendar must offer its sheet")
+        let anyInfo = NSPredicate(format: "identifier BEGINSWITH %@", "calendars.info.")
+        let infos = app.descendants(matching: .any).matching(anyInfo)
+        XCTAssertTrue(infos.firstMatch.waitForExistence(timeout: 10), "The calendars must offer their details")
+        let sleepLabels = ["Set up sleep and alarm", "Nastavit spánek a budík"]
+        let sleepInfo = infos.matching(NSPredicate(format: "label IN %@", sleepLabels)).firstMatch
+        Self.scrollToFind(sleepInfo, in: app)
+        XCTAssertTrue(sleepInfo.exists, "The sleep calendar must offer its sheet")
         sleepInfo.tap()
 
         let wakeSettings = app.descendants(matching: .any)[SleepIdentifiers.wakeSettings].firstMatch
-        XCTAssertTrue(wakeSettings.waitForExistence(timeout: 10), "The sleep sheet must offer the wake settings")
+        XCTAssertTrue(
+            app.descendants(matching: .any)[SleepIdentifiers.screen].firstMatch.waitForExistence(timeout: 10),
+            "The sleep sheet must open"
+        )
+        Self.scrollToFind(wakeSettings, in: app)
+        XCTAssertTrue(wakeSettings.exists, "The sleep sheet must offer the wake settings")
         wakeSettings.tap()
 
         let screen = app.descendants(matching: .any)[SleepIdentifiers.wakeScreen].firstMatch
@@ -68,7 +82,8 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     /// The profile sheet's debug menu offers the deployments the app signs in to, the choice the sign-in form's hidden
-    /// menu offers too. It needs a signed-in session, so it is skipped on a fresh simulator.
+    /// menu offers too: production, development and, in a build made for a thread's preview, that preview, exactly one
+    /// of them chosen. It needs a signed-in session, so it is skipped on a fresh simulator.
     @MainActor
     func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
         let app = XCUIApplication()
@@ -86,10 +101,9 @@ final class SmokeFlowTests: XCTestCase {
         let development = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentDevelopment].firstMatch
         XCTAssertTrue(production.waitForExistence(timeout: 10), "The debug menu must offer production")
         XCTAssertTrue(development.exists, "The debug menu must offer development")
-        XCTAssertTrue(
-            production.isSelected || development.isSelected,
-            "One of the deployments must be the chosen one"
-        )
+        let preview = app.descendants(matching: .any)[AuthIdentifiers.serverEnvironmentPreview].firstMatch
+        let chosen = [production, development, preview].filter { $0.exists && $0.isSelected }
+        XCTAssertEqual(chosen.count, 1, "Exactly one of the deployments must be the chosen one")
     }
 
     /// Semp's button sits apart from the tabs at the trailing end of the tab bar, with the bubble docked over it: a
@@ -270,6 +284,14 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    /// Swipes the list up until `row` can be tapped, at most ten times: a list makes its rows as they come on screen.
+    @MainActor
+    private static func scrollToFind(_ row: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 where !(row.exists && row.isHittable) {
+            app.swipeUp()
+        }
+    }
+
     /// The day `offset` days from today on this device, `YYYY-MM-DD`.
     private static func day(_ offset: Int) -> String {
         let formatter = DateFormatter()

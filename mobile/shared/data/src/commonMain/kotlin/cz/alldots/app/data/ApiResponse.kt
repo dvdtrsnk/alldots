@@ -43,6 +43,16 @@ inline fun <reified T> ApiResponse.decode(): RepositoryResult<T> = when (this) {
     }
 }
 
+/**
+ * Whether the server answered that it did not do what was asked, so the request changed nothing. No answer, a timeout
+ * and a `5xx` do not tell: the server may have done it.
+ */
+internal fun ApiResponse.isRefused(): Boolean =
+    this is ApiResponse.Failure && status in CLIENT_ERRORS && status != REQUEST_TIMEOUT
+
+private val CLIENT_ERRORS = 400..499
+private const val REQUEST_TIMEOUT = 408
+
 /** A success whose body does not matter. */
 fun ApiResponse.ignoreBody(): RepositoryResult<Unit> = when (this) {
     is ApiResponse.Failure -> RepositoryResult.Failure(kind)

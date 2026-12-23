@@ -1,11 +1,14 @@
 import XCTest
 
-/// Measures how the pages the Overview leads to open from what the device keeps. The first phase signs in to the
-/// development server and lets the Overview read its pages ahead; the second starts the app without a connection
+/// Measures how the pages the Overview leads to open from what the device keeps. The first phase signs in to a server
+/// and lets the Overview read its pages ahead; the second starts the app without a connection
 /// (`-AlldotsDebugOffline YES`) and opens every target, recording how long the tap took to settle and whether a
-/// spinner or an error was still showing. The credentials are read from `ALLDOTS_EMAIL` and `ALLDOTS_PASSWORD`, which
-/// `xcodebuild` passes on from the runner's `TEST_RUNNER_ALLDOTS_EMAIL` and `TEST_RUNNER_ALLDOTS_PASSWORD`. Each result
-/// is attached as a line of text.
+/// spinner or an error was still showing. Each result is attached as a line of text.
+///
+/// The account is read from `ALLDOTS_EMAIL` and `ALLDOTS_PASSWORD` and the server from `ALLDOTS_SERVER`, which
+/// `xcodebuild` passes on from the runner's variables of the same names after `TEST_RUNNER_`. The server is
+/// `development` unless `ALLDOTS_SERVER` is `preview`, for a build made for a thread's preview: such a build signs its
+/// own user in as soon as the preview is picked, so no password is typed and `ALLDOTS_EMAIL` names who must come in.
 final class OverviewInstantTests: XCTestCase {
 
     private static let warmupSeconds: TimeInterval = 90
@@ -71,13 +74,19 @@ final class OverviewInstantTests: XCTestCase {
     func testA_signInAndWarm() throws {
         let env = ProcessInfo.processInfo.environment
         let email = try XCTUnwrap(env["ALLDOTS_EMAIL"], "ALLDOTS_EMAIL is not set")
-        let password = try XCTUnwrap(env["ALLDOTS_PASSWORD"], "ALLDOTS_PASSWORD is not set")
+        let usesPreview = try isPreview(server: env["ALLDOTS_SERVER"])
         let app = XCUIApplication()
         app.launch()
-        if element(app, OverviewIdentifiers.profile).waitForExistence(timeout: 20) { signOut(app) }
+        if element(app, OverviewIdentifiers.profile).waitForExistence(timeout: 20) {
+            if usesPreview { leavePreview(app) } else { signOut(app) }
+        }
         XCTAssertTrue(element(app, AuthIdentifiers.email).waitForExistence(timeout: 20), "The sign-in form must show")
-        if element(app, AuthIdentifiers.email).exists {
-            try pickDevelopment(app)
+        if usesPreview {
+            try pick(AuthIdentifiers.serverEnvironmentPreview, in: app)
+            expectSignedIn(app, as: email)
+        } else if element(app, AuthIdentifiers.email).exists {
+            let password = try XCTUnwrap(env["ALLDOTS_PASSWORD"], "ALLDOTS_PASSWORD is not set")
+            try pick(AuthIdentifiers.serverEnvironmentDevelopment, in: app)
             try signIn(app, email: email, password: password)
         }
         XCTAssertTrue(element(app, OverviewIdentifiers.screen).waitForExistence(timeout: 60), "Overview must open after sign-in")
@@ -296,16 +305,47 @@ final class OverviewInstantTests: XCTestCase {
         confirm?.tap()
     }
 
+    /// Whether `ALLDOTS_SERVER` names the preview; any value the suite does not know fails the test.
+    private func isPreview(server: String?) throws -> Bool {
+        let name = server ?? "development"
+        XCTAssertTrue(["development", "preview"].contains(name), "ALLDOTS_SERVER must be development or preview")
+        return name == "preview"
+    }
+
+    /// Picks production in the debug menu of the profile sheet, which signs out. Signing out alone would leave the
+    /// preview chosen, and the build would sign its user in again before the form could be used.
     @MainActor
-    private func pickDevelopment(_ app: XCUIApplication) throws {
+    private func leavePreview(_ app: XCUIApplication) {
+        element(app, OverviewIdentifiers.profile).tap()
+        let debugMenu = element(app, AppIdentifiers.debugOpen)
+        XCTAssertTrue(debugMenu.waitForExistence(timeout: 10), "The profile sheet must offer the debug menu")
+        debugMenu.tap()
+        let production = element(app, AuthIdentifiers.serverEnvironmentProduction)
+        XCTAssertTrue(production.waitForExistence(timeout: 10), "The debug menu must offer production")
+        production.tap()
+    }
+
+    /// Waits for the Overview and checks that the profile sheet names `email`.
+    @MainActor
+    private func expectSignedIn(_ app: XCUIApplication, as email: String) {
+        let profile = element(app, OverviewIdentifiers.profile)
+        XCTAssertTrue(profile.waitForExistence(timeout: 60), "The build must sign its preview user in")
+        profile.tap()
+        XCTAssertTrue(app.staticTexts[email].firstMatch.waitForExistence(timeout: 10), "Another user is signed in")
+        element(app, AccountIdentifiers.profileDone).tap()
+    }
+
+    /// Opens the debug menu of the sign-in form picks the deployment whose row is `identifier` and closes the menu.
+    @MainActor
+    private func pick(_ identifier: String, in app: XCUIApplication) throws {
         let emailField = element(app, AuthIdentifiers.email)
         emailField.tap()
         emailField.typeText("0000")
         let signIn = element(app, AuthIdentifiers.signIn)
         for _ in 0..<5 { signIn.tap() }
-        let development = element(app, AuthIdentifiers.serverEnvironmentDevelopment)
-        XCTAssertTrue(development.waitForExistence(timeout: 10), "The debug menu must open")
-        development.tap()
+        let deployment = element(app, identifier)
+        XCTAssertTrue(deployment.waitForExistence(timeout: 10), "The debug menu must open and offer the deployment")
+        deployment.tap()
         element(app, AuthIdentifiers.serverEnvironmentDone).tap()
     }
 

@@ -45,8 +45,108 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             problemFailure: nil,
             caret: nil,
             caretRequest: 0,
-            maxIndent: 3
+            maxIndent: 3,
+            canUndo: true,
+            canRedo: false,
+            path: [
+                SharedSDK.NoteEditorPathStep(
+                    itemId: "d", title: "", databaseKey: "journal",
+                    journalPage: SharedSDK.JournalPageRef(kind: .day, period: "2026-12-22")
+                )
+            ]
         )
-        XCTAssertEqual(SharedNoteEditorScreenModel.state(state).maxIndent, 3)
+        let shown = SharedNoteEditorScreenModel.state(state)
+        XCTAssertEqual(shown.maxIndent, 3)
+        XCTAssertTrue(shown.canUndo)
+        XCTAssertFalse(shown.canRedo)
+        XCTAssertEqual(shown.path, [
+            NoteEditorPathStep(
+                itemId: "d", title: "", databaseKey: "journal",
+                journalPage: JournalPageRef(kind: .day, period: "2026-12-22")
+            )
+        ])
+    }
+
+    @MainActor
+    func testTypingReachesTheNoteWithTheTextItWasTypedIn() throws {
+        let typed = SharedNoteEditorScreenModel.action(
+            .typing(.setRuns(blockId: "a", runs: [NoteEditorRun("two K")], from: [NoteEditorRun("two")]))
+        )
+        let action = try XCTUnwrap(typed as? SharedSDK.NoteEditorActionSetRuns)
+        XCTAssertEqual(action.runs.map(\.text), ["two K"])
+        XCTAssertEqual(action.from?.map(\.text), ["two"])
+        XCTAssertTrue(action.appliesPrefix)
+        let verbatim = SharedNoteEditorScreenModel.action(
+            .typing(.setRunsVerbatim(blockId: "a", runs: [], from: [NoteEditorRun("two")]))
+        )
+        XCTAssertEqual((verbatim as? SharedSDK.NoteEditorActionSetRuns)?.from?.map(\.text), ["two"])
+        let plain = SharedNoteEditorScreenModel.action(.typing(.setRuns(blockId: "a", runs: [])))
+        XCTAssertNil(try XCTUnwrap(plain as? SharedSDK.NoteEditorActionSetRuns).from)
+    }
+
+    @MainActor
+    func testAReplacedStretchReachesTheNoteWithItsBlocks() throws {
+        let block = NoteEditorBlock(
+            id: "x", type: .todo, indent: 1, done: true, runs: [NoteEditorRun("Buy", bold: true)]
+        )
+        let action = SharedNoteEditorScreenModel.action(.batch([
+            .typing(.replaceRange(
+                start: NoteEditorCaret(blockId: "a", offset: 1),
+                end: NoteEditorCaret(blockId: "b", offset: 2),
+                blocks: [block]
+            )),
+            .typing(.setRunsVerbatim(blockId: "a", runs: [])),
+            .undo,
+            .redo
+        ]))
+        let actions = try XCTUnwrap(action as? SharedSDK.NoteEditorActionBatch).actions
+        let replaced = try XCTUnwrap(actions[0] as? SharedSDK.NoteEditorActionReplaceRange)
+        XCTAssertEqual(replaced.start, SharedSDK.NoteEditorCaret(blockId: "a", offset: 1))
+        XCTAssertEqual(replaced.end, SharedSDK.NoteEditorCaret(blockId: "b", offset: 2))
+        XCTAssertEqual(replaced.blocks.map(NoteEditorBlock.init), [block])
+        XCTAssertFalse(try XCTUnwrap(actions[1] as? SharedSDK.NoteEditorActionSetRuns).appliesPrefix)
+        XCTAssertTrue(actions[2] is SharedSDK.NoteEditorActionUndo)
+        XCTAssertTrue(actions[3] is SharedSDK.NoteEditorActionRedo)
+    }
+
+    @MainActor
+    func testAPasteAndATypedClosingMarkReachTheNoteWithTheirPlaces() throws {
+        let end = NoteEditorCaret(blockId: "b", offset: 2)
+        let paste = SharedNoteEditorScreenModel.action(.typing(.paste(blockId: "a", offset: 1, text: "x", end: end)))
+        let pasted = try XCTUnwrap(paste as? SharedSDK.NoteEditorActionPaste)
+        XCTAssertEqual(pasted.end, SharedSDK.NoteEditorCaret(blockId: "b", offset: 2))
+        let atCaret = SharedNoteEditorScreenModel.action(.typing(.paste(blockId: "a", offset: 1, text: "x")))
+        XCTAssertNil(try XCTUnwrap(atCaret as? SharedSDK.NoteEditorActionPaste).end)
+        let typed = SharedNoteEditorScreenModel.action(
+            .typing(.setRunsVerbatim(blockId: "a", runs: [NoteEditorRun("*b*")], closesMarkAt: 3))
+        )
+        XCTAssertEqual((typed as? SharedSDK.NoteEditorActionSetRuns)?.closesMarkAt?.intValue, 3)
+    }
+
+    func testPastedTextIsReadByTheSharedRules() {
+        let into = NoteEditorBlock(id: "a", type: .todo, runs: [NoteEditorRun("x")])
+        let blocks = NotePastedText.blocks("one\n  - **two**", into: into, keepsFormats: true)
+        XCTAssertEqual(blocks.map(\.type), [.todo, .bullet])
+        XCTAssertEqual(blocks[1].runs, [NoteEditorRun("two", bold: true)])
+        XCTAssertEqual(NotePastedText.blocks("**one**", into: nil, keepsFormats: false)[0].text, "**one**")
+    }
+
+    @MainActor
+    func testTheOutlineAnswersByTheSharedRules() {
+        let outline = NoteOutline([
+            NoteEditorBlock(id: "t", type: .toggle, runs: [NoteEditorRun("Plan")]),
+            NoteEditorBlock(id: "c", type: .text, indent: 1),
+            NoteEditorBlock(id: "d", type: .text, indent: 2),
+            NoteEditorBlock(id: "h", type: .heading1, toggle: true)
+        ])
+        XCTAssertEqual(outline.rows(folded: ["t"]), [
+            NoteOutline.Row(index: 0, folds: true, showsEmptyHint: false, end: 1),
+            NoteOutline.Row(index: 3, folds: true, showsEmptyHint: true, end: 2)
+        ])
+        XCTAssertEqual(outline.withChildren(["c"]), ["c", "d"])
+        XCTAssertEqual(outline.shiftable(["c"], by: -1), [])
+        XCTAssertEqual(outline.shiftable(["d"], by: -1), ["d"])
+        XCTAssertEqual(outline.revealing("d", folded: ["t", "h"]), ["h"])
+        XCTAssertEqual(outline.dropLevels(before: 1, moving: ["h"], folded: []), 1...1)
     }
 }

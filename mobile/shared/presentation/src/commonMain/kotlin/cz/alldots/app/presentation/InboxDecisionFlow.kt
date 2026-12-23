@@ -2,25 +2,29 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxDecided
+import cz.alldots.app.domain.InboxOutcome
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The decisions on the top card: approve it, discard it, take the last decision back, and ask Semp to compute a card
- * again or to return it to its own proposal. A decision waits for the writes before it and then goes to the server on the card they left; the card leaves
- * the stack only when the server has taken the decision.
+ * The decisions on a card, the top one or the one an action names: approve it, discard it, take the last decision
+ * back, and ask Semp to compute a card again or to return it to its own proposal. A decision waits for the writes
+ * before it and then goes to the server on the card they left; the card leaves the stack only when the server has
+ * taken the decision.
  */
 internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     private val model = context.model
 
     fun handle(action: InboxAction) {
         when (action) {
-            InboxAction.Approve -> decide(approve = true)
-            InboxAction.Reject -> decide(approve = false)
+            InboxAction.Approve -> decide(model.cards.firstOrNull(), approve = true)
+            InboxAction.Reject -> decide(model.cards.firstOrNull(), approve = false)
+            is InboxAction.Decide -> decide(model.card(action.cardId), action.approve)
             InboxAction.Undo -> undo()
             is InboxAction.Recompute -> recompute(action.cardId)
             is InboxAction.Reset -> reset(action.cardId)
+            is InboxAction.FindResult -> findResult(action.cardId)
             InboxAction.OpenResult -> openResult()
             InboxAction.DismissResult -> context.render { it.copy(result = null) }
             InboxAction.DismissProblem -> context.render { it.copy(problem = null, problemFailure = null) }
@@ -28,19 +32,18 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         }
     }
 
-    private fun decide(approve: Boolean) {
-        val top = model.cards.firstOrNull() ?: return
-        if (context.host.state.busy) return
+    private fun decide(target: InboxCard?, approve: Boolean) {
+        if (target == null || context.host.state.busy) return
         context.render { it.copy(busy = true, problem = null, problemFailure = null) }
         context.host.scope.launch {
             model.lock.withLock {
-                val card = model.card(top.id)
+                val card = model.card(target.id)
                 val answer = if (card == null) null else answer { send(card, approve) }
                 context.host.scope.ensureActive()
                 when (answer) {
                     null -> context.render { it.copy(busy = false) }
                     is Answer.Rejected -> context.failed(InboxProblem.DECISION, answer.kind)
-                    is Answer.Done -> decided(top, approve, answer.value)
+                    is Answer.Done -> decided(target, approve, answer.value)
                 }
             }
         }
@@ -60,15 +63,14 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
             return
         }
         model.remove(card.id)
-        model.decisions.addLast(InboxDecision(card.id, approved))
+        model.decisions.addLast(InboxDecision(card.id, approved, final = decided.isFinal))
         if (approved) model.handled += 1 else model.dropped += 1
-        val shown = decided.outcome?.takeIf { approved }
-        val result = shown?.let { InboxResultState(it.label, it.databaseKey, it.itemId) }
+        val result = decided.outcome?.takeIf { approved }?.toState()
         context.render { it.copy(busy = false, result = result) }
     }
 
     private fun undo() {
-        val last = model.decisions.lastOrNull() ?: return
+        val last = model.decisions.lastOrNull()?.takeIf { model.canUndo } ?: return
         if (context.host.state.busy) return
         context.render { it.copy(busy = true, problem = null, problemFailure = null, result = null) }
         context.host.scope.launch {
@@ -115,6 +117,22 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
             }
         }
     }
+
+    private fun findResult(cardId: String) {
+        fun isLast() = model.decisions.lastOrNull()?.let { it.cardId == cardId && it.approved } == true
+        if (!isLast()) return
+        context.host.scope.launch {
+            val answer = answer { context.deps.decisions.outcome(cardId) }
+            context.host.scope.ensureActive()
+            // Without an answer the approval stays what it was, taken; there is only nothing to show.
+            val found = (answer as? Answer.Done)?.value
+            if (found != null && isLast() && !context.host.state.busy) {
+                context.render { it.copy(result = found.toState()) }
+            }
+        }
+    }
+
+    private fun InboxOutcome.toState() = InboxResultState(label, databaseKey, itemId)
 
     private fun openResult() {
         val result = context.host.state.result

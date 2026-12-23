@@ -57,6 +57,7 @@ internal data class SempThreadData(
     val closedNotices: Set<String> = emptySet(),
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
+    val asking: Boolean = false,
 ) {
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
@@ -90,6 +91,7 @@ internal fun SempThreadData.render(): SempThreadState {
         notice = summary?.toNotice(closedNotices),
         actionFailed = actionFailed,
         actionFailure = actionFailure,
+        asking = asking,
     )
 }
 
@@ -139,6 +141,7 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
     failure = error?.let { SempReplyFailure(it.code, it.message) },
     incomplete = incomplete,
     canRegenerate = role == SempRole.ASSISTANT && status == SempMessageStatus.DONE && isLastAssistant,
+    createdAt = createdAt,
 )
 
 private fun SempMessage.toRunChip(data: SempThreadData): SempRunChip? {

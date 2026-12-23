@@ -69,6 +69,7 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertEqual(mapped.phase, .invalid)
         XCTAssertEqual(mapped.approvable, .missingFields)
         XCTAssertEqual(mapped.origin?.kind, .capture)
+        XCTAssertEqual(mapped.origin?.itemId, "i1")
         XCTAssertEqual(mapped.origin?.text, "Send the invoice")
         XCTAssertEqual(mapped.origin?.typeEmoji, "T")
         XCTAssertEqual(mapped.targets, ["Tasks"])
@@ -208,6 +209,13 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertTrue(SharedInboxScreenModel.action(.openResult) is SharedSDK.InboxActionOpenResult)
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissResult) is SharedSDK.InboxActionDismissResult)
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissProblem) is SharedSDK.InboxActionDismissProblem)
+        let decide = SharedInboxScreenModel.action(.decide(cardId: "b", approve: true)) as? SharedSDK.InboxActionDecide
+        XCTAssertEqual(decide?.cardId, "b")
+        XCTAssertEqual(decide?.approve, true)
+        let find = SharedInboxScreenModel.action(.findResult(cardId: "b"))
+        XCTAssertEqual((find as? SharedSDK.InboxActionFindResult)?.cardId, "b")
+        let show = SharedInboxScreenModel.action(.show(cardId: "b"))
+        XCTAssertEqual((show as? SharedSDK.InboxActionShow)?.cardId, "b")
         let reset = SharedInboxScreenModel.action(.reset(cardId: "a"))
         XCTAssertEqual((reset as? SharedSDK.InboxActionReset)?.cardId, "a")
         let recompute = SharedInboxScreenModel.action(.recompute(cardId: "a"))
@@ -313,6 +321,7 @@ private extension InboxMappingTests {
     func origin(_ kind: SharedSDK.InboxOriginKind) -> SharedSDK.InboxOriginState {
         SharedSDK.InboxOriginState(
             kind: kind,
+            itemId: nil,
             text: nil,
             date: "2026-10-16",
             time: nil,
@@ -358,6 +367,7 @@ private extension InboxMappingTests {
             approvable: .missingFields,
             origin: SharedSDK.InboxOriginState(
                 kind: .capture,
+                itemId: "i1",
                 text: "Send the invoice",
                 date: "2026-10-16",
                 time: "08:12",

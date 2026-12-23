@@ -665,7 +665,6 @@ same key:
 | --- | --- | --- | --- |
 | `tab.home` | `android/app` | App | Home |
 | `tab.settings` | `android/app` | App | Settings |
-| `state.loading` | `android/core/ui` | DesignSystem | Loading… |
 | `state.retry` | `android/core/ui` | DesignSystem | Try again |
 | `home.title` | `android/feature/home` | HomeFeature | Home |
 | `home.item.title` | `android/feature/home` | HomeFeature | Placeholder item `%1$d` (Apple `%lld`) |
@@ -721,7 +720,7 @@ declares its own in one place.
 | `settings.row.about` | the About row | `SettingsTestTags` | `SettingsIdentifiers` |
 | `about.screen` | the About content | `SettingsTestTags` | `SettingsIdentifiers` |
 | `about.done` | the Done button | `SettingsTestTags` | `SettingsIdentifiers` |
-| `state.loading`, `state.message`, `state.retry` | `StatusView`'s progress indicator, empty or failure message, and retry button | `StatusTestTags` (`android/core/ui`) | `StatusIdentifiers` (DesignSystem) |
+| `state.loading`, `state.message`, `state.retry` | `StatusView` while it loads (an empty space), its empty or failure message, and its retry button | `StatusTestTags` (`android/core/ui`) | `StatusIdentifiers` (DesignSystem) |
 
 Android sets `testTagsAsResourceId` on the scene's `Scaffold` and on `AboutSheet`
 (a window of its own), so UIAutomator sees the tags as resource ids. The Apple

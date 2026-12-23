@@ -16,6 +16,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -51,16 +53,16 @@ private const val PROJECTS = """{"items":[
     "status":"inProgress","color":"#007AFF"}}]}"""
 
 class HttpOverviewRepositoryTest {
-    private val paths = mutableListOf<String>()
-    private val bodies = mutableListOf<String>()
+    /** The path and the body of each request. The reads go out at once on several threads, which a list would drop. */
+    private val sent = MutableStateFlow(emptyList<Pair<String, String>>())
 
     private fun repository(
         overview: String = OVERVIEW,
         handler: (HttpRequestData) -> String? = { null },
     ): HttpOverviewRepository {
         val engine = MockEngine { request ->
-            paths += request.url.encodedPath
-            bodies += request.body.toByteArray().decodeToString()
+            val body = request.body.toByteArray().decodeToString()
+            sent.update { it + (request.url.encodedPath to body) }
             handler(request)?.let { return@MockEngine json(it, HttpStatusCode.ServiceUnavailable) }
             when (request.url.encodedPath) {
                 "/api/overview" -> json(overview)
@@ -93,7 +95,7 @@ class HttpOverviewRepositoryTest {
         )
         assertEquals(
             setOf("/api/overview", "/api/databases", "/api/databases/$OVERVIEW_PROJECTS_ID/query"),
-            paths.toSet(),
+            sent.value.map { it.first }.toSet(),
         )
         val collection = overview.collections.single()
         assertEquals("Events", collection.name)
@@ -162,12 +164,12 @@ class HttpOverviewRepositoryTest {
     fun theProjectsAreQueriedForPinnedOnesWithoutRelations() = runTest {
         repository().load()
 
-        val queryIndex = paths.indexOf("/api/databases/$OVERVIEW_PROJECTS_ID/query")
-        val sent = Json.parseToJsonElement(bodies[queryIndex]).jsonObject
-        val filter = sent.getValue("filter").jsonObject
+        val body = sent.value.single { it.first == "/api/databases/$OVERVIEW_PROJECTS_ID/query" }.second
+        val query = Json.parseToJsonElement(body).jsonObject
+        val filter = query.getValue("filter").jsonObject
         assertEquals("equals", filter.getValue("type").jsonPrimitive.content)
         assertEquals("pinned", filter.getValue("property").jsonPrimitive.content)
-        assertNull(sent["include"])
+        assertNull(query["include"])
     }
 
     @Test

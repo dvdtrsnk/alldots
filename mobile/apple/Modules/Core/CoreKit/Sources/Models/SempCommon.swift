@@ -10,7 +10,7 @@ public enum SempPhase: Equatable, Sendable {
 
 /// What kind of object a person drops on the Semp bubble or an object a message is about; each has its own icon and
 /// colour on screen.
-public enum SempTargetKind: CaseIterable, Equatable, Hashable, Sendable {
+public enum SempTargetKind: CaseIterable, Equatable, Hashable, Codable, Sendable {
 
     case task
     case event
@@ -33,7 +33,7 @@ public enum SempTargetKind: CaseIterable, Equatable, Hashable, Sendable {
 }
 
 /// An object dropped on the bubble: what it is, how it is named, and how the server names it.
-public struct SempTarget: Equatable, Sendable {
+public struct SempTarget: Equatable, Hashable, Codable, Sendable {
 
     public let kind: SempTargetKind
     public let title: String

@@ -114,6 +114,23 @@ public struct NoteEditorCaret: Equatable, Sendable {
     }
 }
 
+/// One item on the way to a subpage, the subpage itself last. `title` is its own, empty when it has none; a page of the
+/// diary names the `journalPage` it is.
+public struct NoteEditorPathStep: Equatable, Sendable {
+
+    public var itemId: String
+    public var title: String
+    public var databaseKey: String?
+    public var journalPage: JournalPageRef?
+
+    public init(itemId: String, title: String, databaseKey: String? = nil, journalPage: JournalPageRef? = nil) {
+        self.itemId = itemId
+        self.title = title
+        self.databaseKey = databaseKey
+        self.journalPage = journalPage
+    }
+}
+
 /// Why the note shows a notice: the page changed elsewhere and was read again, or a write failed.
 public enum NoteEditorProblem: Equatable, Sendable {
 
@@ -138,6 +155,11 @@ public struct NoteEditorState: Equatable, Sendable {
     public var caretRequest: Int
     /// The deepest indent a block may have.
     public var maxIndent: Int
+    /// Whether `undo` has an edit of this editor to take back, and `redo` one to repeat.
+    public var canUndo: Bool
+    public var canRedo: Bool
+    /// Leads to a subpage from its outermost item; empty for any other page.
+    public var path: [NoteEditorPathStep]
 
     public init(
         phase: NoteEditorPhase,
@@ -151,7 +173,10 @@ public struct NoteEditorState: Equatable, Sendable {
         problem: NoteEditorProblem? = nil,
         caret: NoteEditorCaret? = nil,
         caretRequest: Int = 0,
-        maxIndent: Int
+        maxIndent: Int,
+        canUndo: Bool = false,
+        canRedo: Bool = false,
+        path: [NoteEditorPathStep] = []
     ) {
         self.phase = phase
         self.title = title
@@ -165,10 +190,13 @@ public struct NoteEditorState: Equatable, Sendable {
         self.caret = caret
         self.caretRequest = caretRequest
         self.maxIndent = maxIndent
+        self.canUndo = canUndo
+        self.canRedo = canRedo
+        self.path = path
     }
 }
 
-public enum NoteEditorAction: Equatable, Sendable {
+public indirect enum NoteEditorAction: Equatable, Sendable {
 
     case retry
     /// Reads the page again in place, as it is shown again.
@@ -183,13 +211,26 @@ public enum NoteEditorAction: Equatable, Sendable {
     /// The Markdown the owner of a note kept as text holds now, which may have changed elsewhere: shown in place
     /// unless a change of the note has not reached the owner yet.
     case showText(String)
+    /// Several edits as one, shown at once and taken back by one undo; subpage operations are not among them.
+    case batch([NoteEditorAction])
+    /// Takes back the newest edit made in this editor, written or not; what came from elsewhere since is kept.
+    case undo
+    /// Repeats the edit taken back last.
+    case redo
 }
 
 /// What typing in one block does. Offsets count UTF-16 units of the block's text.
 public enum NoteEditorTyping: Equatable, Sendable {
 
     /// The block's text as the person left it; a Markdown prefix at the start of a text block applies.
-    case setRuns(blockId: String, runs: [NoteEditorRun])
+    /// `from` is the text it was typed in, when what reached the block from elsewhere since then, and is not shown yet,
+    /// is to be kept beside it.
+    case setRuns(blockId: String, runs: [NoteEditorRun], from: [NoteEditorRun]? = nil)
+    /// The same for text whose start was not just typed: a Markdown prefix there stays text. `closesMarkAt` is where
+    /// the cursor stands when one character was just typed: a closing Markdown mark there formats the stretch it ends.
+    case setRunsVerbatim(
+        blockId: String, runs: [NoteEditorRun], from: [NoteEditorRun]? = nil, closesMarkAt: Int? = nil
+    )
     /// `folded` says whether the block is a closed toggle, which only the editor knows.
     case enter(blockId: String, offset: Int, folded: Bool = false)
     /// An empty first child for an open toggle that has none.
@@ -197,7 +238,12 @@ public enum NoteEditorTyping: Equatable, Sendable {
     case backspaceAtStart(blockId: String)
     case deleteAtEnd(blockId: String)
     case commandEnter(blockId: String)
-    case paste(blockId: String, offset: Int, text: String)
+    /// Pastes plain text at the cursor; with `end`, in place of the text up to there, which may be in another block.
+    case paste(blockId: String, offset: Int, text: String, end: NoteEditorCaret? = nil)
+    /// Replaces a stretch that may span several blocks by `blocks`, none to delete it. Their ids and markers are not
+    /// used and their indents count from the block of `start`. The first one joins the text before the stretch and the
+    /// text after it joins the last one.
+    case replaceRange(start: NoteEditorCaret, end: NoteEditorCaret, blocks: [NoteEditorBlock] = [])
     /// An empty range inside a word formats the word.
     case toggleMark(blockId: String, start: Int, end: Int, mark: NoteEditorMark)
     /// `nil` gives the stretch the default colour.

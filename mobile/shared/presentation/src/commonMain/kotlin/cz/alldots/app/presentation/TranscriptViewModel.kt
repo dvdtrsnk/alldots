@@ -83,7 +83,9 @@ class TranscriptViewModel internal constructor(
     private fun speaker(action: TranscriptAction.Speaker) {
         when (action) {
             is TranscriptAction.Speaker.OpenMenu -> openSpeakerMenu(action.speaker)
-            TranscriptAction.Speaker.CloseMenu -> update { it.copy(speakerMenu = null, candidates = emptyList()) }
+            TranscriptAction.Speaker.CloseMenu -> update {
+                it.copy(speakerMenu = null, candidates = emptyList(), candidatesLoading = false)
+            }
             is TranscriptAction.Speaker.Assign -> assign(action.personId)
         }
     }
@@ -137,7 +139,7 @@ class TranscriptViewModel internal constructor(
     }
 
     private fun openSpeakerMenu(speaker: String) {
-        update { it.copy(speakerMenu = speaker, candidates = emptyList()) }
+        update { it.copy(speakerMenu = speaker, candidates = emptyList(), candidatesLoading = true) }
         viewModelScope.launch {
             val result = answer { transcripts.candidates(transcriptId) }
             ensureActive()
@@ -146,8 +148,15 @@ class TranscriptViewModel internal constructor(
                     current
                 } else {
                     when (result) {
-                        is Answer.Done -> current.copy(candidates = result.value.toRows(speaker))
-                        is Answer.Rejected -> current.copy(speakerMenu = null, writeFailure = Failed(result.kind))
+                        is Answer.Done -> current.copy(
+                            candidates = result.value.toRows(speaker),
+                            candidatesLoading = false,
+                        )
+                        is Answer.Rejected -> current.copy(
+                            speakerMenu = null,
+                            candidatesLoading = false,
+                            writeFailure = Failed(result.kind),
+                        )
                     }
                 }
             }
@@ -156,7 +165,7 @@ class TranscriptViewModel internal constructor(
 
     private fun assign(personId: String?) {
         val speaker = state.value.speakerMenu ?: return
-        update { it.copy(speakerMenu = null, candidates = emptyList()) }
+        update { it.copy(speakerMenu = null, candidates = emptyList(), candidatesLoading = false) }
         change(itemId = null) { transcripts.assignSpeaker(transcriptId, speaker, personId) }
     }
 

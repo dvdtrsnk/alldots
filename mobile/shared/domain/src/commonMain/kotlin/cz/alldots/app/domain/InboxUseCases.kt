@@ -28,8 +28,11 @@ class EditInboxCard(private val repository: InboxRepository) {
         }.map { it }
 }
 
-/** What a decision on a card did: the item it created, when there is one to show. */
-data class InboxDecided(val outcome: InboxOutcome?, val removed: Boolean = true)
+/**
+ * What a decision on a card did: the item it created, when there is one to show, whether the card left the stack, and
+ * whether the decision [isFinal]: the server cannot reopen a decided request of Semp.
+ */
+data class InboxDecided(val outcome: InboxOutcome?, val removed: Boolean = true, val isFinal: Boolean = false)
 
 /**
  * Decides a card. Approving needs the card to be ready (see [readiness]): what it sends depends on the kind of card,
@@ -41,7 +44,7 @@ class DecideInboxCard(private val repository: InboxDecisions) {
         val typeId = answers.typeId
         return when {
             card.kind == InboxCardKind.APPROVAL ->
-                repository.decideApproval(card, approve = true).map { InboxDecided(null) }
+                repository.decideApproval(card, approve = true).map { InboxDecided(null, isFinal = true) }
             // The capture stays in the stack: Semp now computes a proposal of the type that was chosen.
             card.kind == InboxCardKind.CLARIFY && typeId != null ->
                 repository.changeType(card, typeId).map { InboxDecided(null, removed = false) }
@@ -52,8 +55,8 @@ class DecideInboxCard(private val repository: InboxDecisions) {
 
     suspend fun reject(card: InboxCard): RepositoryResult<InboxDecided> =
         if (card.kind == InboxCardKind.APPROVAL) {
-            repository.decideApproval(card, approve = false)
+            repository.decideApproval(card, approve = false).map { InboxDecided(null, isFinal = true) }
         } else {
-            repository.reject(card)
-        }.map { InboxDecided(null) }
+            repository.reject(card).map { InboxDecided(null) }
+        }
 }

@@ -211,7 +211,7 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         assertEquals(AttendanceReply.ACCEPT, vm.state.value.attendance?.answer)
         runCurrent()
 
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
         assertEquals(AttendeeStatus.DECLINED, vm.ownStatus())
         assertNull(vm.state.value.sentAnswer)
@@ -220,7 +220,7 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.DismissNotice)
         vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.TENTATIVE, onlyOccurrence = false))
         runCurrent()
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
         vm.close()
     }
@@ -241,7 +241,7 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.DECLINE, onlyOccurrence = false))
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.sentAnswer)
         vm.close()
@@ -276,7 +276,7 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetPlace("Elsewhere"))
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(2, fake.attendanceReads.size)
         vm.close()
     }

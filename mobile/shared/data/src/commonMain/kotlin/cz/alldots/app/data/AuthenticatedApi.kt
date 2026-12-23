@@ -156,8 +156,7 @@ class AuthenticatedApi(
             OfflineRoutes.keeps(method, path) -> layer.read(session, request) { transmit(session, it) }
             queued != null -> layer.write(session, queued, request) { transmit(session, it) }
             else -> {
-                if (method == HttpMethod.Get) layer.writes.drained()
-                val sent = transmit(session, request)
+                val sent = transmit(session, layer.outgoing(session, request))
                 if (sent is ApiResponse.Success && OfflineRoutes.changesKept(method, path)) {
                     layer.wrote()
                 } else {
@@ -191,7 +190,9 @@ class AuthenticatedApi(
     /** Uploads [body] as the raw body of a `POST`; its media type is the `Content-Type` of the request. */
     suspend fun upload(path: String, body: RawBody, extraHeaders: List<Pair<String, String>>): ApiResponse {
         val session = storage.load() ?: return ApiResponse.Failure(FailureKind.UNAUTHORIZED, null)
-        val response = client.upload(session.serverUrl, path, session.token, body, extraHeaders)
+        val request = ApiRequest(HttpMethod.Post, path, extraHeaders = extraHeaders)
+            .let { offline?.outgoing(session, it) ?: it }
+        val response = client.upload(session.serverUrl, request.path, session.token, body, request.extraHeaders)
         if (response is ApiResponse.Failure && response.status == UNAUTHORIZED_STATUS) onSessionRejected()
         if (response is ApiResponse.Success) {
             if (OfflineRoutes.changesKept(HttpMethod.Post, path)) offline?.wrote()

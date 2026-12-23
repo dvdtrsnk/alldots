@@ -32,7 +32,8 @@ import kotlin.native.HiddenFromObjC
 /**
  * Creates the Semp ViewModels, whose constructors are internal, for the SDK in the umbrella module. Hidden from
  * Objective-C and Swift so that the domain ports it takes stay out of the exported native API. [session] is what the
- * bubble and the chats of one window share.
+ * bubble and the chats of one window share; the bubble, the chats and the requests read the waiting requests again
+ * after each of [approvalChanges].
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -45,6 +46,7 @@ class SempViewModelFactory(
     private val session: SempSession,
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val changes: Flow<Unit> = emptyFlow(),
+    private val approvalChanges: Flow<Unit> = emptyFlow(),
 ) {
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
@@ -87,6 +89,7 @@ class SempViewModelFactory(
     fun chatsViewModel(): SempChatsViewModel = SempChatsViewModel(
         SempChatsReads(ListSempThreads(chats), ListSempApprovals(approvals), CountSempApprovals(approvals)),
         approvalFlow(),
+        approvalChanges,
     )
 
     fun statusViewModel(): SempStatusViewModel = SempStatusViewModel(
@@ -99,8 +102,12 @@ class SempViewModelFactory(
     fun runViewModel(runId: String, messageId: String?): SempRunViewModel =
         SempRunViewModel(runId, messageId, LoadSempRun(runs), LoadSempRunSteps(runs), RetrySempRun(runs))
 
-    fun approvalsViewModel(): SempApprovalsViewModel =
-        SempApprovalsViewModel(ListSempApprovals(approvals), CountSempApprovals(approvals), approvalFlow())
+    fun approvalsViewModel(): SempApprovalsViewModel = SempApprovalsViewModel(
+        ListSempApprovals(approvals),
+        CountSempApprovals(approvals),
+        approvalFlow(),
+        approvalChanges,
+    )
 
     fun projectAgentViewModel(projectId: String): SempProjectAgentViewModel = SempProjectAgentViewModel(
         projectId,
@@ -108,5 +115,5 @@ class SempViewModelFactory(
     )
 
     fun bubbleViewModel(): SempBubbleViewModel =
-        SempBubbleViewModel(session, CountSempApprovals(approvals), ListSempThreads(chats))
+        SempBubbleViewModel(session, CountSempApprovals(approvals), ListSempThreads(chats), approvalChanges)
 }

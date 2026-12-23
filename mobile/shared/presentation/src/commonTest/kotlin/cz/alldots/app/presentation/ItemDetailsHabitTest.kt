@@ -108,7 +108,7 @@ class ItemDetailsHabitTest : MainDispatcherTest() {
         runCurrent()
         assertFalse(vm.state.value.habit)
         assertFalse(vm.state.value.habitSaving)
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         vm.close()
     }
 

@@ -10,6 +10,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -42,17 +44,20 @@ private const val TOAST_MILLIS = 2_600L
 /**
  * The floating bubble of Semp: how many requests wait for a decision, what is staged for the next message, and what
  * happens to an object dropped on it. An Inbox item opens its own thread; any other object that Semp can read is
- * staged for the next message of the main chat.
+ * staged for the next message of the main chat. The requests are counted again after each of [approvalChanges].
  */
 class SempBubbleViewModel internal constructor(
     private val session: SempSession,
-    private val count: CountSempApprovals,
+    count: CountSempApprovals,
     private val threads: ListSempThreads,
+    approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempBubbleState, SempBubbleAction, SempBubbleEffect>(SempBubbleState()) {
+    private val counts = SempApprovalCounts(count)
     private var toastJob: Job? = null
 
     init {
         session.attachments.onEach { staged -> update { it.copy(attachments = staged.size) } }.launchIn(viewModelScope)
+        approvalChanges.onEach { refresh() }.launchIn(viewModelScope)
         refresh()
     }
 
@@ -66,9 +71,9 @@ class SempBubbleViewModel internal constructor(
 
     private fun refresh() {
         viewModelScope.launch {
-            val result = guarded { count() }
+            val read = counts.read()
             currentCoroutineContext().ensureActive()
-            (result as? RepositoryResult.Content)?.let { content -> update { it.copy(badge = content.value) } }
+            counts.take(read)?.let { waiting -> update { it.copy(badge = waiting) } }
         }
     }
 
