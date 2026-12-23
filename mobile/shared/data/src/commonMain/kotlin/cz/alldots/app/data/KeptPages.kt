@@ -20,6 +20,9 @@ import kotlinx.serialization.SerializationException
 internal const val MAX_PAGE_MERGE_ROUNDS = 3
 
 private const val PAGES = "pages"
+
+/** How the freshness keys of kept pages start, before the item id. */
+internal const val KEPT_PAGE_KEY = "page.md\n"
 private const val NOT_FOUND_STATUS = 404
 private const val CONFLICT_STATUS = 409
 private const val PRECONDITION_FAILED_STATUS = 412
@@ -33,8 +36,8 @@ private val MARKDOWN = ContentType.parse("text/markdown; charset=utf-8")
  * read it) and what the person wrote since that the server does not hold yet ([local]).
  */
 internal data class KeptPage(val itemId: String, val base: String?, val etag: String?, val local: String?) {
-    /** What the editor shows: the local text when there is one, else the base, with the base's version. */
-    fun document(): PageDocument = PageDocument(local ?: base.orEmpty(), etag.orEmpty())
+    /** What the editor shows: the local text when there is one, else the base, with the base and its version. */
+    fun document(): PageDocument = PageDocument(local ?: base.orEmpty(), etag.orEmpty(), onServer = base.orEmpty())
 }
 
 /**
@@ -256,7 +259,8 @@ private class PageWriting(val account: String, val sender: QueueSender, val sent
  * the base's version. A success makes it the base, keeps the page fresh and makes every other kept answer stale (the
  * diary's period answer shows the text). A `409` or `412` reads the server, merges base, local and server with
  * [NoteMerge] and sends the merge, up to [MAX_PAGE_MERGE_ROUNDS] times. No answer, a `5xx` or a `429` keeps the text
- * on the device, and a `404` forgets the page with its local text: the server no longer has its item.
+ * on the device, any other refusal answers [PageWrite.Refused] with the text kept, and a `404` forgets the page with
+ * its local text: the server no longer has its item.
  */
 private class PageSync(private val store: OfflineStore, private val state: LayerState) {
     /**
@@ -317,23 +321,34 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
     /** One write of [text]; a page without a version reads the server first, as does a stale one before the [last]. */
     private suspend fun attempt(writing: PageWriting, page: KeptPage, text: String, last: Boolean): Attempt {
         val etag = page.etag ?: return rebased(writing, page, text)
+        val sentAt = state.locked { state.freshness.signal }
         val answer = send(writing.sender, page.itemId, text, etag)
         return when {
-            answer is ApiResponse.Success -> saved(writing.account, page, text, answer.etag ?: etag)
+            answer is ApiResponse.Success -> saved(writing.account, page, text, answer.etag ?: etag, sentAt)
             answer.waits() -> Attempt.Waits
             answer.isGone() -> gone(writing.account, page.itemId)
-            !answer.isStale() -> Attempt.Finished(RepositoryResult.Failure(answer.failureKind()))
+            !answer.isStale() -> refused(writing.account, page, text, answer.failureKind())
             last -> Attempt.Finished(RepositoryResult.Content(PageWrite.Conflict))
             else -> rebased(writing, page, text)
         }
     }
 
-    /** The server holds [text] at [etag]: it is the base and stays fresh; every other kept answer turns stale. */
-    private suspend fun saved(account: String, page: KeptPage, text: String, etag: String): Attempt {
+    /**
+     * The server holds [text] at [etag]: it is the base and stays fresh, unless a change was told since [sentAt], when
+     * the write went out, which may be one that followed it; every other kept answer turns stale.
+     */
+    private suspend fun saved(
+        account: String,
+        page: KeptPage,
+        text: String,
+        etag: String,
+        sentAt: FreshnessStamp,
+    ): Attempt {
         store.pages.keep(account, page.copy(base = text, etag = etag, local = null))
         state.locked {
+            val isLast = state.freshness.signal == sentAt
             state.freshness.wrote()
-            state.freshness.kept(account, pageKey(page.itemId), state.freshness.signal)
+            state.freshness.kept(account, pageKey(page.itemId), if (isLast) state.freshness.signal else sentAt)
         }
         return Attempt.Saved(etag, text)
     }
@@ -360,8 +375,16 @@ private class PageSync(private val store: OfflineStore, private val state: Layer
             }
             remote.waits() -> Attempt.Waits
             remote.isGone() -> gone(writing.account, page.itemId)
-            else -> Attempt.Finished(RepositoryResult.Failure(remote.failureKind()))
+            else -> refused(writing.account, page, text, remote.failureKind())
         }
+    }
+
+    /** The server refused [text] for [kind]: [PageWrite.Refused] when the device holds it, else a plain failure. */
+    private suspend fun refused(account: String, page: KeptPage, text: String, kind: FailureKind): Attempt.Finished {
+        val isHeld = store.pages.page(account, page.itemId)?.local == text
+        return Attempt.Finished(
+            if (isHeld) RepositoryResult.Content(PageWrite.Refused(kind)) else RepositoryResult.Failure(kind),
+        )
     }
 
     private suspend fun send(sender: QueueSender, itemId: String, markdown: String, etag: String): ApiResponse {
@@ -399,7 +422,8 @@ private fun QueueState?.waitsFor(itemId: String): Boolean = this?.writes.orEmpty
 
 private fun pagePath(itemId: String) = "/api/items/$itemId/page.md"
 
-private fun pageKey(itemId: String) = "page.md\n$itemId"
+/** What the freshness of the kept page of [itemId] is told by; it is no key of a request. */
+private fun pageKey(itemId: String) = "$KEPT_PAGE_KEY$itemId"
 
 /** No answer, a server error or a throttle: what can be written later. */
 private fun ApiResponse.waits(): Boolean =

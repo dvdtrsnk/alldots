@@ -6,14 +6,18 @@ import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.ListSempThreads
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempApprovalsPage
 import cz.alldots.app.domain.SempPreview
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadRow
+import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 enum class SempChatsPhase { LOADING, READY, ERROR }
@@ -48,6 +52,12 @@ data class SempChatsState(
 
 sealed interface SempChatsAction {
     data object Retry : SempChatsAction
+
+    /**
+     * Reads the newest chats and the waiting requests again behind the list, for a list that comes back to the front or
+     * whose chat has moved on. The pages already read stay, and so does the whole list when the read fails.
+     */
+    data object Refresh : SempChatsAction
 
     data class SetQuery(val text: String) : SempChatsAction
 
@@ -84,25 +94,32 @@ internal class SempChatsReads(
 
 /**
  * The history of chats and automatic-task threads, searched and filtered by the server, and the approval requests of
- * the chats that wait for a decision, which can be decided here.
+ * the chats that wait for a decision, which can be decided here and are read again after each of [approvalChanges].
  */
 class SempChatsViewModel internal constructor(
     private val reads: SempChatsReads,
     private val approvalFlow: SempApprovalFlow,
+    approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempChatsState, SempChatsAction, SempChatsEffect>(SempChatsState()) {
     private var loadJob: Job? = null
     private var moreJob: Job? = null
+    private var approvalsJob: Job? = null
     private var cursor: String? = null
+
+    /** A refresh asked for while the list was being read, which runs after it. */
+    private var refreshesAgain = false
     private val decisions = mutableMapOf<String, Job>()
 
     init {
         load(wait = false)
+        reloadOnChanges(approvalChanges, ::readApprovals)
     }
 
     override fun onAction(action: SempChatsAction) {
         if (isClosed) return
         when (action) {
             SempChatsAction.Retry -> load(wait = false)
+            SempChatsAction.Refresh -> refresh()
             is SempChatsAction.SetQuery -> {
                 update { it.copy(query = action.text) }
                 load(wait = true)
@@ -154,8 +171,8 @@ class SempChatsViewModel internal constructor(
                             phase = SempChatsPhase.READY,
                             rows = threads.value.rows.map { row -> row.toChatRow() },
                             hasMore = cursor != null,
-                            approvals = (approvals as? RepositoryResult.Content)?.value?.rows.orEmpty()
-                                .take(SHOWN_APPROVALS).map { approval -> approval.toItem() },
+                            approvals = (approvals as? RepositoryResult.Content)?.value
+                                ?.waiting(it.approvals).orEmpty(),
                             approvalCount = (count as? RepositoryResult.Content)?.value ?: 0,
                         )
                     }
@@ -163,7 +180,60 @@ class SempChatsViewModel internal constructor(
                 is RepositoryResult.Failure -> update { it.copy(phase = SempChatsPhase.ERROR, failure = threads.kind) }
                 null -> update { it.copy(phase = SempChatsPhase.ERROR, failure = null) }
             }
+            readDone()
         }
+    }
+
+    /** Runs the refresh that was asked for during the read that just ended. */
+    private fun readDone() {
+        loadJob = null
+        if (refreshesAgain) refresh()
+    }
+
+    private fun refresh() {
+        refreshesAgain = false
+        if (state.value.phase != SempChatsPhase.READY) return load(wait = false)
+        if (loadJob?.isActive == true) {
+            refreshesAgain = true
+            return
+        }
+        moreJob?.cancel()
+        update { it.copy(loadingMore = false) }
+        loadJob = viewModelScope.launch {
+            val threads = guarded { reads.threads(query(null)) }
+            val approvals = guarded { reads.approvals(true, null) }
+            val count = guarded { reads.count() }
+            currentCoroutineContext().ensureActive()
+            (threads as? RepositoryResult.Content)?.value?.let(::adoptNewest)
+            update { it.with(approvals, count) }
+            readDone()
+        }
+    }
+
+    /** Reads the waiting requests again, without the chats. A decision on its way reads everything once it is over. */
+    private fun readApprovals() {
+        if (decisions.values.any { it.isActive }) return
+        approvalsJob?.cancel()
+        approvalsJob = viewModelScope.launch {
+            val approvals = guarded { reads.approvals(true, null) }
+            val count = guarded { reads.count() }
+            currentCoroutineContext().ensureActive()
+            if (state.value.phase == SempChatsPhase.READY) update { it.with(approvals, count) }
+        }
+    }
+
+    /** Puts [page], the newest chats, over the older pages the list has read already. */
+    private fun adoptNewest(page: SempThreadsPage) {
+        val newest = page.rows.map { row -> row.toChatRow() }
+        val ids = newest.map { it.id }.toSet()
+        val oldest = newest.lastOrNull()?.lastActivityAt
+        val older = if (page.nextCursor == null || oldest == null) {
+            emptyList()
+        } else {
+            state.value.rows.filter { it.id !in ids && it.lastActivityAt <= oldest }
+        }
+        if (older.isEmpty()) cursor = page.nextCursor
+        update { it.copy(rows = newest + older, hasMore = cursor != null) }
     }
 
     private fun loadMore() {
@@ -183,6 +253,15 @@ class SempChatsViewModel internal constructor(
         }
     }
 
+    /** Reads how many requests wait, which a decision changes at once. */
+    private fun recount() {
+        viewModelScope.launch {
+            val count = guarded { reads.count() }
+            currentCoroutineContext().ensureActive()
+            (count as? RepositoryResult.Content)?.let { result -> update { it.copy(approvalCount = result.value) } }
+        }
+    }
+
     private fun decide(approvalId: String, approve: Boolean) {
         if (state.value.approvals.none { it.id == approvalId } || decisions[approvalId]?.isActive == true) return
         decisions[approvalId] = viewModelScope.launch {
@@ -192,12 +271,26 @@ class SempChatsViewModel internal constructor(
                         approvals = current.approvals.map { if (it.id == approvalId) it.after(change) else it },
                     )
                 }
+                if (change !is SempApprovalUpdate.Deciding) recount()
             }
             val settled = state.value.approvals.firstOrNull { it.id == approvalId }?.decision
-            if (settled != SempDecisionState.PENDING) load(wait = false)
+            if (settled != SempDecisionState.PENDING) refresh()
         }
     }
 }
+
+/** The requests to show of [this] page, with the note of a decision the server refused, which [shown] have. */
+private fun SempApprovalsPage.waiting(shown: List<SempApprovalItem>): List<SempApprovalItem> =
+    rows.take(SHOWN_APPROVALS).map { row -> row.toItem().readAfter(shown.firstOrNull { it.id == row.id }) }
+
+/** This state with what was read of the requests; what could not be read stays as it is. */
+private fun SempChatsState.with(
+    approvals: RepositoryResult<SempApprovalsPage>?,
+    count: RepositoryResult<Int>?,
+): SempChatsState = copy(
+    approvals = (approvals as? RepositoryResult.Content)?.value?.waiting(this.approvals) ?: this.approvals,
+    approvalCount = (count as? RepositoryResult.Content)?.value ?: approvalCount,
+)
 
 private fun SempThreadRow.toChatRow() = SempChatRow(
     id = id,

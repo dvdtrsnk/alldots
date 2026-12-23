@@ -32,7 +32,10 @@ internal class HttpTaskRepository(
                 if (task.flagged) put(WorkKeys.FLAGGED, true)
                 if (task.description.isNotEmpty()) put(WorkKeys.DESCRIPTION, task.description)
             }
-            val relations = task.projectId?.let { mapOf(WorkKeys.PROJECT to listOf(it)) } ?: emptyMap()
+            val relations = buildMap {
+                task.projectId?.let { put(WorkKeys.PROJECT, listOf(it)) }
+                task.parentId?.let { put(WorkKeys.PARENT, listOf(it)) }
+            }
             writes.create(database, properties, relations)
         }.then { created ->
             items.get(created.id, WorkKeys.listRelations).map { it.toWorkItem(ItemKind.TASK) }

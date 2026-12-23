@@ -6,6 +6,7 @@ import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempApprovalsPage
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -104,6 +105,110 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
             advanceTimeBy(1_600)
             assertEquals(SempDecisionState.EXECUTED, vm.state.value.items.single().decision)
             assertEquals(listOf("ap1" to true), fake.decisions)
+            vm.close()
+        }
+
+    @Test fun `a decision the device took is shown at once and followed until the server answers`() =
+        runTest(dispatcher) {
+            val fake = FakeSempApprovalRepository()
+            fake.decideAnswer = RepositoryResult.Content(null)
+            fake.getAnswers += RepositoryResult.Content(approved(queued))
+            fake.getAnswers += RepositoryResult.Content(approved(done))
+            val vm = approvals(fake)
+            runCurrent()
+
+            vm.onAction(SempApprovalsAction.Decide("ap1", approve = true))
+            runCurrent()
+            assertEquals(SempDecisionState.QUEUED, vm.state.value.items.single().decision)
+            advanceTimeBy(1_600)
+            assertEquals(SempDecisionState.QUEUED, vm.state.value.items.single().decision)
+            advanceTimeBy(1_600)
+            assertEquals(SempDecisionState.EXECUTED, vm.state.value.items.single().decision)
+            vm.close()
+
+            val other = approvals(fake)
+            runCurrent()
+            other.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+            runCurrent()
+            assertEquals(SempDecisionState.REJECTED, other.state.value.items.single().decision)
+            assertFalse(other.state.value.items.single().decisionFailed)
+            other.close()
+        }
+
+    @Test fun `a decision the server refused goes back to waiting and one made elsewhere wins`() = runTest(dispatcher) {
+        for (approve in listOf(true, false)) {
+            val fake = FakeSempApprovalRepository()
+            fake.decideAnswer = RepositoryResult.Content(null)
+            fake.getAnswers += RepositoryResult.Content(sempApproval())
+            val vm = approvals(fake)
+            runCurrent()
+            vm.onAction(SempApprovalsAction.Decide("ap1", approve))
+            advanceTimeBy(1_600)
+            val item = vm.state.value.items.single()
+            assertEquals(SempDecisionState.PENDING, item.decision)
+            assertEquals(FailureKind.REJECTED, item.decisionFailure)
+            vm.close()
+        }
+        val elsewhere = FakeSempApprovalRepository()
+        elsewhere.decideAnswer = RepositoryResult.Content(null)
+        elsewhere.getAnswers += RepositoryResult.Content(approved(done))
+        val vm = approvals(elsewhere)
+        runCurrent()
+        vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+        advanceTimeBy(1_600)
+        assertEquals(SempDecisionState.EXECUTED, vm.state.value.items.single().decision)
+        vm.close()
+    }
+
+    @Test fun `a refresh brings new requests and keeps what was decided here`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.decideAnswer = RepositoryResult.Content(null)
+        val vm = approvals(fake)
+        runCurrent()
+        vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+        runCurrent()
+
+        fake.pending = mutableListOf(sempApproval("ap2"))
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        val decisions = vm.state.value.items.associate { it.id to it.decision }
+        assertEquals(mapOf("ap1" to SempDecisionState.REJECTED, "ap2" to SempDecisionState.PENDING), decisions)
+
+        fake.pending.clear()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+
+        fake.listAnswer = sempFailure()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+        vm.close()
+    }
+
+    @Test fun `a change of the requests reads the list again and one during the first read is not lost`() =
+        runTest(dispatcher) {
+            val fake = FakeSempApprovalRepository()
+            val changes = MutableSharedFlow<Unit>()
+            val vm = sempFactory(approvals = fake, approvalChanges = changes).approvalsViewModel()
+            runCurrent()
+            assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+
+            fake.pending = mutableListOf(sempApproval("ap2"))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("ap2"), vm.state.value.items.map { it.id })
+
+            fake.listDelay = 100
+            vm.onAction(SempApprovalsAction.Retry)
+            runCurrent()
+            changes.emit(Unit)
+            advanceTimeBy(50)
+            assertEquals(SempApprovalsPhase.LOADING, vm.state.value.phase)
+            val reads = fake.listCalls.size
+            advanceTimeBy(200)
+            assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+            assertEquals(reads + 1, fake.listCalls.size)
             vm.close()
         }
 

@@ -5,9 +5,12 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SempApprovalsPage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 enum class SempApprovalsPhase { LOADING, READY, ERROR }
@@ -27,6 +30,12 @@ data class SempApprovalsState(
 
 sealed interface SempApprovalsAction {
     data object Retry : SempApprovalsAction
+
+    /**
+     * Reads the newest requests of the tab again behind the list, for a queue that comes back to the front. What was
+     * decided here stays until the person leaves the tab, and the whole list stays when the read fails.
+     */
+    data object Refresh : SempApprovalsAction
 
     data class SetTab(val tab: SempApprovalsTab) : SempApprovalsAction
 
@@ -50,26 +59,35 @@ sealed interface SempApprovalsEffect {
 /**
  * The queue of approval requests: those that wait for a decision and those that were decided. A request is approved
  * or rejected here, and an approved one is followed until the server has carried it out. A decided request stays in
- * the waiting list, with how it came out, until the person leaves the tab.
+ * the waiting list, with how it came out, until the person leaves the tab. Each of [approvalChanges] reads the list
+ * again.
  */
 class SempApprovalsViewModel internal constructor(
     private val list: ListSempApprovals,
     private val count: CountSempApprovals,
     private val approvalFlow: SempApprovalFlow,
+    approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempApprovalsState, SempApprovalsAction, SempApprovalsEffect>(SempApprovalsState()) {
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private var cursor: String? = null
+
+    /** A refresh asked for while the list was being read, which runs after it. */
+    private var refreshesAgain = false
     private val decisions = mutableMapOf<String, Job>()
 
     init {
         load()
+        reloadOnChanges(approvalChanges) {
+            if (state.value.phase == SempApprovalsPhase.LOADING) refreshesAgain = true else refresh()
+        }
     }
 
     override fun onAction(action: SempApprovalsAction) {
         if (isClosed) return
         when (action) {
             SempApprovalsAction.Retry -> load()
+            SempApprovalsAction.Refresh -> refresh()
             is SempApprovalsAction.SetTab -> if (action.tab != state.value.tab) {
                 update { it.copy(tab = action.tab, phase = SempApprovalsPhase.LOADING, items = emptyList()) }
                 load()
@@ -112,6 +130,49 @@ class SempApprovalsViewModel internal constructor(
                 is RepositoryResult.Failure -> update { it.copy(phase = SempApprovalsPhase.ERROR, failure = page.kind) }
                 null -> update { it.copy(phase = SempApprovalsPhase.ERROR, failure = null) }
             }
+            readDone()
+        }
+    }
+
+    /** Runs the refresh that was asked for during the read that just ended. */
+    private fun readDone() {
+        loadJob = null
+        if (refreshesAgain) refresh()
+    }
+
+    private fun refresh() {
+        refreshesAgain = false
+        if (state.value.phase != SempApprovalsPhase.READY) return load()
+        if (loadJob?.isActive == true) {
+            refreshesAgain = true
+            return
+        }
+        moreJob?.cancel()
+        update { it.copy(loadingMore = false) }
+        loadJob = viewModelScope.launch {
+            val page = guarded { list(state.value.tab == SempApprovalsTab.PENDING, null) }
+            val pending = guarded { count() }
+            currentCoroutineContext().ensureActive()
+            (page as? RepositoryResult.Content)?.value?.let(::adoptNewest)
+            update { it.copy(pendingCount = (pending as? RepositoryResult.Content)?.value ?: it.pendingCount) }
+            readDone()
+        }
+    }
+
+    /** Puts [page], the newest requests, over the older pages and over what was decided here. */
+    private fun adoptNewest(page: SempApprovalsPage) {
+        val shown = state.value.items.associateBy { it.id }
+        val newest = page.rows.map { row -> row.toItem().readAfter(shown[row.id]) }
+        val ids = newest.map { it.id }.toSet()
+        val oldest = newest.lastOrNull()?.requestedAt
+        val waits = state.value.tab == SempApprovalsTab.PENDING
+        val kept = state.value.items.filter { item ->
+            val isOlder = page.nextCursor != null && oldest != null && item.requestedAt <= oldest
+            item.id !in ids && (isOlder || waits && item.decision != SempDecisionState.PENDING)
+        }
+        if (kept.none { it.requestedAt <= oldest.orEmpty() }) cursor = page.nextCursor
+        update {
+            it.copy(items = (newest + kept).sortedByDescending { item -> item.requestedAt }, hasMore = cursor != null)
         }
     }
 
@@ -138,7 +199,14 @@ class SempApprovalsViewModel internal constructor(
                 update { current ->
                     current.copy(items = current.items.map { if (it.id == approvalId) it.after(change) else it })
                 }
+                if (change !is SempApprovalUpdate.Deciding) recount()
             }
+        }
+    }
+
+    /** Reads how many requests wait, which a decision changes at once. */
+    private fun recount() {
+        viewModelScope.launch {
             val pending = guarded { count() }
             currentCoroutineContext().ensureActive()
             (pending as? RepositoryResult.Content)?.let { result -> update { it.copy(pendingCount = result.value) } }

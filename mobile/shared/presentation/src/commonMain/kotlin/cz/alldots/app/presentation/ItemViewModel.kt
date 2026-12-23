@@ -101,6 +101,8 @@ class ItemViewModel internal constructor(
                         update { it.copy(saving = false, deleted = true) }
                         emit(ItemEffect.Close)
                     }
+                    // The first read was superseded by this one, so nothing is on screen yet that could stay.
+                    quiet && state.value.phase == ItemPhase.LOADING -> update { itemFailure(answered.kind) }
                     quiet -> update { it.copy(saving = false) }
                     // The first read of an item whose app module went off meanwhile: the switch is the answer.
                     answered.kind == FailureKind.NOT_FOUND &&

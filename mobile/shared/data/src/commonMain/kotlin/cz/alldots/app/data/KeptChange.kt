@@ -31,7 +31,7 @@ private val NAMED_READS = listOf(
 
 /**
  * Whether [change] may have made stale the answer kept for [key] ([ApiRequest.key]); [body] reads that answer's body,
- * `null` when nothing is kept. A key that cannot be read is taken as affected.
+ * `null` when nothing is kept.
  */
 internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?): Boolean = when {
     this !is KeptChange.Naming -> true
@@ -39,15 +39,16 @@ internal suspend fun KeptChange.affects(key: String, body: suspend () -> String?
     else -> body()?.let { kept -> ids.any(kept::contains) } ?: false
 }
 
-/** Whether [key] is a read that shows one item or one database. */
+/** Whether [key] is a kept page or a read that shows one item or one database. */
 private fun namesWhatItShows(key: String): Boolean {
+    if (key.startsWith(KEPT_PAGE_KEY)) return true
     val path = ((ApiJson.parseToJsonElement(key) as? JsonArray)?.getOrNull(1) as? JsonPrimitive)?.content
     return path != null && NAMED_READS.any { it.matches(path) }
 }
 
 /** The change a frame announces; a frame this client does not read may have changed anything. */
 internal fun SyncFrame?.keptChange(): KeptChange = when (this) {
-    null, SyncFrame.AppModulesChanged -> KeptChange.Everything
+    null, SyncFrame.AppModulesChanged, SyncFrame.ApprovalsChanged -> KeptChange.Everything
     is SyncFrame.DatabaseChanged -> itemId?.let { KeptChange.Naming(setOf(databaseId, it)) } ?: KeptChange.Everything
     is SyncFrame.PageChanged -> KeptChange.Naming(setOf(itemId))
     is SyncFrame.MailThreadChanged -> KeptChange.Naming(setOf(threadId))

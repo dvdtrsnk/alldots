@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.ProjectContext
 import cz.alldots.app.domain.moveTargetsOf
 import cz.alldots.app.domain.pathMatches
@@ -23,8 +24,8 @@ import cz.alldots.app.domain.pathMatches
  *   first match is not dimmed, and is shown in the section when it is a project of the section itself or lies below a
  *   project the section shows (the rule above), and otherwise is not. So a matching child hangs under its dimmed
  *   parent, in each of its sections.
- * - Top-level rows follow the order of the options of the status property, as the flat section does, and then the
- *   order of the database. A row is listed only while every project above it in the section is open: the projects
+ * - Top-level rows follow the order of the options of [status], as the flat section does, and then the order of the
+ *   database. A row is listed only while every project above it in the section is open: the projects
  *   named in [expanded], and every dimmed one.
  *
  * A matching project that [context] does not know (created between the two reads) has no parent and nothing below it.
@@ -35,8 +36,9 @@ internal fun nestSections(
     context: ProjectContext,
     matching: List<CollectionItem>,
     expanded: Set<String>,
+    status: CollectionProperty? = database.groupProperty(),
 ): List<CollectionSection> {
-    val nesting = SectionNesting(database, context, matching, expanded)
+    val nesting = SectionNesting(database, context, matching, expanded, status)
     return sections.map { section -> section.copy(tree = nesting.rowsOf(section)) }
 }
 
@@ -46,11 +48,12 @@ private class SectionNesting(
     context: ProjectContext,
     matching: List<CollectionItem>,
     private val expanded: Set<String>,
+    status: CollectionProperty?,
 ) {
     private val tree = context.tree
     private val matched = matching.associateBy { it.id }
     private val known = context.items.associateBy { it.id }
-    private val statusRank = statusRanks(database.groupProperty())
+    private val statusRank = statusRanks(status)
 
     /** The projects that match and the ones above them: the only projects a list narrowed by a search shows. */
     private val shown = LinkedHashSet<String>().also { ids ->

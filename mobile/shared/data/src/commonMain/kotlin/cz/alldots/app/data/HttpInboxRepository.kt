@@ -69,6 +69,11 @@ class HttpInboxRepository internal constructor(
         post(card.id, "confirm", InboxWire.confirm(card.version, credential)).decode<InboxItemDto>()
             .map { it.outcome() }
 
+    override suspend fun outcome(cardId: String): RepositoryResult<InboxOutcome?> {
+        items.written()
+        return items.send(HttpMethod.Get, "/api/items/$cardId").decode<InboxItemDto>().map { it.storedOutcome() }
+    }
+
     override suspend fun reject(card: InboxCard): RepositoryResult<Unit> =
         post(card.id, "reject", InboxWire.version(card.version)).ignoreBody()
 

@@ -7,6 +7,8 @@ import cz.alldots.app.domain.EditSleepPlans
 import cz.alldots.app.domain.EditSleepSettings
 import cz.alldots.app.domain.LoadSleep
 import cz.alldots.app.domain.SleepSettingsChange
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /**
  * The sleep sheet: the plan overview, one night and the pickers of the overview. [nightDay] is the evening the sheet
@@ -15,8 +17,8 @@ import cz.alldots.app.domain.SleepSettingsChange
  * change the draft only, and it is written when it is confirmed. A change is written, then the whole overview is read
  * again, because the server moves wake days between plans and resolves the nights. A change of the settings is shown at
  * once and written only by [SleepAction.CommitSettings], or dropped by [SleepAction.DiscardSettings]. While a write
- * runs, a draft that is confirmed and a commit of the settings wait their turn. The screen has no effects: the native
- * sheet closes itself.
+ * runs, a draft that is confirmed and a commit of the settings wait their turn. After [SleepAction.FollowChanges] each
+ * event of [changes] reads the overview again. The screen has no effects: the native sheet closes itself.
  */
 class SleepViewModel internal constructor(
     nightDay: CalendarDay?,
@@ -25,6 +27,7 @@ class SleepViewModel internal constructor(
     editSettings: EditSleepSettings,
     editPlans: EditSleepPlans,
     editNight: EditSleepNight,
+    private val changes: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SleepState, SleepAction, Nothing>(SleepState()) {
     private val session = SleepSession(
         scope = viewModelScope,
@@ -34,8 +37,20 @@ class SleepViewModel internal constructor(
         publishState = { next -> update { next } },
     )
 
+    private var follows = false
+
     init {
         session.load()
+    }
+
+    private fun followChanges() {
+        if (follows) return
+        follows = true
+        reloadOnChanges(changes) { session.reread() }
+    }
+
+    private fun endSettings(writes: Boolean) {
+        if (writes) session.commitSettings() else session.discardSettings()
     }
 
     private fun onDraftAction(action: SleepAction.Draft) {
@@ -62,6 +77,7 @@ class SleepViewModel internal constructor(
         if (isClosed) return
         when (action) {
             SleepAction.Retry -> session.load()
+            SleepAction.FollowChanges -> followChanges()
             is SleepAction.Open -> session.open(action.screen)
             SleepAction.Back -> session.back()
             is SleepAction.SetSwitch -> session.setSwitch(action.target, action.on)
@@ -69,8 +85,8 @@ class SleepViewModel internal constructor(
             is SleepAction.PickSound -> session.pick(SleepSettingsChange(alarmSound = action.sound.toDomain()))
             is SleepAction.Draft -> onDraftAction(action)
             is SleepAction.Triggers -> onTriggerAction(action)
-            SleepAction.CommitSettings -> session.commitSettings()
-            SleepAction.DiscardSettings -> session.discardSettings()
+            SleepAction.CommitSettings, SleepAction.DiscardSettings ->
+                endSettings(writes = action == SleepAction.CommitSettings)
             SleepAction.ResetNight -> session.resetNight()
             SleepAction.DismissSaveFailure -> session.dismissSaveFailure()
         }

@@ -1,5 +1,7 @@
 package cz.alldots.app.domain
 
+import cz.alldots.app.core.FailureKind
+
 /** One event of a day as the Journal lists it. [projectColor] is the `#RRGGBB` of its project, when it has one. */
 data class JournalEvent(
     val id: String,
@@ -70,8 +72,11 @@ data class JournalPeriodPage(
     val birthdays: List<JournalBirthday>,
 )
 
-/** The Markdown of a page and the version token ([etag], quoted as the server sent it) a replacement must quote. */
-data class PageDocument(val markdown: String, val etag: String)
+/**
+ * The Markdown of a page and the version token ([etag], quoted as the server sent it) a replacement must quote.
+ * [onServer] is what the server held when it was last read: another text only while a change waits on the device.
+ */
+data class PageDocument(val markdown: String, val etag: String, val onServer: String = markdown)
 
 /**
  * The answer to replacing a page (docs/adr/2026-11-23-note-edits-merge-three-ways-and-wait-on-the-device.md):
@@ -80,11 +85,14 @@ data class PageDocument(val markdown: String, val etag: String)
  *   [Merged.markdown] now, on the server or, until it can be reached, on the device; the next change is written
  *   against [Merged.etag].
  * - [Kept]: the device holds the Markdown written and sends it once the server can be reached.
+ * - [Refused]: the server refused the write for [Refused.kind], and the device holds the Markdown written, or its merge
+ *   with another text the device held; the next change is edited from the Markdown written.
  * - [Conflict]: the page changed meanwhile and the change could not be merged.
  */
 sealed interface PageWrite {
     data class Saved(val etag: String) : PageWrite
     data class Merged(val etag: String, val markdown: String) : PageWrite
     data object Kept : PageWrite
+    data class Refused(val kind: FailureKind) : PageWrite
     data object Conflict : PageWrite
 }

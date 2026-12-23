@@ -55,8 +55,10 @@ class InboxViewModel internal constructor(
             is InboxAction.Pick, is InboxAction.Toggle, is InboxAction.SetSecret,
             -> edits.handle(action)
             is InboxAction.OpenPicker, InboxAction.ClosePicker -> options.handle(action)
-            InboxAction.Approve, InboxAction.Reject, InboxAction.Undo, is InboxAction.Recompute, is InboxAction.Reset,
-            InboxAction.OpenResult, InboxAction.DismissResult, InboxAction.DismissProblem,
+            is InboxAction.Show -> model.shown = action.cardId
+            InboxAction.Approve, InboxAction.Reject, is InboxAction.Decide, InboxAction.Undo,
+            is InboxAction.Recompute, is InboxAction.Reset,
+            is InboxAction.FindResult, InboxAction.OpenResult, InboxAction.DismissResult, InboxAction.DismissProblem,
             -> decisions.handle(action)
             is InboxAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))
             InboxAction.CloseAttachment -> previews.close()

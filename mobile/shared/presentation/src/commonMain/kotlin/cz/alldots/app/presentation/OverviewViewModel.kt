@@ -90,7 +90,8 @@ class OverviewViewModel internal constructor(
 
 private fun OverviewState.after(result: RepositoryResult<Overview>?, account: SessionUser?): OverviewState =
     when (result) {
-        is RepositoryResult.Content -> result.value.toState(account, transcriptsEnabled, financeEnabled, habitsEnabled, appBlockingEnabled)
+        is RepositoryResult.Content ->
+            result.value.toState(account, transcriptsEnabled, financeEnabled, habitsEnabled, appBlockingEnabled)
         is RepositoryResult.Failure -> failed(result.kind)
         null -> failed(null)
     }

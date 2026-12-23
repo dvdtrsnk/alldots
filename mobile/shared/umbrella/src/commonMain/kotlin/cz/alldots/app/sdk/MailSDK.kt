@@ -15,6 +15,7 @@ import cz.alldots.app.presentation.InternetAccountViewModelFactory
 import cz.alldots.app.presentation.InternetAccountsViewModel
 import cz.alldots.app.presentation.MailComposeStart
 import cz.alldots.app.presentation.MailComposeViewModel
+import cz.alldots.app.presentation.MailDraftsViewModel
 import cz.alldots.app.presentation.MailFoldersViewModel
 import cz.alldots.app.presentation.MailListStart
 import cz.alldots.app.presentation.MailThreadViewModel
@@ -59,15 +60,23 @@ class MailSDK internal constructor(
             mailboxes,
             IndexMailHistory(HttpMailHistoryRepository(api), ImapMailHistorySource()),
             sync,
+            api.changes.events,
         ),
     )
 
     /** The thread list that [start] selects. */
     fun threadsViewModel(start: MailListStart): MailThreadsViewModel = factory.threadsViewModel(start)
 
-    fun threadViewModel(threadId: String): MailThreadViewModel = factory.threadViewModel(threadId)
+    /**
+     * The thread [threadId]; [showsHtml] is for a screen that shows the messages as HTML and not only as text, and
+     * [followsChanges] for one that stays open beside others and reads the thread again when it changes elsewhere.
+     */
+    fun threadViewModel(threadId: String, showsHtml: Boolean, followsChanges: Boolean): MailThreadViewModel =
+        factory.threadViewModel(threadId, showsHtml, followsChanges)
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel = factory.composeViewModel(start)
+
+    fun draftsViewModel(): MailDraftsViewModel = factory.draftsViewModel()
 
     fun foldersViewModel(): MailFoldersViewModel = factory.foldersViewModel()
 

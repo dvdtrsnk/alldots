@@ -24,6 +24,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -398,7 +399,9 @@ class TranscriptViewModelTest : MainDispatcherTest() {
             runCurrent()
             vm.onAction(TranscriptAction.Speaker.OpenMenu("S3"))
             assertEquals("S3", vm.state.value.speakerMenu)
+            assertTrue(vm.state.value.candidatesLoading)
             runCurrent()
+            assertFalse(vm.state.value.candidatesLoading)
             val shown = vm.state.value.candidates.map { it.personId to it.current }
             assertEquals(listOf("p3" to false, "p2" to true), shown)
             vm.onAction(TranscriptAction.Speaker.CloseMenu)

@@ -56,7 +56,11 @@ internal fun SleepSession.commitSettings() {
     } else {
         val change = current.settings.differencesFrom(saved)
         if (change != SleepSettingsChange()) {
-            write(onFailed = { overview = current.copy(settings = saved) }) {
+            write(
+                onFailed = { overview = current.copy(settings = saved) },
+                // No longer a change to be written: a write the server refuses later must not go on showing.
+                onDone = { _: Unit -> savedSettings = current.settings },
+            ) {
                 useCases.settings(current.settings, change)
             }
         }
@@ -92,4 +96,9 @@ internal fun SleepSession.back() {
         SleepScreen.NIGHT, SleepScreen.REMIND, SleepScreen.SOUND, SleepScreen.GOAL -> SleepScreen.MAIN
     }
     if (previous != null) goTo(previous)
+}
+
+/** Runs [action] when the write that runs now is over, in turn with the writes that wait. */
+internal fun SleepSession.afterWrite(action: () -> Unit) {
+    waiting.addLast(action)
 }

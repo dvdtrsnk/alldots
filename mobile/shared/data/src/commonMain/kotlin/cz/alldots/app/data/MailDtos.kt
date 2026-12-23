@@ -115,6 +115,7 @@ internal data class MailMessageDto(
     val preview: String? = null,
     val read: Boolean = false,
     val attachments: List<MailAttachmentDto> = emptyList(),
+    val bodyHtml: String = "",
 )
 
 /** A project or a person of a task; a trashed one has [state] `trashed` and no name. */
@@ -200,7 +201,17 @@ internal data class MailDraftDto(
     val sourceEmailId: String? = null,
     val createdBy: MailActorDto = MailActorDto.USER,
     val version: String,
+    val attachments: List<MailDraftAttachmentDto> = emptyList(),
+    val updatedAt: String = "",
+    val sentAt: String? = null,
 )
+
+@Serializable
+internal data class MailDraftAttachmentDto(val fileItemId: String, val filename: String = "", val byteSize: Long = 0)
+
+/** The answer of `POST /api/files`, of which a draft needs the id of the stored file. */
+@Serializable
+internal data class MailUploadedFileDto(val id: String)
 
 @Serializable
 internal data class MailSentDto(val emailId: String, val threadId: String, val mailbox: MailNamedDto)

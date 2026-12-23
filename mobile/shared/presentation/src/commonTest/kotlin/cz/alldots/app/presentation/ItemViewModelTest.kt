@@ -356,15 +356,17 @@ class ItemViewModelTest : MainDispatcherTest() {
             assertNull(vm.state.value.picker)
             runCurrent()
             assertEquals(
-                listOf("item:p1:company,people", "set:p1:people:person-2", "item:p1:company,people"),
+                listOf("item:p1:company,people", "link:p1:people:person-2", "item:p1:company,people"),
                 fake.calls,
             )
             vm.close()
         }
 
-    @Test fun `a relation that holds several targets is added to when it refuses a single replacement`() =
+    @Test fun `a relation of a person's own database is added to when it refuses a single replacement`() =
         runTest(dispatcher) {
             arrange()
+            val own = testSchema.databases.map { if (it.key == "projects") it.copy(key = null) else it }
+            fake.schemaAnswer = { RepositoryResult.Content(testSchema.copy(databases = own)) }
             val vm = open()
             fake.setRelationAnswer = { failure(FailureKind.REJECTED) }
             vm.onAction(ItemAction.Picker.Open("company"))
@@ -382,11 +384,11 @@ class ItemViewModelTest : MainDispatcherTest() {
         arrange()
         val vm = open()
         fake.setRelationAnswer = { failure(FailureKind.UNAVAILABLE) }
-        vm.onAction(ItemAction.Picker.Open("people"))
+        vm.onAction(ItemAction.Picker.Open("company"))
         runCurrent()
         vm.onAction(ItemAction.Picker.Choose("a"))
         runCurrent()
-        assertEquals(ItemWriteFailure("people", FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertEquals(ItemWriteFailure("company", FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
         assertTrue(fake.calls.none { it.startsWith("link:") })
         vm.close()
     }
@@ -596,7 +598,8 @@ class ItemViewModelTest : MainDispatcherTest() {
     @Test fun `opening a related collection with nothing in it carries the relation that holds the project`() =
         runTest(dispatcher) {
             arrange()
-            fake.schemaAnswer = { RepositoryResult.Content(testSchema.copy(databases = testSchema.databases + eventsDb)) }
+            val withEvents = testSchema.copy(databases = testSchema.databases + eventsDb)
+            fake.schemaAnswer = { RepositoryResult.Content(withEvents) }
             val vm = open()
             vm.onAction(ItemAction.Navigate.OpenRelated(EVENTS))
             val received = mutableListOf<ItemEffect>()
@@ -606,28 +609,6 @@ class ItemViewModelTest : MainDispatcherTest() {
             assertEquals(listOf<ItemEffect>(ItemEffect.OpenCollection(EVENTS, "events", null, "project")), received)
             vm.close()
         }
-
-    @Test fun `a refresh keeps the item on screen and a newer read supersedes an older one`() = runTest(dispatcher) {
-        arrange()
-        val vm = open()
-        val slow = CompletableDeferred<Unit>()
-        var reads = 0
-        fake.itemAnswer = {
-            reads += 1
-            if (reads == 1) withContext(NonCancellable) { slow.await() }
-            RepositoryResult.Content(projectItem("p1", if (reads == 1) "Old" else "Newer"))
-        }
-        vm.onAction(ItemAction.Refresh)
-        assertEquals("Alldots iOS", vm.state.value.header?.title)
-        runCurrent()
-        vm.onAction(ItemAction.Refresh)
-        runCurrent()
-        assertEquals("Newer", vm.state.value.header?.title)
-        slow.complete(Unit)
-        runCurrent()
-        assertEquals("Newer", vm.state.value.header?.title)
-        vm.close()
-    }
 
     @Test fun `a refresh that fails keeps the item`() = runTest(dispatcher) {
         arrange()

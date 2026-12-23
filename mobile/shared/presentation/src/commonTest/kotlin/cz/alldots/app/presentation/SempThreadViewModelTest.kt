@@ -73,6 +73,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             assertEquals(SempThreadPhase.READY, state.phase)
             assertEquals("t1", state.threadId)
             assertEquals(listOf("u1", "a1"), state.entries.map { it.id })
+            assertEquals(listOf<String?>(T1, T2), state.entries.map { it.createdAt })
             assertEquals(SempTargetKind.TASK, state.entries[0].chips.single().kind)
             assertEquals("Send invoice", state.entries[0].chips.single().label)
             val run = state.entries[1].run
@@ -173,6 +174,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             vm.onAction(SempThreadAction.Send("  Move it  "))
             runCurrent()
             val sending = vm.state.value.entries.single()
+            assertNull(sending.createdAt)
             assertEquals(SempDelivery.SENDING, sending.delivery)
             assertEquals("Move it", sending.text)
             assertTrue(vm.state.value.sending)
@@ -254,6 +256,23 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         val calls = chats.messageCalls.size
         advanceTimeBy(60_000)
         assertEquals(calls, chats.messageCalls.size)
+        vm.close()
+    }
+
+    @Test fun `the asking gives up after a while and says so until the chat is refreshed`() = runTest(dispatcher) {
+        val waiting =
+            sempConversationPage(sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.QUEUED, null))
+        val vm = thread(FakeSempRepository(messageAnswers = mutableListOf(waiting)))
+        runCurrent()
+        assertTrue(vm.state.value.asking)
+
+        advanceTimeBy(700_000)
+        assertFalse(vm.state.value.asking)
+        assertEquals(SempReplyPhase.THINKING, vm.state.value.entries.last().replyPhase)
+
+        vm.onAction(SempThreadAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.asking)
         vm.close()
     }
 
