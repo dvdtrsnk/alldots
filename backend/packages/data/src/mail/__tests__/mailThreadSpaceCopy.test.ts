@@ -215,6 +215,20 @@ const makeTask = (
     }),
   );
 
+/** `PDF` as an upload of the tenant named `uploaded.pdf`. */
+const uploadPdf = (tenantId: string) =>
+  runInTenant(tenantId, async () =>
+    ingestUploadedFile(pool, {
+      filesDatabaseId: await databaseId("files"),
+      filename: "uploaded.pdf",
+      contentType: "application/pdf",
+      source: Readable.from([PDF]),
+      storageKeyPrefix: "files",
+      maxBytes: MAX_ATTACHMENT_BYTES,
+      storage: new LocalFsBlobStorageWriter(filesRoot),
+    }),
+  );
+
 const attachmentOf = async (emailId: string): Promise<{ id: string; blobId: string | null }> => {
   const { rows } = await admin.query<{ id: string; blobId: string | null }>(
     `SELECT id, blob_id AS "blobId" FROM mail_attachments WHERE message_item_id = $1`,
@@ -453,6 +467,22 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await itemsOf(spaceId, "tasks")).toHaveLength(4);
     });
 
+    it("answers a repeated key with the first task after a link to another project of the space, and makes a task in another space", async () => {
+      const { threadId } = await linkedThread();
+      const first = await makeTask(threadId, { key: "key-1" });
+
+      await link(threadId, kitchen);
+      expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
+      expect(await projectsOf("tasks", first.body.taskId, "project")).toEqual([garden]);
+
+      const otherSpace = await newSpace(owner);
+      await link(threadId, await newProject(otherSpace, "Elsewhere"), otherSpace);
+      const elsewhere = await makeTask(threadId, { key: "key-1" });
+      expect(elsewhere.body.spaceId).toBe(otherSpace);
+      expect((await itemsOf(otherSpace, "tasks")).map((task) => task.id)).toEqual([elsewhere.body.taskId]);
+      expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
+    });
+
     it("answers one task to the same key sent twice at once", async () => {
       const { threadId } = await linkedThread();
       const [first, second] = await Promise.all([1, 2].map(() => makeTask(threadId, { key: "key-1" })));
@@ -575,6 +605,18 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await projectsOf("files", fileItemId, "projects")).toEqual([garden, kitchen].sort());
     });
 
+    it("answers an existing Files item of the space under the name it has", async () => {
+      const uploaded = await uploadPdf(spaceId);
+      const { emailId } = await linkedThread();
+
+      const { fileItemId } = (await copy(emailId)).body;
+
+      expect(fileItemId).toBe(uploaded.item.id);
+      const [item] = await itemsOf(spaceId, "files");
+      expect(item?.properties.name).toBe("uploaded.pdf");
+      expect(await projectsOf("files", fileItemId, "projects")).toEqual([garden]);
+    });
+
     it("a trashed Files item of the same bytes is not answered: the copy makes a live one", async () => {
       const { emailId } = await linkedThread();
       const { fileItemId } = (await copy(emailId)).body;
@@ -607,17 +649,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
     });
 
     it("reads the bytes of an attachment whose blob is an earlier upload of the same file", async () => {
-      await asOwner(async () =>
-        ingestUploadedFile(pool, {
-          filesDatabaseId: await databaseId("files"),
-          filename: "uploaded.pdf",
-          contentType: "application/pdf",
-          source: Readable.from([PDF]),
-          storageKeyPrefix: "files",
-          maxBytes: MAX_ATTACHMENT_BYTES,
-          storage: new LocalFsBlobStorageWriter(filesRoot),
-        }),
-      );
+      await uploadPdf(owner.tenantId);
       const { emailId } = await linkedThread();
       // The ingest kept the upload's blob, so the mail root has no bytes of its own.
       await rm(mailRoot, { recursive: true, force: true });

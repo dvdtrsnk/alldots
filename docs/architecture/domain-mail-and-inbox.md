@@ -991,7 +991,7 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
     space holds the project's row, so the project cannot be trashed before it commits.
   - The task route takes an `Idempotency-Key`. Its answer is stored in the space, in the transaction that writes the task,
     so a repeat finds it also when the first answer was lost. The key is the space's: a repeat after the thread was linked
-    to another space makes a task there.
+    to another space makes a task there, one after a link to another project of the same space answers the first task.
 - The link and `Threads.project` stand side by side: neither is derived from the other. Triage, project signals, link
   rules, facets, the new-email agent and the mail tools do not read the link.
 
