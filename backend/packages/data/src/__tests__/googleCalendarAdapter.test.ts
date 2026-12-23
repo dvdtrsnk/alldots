@@ -1057,6 +1057,56 @@ describe("Google Calendar adapter", () => {
       ).toBeNull();
     });
 
+    describe("reading one event back", () => {
+      /** Neither the event nor its calendar names a zone this server knows. */
+      const unknownZone = { dateTime: "2026-11-25T10:00:00", timeZone: "Mars/Olympus" };
+      const standup = { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" };
+      const single = { id: "read", etag: '"r1"', status: "confirmed", summary: "Read", start: standup };
+      const override = { ...single, recurringEventId: "standup", originalStartTime: standup };
+
+      /** Answers `event` for its read, and for a full listing of the calendar beside the `standup` master. */
+      async function reading(event: Record<string, unknown>) {
+        google
+          .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: "Mars/Olympus" } }))
+          .on("GET", `/calendars/${PRIMARY}/events/read`, () => ({ status: 200, body: event }))
+          .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
+          .on("GET", `/calendars/${PRIMARY}/events`, () => ({
+            status: 200,
+            body: { timeZone: "Mars/Olympus", nextSyncToken: "s", items: [standupMaster(), event] },
+          }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const options = { window: { start: "2026-11-01", end: "2026-12-31" }, signal: signal() };
+        return {
+          get: () =>
+            run((adapter) => adapter.getEvent(calendar, { remoteId: "read", href: null, etag: '"r1"' }, options)),
+          fetch: () => run((adapter) => adapter.fetchChanges(calendar, null, options)),
+        };
+      }
+
+      it.each<[string, Record<string, unknown>]>([
+        ["a single event in a zone nobody knows", { ...single, start: unknownZone }],
+        ["a single event without a start", { ...single, start: undefined }],
+        ["an override in a zone nobody knows", { ...override, start: unknownZone }],
+        ["an override without its original start", { ...override, originalStartTime: undefined }],
+      ])("fails as invalidResponse for %s, which a fetch leaves out", async (_case, event) => {
+        const { get, fetch } = await reading(event);
+
+        await expect(get()).rejects.toMatchObject({ code: "invalidResponse" });
+
+        expect((await fetch()).upserts.map(({ remoteId }) => remoteId)).toEqual(["standup"]);
+      });
+
+      it.each<[string, Record<string, unknown>]>([
+        ["single event", single],
+        ["override", override],
+      ])("answers a readable %s, and null for it once cancelled", async (_case, event) => {
+        expect(await (await reading(event)).get()).toMatchObject({ remoteId: "read", fields: { timeFrom: "09:00" } });
+        google.reset();
+        // Google keeps no times of some cancelled events.
+        expect(await (await reading({ ...event, status: "cancelled", start: undefined })).get()).toBeNull();
+      });
+    });
+
     it("a delete is conditional on the etag, an event already gone counts as deleted, and a 412 is a conflict", async () => {
       const replies = [{ status: 204 }, { status: 410 }, { status: 412 }];
       google.on("DELETE", `/calendars/${PRIMARY}/events/lateshow`, () => replies.shift());

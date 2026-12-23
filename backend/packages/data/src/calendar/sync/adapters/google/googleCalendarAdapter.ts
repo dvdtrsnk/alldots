@@ -159,6 +159,12 @@ function invalidResponse(message: string): CalendarSyncProviderError {
   return new CalendarSyncProviderError("invalidResponse", message);
 }
 
+/** What a read of one event mapped; `null`, for an event a fetch leaves out as unreadable, is thrown. */
+function readable<T>(mapped: T | null): T {
+  if (mapped === null) throw invalidResponse("Google Calendar sent an event with unreadable times");
+  return mapped;
+}
+
 function normalizedColor(value: string | undefined): string | null {
   return value !== undefined && /^#[0-9A-Fa-f]{6}$/.test(value) ? value.toUpperCase() : null;
 }
@@ -426,7 +432,10 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     return refOfWritten(body);
   }
 
-  /** A cancelled event, or one Google no longer has, is `null`; an override is read with its series' zone. */
+  /**
+   * A cancelled event, or one Google no longer has, is `null`; one whose times cannot be read is `invalidResponse`. An
+   * override is read with its series' zone.
+   */
   async getEvent(
     calendar: RemoteCalendar,
     ref: RemoteEventRef,
@@ -439,11 +448,11 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     if (event.recurringEventId === undefined) {
       const cancelled =
         event.recurrence === undefined ? [] : await this.cancelledInstances(calendar, event.id, window, signal);
-      return this.masterEvent(event, context, cancelled, window)?.event ?? null;
+      return readable(this.masterEvent(event, context, cancelled, window)).event;
     }
     const master = await this.readEvent(calendar, event.recurringEventId, signal);
     const series = master === null ? null : this.masterEvent(master, context, [], window)?.series;
-    return this.overrideEvent(event, context, series ?? null);
+    return readable(this.overrideEvent(event, context, series ?? null));
   }
 
   /**
