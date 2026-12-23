@@ -7,7 +7,7 @@ import {
 } from "../agentRuns/agentRunsStore.js";
 import { listSempTurnEvents } from "../agentRuns/agentRunEventsStore.js";
 import { deriveReplyOutcome } from "../agentRuns/replyOutcome.js";
-import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import { requireAffectedRows, requireSingleRow } from "../db/pool.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem, resolveAgentRunProblem } from "./agentProblems.js";
@@ -87,6 +87,8 @@ export async function finishTickRunWithMessage(
   input: { thread: TickThreadRef; agentRunId: string; outcome: TickRunOutcome },
 ): Promise<boolean> {
   const { thread, agentRunId, outcome } = input;
+  // Before the run's row, which an ownership transfer locks after the memberships.
+  await holdSpaceOwner(client);
   const closed =
     outcome.status === "done"
       ? await finishAgentRun(client, agentRunId, "done", outcome.result)

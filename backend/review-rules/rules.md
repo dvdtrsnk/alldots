@@ -87,7 +87,15 @@
   queue job envelope stamped from the producer's scope, a NOTIFY payload stamped by its
   publisher, an internal-token-authenticated caller cross-checked against a row visible
   in that tenant, an MCP run credential, and a router function resolving an external
-  identifier (a Graph subscription id, a Gmail address) to its tenant.
+  identifier (a Graph subscription id, a Gmail address) to its tenant. Three claims become a
+  source once a membership read by the server confirms them, and are then not a finding: the
+  space id of a space-scoped path, after the session user's active membership in it; the space
+  a Semp chat's `space.*` tool names, after the run actor's active `owner` membership; and a
+  space named in the body of a personal route or stored in a row of the user's own personal
+  tenant, after that user's active membership with the role the operation requires (`owner`
+  for the copy of an MCP server, `owner` or `editor` for the attach of an Event), read again
+  in the space's transaction (`docs/architecture/tenancy-and-security.md`, *Trusted tenant
+  sources*).
 - New code that reads or writes a tenant table must run in a scope established from one
   of those sources, or as explicit system work under the next rule. New code that relies
   on the transitional sole-tenant fallback as its tenant, or that picks "the" user or

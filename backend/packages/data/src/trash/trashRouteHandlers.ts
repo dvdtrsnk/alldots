@@ -8,6 +8,7 @@ import * as databasesStore from "../chokePoint/databasesStore.js";
 import { databaseRestoreWithClient } from "../chokePoint/databaseOps.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
+import { withoutWithheldProperties } from "../tenancy/withheldProperties.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { MAX_SUBPAGE_CHAIN } from "../docs/pageOwnerDatabase.js";
 import { listAppModuleHiddenItemIds } from "../appModules/appModuleHiddenItems.js";
@@ -149,7 +150,7 @@ interface PageRowInfo {
 }
 
 interface TrashRootsPage {
-  /** At most `limit` rows, with the rollups over a closed database hidden. */
+  /** At most `limit` rows, without the rollups over a closed database and the values withheld from the reader. */
   roots: TrashRootRow[];
   /** Whether a root follows `roots`. */
   hasMore: boolean;
@@ -254,6 +255,16 @@ async function hideClosedRollups(
   return shown.map(({ row, computed }) => ({ ...row, computed }));
 }
 
+/** Without the values a space tells its owner alone, which every other read of the item leaves out for the reader. */
+async function hideWithheldProperties(client: PoolClient, rows: readonly TrashRootRow[]): Promise<TrashRootRow[]> {
+  const shown = await withoutWithheldProperties(
+    client,
+    rows.map((row) => ({ row, databaseId: row.database_id, properties: row.properties })),
+    new Map(rows.map((row) => [row.database_id, row.owner_module_id])),
+  );
+  return shown.map(({ row, properties }) => ({ ...row, properties }));
+}
+
 /** One REPEATABLE READ transaction, so the page, `totalCount` and referenced databases and ancestors share a snapshot. */
 async function readTrashRootsPage(
   client: PoolClient,
@@ -273,7 +284,10 @@ async function readTrashRootsPage(
     params,
   );
   const totalCount = await countRoots(client, rootParams);
-  const roots = await hideClosedRollups(client, rows.slice(0, limit), databaseIds.closed);
+  const roots = await hideWithheldProperties(
+    client,
+    await hideClosedRollups(client, rows.slice(0, limit), databaseIds.closed),
+  );
   const pages = await readPageRowInfo(client, roots, databaseIds.all);
   return { roots, hasMore: rows.length > limit, pages, totalCount, clock: await getCalendarClock(client) };
 }

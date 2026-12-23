@@ -83,7 +83,7 @@ import {
   GOOGLE_CALENDAR_WEBHOOK_PATH,
   GRAPH_CALENDAR_WEBHOOK_PATH,
 } from "./calendarWebhookHandlers.js";
-import { createCalendarFeedRequestListener, isCalendarFeedPath } from "./calendarFeedHandler.js";
+import { createCalendarFeedRequestListener, isCalendarFeedPath, loggablePath } from "./calendarFeedHandler.js";
 import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from "./mailOauthCallbackHandler.js";
 import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
@@ -349,7 +349,7 @@ export async function createDispatcher(
     // every such request is checked before routing. Apple's form post is the one exemption.
     if (!SAFE_METHODS.has(req.method ?? "") && !isAllowedOrigin(req) && !isAppleSignInFormPost(req)) {
       const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-      logger.warn({ method: req.method, path: pathname }, "origin_not_allowed");
+      logger.warn({ method: req.method, path: loggablePath(pathname) }, "origin_not_allowed");
       sendJson(res, 403, { error: { code: "origin_not_allowed" } });
       return;
     }

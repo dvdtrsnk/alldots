@@ -10,6 +10,7 @@ import {
   type ExactItemTimestamps,
 } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
+import { withheldPropertyIds } from "../tenancy/withheldProperties.js";
 import * as viewsStore from "../chokePoint/viewsStore.js";
 import * as viewItemsStore from "../chokePoint/viewItemsStore.js";
 import { compileFilterNode, resolveFilterCompileContext } from "./filterCompiler.js";
@@ -112,6 +113,8 @@ function encodeSortCursor(
       // A system key's value is the timestamp at full precision, as its sort expression orders by.
       if (sort.system !== undefined) return sort.system === "createdAt" ? exact.createdAt : exact.updatedAt;
       const property = properties.get(sort.property);
+      // The cursor is readable by its holder.
+      if (property?.withheld) return null;
       const value = (property?.type === "rollup" ? item.computed : item.properties)[sort.property] ?? null;
       return property !== undefined && !castableTo(sortKeyCast(property), value) ? null : value;
     }),
@@ -205,10 +208,14 @@ async function queryItemsCore(
   const { filterNode } = options;
   const properties = await listPropertiesByDatabase(client, databaseId);
   const personalSources = personalValueSources(properties);
+  const withheldIds = await withheldPropertyIds(client, properties);
   const sortProperties: SortProperties = new Map(
     properties.map((p) => {
       const personalSource = personalSources.get(p.key);
-      return [p.key, personalSource === undefined ? p : { ...p, personalSource }];
+      return [
+        p.key,
+        { ...p, ...(personalSource === undefined ? {} : { personalSource }), withheld: withheldIds.has(p.id) },
+      ];
     }),
   );
   const filterProperties = filterNode ? await buildFilterProperties(client, properties) : undefined;

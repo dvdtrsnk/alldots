@@ -12,6 +12,7 @@ import {
   agentRunErrorCodeOf,
   finishAgentRunWithErrorNotification,
   getAgentRun,
+  retryingTransientConflicts,
   type AgentQueueTaskHandler,
   type AgentRunRow,
   type RunAgentFn,
@@ -65,10 +66,12 @@ export async function withInFlightRegistration<T>(
  */
 async function closeUncomposedRun(pool: Pool, run: AgentRunRow, cause: unknown): Promise<void> {
   try {
-    await withTransaction(pool, async (client) => {
-      if (!(await finishAgentRunWithErrorNotification(client, run.id, agentRunErrorCodeOf(cause)))) return;
-      await pushRunStatus(client, run.id, "error");
-    });
+    await retryingTransientConflicts(() =>
+      withTransaction(pool, async (client) => {
+        if (!(await finishAgentRunWithErrorNotification(client, run.id, agentRunErrorCodeOf(cause)))) return;
+        await pushRunStatus(client, run.id, "error");
+      }),
+    );
   } catch (closeErr) {
     // The run's code and the close error's name only: a Postgres error's detail can carry the failing
     // row, whose `task` is the user's prompt, and logs are not tenant-scoped.

@@ -352,7 +352,8 @@ async function closeRunningRun(
  * the run's `agents` problem land in the same transaction as the close.
  *
  * `transitionInstance` is the run id: a run leaves `running` once, so a replayed close is the same transition.
- * A lost close (`false`) writes nothing. Skips notification and problem when the tenant has no owner.
+ * A lost close (`false`) writes nothing. Skips notification and problem when the tenant has no owner. A caller that
+ * locks a run before this call holds the owner of a space itself first (`holdSpaceOwner`).
  */
 export async function finishAgentRunWithErrorNotification(
   client: Pool | PoolClient,
@@ -365,6 +366,7 @@ export async function finishAgentRunWithErrorNotification(
   if (client instanceof Pool) {
     return withTransaction(client, (c) => finishAgentRunWithErrorNotification(c, agentRunId, errorCode, errorDetail));
   }
+  await holdSpaceOwner(client);
   const closed = await finishAgentRun(client, agentRunId, "error", errorCode, errorDetail);
   if (!closed) return false;
   const userId = await getTenantOwnerUserId(client);

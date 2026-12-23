@@ -28,6 +28,7 @@ import {
   getApprovalRequest,
   getApprovalRequestSourceKind,
   getTenantOwnerUserId,
+  holdSpaceOwner,
   isGenericOperationApprovalRequestPayload,
   itemDeleteWithClient,
   markApprovalRequestExecutionSucceeded,
@@ -371,8 +372,8 @@ async function invokeBinding<K extends GenericOperationName>(
 }
 
 /**
- * `DestructiveApprovalPreflight`: first revalidates the persisted actor provenance against the
- * current `agent_run` row (as execution will), so a request that could only end in
+ * `DestructiveApprovalPreflight`: holds the owner of a space until the request is stored, then revalidates the
+ * persisted actor provenance against the current `agent_run` row (as execution will), so a request that could only end in
  * `owner_violation` is rejected instead of queued for approval. Then runs the resource projection
  * and its guards and, in the same transaction, inserts the pending request and its
  * `approval_pending` notification (link from `approvalNotificationLinkHref`). For a flagged
@@ -390,6 +391,7 @@ async function preflightDestructiveApproval(
 ): Promise<ApprovalRequest> {
   const metadata = OPERATION_METADATA[operation];
   return withTransaction(pool, async (client) => {
+    await holdSpaceOwner(client);
     const run = await getAgentRun(client, actor.runId!);
     if (!run || run.projectItemId !== actor.agentProjectItemId || run.actorUserId !== actor.userId) {
       throw new ForbiddenError(

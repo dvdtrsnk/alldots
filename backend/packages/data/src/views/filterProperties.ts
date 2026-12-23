@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { PoolClient } from "pg";
 import type { PropertyRow } from "../types.js";
 import { getRelationDefinitionsByPropertyIds } from "../chokePoint/relationsStore.js";
+import { withheldPropertyIds } from "../tenancy/withheldProperties.js";
 import { listRollupSourcesByDatabases } from "../rollup/rollupSources.js";
 import { PROJECT_SUBPROJECTS_KEY } from "../projects/projectTree.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -103,6 +104,7 @@ export async function buildFilterProperties(client: PoolClient, properties: Prop
   );
 
   const personalSources = personalValueSources(properties);
+  const withheldIds = await withheldPropertyIds(client, properties);
   const filterProperties: FilterProperties = new Map();
   for (const property of properties) {
     if (property.type !== "relation") {
@@ -115,7 +117,11 @@ export async function buildFilterProperties(client: PoolClient, properties: Prop
               numericRollup: sortKeyCast(property) === "::numeric",
               sourceDatabaseId: rollupSources.get(`${property.databaseId}:${property.key}`),
             }
-          : { type: property.type, ...(personalSource === undefined ? {} : { personalSource }) },
+          : {
+              type: property.type,
+              ...(personalSource === undefined ? {} : { personalSource }),
+              ...(withheldIds.has(property.id) ? { withheld: true } : {}),
+            },
       );
       continue;
     }

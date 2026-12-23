@@ -5,8 +5,14 @@ import type { SortSpec, SystemSortField } from "./sortSpec.js";
 import { guardedDateTime, guardedNumeric } from "./storedValueGuards.js";
 import { jsonSqlAsText, personalJsonSql, type PersonalValueSource } from "../personalValues/personalValueSql.js";
 
-/** `personalSource` is set for a personal property of a space, whose value is the reading member's row. */
-export type SortProperty = Pick<PropertyRow, "type" | "config"> & { personalSource?: PersonalValueSource };
+/**
+ * `personalSource` is set for a personal property of a space, whose value is the reading member's row, and `withheld`
+ * for one whose value is withheld from the reader, which sorts as if no item had it.
+ */
+export type SortProperty = Pick<PropertyRow, "type" | "config"> & {
+  personalSource?: PersonalValueSource;
+  withheld?: boolean;
+};
 
 export type SortProperties = Map<string, SortProperty>;
 
@@ -94,6 +100,7 @@ function sortKeyExpression(key: ResolvedSortKey, params: unknown[], collation: S
 
 /** The property's value as text: the member's row for a personal property of a space, `items` otherwise. */
 function propertyTextSql(key: string, property: SortProperty, params: unknown[]): string {
+  if (property.withheld) return "NULL::text";
   if (property.personalSource !== undefined) return jsonSqlAsText(personalJsonSql(property.personalSource, params));
   params.push(key);
   const column = property.type === "rollup" ? "computed" : "properties";

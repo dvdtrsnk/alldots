@@ -9,6 +9,28 @@
 # everything else itself: the web client's static files from the current release, falling back to
 # its index.html for any path it does not have a file for (every client route is a query
 # parameter on `/`).
+{
+	# The one log of the process: the access entries, and the entry Caddy writes when alldots-api does not answer, which
+	# repeats the whole request. Two secrets travel in the query of URLs Caddy serves itself: the first-account setup link
+	# (`/?page=setup&token=…`) and the password-reset link (`/reset-password?token=…`). A calendar feed link carries its
+	# token in the path. The logged URI is therefore cut at the query and after `/api/calendar/feeds/`; `Referer` is
+	# dropped because every asset the browser loads after either page repeats the full page URL in it, the answer's
+	# `Location` because the redirect to HTTPS repeats the requested URL in it, and `X-Goog-Channel-Token` because it is
+	# the secret a Google calendar webhook authenticates with.
+	log {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp "(/api/calendar/feeds/).*|[?].*" "$1"
+				request>headers>Referer delete
+				request>headers>X-Goog-Channel-Token delete
+				resp_headers>Location delete
+			}
+		}
+	}
+}
+
 {$ALLDOTS_DOMAIN} {
 	encode zstd gzip
 
@@ -65,18 +87,5 @@
 		file_server
 	}
 
-	# Two secrets travel in URLs Caddy serves itself: the first-account setup link
-	# (`/?page=setup&token=…`) and the password-reset link (`/reset-password?token=…`). The query
-	# string is therefore cut from the logged URI, and `Referer` is dropped because every asset
-	# the browser loads after either page repeats the full page URL in it.
-	log {
-		output stderr
-		format filter {
-			wrap json
-			fields {
-				request>uri regexp "[?].*" ""
-				request>headers>Referer delete
-			}
-		}
-	}
+	log
 }

@@ -1,6 +1,7 @@
 // The rules of an `mcpServers` item write, inside the write's transaction: in a space only its owner and the system
-// write one; `connectionConfig` is validated, a `stdio` config is confined to a human writer in an admin's tenant, and
-// a server that holds a stored credential is not re-pointed by an agent.
+// write one, and one without a connection stays switched off; `connectionConfig` is validated, a `stdio` config is
+// confined to a human writer in an admin's tenant, and a server that holds a stored credential is not re-pointed by an
+// agent.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { currentTenantScope } from "@alldots/shared";
@@ -40,8 +41,11 @@ async function assertWrittenConfigStorable(
   client: PoolClient,
   written: Record<string, unknown>,
   humanWriterUserId: string | undefined,
+  writerKind: WriterKind,
 ): Promise<void> {
   if (!Object.hasOwn(written, "connectionConfig")) return;
+  // An ownership transfer clears it.
+  if (written.connectionConfig === null && writerKind === "system") return;
   const config = assertStorableMcpConnectionConfig(written.connectionConfig);
   if (config.transport !== "stdio") return;
   // One message for every refusal: it must not reveal whether the writer was an agent, an /mcp client or a non-admin.
@@ -50,6 +54,17 @@ async function assertWrittenConfigStorable(
       field: "connectionConfig",
     });
   }
+}
+
+/** In a space a server whose connection a transfer cleared, or that never had one, is not switched on. */
+async function assertSwitchedOnWithConfig(
+  client: PoolClient,
+  written: Record<string, unknown>,
+  stored: Record<string, unknown>,
+): Promise<void> {
+  if (written.active !== true || (stored.connectionConfig ?? null) !== null) return;
+  if ((await getTenantKind(client)) !== "space") return;
+  throw new ValidationError("An MCP server without a connection cannot be switched on", { field: "active" });
 }
 
 // The credential is decrypted and sent to whatever URL the config holds at call time, so only a person may change it.
@@ -75,15 +90,17 @@ export async function mcpServerItemCreateHook({
 }: ItemCreateHookContext): Promise<void> {
   if (database.ownerModuleId !== MCP_SERVERS_MODULE_ID) return;
   await assertSystemOrSpaceOwner(client, writer.writerKind);
-  await assertWrittenConfigStorable(client, properties, humanWriterUserId);
+  await assertWrittenConfigStorable(client, properties, humanWriterUserId, writer.writerKind);
+  await assertSwitchedOnWithConfig(client, properties, properties);
 }
 
 /** A patch naming `active` on an MCP servers item publishes one `mcpServers` invalidation after commit. */
 export async function mcpServerItemUpdateHook(context: ItemUpdateHookContext): Promise<void> {
-  const { client, database, propertiesPatch, humanWriterUserId, writer } = context;
+  const { client, database, item, propertiesPatch, humanWriterUserId, writer } = context;
   if (database.ownerModuleId !== MCP_SERVERS_MODULE_ID) return;
   await assertSystemOrSpaceOwner(client, writer.writerKind);
-  await assertWrittenConfigStorable(client, propertiesPatch, humanWriterUserId);
+  await assertWrittenConfigStorable(client, propertiesPatch, humanWriterUserId, writer.writerKind);
+  await assertSwitchedOnWithConfig(client, propertiesPatch, item.properties);
   await assertAgentMayChangeConfig(client, context);
   if (Object.hasOwn(propertiesPatch, "active")) publishMcpServersInvalidation(client);
 }

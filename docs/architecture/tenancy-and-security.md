@@ -164,8 +164,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   names the owner). A transfer's transaction runs in the space's scope and also moves what the previous owner held for
   the space's agents to the new owner: runs, pending and unexecuted approval requests, their notifications,
   instructions and agent problems (`agents-approvals-and-ai.md`, *Agents of a space project*). The same transaction
-  deletes the stored credential of every MCP server of the space, switches the servers off and takes back the grants and
-  person-set classifications of their tools.
+  deletes the stored credential and the address of every MCP server of the space, switches the servers off and takes back
+  the grants and person-set classifications of their tools.
 - Every write of these actions takes its locks in one order: the space's `tenants` row `FOR NO KEY UPDATE`, then
   the membership rows involved `FOR UPDATE` in `user_id` order, then invitation rows. `FOR NO KEY UPDATE` serializes
   the membership changes of a space without waiting for the foreign-key checks of rows that requests write in the
@@ -174,7 +174,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   membership wait for each other on that row. Accepting an invitation takes one lock before these: the user's account
   through `lockUserTenantBinding`, since an account deletion locks the user first and the spaces after it. A writer
   that names the space's owner in what a transfer moves (`holdSpaceOwner`) holds every active membership row
-  `FOR SHARE`, in `user_id` order.
+  `FOR SHARE`, in `user_id` order, before it locks any row that the transfer moves.
 - A space has no single tenant user: no row of `users` is bound to it, and its members are only
   memberships. Code that asks for "the user of this tenant" belongs to one of four classes, each with its own
   lookup in `backend/packages/data/src/auth/usersStore.ts`:
@@ -396,6 +396,12 @@ Only these sources may supply a tenant identity:
   [Requests in a space](#requests-in-a-space));
 - a space named by the arguments of a `space.*` tool of a Semp chat, once the active `owner` membership of the run's
   actor in it has been read;
+- a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
+  active membership in it with the role the operation requires has been read; the scope that then opens for them
+  (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
+  (`POST /api/mcp-servers/:id/copy-to-space`) requires the `owner` (`ownerOnly`), the attach of an Event
+  (`POST /api/events/:id/attach-to-space`) an `owner` or `editor`, and the sync of a calendar binding and the merge
+  proposals act with the role the member has;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
@@ -403,8 +409,9 @@ Only these sources may supply a tenant identity:
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
-field or model output is a claim by the caller and is never trusted, and so is a path segment. Two claims become a
-source once the membership listed above has been read: the space id of a space-scoped path and the space of a hand-off.
+field or model output is a claim by the caller and is never trusted, and so is a path segment. Three claims become a
+source once the membership listed above has been read: the space id of a space-scoped path, the space of a hand-off and
+the space that a personal route's body or a row of the user's own personal tenant names.
 Code never picks "the" user or
 tenant by earliest, first or `LIMIT 1`.
 
@@ -967,7 +974,11 @@ decides what is pushed is always their own, read in their personal tenant.
   by the answer that makes it. The public listener counts a well-formed token under `calendarFeed` per hash of the
   token before reading, and a token that is malformed, unknown, replaced, revoked, of a member who is no longer an
   `active` member of an `active` space or of a member whose own account is not `active` answers the same 404. A
-  suspension leaves the link's row, so the link answers again after a reactivation.
+  suspension leaves the link's row, so the link answers again after a reactivation. No log holds the token: Caddy cuts
+  the address after `/api/calendar/feeds/` in every line it writes (`deploy/Caddyfile`, `deploy/docker/Caddyfile`) and
+  drops the `Location` of an answer, in which the redirect to HTTPS repeats the whole address. The API
+  logs a path that can be a feed's through `loggablePath` (`calendarFeedHandler.ts`), which replaces the token.
+- The channel token a Google webhook carries in `X-Goog-Channel-Token` is dropped from every line Caddy writes.
 
 ## Admin plane
 

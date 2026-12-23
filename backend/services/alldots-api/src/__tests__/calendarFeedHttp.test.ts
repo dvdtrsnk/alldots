@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
@@ -18,6 +18,7 @@ import {
   type PasswordResetMailer,
 } from "@alldots/data";
 import { createDispatcher } from "../app.js";
+import { logger } from "../logger.js";
 
 // A member's calendar feed link of a space, through the real dispatcher on a runtime role pool: making it, reading the
 // feed by its token with no session, and that every ended link answers like an unknown one.
@@ -241,6 +242,24 @@ describe("a space calendar feed over HTTP", () => {
 
     for (const method of ["POST", "PUT", "DELETE"]) {
       expect([method, (await call(null, method, path)).status]).toEqual([method, 404]);
+    }
+  });
+
+  it("logs no part of the token of a request refused for its origin", async () => {
+    const space = await newSpace();
+    const path = await makeLink(space.id, space.editor);
+    const warn = vi.spyOn(logger, "warn");
+    try {
+      const refused = await fetch(`${baseUrl}${path}?x=1`, {
+        method: "POST",
+        headers: { Origin: "https://elsewhere.example" },
+      });
+      expect(refused.status).toBe(403);
+      expect(warn.mock.calls).toEqual([
+        [{ method: "POST", path: "/api/calendar/feeds/[token]" }, "origin_not_allowed"],
+      ]);
+    } finally {
+      warn.mockRestore();
     }
   });
 

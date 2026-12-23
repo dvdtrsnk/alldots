@@ -31,6 +31,7 @@ import * as inboxAttachmentsStore from "../inbox/inboxAttachmentsStore.js";
 import { SYSTEM_WRITER, type WriterIdentity } from "./writerKind.js";
 import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import { hideClosedRollupValuesForWriter } from "../agentGrants/closedSensitiveAggregationAccess.js";
+import { projectItemsForRead } from "./itemReadProjection.js";
 import { assertWriterCascadeAccess, collectCascadeRows } from "./itemSubtreeAccess.js";
 
 /** `system` when the caller supplied none. */
@@ -329,13 +330,14 @@ export async function deleteItemDependents(client: PoolClient, row: ItemRow): Pr
   return { blobStorageKeys };
 }
 
-/** With the rollups an agent writer may not read hidden. */
+/** As every read answers the item, with the rollups an agent writer may not read hidden. */
 async function returnedToWriter(
   client: PoolClient,
   writer: WriterIdentity | undefined,
   item: ItemRow | null,
 ): Promise<ItemRow | null> {
-  return item === null ? null : (await hideClosedRollupValuesForWriter(client, writer, [item]))[0]!;
+  if (item === null) return null;
+  return (await hideClosedRollupValuesForWriter(client, writer, await projectItemsForRead(client, [item])))[0]!;
 }
 
 /**

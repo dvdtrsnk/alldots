@@ -31,7 +31,14 @@ add one soon add the other.
   caller. Resolve the tenant from the authenticated session, or from a
   server-side lookup keyed by an external identifier the request carries (a
   webhook subscription id, a mailbox address) — never from a tenant id the
-  request supplies.
+  request supplies. Three claims become a source once the server has read the membership
+  that confirms them (`docs/architecture/tenancy-and-security.md`, "Trusted tenant
+  sources"): the space id of a space-scoped path, after the session user's active
+  membership; the space a Semp chat's `space.*` tool names, after the run actor's active
+  `owner` membership; and a space named in the body of a personal route or stored in a row
+  of the user's own personal tenant, after that user's active membership with the role the
+  operation requires (`owner` for the copy of an MCP server, `owner` or `editor` for the
+  attach of an Event), read again in the space's transaction.
 - **A foreign resource id answers exactly like a random id.** Same status, body
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes

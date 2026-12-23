@@ -4,10 +4,12 @@ import {
   finishAgentRun,
   finishAgentRunWithErrorNotification,
   forEachActiveTenant,
+  holdSpaceOwner,
   insertAgentRunEvent,
   listAgentRunEvents,
   listRunningAgentRuns,
   repairInterruptedSempMessages,
+  retryingTransientConflicts,
   withTransaction,
   type AgentRunEventRow,
   type AgentRunRow,
@@ -70,8 +72,9 @@ export async function closeIdleThreadSessions(pool: Pool): Promise<{ closedRunId
  * 2. a close as `error` (`interrupted_by_restart`) with its `agent_run_error` notification in the same transaction.
  *
  * Runs once per active tenant in its own transaction (atomic per tenant; the repair is idempotent, so a crash leaves
- * the rest for the next startup). A failing tenant does not stop the others; the call then rejects with an
- * `AggregateError`, so the caller refuses to start over unrepaired runs. Inactive tenants are untouched.
+ * the rest for the next startup), repeated after a transient conflict. A failing tenant does not stop the others; the
+ * call then rejects with an `AggregateError`, so the caller refuses to start over unrepaired runs. Inactive tenants are
+ * untouched.
  */
 export async function repairInterruptedRuns(
   pool: Pool,
@@ -89,25 +92,28 @@ export async function repairInterruptedRuns(
 }
 
 async function repairCurrentTenant(pool: Pool): Promise<{ repaired: string[]; closedIdle: string[] }> {
-  return withTransaction(pool, async (client) => {
-    const orphaned = (await listRunningAgentRuns(client)).filter((run) => run.triggeredBy !== "mcp");
-    const repaired: string[] = [];
-    const closedIdle: string[] = [];
-    for (const run of orphaned) {
-      const events = await listAgentRunEvents(client, run.id);
-      if (isIdleThreadSession(run, events[events.length - 1])) {
-        if (await closeIdleSession(client, run.id)) closedIdle.push(run.id);
-        continue;
-      }
-      for (const toolUse of findDanglingToolUses(events)) {
-        await insertAgentRunEvent(client, run.id, "tool_result", syntheticToolResult(toolUse, INTERRUPTION_TEXT));
-      }
+  return retryingTransientConflicts(() => withTransaction(pool, repairInTransaction));
+}
 
-      await finishAgentRunWithErrorNotification(client, run.id, "interrupted");
-      repaired.push(run.id);
+async function repairInTransaction(client: PoolClient): Promise<{ repaired: string[]; closedIdle: string[] }> {
+  await holdSpaceOwner(client);
+  const orphaned = (await listRunningAgentRuns(client)).filter((run) => run.triggeredBy !== "mcp");
+  const repaired: string[] = [];
+  const closedIdle: string[] = [];
+  for (const run of orphaned) {
+    const events = await listAgentRunEvents(client, run.id);
+    if (isIdleThreadSession(run, events[events.length - 1])) {
+      if (await closeIdleSession(client, run.id)) closedIdle.push(run.id);
+      continue;
+    }
+    for (const toolUse of findDanglingToolUses(events)) {
+      await insertAgentRunEvent(client, run.id, "tool_result", syntheticToolResult(toolUse, INTERRUPTION_TEXT));
     }
 
-    await repairInterruptedSempMessages(client);
-    return { repaired, closedIdle };
-  });
+    await finishAgentRunWithErrorNotification(client, run.id, "interrupted");
+    repaired.push(run.id);
+  }
+
+  await repairInterruptedSempMessages(client);
+  return { repaired, closedIdle };
 }

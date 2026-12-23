@@ -4,7 +4,7 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
-import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { raiseAgentHeartbeatProblem, resolveAgentHeartbeatProblem } from "../semp/agentProblems.js";
 import {
@@ -36,6 +36,7 @@ async function notifyHeartbeatError(
   heartbeat: { id: string; name: string },
   jobId: string,
 ): Promise<void> {
+  await holdSpaceOwner(client);
   const userId = await getTenantOwnerUserId(client);
   if (!userId) return;
   await writeNotification(client, {

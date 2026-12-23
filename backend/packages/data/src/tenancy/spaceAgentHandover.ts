@@ -24,7 +24,7 @@ export async function handOverSpaceAgents(
   await reassignApprovalRequestActor(client, input);
   await reassignAgentRunActor(client, input);
   await reassignGuidanceOwner(client, input);
-  // After the runs: a failing run holds its row while it names the owner of its problem.
+  // After the runs, the order in which the close of a run locks them.
   await reassignAgentProblems(client, input);
   // A new transition per transfer, so a user who owned the space before is notified again.
   const transferId = randomUUID();

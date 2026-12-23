@@ -10,7 +10,7 @@ import { requireSingleRow, withTransaction } from "./db/pool.js";
 import { NotFoundError } from "./errors.js";
 import { getDatabaseByModuleId } from "./chokePoint/databasesStore.js";
 import { getItemById } from "./chokePoint/itemsStore.js";
-import { getTenantOwnerUserId, getUserById } from "./auth/usersStore.js";
+import { getTenantOwnerUserId, getUserById, holdSpaceOwner } from "./auth/usersStore.js";
 import { PROJECTS_MODULE_ID } from "./seed/tenDatabaseKeys.js";
 import { projectAgentGuidanceVersionStore } from "./projectAgentGuidanceVersionStore.js";
 import { publishProjectAgentInvalidation } from "./projectAgent/projectAgentInvalidation.js";
@@ -104,6 +104,8 @@ export const guidanceReferenceStore: GuidanceReferenceStore<PoolClient> = {
   async requireUserLocale(tx, userId) {
     return (await requireTenantOwner(tx, userId)).locale;
   },
+
+  holdOwner: holdSpaceOwner,
 };
 
 /**

@@ -61,6 +61,7 @@ function fakeReferences(locale = "en"): GuidanceReferenceStore<FakeTx> {
     requireProjectsItem: vi.fn(async () => {}),
     requireUser: vi.fn(async () => {}),
     requireUserLocale: vi.fn(async () => locale),
+    holdOwner: vi.fn(async () => undefined),
   };
 }
 
@@ -757,6 +758,42 @@ describe("behavior guidance drift", () => {
     await expect(action({ projectItemId: "project-1" })).rejects.toBeInstanceOf(GuidanceChangedError);
     expect([...findings.rows.values()].filter((row) => row.payload.kind === "behavior")).toEqual([]);
   });
+  it("holds the owner before it locks the instructions, in the pass over permissions and in this one", async () => {
+    const steps: string[] = [];
+    const guidance = fakeGuidance(baseGuidanceRow());
+    const action = createAgentGuidanceDriftAction({
+      transactions: fakeTransactions(),
+      guidance: {
+        ...guidance,
+        async loadForUpdate() {
+          steps.push("lock");
+          return guidance.row;
+        },
+      },
+      references: {
+        ...fakeReferences(),
+        async holdOwner() {
+          steps.push("hold");
+        },
+      },
+      findings: fakeFindings(),
+      notifications: fakeNotifications(),
+      problems: fakeProblems(),
+      manifest: fakeManifest(),
+      clock: () => new Date("2026-02-01T00:00:00Z"),
+      toolCallUsage: {
+        async listProjectToolCallGroups() {
+          return [];
+        },
+      },
+      gateway: fakeGateway(() => []),
+    });
+
+    await action({ projectItemId: "project-1" });
+
+    expect(steps).toEqual(["hold", "lock", "hold", "lock"]);
+  });
+
   it("creates once, advances the observation, and resolves without touching permission findings", async () => {
     const subject = { operation: "item.create", databaseId: "tasks" };
     const fingerprint = fingerprintGuidanceDriftSubject("project-1", "behavior", subject);

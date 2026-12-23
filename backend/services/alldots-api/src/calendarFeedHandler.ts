@@ -18,6 +18,11 @@ export function isCalendarFeedPath(pathname: string): boolean {
   return pathname.startsWith(CALENDAR_FEED_PATH_PREFIX);
 }
 
+/** The path as a log may hold it: the token of a feed's path, a member's credential, is replaced. */
+export function loggablePath(pathname: string): string {
+  return isCalendarFeedPath(pathname) ? `${CALENDAR_FEED_PATH_PREFIX}[token]` : pathname;
+}
+
 function sendNotFound(res: ServerResponse): void {
   sendJson(res, 404, { error: { code: "not_found" } });
 }

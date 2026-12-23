@@ -13,7 +13,7 @@ import {
 } from "../agentRuns/agentRunsStore.js";
 import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import { finishTickRunWithMessage, getOrCreateTickThread } from "../semp/sempTickThreadStore.js";
-import { withTransaction } from "../db/pool.js";
+import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { ALLDOTS_TICK_ACTION_ID, ALLDOTS_TICK_QUEUE_NAME } from "../inbox/inboxTickKeys.js";
 import { JOURNAL_WEEKLY_CLEANUP_ACTION_ID } from "../journal/journalWeeklyCleanupKeys.js";
@@ -251,21 +251,21 @@ export function coreAgentRunAction(
         const errorCode = agentRunErrorCodeOf(err);
         // Only the final attempt (or a direct caller, `isFinalAttempt === undefined`) writes the notification.
         try {
-          if (context.isFinalAttempt === false) {
-            await withTransaction(pool, async (client) => {
-              const closed = await finishAgentRun(client, run.id, "error", errorCode);
-              if (closed) publishSempThreadInvalidation(client, thread.tenantId, thread.id);
-            });
-          } else {
-            // Closing the run and writing its notification share one transaction, so neither exists without the other.
-            await withTransaction(pool, (client) =>
-              finishTickRunWithMessage(client, {
+          await retryingTransientConflicts(() =>
+            withTransaction(pool, async (client) => {
+              if (context.isFinalAttempt === false) {
+                const closed = await finishAgentRun(client, run.id, "error", errorCode);
+                if (closed) publishSempThreadInvalidation(client, thread.tenantId, thread.id);
+                return;
+              }
+              // Closing the run and writing its notification share this transaction, so neither exists without the other.
+              await finishTickRunWithMessage(client, {
                 thread,
                 agentRunId: run.id,
                 outcome: { status: "error", errorCode },
-              }),
-            );
-          }
+              });
+            }),
+          );
         } catch (closeErr) {
           // Never replace `err`: retry decisions and `last_error` must reflect the `runAgent` failure. Log only
           // codes and names; a Postgres error detail can carry the user's prompt and logs are not tenant-scoped.
