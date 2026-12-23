@@ -195,10 +195,11 @@ class CollectionViewModel internal constructor(
         moreJob = viewModelScope.launch {
             val database = current.opened.database
             val page = reader.read(inputs, database, cursor)
+            val opened = schema.follow(current.opened, page.items())
             ensureActive()
             when (page) {
                 is Answer.Rejected -> update { it.copy(loadingMore = false) }
-                is Answer.Done -> publish(current.opened, page, previous = current.items)
+                is Answer.Done -> publish(opened, page, previous = current.items)
             }
         }
     }

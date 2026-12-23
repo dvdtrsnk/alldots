@@ -107,7 +107,7 @@ internal class CollectionTableFlow(
                     edited.remove(item.id)
                 }
             } finally {
-                // A retry of the collection cancels the write; nothing waits for it any more.
+                // The screen that closes cancels the write; nothing waits for it any more.
                 items.forEach { edited.remove(it.id) }
                 // What went through can be taken back also then. The last change of an item is taken back first.
                 undo?.record(UndoKind.EDIT_ITEM, undone.reversed(), redone)

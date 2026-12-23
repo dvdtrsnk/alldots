@@ -1,19 +1,28 @@
 package cz.alldots.app.domain
 
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
 /** A draft made again in another mailbox; [files] are its Files items by those of the draft before. */
 data class MailMovedDraft(val draft: MailDraft, val files: Map<String, String>)
 
 /**
  * The server keeps a draft in the mailbox it was made in, so for another sender it is made again there, with the same
- * files. The old draft goes only once the new one has everything; a new one that could not be finished goes itself.
+ * files. The old draft goes only once the new one has everything; a new one that could not be finished goes itself,
+ * also when the caller is gone before it is.
  */
 class MoveMailDraft(private val drafts: MailDraftRepository) {
     suspend operator fun invoke(old: MailDraft, fields: MailDraftFields): MailWrite<MailMovedDraft> =
         mailWrite { remake(old, fields) }.then { made ->
-            val moved = written(made, old, fields).then { withFiles(it, old.attachments) }
-            // The message is safe in the other draft; one the server would not delete stays in the drafts.
-            mailAttempt { drafts.discard(if (moved is MailWrite.Done) old.id else made.id) }
-            moved
+            var spare = made
+            try {
+                val moved = written(made, old, fields).then { withFiles(it, old.attachments) }
+                if (moved is MailWrite.Done) spare = old
+                moved
+            } finally {
+                // The message is safe in the other draft; one the server would not delete stays in the drafts.
+                withContext(NonCancellable) { mailAttempt { drafts.discard(spare.id) } }
+            }
         }
 
     private suspend fun remake(old: MailDraft, fields: MailDraftFields): RepositoryResult<MailOutcome<MailDraft>> {

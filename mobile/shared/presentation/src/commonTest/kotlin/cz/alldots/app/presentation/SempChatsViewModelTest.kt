@@ -161,6 +161,26 @@ class SempChatsViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a refresh with more new chats than a page goes on from that page`() = runTest(dispatcher) {
+        fun row(id: String, minute: Int) = sempThreadRow(id).copy(lastActivityAt = "2026-12-22T10:$minute:00Z")
+        val fake = FakeSempRepository(threadsAnswer = page(row("t2", 20), row("t1", 10), next = "c1"))
+        val vm = chats(fake)
+        runCurrent()
+
+        // `t1` moved up; the page does not reach a chat that stayed where it was.
+        fake.threadsAnswer = page(row("t5", 50), row("t1", 40), next = "c5")
+        vm.onAction(SempChatsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("t5", "t1"), vm.state.value.rows.map { it.id })
+
+        fake.threadsAnswer = page(row("t3", 30), row("t2", 20), next = null)
+        vm.onAction(SempChatsAction.LoadMore)
+        runCurrent()
+        assertEquals("c5", fake.threadQueries.last().cursor)
+        assertEquals(listOf("t5", "t1", "t3", "t2"), vm.state.value.rows.map { it.id })
+        vm.close()
+    }
+
     @Test fun `a request decided here leaves the list even while more chats load`() = runTest(dispatcher) {
         val approvals = FakeSempApprovalRepository()
         approvals.decideAnswer = RepositoryResult.Content(null)

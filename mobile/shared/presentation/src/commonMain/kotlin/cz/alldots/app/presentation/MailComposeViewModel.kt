@@ -53,8 +53,7 @@ class MailComposeViewModel internal constructor(
             MailComposeAction.Retry -> load()
             is MailComposeAction.Addressing -> address(action)
             is MailComposeAction.SelectSender -> update { it.copy(senderId = action.mailboxId) }
-            is MailComposeAction.AttachFiles ->
-                state.value.fields(action.subject, action.body)?.let { attaching.attach(action.files, it) }
+            is MailComposeAction.AttachFiles -> attach(action)
             is MailComposeAction.RemoveAttachment -> attaching.remove(action.id)
             is MailComposeAction.SaveDraft -> saveDraft(action)
             is MailComposeAction.Send -> send(action.subject, action.body)
@@ -126,6 +125,13 @@ class MailComposeViewModel internal constructor(
         }
     }
 
+    /** A file that comes once the message is on its way or gone would only make another draft of it. */
+    private fun attach(action: MailComposeAction.AttachFiles) {
+        val current = state.value
+        val fields = current.fields(action.subject, action.body)
+        if (fields != null && !current.isSendingOrSent) attaching.attach(action.files, fields)
+    }
+
     private fun send(subject: String, body: String) {
         val current = state.value
         val fields = current.fields(subject, body)
@@ -143,8 +149,7 @@ class MailComposeViewModel internal constructor(
     private fun saveDraft(action: MailComposeAction.SaveDraft) {
         val current = state.value
         val fields = current.fields(action.subject, action.body)
-        val isGone = current.sendPhase == MailSendPhase.SENDING || current.sendPhase == MailSendPhase.SENT
-        if (fields == null || isGone) return
+        if (fields == null || current.isSendingOrSent) return
         saves += 1
         val save = saves
         update { it.copy(savePhase = MailDraftSavePhase.SAVING, saveFailure = null, saveRefusal = null) }
@@ -205,6 +210,9 @@ private fun MailComposeState.adding(recipient: MailRecipient, field: MailRecipie
     MailRecipientField.CC -> copy(cc = cc + recipient)
     MailRecipientField.BCC -> copy(bcc = bcc + recipient)
 }
+
+private val MailComposeState.isSendingOrSent
+    get() = sendPhase == MailSendPhase.SENDING || sendPhase == MailSendPhase.SENT
 
 /** Somebody to send to, no send under way and every file in the draft. */
 private fun MailComposeState.canSend() = to.isNotEmpty() && sendPhase != MailSendPhase.SENDING &&

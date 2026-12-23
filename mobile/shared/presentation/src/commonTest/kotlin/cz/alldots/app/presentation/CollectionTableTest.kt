@@ -297,6 +297,27 @@ class CollectionTableTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a choice only an item of the next page holds is read with that page`() = runTest(dispatcher) {
+        val vm = open()
+        fake.queryAnswer = { _, _ -> page(alpha, next = "c1") }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        val tags = projectsDb.properties.map { property ->
+            if (property.key != "tags") property
+            else property.copy(options = property.options + PropertyOption("later", "Later", null))
+        }
+        fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(projectsDb.copy(properties = tags))) }
+        val later = beta.copy(values = beta.values + ("tags" to FieldValue.Choices(listOf("later"))))
+        fake.queryAnswer = { _, _ -> page(later) }
+
+        vm.onAction(CollectionAction.LoadMore)
+        runCurrent()
+
+        val content = vm.cell("p2", "tags").content as FieldContent.Choices
+        assertEquals(listOf("Later"), content.options.map { it.label })
+        vm.close()
+    }
+
     @Test fun `deleted items leave at once and come back with one undo`() = runTest(dispatcher) {
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { work.undo.recorded.collect { kinds += it } }

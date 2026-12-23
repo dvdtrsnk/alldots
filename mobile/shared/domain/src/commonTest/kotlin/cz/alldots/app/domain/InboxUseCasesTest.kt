@@ -113,8 +113,9 @@ class InboxUseCasesTest {
         val decide = DecideInboxCard(repository)
         val approval = inboxCard(InboxCardKind.APPROVAL, InboxCardStatus.PENDING)
 
-        assertEquals(RepositoryResult.Content(InboxDecided(null)), decide.approve(approval, InboxAnswers()))
-        decide.reject(approval)
+        val final = RepositoryResult.Content(InboxDecided(null, isFinal = true))
+        assertEquals(final, decide.approve(approval, InboxAnswers()))
+        assertEquals(final, decide.reject(approval))
         assertEquals(listOf("approval true", "approval false"), repository.calls)
     }
 

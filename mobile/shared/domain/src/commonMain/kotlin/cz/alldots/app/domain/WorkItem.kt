@@ -85,6 +85,9 @@ data class WorkItem(
 
     /** Whether this task may be a subtask or have subtasks: the server keeps repeating tasks out of task trees. */
     val canJoinTaskTree: Boolean get() = repeat == TaskRepeat.NONE
+
+    /** Whether a tick finishes the item; a tick on one that is done or was given up opens it again. */
+    val finishesOnTick: Boolean get() = status == TaskStatus.NOT_DONE || status == TaskStatus.MISSED
 }
 
 /** An occurrence's place in its series: the series' id and the rule day (`YYYY-MM-DD`) it stands for. */

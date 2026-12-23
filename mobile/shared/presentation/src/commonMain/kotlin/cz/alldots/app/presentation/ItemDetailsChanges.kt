@@ -2,7 +2,6 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
-import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.EventSpanRules
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.Schedule
@@ -19,8 +18,7 @@ internal object ItemDetailsChanges {
     private fun field(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SetTitle ->
             singleLineTitle(action.title).takeIf { it.isNotEmpty() }?.let { ItemChange.Title(it) }
-        ItemDetailsAction.ToggleDone ->
-            ItemChange.Done(item.status == TaskStatus.NOT_DONE || item.status == TaskStatus.MISSED)
+        ItemDetailsAction.ToggleDone -> ItemChange.Done(item.finishesOnTick)
         ItemDetailsAction.Skip -> ItemChange.WontDo
         is ItemDetailsAction.SetDescription -> ItemChange.Description(action.text)
         is ItemDetailsAction.SetPlace -> ItemChange.Place(action.text)

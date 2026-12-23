@@ -39,7 +39,8 @@ object PointerScheduling {
     /**
      * Drags [edge] of an item to [rawMinutes] (snapped) of [day]: an event stretches over midnight and over days, and
      * without [rawMinutes], or when it lasts all day, by whole days. The end stays behind the start: a step behind it
-     * when a time is dragged. A task stays on its day.
+     * when a time is dragged. A task stays on its day, so without a
+     * time to drag its edge to, or an end to drag, it stays as it is.
      */
     fun stretch(
         kind: CalendarEntryKind,
@@ -50,7 +51,8 @@ object PointerScheduling {
     ): CalendarSchedule {
         val end = ScheduleEditing.visibleEnd(schedule)
         return when {
-            rawMinutes == null || end == null -> stretchDays(schedule, edge, day)
+            rawMinutes == null || end == null ->
+                if (kind == CalendarEntryKind.EVENT) stretchDays(schedule, edge, day) else schedule
             kind == CalendarEntryKind.EVENT -> {
                 val moved = (day.epochDay - schedule.date.epochDay).toInt() * DAY_MINUTES
                 stretchTimes(schedule, edge, moved + ScheduleEditing.snap(rawMinutes), end)

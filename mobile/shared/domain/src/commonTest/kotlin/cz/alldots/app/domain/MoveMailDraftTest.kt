@@ -1,11 +1,17 @@
 package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MoveMailDraftTest {
     private val drafts = MailboxesWithDrafts()
     private val move = MoveMailDraft(drafts)
@@ -43,6 +49,17 @@ class MoveMailDraftTest {
             assertEquals(MailWrite.Failed(FailureKind.UNAVAILABLE), move(old, FIELDS), failing)
             assertEquals(listOf(failing, "discard new"), drafts.calls.takeLast(2))
         }
+    }
+
+    @Test
+    fun `a draft that was not finished goes also when the caller is gone`() = runTest {
+        drafts.waiting = "update"
+
+        val moving = launch { move(draft("old", MailDraftMode.REPLY), FIELDS) }
+        runCurrent()
+        moving.cancelAndJoin()
+
+        assertEquals(listOf("prefill", "update", "discard new"), drafts.calls)
     }
 
     @Test
@@ -87,6 +104,9 @@ private fun draft(id: String, mode: MailDraftMode, files: List<MailDraftAttachme
 private class MailboxesWithDrafts : MailDraftRepository {
     var prefilled = emptyList<MailDraftAttachment>()
     var failing: String? = null
+
+    /** The call that never answers. */
+    var waiting: String? = null
     val calls = mutableListOf<String>()
     private var made = draft("new", MailDraftMode.NEW)
 
@@ -105,7 +125,15 @@ private class MailboxesWithDrafts : MailDraftRepository {
 
     override suspend fun createPrefilled(prefill: MailPrefill) = write("prefill") { prefilled }
 
-    override suspend fun update(draftId: String, version: String, fields: MailDraftFields) = write("update") { it }
+    override suspend fun update(
+        draftId: String,
+        version: String,
+        fields: MailDraftFields,
+    ): RepositoryResult<MailOutcome<MailDraft>> {
+        val updated = write("update") { it }
+        if (waiting == "update") awaitCancellation()
+        return updated
+    }
 
     override suspend fun attachStored(draftId: String, fileItemId: String) =
         write("attach $fileItemId") { it + file("copy-$fileItemId", "copy.pdf") }

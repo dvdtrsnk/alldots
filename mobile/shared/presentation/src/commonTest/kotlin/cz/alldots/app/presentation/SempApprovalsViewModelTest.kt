@@ -186,6 +186,37 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a refresh with more new requests than a page goes on from that page`() = runTest(dispatcher) {
+        fun page(next: String?, vararg minutes: Int) = RepositoryResult.Content(
+            SempApprovalsPage(minutes.map { sempApproval("a$it").copy(requestedAt = "2026-12-22T10:$it:00Z") }, next),
+        )
+        val fake = FakeSempApprovalRepository()
+        fake.listAnswer = page("c1", 20, 10)
+        val vm = approvals(fake)
+        runCurrent()
+
+        fake.listAnswer = page("c4", 50, 40)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("a50", "a40"), vm.state.value.items.map { it.id })
+
+        fake.listAnswer = page("c2", 30, 20)
+        vm.onAction(SempApprovalsAction.LoadMore)
+        runCurrent()
+        assertEquals(true to "c4", fake.listCalls.last())
+        assertEquals(listOf("a50", "a40", "a30", "a20"), vm.state.value.items.map { it.id })
+
+        // A page that reaches what is shown keeps the older ones and their place in the list.
+        fake.listAnswer = page("c5", 55, 50)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("a55", "a50", "a40", "a30", "a20"), vm.state.value.items.map { it.id })
+        vm.onAction(SempApprovalsAction.LoadMore)
+        runCurrent()
+        assertEquals(true to "c2", fake.listCalls.last())
+        vm.close()
+    }
+
     @Test fun `a change of the requests reads the list again and one during the first read is not lost`() =
         runTest(dispatcher) {
             val fake = FakeSempApprovalRepository()
