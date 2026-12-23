@@ -29,6 +29,20 @@ final class RecordingEffectsTests: XCTestCase {
         page.close()
     }
 
+    func testATranscriptThatClosesStopsWhatItPlays() async throws {
+        for isPlaying in [true, false] {
+            let model = ScriptedTranscriptScreenModel(state: TranscriptState(
+                phase: .content, status: .done, player: TranscriptPlayer(available: true, playing: isPlaying)
+            ))
+            models.transcript = { _ in model }
+            let page = try ShownPage(MacRecordingsPages.view(for: .transcript(recordingId: "r"), models: models))
+            await page.until { model.observations > 0 }
+            page.close()
+            await page.until { !model.actions.isEmpty || !isPlaying }
+            XCTAssertEqual(model.actions, isPlaying ? [.togglePlay] : [])
+        }
+    }
+
     func testAnEventAsksForItsNotesAndOpensWhatBelongsToIt() async throws {
         let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content, title: "Planning"))
         models.meeting = { _ in model }

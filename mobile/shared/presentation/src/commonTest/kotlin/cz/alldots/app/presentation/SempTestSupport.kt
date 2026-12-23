@@ -382,6 +382,8 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository {
     var grantsAnswer: RepositoryResult<List<SempToolGrant>> = RepositoryResult.Content(emptyList())
     var tasksAnswer: RepositoryResult<List<SempProjectTask>> = RepositoryResult.Content(emptyList())
     var writeAnswer: RepositoryResult<Unit> = sempContent()
+    /** Holds the answer about the automatic tasks, which the page reads after the instructions. */
+    var tasksGate: CompletableDeferred<Unit>? = null
     val saves = mutableListOf<Pair<SempGuidance, String?>>()
     val resolutions = mutableListOf<Triple<String, SempDriftChoice, String?>>()
     val grantWrites = mutableListOf<Triple<String, String, Boolean>>()
@@ -425,7 +427,10 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository {
         return writeAnswer
     }
 
-    override suspend fun tasks(projectId: String) = tasksAnswer
+    override suspend fun tasks(projectId: String): RepositoryResult<List<SempProjectTask>> {
+        tasksGate?.await()
+        return tasksAnswer
+    }
 
     override suspend fun setTaskEnabled(taskId: String, enabled: Boolean): RepositoryResult<Unit> {
         taskWrites += taskId to enabled

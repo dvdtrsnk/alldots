@@ -68,8 +68,8 @@ internal class SempThreadLoader(
                 tickRunning = conversation.thread.activeRunId != null,
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
-                // A decision that moved on during the read is newer than what the read found.
                 askedAt = now(),
+                // A decision that moved on during the read is newer than what the read found.
                 approvals = read.mapValues { (id, item) -> approvals[id]?.takeIf { it != known[id] } ?: item },
             )
         }

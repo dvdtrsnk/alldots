@@ -6,7 +6,6 @@ import SwiftUI
 /// What the page around a conversation shows of it.
 struct SempThreadFace: Equatable {
 
-    var type = SempThreadType.chat
     var threadId: String?
     var title: String?
     /// Changes when the list of chats has something new to show of this one.
@@ -111,9 +110,7 @@ private extension SempConversation {
     func send(_ action: SempThreadAction) {
         switch action {
         case .decide(let approvalId, _):
-            store.write(action) { state in
-                state.entries.contains { $0.approvals.contains { $0.id == approvalId && $0.isSendingDecision } }
-            }
+            store.write(action) { $0.entries.flatMap(\.approvals).isSendingDecision(on: approvalId) }
         // Nothing in the state tells when these two requests end.
         case .askAgain, .runAgain: store.write(action)
         // Closing the page does not call back a message that is on its way.
@@ -124,7 +121,7 @@ private extension SempConversation {
 
     var face: SempThreadFace {
         SempThreadFace(
-            type: state.type, threadId: state.threadId, title: title,
+            threadId: state.threadId, title: title,
             revision: SempThreadFace.revision(of: state.entries), canAttach: state.canAttach,
             hasEntries: !state.entries.isEmpty,
             hasUnsent: !draft.isEmpty || state.entries.contains { $0.delivery != nil }

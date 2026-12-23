@@ -110,9 +110,10 @@ class RecorderViewModel internal constructor(
                 uploadJob?.cancel()
                 kept?.let(recorder::delete)
             }
-            RecorderPhase.IDLE -> question = null
+            RecorderPhase.IDLE -> Unit
             RecorderPhase.SAVING -> return
         }
+        question = null
         kept = null
         update { RecorderState() }
     }
@@ -123,8 +124,10 @@ class RecorderViewModel internal constructor(
         if (audio == null) start() else upload(audio)
     }
 
+    /** The file takes the place of a recording that still waits for the microphone. */
     private fun import(path: String) {
         if (state.value.phase != RecorderPhase.IDLE) return
+        question = null
         val audio = recorder.importFile(path)
         if (audio == null) fail(RecorderProblem.IMPORT_FAILED) else upload(audio)
     }

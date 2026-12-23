@@ -102,6 +102,17 @@ final class SempEffectsTests: XCTestCase {
         XCTAssertNil(kept)
     }
 
+    func testADecisionIsKeptUntilItsRequestSaysItIsOver() {
+        let cases: [(SempDecisionState, Bool)] = [
+            (.pending, false), (.approving, true), (.rejecting, true), (.queued, false), (.executed, false)
+        ]
+        for (decision, isSending) in cases {
+            let items = [SempApprovalItem(id: "a1", decision: decision)]
+            XCTAssertEqual(items.isSendingDecision(on: "a1"), isSending, "\(decision)")
+        }
+        XCTAssertTrue([SempApprovalItem]().isSendingDecision(on: "a1"), "another tab does not list it")
+    }
+
     func testAWriteOutlivesThePageForAsLongAsARequestMayTake() async throws {
         let model = ScriptedSempApprovalsScreenModel(state: SempApprovalsState(phase: .ready))
         var store: ScreenStore<SempApprovalsState, SempApprovalsAction, SempApprovalsEffect>? = ScreenStore(model)

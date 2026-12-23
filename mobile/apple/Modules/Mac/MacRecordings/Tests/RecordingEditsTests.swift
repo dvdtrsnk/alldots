@@ -12,7 +12,7 @@ final class RecordingEditsTests: XCTestCase {
         draft.text = "Call Eva"
         XCTAssertEqual(draft.send(), "Call Eva")
         XCTAssertEqual(draft.text, "")
-        draft.finish(failed: true)
+        draft.takeBack("Call Eva")
         XCTAssertEqual(draft.text, "Call Eva")
     }
 
@@ -20,13 +20,12 @@ final class RecordingEditsTests: XCTestCase {
         var draft = MeetingTaskDraft()
         draft.text = "Call Eva"
         XCTAssertNotNil(draft.send())
-        draft.finish(failed: false)
-        draft.finish(failed: true)
+        draft.takeBack(nil)
         XCTAssertEqual(draft.text, "")
         draft.text = "Call Eva"
         XCTAssertNotNil(draft.send())
         draft.text = "Write"
-        draft.finish(failed: true)
+        draft.takeBack("Call Eva")
         XCTAssertEqual(draft.text, "Write")
     }
 

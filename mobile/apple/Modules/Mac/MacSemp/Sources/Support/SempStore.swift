@@ -1,3 +1,4 @@
+import CoreKit
 import MacKit
 
 // MARK: - Writing
@@ -12,5 +13,15 @@ extension ScreenStore {
     ) {
         let end = ContinuousClock.now + limit
         send(action) { ContinuousClock.now < end && isWriting($0) }
+    }
+}
+
+// MARK: - Decisions
+extension [SempApprovalItem] {
+
+    /// Whether the decision on `id` has not reached the server yet. A list that does not have the request, as that of
+    /// the other tab, tells nothing about it, so the decision may still be on its way.
+    func isSendingDecision(on id: String) -> Bool {
+        first { $0.id == id }?.isSendingDecision ?? true
     }
 }

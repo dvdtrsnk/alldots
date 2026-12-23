@@ -210,9 +210,7 @@ private extension SempApprovalsPage {
     }
 
     func decide(_ id: String, approve: Bool) {
-        store.write(.decide(approvalId: id, approve: approve)) { state in
-            state.items.contains { $0.id == id && $0.isSendingDecision }
-        }
+        store.write(.decide(approvalId: id, approve: approve)) { $0.items.isSendingDecision(on: id) }
     }
 }
 

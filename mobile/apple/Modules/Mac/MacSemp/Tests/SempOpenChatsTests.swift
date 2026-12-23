@@ -66,7 +66,7 @@ final class SempOpenChatsTests: XCTestCase {
         XCTAssertEqual(open.front.currentPlace, .thread(id: "a", title: "A"))
         let item = MacSempPlace.item(inboxItemId: "i", title: "Call", meta: nil)
         open.show(item)
-        open.describe(open.front.id, SempThreadFace(type: .item, threadId: "t"))
+        open.describe(open.front.id, SempThreadFace(threadId: "t"))
         XCTAssertEqual(open.front.currentPlace, item)
     }
 }

@@ -331,6 +331,26 @@ class RecorderViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an answer for the microphone that comes after a discarded retry or an import starts nothing`() =
+        runTest(dispatcher) {
+            val recorder = LoggedRecorder().apply { answers = false }
+            val (vm, _) = viewModel(recorder)
+            vm.onAction(RecorderAction.Start)
+            recorder.waiting[0](false)
+            vm.onAction(RecorderAction.Retry)
+            assertEquals(RecorderPhase.FAILED, vm.state.value.phase)
+            vm.onAction(RecorderAction.Discard)
+            recorder.waiting[1](true)
+            assertEquals(RecorderState(), vm.state.value)
+
+            vm.onAction(RecorderAction.Start)
+            vm.onAction(RecorderAction.Import("/files/a.m4a"))
+            recorder.waiting[2](true)
+            assertEquals(RecorderPhase.UPLOADING, vm.state.value.phase)
+            assertFalse("start" in recorder.log)
+            vm.close()
+        }
+
     @Test fun `an imported file is uploaded and one that cannot be copied is an import problem`() =
         runTest(dispatcher) {
             val recorder = LoggedRecorder()

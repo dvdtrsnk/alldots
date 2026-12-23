@@ -14,6 +14,7 @@ import cz.alldots.app.domain.SempProjectTask
 import cz.alldots.app.domain.SempRunStatus
 import cz.alldots.app.domain.SempRunTrigger
 import cz.alldots.app.domain.SempToolGrant
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -340,6 +341,42 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
         assertFalse(vm.state.value.hasUnsavedInstructions)
         assertEquals("f1", vm.state.value.finding?.id)
+        vm.close()
+    }
+
+    @Test fun `what was saved or answered while the page is read again stays`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(behaviorFinding)))
+        val vm = agent(fake)
+        runCurrent()
+
+        val saveGate = CompletableDeferred<Unit>()
+        fake.tasksGate = saveGate
+        vm.onAction(SempProjectAgentAction.Retry)
+        runCurrent()
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        runCurrent()
+        saveGate.complete(Unit)
+        runCurrent()
+        assertEquals(SempAgentPhase.READY, vm.state.value.phase)
+        assertEquals("Mine", vm.state.value.sections.purpose)
+        assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
+        assertEquals("f1", vm.state.value.finding?.id)
+
+        val answerGate = CompletableDeferred<Unit>()
+        fake.tasksGate = answerGate
+        vm.onAction(SempProjectAgentAction.Retry)
+        runCurrent()
+        vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+        runCurrent()
+        answerGate.complete(Unit)
+        runCurrent()
+        assertNull(vm.state.value.finding)
+        assertEquals("- read\n- tasks", vm.state.value.sections.allowed)
+
+        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Rule"))
+        runCurrent()
+        assertEquals("v9", fake.saves.last().second)
         vm.close()
     }
 

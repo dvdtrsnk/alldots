@@ -63,9 +63,9 @@ private extension MeetingTasks {
         store.write(.addTask(title: title))
         isTyping = true
         Task { @MainActor in
-            // Every request ends by its time limit.
+            // The change is in `currentState` as soon as it is sent, and its requests end by their time limit.
             while store.currentState.working { try? await Task.sleep(for: .milliseconds(50)) }
-            draft.finish(failed: store.currentState.refusedTask != nil)
+            draft.takeBack(store.currentState.refusedTask)
         }
     }
 
@@ -77,24 +77,21 @@ private extension MeetingTasks {
     }
 }
 
-/// The title of a new task while it is typed, and the one that is being added.
+/// The title of a new task while it is typed.
 struct MeetingTaskDraft {
 
     var text = ""
-    private var sent: String?
 
     /// Empties the field and hands over what to add; nil for an empty title.
     mutating func send() -> String? {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        sent = text
-        text = ""
-        return sent
+        defer { text = "" }
+        return text
     }
 
-    /// The task was added or refused. A title that was refused comes back, unless another one is typed by now.
-    mutating func finish(failed: Bool) {
-        if failed, text.isEmpty, let sent { text = sent }
-        sent = nil
+    /// Puts a title that was refused back, unless another one is typed by now; nil when the task was added.
+    mutating func takeBack(_ refused: String?) {
+        if text.isEmpty, let refused { text = refused }
     }
 }
 

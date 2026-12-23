@@ -245,9 +245,7 @@ private extension SempChatList {
 private extension SempChatList {
 
     func decide(_ id: String, approve: Bool) {
-        store.write(.decide(approvalId: id, approve: approve)) { state in
-            state.approvals.contains { $0.id == id && $0.isSendingDecision }
-        }
+        store.write(.decide(approvalId: id, approve: approve)) { $0.approvals.isSendingDecision(on: id) }
     }
 }
 

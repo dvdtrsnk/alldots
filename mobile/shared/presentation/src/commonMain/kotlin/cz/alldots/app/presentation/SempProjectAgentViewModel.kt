@@ -64,6 +64,8 @@ class SempProjectAgentViewModel internal constructor(
         loadJob?.cancel()
         update { instructions.show(SempProjectAgentState()) }
         loadJob = viewModelScope.launch {
+            val version = instructions.version
+            val findingBefore = finding
             val guidance = guarded { cases.load.guidance(projectId) }
             val name = guarded { cases.load.projectName(projectId) }
             val drift = guarded { cases.load.drift(projectId) }
@@ -76,9 +78,11 @@ class SempProjectAgentViewModel internal constructor(
                 update { it.copy(phase = SempAgentPhase.ERROR, failure = kind) }
                 return@launch
             }
-            // A save under way knows a newer version than the one read before it ended.
-            if (saveJob?.isActive != true) instructions.take(guidance.value)
-            finding = (drift as? RepositoryResult.Content)?.value?.findings?.firstOrNull()
+            // What a save or an answer left while this was read is newer than what was read.
+            if (saveJob?.isActive != true && instructions.version == version) instructions.take(guidance.value)
+            if (!resolving && finding === findingBefore) {
+                finding = (drift as? RepositoryResult.Content)?.value?.findings?.firstOrNull()
+            }
             val optional = listOf(drift, grants, tasks, runs)
             update {
                 val shown = it.copy(
@@ -87,7 +91,8 @@ class SempProjectAgentViewModel internal constructor(
                     saveState = when {
                         saveJob?.isActive == true -> SempSaveState.SAVING
                         instructions.unsaved != null -> SempSaveState.FAILED
-                        else -> SempSaveState.IDLE
+                        // How a save that ended during the read came out.
+                        else -> it.saveState
                     },
                     finding = finding?.toFinding(),
                     servers = (grants as? RepositoryResult.Content)?.value.orEmpty().toServers(),
