@@ -191,13 +191,13 @@ describe("ARCH-APPLE", () => {
     }
   });
 
-  it("allows AppKit in the modules of the Mac app, and fails an import of one area by another", () => {
+  it("allows AppKit in the modules of the Mac app, and fails an import of a module its target does not list", () => {
     const root = copyOfTree();
-    const settings = "apple/Modules/Mac/MacSettings/Sources";
-    write(root, `${settings}/AppKitProbe.swift`, "import AppKit\nimport MacKit\n");
+    const shell = "apple/Modules/Mac/MacShell/Sources";
+    write(root, `${shell}/AppKitProbe.swift`, "import AppKit\nimport MacKit\n");
     assertViolations(root, []);
-    write(root, `${settings}/AreaProbe.swift`, "import MacNotes\n");
-    assertViolations(root, ["ARCH-APPLE"], /MacSettings imports MacNotes, which apple.targets.MacSettings.allowed does not list/);
+    write(root, `${shell}/AreaProbe.swift`, "import MacNotes\n");
+    assertViolations(root, ["ARCH-APPLE"], /MacShell imports MacNotes, which apple.targets.MacShell.allowed does not list/);
   });
 
   it("fails an import that the Mac app may not use in a file it compiles from the iPhone app", () => {
