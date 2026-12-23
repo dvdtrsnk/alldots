@@ -9,7 +9,9 @@ final class MacAreasTests: XCTestCase {
         let models = ScriptedScreenModelFactory()
         let pages: [MacDestination] = [
             .journal(), .calendar(), .invitations, .tasks(), .item(kind: .task, id: "t"), .item(kind: .event, id: "e"),
-            .allProjects, .project(id: "p"), .note(itemId: "n"), .trash
+            .allProjects, .project(id: "p"), .semp(.chats), .projectAgent(projectId: "p"), .habits,
+            .habit(seriesId: "h"), .sleep(), .recordings, .transcript(recordingId: "r"), .meeting(eventId: "e"),
+            .note(itemId: "n"), .trash
         ]
         for page in pages {
             let areas = MacAppComposition.areas.filter { $0.view(for: page, models: models) != nil }

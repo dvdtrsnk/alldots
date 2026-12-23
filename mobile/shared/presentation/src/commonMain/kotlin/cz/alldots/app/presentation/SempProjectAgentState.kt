@@ -63,6 +63,11 @@ data class SempAgentRunRow(
     val errorSummary: String?,
 )
 
+/**
+ * The page of a project's agent. [sections] are the instructions as the person wrote them here, saved or not, else as the
+ * server has them. [hasUnsavedInstructions] tells that the server lacks something of them. [refusedInstructions] are the
+ * parts written here that newer instructions took the place of; each is kept until it is written again.
+ */
 data class SempProjectAgentState(
     val phase: SempAgentPhase = SempAgentPhase.LOADING,
     val failure: FailureKind? = null,
@@ -75,6 +80,8 @@ data class SempProjectAgentState(
     val runs: List<SempAgentRunRow> = emptyList(),
     val partialFailure: Boolean = false,
     val changeFailed: Boolean = false,
+    val hasUnsavedInstructions: Boolean = false,
+    val refusedInstructions: Map<SempSection, String> = emptyMap(),
 )
 
 enum class SempDriftAnswer { ALLOW, FORBID, DISMISS }

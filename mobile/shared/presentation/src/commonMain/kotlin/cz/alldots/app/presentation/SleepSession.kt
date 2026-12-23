@@ -65,6 +65,13 @@ internal class SleepSession(
     var nightDraft: SleepDraftEdit? = null
 
     /**
+     * The night whose commit waits for a write to end, so that leaving the night view meanwhile does not lose it, and how
+     * many commits wait.
+     */
+    var waitingNight: SleepDraftEdit? = null
+    var waitingNightCommits = 0
+
+    /**
      * The skipped triggers of the night asked for last, while their write waits or runs; a refresh shows them on top of
      * the server's night until that write is over.
      */
@@ -85,6 +92,8 @@ internal class SleepSession(
         rereadWaits = false
         changedWhileLoading = false
         waiting.clear()
+        waitingNight = null
+        waitingNightCommits = 0
         pendingSkippedTriggers = null
         phase = SleepPhase.LOADING
         loadFailure = null
@@ -260,12 +269,16 @@ internal class SleepSession(
         ensureNightDraft()
     }
 
-    /** The night view always has a draft: the night as the server resolves it, or the plan's, else the base night. */
+    /**
+     * The night view always has a draft: the one that waits to be written, else the night as the server resolves it, or
+     * the plan's, or the base night.
+     */
     private fun ensureNightDraft() {
         val current = overview ?: return
         if (screen == SleepScreen.NIGHT && nightDraft == null) {
-            val draft = SleepDrafts.ofNight(current.night, current.plans)
-            nightDraft = SleepDraftEdit(planId = null, isNight = true, original = draft, current = draft)
+            nightDraft = waitingNight ?: SleepDrafts.ofNight(current.night, current.plans).let {
+                SleepDraftEdit(planId = null, isNight = true, original = it, current = it)
+            }
         }
     }
 }

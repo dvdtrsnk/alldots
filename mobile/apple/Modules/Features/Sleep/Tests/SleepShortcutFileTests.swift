@@ -15,6 +15,10 @@ final class SleepShortcutFileTests: XCTestCase {
         }
     }
 
+    func testTheBundledFilesAreTheCodesEveryAppHandsOut() {
+        XCTAssertEqual(SleepShortcutFile.availableCodes, SleepTriggerPlan.shortcutCodes)
+    }
+
     func testAStagedShortcutIsNamedAfterTheTriggerAndKeepsTheSignedBytes() throws {
         let code = try XCTUnwrap(SleepShortcutFile.availableCodes.first)
         let trigger = SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: code)

@@ -130,6 +130,9 @@ extension SempTarget {
             runId: runId
         )
     }
+
+    /// The `id` of the attachment this object is staged as; nil when it cannot be sent.
+    public var attachmentKey: String? { shared.attachmentKey }
 }
 
 // MARK: - SempAttachment

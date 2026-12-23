@@ -84,8 +84,8 @@ NoteEditor        -> CoreKit, DesignSystem
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacCalendar -> CoreKit, DesignSystem, MacKit
-MacJournal, MacTasks, MacCollections -> CoreKit, DesignSystem, MacKit, MacNotes
+MacShell, MacNotes, MacSettings, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the thirteen feature modules, NavigatorUI
 
@@ -95,7 +95,7 @@ NoteEditorTests       -> NoteEditor, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
 Mac<X>Tests           -> Mac<X>, CoreKit, MacKit
-AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacShell
+AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
 

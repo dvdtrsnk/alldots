@@ -52,6 +52,7 @@ extension SharedHabitsScreenModel {
             refreshing: state.refreshing,
             today: state.today,
             habits: state.habits.map(HabitRow.init),
+            doneToday: Int(state.doneToday),
             completing: Set(state.completing),
             writeFailed: state.writeFailed,
             writeFailure: state.writeFailure.map(FailureKind.init)
@@ -93,6 +94,7 @@ extension HabitRow {
             id: item.seriesId,
             name: item.name,
             ended: item.ended,
+            section: HabitSection(item.section),
             currentStreak: Int(item.currentStreak),
             bestStreak: Int(item.bestStreak),
             doneCount: Int(item.doneCount),
@@ -107,6 +109,18 @@ extension HabitRow {
             currentItemId: item.currentItemId,
             days: item.days.map { HabitDayRow(date: $0.date, mark: HabitMark($0.mark)) }
         )
+    }
+}
+
+// MARK: - Sections
+extension HabitSection {
+
+    init(_ section: SharedSDK.HabitSection) {
+        switch section {
+        case .today: self = .today
+        case .running: self = .running
+        case .ended: self = .ended
+        }
     }
 }
 

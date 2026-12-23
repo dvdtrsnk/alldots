@@ -16,6 +16,15 @@ public enum HabitMark: Equatable, Sendable {
     case pending
 }
 
+/// Where a list of habits puts one: `today` a running habit with a day to do today or an earlier one still open,
+/// `running` any other running one.
+public enum HabitSection: Equatable, Sendable {
+
+    case today
+    case running
+    case ended
+}
+
 /// One scheduled day; `date` is `YYYY-MM-DD`.
 public struct HabitDayRow: Equatable, Sendable, Identifiable {
 
@@ -38,6 +47,7 @@ public struct HabitRow: Equatable, Sendable, Identifiable {
     public let id: String
     public let name: String?
     public let ended: Bool
+    public let section: HabitSection
     public let currentStreak: Int
     public let bestStreak: Int
     public let doneCount: Int
@@ -55,6 +65,7 @@ public struct HabitRow: Equatable, Sendable, Identifiable {
         id: String,
         name: String?,
         ended: Bool,
+        section: HabitSection,
         currentStreak: Int,
         bestStreak: Int,
         doneCount: Int,
@@ -71,6 +82,7 @@ public struct HabitRow: Equatable, Sendable, Identifiable {
         self.id = id
         self.name = name
         self.ended = ended
+        self.section = section
         self.currentStreak = currentStreak
         self.bestStreak = bestStreak
         self.doneCount = doneCount
@@ -93,6 +105,8 @@ public struct HabitsState: Equatable, Sendable {
     public var refreshing: Bool
     public var today: String
     public var habits: [HabitRow]
+    /// How many habits of the section `today` are done today.
+    public var doneToday: Int
     /// The series whose completion or end is being saved.
     public var completing: Set<String>
     /// The last change was not saved; `writeFailure` is why, `nil` when unknown.
@@ -105,6 +119,7 @@ public struct HabitsState: Equatable, Sendable {
         refreshing: Bool = false,
         today: String = "",
         habits: [HabitRow] = [],
+        doneToday: Int = 0,
         completing: Set<String> = [],
         writeFailed: Bool = false,
         writeFailure: FailureKind? = nil
@@ -114,6 +129,7 @@ public struct HabitsState: Equatable, Sendable {
         self.refreshing = refreshing
         self.today = today
         self.habits = habits
+        self.doneToday = doneToday
         self.completing = completing
         self.writeFailed = writeFailed
         self.writeFailure = writeFailure

@@ -169,6 +169,9 @@ public struct TranscriptState: Equatable, Sendable {
     public var player: TranscriptPlayer
     public var working: Bool
     public var writeFailure: Failed?
+    /// Whether there is something to read: the recording is done or some of its words are known, whatever the search
+    /// keeps of them.
+    public var readable: Bool
 
     public init(
         phase: TranscriptPhase = .loading,
@@ -196,7 +199,8 @@ public struct TranscriptState: Equatable, Sendable {
         candidatesLoading: Bool = false,
         player: TranscriptPlayer = TranscriptPlayer(),
         working: Bool = false,
-        writeFailure: Failed? = nil
+        writeFailure: Failed? = nil,
+        readable: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
@@ -224,6 +228,7 @@ public struct TranscriptState: Equatable, Sendable {
         self.player = player
         self.working = working
         self.writeFailure = writeFailure
+        self.readable = readable
     }
 }
 

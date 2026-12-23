@@ -225,6 +225,22 @@ class SempStatusViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a fix is over also when the report cannot be read after it`() = runTest(dispatcher) {
+        val fake = FakeSempStatusRepository(
+            reportAnswer = RepositoryResult.Content(report(problem("p1", SempProblemAction.RetryRun("r1")))),
+        )
+        val vm = status(fake, FakeSempRunRepository())
+        runCurrent()
+
+        fake.reportAnswer = sempFailure()
+        vm.onAction(SempStatusAction.Fix("p1"))
+        assertTrue(vm.state.value.issues.single().busy)
+        runCurrent()
+        assertEquals(SempStatusPhase.ERROR, vm.state.value.phase)
+        assertFalse(vm.state.value.issues.single().busy)
+        vm.close()
+    }
+
     @Test fun `retrying a reply and switching off an automation call their own writes`() = runTest(dispatcher) {
         val fake = FakeSempStatusRepository(
             reportAnswer = RepositoryResult.Content(

@@ -18,6 +18,21 @@ internal fun SempGuidance.with(section: SempSection, text: String): SempGuidance
     SempSection.GENERAL -> copy(general = text)
 }
 
+internal fun SempGuidance.text(section: SempSection): String = when (section) {
+    SempSection.PURPOSE -> purpose
+    SempSection.ALLOWED -> allowed
+    SempSection.NOT_ALLOWED -> notAllowed
+    SempSection.GENERAL -> general
+}
+
+/** The parts that differ from [base]. */
+internal fun SempGuidance.changesFrom(base: SempGuidance): Map<SempSection, String> =
+    SempSection.entries.filter { text(it) != base.text(it) }.associateWith { text(it) }
+
+/** This text with [changes] over it. */
+internal fun SempGuidance.with(changes: Map<SempSection, String>): SempGuidance =
+    changes.entries.fold(this) { guidance, (section, text) -> guidance.with(section, text) }
+
 /** A permission finding has no line to add; the person can only close it. */
 internal fun SempDriftFinding.toFinding() = SempFinding(
     id = id,

@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SleepSettingsChange
 import cz.alldots.app.domain.SleepShortcutTrigger
 import cz.alldots.app.domain.SleepTriggerAnchor
 import cz.alldots.app.domain.SleepTriggerKind
@@ -210,7 +211,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a switch changed during the write is ignored and a failed write undoes the written ones`() =
+    @Test fun `a switch changed during the write shows at once and a failed write undoes only the written ones`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<Unit>()
             val repository = FakeSleepRepository(
@@ -225,11 +226,11 @@ class SleepViewModelTest : MainDispatcherTest() {
             runCurrent()
             assertTrue(vm.state.value.saving)
             vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
-            assertTrue(vm.state.value.alarmSnooze)
+            assertFalse(vm.state.value.alarmSnooze)
             gate.complete(Unit)
             runCurrent()
             assertTrue(vm.state.value.muteSemp)
-            assertTrue(vm.state.value.alarmSnooze)
+            assertFalse(vm.state.value.alarmSnooze)
             assertEquals(FailureKind.REJECTED, vm.state.value.saveFailure)
             assertEquals(1, repository.writes.size)
             vm.close()
@@ -293,7 +294,7 @@ class SleepViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `changes made while one is written are ignored`() = runTest(dispatcher) {
+    @Test fun `changes made during a write are written after it and no view opens meanwhile`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val written = sleepOverview(settings = sleepSettings().copy(alarmSnooze = false))
         val repository = FakeSleepRepository(sleepContent(), sleepContent(written))
@@ -307,9 +308,14 @@ class SleepViewModelTest : MainDispatcherTest() {
         vm.onAction(SleepAction.CommitSettings)
         vm.onAction(SleepAction.Open(SleepScreen.GOAL))
         assertEquals(SleepScreen.MAIN, vm.state.value.screen)
+        assertFalse(vm.state.value.prepReminder)
+        assertEquals(1, repository.settingsWrites.size)
         gate.complete(Unit)
         runCurrent()
-        assertEquals(1, repository.writes.size)
+        assertEquals(
+            listOf(SleepSettingsChange(alarmSnooze = false), SleepSettingsChange(prepReminder = false)),
+            repository.settingsWrites,
+        )
         vm.close()
     }
 
@@ -383,6 +389,26 @@ class SleepViewModelTest : MainDispatcherTest() {
     private val windDown = SleepTriggerItem("t1", SleepTriggerMoment.ALARM, -15, "wind-down", SleepTriggerType.CUSTOM)
     private val sleepModeOn =
         SleepTriggerItem("t2", SleepTriggerMoment.BEDTIME, 0, "sleep-on", SleepTriggerType.SLEEP_MODE_ON)
+
+    @Test fun `a value picked while a write runs is shown at once and written after it`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = FakeSleepRepository(sleepContent(), keepsSettingsWrites = true)
+        val vm = sleep(repository)
+        runCurrent()
+        repository.gate = gate
+        vm.onAction(SleepAction.SetSwitch(SleepSwitch.ALARM_SNOOZE, on = false))
+        vm.onAction(SleepAction.CommitSettings)
+        runCurrent()
+        val goal = vm.state.value.goalOptions.first { it != vm.state.value.goalMinutes }
+        vm.onAction(SleepAction.PickMinutes(SleepMinutesChoice.GOAL, goal))
+        assertEquals(goal, vm.state.value.goalMinutes)
+        vm.onAction(SleepAction.CommitSettings)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(SleepSettingsChange(goalMinutes = goal), repository.settingsWrites.last())
+        assertEquals(goal, vm.state.value.goalMinutes)
+        vm.close()
+    }
 
     private fun skipping(vararg ids: String) =
         sleepContent(sleepOverview(night = sleepFridayNight().copy(skippedTriggerIds = ids.toList())))
