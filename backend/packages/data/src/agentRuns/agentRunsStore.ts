@@ -1,4 +1,5 @@
 import { Pool, type PoolClient } from "pg";
+import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { assertKnownValue } from "../dbRowValidation.js";
 import { getTenantKind, getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { writeNotification } from "../notifications/notify.js";
@@ -122,6 +123,8 @@ export interface CreateAgentRunInput {
   heartbeatOccurrenceId?: string | null;
   /** When omitted and `parentRunId` is set, the parent's `thread_id` is copied, so every delegation inherits it. */
   threadId?: string | null;
+  /** The hand-off of the actor's personal tenant that starts this run of a space; at most one run has it. */
+  handoffId?: string;
   triggeredBy: TriggeredBy;
   unit?: AgentRunUnit;
   task: string;
@@ -163,8 +166,8 @@ export async function createAgentRun(client: Pool | PoolClient, input: CreateAge
   const actorUserId = await resolveActorUserId(client, parent, input.userId);
   const threadId = input.threadId === undefined ? (parent?.threadId ?? null) : input.threadId;
   const { rows } = await client.query<AgentRunDbRow>(
-    `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+    `INSERT INTO agent_runs (project_item_id, parent_run_id, heartbeat_id, retry_of_run_id, attempt, heartbeat_occurrence_id, thread_id, triggered_by, unit, task, actor_user_id, handoff_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING ${AGENT_RUN_ROW_COLUMNS}`,
     [
       input.projectItemId ?? null,
@@ -178,6 +181,7 @@ export async function createAgentRun(client: Pool | PoolClient, input: CreateAge
       input.unit ?? "invocation",
       input.task,
       actorUserId,
+      input.handoffId ?? null,
     ],
   );
   const run = mapRow(requireSingleRow(rows, "agent_runs row"));
@@ -281,7 +285,8 @@ export async function getRetryChainFirstRunId(client: Pool | PoolClient, runId: 
  * keeps the first outcome; the loser gets `false` (a normal outcome to log, not an error).
  *
  * An `error` close stores only the canonical `errorCode` (as both `error_code` and `result`), so no exception
- * text or user content stays in the row. Only a close this call performed announces the run.
+ * text or user content stays in the row. Only a close this call performed announces the run and, for the run of a
+ * hand-off, queues the report to the chat that handed it off; a bare pool gets one transaction for the two.
  */
 export function finishAgentRun(
   client: Pool | PoolClient,
@@ -306,13 +311,35 @@ export async function finishAgentRun(
   const detail = parseErrorDetail(errorDetail ?? null);
   const errorCode =
     status === "error" ? assertKnownValue(AGENT_RUN_ERROR_CODES, resultOrErrorCode ?? "", "error code") : null;
-  const updated = await client.query(
+  const close = { agentRunId, status, result: errorCode ?? resultOrErrorCode, errorCode, detail };
+  return client instanceof Pool
+    ? withTransaction(client, (c) => closeRunningRun(c, close))
+    : closeRunningRun(client, close);
+}
+
+async function closeRunningRun(
+  client: PoolClient,
+  close: {
+    agentRunId: string;
+    status: "done" | "error";
+    result: string | null;
+    errorCode: AgentRunErrorCode | null;
+    detail: Record<string, unknown> | null;
+  },
+): Promise<boolean> {
+  const { agentRunId } = close;
+  const updated = await client.query<{ handoff_id: string | null }>(
     `UPDATE agent_runs SET status = $2, result = $3, error_code = $4, error_detail = $5, finished_at = now()
-     WHERE id = $1 AND status = 'running'`,
-    [agentRunId, status, errorCode ?? resultOrErrorCode, errorCode, detail],
+     WHERE id = $1 AND status = 'running'
+     RETURNING handoff_id`,
+    [agentRunId, close.status, close.result, close.errorCode, close.detail],
   );
   if (updated.rowCount === 1) {
+    const { handoff_id: handoffId } = requireSingleRow(updated.rows, "closed agent_runs row");
     await publishAgentRunInvalidation(client, agentRunId);
+    if (handoffId !== null) {
+      await enqueueJob(client, CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT, { handoffId }, { maxAttempts: 5 });
+    }
     return true;
   }
   const { rows } = await client.query<{ status: string }>(`SELECT status FROM agent_runs WHERE id = $1`, [agentRunId]);
@@ -433,6 +460,19 @@ export async function getAgentRunsByIds(client: Pool | PoolClient, ids: string[]
     [ids],
   );
   return rows.map(mapRow);
+}
+
+/** The runs started by the given hand-offs, by hand-off id. */
+export async function getAgentRunsOfHandoffs(
+  client: Pool | PoolClient,
+  handoffIds: readonly string[],
+): Promise<Map<string, AgentRunRow>> {
+  const { rows } = await client.query<AgentRunDbRow & { handoff_id: string }>(
+    `SELECT handoff_id, ${AGENT_RUN_ROW_COLUMNS}
+     FROM agent_runs WHERE handoff_id = ANY($1::uuid[])`,
+    [handoffIds],
+  );
+  return new Map(rows.map((row) => [row.handoff_id, mapRow(row)]));
 }
 
 export const AGENT_RUN_ROOT_MAX_HOPS = 32;

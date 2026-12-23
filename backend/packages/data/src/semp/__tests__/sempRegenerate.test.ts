@@ -17,7 +17,9 @@ import {
   claimSempMessage,
   finishSempMessageTurn,
   getSempMessageToken,
+  insertHandoffOutcomeSystemMessage,
   regenerateSempReply,
+  retrySempReply,
   startSempMessageTurn,
 } from "../sempMessagesStore.js";
 import {
@@ -96,6 +98,21 @@ async function playAnswer(text: string, reuse: { threadId?: string; runId?: stri
   return turn;
 }
 
+function reportHandoff(threadId: string, agentRunId: string): Promise<void> {
+  return runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, (client) =>
+      insertHandoffOutcomeSystemMessage(client, threadId, "done", {
+        spaceId: randomUUID(),
+        spaceName: "Household",
+        projectItemId: randomUUID(),
+        projectName: "Garden",
+        agentRunId,
+        result: "Watered",
+      }),
+    ),
+  );
+}
+
 async function playQueued(
   threadId: string,
   messageId: string,
@@ -146,6 +163,22 @@ describe("regenerating a Semp reply (issue gh-1930)", () => {
   afterAll(async () => {
     await setup?.runtime.end();
     await setup?.admin.end();
+  });
+
+  it("keeps the retry of a failed reply when a hand-off is reported after it", async () => {
+    const turn = await playTurn(setup, answerOf("half an answer"));
+    await finishPlayedTurn(setup, turn, "error");
+    await reportHandoff(turn.threadId, randomUUID());
+
+    const retried = await runInTenant(setup.tenant, () =>
+      withTransaction(setup.runtime, (client) => retrySempReply(client, turn.threadId, turn.messageId)),
+    );
+
+    expect((await readThread(turn.threadId)).at(-1)).toMatchObject({
+      id: retried.messageId,
+      status: "queued",
+      attempt: 2,
+    });
   });
 
   describe("the replacement", () => {
@@ -342,6 +375,36 @@ describe("regenerating a Semp reply (issue gh-1930)", () => {
       await finishPlayedTurn(setup, turn, "done");
 
       await expectRefused(turn.threadId, turn.messageId, "regenerate_after_writes");
+    });
+
+    /** A turn that called `space.agentRun.start`. */
+    async function playHandOff(error: boolean): Promise<PlayedTurn> {
+      const call = { toolCallId: "h-1", name: "space_agentRun_start" };
+      const turn = await playTurn(setup, [
+        userMessageEvent(),
+        turnStartEvent(1),
+        toolUseEvent(call, 2),
+        toolResultEvent(call, 3, { details: { error } }),
+        assistantEvent("handed over", 4),
+        turnEndEvent(5),
+      ]);
+      await finishPlayedTurn(setup, turn, "done");
+      return turn;
+    }
+
+    it("refuses a reply whose turn handed work to a space, but not the next one, which handed over nothing", async () => {
+      const turn = await playHandOff(false);
+      await expectRefused(turn.threadId, turn.messageId, "regenerate_after_writes");
+
+      const next = await playAnswer("something else", { threadId: turn.threadId, runId: turn.runId });
+      await reportHandoff(turn.threadId, randomUUID());
+
+      expect((await regenerate(next.threadId, next.messageId)).messageId).toEqual(expect.any(String));
+    });
+
+    it("regenerates a reply whose hand-off was refused", async () => {
+      const turn = await playHandOff(true);
+      expect((await regenerate(turn.threadId, turn.messageId)).messageId).toEqual(expect.any(String));
     });
 
     it("refuses a reply stored without its list of changes, because it is not known to have made none", async () => {

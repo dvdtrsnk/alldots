@@ -141,7 +141,8 @@ export async function createFixtureItem(
 interface ToolCallSpec {
   toolCallId: string;
   name: string;
-  operation: string;
+  /** Absent for a module tool. */
+  operation?: string;
   targetItemId?: string;
   targetDatabaseId?: string;
   args?: unknown;

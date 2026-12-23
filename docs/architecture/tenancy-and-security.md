@@ -117,9 +117,21 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   /api/calendar/merge-proposals/:id/{accept,dismiss}` are personal-form routes that reach the table through the session's
   user (`inPersonalTenantOf`) and answer another user's proposal, and an id that is none, with 404 (an empty list for the
   `GET`); the space form answers 404.
-- The attach operation is the one write that spans two tenants: transactions in the member's personal tenant and in the
-  space, each in its own scope, never one transaction over both. They run in sequence and may repeat when the Event
-  changed in between. The one exception to the sequence: a repeated space transaction and the undo of an attach, while
+- `semp_space_handoffs` is a tenant table of a personal tenant (`id`, `tenant_id`, `thread_id`, `space_tenant_id`,
+  `project_item_id`, `agent_run_id`, `state`, `created_at`, `finished_at`) with the primary key `(tenant_id, id)` and a
+  composite key from `thread_id` to `semp_threads` that deletes with the thread: a task a Semp chat handed to an agent in
+  a space its person owns (see *Handing work to a space* in `agents-approvals-and-ai.md`). `space_tenant_id`,
+  `project_item_id` and `agent_run_id` name rows of another tenant and have no key. The run in the space names the
+  hand-off back in `agent_runs.handoff_id`, unique per tenant and without a key for the same reason.
+- An operation that writes in two tenants, as the attach of an Event and the hand-off of a task do, uses transactions in
+  the person's personal tenant and in the space, each in its own scope, never one transaction over both.
+- A hand-off starts from the personal tenant: the record there, the run in the space, the run's id on the record. The
+  space's id is an argument the model gave, so the space is entered only as its active owner (`runInSpace`, `ownerOnly`), with the
+  membership held `FOR SHARE` in the transaction that writes the run. The report goes the other way: its job runs in the
+  space, takes the person from `actor_user_id` of the space's run, never from its payload, and reaches their personal
+  tenant with `inPersonalTenantOf`.
+- The attach's transactions run in sequence and may repeat when the Event changed in between. The one exception to the
+  sequence: a repeated space transaction and the undo of an attach, while
   they hold the Event's bindings, read the member's tenant once in a transaction of its own that takes no lock. The
   personal side is reached through the session's user (`inPersonalTenantOf`), never through an id from the request. The
   pairing job finishes or undoes an attach that a request left, and reaches the personal tenant through the user of the
@@ -335,8 +347,8 @@ The rules:
 - `runInTenant` accepts only a canonical UUID. Postgres sees a system scope as no tenant.
 - `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used to
   open shared I/O resources; to leave a tenant's scope for
-  another tenant that the caller's own state names: one user's tenants (below) and the AI gateway's accounting of
-  a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
+  another tenant that the caller's own state names: one user's tenants (below), a space whose active owner the person of
+  a Semp chat is (*Tenant kinds and memberships*) and the AI gateway's accounting of a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
   `ai_space_owner_tenant()` returns for the space in scope; and to announce a committed write, where the realtime
   publish re-enters the tenant of the caller's scope without its member ([Requests in a space](#requests-in-a-space),
   "Every transaction"). Do not use it for other work in the caller's tenant, which would then run without the member's
@@ -382,6 +394,8 @@ Only these sources may supply a tenant identity:
 - the authenticated session;
 - a space named by the request path, once the session user's active membership in it has been read (see
   [Requests in a space](#requests-in-a-space));
+- a space named by the arguments of a `space.*` tool of a Semp chat, once the active `owner` membership of the run's
+  actor in it has been read;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
@@ -389,8 +403,9 @@ Only these sources may supply a tenant identity:
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
-field or model output is a claim by the caller and is never trusted, and so is a path segment other than the
-space id of a space-scoped path. Code never picks "the" user or
+field or model output is a claim by the caller and is never trusted, and so is a path segment. Two claims become a
+source once the membership listed above has been read: the space id of a space-scoped path and the space of a hand-off.
+Code never picks "the" user or
 tenant by earliest, first or `LIMIT 1`.
 
 ### Requests in a space

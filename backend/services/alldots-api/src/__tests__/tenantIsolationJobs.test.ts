@@ -46,6 +46,7 @@ import {
   createItemWithClient,
   createPendingApprovalRequest,
   createRelationWithClient,
+  createSempChatThread,
   createSpace,
   createTaskHostEventPutRouteHandler,
   createTasksDayRolloverAction,
@@ -68,6 +69,7 @@ import {
   recordPendingSentCopy,
   removeMailbox,
   resolveMailModuleIds,
+  resolveModuleAgentToolsForRun,
   recordHeartbeatFailure,
   registerCalendarFeedConsumer,
   requestTenantExport,
@@ -1568,6 +1570,46 @@ const cases: Record<string, TaskCase> = {
     },
     async expectDone(tenant) {
       await expectRows(tenant, "SELECT count(*)::int AS n FROM event_merge_proposals", [], [{ n: 0 }]);
+    },
+  },
+  [CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT]: {
+    tenancy: "tenant",
+    /** The tenant is the space and the actor's personal tenant in one, so both halves of the job act in it. */
+    async seed(tenant) {
+      const projectsId = await moduleDatabaseId(tenant, "projects");
+      const threadId = await inTenant(tenant, () => withTransaction(pool, createSempChatThread));
+      const project = await inTenant(tenant, () =>
+        chokePoint.createItem({ databaseId: projectsId, properties: { name: "Garden" } }),
+      );
+      // Raw SQL: no chat hands work to a project of its own tenant.
+      const { rows: handoffs } = await adminPool.query<{ id: string }>(
+        `INSERT INTO semp_space_handoffs (tenant_id, thread_id, space_tenant_id, project_item_id)
+         VALUES ($1, $2, $1, $3) RETURNING id`,
+        [tenant.tenantId, threadId, project.id],
+      );
+      const handoffId = str({ id: handoffs[0]?.id }, "id");
+      await inTenant(tenant, async () => {
+        const run = await createAgentRun(pool, {
+          projectItemId: project.id,
+          triggeredBy: "user",
+          task: "Plan the garden",
+          userId: tenant.userId,
+          handoffId,
+        });
+        await finishAgentRun(pool, run.id, "done", "Planned");
+      });
+      await discardQueuedJobs();
+      return { handoffId };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        `SELECT h.state, m.system_key, m.system_params ->> 'result' AS result
+           FROM semp_space_handoffs h LEFT JOIN semp_messages m ON m.thread_id = h.thread_id
+          WHERE h.id = $1`,
+        [str(payload, "handoffId")],
+        [{ state: "done", system_key: "handoff.outcome.done", result: "Planned" }],
+      );
     },
   },
   [CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY]: {
@@ -3192,6 +3234,59 @@ describe("background task isolation across two tenants: api runtime", () => {
         expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
       },
     );
+
+    it("sempSpaceHandoffReport tells the owner's chat from a job of the space, nobody from one of another space", async () => {
+      const projectsId = await moduleDatabaseId(spaceOfA, "projects");
+      const project = await inTenant(spaceOfA, () =>
+        chokePoint.createItem({ databaseId: projectsId, properties: { name: "Garden" } }),
+      );
+      const { call, threadId } = await inTenant(tenantA, async () => {
+        const thread = await withTransaction(pool, createSempChatThread);
+        const chatProjectId = await seededAlldotsProjectItemId(tenantA);
+        const chat = await createAgentRun(pool, {
+          projectItemId: chatProjectId,
+          threadId: thread,
+          triggeredBy: "user",
+          task: "chat",
+          userId: tenantA.userId,
+        });
+        const tools = await resolveModuleAgentToolsForRun(pool, await loadFullModuleRegistry(), chat.id, chatProjectId);
+        const start = tools.find((tool) => tool.name === "space.agentRun.start");
+        if (!start) throw new Error("The chat is offered no hand-off");
+        return { call: start.invoke, threadId: thread };
+      });
+      const started = await inTenant(tenantA, () =>
+        call({ spaceId: spaceOfA.tenantId, projectItemId: project.id, task: "Plan the garden" }),
+      );
+      expect(started.error).toBe(false);
+      const { handoffId } = z.object({ handoffId: z.uuid() }).parse(JSON.parse(started.result));
+      await inTenant(spaceOfA, async () => {
+        const runs = await rows(spaceOfA, "SELECT id FROM agent_runs WHERE handoff_id = $1", [handoffId]);
+        const [run] = z.array(z.object({ id: z.uuid() })).parse(runs);
+        if (!run) throw new Error("The hand-off started no run");
+        await finishAgentRun(pool, run.id, "done", "Planned");
+      });
+      await discardQueuedJobs();
+      const outcome = () =>
+        rows(tenantA, "SELECT system_key FROM semp_messages WHERE thread_id = $1 AND role = 'system'", [threadId]);
+      const everyone = [tenantA, tenantB, tenantZero, spaceOfA, spaceOfB];
+      const bystanders = everyone.filter((tenant) => tenant !== tenantA);
+      const reportIn = async (tenant: Tenant) => {
+        const jobKey = await runJobIn(tenant, CORE_TASK_NAMES.SEMP_SPACE_HANDOFF_REPORT, { handoffId });
+        expect(await jobOutcome(jobKey)).toEqual(COMPLETED);
+      };
+      const before = await Promise.all(everyone.map((tenant) => fingerprint(tenant)));
+
+      for (const tenant of [spaceOfB, tenantA, tenantB]) await reportIn(tenant);
+
+      expect(await Promise.all(everyone.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      const bystandersBefore = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+      await reportIn(spaceOfA);
+
+      expect(await outcome()).toEqual([{ system_key: "handoff.outcome.done" }]);
+      expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(bystandersBefore);
+    });
 
     describe("the calendar copies of a space's members", () => {
       const LUNCH = { name: "Lunch", date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" };

@@ -1626,5 +1626,5 @@ Rules recorded with these domains that apply more broadly:
 - **Semp problem episodes:** `semp_problem_occurrences` keeps one receipt per keyed occurrence of a problem
   (`semp/sempProblemsStore.ts`); a repeated key adds no count.
 - **Regenerated Semp replies:** `regenerateSempReply` (`semp/sempMessagesStore.ts`) replaces the latest done reply only
-  when it made no writes and precedes no compaction; the replaced turn's event range is hidden from the model via
-  `replaced_by_message_id`, never deleted.
+  when it made no writes, handed no work to a space and precedes no compaction; the replaced turn's event range is
+  hidden from the model via `replaced_by_message_id`, never deleted.

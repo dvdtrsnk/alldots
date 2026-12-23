@@ -751,6 +751,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.agent_run_read_allowances TO a
 -- agent_runs
 -- ----------------------------------------------------------------------------------------------------
 
+-- `handoff_id` names the `semp_space_handoffs` row that started a run of a space and has no key: the row is in the
+-- personal tenant of the run's actor.
 CREATE TABLE public.agent_runs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     project_item_id uuid,
@@ -773,6 +775,7 @@ CREATE TABLE public.agent_runs (
     attempt integer DEFAULT 1 NOT NULL,
     heartbeat_occurrence_id uuid,
     mcp_client_name text,
+    handoff_id uuid,
     CONSTRAINT agent_runs_attempt_check CHECK ((attempt >= 1)),
     CONSTRAINT agent_runs_error_code_check CHECK ((error_code = ANY (ARRAY['budgetExceeded'::text, 'modelError'::text, 'cancelled'::text, 'interrupted'::text, 'internal'::text]))),
     CONSTRAINT agent_runs_mcp_client_name_check CHECK (((mcp_client_name IS NULL) OR (char_length(mcp_client_name) <= 64))),
@@ -796,6 +799,8 @@ ALTER TABLE ONLY public.agent_runs ALTER COLUMN wake_seq SET DEFAULT nextval('pu
 
 ALTER TABLE ONLY public.agent_runs
     ADD CONSTRAINT agent_runs_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX agent_runs_handoff_uq ON public.agent_runs USING btree (tenant_id, handoff_id);
 
 CREATE INDEX agent_runs_heartbeat_id_idx ON public.agent_runs USING btree (heartbeat_id);
 
@@ -3281,6 +3286,37 @@ CREATE INDEX semp_problems_tenant_resolved_idx ON public.semp_problems USING btr
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.semp_problems TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- semp_space_handoffs
+-- ----------------------------------------------------------------------------------------------------
+
+-- A task a chat thread of the personal tenant handed to the agent of a project in a space its person owns.
+-- `space_tenant_id`, `project_item_id` and `agent_run_id` name rows of the space and have no key: the space is another
+-- tenant. `agent_run_id` is null until the run exists.
+CREATE TABLE public.semp_space_handoffs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    thread_id uuid NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    project_item_id uuid NOT NULL,
+    agent_run_id uuid,
+    state text DEFAULT 'starting'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT semp_space_handoffs_finished_check CHECK (((state = ANY (ARRAY['done'::text, 'error'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT semp_space_handoffs_run_check CHECK (((state = 'starting'::text) = (agent_run_id IS NULL))),
+    CONSTRAINT semp_space_handoffs_state_check CHECK ((state = ANY (ARRAY['starting'::text, 'running'::text, 'done'::text, 'error'::text])))
+);
+
+COMMENT ON TABLE public.semp_space_handoffs IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.semp_space_handoffs
+    ADD CONSTRAINT semp_space_handoffs_pkey PRIMARY KEY (tenant_id, id);
+
+CREATE INDEX semp_space_handoffs_thread_idx ON public.semp_space_handoffs USING btree (tenant_id, thread_id, created_at DESC, id DESC);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.semp_space_handoffs TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- semp_threads
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4474,6 +4510,12 @@ ALTER TABLE ONLY public.semp_problems
 ALTER TABLE ONLY public.semp_problems
     ADD CONSTRAINT semp_problems_user_id_tenant_fkey FOREIGN KEY (tenant_id, user_id) REFERENCES public.tenant_memberships(tenant_id, user_id);
 
+ALTER TABLE ONLY public.semp_space_handoffs
+    ADD CONSTRAINT semp_space_handoffs_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.semp_space_handoffs
+    ADD CONSTRAINT semp_space_handoffs_thread_id_fkey FOREIGN KEY (tenant_id, thread_id) REFERENCES public.semp_threads(tenant_id, id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.semp_threads
     ADD CONSTRAINT semp_threads_heartbeat_fkey FOREIGN KEY (tenant_id, heartbeat_id) REFERENCES public.project_heartbeats(tenant_id, id) ON DELETE RESTRICT;
 
@@ -5231,6 +5273,12 @@ ALTER TABLE public.semp_problems ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.semp_problems AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.semp_problems USING (true) WITH CHECK (true);
+
+ALTER TABLE public.semp_space_handoffs ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.semp_space_handoffs AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.semp_space_handoffs USING (true) WITH CHECK (true);
 
 ALTER TABLE public.semp_threads ENABLE ROW LEVEL SECURITY;
 
