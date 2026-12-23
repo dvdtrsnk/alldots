@@ -138,9 +138,11 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         changes.emit(Unit)
         runCurrent()
         vm.onAction(WakeSettingsAction.AddCode("3"))
+        assertTrue(vm.state.value.saving)
         read.complete(Unit)
         runCurrent()
 
+        assertFalse(vm.state.value.saving)
         assertEquals(WakeSettingsFailure.SAVE_FAILED, vm.state.value.failure)
         assertEquals(listOf("1"), vm.state.value.codes)
         vm.close()

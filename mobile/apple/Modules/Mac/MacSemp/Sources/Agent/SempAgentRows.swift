@@ -61,12 +61,12 @@ struct SempTaskRowView: View {
             return String(localized: "semp.agent.task.never", bundle: .module)
         }
         if task.lastFailed {
-            return String(
-                format: String(localized: "semp.agent.task.failed", bundle: .module),
-                locale: .current,
-                when,
-                task.lastErrorSummary ?? ""
-            )
+            guard let summary = task.lastErrorSummary else {
+                let format = String(localized: "semp.agent.task.failed.unexplained", bundle: .module)
+                return String(format: format, locale: .current, when)
+            }
+            let format = String(localized: "semp.agent.task.failed", bundle: .module)
+            return String(format: format, locale: .current, when, summary)
         }
         let key: String.LocalizationValue = task.lastWaiting ? "semp.agent.task.waiting" : "semp.agent.task.ok"
         return String(format: String(localized: key, bundle: .module), locale: .current, when)

@@ -13,17 +13,41 @@ extension ScreenStore where State == SleepState, Action == SleepAction {
         if let last = actions.last { send(last) { $0.saving } }
     }
 
-    /// Changes the settings with `action` and writes them at once: a page has no button that ends its editing. The
-    /// shared ViewModel takes no change of the settings while it writes, so one made then waits for it.
-    func setting(_ action: SleepAction) {
-        guard currentState.saving else { return write(action, .commitSettings) }
+    /// Changes the settings with `action` and writes them at once: a page has no button that ends its editing.
+    /// `action` is made when it is sent, so one that builds on the current state sees what the changes before it did.
+    func setting(_ action: @autoclosure @escaping () -> SleepAction) {
+        inTurn { self.write(action(), .commitSettings) }
+    }
+
+    /// Puts the night back to its plan.
+    func resetNight() {
+        inTurn { self.write(.resetNight) }
+    }
+
+    /// Runs `write` as soon as nothing is being written. The shared ViewModel takes neither a change of the settings
+    /// nor the way back to the plan while it writes, so one made then waits, in the order they were made. Every write
+    /// ends by the time limit of its request.
+    private func inTurn(_ write: @escaping @MainActor () -> Void) {
+        let store = ObjectIdentifier(self)
+        guard currentState.saving || SleepTurns.waiting[store] != nil else { return write() }
+        SleepTurns.waiting[store, default: []].append(write)
+        guard SleepTurns.waiting[store]?.count == 1 else { return }
         Task { @MainActor in
-            for _ in 0..<300 where currentState.saving {
-                try? await Task.sleep(for: .milliseconds(50))
+            while let next = SleepTurns.waiting[store]?.first {
+                while currentState.saving { try? await Task.sleep(for: .milliseconds(50)) }
+                next()
+                SleepTurns.waiting[store]?.removeFirst()
             }
-            write(action, .commitSettings)
+            SleepTurns.waiting[store] = nil
         }
     }
+}
+
+/// The changes that wait for a running write, by the store they belong to. The task that sends them keeps the store.
+@MainActor
+private enum SleepTurns {
+
+    static var waiting: [ObjectIdentifier: [@MainActor () -> Void]] = [:]
 }
 
 // MARK: - Failure

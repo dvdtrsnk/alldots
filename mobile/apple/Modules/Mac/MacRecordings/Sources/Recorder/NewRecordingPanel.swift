@@ -36,3 +36,10 @@ struct NewRecordingPanel: View {
         .onChange(of: center.take == nil) { _, isOver in if isOver, hasStarted { navigator.endCreate() } }
     }
 }
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.recorder = { _ in ScriptedRecorderScreenModel(state: RecorderState(phase: .recording)) }
+    return NewRecordingPanel(eventId: nil, models: models).frame(width: 420)
+}

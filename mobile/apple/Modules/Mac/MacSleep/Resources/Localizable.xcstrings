@@ -550,13 +550,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : " Připomenutí přípravy: %@."
+            "value" : "Připomenutí přípravy: %@."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : " Preparation reminder at %@."
+            "value" : "Preparation reminder at %@."
           }
         }
       }
@@ -758,13 +758,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Spánek je v kalendáři skrytý, proto tu nejsou žádné noci."
+            "value" : "Žádné noci. Ukážou se tu, když je plán spánku zapnutý a spánek je v kalendáři vidět."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sleep is hidden in the calendar, so there are no nights to show."
+            "value" : "No nights to show. They appear here while the sleep plan is on and sleep shows in the calendar."
           }
         }
       }

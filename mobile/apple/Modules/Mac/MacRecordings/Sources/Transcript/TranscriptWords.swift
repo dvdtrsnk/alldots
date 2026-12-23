@@ -324,5 +324,8 @@ private struct TranscriptSpeakerChoice: View {
             .macRow()
         }
         .buttonStyle(.plain)
+        // A change that runs would drop the choice.
+        .disabled(store.state.working)
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
     }
 }

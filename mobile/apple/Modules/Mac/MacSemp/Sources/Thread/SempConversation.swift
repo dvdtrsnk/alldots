@@ -88,6 +88,14 @@ private extension SempConversation {
 
     var state: SempThreadState { store.state }
 
+    func send(_ action: SempThreadAction) {
+        switch action {
+        case .askAgain, .decide, .runAgain: store.write(action)
+        // A message on its way is kept when the page goes away.
+        case .send, .resolveUnsent, .retry, .refresh, .toggleRun, .loadOlder, .dismiss, .open: store.send(action)
+        }
+    }
+
     var face: SempThreadFace {
         SempThreadFace(
             type: state.type, threadId: state.threadId, title: title,
@@ -130,12 +138,12 @@ private extension SempConversation {
         case .ready:
             VStack(spacing: 0) {
                 if let notice = state.notice {
-                    SempNoticeBar(notice: notice, send: store.send).frame(maxWidth: SempStyle.conversationWidth)
+                    SempNoticeBar(notice: notice, send: send).frame(maxWidth: SempStyle.conversationWidth)
                 }
                 timeline
                 VStack(spacing: 8) {
                     if let failure = state.actionFailure { actionFailure(failure) }
-                    SempComposer(state: state, draft: $draft, focus: composerFocus, send: store.send, attach: attach)
+                    SempComposer(state: state, draft: $draft, focus: composerFocus, send: send, attach: attach)
                         .overlay(alignment: .top) { SempToast(toast: toast).offset(y: -42) }
                 }
                 .frame(maxWidth: SempStyle.conversationWidth)
@@ -151,7 +159,7 @@ private extension SempConversation {
                 VStack(alignment: .leading, spacing: 0) {
                     if state.hasOlder { loadOlder }
                     header
-                    if state.entries.isEmpty, state.type == .chat { SempEmptyChat(send: store.send).padding(.top, 56) }
+                    if state.entries.isEmpty, state.type == .chat { SempEmptyChat(send: send).padding(.top, 56) }
                     entries
                     Color.clear.frame(height: 6).id(Self.end)
                 }
@@ -202,7 +210,7 @@ private extension SempConversation {
                 if let day = days[entry.id] { dayLine(day) }
                 SempEntryView(
                     entry: entry, isLast: entry.id == state.entries.last?.id, isAsking: state.isAsking,
-                    databaseKeys: keys, send: store.send
+                    databaseKeys: keys, send: send
                 )
             }
             .id(entry.id)
@@ -223,7 +231,7 @@ private extension SempConversation {
         switch state.type {
         case .item: SempSubjectHeader(subject: state.subject).padding(.bottom, 20)
         case .tick:
-            if let tick = state.tick { SempTickHeader(tick: tick, send: store.send).padding(.bottom, 20) }
+            if let tick = state.tick { SempTickHeader(tick: tick, send: send).padding(.bottom, 20) }
         case .chat: EmptyView()
         }
     }

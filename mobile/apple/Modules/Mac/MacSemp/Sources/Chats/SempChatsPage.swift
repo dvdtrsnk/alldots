@@ -31,3 +31,23 @@ struct SempChatsPage: View {
         })
     }
 }
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sempChats = {
+        ScriptedSempChatsScreenModel(state: SempChatsState(
+            phase: .ready, rows: [.preview], approvals: [.preview], approvalCount: 1
+        ))
+    }
+    return SempChatsPage(models: models).frame(width: 340, height: 520)
+}
+
+// MARK: - Preview state
+extension SempChatRow {
+
+    static let preview = SempChatRow(
+        id: "t1", type: .chat, title: "Plan for today", previewText: "Two meetings and a call.",
+        lastActivityAt: "2026-12-21T08:00:09Z"
+    )
+}

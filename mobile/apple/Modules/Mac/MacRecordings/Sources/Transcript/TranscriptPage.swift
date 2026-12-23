@@ -63,7 +63,7 @@ private extension TranscriptPage {
         case .loading: MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content:
-            if state.status == .done || !state.segments.isEmpty || !state.query.isEmpty {
+            if state.isFinished {
                 finished
                     .macNotice(failureText) { store.send(.dismissFailure) }
                     .safeAreaInset(edge: .bottom, spacing: 0) { TranscriptPlayerBar(store: store) }
@@ -142,7 +142,7 @@ private extension TranscriptPage {
             MacCommand(
                 "transcript.search", title: String(localized: "transcript.search", bundle: .module),
                 symbol: "magnifyingglass", menu: .edit, shortcut: MacShortcut("f"),
-                isEnabled: state.phase == .content
+                isEnabled: state.phase == .content && state.isFinished
             ) { search() },
             MacCommand(
                 "transcript.refresh", title: String(localized: "transcript.refresh", bundle: .module), menu: .view,
@@ -171,6 +171,13 @@ private extension TranscriptPage {
     }
 }
 
+// MARK: - Finished
+extension TranscriptState {
+
+    /// Whether there are words to show: the server is done, or a search left nothing of them.
+    var isFinished: Bool { status == .done || !segments.isEmpty || !query.isEmpty }
+}
+
 // MARK: - Store
 extension ScreenStore where State == TranscriptState, Action == TranscriptAction {
 
@@ -185,4 +192,25 @@ extension ScreenStore where State == TranscriptState, Action == TranscriptAction
     func skip(_ seconds: Double) {
         send(.seek(seconds: min(max(state.player.position + seconds, 0), length)))
     }
+}
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.transcript = { _ in
+        ScriptedTranscriptScreenModel(state: TranscriptState(
+            phase: .content, title: "Weekly planning", date: "2026-12-21T09:02:00Z", durationSeconds: 2_720,
+            status: .done, summary: "The release moves to January.", decisions: ["Release in January"],
+            actionItems: [TranscriptActionRow(
+                id: 1, text: "Send the plan", ownerLabel: "Eva", due: "2026-12-23", state: .open, isMine: false,
+                busy: false
+            )],
+            segments: [TranscriptSegmentRow(
+                index: 0, speaker: "s1", label: "Speaker 1", text: "Let us start with the release.", startsAt: 0,
+                mapped: false, active: true
+            )],
+            player: TranscriptPlayer(available: true, position: 12, duration: 2_720)
+        ))
+    }
+    return TranscriptPage(recordingId: "r1", models: models).frame(width: 960, height: 600)
 }

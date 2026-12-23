@@ -44,6 +44,13 @@ private extension SempStatusPage {
 
     var state: SempStatusState { store.state }
 
+    func send(_ action: SempStatusAction) {
+        switch action {
+        case .fix: store.write(action)
+        case .retry, .open, .toggleHistory: store.send(action)
+        }
+    }
+
     @ViewBuilder var content: some View {
         switch state.phase {
         case .loading: MacStatusView(.loading)
@@ -62,7 +69,7 @@ private extension SempStatusPage {
                     } content: {
                         ForEach(state.issues) { issue in
                             if issue.id != state.issues.first?.id { SempRowDivider() }
-                            SempIssueRow(issue: issue, symbol: state.symbol(of: issue), send: store.send)
+                            SempIssueRow(issue: issue, symbol: state.symbol(of: issue), send: send)
                         }
                     }
                 }
@@ -262,4 +269,24 @@ private struct SempIssueRow: View {
         case .mailbox: Text("semp.status.link.mailbox", bundle: .module)
         }
     }
+}
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sempStatus = {
+        ScriptedSempStatusScreenModel(state: SempStatusState(
+            phase: .ready,
+            issues: [SempIssue(
+                id: "i1", category: "mail", critical: true, title: "A mailbox needs a new sign-in",
+                text: "New mail does not arrive.", since: "2026-12-21T08:00:00Z", mergedCount: 1, projectName: nil,
+                fix: .retry, link: .mailbox, busy: false, fixFailed: false
+            )],
+            services: [
+                SempServiceRow(key: "mail", name: "Mail", failingSince: "2026-12-21T08:00:00Z", lastActivityAt: nil),
+                SempServiceRow(key: "agents", name: "Semp", failingSince: nil, lastActivityAt: "2026-12-21T09:00:00Z")
+            ]
+        ))
+    }
+    return SempStatusPage(models: models).frame(width: 720, height: 560)
 }

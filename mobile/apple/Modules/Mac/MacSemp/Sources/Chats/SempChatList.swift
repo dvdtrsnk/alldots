@@ -235,7 +235,7 @@ private extension SempChatList {
             SempApprovalRow(
                 item: item,
                 openAll: { store.send(.openApprovals) },
-                decide: { store.send(.decide(approvalId: item.id, approve: $0)) }
+                decide: { store.write(.decide(approvalId: item.id, approve: $0)) }
             )
         }
     }

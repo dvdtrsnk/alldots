@@ -168,3 +168,10 @@ private extension HabitPage {
         store.write(.complete(seriesId: habit.id))
     }
 }
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.habits = { ScriptedHabitsScreenModel(state: .preview) }
+    return HabitPage(seriesId: "s1", models: models).frame(width: 900, height: 620)
+}

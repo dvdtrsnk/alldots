@@ -17,7 +17,7 @@ enum HabitFormatting {
         format(day, .dateTime.weekday(.wide).day().month(.wide).year(), locale: locale)
     }
 
-    /// `Thu 3 Dec`, for a day named inside a sentence.
+    /// `Thu, 12/3`, for a day named inside a sentence.
     static func shortDay(_ day: String, locale: Locale = .current) -> String {
         format(day, .dateTime.weekday(.abbreviated).day().month(.defaultDigits), locale: locale)
     }
@@ -76,8 +76,14 @@ extension HabitRow {
     func spokenSummary(today: String) -> String {
         let weeks = 12
         let columns = HabitCalendar.columns(today: today, weeks: weeks, marks: HabitCalendar.marks(of: days))
-        let best = "\(String(localized: "habits.streak.best", bundle: .module)) \(bestStreak)"
-        let rate = "\(String(localized: "habits.rate", bundle: .module)) \(HabitFormatting.percent(rate30))"
+        let best = String(
+            format: String(localized: "habits.spoken.best", bundle: .module), locale: .current, bestStreak
+        )
+        let rate = String(
+            format: String(localized: "habits.spoken.rate", bundle: .module),
+            locale: .current,
+            HabitFormatting.percent(rate30)
+        )
         return [HabitFormatting.summary(columns), best, rate].joined(separator: ", ")
     }
 }

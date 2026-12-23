@@ -433,6 +433,38 @@
         }
       }
     },
+    "habits.spoken.best" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nejdelší série: %lld"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Best streak: %lld"
+          }
+        }
+      }
+    },
+    "habits.spoken.rate" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Úspěšnost za 30 dní: %@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Success rate over 30 days: %@"
+          }
+        }
+      }
+    },
     "habits.stop" : {
       "localizations" : {
         "cs" : {
@@ -550,13 +582,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld z %lld splněno"
+            "value" : "Dnes %1$lld z %2$lld splněno"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld of %lld done"
+            "value" : "Today %1$lld of %2$lld done"
           }
         }
       }

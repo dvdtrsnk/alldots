@@ -103,7 +103,7 @@ private extension SempRunPage {
         VStack(alignment: .leading, spacing: 10) {
             SempProblemLabel(summary)
             if canRetry {
-                Button { store.send(.retryRun) } label: {
+                Button { store.write(.retryRun) } label: {
                     HStack(spacing: 6) {
                         if state.retrying { ProgressView().controlSize(.mini) }
                         Text("semp.run.retry", bundle: .module)
@@ -264,4 +264,29 @@ private struct SempRunStep: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
+}
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sempRun = { _, _ in
+        ScriptedSempRunScreenModel(state: SempRunState(
+            phase: .ready,
+            run: SempRunView(
+                id: "r1", title: "Overview of the day", display: .error, trigger: .tick, threadId: "t1",
+                projectName: "Web", startedAt: "2026-12-21T08:00:00Z", durationMs: 4_100, approvalCount: 2,
+                pendingApprovalCount: 1, errorSummary: "The mailbox did not answer.", canRetry: true,
+                totalCostUsd: 0.021, costIsEstimate: false,
+                usage: [SempUsageRow(
+                    modelName: "Model", calls: 2, inputTokens: 12_000, outputTokens: 800, costUsd: 0.021
+                )]
+            ),
+            stepsPhase: .ready,
+            steps: [SempRunStepRow(
+                id: "s1", kind: .tool, state: .error, title: "Read the mail", summary: nil,
+                time: "2026-12-21T08:00:02Z", durationMs: 900
+            )]
+        ))
+    }
+    return SempRunPage(runId: "r1", messageId: nil, models: models).frame(width: 720, height: 760)
 }

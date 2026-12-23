@@ -12,7 +12,8 @@ struct SleepDial: View {
     // MARK: - Dependencies
     let draft: SleepDraft
     let send: (SleepAction) -> Void
-    /// Runs when a drag that moved the snake ends, or an accessibility adjustment moved it.
+    /// Runs when a drag that held the snake is over, also one the system interrupted, and when an accessibility
+    /// adjustment moved it.
     var onEnd: () -> Void = {}
 
     // MARK: - State
@@ -101,6 +102,7 @@ private extension SleepDial {
         )
         .pointerStyle(grab == nil ? .grabIdle : .grabActive)
         .gesture(dragGesture(geometry))
+        .onChange(of: grab == nil) { _, isOver in if isOver { onEnd() } }
     }
 
     func knob(_ symbol: String, minutes: Double, geometry: DialGeometry) -> some View {
@@ -124,7 +126,6 @@ private extension SleepDial {
                 send(.draft(.moveDial(held.handle, minutes: minutes)))
                 grab = held
             }
-            .onEnded { _ in onEnd() }
     }
 
     /// The two ends as adjustable elements for VoiceOver: swiping up or down moves the end by one step.

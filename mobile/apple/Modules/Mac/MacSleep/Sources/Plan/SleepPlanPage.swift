@@ -4,7 +4,8 @@ import MacKit
 import SwiftUI
 
 /// The sleep plan: its switch, the nights around today, the schedules with the editor of one, the goal and the
-/// preparation, the alarm and the triggers of Apple Shortcuts. Each change is written at once.
+/// preparation, the alarm and the triggers of Apple Shortcuts. A schedule is written with its
+/// own button, every other change at once.
 struct SleepPlanPage: View {
 
     // MARK: - Dependencies
@@ -142,4 +143,21 @@ private extension SleepPlanPage {
         .tint(.primary)
         .fixedSize()
     }
+}
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sleep = { _, _ in
+        ScriptedSleepScreenModel(state: SleepState(
+            phase: .ready,
+            shortcutTriggers: [.sleepModeOn(), SleepShortcutTrigger(anchor: .alarm, offsetMinutes: -15, code: "2A")],
+            goalOptions: [450, 480], reminderLeadOptions: [30, 60],
+            plans: [SleepPlanItem(
+                id: "p1", name: "Mon–Fri", wakeDays: [1, 2, 3, 4, 5], bedMinutes: 1_380, wakeMinutes: 405,
+                durationMinutes: 465, alarm: true
+            )]
+        ))
+    }
+    return SleepPlanPage(models: models).frame(width: 820, height: 900)
 }

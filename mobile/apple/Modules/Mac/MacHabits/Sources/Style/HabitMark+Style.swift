@@ -33,7 +33,7 @@ extension HabitMark {
 // MARK: - Cell
 extension HabitCalendar.Cell {
 
-    /// `Thursday 3 December 2026 · Done`.
+    /// `Thursday, December 3, 2026 · Done`.
     var summary: String {
         let state = mark?.name ?? String(localized: "habits.day.unscheduled", bundle: .module)
         return "\(HabitFormatting.longDay(date)) \u{00B7} \(state)"

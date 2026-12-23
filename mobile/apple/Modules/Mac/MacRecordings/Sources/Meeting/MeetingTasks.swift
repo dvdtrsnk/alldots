@@ -11,7 +11,7 @@ struct MeetingTasks: View {
     @ObservedObject var store: MeetingStore
 
     // MARK: - State
-    @State private var draft = ""
+    @State private var draft = MeetingTaskDraft()
     @FocusState private var isTyping: Bool
 
     // MARK: - Body
@@ -43,7 +43,7 @@ private extension MeetingTasks {
                 .foregroundStyle(.tertiary)
                 .frame(width: 18)
                 .accessibilityHidden(true)
-            TextField(text: $draft) { Text("meeting.newTask", bundle: .module) }
+            TextField(text: $draft.text) { Text("meeting.newTask", bundle: .module) }
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5))
                 .focused($isTyping)
@@ -59,17 +59,42 @@ private extension MeetingTasks {
     /// Keeps the keyboard, so that one task can follow another. A change that runs would drop the new one, so the
     /// text stays until it is over.
     func add() {
-        guard !store.state.working else { return }
-        store.write(.addTask(title: draft))
-        draft = ""
+        guard !store.currentState.working, let title = draft.send() else { return }
+        store.write(.addTask(title: title))
         isTyping = true
+        Task { @MainActor in
+            // Every request ends by its time limit.
+            while store.currentState.working { try? await Task.sleep(for: .milliseconds(50)) }
+            draft.finish(failed: store.currentState.writeFailure != nil)
+        }
     }
 
     var note: String {
         guard let project = store.state.projectName else {
             return String(localized: "meeting.tasks.noteNoProject", bundle: .module)
         }
-        return String(format: String(localized: "meeting.tasks.note", bundle: .module), project)
+        return String(format: String(localized: "meeting.tasks.note", bundle: .module), locale: .current, project)
+    }
+}
+
+/// The title of a new task while it is typed, and the one that is being added.
+struct MeetingTaskDraft {
+
+    var text = ""
+    private var sent: String?
+
+    /// Empties the field and hands over what to add; nil for an empty title.
+    mutating func send() -> String? {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        sent = text
+        text = ""
+        return sent
+    }
+
+    /// The task was added or not. A title that was not comes back, unless another one is typed by now.
+    mutating func finish(failed: Bool) {
+        if failed, text.isEmpty, let sent { text = sent }
+        sent = nil
     }
 }
 
@@ -94,27 +119,30 @@ private struct MeetingTaskLine: View {
             .disabled(!canToggle)
             .opacity(canToggle ? 1 : 0.4)
             .macHelp(Text("meeting.task.done", bundle: .module))
+            .accessibilityAddTraits(task.status == .done ? .isSelected : [])
             .accessibilityIdentifier(MacRecordingsIdentifiers.taskDonePrefix + task.id)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: task.title)
-                    .font(.system(size: 13.5))
-                    .strikethrough(task.status == .done)
-                    .foregroundStyle(task.status == .done ? .secondary : .primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let status {
-                    Text(verbatim: status)
-                        .font(MacTypography.caption)
-                        .foregroundStyle(task.status == .missed ? Theme.Colors.destructive : Color.secondary)
+            Button { send(.openTask(taskId: task.id)) } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: task.title)
+                        .font(.system(size: 13.5))
+                        .strikethrough(task.status == .done)
+                        .foregroundStyle(task.status == .done ? .secondary : .primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let status {
+                        Text(verbatim: status)
+                            .font(MacTypography.caption)
+                            .foregroundStyle(task.status == .missed ? Theme.Colors.destructive : Color.secondary)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .macRow()
-        .onTapGesture { send(.openTask(taskId: task.id)) }
         .accessibilityElement(children: .contain)
-        .accessibilityAction(.default) { send(.openTask(taskId: task.id)) }
         .accessibilityIdentifier(MacRecordingsIdentifiers.taskPrefix + task.id)
     }
 
@@ -127,8 +155,11 @@ private struct MeetingTaskLine: View {
         case .open, .done: return nil
         case .missed: return String(localized: "meeting.task.missed", bundle: .module)
         case .doneElsewhere:
-            return String(format: String(localized: "meeting.task.doneElsewhere", bundle: .module), detail)
-        case .moved: return String(format: String(localized: "meeting.task.moved", bundle: .module), detail)
+            return String(
+                format: String(localized: "meeting.task.doneElsewhere", bundle: .module), locale: .current, detail
+            )
+        case .moved:
+            return String(format: String(localized: "meeting.task.moved", bundle: .module), locale: .current, detail)
         }
     }
 }

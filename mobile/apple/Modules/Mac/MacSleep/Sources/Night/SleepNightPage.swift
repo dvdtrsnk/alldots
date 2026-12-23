@@ -180,7 +180,7 @@ private extension SleepNightPage {
     /// An edit that still waits to be written must not come after the way back to the plan.
     func reset() {
         edits = 0
-        store.write(.resetNight)
+        store.resetNight()
     }
 
     /// Whether the night follows its plan, differs from it or has none, and when the reminder comes.
@@ -192,7 +192,7 @@ private extension SleepNightPage {
                 SleepFormat.time($0)
             )
         }
-        return planHint + (reminder ?? "")
+        return [planHint, reminder].compactMap(\.self).joined(separator: " ")
     }
 
     var planHint: String {
@@ -202,4 +202,29 @@ private extension SleepNightPage {
         let key: String.LocalizationValue = night.changed ? "sleep.night.hint.changed" : "sleep.night.hint.plan"
         return String(format: String(localized: key, bundle: .module), locale: .current, name)
     }
+}
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sleep = { _, _ in ScriptedSleepScreenModel(state: .previewNight) }
+    return SleepNightPage(night: "2026-12-22", models: models).frame(width: 720, height: 560)
+}
+
+// MARK: - Preview state
+extension SleepState {
+
+    /// A night that differs from its plan.
+    static let previewNight = SleepState(
+        phase: .ready,
+        night: SleepNightItem(
+            night: "2026-12-22", planName: "Mon–Fri", bedMinutes: 1_380, wakeMinutes: 420, durationMinutes: 480,
+            alarm: true, changed: true, reminderMinutes: 1_350
+        ),
+        nightDraft: SleepDraft(
+            planId: nil, isNew: false, wakeDays: [], takenDays: [], bedMinutes: 1_380, wakeMinutes: 420,
+            durationMinutes: 480, goalDifferenceMinutes: 0, meetsGoal: true, alarm: true, canSave: true,
+            canDelete: false, stepMinutes: 5
+        )
+    )
 }

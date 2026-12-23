@@ -15,8 +15,7 @@ struct TranscriptPlayerBar: View {
     @ObservedObject var store: TranscriptStore
 
     // MARK: - State
-    /// Where the slider is held, until it is let go.
-    @State private var scrubbing: Double?
+    @State private var scrub = TranscriptScrub()
 
     // MARK: - Body
     var body: some View {
@@ -36,7 +35,7 @@ struct TranscriptPlayerBar: View {
 private extension TranscriptPlayerBar {
 
     var player: TranscriptPlayer { store.state.player }
-    var position: Double { scrubbing ?? player.position }
+    var position: Double { scrub.position ?? player.position }
 
     func bar(@ViewBuilder _ content: () -> some View) -> some View {
         HStack(spacing: 10, content: content)
@@ -64,14 +63,12 @@ private extension TranscriptPlayerBar {
         .buttonStyle(.macIcon)
         time(position).frame(minWidth: 46, alignment: .trailing)
         Slider(
-            value: Binding(get: { min(position, store.length) }, set: { scrubbing = $0 }),
+            value: Binding(get: { min(position, store.length) }, set: { seek(scrub.move(to: $0)) }),
             in: 0...max(store.length, 1)
         ) {
             Text("transcript.position", bundle: .module)
         } onEditingChanged: { isEditing in
-            guard !isEditing, let target = scrubbing else { return }
-            store.send(.seek(seconds: target))
-            scrubbing = nil
+            if isEditing { scrub.hold() } else { seek(scrub.letGo()) }
         }
         .labelsHidden()
         .controlSize(.small)
@@ -88,9 +85,36 @@ private extension TranscriptPlayerBar {
         .accessibilityIdentifier(MacRecordingsIdentifiers.rate)
     }
 
+    func seek(_ seconds: Double?) {
+        if let seconds { store.send(.seek(seconds: seconds)) }
+    }
+
     func time(_ seconds: Double, prefix: String = "") -> some View {
         Text(verbatim: prefix + RecordingFormatting.clock(Int(seconds)))
             .font(MacTypography.caption.monospacedDigit())
             .foregroundStyle(.secondary)
+    }
+}
+
+/// The slider of the player: held, it only shows where it is and the player goes there once it is let go; moved without
+/// being held, as by VoiceOver, it moves the player at once.
+struct TranscriptScrub {
+
+    private var isHeld = false
+    /// Where the held slider is.
+    private(set) var position: Double?
+
+    mutating func hold() { isHeld = true }
+
+    /// Where the player is to go now, if anywhere.
+    mutating func move(to seconds: Double) -> Double? {
+        guard isHeld else { return seconds }
+        position = seconds
+        return nil
+    }
+
+    mutating func letGo() -> Double? {
+        defer { self = TranscriptScrub() }
+        return position
     }
 }

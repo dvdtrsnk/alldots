@@ -199,3 +199,32 @@ extension View {
         }
     }
 }
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.habits = { ScriptedHabitsScreenModel(state: .preview) }
+    return HabitsPage(models: models).frame(width: 900, height: 520)
+}
+
+// MARK: - Preview state
+extension HabitsState {
+
+    /// A habit that waits for today and one that ended.
+    static let preview = HabitsState(phase: .content, today: "2026-12-22", habits: [
+        HabitRow(
+            id: "s1", name: "Read 20 pages", ended: false, currentStreak: 4, bestStreak: 21, doneCount: 96, rate30: 0.9,
+            rate90: 0.84, rateAll: 0.8, weekdayRates: [1, 0.9, 0.8, 0.9, 0.7, 0.5, 0.6], lastDoneOn: "2026-12-21",
+            todayMark: .pending, openDay: "2026-12-22", currentItemId: "t1",
+            days: [
+                HabitDayRow(date: "2026-12-19", mark: .missed), HabitDayRow(date: "2026-12-20", mark: .done),
+                HabitDayRow(date: "2026-12-21", mark: .done), HabitDayRow(date: "2026-12-22", mark: .pending)
+            ]
+        ),
+        HabitRow(
+            id: "s2", name: "Stretch", ended: true, currentStreak: 0, bestStreak: 5, doneCount: 12, rate30: nil,
+            rate90: 0.4, rateAll: 0.4, weekdayRates: Array(repeating: nil, count: 7), lastDoneOn: "2026-10-02",
+            todayMark: nil, openDay: nil, currentItemId: nil, days: []
+        )
+    ])
+}

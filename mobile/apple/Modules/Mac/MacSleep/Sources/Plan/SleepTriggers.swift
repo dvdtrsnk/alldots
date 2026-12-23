@@ -121,7 +121,7 @@ private extension SleepTriggers {
     func editor(_ editing: SleepTriggerEditing) -> some View {
         SleepTriggerEditor(
             editing: editing,
-            save: { replace(triggers.saving($0)) },
+            save: { trigger in replace { $0.saving(trigger) } },
             delete: { delete(editing.trigger) },
             close: { self.editing = nil }
         )
@@ -141,11 +141,12 @@ private extension SleepTriggers {
     }
 
     func delete(_ trigger: SleepShortcutTrigger) {
-        replace(triggers.removing(id: trigger.id))
+        replace { $0.removing(id: trigger.id) }
     }
 
-    func replace(_ triggers: [SleepShortcutTrigger]) {
-        store.setting(.triggers(.replace(triggers)))
+    /// The list is changed when its turn to be written comes, so that a change that waits keeps the one before it.
+    func replace(_ change: @escaping ([SleepShortcutTrigger]) -> [SleepShortcutTrigger]) {
+        store.setting(.triggers(.replace(change(store.currentState.shortcutTriggers))))
     }
 }
 

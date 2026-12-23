@@ -96,7 +96,7 @@ private extension SleepNights {
                 .padding(.leading, Self.hours)
             }
             .overlay {
-                // The calendar gives no nights while sleep is hidden in it.
+                // The nights are the calendar's, which has none while the plan is off or sleep is hidden in it.
                 if shown.isEmpty {
                     Text("sleep.nights.hidden", bundle: .module)
                         .font(MacTypography.body)

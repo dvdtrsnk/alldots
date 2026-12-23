@@ -248,3 +248,25 @@ private extension SempThreadPage {
         }
     }
 }
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sempThread = { _, _, _, _, _ in
+        ScriptedSempThreadScreenModel(state: SempThreadState(
+            phase: .ready, threadId: "t1", title: "Plan for today",
+            entries: [
+                SempEntry(id: "m1", role: .user, text: "What is today?", createdAt: "2026-12-21T08:00:00Z"),
+                SempEntry(
+                    id: "m2", role: .assistant, text: "Two **meetings** and a call.", canRegenerate: true,
+                    createdAt: "2026-12-21T08:00:09Z"
+                )
+            ]
+        ))
+    }
+    models.sempChats = {
+        ScriptedSempChatsScreenModel(state: SempChatsState(phase: .ready, rows: [.preview]))
+    }
+    models.sempBubble = { ScriptedSempBubbleScreenModel(state: SempBubbleState()) }
+    return SempThreadPage(place: .latest, models: models, showsChats: true).frame(width: 960, height: 600)
+}

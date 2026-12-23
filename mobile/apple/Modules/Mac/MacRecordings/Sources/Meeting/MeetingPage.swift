@@ -316,3 +316,20 @@ private struct MeetingRecording: View {
             .joined(separator: " \u{00B7} ")
     }
 }
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.meeting = { _ in
+        ScriptedMeetingScreenModel(state: MeetingState(
+            phase: .content, title: "Weekly planning", place: "Office", date: "2026-12-21", timeFrom: "10:00",
+            timeTo: "11:00", projectName: "Web", people: [MeetingPersonRow(id: "p1", name: "Eva")],
+            tasks: [
+                MeetingTaskRow(id: "t1", title: "Send the plan", status: .open, detail: nil, busy: false),
+                MeetingTaskRow(id: "t2", title: "Book a room", status: .done, detail: nil, busy: false)
+            ],
+            recordings: [.preview], transcriptsEnabled: true
+        ))
+    }
+    return MeetingPage(eventId: "e1", models: models).frame(width: 720, height: 700)
+}

@@ -529,6 +529,22 @@
         }
       }
     },
+    "semp.agent.task.failed.unexplained" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Naposledy %@ · selhala"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last run %@ · failed"
+          }
+        }
+      }
+    },
     "semp.agent.task.never" : {
       "localizations" : {
         "cs" : {

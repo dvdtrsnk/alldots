@@ -50,7 +50,7 @@ enum class WakeSettingsFailure {
 
 /**
  * [loaded] is whether [WakeSettingsAction.Load] read the settings from the server since this screen opened, [saving]
- * whether a change is being written.
+ * whether a change is being written or the alarms are brought in step with it.
  */
 data class WakeSettingsState(
     val requiresCode: Boolean = false,

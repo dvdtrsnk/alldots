@@ -52,6 +52,14 @@ private extension SempAgentPage {
 
     var state: SempProjectAgentState { store.state }
 
+    func send(_ action: SempProjectAgentAction) {
+        switch action {
+        case .setTool, .setTask, .resolveDrift: store.write(action)
+        // The instructions are kept by `SempInstructionsWork`.
+        case .saveSection, .retrySave, .retry, .openTask, .openRun, .dismissFailure: store.send(action)
+        }
+    }
+
     var breadcrumb: [MacCrumb] {
         guard let name = state.projectName, placement != .peek else { return [] }
         let project = MacDestination.project(id: projectId)
@@ -68,7 +76,7 @@ private extension SempAgentPage {
                     heading
                     if state.changeFailed { changeFailed }
                     if state.partialFailure { partialFailure }
-                    if let finding = state.finding { SempDriftCard(finding: finding, send: store.send) }
+                    if let finding = state.finding { SempDriftCard(finding: finding, send: send) }
                     instructions
                     if !state.servers.isEmpty { tools }
                     tasks
@@ -152,7 +160,7 @@ private extension SempAgentPage {
             }
             ForEach(state.tasks) { task in
                 if task.id != state.tasks.first?.id { SempRowDivider() }
-                SempTaskRowView(task: task, send: store.send)
+                SempTaskRowView(task: task, send: send)
             }
         }
     }
@@ -220,7 +228,7 @@ private extension SempAgentPage {
     func toolRow(_ tool: SempToolRow) -> some View {
         Toggle(isOn: Binding(
             get: { tool.granted },
-            set: { store.send(.setTool(registrationId: tool.registrationId, granted: $0)) }
+            set: { send(.setTool(registrationId: tool.registrationId, granted: $0)) }
         )) {
             HStack(spacing: 8) {
                 Text(verbatim: tool.label)
@@ -312,4 +320,23 @@ private struct SempDriftCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .sempCard(tint: color)
     }
+}
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sempProjectAgent = { _ in
+        ScriptedSempProjectAgentScreenModel(state: SempProjectAgentState(
+            phase: .ready, projectName: "Web",
+            sections: SempSections(purpose: "Help with the web.", allowed: "", notAllowed: "", general: ""),
+            servers: [SempToolServer(id: "s1", name: "Alldots", online: true, tools: [
+                SempToolRow(registrationId: "g1", label: "Create a task", requiresApproval: true, granted: true)
+            ])],
+            tasks: [SempTaskRow(
+                id: "h1", name: "Morning overview", ruleLabel: "Every day at 7:00", enabled: true, threadId: "t1",
+                lastAt: "2026-12-21T07:00:00Z", lastFailed: false, lastWaiting: false, lastErrorSummary: nil
+            )]
+        ))
+    }
+    return SempAgentPage(projectId: "p1", models: models).frame(width: 760, height: 860)
 }

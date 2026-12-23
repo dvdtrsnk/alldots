@@ -35,8 +35,7 @@ struct HabitsSummary: View {
     private var progress: String {
         if scheduled == 0 { return String(localized: "habits.summary.none", bundle: .module) }
         let format = String(localized: "habits.summary.progress", bundle: .module)
-        let today = String(localized: "habits.section.today", bundle: .module)
-        return "\(today) \(String(format: format, locale: .current, done, scheduled))"
+        return String(format: format, locale: .current, done, scheduled)
     }
 }
 

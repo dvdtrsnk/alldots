@@ -127,7 +127,7 @@ private extension SempApprovalsPage {
     }
 
     func card(_ item: SempApprovalItem) -> some View {
-        SempApprovalCard(item: item, decide: { store.send(.decide(approvalId: item.id, approve: $0)) }, details: {
+        SempApprovalCard(item: item, decide: { store.write(.decide(approvalId: item.id, approve: $0)) }, details: {
             details(item, isOpen: state.expanded.contains(item.id))
         })
         .overlay {
@@ -206,6 +206,28 @@ private extension SempApprovalsPage {
         guard !(NSApp.keyWindow?.firstResponder is any NSTextInputClient) else { return }
         let current = store.state.items.first { $0.id == cursor.current }
         guard let current, current.decision == .pending else { return }
-        store.send(.decide(approvalId: current.id, approve: approve))
+        store.write(.decide(approvalId: current.id, approve: approve))
     }
+}
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.sempApprovals = {
+        ScriptedSempApprovalsScreenModel(state: SempApprovalsState(
+            phase: .ready, items: [.preview], pendingCount: 1, expanded: ["a1"]
+        ))
+    }
+    return SempApprovalsPage(models: models).frame(width: 720, height: 520)
+}
+
+// MARK: - Preview state
+extension SempApprovalItem {
+
+    static let preview = SempApprovalItem(
+        id: "a1", descriptionKey: "approval.itemDelete",
+        descriptionParams: ["itemName": "Old plan", "databaseName": "tasks"], argumentKeys: ["itemId"],
+        risk: .irreversible, threadId: "t1", threadTitle: "Plan for today", requestedAt: "2026-12-21T08:00:09Z",
+        runId: "r1"
+    )
 }

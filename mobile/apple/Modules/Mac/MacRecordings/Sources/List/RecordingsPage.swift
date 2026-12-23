@@ -147,3 +147,21 @@ private extension RecordingsPage {
 
     func importFile(_ url: URL) { center.importFile(url, for: .noEvent, models: models, navigator: navigator) }
 }
+
+// MARK: - Preview
+#Preview {
+    let models = ScriptedScreenModelFactory()
+    models.recordings = {
+        ScriptedRecordingsScreenModel(state: RecordingsState(phase: .content, recordings: [.preview]))
+    }
+    return RecordingsPage(models: models).frame(width: 820, height: 420)
+}
+
+// MARK: - Preview state
+extension RecordingRow {
+
+    static let preview = RecordingRow(
+        id: "r1", name: "Weekly planning", date: "2026-12-21T09:02:00Z", durationSeconds: 2_720, status: .done,
+        pairing: .event, eventName: "Weekly planning", shortSummary: "The release moves to January.", processing: false
+    )
+}
