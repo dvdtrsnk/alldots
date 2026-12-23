@@ -116,7 +116,11 @@ class HttpMailSpaceRepositoryTest {
     @Test fun `any other failure keeps its kind`() = runTest {
         val cases = listOf(
             Triple(HttpStatusCode.Conflict, refused("upload_attach_conflict"), FailureKind.REJECTED),
-            Triple(HttpStatusCode.BadRequest, refused("validation_failed", """{"field":"name"}"""), FailureKind.REJECTED),
+            Triple(
+                HttpStatusCode.BadRequest,
+                refused("validation_failed", """{"field":"name"}"""),
+                FailureKind.REJECTED,
+            ),
             Triple(HttpStatusCode.BadGateway, "", FailureKind.UNAVAILABLE),
         )
         for ((status, body, kind) in cases) {

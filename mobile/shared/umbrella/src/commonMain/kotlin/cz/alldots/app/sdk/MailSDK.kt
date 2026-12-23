@@ -36,6 +36,7 @@ class MailSDK internal constructor(
         sharing: MailSpaceSharing,
     ) : this(HttpMailboxRepository(api), HttpMailRepository(api), api, sync, threadLists, undo, sharing)
 
+    @Suppress("LongParameterList") // One repository can be several ports of the mail screens.
     private constructor(
         mailboxes: HttpMailboxRepository,
         mail: HttpMailRepository,

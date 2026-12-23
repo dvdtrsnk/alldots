@@ -26,6 +26,7 @@ import kotlin.native.HiddenFromObjC
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
+@Suppress("LongParameterList") // Each repository the mail screens read and what they follow of the window.
 class MailViewModelFactory(
     private val mail: MailRepository,
     private val threadChanges: MailThreadChangesRepository,

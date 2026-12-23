@@ -10,11 +10,11 @@ import cz.alldots.app.domain.MailLinkBreaker
 import cz.alldots.app.domain.MailLinkKind
 import cz.alldots.app.domain.MailNamedRef
 import cz.alldots.app.domain.MailOutcome
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSummary
 import cz.alldots.app.domain.MailThreadChanges
 import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.MailThreadPage
-import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.request.HttpRequestData

@@ -31,9 +31,9 @@ import kotlinx.coroutines.launch
  *
  * A person who owns a space can link the thread to a project there and make a task or copy an attachment into it
  * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after
- * each of these that the server carried out or refused. A
- * space the person lost ([lostSpaces]) takes the link with it.
+ * each of these that the server carried out or refused. A space the person lost ([lostSpaces]) takes the link with it.
  */
+@Suppress("TooManyFunctions") // The one owner of the thread: each way it changes is a function.
 class MailThreadViewModel internal constructor(
     private val threadId: String,
     private val mail: MailRepository,
@@ -66,6 +66,7 @@ class MailThreadViewModel internal constructor(
         load(showWait = true)
     }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: MailThreadAction) {
         if (isClosed) return
         when (action) {

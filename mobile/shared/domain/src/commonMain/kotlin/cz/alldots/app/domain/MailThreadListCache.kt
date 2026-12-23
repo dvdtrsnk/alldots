@@ -10,9 +10,9 @@ val MailThreadSummary.key: MailThreadKey get() = MailThreadKey(lastMessageAt, th
 
 /**
  * The rows of one thread list view as the device knows them, with the cursors to go on from. [changesCursor] names the
- * server's state the rows show (`null` when the server named none; the list is then read again whole). [nextCursor] continues the list after the last page read; [windowEnd] is the key of
- * that page's last row, and only rows that sort before it belong to the list until the next page is read. Both are
- * `null` once the last page was read.
+ * server's state the rows show (`null` when the server named none; the list is then read again whole). [nextCursor]
+ * continues the list after the last page read; [windowEnd] is the key of that page's last row, and only rows that sort
+ * before it belong to the list until the next page is read. Both are `null` once the last page was read.
  */
 data class MailThreadList(
     val threads: List<MailThreadSummary>,

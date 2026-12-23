@@ -7,10 +7,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * The bodies a thread fetches from the mail provider and the attachments it saves into Files and copies into the space it
- * is linked to. Each message, each save and each copy keeps its own state in [fetches], which the thread lays over what
- * the server sent ([messageItems]), so none holds up another. [detail] and [expanded] read the thread the screen shows;
- * [copyAnswered] runs once the server carried out or refused a copy.
+ * The bodies a thread fetches from the mail provider and the attachments it saves into Files and copies into the space
+ * it is linked to. Each message, each save and each copy keeps its own state in [fetches], which the thread lays over
+ * what the server sent ([messageItems]), so none holds up another. [detail] and [expanded] read the thread the screen
+ * shows; [copyAnswered] runs once the server carried out or refused a copy.
  */
 internal class MailThreadFetchFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,

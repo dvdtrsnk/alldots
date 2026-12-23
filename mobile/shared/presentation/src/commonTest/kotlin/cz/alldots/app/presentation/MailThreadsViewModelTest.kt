@@ -571,7 +571,8 @@ class MailThreadsViewModelTest : MainDispatcherTest() {
             threads = MailCall(mailContent(mailPage()), mailContent(mailPage(mailThread(id = "t2")))),
         )
         val drafts = ScriptedMailDraftRepository()
-        val vm = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, mailSpaces(), changes)
+        val mailboxes = ScriptedMailboxRepository()
+        val vm = MailViewModelFactory(mail, mail, drafts, mailboxes, mail, mail, mailSpaces(), changes)
             .threadsViewModel(MailListStart())
         runCurrent()
         changes.emit(Unit)

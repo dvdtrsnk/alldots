@@ -22,10 +22,10 @@ import kotlinx.coroutines.launch
 
 /**
  * The thread list of the mail: all of it, the threads of a project, a folder or one mailbox, or those linked to a
- * project of a space the person owns. A change of the filter, the search or the context loads the list again and supersedes the load before it. While there is a
- * search the list is the answer of the mail search, which also asks each mailbox's provider
- * (see [MailThreadsState.remoteSearch]). Expected failures are state, cancellation is not. The facets of the filter
- * sheet and the mailboxes of the chips are secondary reads: a failure leaves the list as it is.
+ * project of a space the person owns. A change of the filter, the search or the context loads the list again and
+ * supersedes the load before it. While there is a search the list is the answer of the mail search, which also asks
+ * each mailbox's provider (see [MailThreadsState.remoteSearch]). Expected failures are state, cancellation is not. The
+ * facets of the filter sheet and the mailboxes of the chips are secondary reads: a failure leaves the list as it is.
  *
  * A list that is not a search shows the rows the device kept for its view first ([MailThreadsState.fromCache]), then
  * the server's: only the changes since the kept rows when it can tell them, else the first page ([lists]). A write of
@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
  * the mail accounts) refreshes the list once it has been quiet for [REMOTE_REFRESH_DELAY_MILLIS].
  */
 @OptIn(FlowPreview::class)
+@Suppress("LongParameterList") // Each repository the list reads and what it follows of the window.
 class MailThreadsViewModel internal constructor(
     private val mail: MailRepository,
     private val mailboxes: MailboxRepository,

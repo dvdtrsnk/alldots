@@ -17,10 +17,10 @@ private const val TASK_NAME_MAX_LENGTH = 500
 
 /**
  * The link of a thread to a project of a space the person owns, and the task they make there. [link] reads the link
- * of the shown thread, [linked] runs with its new link once the server wrote it, and [reread] reads the thread and the owned
- * spaces again. A
- * failure is state of the sheet it was asked from, or of the thread when that sheet is closed.
+ * of the shown thread, [linked] runs with its new link once the server wrote it, and [reread] reads the thread and the
+ * owned spaces again. A failure is state of the sheet it was asked from, or of the thread when that sheet is closed.
  */
+@Suppress("TooManyFunctions") // The one owner of the thread's link: each way it changes is a function.
 internal class MailThreadSpaceFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val threadId: String,

@@ -9,8 +9,8 @@ enum class MailListBox { INBOX, FLAGGED, SEMP_DRAFTS }
 
 /**
  * The thread list a screen starts with: everything of the person, or the threads of a project, a folder. The list of a
- * project holds the threads of its subprojects too unless [includeSubprojects] is `false`. [spaceProject] starts with the
- * threads linked to that project of a space, instead of those of a [projectId].
+ * project holds the threads of its subprojects too unless [includeSubprojects] is `false`. [spaceProject] starts with
+ * the threads linked to that project of a space, instead of those of a [projectId].
  */
 data class MailListStart(
     val projectId: String? = null,

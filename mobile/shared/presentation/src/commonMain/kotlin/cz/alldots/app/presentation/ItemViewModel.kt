@@ -85,6 +85,7 @@ class ItemViewModel internal constructor(
     override val lifelong: (ItemState) -> ItemState
         get() = { state -> state.inSpaceOf(access, readOnly) }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemAction) {
         if (isClosed) return
         if (readOnly && action.editsOthers()) return

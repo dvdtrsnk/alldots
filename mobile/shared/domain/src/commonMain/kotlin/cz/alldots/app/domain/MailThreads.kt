@@ -10,11 +10,11 @@ data class MailNamedRef(val id: String, val name: String)
 enum class MailBox { INBOX, FLAGGED, SEMP_DRAFTS }
 
 /**
- * What the thread list is asked for; [cursor] continues a list after the last thread of the page before. The threads
- * of a project include those of the projects below it unless [includeSubprojects] is `false`; the list, its changes and
- * its cached copy all follow it, so a list of one scope never takes the changes of the other. [spaceProject] narrows the
- * list to the threads linked to one project of a space, without those of the projects below it; the server takes it or
- * [projectId], never both.
+ * What the thread list is asked for; [cursor] continues a list after the last thread of the page before. The threads of
+ * a project include those of the projects below it unless [includeSubprojects] is `false`; the list, its changes and
+ * its cached copy all follow it, so a list of one scope never takes the changes of the other. [spaceProject] narrows
+ * the list to the threads linked to one project of a space, without those of the projects below it; the server takes it
+ * or [projectId], never both.
  */
 data class MailThreadQuery(
     val box: MailBox = MailBox.INBOX,

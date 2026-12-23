@@ -3,9 +3,9 @@ package cz.alldots.app.data
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.MailBox
 import cz.alldots.app.domain.MailNamedRef
+import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadKey
 import cz.alldots.app.domain.MailThreadList
-import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.MailThreadSummary
 import kotlinx.coroutines.test.StandardTestDispatcher
