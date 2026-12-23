@@ -65,6 +65,7 @@ extension SharedCalendarListScreenModel {
         case .refresh: SharedSDK.CalendarListActionRefresh.shared
         case .change(let change): Self.change(change)
         case .setAllHidden(let hidden): SharedSDK.CalendarListActionSetAllHidden(hidden: hidden)
+        case .showOnly(let id): SharedSDK.CalendarListActionShowOnly(calendarId: id)
         case .openDetail(let id): SharedSDK.CalendarListActionOpenDetail(calendarId: id)
         case .closeDetail: SharedSDK.CalendarListActionCloseDetail.shared
         case .add(let name): SharedSDK.CalendarListActionAdd(name: name)

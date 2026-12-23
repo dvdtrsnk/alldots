@@ -100,6 +100,11 @@ class CalendarListViewModelTest : MainDispatcherTest() {
         assertFalse(provider.canDelete)
         assertFalse(provider.readOnly)
         assertTrue(rows.getValue("o1").readOnly)
+        assertTrue(provider.takesNewEvents)
+        assertFalse(rows.getValue("o1").takesNewEvents, "It can only be read")
+        for (row in state.calendars.filter { it.group != CalendarGroup.ACCOUNT }) {
+            assertEquals(row.group == CalendarGroup.OWN, row.takesNewEvents, row.id)
+        }
         val recoloured = rows.getValue("g2")
         assertEquals("#FF3B30" to false, recoloured.color to recoloured.usesRemoteColor)
         assertEquals("#0B8043", recoloured.remoteColor)
@@ -212,6 +217,20 @@ class CalendarListViewModelTest : MainDispatcherTest() {
         act(vm, CalendarListAction.Retry)
         act(vm, CalendarListAction.SetAllHidden(false))
         assertTrue(catalog.calls.drop(before).none { it.startsWith("edit") })
+        vm.close()
+    }
+
+    @Test fun `show only shows one calendar and hides the others that are shown`() = runTest(dispatcher) {
+        catalog.calendars = catalog.calendars.map { it.copy(hidden = it.id == "work" || it.id == "feed") }
+        val vm = loaded()
+        act(vm, CalendarListAction.ShowOnly("work"))
+        val edits = catalog.calls.filter { it.startsWith("edit") }
+        assertEquals(listOf("edit work null null null false"), edits.filter { it.endsWith("false") })
+        assertEquals(catalog.calendars.size - 2, edits.count { it.endsWith("true") })
+        assertTrue(edits.none { it.startsWith("edit feed") })
+        catalog.calls.clear()
+        act(vm, CalendarListAction.ShowOnly("gone"))
+        assertTrue(catalog.calls.none { it.startsWith("edit") })
         vm.close()
     }
 

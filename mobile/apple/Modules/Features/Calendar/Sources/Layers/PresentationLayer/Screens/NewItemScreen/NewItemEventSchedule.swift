@@ -74,7 +74,7 @@ private extension NewItemEventSchedule {
         }
         NewItemDivider(inset: NewItemCard.rowPadding + NewItemCard.iconWidth + 12)
         NewItemRow(systemImage: "repeat", key: "newItem.repeat") {
-            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemOptions.eventRepeats)
+            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemRepeat.choices(for: .event))
         }
         if form.repeatRule != .never {
             NewItemDivider(inset: NewItemCard.rowPadding + NewItemCard.iconWidth + 12)

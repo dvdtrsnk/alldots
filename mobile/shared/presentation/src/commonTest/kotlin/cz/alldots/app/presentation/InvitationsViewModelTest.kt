@@ -56,6 +56,19 @@ class InvitationsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `an all-day invitation names its days and a timed one does not`() = runTest(dispatcher) {
+        val midnight = "2026-10-28T00:00:00.000Z"
+        repository.items = listOf(
+            invitation("i1").copy(allDay = true, startsAt = midnight, endsAt = "2026-10-30T00:00:00.000Z"),
+            invitation("i2"),
+        )
+        val vm = loaded()
+        val (allDay, timed) = vm.state.value.items
+        assertEquals("2026-10-28" to "2026-10-30", allDay.firstDay to allDay.lastDay)
+        assertEquals(null to null, timed.firstDay to timed.lastDay)
+        vm.close()
+    }
+
     @Test fun `opens on the answered ones when nothing waits`() = runTest(dispatcher) {
         repository.items = repository.items.map { it.copy(status = InvitationStatus.DECLINED) }
         val vm = loaded()
