@@ -111,21 +111,6 @@ export async function getSpaceHandoffOfThread(
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
-/** Whether the turn of the thread's latest reply handed work to a space; a hand-off is made while its reply runs. */
-export async function latestReplyHandedOff(
-  client: PoolClient,
-  threadId: string,
-  replyMessageId: string,
-): Promise<boolean> {
-  const { rows } = await client.query<{ handed_off: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1 FROM semp_space_handoffs h JOIN semp_messages m ON m.thread_id = h.thread_id
-        WHERE h.thread_id = $1 AND m.id = $2 AND h.created_at >= m.created_at) AS handed_off`,
-    [threadId, replyMessageId],
-  );
-  return requireSingleRow(rows, "reading the hand-offs of a Semp reply").handed_off;
-}
-
 /** Newest first. */
 export async function listSpaceHandoffsOfThread(
   client: Pool | PoolClient,

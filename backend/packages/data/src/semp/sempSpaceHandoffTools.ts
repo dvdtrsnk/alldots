@@ -177,14 +177,14 @@ function startRunInSpace(
 
 /**
  * After a start that threw: a lost connection can hide a commit, so the run of the hand-off is returned when the space
- * holds one, and the record is removed when it holds none. `null` also when that could not be read; the start's own
- * error is the one to report, so a failure here is logged.
+ * holds one. Without one the record is removed, and so it is when the person no longer owns the space, because a run
+ * there would be reported to its new owner. The record stays when the space could not be read, since a run may exist and
+ * report to it. The start's own error is the one to report, so a failure here is logged.
  */
 async function recoverStart(pool: Pool, userId: string, handoffId: string, spaceId: string): Promise<string | null> {
   try {
     const runs = await inOwnedSpace(pool, spaceId, userId, (client) => getAgentRunsOfHandoffs(client, [handoffId]));
-    if (runs === null) return null;
-    const run = runs.get(handoffId);
+    const run = runs?.get(handoffId);
     if (run) return run.id;
     await withTransaction(pool, (client) => deleteStartingSpaceHandoff(client, handoffId));
   } catch (error) {

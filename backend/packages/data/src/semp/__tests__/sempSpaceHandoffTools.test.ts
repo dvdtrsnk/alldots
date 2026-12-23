@@ -407,9 +407,13 @@ describe("space.agentRun.start", () => {
 });
 
 describe("a start whose transaction in the space fails", () => {
-  /** The pool with a connection that fails the first statement starting with `text`, before or after it ran. */
-  function poolFailingAt(text: string, when: "before" | "after"): Pool {
+  /**
+   * The pool with a connection that fails the run's INSERT or a statement after it that starts with `text`, once,
+   * before or after it ran. `beforeRecovery` runs when the next connection is taken.
+   */
+  function poolFailingAt(text: string, when: "before" | "after", beforeRecovery?: () => Promise<void>): Pool {
     let armed = true;
+    let recovery = beforeRecovery;
     const failing = (client: PoolClient): PoolClient =>
       new Proxy(client, {
         get(target, prop) {
@@ -431,7 +435,15 @@ describe("a start whose transaction in the space fails", () => {
     let insertedRun = false;
     return new Proxy(pool, {
       get(target, prop) {
-        if (prop === "connect") return async () => failing(await target.connect());
+        if (prop === "connect")
+          return async () => {
+            const run = armed ? undefined : recovery;
+            if (run) {
+              recovery = undefined;
+              await run();
+            }
+            return failing(await target.connect());
+          };
         const value: unknown = Reflect.get(target, prop, target);
         return typeof value === "function" ? value.bind(target) : value;
       },
@@ -451,6 +463,20 @@ describe("a start whose transaction in the space fails", () => {
     expect(await handoffs()).toEqual([]);
     expect(await runsOfSpaces()).toEqual([]);
     expect(await jobs()).toEqual([]);
+  });
+
+  it("leaves no record when the person lost the space before the failure was looked into", async () => {
+    const chat = await chatRunOf(owner);
+    const losing = poolFailingAt("INSERT INTO agent_runs", "before", () =>
+      transferSpaceOwnership(pool, { spaceId, actorUserId: owner.userId, newOwnerUserId: editor.userId }),
+    );
+    try {
+      await expect(startOn(losing, chat)).rejects.toThrow("connection lost");
+
+      expect(await handoffs()).toEqual([]);
+    } finally {
+      await transferSpaceOwnership(pool, { spaceId, actorUserId: editor.userId, newOwnerUserId: owner.userId });
+    }
   });
 
   it("answers the hand-off when the commit went through but its answer was lost", async () => {

@@ -11,10 +11,10 @@ import { publishSempThreadInvalidation } from "../realtimeHook.js";
 import { raiseAgentReplyProblem } from "./agentReplyProblems.js";
 import { enqueueSempMessage } from "./sempMessageQueue.js";
 import { sempMessageSearchVectorSql } from "./sempMessageSearch.js";
+import type { SempReplyStep } from "./sempReplySteps.js";
 import type { SempReplySummary } from "./sempReplySummary.js";
 import type { AgentRunErrorCode } from "../agentRuns/agentRunErrorCodes.js";
 import { parseSempReplyErrorCode, type SempReplyErrorParams } from "./sempReplyErrors.js";
-import { latestReplyHandedOff } from "./sempSpaceHandoffsStore.js";
 
 // A fixed SQL fragment; no caller input is interpolated.
 const MESSAGE_TOKEN = `jsonb_build_object('id', id, 'role', role, 'text', text, 'status', status,
@@ -379,9 +379,15 @@ export async function retrySempReply(
   return { messageId: assistantMessageId };
 }
 
+/** The model's name of `space.agentRun.start`. */
+const SPACE_HANDOFF_START_STEP = "space_agentRun_start";
+
+const handedWorkToSpace = (step: SempReplyStep) => step.toolName === SPACE_HANDOFF_START_STEP && step.status === "ok";
+
 /**
- * Non-empty stored `changes`, a stored step with an approval request, or a run approval request whose `toolCallId`
- * matches a stored step or a `tool_use` event in range (retention removes events, not steps).
+ * Non-empty stored `changes`, a stored step with an approval request, a stored step that handed work to a space, or a
+ * run approval request whose `toolCallId` matches a stored step or a `tool_use` event in range (retention removes
+ * events, not steps).
  */
 async function sempReplyWroteOrAsked(
   client: PoolClient,
@@ -389,7 +395,7 @@ async function sempReplyWroteOrAsked(
 ): Promise<boolean> {
   if (!Array.isArray(reply.changes) || reply.changes.length > 0) return true;
   const steps = parseStoredSempReplySteps(reply.steps) ?? [];
-  if (steps.some((step) => step.approvalRequestId !== undefined)) return true;
+  if (steps.some((step) => step.approvalRequestId !== undefined || handedWorkToSpace(step))) return true;
   const requested = await client.query<{ requested: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM approval_requests ar
@@ -416,7 +422,7 @@ async function sempReplyWroteOrAsked(
  * failing check raises `SempRegenerateRefusedError`:
  *
  * 1. `regenerate_not_latest`: not the latest message, not a `done` assistant reply, or no run range to hide.
- * 2. `regenerate_after_writes`: the turn wrote or asked to (`sempReplyWroteOrAsked`), or handed work to a space.
+ * 2. `regenerate_after_writes`: the turn wrote, asked to, or handed work to a space (`sempReplyWroteOrAsked`).
  * 3. `regenerate_after_compaction`: a later `compaction` event already folded the reply into a checkpoint.
  *
  * The new turn is enqueued in the same transaction. `replacedBy` is part of `getSempMessageToken`, so a live
@@ -441,13 +447,7 @@ export async function regenerateSempReply(
   const { agent_run_id: runId, event_from_id: fromId, event_to_id: toId } = message;
   if (status !== "done" || runId === null || fromId === null || toId === null) throw refuse("regenerate_not_latest");
   if (
-    (await sempReplyWroteOrAsked(client, {
-      ...message,
-      agent_run_id: runId,
-      event_from_id: fromId,
-      event_to_id: toId,
-    })) ||
-    (await latestReplyHandedOff(client, threadId, messageId))
+    await sempReplyWroteOrAsked(client, { ...message, agent_run_id: runId, event_from_id: fromId, event_to_id: toId })
   ) {
     throw refuse("regenerate_after_writes");
   }

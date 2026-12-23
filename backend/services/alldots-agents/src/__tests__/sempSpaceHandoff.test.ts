@@ -14,6 +14,7 @@ import {
   getDatabaseByModuleId,
   loadFullModuleRegistry,
   provisionTenant,
+  regenerateSempReply,
   sendSempMessage,
   withTransaction,
 } from "@alldots/data";
@@ -284,6 +285,22 @@ describe("a chat that hands work to a space", () => {
     expect(await handoffOf(threadId)).toMatchObject({ state: "error", agent_run_id: run.id });
     // Leaves no job of the run behind for the next test.
     await admin.query("DELETE FROM graphile_worker._private_jobs");
+  });
+
+  it("does not regenerate the reply whose turn handed the work over", async () => {
+    const threadId = await handOff("Once is enough");
+    const { rows } = await admin.query<{ id: string }>(
+      "SELECT id FROM semp_messages WHERE thread_id = $1 AND role = 'assistant'",
+      [threadId],
+    );
+    const [reply] = rows;
+    if (!reply) throw new Error("The chat has no reply");
+
+    await expect(
+      runInTenant(ownerTenantId, () =>
+        withTransaction(pool, (client) => regenerateSempReply(client, threadId, reply.id)),
+      ),
+    ).rejects.toMatchObject({ code: "regenerate_after_writes" });
   });
 
   it("tells the chat the rules of a hand-off", async () => {

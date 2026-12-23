@@ -636,8 +636,8 @@ grants, as any run of the space does (*Agents of a space project*).
   space with its `agentRun` job on the space's agent lane, and the run's id on the record (`running`). The run carries
   the record's id in `agent_runs.handoff_id`, and its `task` is what Semp wrote, which the members of the space can read.
   When the second transaction fails, the space is read again: a run it holds after all is a started hand-off, and
-  without one the record is removed. A `starting` record without a run stays when that read or removal fails, when the
-  person has lost the space meanwhile, or when the process dies in between.
+  without one, or when the person has lost the space meanwhile, the record is removed. A `starting` record without a run
+  stays only when that read or removal fails or the process dies in between.
 - **Report.** The transaction that ends a run with a `handoff_id` queues `sempSpaceHandoffReport` in the space
   (`finishAgentRun`), whoever ends it. In a space that is being deleted the job does nothing, as every tenant job
   there. Otherwise it reads the outcome in the space and, in one transaction of the personal tenant of the run's actor,

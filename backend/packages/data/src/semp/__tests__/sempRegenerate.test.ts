@@ -22,7 +22,6 @@ import {
   retrySempReply,
   startSempMessageTurn,
 } from "../sempMessagesStore.js";
-import { insertSpaceHandoff } from "../sempSpaceHandoffsStore.js";
 import {
   assistantEvent,
   createFixtureItem,
@@ -97,14 +96,6 @@ async function playAnswer(text: string, reuse: { threadId?: string; runId?: stri
   const turn = await playTurn(setup, answerOf(text), reuse);
   await finishPlayedTurn(setup, turn, "done");
   return turn;
-}
-
-function handOff(threadId: string): Promise<string> {
-  return runInTenant(setup.tenant, () =>
-    withTransaction(setup.runtime, (client) =>
-      insertSpaceHandoff(client, { threadId, spaceTenantId: randomUUID(), projectItemId: randomUUID() }),
-    ),
-  );
 }
 
 function reportHandoff(threadId: string, agentRunId: string): Promise<void> {
@@ -386,15 +377,34 @@ describe("regenerating a Semp reply (issue gh-1930)", () => {
       await expectRefused(turn.threadId, turn.messageId, "regenerate_after_writes");
     });
 
-    it("refuses a reply whose turn handed work to a space, but not a later one that handed over nothing", async () => {
-      const turn = await playAnswer("handed over");
-      await handOff(turn.threadId);
+    /** A turn that called `space.agentRun.start`. */
+    async function playHandOff(error: boolean): Promise<PlayedTurn> {
+      const call = { toolCallId: "h-1", name: "space_agentRun_start" };
+      const turn = await playTurn(setup, [
+        userMessageEvent(),
+        turnStartEvent(1),
+        toolUseEvent(call, 2),
+        toolResultEvent(call, 3, { details: { error } }),
+        assistantEvent("handed over", 4),
+        turnEndEvent(5),
+      ]);
+      await finishPlayedTurn(setup, turn, "done");
+      return turn;
+    }
 
+    it("refuses a reply whose turn handed work to a space, but not the next one, which handed over nothing", async () => {
+      const turn = await playHandOff(false);
       await expectRefused(turn.threadId, turn.messageId, "regenerate_after_writes");
 
-      const later = await playAnswer("something else", { threadId: turn.threadId, runId: turn.runId });
+      const next = await playAnswer("something else", { threadId: turn.threadId, runId: turn.runId });
       await reportHandoff(turn.threadId, randomUUID());
-      expect((await regenerate(later.threadId, later.messageId)).messageId).toEqual(expect.any(String));
+
+      expect((await regenerate(next.threadId, next.messageId)).messageId).toEqual(expect.any(String));
+    });
+
+    it("regenerates a reply whose hand-off was refused", async () => {
+      const turn = await playHandOff(true);
+      expect((await regenerate(turn.threadId, turn.messageId)).messageId).toEqual(expect.any(String));
     });
 
     it("refuses a reply stored without its list of changes, because it is not known to have made none", async () => {
