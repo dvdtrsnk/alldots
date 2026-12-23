@@ -1,9 +1,11 @@
 // The provider fields of a synced Event: its own zone, a raw RRULE with its exceptions, and the original start an
 // override replaces. The calendar sync and the calendar binding write them; the calendar module derives writes of its own:
-// it clears the raw rule when the user edits `recurrence`, copies the zone of a series onto an occurrence item it
-// materializes and onto the new series of a split, the original start onto an override, and the exception days a split
-// takes along onto its new series. `cancelled` is written by the calendar sync and copied onto a materialized occurrence.
+// it clears the raw rule when the user edits `recurrence`, gives the exception dates the new start time a series is
+// moved to, copies the zone of a series onto an occurrence item it materializes and onto the new series of a split, the
+// original start onto an override, and the exception days a split takes along onto its new series. `cancelled` is
+// written by the calendar sync and copied onto a materialized occurrence.
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isDeepStrictEqual } from "node:util";
 import { DateTime, IANAZone } from "luxon";
 import { instantToWallClock, wallClockToInstant } from "../calendarTime.js";
 import { z } from "zod";
@@ -136,6 +138,16 @@ export function formatLocalStart(start: { date: string; time: string | null }): 
   return start.time === null ? start.date : `${start.date}T${start.time}`;
 }
 
+/** The day of a local start. */
+export function dayOfStart(start: LocalStart): string {
+  return start.slice(0, 10);
+}
+
+/** The days `starts` name, each once and in their order, as starts at `time`; `null` for days alone. */
+export function startsAt(starts: readonly LocalStart[], time: string | null): LocalStart[] {
+  return [...new Set(starts.map(dayOfStart))].map((date) => formatLocalStart({ date, time }));
+}
+
 function assertValue(key: (typeof SYNCED_EVENT_PROPERTY_KEYS)[number], value: unknown): void {
   if (value === null) return;
   const valid =
@@ -239,9 +251,18 @@ export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, prop
   assertRowShape(properties);
 };
 
+/** Whether the write moves the start time of the series and gives its `exceptionDates` just that time. */
+function takesNewStartTime(propertiesPatch: Record<string, unknown>, written: Record<string, unknown>): boolean {
+  const starts = readExceptionDates(propertiesPatch[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  const time = readTime(written.timeFrom ?? null, "timeFrom");
+  if (starts === null || time === undefined || !Object.hasOwn(propertiesPatch, "timeFrom")) return false;
+  return isDeepStrictEqual(starts, startsAt(starts, time));
+}
+
 /**
- * Only the calendar sync and the calendar binding name the provider fields on an update, except the raw rule and its exceptions cleared
- * together with a `recurrence` edit (`syncedRecurrenceTransform`).
+ * Only the calendar sync and the calendar binding name the provider fields on an update, except what the calendar
+ * module's transforms add to another writer's: the raw rule and its exceptions cleared together with a `recurrence` edit
+ * (`syncedRecurrenceTransform`), and the exceptions at a new start time (`exceptionStartTransform`).
  */
 export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item, propertiesPatch, writer }) => {
   if (!isEventsDatabase(database)) return;
@@ -250,11 +271,14 @@ export const syncedEventItemUpdateHook: ItemUpdateHook = async ({ database, item
   if (keys.length === 0) return;
   if (!isProviderFieldWriter(writer)) {
     const clearsRule = Object.hasOwn(propertiesPatch, EVENT_RECURRENCE_PROPERTY_KEY);
+    const isCleared = (key: string): boolean =>
+      clearsRule &&
+      propertiesPatch[key] === null &&
+      (key === EVENT_RECURRENCE_RULE_PROPERTY_KEY || key === EVENT_EXCEPTION_DATES_PROPERTY_KEY);
     const refused = keys.find(
       (key) =>
-        !clearsRule ||
-        propertiesPatch[key] !== null ||
-        (key !== EVENT_RECURRENCE_RULE_PROPERTY_KEY && key !== EVENT_EXCEPTION_DATES_PROPERTY_KEY),
+        !isCleared(key) &&
+        !(key === EVENT_EXCEPTION_DATES_PROPERTY_KEY && takesNewStartTime(propertiesPatch, item.properties)),
     );
     if (refused !== undefined) throw ownerViolation(refused);
   }
@@ -302,3 +326,21 @@ export const prepareSyncedRecurrence: ItemPreWritePreparation = async ({ stored,
   patch: clearRawRule(stored?.properties, patch),
   deferredKeys: [],
 });
+
+/**
+ * A new start time of a series made here (another time, timed to all-day or back) is the new time of its
+ * `exceptionDates`, so that a raw rule and the provider, which compare the exact start, keep excluding the days. The
+ * calendar sync and the calendar binding write the list themselves.
+ */
+export const exceptionStartTransform: ItemPreWriteTransform = async ({ stored, patch, writer }) => {
+  if (stored === null || isProviderFieldWriter(writer) || !Object.hasOwn(patch, "timeFrom")) return patch;
+  if (Object.hasOwn(patch, EVENT_EXCEPTION_DATES_PROPERTY_KEY)) return patch;
+  const starts = readExceptionDates(stored.properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  const time = readTime(patch.timeFrom ?? null, "timeFrom");
+  if (starts === null || starts.length === 0 || time === undefined) return patch;
+  if (time === (readTime(stored.properties.timeFrom ?? null, "timeFrom") ?? null)) return patch;
+  return { ...patch, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: startsAt(starts, time) };
+};
+
+/** A prepared proposal names the edited time alone; the write that executes it moves the exceptions stored then. */
+export const prepareExceptionStart: ItemPreWritePreparation = async ({ patch }) => ({ patch, deferredKeys: [] });

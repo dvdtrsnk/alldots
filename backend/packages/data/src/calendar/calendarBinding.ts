@@ -57,7 +57,7 @@ import {
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
 import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
-import { exceptionDatesWith, namesStart, readCancelledStarts } from "./cancelledOccurrences.js";
+import { exceptionDatesWith, namesStart, readCancelledDays } from "./cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { logger } from "./logger.js";
@@ -82,7 +82,6 @@ import {
   EVENT_TIME_ZONE_PROPERTY_KEY,
   readExceptionDates,
   SYNCED_EVENT_PROPERTY_KEYS,
-  type LocalStart,
 } from "./syncedEventFields.js";
 
 export const EVENT_NOT_ATTACHABLE_REASONS = [
@@ -154,8 +153,8 @@ interface AttachPlan {
   master: PlannedEvent;
   /** The series' live exceptions, by id. */
   exceptions: PlannedEvent[];
-  /** The starts of the days the member cancelled, whose trashed items stay behind (`readCancelledStarts`). */
-  cancelledStarts: LocalStart[];
+  /** The days the member cancelled, whose trashed items stay behind (`readCancelledDays`). */
+  cancelledDays: string[];
 }
 
 /** The attempts of one request, or of one run of the pairing job, to finish an attach. */
@@ -302,8 +301,8 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
     throw new EventNotAttachableError("invitation");
   }
   if (await hasLinkedContent(client, ids.eventsDatabaseId, allIds)) throw new EventNotAttachableError("linkedContent");
-  const cancelledStarts = await readCancelledStarts(client, ids.eventsDatabaseId, item);
-  return { calendarItemId: remote.calendarItemId, master, exceptions, cancelledStarts };
+  const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, item);
+  return { calendarItemId: remote.calendarItemId, master, exceptions, cancelledDays };
 }
 
 interface SpaceEventContent {
@@ -355,20 +354,20 @@ function spaceEventContent(
 }
 
 /** The content of the series master or single Event: a day the member cancelled is an exception date of the space's. */
-function spaceMasterContent({ master, cancelledStarts }: AttachPlan, privateDetails: boolean): SpaceEventContent {
+function spaceMasterContent({ master, cancelledDays }: AttachPlan, privateDetails: boolean): SpaceEventContent {
   const content = spaceEventContent(master, null, privateDetails);
-  if (cancelledStarts.length === 0) return content;
-  const exceptionDates = exceptionDatesWith(master.item.properties, cancelledStarts);
+  if (cancelledDays.length === 0) return content;
+  const exceptionDates = exceptionDatesWith(master.item.properties, cancelledDays);
   return {
     ...content,
     properties: { ...content.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates },
   };
 }
 
-/** Whether the provider's version the last sync or push stored misses a day the member cancelled. */
-function hasUnsentCancellation({ master, cancelledStarts }: AttachPlan): boolean {
+/** Whether the provider's version the last sync or push stored misses a day the space's series leaves out. */
+function hasUnsentCancellation({ master, cancelledDays }: AttachPlan): boolean {
   const sent = readExceptionDates(snapshotFields(master.baseSnapshot).exceptionDates) ?? [];
-  return cancelledStarts.some((start) => !namesStart(sent, start));
+  return exceptionDatesWith(master.item.properties, cancelledDays).some((start) => !namesStart(sent, start));
 }
 
 interface SpaceWrite {
@@ -824,8 +823,8 @@ async function moveToSpace(
     throw attachOutdated();
   }
   // Cancelling an occurrence takes the series row first, which is held here.
-  const cancelledStarts = await readCancelledStarts(client, ids.eventsDatabaseId, plan.master.item);
-  if (!isDeepStrictEqual(cancelledStarts, plan.cancelledStarts)) throw attachOutdated();
+  const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, plan.master.item);
+  if (!isDeepStrictEqual(cancelledDays, plan.cancelledDays)) throw attachOutdated();
   if ((await eventKeepsDetailsPrivate(client, spaceId, eventId)) !== privateDetails) throw attachOutdated();
   const binding = await getSpaceEventBindingById(client, spaceId, bindingId, { lock: "share" });
   if (binding?.state !== "active" || binding.role !== "sourceOfTruth" || binding.userId !== userId) {
@@ -996,8 +995,11 @@ export async function removePersonalItems(
   const { rows } = await client.query<{ cutoff: Date }>("SELECT now() + interval '1 second' AS cutoff");
   const cutoff = rows[0]?.cutoff;
   if (cutoff === undefined) throw new Error("The database returned no time");
+  // All are trashed before the first is purged, so that no series takes over the day of an occurrence removed with it.
   for (const itemId of itemIds) {
     await itemDeleteWithClient(client, databaseId, itemId, { queueAffinity, writer: CALENDAR_BINDING_WRITER });
+  }
+  for (const itemId of itemIds) {
     await lockTrashedItemBefore(client, databaseId, itemId, cutoff);
     if (await hasPageContentLocked(client, itemId)) throw contentFound();
     await purgeTrashedSubtreeWithClient(client, itemId, cutoff);

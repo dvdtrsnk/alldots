@@ -336,8 +336,7 @@ describe("matching a recording to a virtual occurrence of a recurring Event (iss
       );
 
       const excluded = await f.match(await f.transcript(WEDNESDAY_9_01));
-      expect(excluded).not.toMatchObject({ outcome: "matched" });
-      expect(excluded).not.toMatchObject({ outcome: "ambiguous" });
+      expect(excluded).toBe("suggested");
       expect(await f.match(await f.transcript("2026-10-15T07:01:00.000Z"))).toEqual({
         outcome: "ambiguous",
         candidates: [{ seriesId: series.id, occurrenceDate: "2026-10-15" }],

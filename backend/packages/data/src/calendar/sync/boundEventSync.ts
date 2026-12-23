@@ -42,13 +42,19 @@ import {
 } from "../calendarBindingStore.js";
 import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
+import {
+  EVENT_RECURRENCE_END_PROPERTY_KEY,
+  EVENT_RECURRENCE_PROPERTY_KEY,
+  rruleOfEventRecurrence,
+} from "../eventRecurrenceRule.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
   EVENT_CANCELLED_PROPERTY_KEY,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   readEventTimeZone,
+  readExceptionDates,
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "../syncedEventFields.js";
 import { TIMELINE_VISIBILITY_KEY } from "../timelineVisibilityKeys.js";
@@ -60,6 +66,7 @@ import {
   type PendingBoundEventPush,
 } from "./boundEventPushStore.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
+import { mergeExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
   boundProviderChanges,
@@ -245,21 +252,50 @@ function dropUnshared(properties: Record<string, unknown>, privateDetails: boole
   if (privateDetails) for (const key of PRIVATE_DETAIL_KEYS) delete properties[key];
 }
 
+/** What makes the provider's change one of the days a series leaves out, or of the start time they are named by. */
+const EXCEPTION_DATES_INPUT_KEYS = [
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  "timeFrom",
+] as const;
+
 /**
- * What to write to the space Event: what the provider changed, its schedule whole, that the Event does not hold
- * already.
+ * The `exceptionDates` of the space series after a provider's change: its list merged by day with the one the Event
+ * holds, which can name days this provider has not been told of. The held list stays when it names the same starts.
+ */
+function mergedExceptionDates(
+  fields: RemoteEventFields,
+  base: Record<string, unknown>,
+  current: Record<string, unknown>,
+  timeFrom: string | null,
+): string[] | null {
+  const held = readExceptionDates(current[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  const recurrence = current[EVENT_RECURRENCE_PROPERTY_KEY] ?? null;
+  const recurrenceRule =
+    text(current[EVENT_RECURRENCE_RULE_PROPERTY_KEY]) ??
+    (recurrence === null ? null : rruleOfEventRecurrence(recurrence));
+  const merged = mergeExceptionDates(base, { exceptionDates: held, recurrenceRule }, fields, timeFrom);
+  return isDeepStrictEqual(new Set(held ?? []), new Set(merged ?? [])) ? held : merged;
+}
+
+/**
+ * What to write to the space Event: what the provider changed, its schedule whole and its `exceptionDates` merged with
+ * the Event's, that the Event does not hold already.
  */
 function spacePatch(
   change: Extract<BoundChange, { kind: "update" }>,
   current: Record<string, unknown>,
 ): Record<string, unknown> {
   const { row, binding } = change.live;
-  const patch = boundProviderChanges(
-    change.event.fields,
-    snapshotFields(row.baseSnapshot),
-    seriesRemoteIdOf(row) !== null,
-  );
+  const { fields } = change.event;
+  const base = snapshotFields(row.baseSnapshot);
+  const isException = seriesRemoteIdOf(row) !== null;
+  const patch = boundProviderChanges(fields, base, isException);
   dropUnshared(patch, binding.privateDetails);
+  if (!isException && EXCEPTION_DATES_INPUT_KEYS.some((key) => Object.hasOwn(patch, key))) {
+    const timeFrom = Object.hasOwn(patch, "timeFrom") ? fields.timeFrom : text(current.timeFrom);
+    patch[EVENT_EXCEPTION_DATES_PROPERTY_KEY] = mergedExceptionDates(fields, base, current, timeFrom);
+  }
   if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) {
     Object.assign(patch, clearsRecurrenceReplacedByProviderRule(current));
   }

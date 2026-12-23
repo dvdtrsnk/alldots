@@ -23,6 +23,7 @@ import type { Weekday } from "../tasks/taskRecurrenceRule.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { readActiveBinding } from "./boundEventWriteGuard.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
+import { exceptionDatesWith, occurrenceDayOf, readCancelledDays } from "./cancelledOccurrences.js";
 import { createEventInCalendar } from "./defaultCalendarCreateHook.js";
 import {
   copiedEndDate,
@@ -45,11 +46,11 @@ import { isInAccountCalendar } from "./materializeEventOccurrence.js";
 import { refreshSeriesNextOccurrenceDate } from "./nextOccurrenceSeriesHooks.js";
 import { shiftDays } from "./recurrenceExpansion.js";
 import {
+  dayOfStart,
   EVENT_CANCELLED_PROPERTY_KEY,
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
-  readExceptionDates,
   SPLIT_COPIED_KEYS,
   withKeysCopiedFromSeries,
   type LocalStart,
@@ -119,14 +120,6 @@ function notFound(seriesId: string): NotFoundError {
   return new NotFoundError(`Series ${seriesId} not found`);
 }
 
-/** The day an occurrence item stands for: its `occurrenceDate`, else the day of the original start it names. */
-function occurrenceDayOf({ properties }: OccurrenceRow): string | null {
-  const day = properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
-  if (isCalendarDate(day)) return day;
-  const start = properties[EVENT_RECURRENCE_ID_PROPERTY_KEY];
-  return typeof start === "string" ? start.slice(0, 10) : null;
-}
-
 /**
  * The first rule day on or after the series' `date` that its `exceptionDates` do not name, or that they name and a live
  * occurrence item stands in for. Its `recurrenceEnd` is not judged.
@@ -141,7 +134,7 @@ async function firstShownDay(
   let first = eventRecurrenceOccursOn(rule, startDate, startDate) ? startDate : after(startDate);
   if (first === null || !excludedDays.has(first)) return first;
   const occurrences = await lockOccurrencesFrom(client, eventsDatabaseId, seriesId, startDate);
-  const stoodInFor = new Set(occurrences.map(occurrenceDayOf));
+  const stoodInFor = new Set(occurrences.map(({ properties }) => occurrenceDayOf(properties)));
   while (first !== null && excludedDays.has(first) && !stoodInFor.has(first)) first = after(first);
   return first;
 }
@@ -267,20 +260,27 @@ function shiftEventRecurrenceRule(rule: EventRecurrenceRule, delta: number): Eve
 }
 
 function shiftStart(start: LocalStart, delta: number): LocalStart {
-  return `${shiftDays(start.slice(0, 10), delta)}${start.slice(10)}`;
+  const day = dayOfStart(start);
+  return `${shiftDays(day, delta)}${start.slice(day.length)}`;
 }
 
 /**
  * The series' user fields and zone as an occurrence copies them, as a series that starts `delta` days after `from`,
- * with the rule, the end and the exception dates from `from` on moved by as many days.
+ * with the rule, the end and the exception dates from `from` on moved by as many days. The `cancelledDays`, which the
+ * trashed occurrence items of the old series keep, are exception dates of the new one.
  */
-function newSeriesProperties(locked: LockedSeries, from: string, delta: number): Record<string, unknown> {
+function newSeriesProperties(
+  locked: LockedSeries,
+  from: string,
+  delta: number,
+  cancelledDays: readonly string[],
+): Record<string, unknown> {
   const { properties } = locked.series;
   const date = shiftDays(from, delta);
   const endDate = copiedEndDate(properties, date, undefined);
   const { rule, recurrenceEnd } = locked.definition;
-  const exceptionDates = (readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [])
-    .filter((start) => start.slice(0, 10) >= from)
+  const exceptionDates = exceptionDatesWith(properties, cancelledDays)
+    .filter((start) => dayOfStart(start) >= from)
     .map((start) => shiftStart(start, delta));
   return {
     ...copiedProperties(properties, EVENT_PROPERTY_KEYS),
@@ -317,8 +317,9 @@ function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | 
  * Prepares an edit of a series from `from` on. A `from` on or before the first day the series shows with no move (`to`
  * absent or `from`) splits nothing and returns the series row. Otherwise a new series copies the series' user fields,
  * zone and edges as an occurrence materialization does, and in a space each member's own values, starts on `to`, and
- * has the rule, `recurrenceEnd` and the exception dates from `from` on moved by `to - from` days; the live occurrence
- * items for `from` and later move to it by as many days; the old series ends the day before `from`, or is trashed when
+ * has the rule, `recurrenceEnd` and the exception dates from `from` on moved by `to - from` days, the days of trashed
+ * occurrence items among them; the live occurrence items for `from` and later move to it by as many days, and the
+ * trashed ones stay with the old series; the old series ends the day before `from`, or is trashed when
  * the new one replaces all of it. Refused with 400 on `from` when the series has no rule day from `from` on because its
  * `recurrenceEnd` passed, and with 409 `conflict` when the series is `cancelled`: its rest would become a live series.
  */
@@ -346,7 +347,8 @@ export async function splitEventSeries(
 
   const { userId } = input;
   const options: CreateItemWithClientOptions = { writer: USER_WRITER, actingUserId: userId, humanWriterUserId: userId };
-  const properties = newSeriesProperties(locked, from, delta);
+  const cancelledDays = await readCancelledDays(client, events.id, series);
+  const properties = newSeriesProperties(locked, from, delta, cancelledDays);
   const { calendarId } = locked;
   const createOptions = { ...options, allowedSystemKeys: SPLIT_COPIED_KEYS };
   const created = await withKeysCopiedFromSeries(SPLIT_COPIED_KEYS, () =>

@@ -460,10 +460,14 @@ describe("ending and splitting a local Event series from a day on", () => {
         const { item: next } = await f.split(series, { from: "2026-10-19", to: "2026-10-20" });
 
         expect(next.properties).toMatchObject({
-          exceptionDates: ["2026-10-22T09:00", "2026-10-24"],
+          exceptionDates: ["2026-10-22T10:00", "2026-10-24T10:00"],
           nextOccurrenceDate: expect.not.stringMatching(/^2026-10-2[24]$/),
         });
-        expect((await f.stored(series)).properties.exceptionDates).toEqual(excluded);
+        expect((await f.stored(series)).properties.exceptionDates).toEqual([
+          "2026-10-14T10:00",
+          "2026-10-21T10:00",
+          "2026-10-23T10:00",
+        ]);
         expect(await f.timeline("2026-10-12", "2026-10-29")).toEqual([
           `${series} 2026-10-12`,
           `${series} 2026-10-16`,

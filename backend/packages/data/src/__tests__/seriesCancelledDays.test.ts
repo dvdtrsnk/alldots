@@ -9,10 +9,12 @@ import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventO
 import { createEndEventSeriesRouteHandler } from "../calendar/eventSeriesRouteHandlers.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
 import { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
+import type { RemoteEventFields } from "../calendar/sync/adapter.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
+import { lockItemById } from "../chokePoint/itemsStore.js";
+import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -126,15 +128,27 @@ async function fedDays(world: BoundWorld): Promise<string[]> {
   return days.filter((day) => day >= FROM && day <= TO).sort();
 }
 
-/** The provider cancels the occurrence of `day`, and the person's next pass brings it. */
-async function cancelAtProvider(person: Person, remoteId: string, day: string): Promise<void> {
+/** The provider changes the person's copy, and their next pass brings the change. */
+async function changeAtProvider(person: Person, remoteId: string, fields: Partial<RemoteEventFields>): Promise<void> {
   const master = person.fake.event("work", remoteId);
-  person.fake.putEvent("work", {
-    ...master,
-    etag: `"${randomUUID()}"`,
-    fields: { ...master.fields, exceptionDates: [`${day}T09:00`] },
-  });
+  person.fake.putEvent("work", { ...master, etag: `"${randomUUID()}"`, fields: { ...master.fields, ...fields } });
   await worlds.pass(person);
+}
+
+/** The provider cancels the occurrence of `day`, the only one it leaves out then. */
+const cancelAtProvider = (person: Person, remoteId: string, day: string): Promise<void> =>
+  changeAtProvider(person, remoteId, { exceptionDates: [`${day}T09:00`] });
+
+/** Removes a trashed item for good, as the sweep of the trash does once its time is over. */
+const purge = (tenantId: string, itemId: string) =>
+  runInTenant(tenantId, () => chokePoint.purgeExpiredTrashSubtree(itemId, new Date("2100-01-01T00:00:00Z")));
+
+async function overwrittenNotices(person: Person): Promise<number> {
+  const { rows } = await admin.query(
+    "SELECT count(*)::int AS n FROM notifications WHERE tenant_id = $1 AND kind = 'calendar_change_overwritten'",
+    [person.tenantId],
+  );
+  return z.object({ n: z.number() }).parse(rows[0]).n;
 }
 
 const endBinding = (world: BoundWorld, person: Person) =>
@@ -265,6 +279,8 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind, attach
     await pushPersonal(a, await cancel(a, seriesId, DAY));
     await editPersonal(a, seriesId, { timeFrom: "08:00", timeTo: "08:30" });
     await pushPersonal(a, seriesId);
+    expect(a.fake.event("work", remoteId).fields.exceptionDates).toEqual([`${DAY}T08:00`]);
+    expect(await worlds.personalDays(a, FROM, TO)).toEqual([`${FIRST} 08:00`, `${LAST} 08:00`]);
 
     await attach(world, remoteId);
 
@@ -286,6 +302,207 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind, attach
     expect(waited).toBe(true);
     expect(outcome.status).toBe("fulfilled");
     expect(await shown(world)).toEqual([`${FIRST} 09:00`, `${LAST} 09:00`]);
+  });
+});
+
+describe.each(SERIES)("a day cancelled in Alldots of a series with $kind", ({ make }) => {
+  it("reaches the provider at the time the series has when its push runs", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const { seriesId, remoteId } = await make(world);
+    const cancelledId = await cancel(a, seriesId, DAY);
+    await editPersonal(a, seriesId, { timeFrom: "08:00", timeTo: "08:30" });
+    await pushPersonal(a, seriesId);
+
+    await pushPersonal(a, cancelledId);
+
+    expect(a.fake.event("work", remoteId).fields.exceptionDates).toEqual([`${DAY}T08:00`]);
+    expect((await worlds.stored(seriesId)).properties.exceptionDates).toEqual([`${DAY}T08:00`]);
+  });
+
+  it("counts together with the days the provider cancelled and took back while its bound push waited", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const { seriesId, remoteId } = await make(world);
+    await cancelAtProvider(a, remoteId, LAST);
+    await cancel(a, seriesId, DAY);
+    const spaceSeriesId = await attach(world, remoteId);
+    expect(await shown(world)).toEqual([`${FIRST} 09:00`]);
+
+    await cancelAtProvider(a, remoteId, FIRST);
+    expect(await worlds.push(world, a, spaceSeriesId)).toEqual({ kind: "merged", overwritten: [] });
+
+    expect(await shown(world)).toEqual([`${LAST} 09:00`]);
+    expect(a.fake.event("work", remoteId).fields.exceptionDates).toEqual([`${FIRST}T09:00`, `${DAY}T09:00`]);
+    expect(await overwrittenNotices(a)).toBe(0);
+    await worlds.pass(a);
+    expect(await shown(world)).toEqual([`${LAST} 09:00`]);
+  });
+
+  it("stays cancelled in the space when an observer's provider cancels another or moves the series", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const { seriesId, remoteId } = await make(world);
+    await pushPersonal(a, await cancel(a, seriesId, DAY));
+    const spaceSeriesId = await attach(world, remoteId);
+    const icalUid = z.string().parse((await worlds.stored(spaceSeriesId)).properties.icalUid);
+    b.fake.putEvent("work", weekly("copy", {}, { icalUid }));
+    await worlds.pass(b);
+    expect(await worlds.bindings(world, spaceSeriesId)).toMatchObject([
+      { who: "a", role: "sourceOfTruth" },
+      { who: "b", role: "observer", state: "active", writable: true },
+    ]);
+
+    await cancelAtProvider(b, "copy", FIRST);
+    expect(await shown(world)).toEqual([`${LAST} 09:00`]);
+
+    await changeAtProvider(b, "copy", {
+      timeFrom: "10:00",
+      timeTo: "10:30",
+      exceptionDates: [`${FIRST}T10:00`],
+    });
+    expect(await shown(world)).toEqual([`${LAST} 10:00`]);
+    expect((await worlds.stored(spaceSeriesId)).properties.exceptionDates).toEqual([`${FIRST}T10:00`, `${DAY}T10:00`]);
+  });
+
+  it("stays cancelled in the space and at the provider when the member moves the series to another time", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const { seriesId, remoteId } = await make(world);
+    await pushPersonal(a, await cancel(a, seriesId, DAY));
+    const spaceSeriesId = await attach(world, remoteId);
+
+    await worlds.edit(world, a, spaceSeriesId, { timeFrom: "08:00", timeTo: "08:30" });
+    expect(await shown(world)).toEqual([`${FIRST} 08:00`, `${LAST} 08:00`]);
+    await worlds.push(world, a, spaceSeriesId);
+    expect(a.fake.event("work", remoteId).fields.exceptionDates).toEqual([`${DAY}T08:00`]);
+
+    await worlds.edit(world, a, spaceSeriesId, { timeFrom: null, timeTo: null });
+    expect(await shown(world)).toEqual([`${FIRST} -`, `${LAST} -`]);
+    await worlds.push(world, a, spaceSeriesId);
+    expect(a.fake.event("work", remoteId).fields.exceptionDates).toEqual([DAY]);
+
+    await worlds.edit(world, a, spaceSeriesId, { timeFrom: "09:00", timeTo: "09:30" });
+    expect(await shown(world)).toEqual([`${FIRST} 09:00`, `${LAST} 09:00`]);
+  });
+
+  it("stays cancelled once the trash is emptied, with nothing sent to the provider for it", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const { seriesId, remoteId } = await make(world);
+    const cancelledId = await cancel(a, seriesId, DAY);
+    // The push never reached the provider, so the day is on no list before the purge.
+    const written = a.fake.writes.length;
+
+    expect((await purge(a.tenantId, cancelledId)).purgedItemIds).toEqual([cancelledId]);
+
+    expect((await worlds.stored(seriesId)).properties.exceptionDates).toEqual([`${DAY}T09:00`]);
+    expect(await worlds.personalDays(a, FROM, TO)).toEqual([`${FIRST} 09:00`, `${LAST} 09:00`]);
+    expect(await pushPersonal(a, seriesId)).toEqual({ kind: "nothing" });
+    expect(a.fake.writes).toHaveLength(written);
+    // The day is the series' own now, which the attach takes along and the provider still has to learn.
+    const spaceSeriesId = await attach(world, remoteId);
+    expect(await shown(world)).toEqual([`${FIRST} 09:00`, `${LAST} 09:00`]);
+    await worlds.push(world, a, spaceSeriesId);
+    expect(a.fake.event("work", remoteId).fields.exceptionDates).toEqual([`${DAY}T09:00`]);
+  });
+
+  it("is on the series once when the purge finds it there already", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const { seriesId } = await make(world);
+    const cancelledId = await cancel(a, seriesId, DAY);
+    await pushPersonal(a, cancelledId);
+    const before = await worlds.stored(seriesId);
+    expect(before.properties.exceptionDates).toEqual([`${DAY}T09:00`]);
+
+    await purge(a.tenantId, cancelledId);
+
+    expect(await worlds.stored(seriesId)).toEqual(before);
+  });
+});
+
+describe("a day cancelled in Alldots of a series of the space alone", () => {
+  /** The Wednesdays of `weekly`, with the item of 9 December in the trash. */
+  async function cancelledSeries() {
+    const world = await worlds.newWorld();
+    const { b } = world;
+    const seriesId = await worlds.create(world, b, {
+      name: "Weekly",
+      date: FIRST,
+      timeFrom: "09:00",
+      timeTo: "09:30",
+      recurrence: { kind: "weekdays", days: ["wed"] },
+    });
+    const { item } = await worlds.openOccurrence(world, b, seriesId, DAY);
+    await worlds.as(world, b, () => chokePoint.softDeleteItem(world.eventsDatabaseId, item.id, b.userId, USER));
+    expect(await shown(world)).toEqual([`${FIRST} 09:00`, `${LAST} 09:00`]);
+    return { world, seriesId, cancelledId: item.id };
+  }
+
+  const restore = (world: BoundWorld, itemId: string) =>
+    worlds.as(world, world.b, () => chokePoint.restoreItem(world.eventsDatabaseId, itemId, world.b.userId, USER));
+
+  it.each(["before", "after"] as const)(
+    "is left out on the moved day of a split made %s the purge of its item",
+    async (order) => {
+      const { world, seriesId, cancelledId } = await cancelledSeries();
+      if (order === "after") await purge(world.space, cancelledId);
+
+      const answer = await worlds.split(world, world.b, seriesId, { from: DAY, to: "2026-12-10" });
+      if (order === "before") await purge(world.space, cancelledId);
+
+      expect(answer.item.properties.exceptionDates).toEqual(["2026-12-10T09:00"]);
+      expect(await shown(world)).toEqual([`${FIRST} 09:00`, "2026-12-17 09:00"]);
+    },
+  );
+
+  it("is shown once, on its own day, when its item is restored after a split that moved the series", async () => {
+    const { world, seriesId, cancelledId } = await cancelledSeries();
+    await worlds.split(world, world.b, seriesId, { from: DAY, to: "2026-12-10" });
+
+    await restore(world, cancelledId);
+
+    expect((await worlds.stored(cancelledId)).properties.seriesId).toBe(seriesId);
+    expect(await shown(world)).toEqual([`${FIRST} 09:00`, `${DAY} 09:00`, "2026-12-17 09:00"]);
+  });
+
+  it("is not put on a series that is in the trash itself", async () => {
+    const { world, seriesId, cancelledId } = await cancelledSeries();
+    await worlds.as(world, world.b, () =>
+      chokePoint.softDeleteItem(world.eventsDatabaseId, seriesId, world.b.userId, USER),
+    );
+    const before = await worlds.stored(seriesId);
+
+    expect((await purge(world.space, cancelledId)).purgedItemIds).toEqual([cancelledId]);
+
+    expect(await worlds.stored(seriesId)).toEqual(before);
+  });
+
+  it("is shown when its item is restored while the purge waits for the series, which keeps no such day", async () => {
+    const { world, seriesId, cancelledId } = await cancelledSeries();
+
+    const { waited, outcome } = await actWhileHeld(
+      admin,
+      (fn) => worlds.as(world, world.b, () => withTransaction(pool, fn)),
+      async (client) => {
+        await lockItemById(client, world.eventsDatabaseId, seriesId);
+        await restoreItemWithClient(
+          client,
+          world.eventsDatabaseId,
+          cancelledId,
+          createActionQueueAffinity(),
+          world.b.userId,
+          USER,
+        );
+      },
+      () => purge(world.space, cancelledId),
+    );
+
+    expect(waited).toBe(true);
+    expect(outcome).toEqual({ status: "fulfilled", value: { purgedItemIds: [], blobStorageKeys: [] } });
+    expect((await worlds.stored(seriesId)).properties.exceptionDates ?? null).toBeNull();
+    expect(await shown(world)).toEqual([`${FIRST} 09:00`, `${DAY} 09:00`, `${LAST} 09:00`]);
   });
 });
 

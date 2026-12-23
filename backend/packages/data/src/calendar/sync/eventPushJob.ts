@@ -21,8 +21,9 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
+import { exceptionDatesWith, occurrenceDayOf } from "../cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { EVENT_RECURRENCE_PROPERTY_KEY, parseEventRecurrenceRule } from "../eventRecurrenceRule.js";
+import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
 import { logger } from "../logger.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
@@ -365,13 +366,13 @@ async function planPush(client: PoolClient, ids: CalendarSyncIds, item: ItemRow,
     }
     // A cancelled occurrence of a synced series that the provider never had as an override.
     if (item.deletedAt === null || seriesId === null) return { kind: "nothing" };
-    const recurrenceId = textOf(item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+    const day = occurrenceDayOf(item.properties);
     const series = await seriesOf(client, ids, seriesId);
-    if (recurrenceId === null || series === null || series.item.deletedAt !== null) return { kind: "nothing" };
+    if (day === null || series === null || series.item.deletedAt !== null) return { kind: "nothing" };
     const endpoint = await endpointOf(client, ids, series.series.stored.calendarItemId);
     const fields = localEventFields(series.item.properties, tenantZone, false);
     if (endpoint === null || fields === null) return { kind: "nothing" };
-    const exceptionDates = [...new Set([...(fields.exceptionDates ?? []), recurrenceId])].sort();
+    const exceptionDates = exceptionDatesWith(series.item.properties, [day]);
     return { kind: "cancelOccurrence", endpoint, series: series.series, fields: { ...fields, exceptionDates } };
   }
 
@@ -447,16 +448,6 @@ function textOf(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-const RRULE_DAYS = { mon: "MO", tue: "TU", wed: "WE", thu: "TH", fri: "FR", sat: "SA", sun: "SU" } as const;
-
-/** The RRULE of an Events `recurrence` rule. */
-function rruleOfRecurrence(raw: unknown): string {
-  const rule = parseEventRecurrenceRule(raw);
-  if (rule.kind === "weekdays") return `FREQ=WEEKLY;BYDAY=${rule.days.map((day) => RRULE_DAYS[day]).join(",")}`;
-  if (rule.kind === "monthDates") return `FREQ=MONTHLY;BYMONTHDAY=${rule.dates.join(",")}`;
-  return `FREQ=MONTHLY;BYDAY=${rule.n}${RRULE_DAYS[rule.weekday]}`;
-}
-
 /**
  * The Event as the provider should have it. A timed Event without a zone of its own is sent in the tenant's zone,
  * the zone its times are wall clock in; a `recurrence` rule is sent as its RRULE. `null` without a readable date.
@@ -481,7 +472,8 @@ export function localEventFields(
     timeTo: textOf(properties.timeTo),
     timeZone: zone ?? (timeFrom !== null ? tenantZone : null),
     recurrenceRule:
-      rawRule ?? (recurrence === undefined || recurrence === null || isOverride ? null : rruleOfRecurrence(recurrence)),
+      rawRule ??
+      (recurrence === undefined || recurrence === null || isOverride ? null : rruleOfEventRecurrence(recurrence)),
     exceptionDates: readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]),
     recurrenceId: isOverride ? textOf(properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) : null,
     place: textOf(properties.place),
