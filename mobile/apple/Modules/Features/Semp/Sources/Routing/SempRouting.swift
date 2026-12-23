@@ -11,7 +11,8 @@ public protocol SempRouting: AnyObject {
     func showThread(threadId: String, title: String?)
     /// The chat a problem of the status points to.
     func showChat(threadId: String, messageId: String)
-    func showRun(runId: String, messageId: String?)
+    /// A run of the space `spaceId`; without one, of the tenant the screen shows.
+    func showRun(runId: String, messageId: String?, spaceId: String?)
     func showApprovals()
     func showStatus()
     /// An item a reply changed; the chat closes behind it.
@@ -32,7 +33,7 @@ final class PreviewSempRouter: SempRouting {
     func showNewChat() {}
     func showThread(threadId: String, title: String?) {}
     func showChat(threadId: String, messageId: String) {}
-    func showRun(runId: String, messageId: String?) {}
+    func showRun(runId: String, messageId: String?, spaceId: String?) {}
     func showApprovals() {}
     func showStatus() {}
     func showItem(itemId: String, databaseKey: String?) {}

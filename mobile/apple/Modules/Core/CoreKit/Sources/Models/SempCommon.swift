@@ -108,7 +108,8 @@ public enum SempDecisionState: Equatable, Sendable {
 }
 
 /// One approval request. The description is a template key with its parameters (names and counts); the app writes it
-/// in its own words.
+/// in its own words. A request of a space the person owns has its `spaceId` and `spaceName`, and no thread: its run is
+/// what the person can open.
 public struct SempApprovalItem: Equatable, Identifiable, Sendable {
 
     public let id: String
@@ -129,6 +130,8 @@ public struct SempApprovalItem: Equatable, Identifiable, Sendable {
     public let conflictKey: String?
     public let decisionFailed: Bool
     public let decisionFailure: FailureKind?
+    public let spaceId: String?
+    public let spaceName: String?
 
     public init(
         id: String,
@@ -148,7 +151,9 @@ public struct SempApprovalItem: Equatable, Identifiable, Sendable {
         decision: SempDecisionState = .pending,
         conflictKey: String? = nil,
         decisionFailed: Bool = false,
-        decisionFailure: FailureKind? = nil
+        decisionFailure: FailureKind? = nil,
+        spaceId: String? = nil,
+        spaceName: String? = nil
     ) {
         self.id = id
         self.descriptionKey = descriptionKey
@@ -168,6 +173,8 @@ public struct SempApprovalItem: Equatable, Identifiable, Sendable {
         self.conflictKey = conflictKey
         self.decisionFailed = decisionFailed
         self.decisionFailure = decisionFailure
+        self.spaceId = spaceId
+        self.spaceName = spaceName
     }
 }
 

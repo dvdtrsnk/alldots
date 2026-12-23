@@ -226,7 +226,9 @@ final class SignedInModels: ScreenModelFactory {
         real.makeSempRun(runId: runId, messageId: messageId)
     }
 
-    func makeSempApprovals() -> any SempApprovalsScreenModel { real.makeSempApprovals() }
+    func makeSempApprovals(approvalId: String?, spaceId: String?) -> any SempApprovalsScreenModel {
+        real.makeSempApprovals(approvalId: approvalId, spaceId: spaceId)
+    }
 
     func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel {
         real.makeSempProjectAgent(projectId: projectId)

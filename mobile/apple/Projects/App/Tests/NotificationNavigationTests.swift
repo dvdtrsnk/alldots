@@ -20,9 +20,9 @@ final class NotificationNavigationTests: XCTestCase {
         let subscription = context.tabRequests.sink { selected.append($0) }
         defer { subscription.cancel() }
 
-        context.open(.event(id: "e1"))
-        context.open(.task(id: "t1"))
-        context.open(.invitations)
+        context.open(.event(id: "e1"), chat: SempChatPresenter())
+        context.open(.task(id: "t1"), chat: SempChatPresenter())
+        context.open(.invitations, chat: SempChatPresenter())
 
         XCTAssertEqual(
             calendar.sheets,
@@ -42,8 +42,8 @@ final class NotificationNavigationTests: XCTestCase {
         let calendar = NotificationStackSpy()
         context.register(calendar, for: .calendar)
 
-        context.open(.task(id: "t1", spaceId: "s1"))
-        context.open(.task(id: "t2", spaceId: nil))
+        context.open(.task(id: "t1", spaceId: "s1"), chat: SempChatPresenter())
+        context.open(.task(id: "t2", spaceId: nil), chat: SempChatPresenter())
 
         XCTAssertEqual(
             calendar.sheets,
@@ -60,8 +60,8 @@ final class NotificationNavigationTests: XCTestCase {
         let calendar = NotificationStackSpy()
         context.register(calendar, for: .calendar)
 
-        context.open(.event(id: "e1", spaceId: "s1"))
-        context.open(.event(id: "e2", spaceId: nil))
+        context.open(.event(id: "e1", spaceId: "s1"), chat: SempChatPresenter())
+        context.open(.event(id: "e2", spaceId: nil), chat: SempChatPresenter())
 
         XCTAssertEqual(
             calendar.sheets,
@@ -82,7 +82,7 @@ final class NotificationNavigationTests: XCTestCase {
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         try await eventually { scene.navigation.stack(for: .calendar) != nil }
 
-        scene.navigation.open(.event(id: "e1", spaceId: "s1"))
+        scene.navigation.open(.event(id: "e1", spaceId: "s1"), chat: scene.sempChat)
 
         try await eventually { space.itemDetails == ["e1"] }
         XCTAssertEqual(space.itemDetailKinds, [.event])
@@ -101,7 +101,7 @@ final class NotificationNavigationTests: XCTestCase {
         let scene = AppComposition(models: models)
         try await window.show(AppScene(composition: scene, selectedTab: .calendar))
         try await eventually { scene.navigation.stack(for: .calendar) != nil }
-        scene.navigation.open(.task(id: "t1", spaceId: "s1"))
+        scene.navigation.open(.task(id: "t1", spaceId: "s1"), chat: scene.sempChat)
         try await eventually { space.itemDetails == ["t1"] }
 
         lost.send("s1")
@@ -117,10 +117,30 @@ final class NotificationNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testARequestOfSempOpensTheChatOnTheApprovalsWithItUnlessTheWindowIsCovered() {
+        let context = NavigationContext()
+        let calendar = NotificationStackSpy()
+        context.register(calendar, for: .calendar)
+        let chat = SempChatPresenter()
+
+        context.isBlocked = true
+        context.open(.approval(id: "a1", spaceId: "s1"), chat: chat)
+        XCTAssertFalse(chat.isPresented)
+
+        context.isBlocked = false
+        context.open(.approval(id: "a1", spaceId: "s1"), chat: chat)
+        XCTAssertTrue(chat.isPresented)
+        XCTAssertEqual(chat.root, .approval(id: "a1", spaceId: "s1"))
+        context.open(.approval(id: "a2"), chat: chat)
+        XCTAssertEqual(chat.root, .approval(id: "a2", spaceId: nil))
+        XCTAssertTrue(calendar.sheets.isEmpty)
+    }
+
+    @MainActor
     func testATapBeforeTheCalendarIsShownOpensWhenItsStackRegistersOnce() {
         let context = NavigationContext()
-        context.open(.invitations)
-        context.open(.event(id: "e1"))
+        context.open(.invitations, chat: SempChatPresenter())
+        context.open(.event(id: "e1"), chat: SempChatPresenter())
 
         let calendar = NotificationStackSpy()
         context.register(calendar, for: .calendar)

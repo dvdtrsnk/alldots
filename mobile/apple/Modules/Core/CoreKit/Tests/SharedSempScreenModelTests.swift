@@ -53,7 +53,7 @@ final class SharedSempScreenModelTests: XCTestCase {
         let chats = factory.makeSempChats()
         let status = factory.makeSempStatus()
         let run = factory.makeSempRun(runId: "r1", messageId: nil)
-        let approvals = factory.makeSempApprovals()
+        let approvals = factory.makeSempApprovals(approvalId: nil, spaceId: nil)
         let agent = factory.makeSempProjectAgent(projectId: "p1")
         let failed = SempPhase.failure(.unauthorized)
         let results = [

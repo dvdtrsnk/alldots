@@ -427,6 +427,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   Podrobnosti sheet, `task_id` (a task's reminder) the task's, all over the Calendar
   stack; with a `space_id` the item opens in that space (`NotificationTarget.Event` and `.Task` carry it). The target waits in `AppNotifications` until a signed-in scene takes it,
   and `NavigationContext.whenShown(_:route:)` waits for the Calendar stack to register.
+  A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
+  (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
+  the approvals with that request on top (`SempRoute.approval`), unless the wake guard covers the window.
 
 ## Live updates
 
@@ -1004,6 +1007,25 @@ shows the text it ended with instead of what it cost. The owner connects one of 
 in the choice, which stays open. In the Apple app the page opens from the settings sheet of a space's project
 (`.sempProjectAgent` with the space) and a run from it on the same stack (`.sempSpaceRun`), so both close with the
 space; a run of the person's own opens in the chat.
+
+The approval requests of Semp are one list over the personal tenant and every active space the person owns
+(`docs/adr/2026-12-23-mobile-the-approvals-of-every-owned-space-are-one-list-merged-on-the-device.md`).
+`SempApprovalTenants` (`shared/domain`) names the tenants, and `ListSempApprovals`, `CountSempApprovals`,
+`FindSempApproval`, `GetSempApproval` and `DecideSempApproval` read and write them through one `SempApprovalRepository`
+each. The list is newest first with one cursor per tenant; a space that fails is left out and named
+(`SempApprovalsState.unavailableSpaces`), a personal failure fails the list. The number on the bubble and in the chats
+list is the sum over the tenants, without a space whose count failed. `SempApprovalFlow` decides a request and polls it
+in its own tenant, and `SempApprovalsEffect.OpenRun` names the space of its run. When the person loses a space
+(`HomeSDK.lostSpaces`) its requests leave the approvals and the chats list at once and both are read again, and the
+bubble counts again. The cards inside a conversation and in the Inbox are the personal tenant's.
+
+A `system` message `handoff.outcome.done` or `handoff.outcome.error` ends the work Semp handed off to a space.
+`SempMessage.handoff` holds its outcome with the result or the error code, the ids of the space and the run and the names
+the server knew then, and the chat shows it as `SempEntry.handoff`. `SempThreadAction.Open.HandoffRun` opens the run in
+its space. `SempHandoffCard.canOpenRun` is false when the list of the person's spaces no longer has the space; the card
+then keeps its text and opens nothing. While that list cannot be read the run stays open to try. In the Apple app a run
+of a space that a request or a hand-off leads to opens inside the chat over the space's models (`SempRoute.run` with the
+space), and `SempChatPresenter.closeSpace(_:)` closes it when the space is lost.
 
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads

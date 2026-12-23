@@ -92,7 +92,7 @@ final class LostSpaceNavigationTests: XCTestCase {
         let overview = try await registeredStack(.overview, of: scene)
         scene.collectionsRouter(in: .overview, space: "s1").showProjectAgent(projectId: "p1")
         try await eventually { space.projectAgents == ["p1"] }
-        scene.sempRouter(in: .overview, space: "s1").showRun(runId: "r1", messageId: nil)
+        scene.sempRouter(in: .overview, space: "s1").showRun(runId: "r1", messageId: nil, spaceId: nil)
         try await eventually { space.runs == ["r1"] }
         XCTAssertEqual(overview.navigator.count, 2)
 

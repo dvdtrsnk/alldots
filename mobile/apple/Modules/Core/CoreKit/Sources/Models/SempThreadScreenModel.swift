@@ -164,7 +164,8 @@ public struct SempReplyFailure: Equatable, Sendable {
     }
 }
 
-/// One line of the conversation. `text` of an assistant message is Markdown.
+/// One line of the conversation. `text` of an assistant message is Markdown. The system message that ends a hand-off
+/// has its `handoff`.
 public struct SempEntry: Equatable, Identifiable, Sendable {
 
     public let id: String
@@ -181,6 +182,7 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
     public let failure: SempReplyFailure?
     public let incomplete: Bool
     public let canRegenerate: Bool
+    public let handoff: SempHandoffCard?
 
     public init(
         id: String,
@@ -196,7 +198,8 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         approvals: [SempApprovalItem] = [],
         failure: SempReplyFailure? = nil,
         incomplete: Bool = false,
-        canRegenerate: Bool = false
+        canRegenerate: Bool = false,
+        handoff: SempHandoffCard? = nil
     ) {
         self.id = id
         self.role = role
@@ -212,6 +215,7 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         self.failure = failure
         self.incomplete = incomplete
         self.canRegenerate = canRegenerate
+        self.handoff = handoff
     }
 }
 
@@ -347,6 +351,8 @@ public enum SempThreadDismissal: Equatable, Sendable {
 public enum SempThreadOpening: Equatable, Sendable {
 
     case run(runId: String, messageId: String?)
+    /// The run of the hand-off the message `messageId` ends, in its space.
+    case handoffRun(messageId: String)
     case change(itemId: String, databaseKey: String?)
     case approvals
     case status
@@ -356,7 +362,8 @@ public enum SempThreadOpening: Equatable, Sendable {
 
 public enum SempThreadEffect: Equatable, Sendable {
 
-    case openRun(runId: String, messageId: String?)
+    /// A run of the space `spaceId`, or one of the person's own.
+    case openRun(runId: String, messageId: String?, spaceId: String?)
     case openItem(itemId: String, databaseKey: String?)
     case openApprovals
     case openStatus

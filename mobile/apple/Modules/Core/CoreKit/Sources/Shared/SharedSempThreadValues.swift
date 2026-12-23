@@ -141,6 +141,34 @@ extension SempRunChip {
     }
 }
 
+// MARK: - SempHandoffState
+extension SempHandoffState {
+
+    init(_ state: SharedSDK.SempHandoffState) {
+        switch state {
+        case .done: self = .done
+        case .failed: self = .failed
+        }
+    }
+}
+
+// MARK: - SempHandoffCard
+extension SempHandoffCard {
+
+    init(_ card: SharedSDK.SempHandoffCard) {
+        self.init(
+            state: SempHandoffState(card.state),
+            spaceId: card.spaceId,
+            spaceName: card.spaceName,
+            projectName: card.projectName,
+            runId: card.runId,
+            result: card.result,
+            errorCode: card.errorCode,
+            canOpenRun: card.canOpenRun
+        )
+    }
+}
+
 // MARK: - SempEntry
 extension SempEntry {
 
@@ -159,7 +187,8 @@ extension SempEntry {
             approvals: entry.approvals.map(SempApprovalItem.init),
             failure: entry.failure.map { SempReplyFailure(code: $0.code, message: $0.message) },
             incomplete: entry.incomplete,
-            canRegenerate: entry.canRegenerate
+            canRegenerate: entry.canRegenerate,
+            handoff: entry.handoff.map(SempHandoffCard.init)
         )
     }
 }
