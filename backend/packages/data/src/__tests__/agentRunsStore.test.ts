@@ -10,6 +10,7 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createUser } from "../auth/usersStore.js";
 import {
   createAgentRun,
@@ -17,8 +18,10 @@ import {
   finishAgentRun,
   getAgentRun,
   getRetrySuccessorId,
+  listAgentRunsByHeartbeat,
   setAgentRunMcpClientName,
 } from "../agentRuns/agentRunsStore.js";
+import { createHeartbeat } from "../scheduler/schedulerStore.js";
 import { NotFoundError } from "../errors.js";
 import { withTransaction } from "../db/pool.js";
 
@@ -549,5 +552,49 @@ describe("setAgentRunMcpClientName in a tenant (issue #1788)", () => {
 
     expect(await storedName(tenantB, runB)).toBe("Tenant B Client");
     expect(await storedName(tenantA, runA)).toBeNull();
+  });
+});
+
+describe("listAgentRunsByHeartbeat", () => {
+  let ownPool: Pool;
+
+  beforeAll(async () => {
+    ownPool = getTestPool();
+    await resetDatabase(ownPool);
+    await createTenantZeroUser(ownPool);
+  });
+
+  afterAll(async () => {
+    await ownPool?.end();
+  });
+
+  it("lists runs that started together by their id, last first, and cuts them there, however the rows are stored", async () => {
+    const { id: heartbeatId } = await withTransaction(ownPool, (client) =>
+      createHeartbeat(client, {
+        projectItemId: randomUUID(),
+        name: "Runs",
+        rule: { kind: "interval", minutes: 1 },
+        actionId: "noop",
+      }),
+    );
+    const runs = await withTransaction(ownPool, async (client) => {
+      const created = [];
+      for (let index = 0; index < 5; index += 1)
+        created.push(await createAgentRun(client, { triggeredBy: "heartbeat", task: "same", heartbeatId }));
+      return created;
+    });
+    expect(new Set(runs.map((run) => run.startedAt)).size).toBe(1);
+
+    const { ascending, descending } = await readInBothHeapOrders(ownPool, ["agent_runs"], async () => ({
+      all: (await listAgentRunsByHeartbeat(ownPool, heartbeatId)).map((run) => run.id),
+      latest: (await listAgentRunsByHeartbeat(ownPool, heartbeatId, 2)).map((run) => run.id),
+    }));
+
+    const expected = runs
+      .map((run) => run.id)
+      .sort()
+      .reverse();
+    expect(ascending).toEqual({ all: expected, latest: expected.slice(0, 2) });
+    expect(descending).toEqual(ascending);
   });
 });
