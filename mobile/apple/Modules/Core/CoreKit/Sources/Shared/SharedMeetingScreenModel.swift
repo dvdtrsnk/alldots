@@ -65,7 +65,8 @@ extension SharedMeetingScreenModel {
             recordings: state.recordings.map(RecordingRow.init),
             working: state.working,
             writeFailure: state.writeFailure.map(Failed.init),
-            transcriptsEnabled: state.transcriptsEnabled
+            transcriptsEnabled: state.transcriptsEnabled,
+            refusedTask: state.refusedTask
         )
     }
 

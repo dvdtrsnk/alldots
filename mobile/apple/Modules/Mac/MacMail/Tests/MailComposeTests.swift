@@ -59,50 +59,81 @@ final class MailComposeTests: XCTestCase {
     }
 
     // MARK: - Files
-    func testFilesAreReadAndFoldersAreLeftOut() throws {
+    func testFilesAreReadAndFoldersAreLeftOut() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appending(path: "plán.txt")
         try Data("obsah".utf8).write(to: file)
-        let web = URL(string: "https://x.cz")
-        XCTAssertEqual(
-            MailFileReader.files(at: [folder, file, folder.appending(path: "gone"), web].compactMap(\.self)),
-            MailReadFiles(
-                files: [MailComposeFile(filename: "plán.txt", mimeType: "text/plain", content: Data("obsah".utf8))],
-                missesFile: true
-            )
-        )
-    }
-
-    func testAPastedFileThatCannotBeReadIsToldBesideTheOthers() throws {
-        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".txt")
-        try Data("a".utf8).write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let pasteboard = NSPasteboard.withUniqueName()
-        defer { pasteboard.releaseGlobally() }
-        let gone = file.appending(path: "gone")
-        for (urls, count, misses) in [([file], 1, false), ([file, gone], 1, true), ([gone], 0, true)] {
-            pasteboard.clearContents()
-            pasteboard.writeObjects(urls.map { $0 as NSURL })
-            let read = try XCTUnwrap(MailFileReader.files(in: pasteboard))
-            XCTAssertEqual(read.files.count, count)
-            XCTAssertEqual(read.missesFile, misses)
+        let link = folder.appending(path: "link.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        let web = try XCTUnwrap(URL(string: "https://x.cz"))
+        for missing in [folder, folder.appending(path: "gone"), web] {
+            let read = await MailFileReader.read(.files([missing, file, link]))
+            XCTAssertEqual(read, MailReadFiles(files: ["plán.txt", "link.txt"].map {
+                MailComposeFile(filename: $0, mimeType: "text/plain", content: Data("obsah".utf8))
+            }, problem: .unreadable))
         }
     }
 
-    func testAPictureOnThePasteboardIsAFileAndTextIsNot() throws {
+    func testFilesThatDoNotFitTogetherAreLeftOutUnread() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try [3, 2, 1].map { size in
+            let file = folder.appending(path: "\(size)")
+            try Data(count: size).write(to: file)
+            return file
+        }
+        let cases: [(Int, [String], MailFileProblem?)] = [
+            (6, ["3", "2", "1"], nil), (4, ["3", "1"], .tooLarge), (0, [], .tooLarge)
+        ]
+        for (limit, names, problem) in cases {
+            let read = await MailFileReader.read(.files(files), limit: limit)
+            XCTAssertEqual(read.files.map(\.filename), names)
+            XCTAssertEqual(read.problem, problem)
+        }
+        // Its size is looked at, not its content, which nobody may read.
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: files[0].path)
+        let locked = await [MailFileReader.read(.files(files), limit: 2), MailFileReader.read(.files(files), limit: 6)]
+        XCTAssertEqual(locked.map(\.problem), [.tooLarge, .unreadable])
+        let picture = await MailFileReader.read(.picture(Data([1, 2]), isPNG: true), limit: 1)
+        XCTAssertEqual(picture, MailReadFiles(problem: .tooLarge))
+    }
+
+    func testWhatThePasteboardHoldsIsTakenAsFilesAPictureOrText() async throws {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
         pasteboard.setString("text", forType: .string)
-        XCTAssertFalse(MailFileReader.hasFiles(pasteboard))
-        XCTAssertNil(MailFileReader.files(in: pasteboard))
+        XCTAssertFalse(MailFileSource.isOn(pasteboard))
+        XCTAssertNil(MailFileSource(pasteboard))
+        let file = FileManager.default.temporaryDirectory.appending(path: "gone.txt")
         pasteboard.clearContents()
-        pasteboard.setData(Data([1, 2]), forType: .png)
-        let picture = try XCTUnwrap(MailFileReader.files(in: pasteboard)?.files.first)
-        XCTAssertEqual(picture.mimeType, "image/png")
-        XCTAssertTrue(picture.filename.hasSuffix(".png"))
-        XCTAssertEqual(picture.content, Data([1, 2]))
+        pasteboard.writeObjects([file as NSURL])
+        XCTAssertTrue(MailFileSource.isOn(pasteboard))
+        guard case .files(let urls)? = MailFileSource(pasteboard) else { return XCTFail("The file is not taken") }
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["gone.txt"])
+        let tiff = try XCTUnwrap(NSImage(size: NSSize(width: 1, height: 1), flipped: false) { $0.fill(); return true }
+            .tiffRepresentation)
+        for (type, data) in [(NSPasteboard.PasteboardType.png, Data([1, 2])), (.tiff, tiff)] {
+            pasteboard.clearContents()
+            pasteboard.setData(data, forType: type)
+            XCTAssertTrue(MailFileSource.isOn(pasteboard))
+            let source = try XCTUnwrap(MailFileSource(pasteboard))
+            let read = await MailFileReader.read(source)
+            let picture = try XCTUnwrap(read.files.first)
+            XCTAssertEqual(picture.mimeType, "image/png")
+            XCTAssertTrue(picture.filename.hasSuffix(".png"))
+            if type == .png { XCTAssertEqual(picture.content, data) } else {
+                XCTAssertEqual(picture.content.prefix(4), Data([0x89, 0x50, 0x4E, 0x47]))
+            }
+        }
+    }
+
+    func testTheStatusSaysWhyAFileIsMissing() async {
+        let broken = await MailFileReader.read(.picture(Data([1]), isPNG: false))
+        XCTAssertEqual(broken, MailReadFiles(problem: .unreadable))
+        XCTAssertTrue(mailText("mail.compose.file.tooLarge", "100 MB").contains("100 MB"))
     }
 
     // MARK: - Text

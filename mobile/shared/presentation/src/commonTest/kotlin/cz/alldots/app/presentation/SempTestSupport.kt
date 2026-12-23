@@ -59,6 +59,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 
 fun sempContent(): RepositoryResult.Content<Unit> = RepositoryResult.Content(Unit)
 
@@ -380,6 +382,8 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository {
     var grantsAnswer: RepositoryResult<List<SempToolGrant>> = RepositoryResult.Content(emptyList())
     var tasksAnswer: RepositoryResult<List<SempProjectTask>> = RepositoryResult.Content(emptyList())
     var writeAnswer: RepositoryResult<Unit> = sempContent()
+    /** Holds the answer about the automatic tasks, which the page reads after the instructions. */
+    var tasksGate: CompletableDeferred<Unit>? = null
     val saves = mutableListOf<Pair<SempGuidance, String?>>()
     val resolutions = mutableListOf<Triple<String, SempDriftChoice, String?>>()
     val grantWrites = mutableListOf<Triple<String, String, Boolean>>()
@@ -423,7 +427,10 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository {
         return writeAnswer
     }
 
-    override suspend fun tasks(projectId: String) = tasksAnswer
+    override suspend fun tasks(projectId: String): RepositoryResult<List<SempProjectTask>> {
+        tasksGate?.await()
+        return tasksAnswer
+    }
 
     override suspend fun setTaskEnabled(taskId: String, enabled: Boolean): RepositoryResult<Unit> {
         taskWrites += taskId to enabled
@@ -459,4 +466,16 @@ fun sempFactory(
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     changes: Flow<Unit> = emptyFlow(),
     approvalChanges: Flow<Unit> = emptyFlow(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules, changes, approvalChanges)
+    now: () -> Instant = { Clock.System.now() },
+) = SempViewModelFactory(
+    chats,
+    status,
+    runs,
+    approvals,
+    agent,
+    session,
+    enabledAppModules,
+    changes,
+    approvalChanges,
+    now,
+)

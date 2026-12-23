@@ -7,8 +7,10 @@ import SwiftUI
 struct MailComposeStatus: View {
 
     let state: MailComposeState
-    /// Whether something the person attached could not be read.
-    let missesFile: Bool
+    /// Whether files are being read to be attached.
+    let isReading: Bool
+    /// Why something the person attached last is missing.
+    let fileProblem: MailFileProblem?
 
     var body: some View {
         Group {
@@ -32,12 +34,22 @@ struct MailComposeStatus: View {
         if state.discardFailed { return mailText("mail.compose.discardFailed") }
         if state.invalidAddress { return mailText("mail.compose.to.invalid") }
         if state.attachments.contains(where: { $0.phase == .failed }) { return mailText("mail.compose.file.failed") }
-        return missesFile ? mailText("mail.compose.file.unreadable") : nil
+        return switch fileProblem {
+        case .unreadable: mailText("mail.compose.file.unreadable")
+        case .tooLarge: mailText("mail.compose.file.tooLarge", limit)
+        case nil: nil
+        }
+    }
+
+    private var limit: String {
+        Int64(MailComposeFile.maximumTotalByteSize).formatted(.byteCount(style: .memory))
     }
 
     private var progress: LocalizedStringKey? {
         if state.sendPhase == .sending { return "mail.draft.sending" }
-        if state.attachments.contains(where: { $0.phase == .uploading }) { return "mail.compose.file.uploading" }
+        if isReading || state.attachments.contains(where: { $0.phase == .uploading }) {
+            return "mail.compose.file.uploading"
+        }
         return switch state.savePhase {
         case .saving: "mail.attachment.saving"
         case .saved: "mail.compose.saved"

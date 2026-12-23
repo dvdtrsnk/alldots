@@ -464,6 +464,45 @@ class TranscriptViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a refresh asked for while a change runs waits for it`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val repository = ScriptedTranscript(write = answersLate(gate, RepositoryResult.Content(Unit)))
+        val vm = viewModel(repository)
+        runCurrent()
+        vm.onAction(TranscriptAction.AddTask(0))
+        runCurrent()
+        vm.onAction(TranscriptAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.working)
+        assertEquals(1, repository.detailCalls.calls)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.working)
+        assertEquals(3, repository.detailCalls.calls, "the read after the change and the refresh that waited")
+        vm.onAction(TranscriptAction.Undo(1))
+        runCurrent()
+        assertEquals(listOf("addTask:0", "removeTask:1"), repository.writes)
+        vm.close()
+    }
+
+    @Test fun `there is something to read once the recording is done or has words also when a search finds none`() =
+        runTest(dispatcher) {
+            val processing = detail(status = RecordingStatus.PROCESSING)
+            val cases = listOf(
+                detail().copy(segments = emptyList()) to true,
+                processing to true,
+                processing.copy(segments = emptyList()) to false,
+            )
+            for ((read, readable) in cases) {
+                val vm = viewModel(ScriptedTranscript(details = listOf({ RepositoryResult.Content(read) })))
+                assertFalse(vm.state.value.readable)
+                runCurrent()
+                vm.onAction(TranscriptAction.Search("nothing like it"))
+                assertEquals(readable, vm.state.value.readable)
+                vm.close()
+            }
+        }
+
     @Test fun `assigning without an open menu does nothing and taking the assignment back sends null`() =
         runTest(dispatcher) {
             val repository = ScriptedTranscript()

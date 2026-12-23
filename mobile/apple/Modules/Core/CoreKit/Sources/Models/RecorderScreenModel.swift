@@ -32,6 +32,8 @@ public struct RecorderState: Equatable, Sendable {
     public var failure: FailureKind?
     /// True while the screen must not be left: the take is open or its file is still on its way.
     public var busy: Bool
+    /// Whether `retry` does something: a file that could not be read is chosen again, not retried.
+    public var canRetry: Bool
 
     public init(
         phase: RecorderPhase = .idle,
@@ -39,7 +41,8 @@ public struct RecorderState: Equatable, Sendable {
         levels: [Float] = [],
         problem: RecorderProblem? = nil,
         failure: FailureKind? = nil,
-        busy: Bool = false
+        busy: Bool = false,
+        canRetry: Bool = false
     ) {
         self.phase = phase
         self.elapsedSeconds = elapsedSeconds
@@ -47,6 +50,7 @@ public struct RecorderState: Equatable, Sendable {
         self.problem = problem
         self.failure = failure
         self.busy = busy
+        self.canRetry = canRetry
     }
 }
 
@@ -56,6 +60,7 @@ public enum RecorderAction: Equatable, Sendable {
     case pause
     case resume
     case stop
+    /// Throws away the take or the file, also one on its way, and gives up a question for the microphone.
     case discard
     case retry
     /// Sends the audio or video file at `path` as a recording.

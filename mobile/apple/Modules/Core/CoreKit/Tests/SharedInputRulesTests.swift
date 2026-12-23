@@ -9,4 +9,8 @@ final class SharedInputRulesTests: XCTestCase {
         XCTAssertTrue(MailRecipient(name: "Petr", address: "petr@novak.cz").hasValidAddress)
         XCTAssertFalse(MailRecipient(name: "Petr", address: "petr").hasValidAddress)
     }
+
+    func testTheFilesOfAMessageHaveTheLimitOfTheSharedLayer() {
+        XCTAssertEqual(MailComposeFile.maximumTotalByteSize, 104_857_600)
+    }
 }

@@ -337,6 +337,22 @@
         }
       }
     },
+    "mail.compose.file.tooLarge" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soubory mohou mít dohromady nejvýš %@."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The files can have %@ together at most."
+          }
+        }
+      }
+    },
     "mail.compose.file.unreadable" : {
       "localizations" : {
         "cs" : {

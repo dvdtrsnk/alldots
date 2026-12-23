@@ -86,11 +86,38 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
             assertEquals(WakeSettingsState(true, listOf("1", "2"), WakeMode.ACTIVE, null, true), vm.state.value)
 
             vm.onAction(WakeSettingsAction.AddCode("3"))
+            assertTrue(vm.state.value.saving)
             runCurrent()
+            assertFalse(vm.state.value.saving)
             assertEquals(listOf("1", "2", "3"), repository.settingsWrites.single().wakeCodes)
             assertTrue(vm.state.value.loaded)
             vm.close()
         }
+
+    @Test fun `it saves until the settings are written and the alarms follow them`() = runTest(dispatcher) {
+        val write = CompletableDeferred<Unit>()
+        val sync = CompletableDeferred<Unit>()
+        val vm = viewModel()
+        repository.gate = write
+        device.held = sync
+        vm.onAction(WakeSettingsAction.AddCode("123"))
+        runCurrent()
+        assertEquals(0, device.heldReads)
+        assertTrue(vm.state.value.saving)
+
+        repository.gate = null
+        write.complete(Unit)
+        runCurrent()
+        assertEquals(1, repository.settingsWrites.size)
+        assertEquals(1, device.heldReads)
+        assertTrue(vm.state.value.saving)
+
+        device.held = null
+        sync.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
 
     @Test fun `no change is taken before the settings asked for have been read`() = runTest(dispatcher) {
         device.authorization = DeviceAlarmAuthorization.UNSUPPORTED
@@ -136,9 +163,11 @@ class WakeSettingsViewModelTest : MainDispatcherTest() {
         changes.emit(Unit)
         runCurrent()
         vm.onAction(WakeSettingsAction.AddCode("3"))
+        assertTrue(vm.state.value.saving)
         read.complete(Unit)
         runCurrent()
 
+        assertFalse(vm.state.value.saving)
         assertEquals(WakeSettingsFailure.SAVE_FAILED, vm.state.value.failure)
         assertEquals(listOf("1"), vm.state.value.codes)
         vm.close()

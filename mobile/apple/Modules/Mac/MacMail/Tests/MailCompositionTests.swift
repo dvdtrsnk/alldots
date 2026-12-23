@@ -134,14 +134,18 @@ final class MailCompositionTests: XCTestCase {
         let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".txt")
         try Data("a".utf8).write(to: file)
         defer { try? FileManager.default.removeItem(at: file) }
-        composition.attach(filesAt: .success([file, file.appending(path: "gone")]))
-        XCTAssertTrue(composition.missesFile)
-        XCTAssertEqual(model.actions.count, 1)
-        composition.attach(filesAt: .success([file]))
-        XCTAssertFalse(composition.missesFile)
-        composition.attach(filesAt: .failure(CocoaError(.fileReadNoPermission)))
-        XCTAssertTrue(composition.missesFile)
-        XCTAssertEqual(model.actions.count, 2)
+        let sources: [(MailFileSource, MailFileProblem?, Int)] = [
+            (.files([file, file.appending(path: "gone")]), .unreadable, 1), (.files([file]), nil, 2),
+            (.unreadable, .unreadable, 2)
+        ]
+        for (source, problem, count) in sources {
+            composition.attach(source)
+            XCTAssertFalse(composition.canSend, "The message would go without the file")
+            for _ in 0..<500 where composition.isReading { try await Task.sleep(for: .milliseconds(5)) }
+            XCTAssertTrue(composition.canSend)
+            XCTAssertEqual(composition.fileProblem, problem)
+            XCTAssertEqual(model.actions.count, count)
+        }
     }
 
     func testARecipientTypedToItsEndIsSentAndHalfOfOneHoldsTheMessageUp() async {

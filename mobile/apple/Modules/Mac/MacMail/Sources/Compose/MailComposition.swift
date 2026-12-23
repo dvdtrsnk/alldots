@@ -24,8 +24,10 @@ final class MailComposition: ObservableObject {
     @Published private(set) var isSeeded = false
     /// Whether the person may write already. What they write before the quote of a reply comes goes over it.
     @Published private(set) var isWritable = false
-    /// Whether something of what was attached last could not be read.
-    @Published private(set) var missesFile = false
+    /// Why something of what was attached last is missing.
+    @Published private(set) var fileProblem: MailFileProblem?
+    /// How often the person gave files that are still being read.
+    @Published private var readings = 0
 
     // MARK: - Properties
     /// The message was sent, discarded or closed: nothing of it is left to keep.
@@ -38,6 +40,8 @@ final class MailComposition: ObservableObject {
     private var saving: MailWriting?
     /// Files that came before there was an account to write from, without which the shared layer takes none.
     private var waitingFiles: [MailComposeFile] = []
+    /// The last reading of files, which begins once the one before it ended, so that the files keep their order.
+    private var reading: Task<Void, Never>?
     private var changes: Set<AnyCancellable> = []
 
     // MARK: - Init
@@ -60,15 +64,18 @@ final class MailComposition: ObservableObject {
 
     var writing: MailWriting { MailWriting(state: store.currentState, subject: subject, body: text) }
 
+    /// Whether files are being read, which are no part of the message yet.
+    var isReading: Bool { readings > 0 }
+
     /// Whether going away would lose something the drafts do not have.
     var losesWriting: Bool {
         guard isWritable, !isFinished else { return false }
-        if !waitingFiles.isEmpty { return true }
+        if isReading || !waitingFiles.isEmpty { return true }
         return !writing.isBlank && (writing != stored || !uncommitted.isEmpty)
     }
 
     var canSend: Bool {
-        state.phase == .editing && state.sendPhase != .sending
+        state.phase == .editing && state.sendPhase != .sending && !isReading
             && !(state.toRecipients.isEmpty && (typed[.primary] ?? "").isEmpty)
             && state.attachments.allSatisfy { $0.phase == .ready }
     }
@@ -98,15 +105,23 @@ extension MailComposition {
         MailRecipientField.allCases.map { commit($0) }.allSatisfy(\.self)
     }
 
-    /// Attaches the files the person picked or dropped on the message.
-    func attach(filesAt picked: Result<[URL], any Error>) {
-        let read = try? MailFileReader.files(at: picked.get())
-        attach(read ?? MailReadFiles(files: [], missesFile: true))
+    /// Reads the files the person picked, pasted or dropped on the message, attaches them, and says why when one of
+    /// them is missing.
+    func attach(_ source: MailFileSource) {
+        if !isReading { fileProblem = nil }
+        readings += 1
+        reading = Task { [weak self, reading] in
+            await reading?.value
+            let read = await MailFileReader.read(source)
+            self?.attach(read)
+        }
     }
 
-    /// Attaches what was read of the files the person gave, and says so when one of them could not be read.
-    func attach(_ read: MailReadFiles) {
-        missesFile = read.missesFile
+    private func attach(_ read: MailReadFiles) {
+        readings -= 1
+        guard !isFinished else { return }
+        // Those read before, while others waited, may have had a problem too.
+        fileProblem = read.problem ?? fileProblem
         waitingFiles += read.files
         attachWaiting()
     }
@@ -137,6 +152,7 @@ extension MailComposition {
 
     /// Brings what is written to the drafts, and answers whether nothing was lost. It goes on without a view.
     func keep() async -> Bool {
+        guard await areFilesRead() else { return false }
         if losesWriting { await wait { $0.phase != .loading } }
         // Without a view nobody hands the states over, and the save needs what this one brings into the fields.
         follow(store.currentState)
@@ -169,6 +185,7 @@ extension MailComposition {
     /// Saves what is written while its view stays, and answers whether nothing would be lost by leaving. A message on
     /// its way out is waited for.
     func saveToDrafts() async -> Bool {
+        guard await areFilesRead() else { return false }
         await wait { $0.phase != .loading && $0.sendPhase != .sending }
         follow(store.currentState)
         if isFinished || store.currentState.sendPhase == .sent { return true }
@@ -179,6 +196,13 @@ extension MailComposition {
         save()
         await wait { $0.savePhase != .saving }
         return store.currentState.savePhase == .saved
+    }
+
+    /// Waits for the files being read, and answers whether none of them is missing.
+    private func areFilesRead() async -> Bool {
+        guard isReading else { return true }
+        await wait { _ in !isReading }
+        return isFinished || !isReading && fileProblem == nil
     }
 
     /// Waits for the files on their way into the draft, which would stop with the editor, and answers whether all of
@@ -224,7 +248,7 @@ private extension MailComposition {
 
     func attachWaiting() {
         let current = store.currentState
-        guard current.phase == .editing, current.senderId != nil, !waitingFiles.isEmpty else { return }
+        guard isReady, current.phase == .editing, current.senderId != nil, !waitingFiles.isEmpty else { return }
         let files = waitingFiles
         waitingFiles = []
         store.send(.attachFiles(files, subject: subject, body: text))

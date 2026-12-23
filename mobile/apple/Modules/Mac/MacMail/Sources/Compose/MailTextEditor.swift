@@ -11,7 +11,7 @@ struct MailTextEditor: NSViewRepresentable {
     /// A new number asks for the focus.
     let focusRequests: Int
     let onEscape: (() -> Void)?
-    let onFiles: (MailReadFiles) -> Void
+    let onFiles: (MailFileSource) -> Void
 
     // MARK: - NSViewRepresentable
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -104,7 +104,7 @@ struct MailTextEditor: NSViewRepresentable {
 final class MailComposeTextView: NSTextView {
 
     // MARK: - Properties
-    var onFiles: (MailReadFiles) -> Void = { _ in }
+    var onFiles: (MailFileSource) -> Void = { _ in }
     var onEscape: (() -> Void)?
     /// An input method stopped composing a character.
     var onComposed: () -> Void = {}
@@ -138,24 +138,24 @@ final class MailComposeTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        if let files = MailFileReader.files(in: .general) { onFiles(files) } else { pasteAsPlainText(sender) }
+        if let files = MailFileSource(.general) { onFiles(files) } else { pasteAsPlainText(sender) }
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(paste(_:)) && isEditable && MailFileReader.hasFiles(.general) { return true }
+        if item.action == #selector(paste(_:)) && isEditable && MailFileSource.isOn(.general) { return true }
         return super.validateUserInterfaceItem(item)
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        MailFileReader.hasFiles(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+        MailFileSource.isOn(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        MailFileReader.hasFiles(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
+        MailFileSource.isOn(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        guard let files = MailFileReader.files(in: sender.draggingPasteboard) else {
+        guard let files = MailFileSource(sender.draggingPasteboard) else {
             return super.performDragOperation(sender)
         }
         onFiles(files)

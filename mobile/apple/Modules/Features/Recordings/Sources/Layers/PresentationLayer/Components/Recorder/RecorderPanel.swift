@@ -150,9 +150,11 @@ private extension RecorderPanel {
                 Button { recorder.send(.discard) } label: { Text("recorder.discard", bundle: .module) }
                     .buttonStyle(.bordered)
                     .accessibilityIdentifier(RecordingsIdentifiers.discard)
-                Button { recorder.send(.retry) } label: { Text("recorder.retry", bundle: .module) }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier(RecordingsIdentifiers.retry)
+                if state.canRetry {
+                    Button { recorder.send(.retry) } label: { Text("recorder.retry", bundle: .module) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier(RecordingsIdentifiers.retry)
+                }
             }
         }
         .padding(Theme.Spacing.medium)

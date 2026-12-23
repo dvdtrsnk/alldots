@@ -7,6 +7,12 @@ enum class HabitsPhase { LOADING, CONTENT, ERROR }
 /** What a scheduled day came to; a day the schedule does not give has no mark and is not listed. */
 enum class HabitMark { DONE, SKIPPED, MISSED, PENDING }
 
+/**
+ * Where a list of habits puts one: [TODAY] a running habit with a day to do today or an earlier one still open, [RUNNING]
+ * any other running one.
+ */
+enum class HabitSection { TODAY, RUNNING, ENDED }
+
 data class HabitDayItem(val date: String, val mark: HabitMark)
 
 /**
@@ -31,12 +37,19 @@ data class HabitItem(
     val openDay: String?,
     val currentItemId: String?,
     val days: List<HabitDayItem>,
-)
+) {
+    val section: HabitSection
+        get() = when {
+            ended -> HabitSection.ENDED
+            todayMark != null || openDay != null -> HabitSection.TODAY
+            else -> HabitSection.RUNNING
+        }
+}
 
 /**
  * The habits screen. [today] is the day the server judged on. [completing] holds the series whose completion is
  * being saved; [writeFailed] tells that the last change was not saved and [writeFailure] why (`null` when unknown), until
- * [HabitsAction.DismissFailure].
+ * [HabitsAction.DismissFailure]. [doneToday] counts the habits of [HabitSection.TODAY] whose day of today is done.
  */
 data class HabitsState(
     val phase: HabitsPhase = HabitsPhase.LOADING,
@@ -47,4 +60,7 @@ data class HabitsState(
     val completing: Set<String> = emptySet(),
     val writeFailed: Boolean = false,
     val writeFailure: FailureKind? = null,
-)
+) {
+    val doneToday: Int
+        get() = habits.count { it.section == HabitSection.TODAY && it.todayMark == HabitMark.DONE }
+}
