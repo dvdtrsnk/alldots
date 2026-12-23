@@ -367,7 +367,7 @@ function spaceMasterContent({ master, cancelledStarts }: AttachPlan, privateDeta
 
 /** Whether the provider's version the last sync or push stored misses a day the member cancelled. */
 function hasUnsentCancellation({ master, cancelledStarts }: AttachPlan): boolean {
-  const sent = readExceptionDates(master.baseSnapshot[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
+  const sent = readExceptionDates(snapshotFields(master.baseSnapshot).exceptionDates) ?? [];
   return cancelledStarts.some((start) => !namesStart(sent, start));
 }
 
