@@ -1,4 +1,4 @@
-import { createServer, request, type Server } from "node:http";
+import { createServer, type Server } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -255,26 +255,11 @@ describe("a space calendar feed over HTTP", () => {
     async function loggedPath(target: string): Promise<unknown> {
       const warn = vi.spyOn(logger, "warn");
       try {
-        // `fetch` would resolve `//` in the target; the client sends it as it is.
-        const status = await new Promise<number | undefined>((resolve, reject) => {
-          const url = new URL(baseUrl);
-          const outgoing = request(
-            {
-              host: url.hostname,
-              port: url.port,
-              path: target,
-              method: "POST",
-              headers: { Origin: "https://elsewhere.example" },
-            },
-            (response) => {
-              response.resume();
-              response.on("end", () => resolve(response.statusCode));
-            },
-          );
-          outgoing.on("error", reject);
-          outgoing.end();
+        const refused = await fetch(`${baseUrl}${target}`, {
+          method: "POST",
+          headers: { Origin: "https://elsewhere.example" },
         });
-        expect(status).toBe(403);
+        expect(refused.status).toBe(403);
         expect(warn.mock.calls).toEqual([[{ method: "POST", path: expect.any(String) }, "origin_not_allowed"]]);
         return z.object({ path: z.string() }).parse(warn.mock.calls[0]?.[0]).path;
       } finally {

@@ -326,7 +326,10 @@ describe("Semp reference turn reads", () => {
   });
 
   describe("the order of what an item is related to", () => {
-    /** Gives the edges of `itemId` to `targetIds` the reverse of the targets' id order, and returns the targets so. */
+    /**
+     * Gives the edges of `itemId` to `targetIds` the reverse of the targets' id order, and returns the targets so. Raw
+     * SQL: edge ids are generated, so no production write can choose their order.
+     */
     async function reverseEdgeOrder(itemId: string, targetIds: readonly string[]): Promise<string[]> {
       const inEdgeOrder = [...targetIds].sort().reverse();
       const edgeIds = inEdgeOrder.map(() => randomUUID()).sort();

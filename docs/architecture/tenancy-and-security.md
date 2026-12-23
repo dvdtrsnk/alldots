@@ -1015,7 +1015,7 @@ decides what is pushed is always their own, read in their personal tenant.
   logs a path that can be a feed's through `loggablePath` (`calendarFeedHandler.ts`), which replaces the token. Another
   spelling of the path (`//api/calendar/feeds/<token>`, `/API/calendar/feeds/<token>`) is no feed, but its token works,
   so both also replace a token by its shape wherever it stands in a path: a run of 43 or more base64url characters, a
-  percent-encoded character counted as one of them. No id of the system is that long.
+  percent-encoded character counted as one of them. A UUID is shorter, so a path of ids is logged as it is.
 - The channel token a Google webhook carries in `X-Goog-Channel-Token` is dropped from every line Caddy writes.
 
 ## Admin plane

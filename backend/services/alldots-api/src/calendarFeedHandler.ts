@@ -9,7 +9,7 @@ import { logger } from "./logger.js";
 /** A generated token is 32 random bytes in base64url. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
-/** The shape of a token wherever it stands in a path, any of its characters percent-encoded. No id is as long. */
+/** The shape of a token wherever it stands in a path, any of its characters percent-encoded. A UUID is shorter. */
 const TOKEN_SHAPE = /(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){43,}/g;
 
 export interface CalendarFeedRequestListenerOptions {

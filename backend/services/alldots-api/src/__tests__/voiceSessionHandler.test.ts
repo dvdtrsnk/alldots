@@ -434,33 +434,32 @@ describe("voice session through the real gateway and registered worker", () => {
         if (released) return;
         released = true;
         restoreProperty(pool, "query", descriptor);
+        // A hold given up before its query came ends the wait for it too.
+        reach();
         open();
       },
     };
   }
   /**
-   * Holds the session's next run watch while its cursor is read, or at the first read of its drain. `reached` resolves
-   * there; `release` lets the watch go on.
+   * Holds the session's next run watch while its cursor is read, or at the first read of its drain. `held` resolves
+   * there; `release` lets the watch go on; `restore` gives the hold up at any point and undoes everything.
    */
   function holdNextWatch(moment: "cursor" | "drain") {
     let hold: ReturnType<typeof holdPoolAnswer> | undefined;
-    let reach!: () => void;
-    let refuse!: (error: unknown) => void;
-    const reached = new Promise<void>((resolveReached, reject) => {
-      reach = resolveReached;
-      refuse = reject;
-    });
-    reached.catch(() => undefined);
     let disposeSentinel: (() => Promise<void>) | undefined;
-    const restore = overrideSubscribe((original) => (input) => {
-      restore();
+    let arrangement: Promise<void> | undefined;
+    let outcome: { error?: unknown } | undefined;
+    let givenUp = false;
+    const restoreSubscribe = overrideSubscribe((original) => (input) => {
+      restoreSubscribe();
       hold = holdPoolAnswer((sql) => sql.includes(moment === "cursor" ? "AND e.id = $2::bigint" : "LIMIT $5"));
       const watch = original(input);
       const arrange = async () => {
         await hold?.reached;
-        if (moment === "cursor") return;
+        if (moment === "cursor" || givenUp) return;
         // The event committed while the replay is held is what the drain reads first. A second watch of the run shows
-        // when its notification was dispatched, which queued it for the held watch as well.
+        // when its notification was dispatched, which queued it for the held watch as well. It ends before the drain is
+        // held, so the held read is the session's.
         const seen: string[] = [];
         disposeSentinel = await original({
           ...input,
@@ -469,7 +468,9 @@ describe("voice session through the real gateway and registered worker", () => {
             if (frame.type === "event") seen.push(frame.event.id);
             return true;
           },
-          onFailure: refuse,
+          onFailure(error) {
+            throw error;
+          },
         });
         const event = await runInTenant(input.tenantId, async () => {
           const inserted = await insertAgentRunEvent(pool, input.runId, "turn_start", { kind: "turn_start" });
@@ -480,20 +481,30 @@ describe("voice session through the real gateway and registered worker", () => {
           });
           return inserted;
         });
-        await vi.waitFor(() => expect(seen).toContain(event.id), { timeout: 5000 });
+        await vi.waitFor(() => expect(seen).toContain(event.id), { timeout: 10_000 });
+        await disposeSentinel();
+        if (givenUp) return;
         hold?.release();
         hold = holdPoolAnswer((sql) => sql.includes("AND e.id <= $5::bigint"));
         await hold.reached;
       };
-      arrange().then(reach, refuse);
+      arrangement = arrange().then(
+        () => void (outcome = {}),
+        (error: unknown) => void (outcome = { error }),
+      );
       return watch;
     });
     return {
-      reached,
+      async held() {
+        await vi.waitFor(() => expect(outcome).toBeDefined(), { timeout: 20_000 });
+        if (outcome && "error" in outcome) throw outcome.error;
+      },
       release: () => hold?.release(),
       async restore() {
-        restore();
+        givenUp = true;
+        restoreSubscribe();
         hold?.release();
+        await arrangement;
         await disposeSentinel?.();
       },
     };
@@ -1302,7 +1313,7 @@ describe("voice session through the real gateway and registered worker", () => {
           ).rows;
         const beforeJobs = await snapshotJobs();
         expect(beforeJobs).toContainEqual({ id: job.id, key: firstKey });
-        await firstWatch?.reached;
+        await firstWatch?.held();
         pool.on("release", onRelease);
         pool.on("acquire", onAcquire);
         send(owned, "finalSecond");

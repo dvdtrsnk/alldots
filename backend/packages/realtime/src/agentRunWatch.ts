@@ -398,6 +398,7 @@ export function createAgentRunWatchRegistry(pool: Pool): AgentRunWatchRegistry {
             }),
           );
           if (!watcher.active || !cursor) {
+            if (watcher.drainFailure) throw watcher.drainFailure.error;
             input.signal?.throwIfAborted();
             throw new Error("Voice run cursor unavailable");
           }

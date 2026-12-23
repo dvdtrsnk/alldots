@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
-import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
+import { readInBothHeapOrders, type ReorderableTable } from "../testSupport/heapOrder.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { type Actor } from "../chokePoint/authorization.js";
 import { listAllDatabases } from "../chokePoint/databasesStore.js";
@@ -104,7 +104,7 @@ describe("views", () => {
 
     interface Listing {
       name: string;
-      table: string;
+      table: ReorderableTable;
       seed: () => Promise<{ ids: string[]; list: (client: PoolClient) => Promise<{ id: string }[]> }>;
     }
 
