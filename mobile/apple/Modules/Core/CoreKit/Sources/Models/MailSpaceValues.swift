@@ -58,6 +58,8 @@ public enum MailSpaceRefusal: CaseIterable, Equatable, Sendable {
     case projectUnavailable
     /// The thread is not linked to a project of a space any more.
     case notLinked
+    /// The thread is linked to another project than the one the request names.
+    case linkChanged
 }
 
 /// Why a write that names a space did not go through: a reason the person can read (`refusal`, or `unavailable` for an

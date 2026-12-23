@@ -73,12 +73,12 @@ async function finishBeforeReopen(pool: Pool, attempt: SpaceConfirmAttempt): Pro
 async function undoInSpace(
   pool: Pool,
   card: ItemRow,
-  { spaceId, projectId }: SpaceConfirmMark,
+  { spaceId }: SpaceConfirmMark,
   userId: string,
 ): Promise<KeptItem[]> {
   const results = readConfirmationResults(card.properties);
   try {
-    await inOwnedSpace(pool, spaceId, userId, (client) => trashSpaceItems(client, results, { projectId, userId }));
+    await inOwnedSpace(pool, spaceId, userId, (client) => trashSpaceItems(client, results, userId));
     return [];
   } catch (error) {
     if (!isRefusal(error) || (await ownsSpace(pool, spaceId, userId))) throw error;

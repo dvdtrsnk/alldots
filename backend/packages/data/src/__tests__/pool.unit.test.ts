@@ -10,12 +10,14 @@ import {
 } from "@alldots/queue";
 import {
   createPool,
+  isCommitOutcomeUnknown,
   markManagedTransactionRollbackOnly,
   registerSearchJob,
   requireAffectedRows,
   requireManagedTransaction,
   runAfterCommit,
   runAfterCommitKeyed,
+  runBeforeCommitOnce,
   SEARCH_FLUSH_SYSTEM_LOCK_CLASS,
   SEARCH_FLUSH_TENANT_LOCK_CLASS,
   withClient,
@@ -619,6 +621,37 @@ describe("withTransaction", () => {
 
     expect(sqlCalls(query)).toEqual(["BEGIN ISOLATION LEVEL SERIALIZABLE", "COMMIT"]);
     expect(callback).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the connection", new Error("Connection terminated unexpectedly")],
+    ["the database", new DatabaseError("could not serialize access", 0, "error")],
+  ])("knows a failure of the COMMIT that %s reported", async (_name, commitError) => {
+    const { pool } = fakeClient({ COMMIT: commitError });
+
+    await expect(withTransaction(pool, async () => "done")).rejects.toBe(commitError);
+
+    expect(isCommitOutcomeUnknown(commitError)).toBe(true);
+  });
+
+  it("does not take a failure before the COMMIT for one of it, though ROLLBACK fails too", async () => {
+    const loggerError = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    const [bodyError, flushError] = [new Error("body failed"), new Error("flush failed")];
+    const { pool, query } = fakeClient({ ROLLBACK: new Error("rollback failed") });
+
+    try {
+      await expect(withTransaction(pool, () => Promise.reject(bodyError))).rejects.toBe(bodyError);
+      await expect(
+        withTransaction(pool, async (client) => {
+          runBeforeCommitOnce(client, Symbol("flush"), () => Promise.reject(flushError));
+        }),
+      ).rejects.toBe(flushError);
+    } finally {
+      loggerError.mockRestore();
+    }
+
+    expect(sqlCalls(query)).not.toContain("COMMIT");
+    expect([bodyError, flushError].map(isCommitOutcomeUnknown)).toEqual([false, false]);
   });
 
   it("rethrows the COMMIT error and discards the client when COMMIT and ROLLBACK both fail", async () => {

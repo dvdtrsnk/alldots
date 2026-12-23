@@ -36,10 +36,11 @@ import kotlinx.coroutines.launch
  *
  * A person who owns a space can link the thread to a project there and make a task or copy an attachment into it
  * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after each of these
- * that the server carried out or gave a [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: the
- * server decides from its own link where a task or a copy goes, so until a read answers neither is sent
- * ([throughLink]). A space the person lost ([lostSpaces]) takes the link with it, and [changes] of what the device keeps
- * read the owned spaces and the names of the link again. Each of [mailChanges] reads the thread itself again, quietly.
+ * that the server carried out or gave a [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: a
+ * task and a copy name the link that is shown, which the server refuses when it has another one, so until a read
+ * answers neither is sent ([throughLink]). A space the person lost ([lostSpaces]) takes the link with it, and [changes]
+ * of what the device keeps read the owned spaces and the names of the link again. Each of [mailChanges] reads the
+ * thread itself again, quietly.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread: each way it changes is a function.
 @OptIn(FlowPreview::class)
@@ -220,9 +221,9 @@ class MailThreadViewModel internal constructor(
     }
 
     /**
-     * Runs [asked], a task or a copy, which goes to the project the server has for the thread, once the shown link is
-     * that one: not while a link is written, and after one that failed only when a read of the thread answers the link
-     * that is shown ([runWaiting]). Of what is asked for the task only the last one waits.
+     * Runs [asked], a task or a copy, which names the link that is shown, once the server is known to have that one:
+     * not while a link is written, and after one that failed only when a read of the thread answers the link that is
+     * shown ([runWaiting]). Of what is asked for the task only the last one waits.
      */
     private fun throughLink(asked: Waiting) {
         when {

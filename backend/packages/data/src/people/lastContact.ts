@@ -277,7 +277,8 @@ export interface RecomputeLastContactOptions extends LastContactClockOptions {
 }
 
 /**
- * One transaction under the person row lock; writes only when the value changes. A missing person is a no-op, and so
+ * One transaction under the person row lock; writes only when the value changes, and leaves the person's `version` and
+ * `updated_at` as they are, since a derived value is no edit. A missing person is a no-op, and so
  * is a trashed one unless `includeTrashedPerson`; a People database without the property is an error.
  */
 export async function recomputePersonLastContact(
@@ -301,7 +302,9 @@ export async function recomputePersonLastContact(
     const current = typeof stored === "string" ? stored : null;
     if (next === current) return;
     if (person.deletedAt) {
-      await setTrashedItemProperty(client, sources.peopleDatabaseId, personId, LAST_CONTACT_PROPERTY_KEY, next);
+      await setTrashedItemProperty(client, sources.peopleDatabaseId, personId, LAST_CONTACT_PROPERTY_KEY, next, {
+        keepVersion: true,
+      });
       return;
     }
     await updateItemWithClient(
@@ -311,7 +314,7 @@ export async function recomputePersonLastContact(
         itemId: personId,
         propertiesPatch: { [LAST_CONTACT_PROPERTY_KEY]: next },
       },
-      { allowedSystemKeys: [LAST_CONTACT_PROPERTY_KEY], systemOwnerProcess: PEOPLE_MODULE_ID },
+      { allowedSystemKeys: [LAST_CONTACT_PROPERTY_KEY], systemOwnerProcess: PEOPLE_MODULE_ID, keepVersion: true },
     );
   });
 }

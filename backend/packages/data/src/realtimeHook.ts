@@ -6,8 +6,9 @@ import type { CreatedBy } from "./types.js";
  * Realtime invalidation, published over Postgres NOTIFY by `@alldots/realtime` (`wireRealtimeHooks`).
  *
  * Always thin, never a full row: the event says "something changed" and the client refetches over REST.
- * `scope: "item"` carries `updatedAt` so a client can skip a stale echo; `scope: "schema"` names only the
- * database, since databases/properties/views have no `updated_at` to compare.
+ * `scope: "item"` carries `updatedAt` so a client can skip a stale echo, an older one than it holds: a person's
+ * derived `lastContact` changes without advancing it. `scope: "schema"` names only the database, since
+ * databases/properties/views have no `updated_at` to compare.
  *
  * Delivery: `approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts` and `account` go only to
  * the sockets of `userId`. `projectAgent`, `sempStatus`, `overview`, `mcpServers` and `appModules` go to every

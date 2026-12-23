@@ -3,11 +3,13 @@ import { z } from "zod";
 import type { PoolClient } from "pg";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
+import { listRelationsForItem, getRelationDefinitionByPropertyId, otherSide } from "../chokePoint/relationsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import {
   createRelationIfAbsentWithClient,
   createRelationWithClient,
+  deleteConsequentRelationWithClient,
   deleteRelationWithClient,
 } from "../chokePoint/relationOps.js";
 import { createActionQueueAffinity, type ActionQueueAffinity } from "../scheduler/actions.js";
@@ -17,7 +19,7 @@ import { lockLiveItem } from "../docs/lockLiveItem.js";
 import { ConflictError, ValidationError } from "../errors.js";
 import { cancelMcpServerSync } from "../mcp/mcpSync.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
-import { TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { COMPANIES_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { TRANSCRIPTION_CREATE_COMPUTED_KEY } from "../transcription/transcriptionComputedKeys.js";
 import { cancelTranscriptionJobs, readTranscriptionSourceFileItemId } from "../transcription/transcriptionJob.js";
 import type { ItemRow } from "../types.js";
@@ -27,6 +29,7 @@ import { proposalHistoryEntrySchema, type ProposalHistoryEntry } from "./proposa
 import { deleteItemOriginsOfProposal } from "./itemOriginsStore.js";
 import { edgeIsAsWritten, readEdge } from "./proposalEdgeRecording.js";
 import type { ProposalStep } from "./inboxTickAction.js";
+import { requireRelationPropertyId } from "./proposalItemOrigin.js";
 import { unsupportedEntityKindError, confirmationResultSchema, type ConfirmationResult } from "./proposalActions.js";
 
 // Reverses a confirmed proposal from what the confirm recorded (stored envelope with `before` values, `results`, and
@@ -129,7 +132,8 @@ async function deleteEdge(
 /**
  * Reverses only edges between existing items the confirmation recorded as its own (`writtenRelations`, plus the Event
  * participants of `addedRelations`): inserted edges are deleted, replaced metadata restored. An edge that is gone or
- * that the user changed since is left alone; edges of created items stay with them.
+ * that the user changed since is left alone; edges of created items stay with them, except the projects of a company
+ * (`releaseProjectsOfCreatedCompanies`).
  */
 async function reverseWrittenEdges(
   client: PoolClient,
@@ -157,6 +161,39 @@ async function reverseWrittenEdges(
   for (const edge of entry?.addedRelations ?? []) {
     if (createdIds.has(edge.callerItemId)) continue;
     await deleteEdge(client, edge, actingUserId);
+  }
+}
+
+/**
+ * Deletes the relation of every company among `createdIds`, one in the trash too, to a project that is not among them. A
+ * project has at most one company, trashed or not, so the relation would refuse the company of the next confirmation. That
+ * includes a project the company was given since, which `version` does not show, and one a disabled app module hides. A
+ * company restored later comes back without them.
+ */
+export async function releaseProjectsOfCreatedCompanies(
+  client: PoolClient,
+  createdIds: ReadonlySet<string>,
+  actingUserId: string | undefined,
+): Promise<void> {
+  const companies = await databasesStore.getDatabaseByModuleId(client, COMPANIES_MODULE_ID);
+  if (!companies) return;
+  const created = await itemsStore.getItemsByIdsIncludingDeleted(client, [...createdIds]);
+  const companyIds = created.filter((item) => item.databaseId === companies.id).map((item) => item.id);
+  if (companyIds.length === 0) return;
+  const relationPropertyId = await requireRelationPropertyId(client, companies.id, "projects");
+  const definition = await getRelationDefinitionByPropertyId(client, relationPropertyId);
+  if (!definition) throw new Error("Companies.projects has no relation definition");
+  for (const companyId of companyIds.sort()) {
+    const edges = await listRelationsForItem(client, definition.id, companyId);
+    const projectIds = edges.map((edge) => otherSide(edge, companyId)).filter((id) => !createdIds.has(id));
+    for (const targetItemId of projectIds.sort()) {
+      await deleteConsequentRelationWithClient(
+        client,
+        { relationPropertyId, callerItemId: companyId, targetItemId },
+        UNDOING_USER_WRITER,
+        actingUserId,
+      );
+    }
   }
 }
 
@@ -237,11 +274,13 @@ async function cancelFollowUps(
 
 /**
  * Reverses a confirmed card's writes in the caller's transaction and returns the kept items: after the precondition,
- * recorded edges, patched items, inserted page blocks, created items (trashed via the choke point, so their edges
- * survive a restore), a created MCP server's credential, then follow-up jobs. Any failure throws.
+ * recorded edges, the projects of created companies, patched items, inserted page blocks, created items (trashed via the
+ * choke point, so their other edges survive a restore), a created MCP server's credential, then follow-up jobs. Any
+ * failure throws.
  *
  * - A Files item that received a moved attachment has no reverse and is returned as a `KeptItem`.
- * - Only edges recorded in the confirmation entry are reversed, so a manually settled speaker card keeps its edges.
+ * - Of the edges between existing items only those recorded in the confirmation entry are reversed, so a manually
+ *   settled speaker card keeps its edges.
  * - A `journalEntry` loses its blocks and inserted `project` edge, but the Journal day stays.
  * - Not reversed: an Events item materialized for a synthetic occurrence, and the release of a trashed Event edge.
  *
@@ -266,6 +305,7 @@ export async function undoConfirmedProposalWithClient(
   const created = classified.filter(({ role }) => role === "created");
   const createdIds = new Set(created.map(({ result }) => result.itemId));
   await reverseWrittenEdges(client, entry, createdIds, actingUserId);
+  await releaseProjectsOfCreatedCompanies(client, createdIds, actingUserId);
   await restoreUpdatedItems(client, classified, entry, actingUserId);
 
   for (const { result, role } of classified) {

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Transform, type Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { tenantBlobStorageKey } from "../blobs/blobsStore.js";
-import { withTransaction } from "../db/pool.js";
+import { isCommitOutcomeUnknown, withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import type { CustomRouteResult, RouteParams, RouteUser } from "../customRoute.js";
 import { requireUuidParam } from "../customRoute.js";
@@ -267,7 +267,9 @@ export async function saveMailAttachment(
       saveMailAttachmentFile(client, { messageItemId: input.emailId, attachmentId: input.attachmentId, fetched }),
     );
   } catch (error) {
-    if (fetched !== null && storage !== null) await deleteStoredBytes(storage, fetched.storageKey);
+    // After a `COMMIT` without a known outcome the attachment row may name the bytes.
+    if (fetched !== null && storage !== null && !isCommitOutcomeUnknown(error))
+      await deleteStoredBytes(storage, fetched.storageKey);
     throw error;
   }
   if (fetched !== null && storage !== null && !saved.fetchedKeyUsed)

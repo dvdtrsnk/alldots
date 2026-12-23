@@ -313,6 +313,8 @@ export interface UpdateItemInput {
   propertiesPatch: Record<string, unknown>;
   /** The `version` the client last held; a mismatch is a conflict, not a silent overwrite. */
   ifVersion?: string;
+  /** Leaves `version` and `updated_at` as they are; see `UpdateItemWithClientOptions.keepVersion`. */
+  keepVersion?: boolean;
 }
 
 export interface UpdateItemResult extends ItemRow {
@@ -341,11 +343,19 @@ export async function updateItemProperties(client: Queryable, input: UpdateItemI
   }
 
   const { rows } = await client.query<ItemDbRow>(
-    `UPDATE items SET properties = properties || $3::jsonb, updated_at = now(), version = version + 1,
+    `UPDATE items SET properties = properties || $3::jsonb,
+       updated_at = CASE WHEN $5::boolean THEN updated_at ELSE now() END,
+       version = CASE WHEN $5::boolean THEN version ELSE version + 1 END,
        last_edited_by = COALESCE($4::uuid, last_edited_by)
      WHERE database_id = $1 AND id = $2
      RETURNING id, database_id, properties, computed, created_at, updated_at, deleted_at, version, created_by, last_edited_by`,
-    [input.databaseId, input.itemId, JSON.stringify(input.propertiesPatch), currentActingUserId()],
+    [
+      input.databaseId,
+      input.itemId,
+      JSON.stringify(input.propertiesPatch),
+      currentActingUserId(),
+      input.keepVersion ?? false,
+    ],
   );
   const counts = propertyWriteCounts.get(client);
   const countKey = `${input.databaseId}/${input.itemId}`;
@@ -427,7 +437,8 @@ export async function lockItemsHoldingOption(
 }
 
 /**
- * Sets one key of a trashed row's `properties` and advances `updated_at` and `version`, in the caller's transaction.
+ * Sets one key of a trashed row's `properties`, in the caller's transaction, and advances `updated_at` and `version`
+ * unless `keepVersion`, which only People's `lastContact` passes (`UpdateItemWithClientOptions.keepVersion`).
  * Throws when the row is gone or live. It runs no hook, so only the owner of the key or a system write that no hook
  * judges calls it, for a value that has to change while the row is in the trash: the option removal (a select value),
  * People's derived `lastContact` and an ownership transfer disconnecting a space's MCP servers.
@@ -438,13 +449,15 @@ export async function setTrashedItemProperty(
   itemId: string,
   key: string,
   value: unknown,
+  { keepVersion = false }: { keepVersion?: boolean } = {},
 ): Promise<void> {
   requireAffectedRows(
     await client.query(
-      `UPDATE items SET properties = jsonb_set(properties, ARRAY[$3]::text[], $4::jsonb), updated_at = now(),
-              version = version + 1
+      `UPDATE items SET properties = jsonb_set(properties, ARRAY[$3]::text[], $4::jsonb),
+              updated_at = CASE WHEN $5::boolean THEN updated_at ELSE now() END,
+              version = CASE WHEN $5::boolean THEN version ELSE version + 1 END
         WHERE database_id = $1 AND id = $2 AND deleted_at IS NOT NULL`,
-      [databaseId, itemId, key, JSON.stringify(value)],
+      [databaseId, itemId, key, JSON.stringify(value), keepVersion],
     ),
     "trashed item property write",
   );

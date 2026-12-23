@@ -1,7 +1,8 @@
 // What the owner of a space makes in it from a thread of their mail that is linked to a project there: a task (`POST
 // /api/mail/threads/:threadId/space-tasks`) and a copy of an attachment (`POST
-// /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), in the personal form only. The space and the
-// project come from the link. What is made keeps no reference to the mail, and the mail none to it.
+// /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), in the personal form only. The request
+// names the space and the project the person was shown, which the link has to name still; the space is entered through
+// the link. What is made keeps no reference to the mail, and the mail none to it.
 import { Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -54,11 +55,33 @@ import { MAX_ATTACHMENT_BYTES } from "./providerTypes.js";
 /** One snapshot for a thread's id and its link: a merge that commits between the two reads moves the link to another id. */
 const ONE_SNAPSHOT = { isolation: "repeatable_read" } as const;
 
-async function requireThreadLink(client: PoolClient, threadId: string | null): Promise<MailThreadSpaceProject> {
+/** The target the person was shown. Lower case, as the database writes the ids it is compared with. */
+const targetBodyFields = { spaceId: z.uuid().toLowerCase(), projectId: z.uuid().toLowerCase() };
+
+/** The thread's link, which must be the `shown` one: it may have been moved, removed or replaced by a merge since. */
+async function requireShownThreadLink(
+  client: PoolClient,
+  threadId: string | null,
+  shown: MailThreadSpaceProject,
+): Promise<MailThreadSpaceProject> {
   const link = threadId === null ? null : await readStoredMailThreadSpaceLink(client, threadId);
   if (link === null)
     throw new ConflictError("The thread is not linked to a project of a space", undefined, "mail_thread_not_linked");
+  if (link.spaceId !== shown.spaceId || link.projectId !== shown.projectId)
+    throw new ConflictError(
+      "The thread is linked to another project than the request names",
+      undefined,
+      "mail_thread_link_changed",
+    );
   return link;
+}
+
+/** The strict body of a request, 400 on the first field that does not fit, `body` for an unknown one. */
+function parseBody<T>(schema: z.ZodType<T>, body: unknown, shape: string): T {
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  const field = parsed.error.issues[0]?.path[0];
+  throw new ValidationError(`The body must be ${shape}`, { field: typeof field === "string" ? field : "body" });
 }
 
 /**
@@ -85,16 +108,17 @@ async function lockLinkedProject(client: PoolClient, projectId: string): Promise
     throw new ConflictError("The linked project is not available", undefined, "space_project_unavailable");
 }
 
-const taskBodySchema = z.strictObject(threadTaskBodyFields);
+const taskBodySchema = z.strictObject({ ...targetBodyFields, ...threadTaskBodyFields });
 
 const spaceTaskSchema = z.object({ spaceId: z.uuid(), taskId: z.uuid() });
 
 export type MailThreadSpaceTaskBody = z.infer<typeof spaceTaskSchema>;
 
 /**
- * `{ name, date? }` → 201 `{ spaceId, taskId }`. The link is read in the personal tenant, the task written in one
- * transaction of the space. The answer to an `Idempotency-Key` is stored there with the task, so a repeat finds it
- * also when the first answer was lost, as long as the thread is linked to a project of the same space.
+ * `{ spaceId, projectId, name, date? }` → 201 `{ spaceId, taskId }`. The link is read and compared with the named target
+ * in the personal tenant, the task written in one transaction of the space. The answer to an `Idempotency-Key` is stored
+ * there with the task, so a repeat finds it also when the first answer was lost, as long as the thread is linked to the
+ * same project.
  */
 export function createMailThreadSpaceTaskRouteHandler(pool: Pool) {
   const queueAffinity = createActionQueueAffinity();
@@ -102,14 +126,7 @@ export function createMailThreadSpaceTaskRouteHandler(pool: Pool) {
     ctx: RouteParams & RouteBody & RouteUser & RouteHeaders,
   ): Promise<CustomRouteResult<MailThreadSpaceTaskBody>> => {
     const requestedThreadId = requireUuidParam(ctx.params, "threadId");
-    const parsed = taskBodySchema.safeParse(ctx.body);
-    if (!parsed.success) {
-      const field = parsed.error.issues[0]?.path[0];
-      throw new ValidationError("The body must be { name, date? }", {
-        field: typeof field === "string" ? field : "body",
-      });
-    }
-    const { name, date } = parsed.data;
+    const { name, date, ...shown } = parseBody(taskBodySchema, ctx.body, "{ spaceId, projectId, name, date? }");
     const key = idempotencyKeyOf(ctx);
     const userId = ctx.identity.user.id;
     const { spaceId, projectId } = await withTransaction(
@@ -117,7 +134,7 @@ export function createMailThreadSpaceTaskRouteHandler(pool: Pool) {
       async (client) => {
         const threadId = await resolveMergedThreadId(client, requestedThreadId);
         if (threadId === null) throw new NotFoundError("Thread not found");
-        return requireThreadLink(client, threadId);
+        return requireShownThreadLink(client, threadId, shown);
       },
       ONE_SNAPSHOT,
     );
@@ -128,7 +145,7 @@ export function createMailThreadSpaceTaskRouteHandler(pool: Pool) {
           key,
           userId,
           route: "/api/mail/threads/:threadId/space-tasks",
-          request: { threadId: requestedThreadId.toLowerCase(), name, date: date ?? null },
+          request: { threadId: requestedThreadId.toLowerCase(), projectId, name, date: date ?? null },
         },
         schemaCodec(spaceTaskSchema, 201),
         async (client) => {
@@ -177,17 +194,18 @@ export interface MailAttachmentSpaceCopyBody {
 }
 
 /**
- * Copies an attachment's bytes into the space and files them there in the linked project. The space is checked before
- * the provider is asked, and again in the transaction that writes. Bytes only the provider holds go through the mail attachment storage, from which
- * they are removed again: the personal tenant records nothing of the copy. The space's own file ingest writes the
- * bytes under the space's key, reuses the live Files item of the same bytes and removes its bytes on a failure.
+ * Copies an attachment's bytes into the space and files them there in the linked project. The link and the space are
+ * checked before the provider is asked, the space again in the transaction that writes. Bytes only the provider holds go
+ * through the mail attachment storage, from which they are removed again: the personal tenant records nothing of the
+ * copy. The space's own file ingest writes the bytes under the space's key, reuses the live Files item of the same bytes
+ * and removes its bytes when nothing was committed.
  */
 async function copyMailAttachmentToSpace(
   pool: Pool,
   dependencies: MailContentRouteDependencies,
-  input: { emailId: string; attachmentId: string; userId: string },
+  input: { emailId: string; attachmentId: string; shown: MailThreadSpaceProject; userId: string },
 ): Promise<MailAttachmentSpaceCopyBody> {
-  const { emailId, attachmentId, userId } = input;
+  const { emailId, attachmentId, shown, userId } = input;
   const { spaceId, projectId } = await withTransaction(
     pool,
     async (client) => {
@@ -196,7 +214,7 @@ async function copyMailAttachmentToSpace(
         "SELECT thread_id FROM mail_message_meta WHERE tenant_id = app_tenant_default() AND item_id = $1",
         [emailId],
       );
-      return requireThreadLink(client, rows[0]?.thread_id ?? null);
+      return requireShownThreadLink(client, rows[0]?.thread_id ?? null, shown);
     },
     ONE_SNAPSHOT,
   );
@@ -258,9 +276,11 @@ async function copyMailAttachmentToSpace(
   }
 }
 
-/** Answers `{ spaceId, fileItemId }`; see `copyMailAttachmentToSpace`. */
+const copyBodySchema = z.strictObject(targetBodyFields);
+
+/** `{ spaceId, projectId }` → 200 `{ spaceId, fileItemId }`; see `copyMailAttachmentToSpace`. */
 export function createMailAttachmentCopyToSpaceRouteHandler(pool: Pool, dependencies: MailContentRouteDependencies) {
-  return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult<MailAttachmentSpaceCopyBody>> => {
+  return async (ctx: RouteParams & RouteBody & RouteUser): Promise<CustomRouteResult<MailAttachmentSpaceCopyBody>> => {
     const emailId = requireUuidParam(ctx.params, "emailId");
     const attachmentId = requireUuidParam(ctx.params, "attachmentId");
     return {
@@ -268,6 +288,7 @@ export function createMailAttachmentCopyToSpaceRouteHandler(pool: Pool, dependen
       body: await copyMailAttachmentToSpace(pool, dependencies, {
         emailId,
         attachmentId,
+        shown: parseBody(copyBodySchema, ctx.body, "{ spaceId, projectId }"),
         userId: ctx.identity.user.id,
       }),
     };
