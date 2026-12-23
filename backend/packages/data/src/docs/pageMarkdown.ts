@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import {
   BlockInputError,
   BlockOperationError,
+  collectItemLinks,
   deleteBlocks,
   insertBlocks,
   isBlockType,
@@ -165,7 +166,7 @@ export type IdentifiedBlock = NewBlockInput & { id: string };
 export async function parseCheckedMarkdown(
   client: PoolClient,
   markdown: string,
-  options: { allowPage?: boolean } = {},
+  options: { allowPage?: boolean; heldItemLinks?: () => Promise<readonly string[]> } = {},
 ): Promise<ParsedBlock[]> {
   let parsed: ParsedBlock[];
   try {
@@ -175,7 +176,7 @@ export async function parseCheckedMarkdown(
     throw error;
   }
   try {
-    await assertItemLinksExist(client, parsed, "markdown");
+    await assertItemLinksExist(client, parsed, "markdown", options.heldItemLinks);
   } catch (error) {
     // Nested `issues` are not served over REST; flatten to `{ field }`.
     if (error instanceof ValidationError) throw new ValidationError(error.message, { field: "markdown" });
@@ -347,12 +348,30 @@ function captionsOf(markdown: string): string[] {
   return parseMarkdown(rewritten).map((block) => (block.text ?? []).map((run) => run.insert).join(""));
 }
 
+async function itemLinksOfPage(client: PoolClient, itemId: string): Promise<readonly string[]> {
+  const row = await getDocByItemId(client, itemId);
+  if (row?.kind !== "page") return [];
+  const doc = await loadDocWithClient(client, row.id);
+  try {
+    return collectItemLinks(realBlocks(doc)).ids;
+  } finally {
+    doc.destroy();
+  }
+}
+
 /**
  * Page ids are lowercased and captions normalized (too long is refused before any write). Whether a page link names a
- * subpage is decided by the caller.
+ * subpage is decided by the caller. The page may keep a link to an item that was trashed since.
  */
-async function prepareReplacementBlocks(client: PoolClient, markdown: string): Promise<IdentifiedBlock[]> {
-  const parsed = await parseCheckedMarkdown(client, markdown, { allowPage: true });
+async function prepareReplacementBlocks(
+  client: PoolClient,
+  itemId: string,
+  markdown: string,
+): Promise<IdentifiedBlock[]> {
+  const parsed = await parseCheckedMarkdown(client, markdown, {
+    allowPage: true,
+    heldItemLinks: () => itemLinksOfPage(client, itemId),
+  });
   const identified = identifyBlocks(parsed, resolveBlockIds(parsed.length, undefined));
   if (!identified.some((block) => block.type === "page")) return identified;
   const captions = captionsOf(markdown);
@@ -434,7 +453,7 @@ export async function replacePageMarkdown(
     pageItemNotFound(itemId),
   );
   const host = await lockLiveItem(client, itemId);
-  const blocks = await prepareReplacementBlocks(client, input.markdown);
+  const blocks = await prepareReplacementBlocks(client, host.id, input.markdown);
 
   const pagesDatabase = await getDatabaseByModuleId(client, PAGES_MODULE_ID);
   const liveSubpageIds = new Set(pagesDatabase ? await lockLiveChildPageIds(client, pagesDatabase.id, host.id) : []);
@@ -511,7 +530,7 @@ export async function checkPageReplace(
   expectedEtag: string,
 ): Promise<PageReplaceCheckResult> {
   const host = await lockLiveItem(client, itemId);
-  const blocks = await prepareReplacementBlocks(client, markdown);
+  const blocks = await prepareReplacementBlocks(client, host.id, markdown);
   const pagesDatabase = await getDatabaseByModuleId(client, PAGES_MODULE_ID);
   const { rows } = pagesDatabase
     ? await client.query<{ id: string }>(
