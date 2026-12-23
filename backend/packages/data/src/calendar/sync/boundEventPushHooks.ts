@@ -2,7 +2,8 @@
 // and the binding, as the state the member's provider should reach, in the transaction of the change, and queues the
 // push (`boundEventPushJob.ts`). The intent names the source of truth binding the change was made under, which is the only
 // one the job writes through. The sync's and the binding's writes bring the provider's state here and record nothing. A
-// change of an occurrence item is recorded too: the job finds out whether the provider has an override for it. The trash
+// change of an occurrence item is recorded too: the job compares one the provider has no override for with its series,
+// and a restore is marked, since it is sent also when nothing differs. The trash
 // of a series master or single Event is recorded also when it has no source of truth: the job ends the bindings left. Its
 // restore queues the pairing job, for the settled trash gave every member their own copy back.
 import { isDeepStrictEqual } from "node:util";
@@ -35,8 +36,9 @@ async function recordPush(
   event: ItemRow,
   operation: BoundEventPushOperation,
   sourceBindingId: string | null,
+  options: { restoresDay?: boolean } = {},
 ): Promise<void> {
-  await recordBoundEventPushIntent(client, event.id, operation, sourceBindingId);
+  await recordBoundEventPushIntent(client, event.id, operation, sourceBindingId, options);
   await enqueueCalendarBoundEventPush(client, event.id);
 }
 
@@ -115,6 +117,9 @@ export const boundEventPushItemRestoreHook: ItemRestoreHook = async ({
 }) => {
   if (!isEventsDatabase(database) || isProviderStateWriter(systemProcess)) return;
   const source = await admittingBinding(client, item, writerKind);
-  if (source !== null) await recordPush(client, item, "update", source.id);
+  if (source !== null) {
+    const restoresDay = boundMasterIdOf(item) !== item.id;
+    await recordPush(client, item, "update", source.id, { restoresDay });
+  }
   await pairAgain(client, item.id);
 };

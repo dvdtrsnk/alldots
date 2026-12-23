@@ -6,9 +6,20 @@ import { getItemById } from "../../chokePoint/itemsStore.js";
 import { writeNotification } from "../../notifications/notify.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
-import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { copiedEndDate } from "../duplicateCalendarItem.js";
+import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
+import { isCalendarDate } from "../eventValidationHook.js";
 import { logger } from "../logger.js";
-import { readEventTimeZone } from "../syncedEventFields.js";
+import {
+  dayOfStart,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  formatLocalStart,
+  readEventTimeZone,
+  type LocalStart,
+} from "../syncedEventFields.js";
 import type { RemoteEventFields } from "./adapter.js";
 import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
 import {
@@ -16,15 +27,19 @@ import {
   type BoundRemoteEvent,
   type CalendarSyncIds,
 } from "./calendarSyncStore.js";
-import { lostEventFields } from "./eventMerge.js";
+import { lostEventFields, type RemoteEventFieldKey } from "./eventMerge.js";
 import { baseFieldsOf, localEventFields, snapshotFields, textOf, withoutDerivedEnd } from "./remoteEventPatch.js";
 
 /** A space Event as its source's calendar is to have it. */
 export interface PushedSpaceEvent {
   item: ItemRow;
+  /** The space series of an occurrence item, `null` for a series or single Event or when the series is gone. */
+  series: ItemRow | null;
   privateDetails: boolean;
   /** The space's zone: where a timed Event without one of its own is wall clock. */
   spaceZone: string;
+  /** Whether the change is the restore of a day of its series. */
+  restoresDay: boolean;
 }
 
 /** The calendar of the source's member that a change was for. */
@@ -62,27 +77,90 @@ function assignBaseField(fields: RemoteEventFields, base: RemoteEventFields, key
   if (key === "url") fields.url = base.url;
 }
 
+/**
+ * The original start of an occurrence item in the series the calendar holds as `state`: the item's own day at the time
+ * that series starts, else the start the item names.
+ */
+export function boundStartOf(occurrence: Record<string, unknown>, state: BoundRemoteEvent): LocalStart | null {
+  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
+  if (isCalendarDate(day)) {
+    return formatLocalStart({ date: day, time: textOf(snapshotFields(state.baseSnapshot).timeFrom) });
+  }
+  return textOf(occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+}
+
+/** One day of a series as the member's calendar should have it, and as it is there without a change of the day. */
+export interface BoundDayFields {
+  fields: RemoteEventFields;
+  unchanged: RemoteEventFields;
+}
+
+/**
+ * The fields of an occurrence item the provider has no exception for, as an exception of the series the calendar holds
+ * as `state` would have them, beside those its space series gives the day. What the member keeps for themselves is the
+ * snapshot's in both, so it is never a difference. `null` without a readable date.
+ */
+export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent): BoundDayFields | null {
+  const { item, series } = event;
+  const start = boundStartOf(item.properties, state);
+  if (series === null || start === null) return null;
+  const day = dayOfStart(start);
+  const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
+  const onDay: RemoteEventFields = {
+    ...base,
+    date: day,
+    endDate: copiedEndDate({ ...base }, day, undefined) ?? null,
+    recurrenceRule: null,
+    exceptionDates: null,
+  };
+  const given: Record<string, unknown> = {
+    ...series.properties,
+    date: day,
+    endDate: copiedEndDate(series.properties, day, undefined) ?? null,
+    [EVENT_SERIES_ID_PROPERTY_KEY]: series.id,
+    [EVENT_RECURRENCE_PROPERTY_KEY]: null,
+    [EVENT_RECURRENCE_RULE_PROPERTY_KEY]: null,
+    [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: null,
+  };
+  const dayState = { ...state, baseSnapshot: { fields: onDay } };
+  const fields = boundEventFields(event, dayState);
+  const unchanged = boundEventFields({ ...event, item: { ...item, properties: given } }, dayState);
+  if (fields === null || unchanged === null) return null;
+  return { fields: { ...fields, recurrenceId: start }, unchanged: { ...unchanged, recurrenceId: start } };
+}
+
 /** Names the provider's version that deleted a change, so that the push and the pass tell its loss once. */
 export function deletedVersionOf({ etag }: Pick<BoundRemoteEvent, "etag">): string {
   return `deleted:${etag ?? ""}`;
 }
 
 /**
- * Tells, in the member's tenant, that a change of `event` is lost with its remote event, which the provider deleted.
- * Nothing when the calendar no longer has a state of the Event, for it never had the change or it was told, or when
- * the change leaves the fields as the provider had them. Call it before the state is deleted, in that transaction.
+ * Tells, in the member's tenant, that a change of `event` is lost with its remote event, which the provider deleted, or
+ * with its day, which the provider took off the series. Nothing when the calendar no longer has a state of the Event or,
+ * for a day it has no exception for, of its series, for it never had the change or it was told, or when the change
+ * leaves the fields as the provider had them, unless it restored the day. Call it before the state is deleted, in that
+ * transaction. Returns the lost fields.
  */
 export async function tellCancelledChange(
   client: PoolClient,
   calendar: OverwritingCalendar,
   event: PushedSpaceEvent,
-): Promise<void> {
+): Promise<RemoteEventFieldKey[]> {
   const { spaceId, calendarItemId } = calendar;
-  const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, event.item.id, calendarItemId);
-  const fields = state === null ? null : boundEventFields(event, state);
-  if (state === null || fields === null) return;
-  if (lostEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), fields).length === 0) return;
-  await notifyOverwritten(client, calendar, event.item.id, fields.name, deletedVersionOf(state));
+  const { item, series } = event;
+  const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, item.id, calendarItemId);
+  const state =
+    own ??
+    (series === null ? null : await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, series.id, calendarItemId));
+  if (state === null) return [];
+  const day = own === null ? boundDayFields(event, state) : null;
+  const fields = own === null ? day?.fields : boundEventFields(event, own);
+  if (fields == null) return [];
+  const lost = lostEventFields(day?.unchanged ?? baseFieldsOf(snapshotFields(state.baseSnapshot)), fields);
+  if (lost.length > 0 || event.restoresDay) {
+    await notifyOverwritten(client, calendar, item.id, fields.name, deletedVersionOf(state));
+  }
+  return lost;
 }
 
 /** Tells the binding member, in their personal tenant, that the provider's value replaced their change. */

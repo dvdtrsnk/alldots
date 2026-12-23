@@ -44,7 +44,7 @@ import {
 import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
-import { hasOccurrenceAt, resetPatch } from "../occurrenceReset.js";
+import { changesDays, hasOccurrenceAt, isDayGone, isPastEvent, resetPatch } from "../occurrenceReset.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
   dayOfStart,
@@ -62,6 +62,7 @@ import {
   isBoundEventPushSent,
   recordBoundEventPushCancelled,
   recordBoundEventPushIntent,
+  restartBoundSeriesDayAttempts,
   type PendingBoundEventPush,
 } from "./boundEventPushStore.js";
 import type { PushedSpaceEvent } from "./boundEventOverwritten.js";
@@ -69,11 +70,11 @@ import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
+  awaitsMerge,
   boundProviderChanges,
   createProperties,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
-  snapshotOf,
   withoutDerivedEnd,
 } from "./remoteEventPatch.js";
 
@@ -391,6 +392,34 @@ async function findOccurrenceItemId(
   return rows[0]?.id ?? null;
 }
 
+/**
+ * The trashed item whose content the provider's new exception is, while its cancellation waits for the push: an earlier
+ * push wrote that exception and stopped before it stored the state, which the push of the cancellation then deletes.
+ */
+async function trashedItemOf(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  { masterEventId, bindingId, privateDetails }: BoundBinding,
+  fields: RemoteEventFields & { recurrenceId: string },
+): Promise<string | null> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE database_id = $1 AND deleted_at IS NOT NULL AND properties->>'seriesId' = $2
+        AND properties->>'occurrenceDate' = $3
+      ORDER BY id`,
+    [eventsDatabaseId, masterEventId, dayOfStart(fields.recurrenceId)],
+  );
+  for (const { id } of rows) {
+    const item = await lockItemById(client, eventsDatabaseId, id);
+    const pending = item?.deletedAt == null ? null : await getPendingBoundEventPush(client, id);
+    if (item === null || pending?.operation !== "delete" || pending.sourceBindingId !== bindingId) continue;
+    const patch = exceptionPatch(fields, item.properties, privateDetails);
+    const { recurrenceId: _start, occurrenceDate: _day, ...differs } = patch;
+    if (Object.keys(differs).length === 0) return id;
+  }
+  return null;
+}
+
 /** The content of an occurrence item that its push sends or, for `cancelled`, that a provider's exception clears. */
 const OCCURRENCE_CONTENT_KEYS = [
   "name",
@@ -540,6 +569,10 @@ async function createException(
     if (itemId !== null) {
       return takeException(client, events, binding, event.fields, { itemId, recurrenceId }, master.properties, writer);
     }
+    const trashedId = writer.isSource
+      ? await trashedItemOf(client, eventsDatabaseId, binding, { ...fields, recurrenceId })
+      : null;
+    if (trashedId !== null) return { kind: "applied", spaceEventId: trashedId, resumePush: true };
   }
   if (!writer.mayWrite) return { kind: "applied", spaceEventId: null };
   const properties = createProperties(fields, binding.masterEventId);
@@ -624,16 +657,18 @@ async function cancelEvent(
 ): Promise<PushedSpaceEvent[]> {
   const spaceZone = await getSystemTimezone(client);
   const lost: PushedSpaceEvent[] = [];
-  const cancel = async (itemId: string): Promise<void> => {
+  const cancel = async (itemId: string, series: ItemRow | null): Promise<void> => {
     const item = await cancelItem(client, eventsDatabaseId, itemId, binding.userId);
     if (item === null) return;
-    if (!(await recordBoundEventPushCancelled(client, itemId, source.id))) return;
+    const change = await recordBoundEventPushCancelled(client, itemId, source.id);
+    if (change === null) return;
     await enqueueCalendarBoundEventPush(client, itemId);
-    lost.push({ item, privateDetails: source.privateDetails, spaceZone });
+    lost.push({ item, series, privateDetails: source.privateDetails, spaceZone, ...change });
   };
   // The occurrence items are listed with the series row held, which the creation of one takes.
-  await cancel(row.spaceEventId);
-  for (const itemId of await seriesItemIds(client, eventsDatabaseId, row.spaceEventId)) await cancel(itemId);
+  await cancel(row.spaceEventId, null);
+  const series = await getItemById(client, eventsDatabaseId, row.spaceEventId);
+  for (const itemId of await seriesItemIds(client, eventsDatabaseId, row.spaceEventId)) await cancel(itemId, series);
   await endAllEventBindings(client, binding.spaceId, binding.masterEventId);
   return lost;
 }
@@ -749,20 +784,6 @@ async function isSameEvent(client: PoolClient, eventsDatabaseId: string, binding
   return master?.properties.icalUid === binding.masterUid;
 }
 
-/** The snapshot to store with a `mergeBase`; every snapshot stored over it is a provider's version without the mark. */
-export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
-  return { ...snapshotOf({ ...event, fields: mergeBase }), awaitsMerge: true };
-}
-
-/**
- * Whether no push has merged the provider's exception with the member's change since the state was stored with its
- * `mergeBase`. The push of that change can have settled before the state was there, when it found no remote event, and
- * the pass that stored the state can have ended before `resumeExceptionPush`.
- */
-function awaitsMerge(row: BoundRemoteEvent): boolean {
-  return row.baseSnapshot.awaitsMerge === true;
-}
-
 /** The snapshot of an exception whose series another one replaced in its binding, for `isLeftBehind`. */
 export function leftBehindSnapshot(row: BoundRemoteEvent, seriesRemoteId: string): Record<string, unknown> {
   return { ...row.baseSnapshot, seriesRemoteId, leftBehind: true };
@@ -848,6 +869,8 @@ async function writeInSpace(
   }
   // A push stores its version before it settles, so with none pending here every version a settled one stored is seen.
   if (isSource && options.isStoredAnew !== undefined && (await options.isStoredAnew())) return { kind: "storedAnew" };
+  // The push can have settled before the state was there, and the pass that stored it can have ended before
+  // `resumeExceptionPush`.
   if (isSource && awaitsMerge(row) && (await isBoundEventPushSent(client, item.id, binding.bindingId))) {
     await recordBoundEventPushIntent(client, item.id, "update", binding.bindingId);
     await enqueueCalendarBoundEventPush(client, item.id);
@@ -858,7 +881,41 @@ async function writeInSpace(
       ? await retakePatch(client, events.id, { ...change, live }, item.properties)
       : spacePatch({ ...change, live }, item.properties);
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
+  if (seriesRemoteIdOf(row) === null && changesDays(change.event.fields, snapshotFields(row.baseSnapshot))) {
+    // An observer's exception does not take the item over.
+    const keptDays = isSource ? options.exceptionDays : undefined;
+    await cancelGoneDays(client, events.id, live.binding, { source, keptDays });
+  }
   return applied;
+}
+
+/**
+ * The provider changed the days of the series, which the caller holds and has written: marks each live occurrence item
+ * no provider holds `cancelled` when its day is none of the series any more, except a past one, which took place.
+ * A change of it that waited for its push is lost, and that push tells it. A waiting restore, whose day the series may lack, goes on. `keptDays` are the days
+ * whose item the provider's own exceptions take next.
+ */
+async function cancelGoneDays(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  { masterEventId, userId }: BoundBinding,
+  { source, keptDays }: { source: SpaceEventBinding | null; keptDays: ReadonlySet<string> | undefined },
+): Promise<void> {
+  const series = await liveItem(client, eventsDatabaseId, masterEventId);
+  if (series === null) return;
+  const spaceZone = await getSystemTimezone(client);
+  for (const itemId of await seriesItemIds(client, eventsDatabaseId, masterEventId)) {
+    const item = await lockItemById(client, eventsDatabaseId, itemId);
+    const day = item?.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
+    if (item === null || typeof day !== "string" || item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) continue;
+    if (keptDays?.has(day) || isPastEvent(item.properties, spaceZone)) continue;
+    if (!(await isDayGone(client, series.properties, day))) continue;
+    const pending = await pendingPushTo(client, source, itemId);
+    if (pending?.restoresDay) continue;
+    await cancelItem(client, eventsDatabaseId, itemId, userId);
+    if (source === null || (await recordBoundEventPushCancelled(client, itemId, source.id)) === null) continue;
+    await enqueueCalendarBoundEventPush(client, itemId);
+  }
 }
 
 /** Whether a pass made the item of an exception a cancelled one, or a plain occurrence of its series. */
@@ -945,6 +1002,8 @@ interface BoundChangeOptions {
    * the Event's row with no change of it pending; it must read in a transaction of its own that waits for no lock.
    */
   isStoredAnew?: () => Promise<boolean>;
+  /** For a series: the days the same pass brings a new exception of the provider for. */
+  exceptionDays?: ReadonlySet<string>;
 }
 
 /**
@@ -965,18 +1024,58 @@ export async function applyBoundChangeInSpace(
 }
 
 /**
- * Queues the waiting change of an occurrence item again, as a new revision, once the member's tenant holds the state of
- * the provider's exception for it: a push that ran before found no remote event to send it to. Nothing when the
- * binding is no longer the Event's source or the item is gone.
+ * Queues the waiting change or cancellation of an occurrence item again, as a new revision, once the member's tenant
+ * holds the state of the provider's exception for it: a push that ran before found no remote event to send it to. Nothing
+ * when the binding is no longer the Event's source or the item is gone.
  */
 export async function resumeExceptionPush(pool: Pool, binding: BoundBinding, spaceEventId: string): Promise<void> {
+  await underSource(pool, binding, async (client, events) => {
+    const item = await lockItemById(client, events.id, spaceEventId);
+    if (item === null) return;
+    const operation = item.deletedAt === null ? "update" : "delete";
+    await recordBoundEventPushIntent(client, spaceEventId, operation, binding.bindingId);
+    await enqueueCalendarBoundEventPush(client, spaceEventId);
+  });
+}
+
+/**
+ * Writes what `patchOf` makes of the live Event's properties onto it, as the calendar sync acting for the binding's
+ * member. Nothing when the binding is no longer the Event's source or the item is gone.
+ */
+export async function writeAsSource(
+  pool: Pool,
+  binding: BoundBinding,
+  spaceEventId: string,
+  patchOf: (current: Record<string, unknown>) => Record<string, unknown>,
+): Promise<void> {
+  await underSource(pool, binding, async (client, events) => {
+    const item = await lockLiveItem(client, events, spaceEventId);
+    if (item === null) return;
+    const patch = patchOf(item.properties);
+    dropHeld(patch, item.properties);
+    await writeBoundItem(client, item.databaseId, item.id, patch, binding.userId);
+  });
+}
+
+/**
+ * Starts the refused writes of the series' days again, for the provider's version of the series that is about to be
+ * stored: before that, so that a pass that ends in between does it again.
+ */
+export async function restartDayAttempts(pool: Pool, binding: BoundBinding): Promise<void> {
+  await inSpaceOfBinding(pool, binding, (client) => restartBoundSeriesDayAttempts(client, binding.masterEventId));
+}
+
+/** `work` under the locks a sync's write takes before the items, while the binding is the Event's source. */
+async function underSource(
+  pool: Pool,
+  binding: BoundBinding,
+  work: (client: PoolClient, events: DatabaseRow) => Promise<void>,
+): Promise<void> {
   await inSpaceOfBinding(pool, binding, async (client) => {
     const membership = await getActiveSpaceMembership(client, binding.spaceId, binding.userId, { lock: "share" });
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     if (membership === null || events === null) return;
     const source = await lockEventSource(client, binding, "share");
-    if (source?.id !== binding.bindingId || (await lockLiveItem(client, events, spaceEventId)) === null) return;
-    await recordBoundEventPushIntent(client, spaceEventId, "update", source.id);
-    await enqueueCalendarBoundEventPush(client, spaceEventId);
+    if (source?.id === binding.bindingId) await work(client, events);
   });
 }

@@ -17,13 +17,16 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { enqueueCalendarPushChannels } from "./calendarPushChannelsEnqueue.js";
 import { resolveProblem } from "../../semp/sempProblemsStore.js";
 import { calendarProblemKey } from "../../semp/sourceProblemKeys.js";
+import { getSystemTimezone } from "../../systemSettings.js";
+import { assertValidTimezone } from "../../timezone.js";
 import { CALENDAR_MODULE_ID } from "../calendarModuleId.js";
 import { createEventInCalendar } from "../defaultCalendarCreateHook.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { logger } from "../logger.js";
-import { hasOccurrenceAt } from "../occurrenceReset.js";
+import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
+  dayOfStart,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   SYNCED_EVENT_PROPERTY_KEYS,
@@ -77,8 +80,16 @@ import {
   type PreparedPass,
   type TrackedCalendarsSnapshot,
 } from "./calendarSyncPass.js";
+import { seriesDayFields } from "./eventOverwritten.js";
 import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
-import { createProperties, providerChanges, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+import { trashGoneDays } from "./personalSeriesDays.js";
+import {
+  createProperties,
+  mergeBaseSnapshot,
+  providerChanges,
+  snapshotFields,
+  snapshotOf,
+} from "./remoteEventPatch.js";
 import {
   claimCalendarSyncPass,
   confirmBoundEventsGone,
@@ -97,7 +108,7 @@ import {
   type BoundRemoteEvent,
   type StoredRemoteEvent,
 } from "./calendarSyncStore.js";
-import { getEventPushState, listAccountWaitingEventPushes } from "./eventPushStore.js";
+import { getEventPushState, listAccountWaitingEventPushes, markPersonalSeriesRead } from "./eventPushStore.js";
 
 export function trackedCalendarsSnapshot(calendars: readonly StoredAccountCalendar[]): TrackedCalendarsSnapshot {
   return calendars.map(({ calendarItemId, remoteId, syncToken, ctag }) => ({
@@ -258,7 +269,7 @@ export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInpu
     await input.afterBatch?.(batch);
   }
   const result = await withTransaction(pool, (client) => finishPass(client, input, passId, prepared, collected));
-  if (result.kind === "applied") await resumeWaitingBoundPushes(pool, prepared);
+  if (result.kind === "applied") await resumeWaitingBoundPushes(pool, prepared, input.readSince);
   return result;
 }
 
@@ -608,6 +619,8 @@ async function applyBatch(
     const series = event.seriesRemoteId;
     const outcomeOfEvent = await applyEvent(client, {
       ids,
+      accountItemId,
+      exceptionDays: () => exceptionDaysOfSeries(pass, calendarItemId, event.remoteId),
       calendarItemId,
       event,
       existing: statesByCalendar.get(calendarItemId)?.get(event.remoteId),
@@ -686,13 +699,13 @@ async function finishPass(
     pass.targets.map((target) => target.calendarItemId),
     input.readSince,
   );
-  for (const eventItemId of await listAccountWaitingEventPushes(
+  const waiting = await listAccountWaitingEventPushes(
     client,
     ids,
     pass.targets.map((target) => target.calendarItemId),
-  )) {
-    await enqueueCalendarEventPush(client, eventItemId);
-  }
+  );
+  await markPersonalSeriesRead(client, waiting, input.readSince);
+  for (const eventItemId of waiting) await enqueueCalendarEventPush(client, eventItemId);
   await notifyCalendarChanges(client, {
     accountItemId,
     calendars: pass.notifiedCalendars,
@@ -726,10 +739,24 @@ type EventOutcome =
   | { kind: "updated"; eventItemId: string; news: boolean }
   | { kind: "skipped" };
 
+/** The days of a series the pass brings an exception for, whose items those take over (`adoptLocalOccurrence`). */
+function exceptionDaysOfSeries(pass: PreparedPass, calendarItemId: string, seriesRemoteId: string): Set<string> {
+  const days = new Set<string>();
+  for (const operation of pass.operations) {
+    if (operation.kind !== "upsert" || operation.target.calendarItemId !== calendarItemId) continue;
+    const { recurrenceId } = operation.event.fields;
+    if (operation.event.seriesRemoteId === seriesRemoteId && recurrenceId !== null) days.add(dayOfStart(recurrenceId));
+  }
+  return days;
+}
+
 async function applyEvent(
   client: PoolClient,
   input: {
     ids: CalendarSyncIds;
+    accountItemId: string;
+    /** For a series: the days the pass brings an exception of the provider for. */
+    exceptionDays: () => ReadonlySet<string>;
     calendarItemId: string;
     event: RemoteEvent;
     existing: StoredRemoteEvent | undefined;
@@ -792,6 +819,11 @@ async function applyEvent(
           );
         }
         await upsertEventRemoteState(client, { ...remoteState, eventItemId: existing.eventItemId });
+        if (seriesItemId === null && changesDays(event.fields, base)) {
+          const { accountItemId } = input;
+          const series = { ids, accountItemId, calendarItemId, eventItemId: existing.eventItemId, version: event.etag };
+          await trashGoneDays(client, series, queueAffinity, input.exceptionDays());
+        }
         return Object.keys(patch).length > 0
           ? { kind: "updated", eventItemId: existing.eventItemId, news }
           : { kind: "unchanged", eventItemId: existing.eventItemId, restated: true };
@@ -820,7 +852,8 @@ async function applyEvent(
  * A provider override of an occurrence that has an item here the provider never had (made for the occurrence's page
  * and sent nowhere while it equals its series) becomes that item's, instead of a second item of the same day: the
  * provider's fields are written onto it and its remote state stored. An item whose push is pending keeps its fields
- * for the push, which merges the provider's in against the stored snapshot. `null` when there is no such item.
+ * for the push, which reads the override and merges it with what the item changed of its series' content: that is stored
+ * as the snapshot, without an ETag (`awaitsMerge`). `null` when there is no such item.
  */
 async function adoptLocalOccurrence(
   client: PoolClient,
@@ -848,7 +881,16 @@ async function adoptLocalOccurrence(
   const local = rows[0];
   if (local === undefined) return null;
   if (await hasPendingPush(client, ids, local.id)) {
-    await upsertEventRemoteState(client, { ...remoteState, eventItemId: local.id });
+    const series = await getItemById(client, ids.eventsDatabaseId, seriesItemId);
+    const tenantZone = await getSystemTimezone(client);
+    assertValidTimezone(tenantZone);
+    const mergeBase =
+      series === null ? null : seriesDayFields(series, dayOfStart(recurrenceId), tenantZone, event.fields);
+    await upsertEventRemoteState(client, {
+      ...remoteState,
+      ...(mergeBase === null ? {} : { etag: null, baseSnapshot: mergeBaseSnapshot(event, mergeBase) }),
+      eventItemId: local.id,
+    });
     return { kind: "pendingPush", eventItemId: local.id };
   }
   const before = await getItemById(client, ids.eventsDatabaseId, local.id);

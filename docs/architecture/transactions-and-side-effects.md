@@ -163,19 +163,26 @@ Reference implementation: project agent guidance drift
   transaction and queues `calendarBoundEventPush` (`data/calendar/sync/boundEventPushHooks.ts`). The job runs in the
   space, calls the provider with no transaction open, and stores the result in the binding member's tenant and then
   the status in the space, one transaction per scope in sequence, so a retry after a failure between them finishes the
-  bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). A sync pass of a bound member
-  does not write over a pending intent of the Event's active source binding (checked under the Event's row lock): the
-  source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the push,
-  which merges the provider's change in, an observer's pass stores its state and queues it. The exception is a pass that
-  cancels the Event: the transaction that cancels it marks the intent and queues its push, and the change is told in the
-  member's transaction that deletes the states, by the pass or, when that ended before, by the push or the next pass.
-  With no intent pending, the source's pass reads the stored state of the event again while it holds that row, in a
-  short transaction of the member's tenant that waits for no lock, and writes nothing when a push stored another version
-  since the pass was prepared. The push writes its own merge only while its revision is current. Every applied pass
-  queues again the intents that waited for the member's account or for the pass itself: a push that waits for a pass to
-  tell what became of its deleted remote event (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*,
-  says which do) first records that in the space, then marks the state and queues the pass in the member's tenant
-  (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
+  bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). The push of one day of a
+  series the provider has no exception of stores in both tenants after the provider's write, one transaction each: the
+  state of a new exception in the member's tenant before its mark on the space item, and an excluded day on the space
+  series before the snapshot in the member's tenant (`data/calendar/sync/boundEventDayPush.ts`). A sync pass of a bound
+  member does not write over a pending intent of the Event's active source binding (checked under the Event's row lock):
+  the source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the
+  push, which merges the provider's change in, an observer's pass stores its state and queues it. The exception is a
+  pass that cancels the Event: the transaction that cancels it marks the intent and queues its push, and the change is
+  told in the member's transaction that deletes the states, by the pass or, when that ended before, by the push or the
+  next pass. With no intent pending, the source's pass reads the stored state of the event again while it holds that
+  row, in a short transaction of the member's tenant that waits for no lock, and writes nothing when a push stored
+  another version since the pass was prepared. The push writes its own merge only while its revision is current. Every
+  applied pass queues again the intents that waited for the member's account or for the pass itself, and in that
+  transaction notes on the days of a series that waited since before the pass read the calendars, and whose series has
+  no pending intent of its own, that it was applied: a
+  day whose write the provider refused, for which the transaction that queues the pass follows the one that counts the
+  attempt, and a push that waits for a pass to tell what became of its deleted remote event
+  (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*, says which do) first records that in the
+  space, then marks the state and queues the pass in the member's tenant (`data/calendar/sync/boundEventSync.ts`,
+  `data/calendar/sync/boundEventPass.ts`).
 
 ## Exactly-once approved operations
 

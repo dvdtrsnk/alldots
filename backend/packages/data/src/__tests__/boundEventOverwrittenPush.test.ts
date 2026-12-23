@@ -183,10 +183,10 @@ it("tells every change a cancelled series lost, and no day whose change was none
       exceptionOf("cancelled", THIRD, { timeZone: null }),
     ],
   });
-  const changed = [await dayOf(seriesId, FIRST), await dayOf(seriesId, SECOND)].sort();
-  const zoneAlone = await dayOf(seriesId, THIRD);
   const neverSent = await dayOf(seriesId, OPENED);
-  for (const id of [...changed, neverSent]) await worlds.edit(world, member, id, { place: "Room B" });
+  const changed = [await dayOf(seriesId, FIRST), await dayOf(seriesId, SECOND), neverSent].sort();
+  const zoneAlone = await dayOf(seriesId, THIRD);
+  for (const id of changed) await worlds.edit(world, member, id, { place: "Room B" });
   // Taken back before its push, so only the zone the day would be sent with differs from the provider's.
   await worlds.edit(world, member, zoneAlone, { place: "Room B" });
   await worlds.edit(world, member, zoneAlone, { place: "Room A" });
@@ -198,14 +198,12 @@ it("tells every change a cancelled series lost, and no day whose change was none
 
   const told = (await toldEvents()).filter((id) => !before.includes(id));
   expect(told).toEqual(changed);
-  for (const id of [seriesId, ...changed, zoneAlone, neverSent]) {
+  for (const id of [seriesId, ...changed, zoneAlone]) {
     expect((await worlds.stored(id)).properties.cancelled).toBe(true);
     await worlds.push(world, member, id);
   }
   expect(await toldEvents()).toHaveLength(before.length + changed.length);
-  const statuses = (await worlds.pushes(world)).filter((push) =>
-    [...changed, zoneAlone, neverSent].includes(push.event_item_id),
-  );
+  const statuses = (await worlds.pushes(world)).filter((push) => [...changed, zoneAlone].includes(push.event_item_id));
   expect(statuses.map((push) => push.status)).toEqual(["sent", "sent", "sent", "sent"]);
 });
 

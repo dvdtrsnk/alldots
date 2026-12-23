@@ -13,6 +13,7 @@ import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
+import { boundMasterIdOf } from "../boundEventWriteGuard.js";
 import { eventKeepsDetailsPrivate, insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
@@ -27,12 +28,16 @@ import {
   type UidLookup,
 } from "./boundEventPairing.js";
 import { tellCancelledChange, type PushedSpaceEvent } from "./boundEventOverwritten.js";
-import { listAccountWaitingBoundEventPushes, listCancelledBoundEventPushes } from "./boundEventPushStore.js";
+import {
+  listAccountWaitingBoundEventPushes,
+  listCancelledBoundEventPushes,
+  markSeriesRead,
+} from "./boundEventPushStore.js";
 import {
   applyBoundChangeInSpace,
   isLeftBehind,
   leftBehindSnapshot,
-  mergeBaseSnapshot,
+  restartDayAttempts,
   resumeExceptionPush,
   seriesRemoteIdOf,
   type BoundChange,
@@ -59,7 +64,7 @@ import {
   updateBoundEventRemoteState,
   type BoundRemoteEvent,
 } from "./calendarSyncStore.js";
-import { snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+import { mergeBaseSnapshot, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 import { invitationOf } from "./syncedInvitations.js";
 
 /** One bound remote event of one space Event, as the pass knows it. */
@@ -78,7 +83,11 @@ const seriesKey = (calendarItemId: string, remoteId: string): string => `${calen
  * the queue is one job with it; one that runs holds the lease, which the new job waits for. The pass has written its
  * changes already, so a space that fails is logged and left to the next pass, which finds its pushes still waiting.
  */
-export async function resumeWaitingBoundPushes(pool: Pool, { memberUserId, targets }: PreparedPass): Promise<void> {
+export async function resumeWaitingBoundPushes(
+  pool: Pool,
+  { memberUserId, targets }: PreparedPass,
+  readSince: string,
+): Promise<void> {
   if (memberUserId === null) return;
   const calendarItemIds = targets.map((target) => target.calendarItemId);
   await runDetachedAsSystem("calendar-bound-push-resume", async () => {
@@ -88,6 +97,7 @@ export async function resumeWaitingBoundPushes(pool: Pool, { memberUserId, targe
           withTransaction(pool, async (client) => {
             if ((await getActiveSpaceMembership(client, spaceId, memberUserId)) === null) return;
             const waiting = await listAccountWaitingBoundEventPushes(client, spaceId, memberUserId, calendarItemIds);
+            await markSeriesRead(client, waiting, readSince);
             for (const eventItemId of waiting) await enqueueCalendarBoundEventPush(client, eventItemId);
           }),
         );
@@ -122,9 +132,12 @@ async function readCancelledChanges(
         if (events === null || cancelled.length === 0) return [];
         const spaceZone = await getSystemTimezone(client);
         const changes: CancelledChange[] = [];
-        for (const { eventItemId, calendarItemId, privateDetails } of cancelled) {
+        for (const { eventItemId, calendarItemId, privateDetails, restoresDay } of cancelled) {
           const item = await getItemById(client, events.id, eventItemId);
-          if (item !== null) changes.push({ calendarItemId, event: { item, privateDetails, spaceZone } });
+          if (item === null) continue;
+          const masterId = boundMasterIdOf(item);
+          const series = masterId === item.id ? null : await getItemById(client, events.id, masterId);
+          changes.push({ calendarItemId, event: { item, series, privateDetails, spaceZone, restoresDay } });
         }
         return changes;
       }),
@@ -512,6 +525,7 @@ async function applyUnlessRefused(
     return await applyBoundChangeInSpace(pool, change, {
       isStoredAnew: () =>
         inPersonalTenantOf(pool, change.live.binding.userId, (client) => isStoredAnew(client, change.live)),
+      exceptionDays: newExceptionDays(pass, change.live.row),
     });
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
@@ -525,10 +539,26 @@ async function applyUnlessRefused(
   }
 }
 
+/** The days of a series, or single Event, that the pass brings a new exception for. */
+function newExceptionDays(pass: PreparedPass, series: BoundRemoteEvent): Set<string> {
+  const days = new Set<string>();
+  for (const { target, change } of pass.boundOperations) {
+    if (change.kind !== "create" || target.calendarItemId !== series.calendarItemId) continue;
+    const { recurrenceId } = change.event.fields;
+    if (seriesOf(change) === series.remoteId && recurrenceId !== null) days.add(dayOfStart(recurrenceId));
+  }
+  return days;
+}
+
 /** Whether the change's remote state was stored anew since the pass was prepared; one that is gone was not. */
 async function isStoredAnew(client: PoolClient, { row }: LiveBoundEvent): Promise<boolean> {
   const [current] = await listBoundEventRemoteStates(client, [row.calendarItemId], [row.remoteId]);
   return current !== undefined && !isDeepStrictEqual(current, row);
+}
+
+/** Whether `event` is another version of a series than the stored one, which the writes of its days are refused for. */
+function isNewSeriesVersion(row: BoundRemoteEvent, event: RemoteEvent): boolean {
+  return seriesRemoteIdOf(row) === null && event.fields.recurrenceRule !== null && row.etag !== event.etag;
 }
 
 /** A pass read the remote event that a push had found deleted: its unchanged state is stored without the mark. */
@@ -585,6 +615,9 @@ export async function applyBoundOperation(
     const rows = series.filter((state) => (seriesRemoteIdOf(state) ?? state.remoteId) === seriesOf(change));
     const untold = await tellLeftCancellations(pool, input, passId, pass, rows);
     if (untold !== null) return untold;
+  }
+  if (outcome.kind === "applied" && change.kind === "update" && isNewSeriesVersion(row, change.event)) {
+    await restartDayAttempts(pool, change.live.binding);
   }
   const passEnd = await withTransaction(pool, async (client): Promise<PassEnd | null> => {
     const entered = await enterClaimedStep(client, input, passId);
