@@ -8,11 +8,10 @@ import kotlinx.coroutines.sync.withLock
 internal class InboxProposalFlow(private val context: InboxFlowContext) {
     private val model = context.model
 
-    fun handle(action: InboxAction) {
+    fun handle(action: InboxProposalAction) {
         when (action) {
             is InboxAction.Recompute -> recompute(action.cardId)
             is InboxAction.Reset -> reset(action.cardId)
-            else -> Unit
         }
     }
 

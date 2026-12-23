@@ -1013,7 +1013,8 @@ in the choice, which stays open. In the Apple app the page opens from the settin
 space; a run of the person's own opens in the chat.
 
 The approval requests of Semp are one list over the personal tenant and every active space the person owns
-(`docs/adr/2026-12-23-mobile-the-approvals-of-every-owned-space-are-one-list-merged-on-the-device.md`).
+(`docs/adr/2026-12-23-mobile-the-approvals-of-every-owned-space-are-one-list-merged-on-the-device.md`,
+followed by a window as `docs/adr/2026-12-23-mobile-a-window-that-follows-changes-reads-its-approvals-again.md` says).
 `SempApprovalTenants` (`shared/domain`) names the tenants, and `ListSempApprovals`, `CountSempApprovals`,
 `FindSempApproval`, `GetSempApproval` and `DecideSempApproval` read and write them through one `SempApprovalRepository`
 each. The list is newest first with one cursor per tenant; a space that fails is left out and named

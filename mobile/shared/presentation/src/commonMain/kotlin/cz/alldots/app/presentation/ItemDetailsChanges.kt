@@ -93,10 +93,10 @@ internal object ItemDetailsChanges {
     }
 
     /** The member's answer to an event of a space and their private note on it. */
-    private fun own(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
-        is ItemDetailsAction.SetResponse ->
+    private fun own(action: ItemDetailsAction, item: WorkItem): ItemChange? = when {
+        action is ItemDetailsAction.SetResponse ->
             ItemChange.Response(action.response).takeIf { action.response != item.response }
-        is ItemDetailsAction.SetPrivateNote ->
+        action is ItemDetailsAction.SetPrivateNote ->
             ItemChange.PrivateNote(action.text).takeIf { action.text != item.privateNote }
         else -> null
     }

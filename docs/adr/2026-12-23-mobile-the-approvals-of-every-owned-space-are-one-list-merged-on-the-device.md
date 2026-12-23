@@ -54,9 +54,5 @@ bring a request that belongs above one the person already sees.
 - A page can hold fewer requests than the server's page size, even one request, when a tenant's page ran out early.
 - The merge is a use case over one repository per tenant, not a merged repository: the cursor of the merged list is a
   typed value that never leaves the shared code, instead of a string a repository would have to encode.
-- The Inbox's approval cards stay personal. The bubble, the chats and the list of a window that follows changes
-  (`SempSDK.forWindow()`) read the requests again when the server reports a change of one, in the personal tenant or in a
-  space; on a device without that, the count and the lists are read when their screens read them.
-- A refresh puts the newest page over the pages read before. It does so only when every space it brings is one those
-  pages were read with; otherwise the list goes on from the new page, because older requests of that space were never
-  asked for.
+- The Inbox's approval cards stay personal, and nothing follows the requests live: the count and the lists are read when
+  their screens read them.

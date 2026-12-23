@@ -45,7 +45,17 @@ private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
     is CollectionAction.Table.Delete -> false
     is CollectionAction.Table -> true
     is CollectionAction.Write, is CollectionAction.SectionChange -> false
-    else -> true
+    CollectionAction.Retry,
+    CollectionAction.Refresh,
+    is CollectionAction.Search,
+    is CollectionAction.SelectQuickFilter,
+    is CollectionAction.SelectSort,
+    is CollectionAction.SelectLayout,
+    CollectionAction.LoadMore,
+    is CollectionAction.OpenItem,
+    CollectionAction.DismissWriteFailure,
+    is CollectionAction.Filter,
+    -> true
 }
 
 /** Whether a sheet [screen] drops this action: it is closed, or the member can only read and the action edits. */

@@ -8,12 +8,11 @@ import kotlinx.coroutines.launch
 internal class InboxResultFlow(private val context: InboxFlowContext) {
     private val model = context.model
 
-    fun handle(action: InboxAction) {
+    fun handle(action: InboxResultAction) {
         when (action) {
             is InboxAction.FindResult -> find(action.cardId)
             InboxAction.OpenResult -> open()
             InboxAction.DismissResult -> context.render { it.copy(result = null) }
-            else -> Unit
         }
     }
 

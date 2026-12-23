@@ -119,7 +119,8 @@ internal class NotePageStore(
      * answer is dropped when a change, a write or another read came meanwhile: it may be older than what they left.
      * The blocks the answer holds unchanged keep their ids, so the caret stays: the server tells of every write of the
      * page, this device's own included, and a reread follows each. An answer of the version the device holds already
-     * changes nothing.
+     * changes nothing. After a write the server refused the page read holds the refused text, and what was typed since
+     * is merged into it.
      *
      * A note kept as text is not read: [text] is what its owner holds now, shown in place the same way, unless it is
      * the Markdown handed to the owner last (most often the owner's echo of it) or a change has not been handed to
@@ -151,7 +152,7 @@ internal class NotePageStore(
                 answered !is Answer.Done -> Unit
                 // What came meanwhile may be older than the change this answer was dropped for telling of.
                 !current -> reread()
-                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true)
+                answered.value.isNews(host.state, etag, base) -> apply(answered.value, inPlace = true, refused)
             }
         }
     }
@@ -200,13 +201,7 @@ internal class NotePageStore(
         typedSince: String? = null,
     ): Boolean = when (val answered = reads.fetch()) {
         is Answer.Done -> {
-            val before = blocks
-            val typed = NoteDocument.markdown(blocks, origin)
-            apply(answered.value, inPlace)
-            if (typedSince != null && typed != typedSince) {
-                val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
-                change(NoteMerge.adopt(before, merged).blocks)
-            }
+            apply(answered.value, inPlace, typedSince)
             true
         }
         is Answer.Rejected -> {
@@ -215,8 +210,13 @@ internal class NotePageStore(
         }
     }
 
-    /** Shows [snapshot]; [inPlace] keeps the ids of the blocks it holds unchanged. */
-    private fun apply(snapshot: NoteSnapshot, inPlace: Boolean = false) {
+    /**
+     * Shows [snapshot]; [inPlace] keeps the ids of the blocks it holds unchanged. What was typed after the Markdown
+     * [typedSince], if any, is merged into it and written next.
+     */
+    private fun apply(snapshot: NoteSnapshot, inPlace: Boolean = false, typedSince: String? = null) {
+        val before = blocks
+        val typed = NoteDocument.markdown(blocks, origin)
         generation++
         itemId = snapshot.itemId
         etag = snapshot.etag
@@ -239,6 +239,10 @@ internal class NotePageStore(
                 saving = false,
             )
         }
+        if (typedSince != null && typed != typedSince) {
+            val merged = NoteDocument.parse(NoteMerge.merge(typedSince, typed, saved), newId)
+            change(NoteMerge.adopt(before, merged).blocks)
+        }
     }
 
     private suspend fun persist(ensurePage: Boolean): Boolean = writes.withLock {
@@ -257,7 +261,10 @@ internal class NotePageStore(
                 write(markdown).also { writing = null }
             }
         }
-    }.also { if (missed) reread() }
+    }.also {
+        // A text that was not written and that the device does not hold is only here: it stays until a write succeeds.
+        if (missed && (refused != null || NoteDocument.markdown(blocks, origin) == saved)) reread()
+    }
 
     private suspend fun write(markdown: String): Boolean {
         val id = itemId ?: created()

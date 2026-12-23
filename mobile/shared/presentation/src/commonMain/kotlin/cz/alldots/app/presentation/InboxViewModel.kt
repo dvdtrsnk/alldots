@@ -68,8 +68,8 @@ class InboxViewModel internal constructor(
             InboxAction.Approve, InboxAction.Reject, is InboxAction.Decide, InboxAction.DismissProblem,
             InboxAction.DismissKept,
             -> decisions.handle(action)
-            is InboxAction.FindResult, InboxAction.OpenResult, InboxAction.DismissResult -> results.handle(action)
-            is InboxAction.Recompute, is InboxAction.Reset -> proposals.handle(action)
+            is InboxResultAction -> results.handle(action)
+            is InboxProposalAction -> proposals.handle(action)
             InboxAction.Undo -> undo.undo()
             is InboxDestinationAction -> destinations.handle(action)
             is InboxAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))
