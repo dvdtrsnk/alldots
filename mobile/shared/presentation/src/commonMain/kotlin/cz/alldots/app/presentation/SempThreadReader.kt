@@ -84,8 +84,8 @@ internal class SempThreadReader(
     }
 
     /**
-     * [known] with whether the person has the spaces of the hand-offs in [messages]. The spaces are read when one of
-     * them is not known yet, or [again]; when they cannot be read, [known] stays as it is.
+     * Whether the person has each space of the hand-offs in [messages]. The spaces are read when one of them is not
+     * [known] yet, or [again]; nothing is answered when they are not read or cannot be.
      */
     suspend fun spaces(
         messages: List<SempMessage>,
@@ -95,8 +95,8 @@ internal class SempThreadReader(
         val asked = messages.mapNotNull { it.handoff?.spaceId }.toSet()
         val answered = asked.isEmpty() || (!again && known.keys.containsAll(asked))
         val listed = if (answered) null else (guarded { listSpaces() } as? RepositoryResult.Content)?.value
-        val active = listed?.map { it.id }?.toSet() ?: return known
-        return known + asked.associateWith { it in active }
+        val active = listed?.map { it.id }?.toSet() ?: return emptyMap()
+        return asked.associateWith { it in active }
     }
 }
 

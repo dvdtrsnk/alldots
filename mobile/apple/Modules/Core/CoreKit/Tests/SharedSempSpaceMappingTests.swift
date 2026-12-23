@@ -92,6 +92,48 @@ final class SharedSempSpaceMappingTests: XCTestCase {
         )
     }
 
+    func testAMessageThatEndsAHandoffCarriesItsCard() {
+        let entry = CoreKit.SempEntry(
+            SharedSDK.SempEntry(
+                id: "m1",
+                role: .system,
+                text: nil,
+                systemKey: "handoff.outcome.error",
+                chips: [],
+                delivery: nil,
+                deliveryFailure: nil,
+                replyPhase: .done,
+                run: nil,
+                changes: [],
+                approvals: [],
+                failure: nil,
+                incomplete: false,
+                canRegenerate: false,
+                handoff: SharedSDK.SempHandoffCard(
+                    state: .failed,
+                    spaceId: "s1",
+                    spaceName: "Family",
+                    projectName: nil,
+                    runId: "r1",
+                    result: nil,
+                    errorCode: "cancelled",
+                    canOpenRun: true
+                )
+            )
+        )
+        XCTAssertEqual(
+            entry.handoff,
+            SempHandoffCard(
+                state: .failed,
+                spaceId: "s1",
+                spaceName: "Family",
+                projectName: nil,
+                runId: "r1",
+                errorCode: "cancelled"
+            )
+        )
+    }
+
     func testARequestOfANotificationKeepsItsSpace() {
         for space in ["s1", nil] {
             let approval = SharedSDK.NotificationTargetApproval(approvalId: "a1", spaceId: space)

@@ -41,7 +41,12 @@ class SempSDK internal constructor(
         HttpSempRepository(api),
         HttpSempStatusRepository(api),
         runs,
-        SempApprovalTenants(HttpSempApprovalRepository(api), spaces::spaces, approvalsOf),
+        SempApprovalTenants(
+            HttpSempApprovalRepository(api),
+            spaces::spaces,
+            { spaceId -> api.spaceAccess(spaceId).refreshFromServer() },
+            approvalsOf,
+        ),
         tasks,
         SempSession(),
         api.enabledAppModules,

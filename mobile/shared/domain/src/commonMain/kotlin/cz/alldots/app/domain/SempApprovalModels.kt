@@ -54,9 +54,15 @@ interface SempApprovalRepository {
 
     suspend fun pendingCount(): RepositoryResult<Int>
 
-    /** One request in any status, as it stands now. */
+    /** One request in any status. */
     suspend fun get(approvalId: String): RepositoryResult<SempApproval>
 
-    /** Approves or rejects [approvalId]; the answer is the request as it stands after the decision. */
+    /** One request as the server has it at the moment, past what the device keeps. */
+    suspend fun current(approvalId: String): RepositoryResult<SempApproval>
+
+    /**
+     * Approves or rejects [approvalId]; the answer is the server's, the request as it stands after the decision. A
+     * decision that cannot reach the server fails and is not kept for later.
+     */
     suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval>
 }

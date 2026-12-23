@@ -25,22 +25,30 @@ bring a request that belongs above one the person already sees.
 - **One cursor per tenant, and a page ends where the order is not known.** `ListSempApprovals` merges by the time of the
   request (of the decision, for the decided ones). `SempApprovalsCursor` holds for each tenant the requests read and not
   listed yet and the cursor of its next page. A page stops as soon as some tenant has another page and nothing read is
-  left of it; the newer requests of the others wait in the cursor for the next page. A later page therefore never brings
-  a request that belongs above one already listed, and none is listed twice.
+  left of it, because its next request may be newer than what is left of the others, which waits in the cursor for the
+  next page. A later page therefore never brings a request that belongs above one already listed, and none is listed
+  twice.
 - **The personal tenant decides the screen, a space does not.** A failed personal read fails the list and the count. A
   space whose read fails is left out, its name goes into `SempApprovalsState.unavailableSpaces`, and the pages that
   follow do not ask it. Its count adds nothing to the sum.
 - **A request knows its tenant, and everything done with it goes there.** `SempApprovalItem.spaceId` and `spaceName` name
   the space; approving, rejecting, the reads that follow an approved request and its run use that tenant. A request of a
   space has no thread, so its run is what the person opens.
+- **A decision made here is the server's or it fails.** `HttpSempApprovalRepository.decide` is not queued, because what
+  follows, the outcome, is shown on the request, and an answer made up on the device has none. The reads that follow an
+  approved request go to the server past the answers the device keeps. The Inbox card queues its decision
+  (`docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`), as it shows no outcome.
 - **A notification opens the list with its request.** `NotificationTarget.Approval` names the request and its space. The
   list shows that request above the others with its details open, whatever its status, until the person leaves the tab,
   because a request decided meanwhile is not among the waiting ones and an old one may be pages away.
 
 ## Consequences
 
-- Each read of the list, the count or a request of a space costs one read of the space list, and the first two one
-  request per owned space.
+- Each read of the list and of the count reads the space list and asks each owned space once. The request a notification
+  names reads the space list too, from the server when the kept one does not name the space as owned. A decision and the
+  reads that follow it do not.
+- The space list is one the device keeps. After the person handed the ownership of a space over, the requests kept of it
+  can still be listed until that list is read again, and the server refuses to decide them.
 - A page can hold fewer requests than the server's page size, even one request, when a tenant's page ran out early.
 - The merge is a use case over one repository per tenant, not a merged repository: the cursor of the merged list is a
   typed value that never leaves the shared code, instead of a string a repository would have to encode.

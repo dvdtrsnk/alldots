@@ -4,9 +4,12 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.DecideSempApproval
 import cz.alldots.app.domain.GetSempApproval
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 /** What happened to a request while it was being decided. */
 internal sealed interface SempApprovalUpdate {
@@ -45,7 +48,7 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
         while (item.decision == SempDecisionState.QUEUED && polls < SETTLE_MAX_POLLS) {
             delay(SETTLE_POLL_MILLIS)
             polls++
-            val next = (guarded { get(approvalId, spaceId) } as? RepositoryResult.Content)?.value?.toItem()
+            val next = (guarded { get.current(approvalId, spaceId) } as? RepositoryResult.Content)?.value?.toItem()
             currentCoroutineContext().ensureActive()
             if (next != null) {
                 item = next
@@ -53,6 +56,24 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
             }
         }
     }
+}
+
+/**
+ * The decisions under way on one screen, run in [scope]: one at a time for a request, each with the space its request
+ * belongs to, so that the decisions of a space the person lost are not followed any more.
+ */
+internal class SempDecisions(private val scope: CoroutineScope) {
+    private class Running(val spaceId: String?, val job: Job)
+
+    private val running = mutableMapOf<String, Running>()
+
+    /** Runs [work] for [item], unless a decision of it is still under way. */
+    fun start(item: SempApprovalItem, work: suspend () -> Unit) {
+        if (running[item.id]?.job?.isActive == true) return
+        running[item.id] = Running(item.spaceId, scope.launch { work() })
+    }
+
+    fun stopOf(spaceId: String) = running.values.filter { it.spaceId == spaceId }.forEach { it.job.cancel() }
 }
 
 /**

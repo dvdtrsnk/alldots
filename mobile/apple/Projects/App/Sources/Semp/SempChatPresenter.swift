@@ -60,6 +60,12 @@ final class SempChatPresenter: ObservableObject {
         path.append(route)
     }
 
+    /// Shows `route` over what an open chat shows, unless it is the page on top already, or opens the chat on it.
+    func show(_ route: SempRoute) {
+        guard isPresented else { return present(route) }
+        if (path.last ?? root) != route { push(route) }
+    }
+
     /// Closes what the chat shows of the shared space `id`, which the person lost: its first page of that space goes
     /// with every page over it, and a chat that started on one starts on the latest chat.
     func closeSpace(_ id: String) {

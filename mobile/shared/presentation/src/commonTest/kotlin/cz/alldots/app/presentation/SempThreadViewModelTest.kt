@@ -573,7 +573,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         val vm = thread(
             chatWith(
                 sempHandoff("h1", T1, SempHandoffOutcome.Done("**Booked.**"), FAMILY.id),
-                sempHandoff("h2", T2, SempHandoffOutcome.Failed("maxSteps"), FAMILY.id),
+                sempHandoff("h2", T2, SempHandoffOutcome.Failed("budgetExceeded"), FAMILY.id),
             ),
             spaces = spaces,
         )
@@ -586,7 +586,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             done,
         )
         assertEquals(SempHandoffState.FAILED, failed?.state)
-        assertEquals("maxSteps", failed?.errorCode)
+        assertEquals("budgetExceeded", failed?.errorCode)
         assertNull(failed?.result)
 
         vm.onAction(SempThreadAction.Open.HandoffRun("h1"))
@@ -645,6 +645,42 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             assertEquals(true, vm.state.value.entries.single().handoff?.canOpenRun)
             vm.close()
         }
+
+    @Test fun `a space lost while the spaces are read stays lost`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val gate = CompletableDeferred<Unit>()
+        spaces.gate = gate
+        val vm = thread(
+            chatWith(sempHandoff("h1", T1, SempHandoffOutcome.Done("Booked."), FAMILY.id)),
+            spaces = spaces,
+        )
+        runCurrent()
+
+        spaces.lose(FAMILY.id)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(false, vm.state.value.entries.single().handoff?.canOpenRun)
+        vm.close()
+    }
+
+    @Test fun `an older hand-off of a space the person does not have opens nothing`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val chats = FakeSempRepository(
+            messageAnswers = mutableListOf(
+                sempConversationPage(sempHandoff("h2", T2, SempHandoffOutcome.Done("New."), FAMILY.id), next = "c1"),
+                sempConversationPage(sempHandoff("h1", T1, SempHandoffOutcome.Done("Old."), "gone")),
+            ),
+        )
+        val vm = thread(chats, spaces = spaces)
+        runCurrent()
+
+        vm.onAction(SempThreadAction.LoadOlder)
+        runCurrent()
+
+        assertEquals(listOf(false, true), vm.state.value.entries.map { it.handoff?.canOpenRun })
+        vm.close()
+    }
 
     @Test fun `a thread without a hand-off does not ask for the spaces`() = runTest(dispatcher) {
         val spaces = FakeSempSpaces(FAMILY)

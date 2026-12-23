@@ -7,6 +7,7 @@ import cz.alldots.app.domain.FindSempApproval
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApproval
+import cz.alldots.app.domain.SempApprovalSpace
 import cz.alldots.app.domain.SempApprovalsCursor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -74,7 +75,8 @@ internal data class SempApprovalOpening(val approvalId: String, val spaceId: Str
  *
  * A queue that opens with a request ([opening]) shows it above the others with its details open, whatever its status,
  * until the person leaves the tab; one that cannot be read is not shown. The requests of a space [lostSpaces] names
- * leave the list at once, and the list is read again.
+ * leave the list at once, their decisions are not followed any more, and the count is read again; the rest of the list
+ * stays as it is.
  */
 class SempApprovalsViewModel internal constructor(
     private val reads: SempApprovalReads,
@@ -87,7 +89,9 @@ class SempApprovalsViewModel internal constructor(
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private var cursor: SempApprovalsCursor? = null
-    private val decisions = mutableMapOf<String, Job>()
+    private var countJob: Job? = null
+    private var unavailable: List<SempApprovalSpace> = emptyList()
+    private val decisions = SempDecisions(viewModelScope)
 
     init {
         viewModelScope.launch { lostSpaces.collect(::dropSpace) }
@@ -131,13 +135,14 @@ class SempApprovalsViewModel internal constructor(
             when (page) {
                 is RepositoryResult.Content -> {
                     cursor = page.value.next
+                    unavailable = page.value.unavailableSpaces
                     update {
                         it.copy(
                             phase = SempApprovalsPhase.READY,
                             items = (listOfNotNull(first) + page.value.rows).toItems(),
                             pendingCount = (pending as? RepositoryResult.Content)?.value ?: it.pendingCount,
                             hasMore = cursor != null,
-                            unavailableSpaces = page.value.unavailableSpaces,
+                            unavailableSpaces = unavailable.map { space -> space.name },
                         )
                     }
                 }
@@ -156,11 +161,12 @@ class SempApprovalsViewModel internal constructor(
             currentCoroutineContext().ensureActive()
             if (result is RepositoryResult.Content) {
                 cursor = result.value.next
+                unavailable = (unavailable + result.value.unavailableSpaces).distinct()
                 update {
                     it.copy(
                         items = (it.items + result.value.rows.toItems()).distinctBy { item -> item.id },
                         hasMore = cursor != null,
-                        unavailableSpaces = (it.unavailableSpaces + result.value.unavailableSpaces).distinct(),
+                        unavailableSpaces = unavailable.map { space -> space.name },
                     )
                 }
             }
@@ -168,26 +174,40 @@ class SempApprovalsViewModel internal constructor(
         }
     }
 
+    /** A read under way may still bring the space, so it is made again; [ListSempApprovals] leaves a lost space out. */
     private fun dropSpace(spaceId: String) {
         if (opening?.spaceId == spaceId) opening = null
-        val (gone, kept) = state.value.items.partition { it.spaceId == spaceId }
-        gone.forEach { decisions.remove(it.id)?.cancel() }
-        update { it.copy(items = kept) }
-        load()
+        decisions.stopOf(spaceId)
+        unavailable = unavailable.filterNot { it.id == spaceId }
+        update { current ->
+            current.copy(
+                items = current.items.filterNot { it.spaceId == spaceId },
+                unavailableSpaces = unavailable.map { it.name },
+            )
+        }
+        if (loadJob?.isActive == true) return load()
+        val continues = moreJob?.isActive == true || state.value.items.isEmpty()
+        moreJob?.cancel()
+        if (continues) loadMore()
+        countJob?.cancel()
+        countJob = viewModelScope.launch { recount() }
+    }
+
+    private suspend fun recount() {
+        val pending = guarded { reads.count() }
+        currentCoroutineContext().ensureActive()
+        (pending as? RepositoryResult.Content)?.let { result -> update { it.copy(pendingCount = result.value) } }
     }
 
     private fun decide(approvalId: String, approve: Boolean) {
-        val item = item(approvalId)
-        if (item == null || decisions[approvalId]?.isActive == true) return
-        decisions[approvalId] = viewModelScope.launch {
+        val item = item(approvalId) ?: return
+        decisions.start(item) {
             approvalFlow.run(approvalId, item.spaceId, approve) { change ->
                 update { current ->
                     current.copy(items = current.items.map { if (it.id == approvalId) it.after(change) else it })
                 }
             }
-            val pending = guarded { reads.count() }
-            currentCoroutineContext().ensureActive()
-            (pending as? RepositoryResult.Content)?.let { result -> update { it.copy(pendingCount = result.value) } }
+            recount()
         }
     }
 }

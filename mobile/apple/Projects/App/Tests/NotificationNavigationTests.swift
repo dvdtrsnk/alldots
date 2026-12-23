@@ -131,9 +131,22 @@ final class NotificationNavigationTests: XCTestCase {
         context.open(.approval(id: "a1", spaceId: "s1"), chat: chat)
         XCTAssertTrue(chat.isPresented)
         XCTAssertEqual(chat.root, .approval(id: "a1", spaceId: "s1"))
-        context.open(.approval(id: "a2"), chat: chat)
-        XCTAssertEqual(chat.root, .approval(id: "a2", spaceId: nil))
         XCTAssertTrue(calendar.sheets.isEmpty)
+    }
+
+    @MainActor
+    func testARequestOfSempOpensOverThePageAnOpenChatShowsOnce() {
+        let context = NavigationContext()
+        let chat = SempChatPresenter()
+        chat.present()
+
+        context.open(.approval(id: "a1"), chat: chat)
+        context.open(.approval(id: "a1"), chat: chat)
+        XCTAssertEqual(chat.root, .latest)
+        XCTAssertEqual(chat.path, [.approval(id: "a1", spaceId: nil)])
+
+        context.open(.approval(id: "a1", spaceId: "s1"), chat: chat)
+        XCTAssertEqual(chat.path, [.approval(id: "a1", spaceId: nil), .approval(id: "a1", spaceId: "s1")])
     }
 
     @MainActor

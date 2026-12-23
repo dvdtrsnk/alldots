@@ -87,7 +87,8 @@ internal class SempChatsReads(
 /**
  * The history of chats and automatic-task threads, searched and filtered by the server, and the newest of the approval
  * requests that wait for a decision, the person's own and those of the spaces they own, which can be decided here. The
- * requests of a space [lostSpaces] names leave the screen at once, and the screen is read again.
+ * requests of a space [lostSpaces] names leave the screen at once, their decisions are not followed any more, and the
+ * screen is read again.
  */
 class SempChatsViewModel internal constructor(
     private val reads: SempChatsReads,
@@ -97,7 +98,7 @@ class SempChatsViewModel internal constructor(
     private var loadJob: Job? = null
     private var moreJob: Job? = null
     private var cursor: String? = null
-    private val decisions = mutableMapOf<String, Job>()
+    private val decisions = SempDecisions(viewModelScope)
 
     init {
         viewModelScope.launch { lostSpaces.collect(::dropSpace) }
@@ -189,14 +190,14 @@ class SempChatsViewModel internal constructor(
     }
 
     private fun dropSpace(spaceId: String) {
+        decisions.stopOf(spaceId)
         update { current -> current.copy(approvals = current.approvals.filterNot { it.spaceId == spaceId }) }
         load(wait = false)
     }
 
     private fun decide(approvalId: String, approve: Boolean) {
-        val item = state.value.approvals.firstOrNull { it.id == approvalId }
-        if (item == null || decisions[approvalId]?.isActive == true) return
-        decisions[approvalId] = viewModelScope.launch {
+        val item = state.value.approvals.firstOrNull { it.id == approvalId } ?: return
+        decisions.start(item) {
             approvalFlow.run(approvalId, item.spaceId, approve) { change ->
                 update { current ->
                     current.copy(

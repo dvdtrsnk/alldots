@@ -8,16 +8,28 @@ import kotlinx.coroutines.coroutineScope
 
 /**
  * The tenants whose approval requests the person decides: their own ([personal]) and every active space they own, which
- * [listSpaces] names and [inSpace] reads. The server gives the requests of a space to its owner only, so a space where
- * the person is an editor or a viewer is never asked.
+ * [listSpaces] names and [inSpace] reads. [refreshSpace] makes [listSpaces] answer what the server has of one space.
+ * The server gives the requests of a space to its owner only, so a space where the person is an editor or a viewer is
+ * never asked.
  */
 class SempApprovalTenants(
     internal val personal: SempApprovalRepository,
     private val listSpaces: suspend () -> RepositoryResult<List<Space>>,
+    private val refreshSpace: suspend (String) -> Unit,
     private val inSpace: (String) -> SempApprovalRepository,
 ) {
     internal suspend fun ownedSpaces(): RepositoryResult<List<Space>> =
         listSpaces().map { spaces -> spaces.filter { it.role == SpaceRole.OWNER } }
+
+    /** The space [spaceId] when the person owns it, `null` otherwise; a list that does not say so is read again. */
+    internal suspend fun ownedSpace(spaceId: String): RepositoryResult<Space?> =
+        ownedSpaces().map { it.named(spaceId) }.then { known ->
+            if (known != null) return@then RepositoryResult.Content(known)
+            refreshSpace(spaceId)
+            ownedSpaces().map { it.named(spaceId) }
+        }
+
+    private fun List<Space>.named(spaceId: String) = firstOrNull { it.id == spaceId }
 
     /** The requests of the space [spaceId], or the personal ones for `null`. */
     internal fun of(spaceId: String?): SempApprovalRepository = spaceId?.let(inSpace) ?: personal
@@ -37,24 +49,24 @@ internal data class SempApprovalsRest(val held: List<SempApproval>, val next: St
 
 /**
  * A page of the requests of every tenant, newest first. [next] continues it, `null` when nothing is left.
- * [unavailableSpaces] names the spaces whose requests could not be read; they are not in the list.
+ * [unavailableSpaces] are the spaces whose requests could not be read; they are not in the list.
  */
 data class SempApprovalList(
     val rows: List<SempApproval>,
     val next: SempApprovalsCursor?,
-    val unavailableSpaces: List<String> = emptyList(),
+    val unavailableSpaces: List<SempApprovalSpace> = emptyList(),
 )
 
 /**
  * The requests that wait for the person's decision, or those that were decided, of all their [tenants] in one list,
  * newest first: by the time of the request, the decided ones by the time of the decision.
  *
- * Each tenant is paged with its own cursor. A page ends where the next request of some tenant is not read yet, and
- * the newer requests of the others are held back for the page after it, so a later page never brings a request that
- * belongs above one already listed. A space that cannot be read is left out, named, and not asked again by the pages
- * that follow; the personal tenant failing fails the page. So does a failed list of the spaces when a list is
- * continued, because the spaces it holds cannot be told from the ones the person lost; on the first page it leaves the
- * personal tenant alone.
+ * Each tenant is paged with its own cursor. A page ends where the next request of some tenant is not read yet: it may
+ * be newer than what is left of the others, which waits for the page after it, so a later page never brings a request
+ * that belongs above one already listed. A space that cannot be read is left out, named, and not asked again by the
+ * pages that follow; the personal tenant failing fails the page. So does a failed list of the spaces when a list that
+ * holds some of a space is continued, because the spaces it holds cannot be told from the ones the person lost; on the
+ * first page it leaves the personal tenant alone.
  */
 class ListSempApprovals(private val tenants: SempApprovalTenants) {
 
@@ -63,7 +75,8 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
             val personal = async {
                 if (after == null || null in after.tenants) read(null, pending, after) else done
             }
-            val listed = tenants.ownedSpaces()
+            val asked = after == null || after.tenants.keys.any { it != null }
+            val listed = if (asked) tenants.ownedSpaces() else RepositoryResult.Content(emptyList())
             if (after != null && listed is RepositoryResult.Failure) {
                 personal.cancel()
                 return@coroutineScope listed
@@ -78,7 +91,7 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
                         (read as? RepositoryResult.Content)?.let { put(space.id, it.value) }
                     }
                 }
-                val unavailable = spaces.filter { it.second is RepositoryResult.Failure }.map { it.first.name }
+                val unavailable = spaces.filter { it.second is RepositoryResult.Failure }.map { it.first.named() }
                 merged(rests, unavailable)
             }
         }
@@ -100,7 +113,7 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
         return RepositoryResult.Content(rest)
     }
 
-    private fun merged(read: Map<String?, SempApprovalsRest>, unavailable: List<String>): SempApprovalList {
+    private fun merged(read: Map<String?, SempApprovalsRest>, unavailable: List<SempApprovalSpace>): SempApprovalList {
         val rests = read.toMutableMap()
         val rows = mutableListOf<SempApproval>()
         while (rests.values.none { it.isDry }) {
@@ -122,7 +135,9 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
 private val SempApproval.listedAt: String get() = decidedAt ?: requestedAt
 
 private fun SempApproval.of(space: Space?): SempApproval =
-    if (space == null) this else copy(space = SempApprovalSpace(space.id, space.name))
+    if (space == null) this else copy(space = space.named())
+
+private fun Space.named() = SempApprovalSpace(id, name)
 
 /**
  * How many requests of all the [tenants] wait for the person's decision. A space whose count cannot be read adds
@@ -139,15 +154,16 @@ class CountSempApprovals(private val tenants: SempApprovalTenants) {
 
 /**
  * One request of the space [invoke] names, or of the personal tenant, with the name of its space. A space the person
- * does not own has none for them, so it is not asked and the request is not found.
+ * does not own has none for them, so it is not asked and the request is not found; the list of the spaces is read from
+ * the server before that is said, because a notification can come from a space the person has just become the owner of.
  */
 class FindSempApproval(private val tenants: SempApprovalTenants) {
     suspend operator fun invoke(approvalId: String, spaceId: String?): RepositoryResult<SempApproval> =
         if (spaceId == null) {
             tenants.personal.get(approvalId)
         } else {
-            tenants.ownedSpaces().then { owned ->
-                when (val space = owned.firstOrNull { it.id == spaceId }) {
+            tenants.ownedSpace(spaceId).then { space ->
+                when (space) {
                     null -> RepositoryResult.Failure(FailureKind.NOT_FOUND)
                     else -> tenants.of(spaceId).get(approvalId).map { it.of(space) }
                 }
@@ -155,10 +171,14 @@ class FindSempApproval(private val tenants: SempApprovalTenants) {
         }
 }
 
-/** One request as it stands now, read in the tenant it belongs to; the answer does not name its space. */
+/** One request, read in the tenant it belongs to; the answer does not name its space. */
 class GetSempApproval(private val tenants: SempApprovalTenants) {
     suspend operator fun invoke(approvalId: String, spaceId: String?): RepositoryResult<SempApproval> =
         tenants.of(spaceId).get(approvalId)
+
+    /** The request as the server has it at the moment, for one that is being carried out. */
+    suspend fun current(approvalId: String, spaceId: String?): RepositoryResult<SempApproval> =
+        tenants.of(spaceId).current(approvalId)
 }
 
 /** Decides a request in the tenant it belongs to; the answer does not name its space. */

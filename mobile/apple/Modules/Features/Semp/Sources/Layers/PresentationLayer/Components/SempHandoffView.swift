@@ -17,7 +17,7 @@ struct SempHandoffView: View {
             if let place = card.place {
                 Label(place, systemImage: "person.2").font(.caption).foregroundStyle(.secondary)
             }
-            if let result = card.result, !result.isEmpty { SempMarkdownText(text: result) }
+            if let result = card.result, !result.isEmpty { SempMarkdownText(text: result).webLinksOnly() }
             if let reason = card.failureReason {
                 Text(reason).font(.footnote).foregroundStyle(.secondary)
             }

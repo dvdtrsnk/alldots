@@ -58,7 +58,7 @@ class SempThreadViewModel internal constructor(
     init {
         session.attachments.onEach { store.change { copy(attachments = it) } }.launchIn(viewModelScope)
         session.closed.onEach { store.change { copy(closedNotices = it) } }.launchIn(viewModelScope)
-        lostSpaces.onEach { lost -> store.change { copy(spaces = spaces + (lost to false)) } }.launchIn(viewModelScope)
+        lostSpaces.onEach(loader::lose).launchIn(viewModelScope)
         load()
     }
 

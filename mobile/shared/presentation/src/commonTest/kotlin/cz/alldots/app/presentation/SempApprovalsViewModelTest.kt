@@ -1,10 +1,12 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempApprovalsPage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -17,6 +19,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+private val OWNED_TEAM = TEAM.copy(role = SpaceRole.OWNER)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempApprovalsViewModelTest : MainDispatcherTest() {
@@ -331,6 +335,82 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
         assertEquals(1, vm.state.value.pendingCount)
         assertEquals(reads, inSpace.getCalls)
+        vm.close()
+    }
+
+    @Test fun `a lost space leaves the rest of the list as it is without reading it again`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY, OWNED_TEAM)
+        spaces.approvalsOf(FAMILY.id).pending += inFamily("s1")
+        spaces.approvalsOf(OWNED_TEAM.id).listAnswer = sempFailure(FailureKind.UNAVAILABLE)
+        val personal = FakeSempApprovalRepository()
+        personal.decideAnswer = RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
+        val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
+        runCurrent()
+        assertEquals(listOf(OWNED_TEAM.name), vm.state.value.unavailableSpaces)
+        vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+        runCurrent()
+        val lists = personal.listCalls.size
+
+        spaces.gate = CompletableDeferred()
+        spaces.lose(FAMILY.id)
+        spaces.lose(OWNED_TEAM.id)
+        runCurrent()
+
+        assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+        assertEquals(listOf("ap1" to SempDecisionState.REJECTED), vm.state.value.items.map { it.id to it.decision })
+        assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+        assertEquals(lists, personal.listCalls.size)
+        vm.close()
+    }
+
+    @Test fun `a space lost while the list or more of it is read does not come back with the answer`() =
+        runTest(dispatcher) {
+            val spaces = FakeSempSpaces(FAMILY)
+            val inSpace = spaces.approvalsOf(FAMILY.id)
+            inSpace.pending += inFamily("s1")
+            val first = CompletableDeferred<Unit>()
+            spaces.gate = first
+            val vm = sempFactory(spaces = spaces).approvalsViewModel(null, null)
+            runCurrent()
+            spaces.lose(FAMILY.id)
+            spaces.gate = null
+            first.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+            vm.close()
+
+            spaces.answer = RepositoryResult.Content(listOf(FAMILY))
+            inSpace.listAnswer = RepositoryResult.Content(SempApprovalsPage(listOf(inFamily("s1")), "next"))
+            val paged = sempFactory(spaces = spaces).approvalsViewModel(null, null)
+            runCurrent()
+            assertEquals(listOf("s1"), paged.state.value.items.map { it.id })
+            val more = CompletableDeferred<Unit>()
+            spaces.gate = more
+            paged.onAction(SempApprovalsAction.LoadMore)
+            runCurrent()
+            spaces.lose(FAMILY.id)
+            spaces.gate = null
+            more.complete(Unit)
+            runCurrent()
+            assertEquals(listOf("ap1"), paged.state.value.items.map { it.id })
+            assertFalse(paged.state.value.hasMore)
+            assertFalse(paged.state.value.loadingMore)
+            paged.close()
+        }
+
+    @Test fun `the request a queue opened with stays on top once when more brings it again`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.getAnswers += RepositoryResult.Content(sempApproval("a2"))
+        fake.listAnswer = RepositoryResult.Content(SempApprovalsPage(listOf(sempApproval("a1")), "next"))
+        val vm = sempFactory(approvals = fake).approvalsViewModel("a2", null)
+        runCurrent()
+
+        val more = listOf(sempApproval("a2"), sempApproval("a3"))
+        fake.listAnswer = RepositoryResult.Content(SempApprovalsPage(more, null))
+        vm.onAction(SempApprovalsAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf("a2", "a1", "a3"), vm.state.value.items.map { it.id })
         vm.close()
     }
 

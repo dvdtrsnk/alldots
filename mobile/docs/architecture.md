@@ -429,7 +429,8 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   and `NavigationContext.whenShown(_:route:)` waits for the Calendar stack to register.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
-  the approvals with that request on top (`SempRoute.approval`), unless the wake guard covers the window.
+  the approvals with that request on top (`SempRoute.approval`), over the page an open chat shows, unless the wake guard
+  covers the window.
 
 ## Live updates
 
@@ -1015,9 +1016,11 @@ The approval requests of Semp are one list over the personal tenant and every ac
 each. The list is newest first with one cursor per tenant; a space that fails is left out and named
 (`SempApprovalsState.unavailableSpaces`), a personal failure fails the list. The number on the bubble and in the chats
 list is the sum over the tenants, without a space whose count failed. `SempApprovalFlow` decides a request and polls it
-in its own tenant, and `SempApprovalsEffect.OpenRun` names the space of its run. When the person loses a space
-(`HomeSDK.lostSpaces`) its requests leave the approvals and the chats list at once and both are read again, and the
-bubble counts again. The cards inside a conversation and in the Inbox are the personal tenant's.
+in its own tenant, always at the server: a decision is not queued and the polls do not read kept answers, so without a
+connection the request says the decision failed. `SempApprovalsEffect.OpenRun` names the space of its run. When the
+person loses a space (`HomeSDK.lostSpaces`) its requests leave the approvals and the chats list at once and their
+decisions are not followed any more; the chats list is read again, and the approvals and the bubble count again. The
+cards inside a conversation and in the Inbox are the personal tenant's.
 
 A `system` message `handoff.outcome.done` or `handoff.outcome.error` ends the work Semp handed off to a space.
 `SempMessage.handoff` holds its outcome with the result or the error code, the ids of the space and the run and the names

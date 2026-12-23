@@ -290,8 +290,8 @@ class HttpSempRepositoryTest {
                 handoff(SempHandoffOutcome.Done("Booked.")),
             """{"key":"handoff.outcome.done","params":{$names,"projectName":null,"result":""}}""" to
                 handoff(SempHandoffOutcome.Done(null), project = null),
-            """{"key":"handoff.outcome.error","params":{$names,"projectName":"Trip","errorCode":"maxSteps"}}""" to
-                handoff(SempHandoffOutcome.Failed("maxSteps")),
+            """{"key":"handoff.outcome.error","params":{$names,"projectName":"Trip","errorCode":"modelError"}}""" to
+                handoff(SempHandoffOutcome.Failed("modelError")),
             """{"key":"handoff.outcome.done","params":{"spaceId":"S1","spaceName":null,"agentRunId":"r1"}}""" to
                 handoff(SempHandoffOutcome.Done(null), space = null, project = null),
             """{"key":"handoff.outcome.done","params":{"spaceId":"S1"}}""" to null,

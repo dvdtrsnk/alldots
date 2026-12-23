@@ -7,6 +7,7 @@ import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempPreview
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -217,10 +218,33 @@ class SempChatsViewModelTest : MainDispatcherTest() {
             assertTrue(personal.decisions.isEmpty())
             assertTrue(vm.state.value.approvals.first().decisionFailed)
 
+            val gate = CompletableDeferred<Unit>()
+            spaces.gate = gate
             spaces.lose(FAMILY.id)
             runCurrent()
             assertEquals(listOf("ap1"), vm.state.value.approvals.map { it.id })
+            gate.complete(Unit)
+            runCurrent()
             assertEquals(1, vm.state.value.approvalCount)
             vm.close()
         }
+
+    @Test fun `a decision of a lost space is not followed any more`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val inSpace = spaces.approvalsOf(FAMILY.id)
+        inSpace.pending += sempApproval("s1")
+        inSpace.decideAnswer = RepositoryResult.Content(
+            sempApproval("s1", SempApprovalStatus.APPROVED, SempApprovalExecution.QUEUED),
+        )
+        val vm = sempFactory(spaces = spaces).chatsViewModel()
+        runCurrent()
+        vm.onAction(SempChatsAction.Decide("s1", approve = true))
+        runCurrent()
+
+        spaces.lose(FAMILY.id)
+        advanceTimeBy(5_000)
+
+        assertEquals(0, inSpace.getCalls)
+        vm.close()
+    }
 }

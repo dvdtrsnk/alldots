@@ -56,6 +56,11 @@ private class TenantApprovals(vararg pages: Pair<String?, RepositoryResult<SempA
         return RepositoryResult.Content(request(approvalId, 0))
     }
 
+    override suspend fun current(approvalId: String): RepositoryResult<SempApproval> {
+        calls += "current $approvalId"
+        return RepositoryResult.Content(request(approvalId, 0))
+    }
+
     override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> {
         calls += "decide $approvalId $approve"
         return RepositoryResult.Content(request(approvalId, 0, decided = 0))
@@ -69,7 +74,18 @@ class SempApprovalUseCasesTest {
     private val personal = TenantApprovals(null to page())
     private val inSpaces = mutableMapOf<String, TenantApprovals>()
     private var spaces: RepositoryResult<List<Space>> = RepositoryResult.Content(listOf(OWNED, EDITED, VIEWED))
-    private val tenants = SempApprovalTenants(personal, { spaces }) { inSpaces.getValue(it) }
+
+    /** What the server has when the list the device keeps is behind it. */
+    private var onServer: RepositoryResult<List<Space>>? = null
+    private val refreshed = mutableListOf<String>()
+    private val tenants = SempApprovalTenants(
+        personal,
+        { spaces },
+        { spaceId ->
+            refreshed += spaceId
+            onServer?.let { spaces = it }
+        },
+    ) { inSpaces.getValue(it) }
     private val list = ListSempApprovals(tenants)
 
     private suspend fun content(after: SempApprovalsCursor? = null, pending: Boolean = true): SempApprovalList =
@@ -154,7 +170,7 @@ class SempApprovalUseCasesTest {
         val shown = content()
 
         assertEquals(listOf("p1"), shown.rows.map { it.id })
-        assertEquals(listOf("Family"), shown.unavailableSpaces)
+        assertEquals(listOf(SempApprovalSpace("S1", "Family")), shown.unavailableSpaces)
         assertNull(shown.next)
     }
 
@@ -177,7 +193,26 @@ class SempApprovalUseCasesTest {
         spaces = UNAVAILABLE
 
         assertEquals(UNAVAILABLE, list(true, assertNotNull(first.next)))
-        assertEquals(listOf("p2"), content().rows.map { it.id })
+        val alone = content()
+        assertEquals(listOf("p2"), alone.rows.map { it.id })
+        assertEquals(listOf("p1"), content(assertNotNull(alone.next)).rows.map { it.id })
+    }
+
+    @Test
+    fun `a request of a space the kept list does not name yet is found after the list is read again`() = runTest {
+        val space = TenantApprovals()
+        inSpaces["S1"] = space
+        for (kept in listOf(emptyList(), listOf(OWNED.copy(role = SpaceRole.EDITOR)))) {
+            spaces = RepositoryResult.Content(kept)
+            onServer = RepositoryResult.Content(listOf(OWNED))
+
+            val found = FindSempApproval(tenants)("s1", "S1") as RepositoryResult.Content
+
+            assertEquals("Family", found.value.space?.name)
+        }
+        assertEquals(listOf("S1", "S1"), refreshed)
+        FindSempApproval(tenants)("s1", "S1")
+        assertEquals(2, refreshed.size)
     }
 
     @Test
@@ -218,17 +253,19 @@ class SempApprovalUseCasesTest {
 
         val found = FindSempApproval(tenants)("s1", "S1") as RepositoryResult.Content
         GetSempApproval(tenants)("s1", "S1")
+        GetSempApproval(tenants).current("s1", "S1")
         DecideSempApproval(tenants)("s1", true, "S1")
 
         assertEquals("Family", found.value.space?.name)
-        assertEquals(listOf("get s1", "get s1", "decide s1 true"), space.calls)
+        assertEquals(listOf("get s1", "get s1", "current s1", "decide s1 true"), space.calls)
         assertEquals(emptyList(), personal.calls)
 
         FindSempApproval(tenants)("p1", null)
         GetSempApproval(tenants)("p1", null)
+        GetSempApproval(tenants).current("p1", null)
         DecideSempApproval(tenants)("p1", false, null)
 
-        assertEquals(listOf("get p1", "get p1", "decide p1 false"), personal.calls)
-        assertEquals(3, space.calls.size)
+        assertEquals(listOf("get p1", "get p1", "current p1", "decide p1 false"), personal.calls)
+        assertEquals(4, space.calls.size)
     }
 }
