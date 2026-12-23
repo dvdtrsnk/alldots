@@ -21,12 +21,14 @@ commands.
 
 `Projects/MacApp` (scheme `AlldotsMac`) and `Modules/Mac/*` are the Mac app. Read
 "The Mac app" in `mobile/docs/architecture.md` first. One `MacAppComposition` with
-one Kotlin SDK serves every Mac window; only the navigation is per window. In a Mac
-area: pages in `<Area>Pages: MacAreaPages`, state in a `ScreenStore` made in
+one Kotlin SDK serves every Mac window. Each window has its own navigation and takes its
+screen models from `ScreenModelFactory.forWindow()`, so what it gives to Semp stays in
+that window. In a Mac area: pages in `<Area>Pages: MacAreaPages`, state in a `ScreenStore` made in
 `@StateObject(wrappedValue:)`, navigation only through `@Environment(\.macNavigator)`,
 `.macPage(…)` on each page, menu commands with `.macCommands`, single keys with
-`.onMacKeyDown`/`.macListKeys`. AppKit is allowed; another area or an iPhone feature
-is not. Tests run with `mobile/scripts/mac-tests <Bundle>`.
+`.onMacKeyDown`/`.macListKeys`. AppKit is only for what SwiftUI does not serve well on a
+Mac (text editing, scroll views, event monitors, windows, menus); another area or an
+iPhone feature is never imported. Tests run with `mobile/scripts/mac-tests <Bundle>`.
 
 What of the rest holds for the Mac app:
 
