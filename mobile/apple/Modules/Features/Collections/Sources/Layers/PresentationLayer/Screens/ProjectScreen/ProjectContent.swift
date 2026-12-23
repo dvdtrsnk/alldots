@@ -164,3 +164,27 @@ private extension ProjectContent {
         )
     }
 }
+
+// MARK: - Preview
+#Preview("Project of an owned space") {
+    let header = ItemHeader(
+        itemId: "p1",
+        databaseId: "projects",
+        databaseKey: "projects",
+        databaseName: "Projects",
+        icon: nil,
+        color: nil,
+        title: "Garden"
+    )
+    NavigationStack {
+        ProjectContent(
+            state: ItemState(phase: .content, header: header, inSpace: true, ownsSpace: true),
+            header: header,
+            send: { _ in },
+            show: { _ in },
+            makeNote: { _ in ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .content, maxIndent: 6)) },
+            noteFocus: NoteEditorFocus(),
+            isShowingSettings: .constant(false)
+        )
+    }
+}

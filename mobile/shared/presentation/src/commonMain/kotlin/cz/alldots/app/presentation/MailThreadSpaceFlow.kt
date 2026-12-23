@@ -200,7 +200,8 @@ internal class MailThreadSpaceFlow(
     }
 
     private fun createTask(text: String, day: String?) {
-        val project = link()
+        // A form still open for an unavailable project shows why its task was refused, and keeps showing it.
+        val project = link()?.takeIf { host.state.space.link?.usable == true }
         val name = mailSpaceTaskName(text)
         if (project == null || name == null || taskJob?.isActive == true) return
         val sent = submission?.takeIf { it.project == project && it.name == name && it.day == day }

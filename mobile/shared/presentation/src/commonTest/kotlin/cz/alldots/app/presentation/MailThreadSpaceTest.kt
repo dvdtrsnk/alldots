@@ -423,6 +423,25 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `a refused task is not sent again once its space does not have the project any more`() =
+        runTest(dispatcher) {
+            val refused = MailSpaceFailure(FailureKind.REJECTED, refusal = MailSpaceRefusal.NOT_FOUND)
+            val writes = ScriptedMailSpaceRepository(tasks = MailCall(spaceRefused(MailSpaceRefusal.NOT_FOUND)))
+            val vm = open(linked, writes = writes)
+            vm.space(MailThreadSpaceAction.OpenTaskForm)
+            catalogs.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
+            vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+            runCurrent()
+            assertEquals(MailSpaceProjectPhase.UNAVAILABLE, vm.space.link?.phase)
+
+            vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+            runCurrent()
+
+            assertEquals(1, writes.tasks.count)
+            assertEquals(MailSpaceTaskForm("Re: Nabídka", refused), vm.space.taskForm)
+            vm.close()
+        }
+
     @Test fun `a task refused after its form was closed or its space was lost says why`() = runTest(dispatcher) {
         val refused = MailSpaceFailure(FailureKind.REJECTED, refusal = MailSpaceRefusal.NOT_FOUND)
         for (lost in listOf(false, true)) {
