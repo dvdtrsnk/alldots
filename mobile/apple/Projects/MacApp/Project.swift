@@ -71,7 +71,8 @@ let project = Project(
                 "../App/Sources/Preview/PreviewSupport.swift",
                 "../App/Sources/UndoBridge.swift",
             ],
-            resources: ["Resources/**"],
+            // The icon is the iPhone app's.
+            resources: ["Resources/**", "../App/Resources/AppIcon.icon"],
             scripts: [AlldotsProject.kotlinFrameworkScript(.embed)],
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),

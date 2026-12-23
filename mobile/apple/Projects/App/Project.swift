@@ -59,7 +59,8 @@ let project = Project(
                 "UIBackgroundModes": ["audio", "fetch", "processing", "remote-notification"],
                 // The APNs environment the device token is registered for, by build configuration.
                 "AlldotsApnsEnvironment": "$(ALLDOTS_APNS_ENVIRONMENT)",
-                "UILaunchScreen": [:],
+                // The launch screen the system shows until the first frame, which `LaunchCover` takes over.
+                "UILaunchStoryboardName": "LaunchScreen",
                 // The types a drag carries within the app and between its windows: a calendar item (other apps take
                 // the iCalendar and plain-text forms the same drag also offers) and a row of a sectioned collection
                 // moved to another section (other apps take its title as plain text).
@@ -113,6 +114,8 @@ let project = Project(
             settings: .settings(
                 base: AlldotsProject.kotlinFrameworkScriptSettings
                     .merging([
+                        // `Resources/AppIcon.icon`, an Icon Composer file, is the icon of the Mac app too.
+                        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
                         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": "Entitlements/\(app)-iOS.entitlements",
                     ]) { _, new in new },
                 configurations: [
