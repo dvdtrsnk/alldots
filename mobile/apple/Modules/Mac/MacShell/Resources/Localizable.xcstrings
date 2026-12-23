@@ -709,6 +709,38 @@
         }
       }
     },
+    "project.pending.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server ještě neodpověděl. Změna se může ještě projevit."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server has not answered yet. The change may still go through."
+          }
+        }
+      }
+    },
+    "project.pending.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Změna se stále ukládá"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The change is still being saved"
+          }
+        }
+      }
+    },
     "project.pin" : {
       "localizations" : {
         "cs" : {

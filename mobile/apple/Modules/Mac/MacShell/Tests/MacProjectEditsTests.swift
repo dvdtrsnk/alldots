@@ -97,14 +97,19 @@ final class MacProjectEditsTests: XCTestCase {
         let saving = ScriptedItemScreenModel(state: ItemState(phase: .content, saving: true))
         edits(saving, patience: .milliseconds(20)).rename("p", to: "New")
         try await wait { alerts.count == 1 }
+        let pending = "The server has not answered yet. The change may still go through."
+        XCTAssertEqual(alerts.first?.message, pending, "It may be written later, so it did not fail")
         let asked = ItemState(
             phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
         )
-        for (state, last) in [(ready, ItemAction.deletion(.cancel)), (asked, .deletion(.confirm))] {
+        let unread = FailureKind?.some(.unavailable).macMessage
+        for (state, last, message) in [
+            (ready, ItemAction.deletion(.cancel), unread), (asked, .deletion(.confirm), pending)
+        ] {
             alerts = []
             let model = ScriptedItemScreenModel(state: state)
             edits(model, patience: .milliseconds(20)).trash("p", title: "Alldots")
-            try await wait { alerts.last?.message == FailureKind?.some(.unavailable).macMessage }
+            try await wait { alerts.last?.message == message }
             try await wait { model.actions == [.deletion(.request), last] }
         }
     }

@@ -4,10 +4,16 @@ import SwiftUI
 /// A button on a row, smaller than one of a header.
 struct MacRowIconButtonStyle: ButtonStyle {
 
+    func makeBody(configuration: Configuration) -> some View { MacRowIconButtonLabel(label: configuration.label) }
+}
+
+private struct MacRowIconButtonLabel<Label: View>: View {
+
+    let label: Label
     @State private var isHovering = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+    var body: some View {
+        label
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(.secondary)
             .frame(width: 22, height: 22)

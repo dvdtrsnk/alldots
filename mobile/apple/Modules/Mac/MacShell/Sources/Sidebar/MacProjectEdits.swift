@@ -58,7 +58,7 @@ final class MacProjectEdits {
             guard agreed else { return model.send(.project(.dismissCloseOffer)) }
             model.send(.project(.closeSubprojects))
             // A refused close keeps the offer, so only the end of the closing tells that it is over.
-            let ended = await reached(of: model, over: window) { $0.project?.closing != true }
+            let ended = await reached(of: model, over: window, isSent: true) { $0.project?.closing != true }
             if let failure = ended?.writeFailure { await tell(failure.kind, over: window) }
         }
     }
@@ -85,7 +85,9 @@ final class MacProjectEdits {
             guard !Task.isCancelled else { return }
             guard agreed else { return model.send(.deletion(.cancel)) }
             model.send(.deletion(.confirm))
-            let ended = await reached(of: model, over: window) { $0.deleted || $0.deletion?.failure != nil }
+            let ended = await reached(of: model, over: window, isSent: true) {
+                $0.deleted || $0.deletion?.failure != nil
+            }
             if let ended, !ended.deleted { await tell(ended.deletion?.failure?.kind, over: window) }
         }
     }
@@ -114,7 +116,8 @@ private extension MacProjectEdits {
     func write(_ action: ItemAction, with model: any ItemScreenModel, over window: NSWindow?) async -> ItemState? {
         model.send(action)
         // The model takes the action at once, so `saving` is up already unless there was nothing to write.
-        guard let state = await reached(of: model, over: window, where: { !$0.saving }) else { return nil }
+        let saved = await reached(of: model, over: window, isSent: true) { !$0.saving }
+        guard let state = saved else { return nil }
         if let failure = state.writeFailure {
             await tell(failure.kind, over: window)
             return nil
@@ -123,9 +126,11 @@ private extension MacProjectEdits {
     }
 
     /// The first state that `matches`; nil when it did not come in time, which the person is told, or the edit ended.
+    /// Once the change `isSent`, one not answered in time may still go through, so it is not told as failed.
     func reached(
         of model: any ItemScreenModel,
         over window: NSWindow?,
+        isSent: Bool = false,
         where matches: @escaping @MainActor @Sendable (ItemState) -> Bool
     ) async -> ItemState? {
         if matches(model.state) { return model.state }
@@ -139,8 +144,13 @@ private extension MacProjectEdits {
         }
         defer { timer.cancel() }
         let state = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
-        if state == nil { await tell(.unavailable, over: window) }
-        return state
+        guard state == nil else { return state }
+        if isSent {
+            await tellPending(over: window)
+        } else {
+            await tell(.unavailable, over: window)
+        }
+        return nil
     }
 }
 
@@ -151,5 +161,12 @@ private extension MacProjectEdits {
         guard !Task.isCancelled else { return }
         let title = String(localized: "project.failed.title", bundle: .module)
         _ = await present(MacAlert(title: title, message: failure.macMessage), window)
+    }
+
+    func tellPending(over window: NSWindow?) async {
+        guard !Task.isCancelled else { return }
+        let title = String(localized: "project.pending.title", bundle: .module)
+        let message = String(localized: "project.pending.message", bundle: .module)
+        _ = await present(MacAlert(title: title, message: message), window)
     }
 }

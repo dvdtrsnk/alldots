@@ -58,6 +58,8 @@ private struct MacFocusKeeper: NSViewRepresentable {
 
     private final class KeeperView: NSView {
 
+        /// The keepers of the panels that are shown.
+        private static let shown = NSHashTable<KeeperView>.weakObjects()
         private weak var kept: NSView?
         private weak var home: NSWindow?
 
@@ -66,12 +68,22 @@ private struct MacFocusKeeper: NSViewRepresentable {
             guard let window, home == nil else { return }
             home = window
             kept = window.keyboardOwner
+            Self.shown.add(self)
         }
 
         func giveBack() {
-            guard let home, let view = kept, view.window === home, !view.isHiddenOrHasHiddenAncestor
-            else { return }
-            DispatchQueue.main.async { home.makeFirstResponder(view) }
+            Self.shown.remove(self)
+            guard let home, let view = kept else { return }
+            let leaving = home.keyboardOwner
+            DispatchQueue.main.async {
+                // One panel may open another: that one gives the keyboard back in turn.
+                if let next = Self.shown.allObjects.first(where: { $0.home === home }) { return next.kept = view }
+                // Meanwhile another page may be in front, or something else may have taken the keyboard. The view
+                // around `view` has not: it holds the keyboard for as long as nothing in it does.
+                guard view.window === home, !view.isHiddenOrHasHiddenAncestor else { return }
+                if let owner = home.keyboardOwner, owner !== leaving, !view.isDescendant(of: owner) { return }
+                home.makeFirstResponder(view)
+            }
         }
     }
 }

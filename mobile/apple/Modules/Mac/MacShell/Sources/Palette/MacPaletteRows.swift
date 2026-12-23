@@ -89,16 +89,14 @@ extension MacDestination {
 
     /// The page of a search result; nil for one that names nothing to open.
     init?(_ effect: SearchEffect) {
-        guard case .openResult(let type, let itemId, let threadId, let databaseKey, let kind, let period) = effect
+        guard case .openResult(let type, let itemId, let threadId, let databaseKey, let page) = effect
         else { return nil }
         switch type {
         case .task, .event, .project, .contact, .file:
             guard let itemId else { return nil }
             self = .item(id: itemId, databaseKey: databaseKey ?? type.databaseKey)
         case .journal:
-            self = .journal(period.flatMap { period in
-                JournalPeriodKind(stored: kind).map { JournalPageRef(kind: $0, period: period) }
-            })
+            self = .journal(page)
         case .mail:
             guard let threadId else { return nil }
             self = .mailThread(id: threadId)
@@ -119,21 +117,6 @@ private extension SearchGroupType {
         case .project: "projects"
         case .file: "files"
         case .contact, .journal, .mail, .chat: nil
-        }
-    }
-}
-
-// MARK: - Period
-private extension JournalPeriodKind {
-
-    init?(stored: String?) {
-        switch stored {
-        case "day": self = .day
-        case "week": self = .week
-        case "month": self = .month
-        case "quarter": self = .quarter
-        case "year": self = .year
-        default: return nil
         }
     }
 }

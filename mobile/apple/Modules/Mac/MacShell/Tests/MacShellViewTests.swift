@@ -114,6 +114,21 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertEqual(closes(), 1)
     }
 
+    func testTheSearchHandsTheKeyboardToThePanelItOpensAndItGoesBackAfterThat() async throws {
+        let model = try await show { _ in }
+        model.showSemp()
+        let draft = try await field()
+        window.makeFirstResponder(draft)
+        model.showSearch()
+        try await settle()
+        model.endSearch()
+        model.create(.task())
+        try await settle()
+        XCTAssertNil(draft.currentEditor(), "The keyboard is not taken from the new panel")
+        model.endCreate()
+        try await wait { draft.currentEditor() != nil }
+    }
+
     private var probe: MacDraftProbe.ProbeView? {
         var views = window.contentView.map { [$0] } ?? []
         while let view = views.popLast() {

@@ -10,29 +10,21 @@ import SwiftUI
 struct MacPalette: View {
 
     // MARK: - Dependencies
-    let window: MacWindowModel
-    let shell: MacShellModel
-    @StateObject private var store: ScreenStore<SearchState, SearchAction, SearchEffect>
+    @StateObject private var model: MacPaletteModel
 
     // MARK: - State
-    @State private var query = ""
-    @State private var cursor = 0
-    /// How the result being opened opens: the effect with its page follows the action.
-    @State private var disposition: MacDisposition?
     /// Where the pointer last was: rows that scroll under a resting pointer do not take the selection.
     @State private var pointer = CGPoint.zero
     @FocusState private var isFocused: Bool
 
     // MARK: - Init
     init(window: MacWindowModel, shell: MacShellModel) {
-        self.window = window
-        self.shell = shell
-        _store = StateObject(wrappedValue: ScreenStore(shell.pages.models.makeSearch()))
+        _model = StateObject(wrappedValue: MacPaletteModel(window: window, shell: shell))
     }
 
     // MARK: - Body
     var body: some View {
-        let sections = sections
+        let sections = model.sections
         let rows = sections.flatMap(\.rows)
         VStack(spacing: 0) {
             field
@@ -42,13 +34,9 @@ struct MacPalette: View {
             Rectangle().fill(MacColors.separator).frame(height: 1)
             footer
         }
-        .background { MacPanelKeys { key, modifiers in press(key, modifiers, rows: rows) } }
-        .onChange(of: query) { _, text in
-            cursor = 0
-            store.send(.queryChanged(text))
-        }
-        .onChange(of: rows.count) { _, count in if cursor >= count { cursor = 0 } }
-        .observing(store) { effect in open(MacDestination(effect)) }
+        .background { MacPanelKeys { key, modifiers in model.press(key, modifiers) } }
+        .onChange(of: rows.count) { _, count in if model.cursor >= count { model.cursor = 0 } }
+        .observing(model.store) { effect in model.open(MacDestination(effect)) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacShellIdentifiers.palette)
     }
@@ -57,18 +45,20 @@ struct MacPalette: View {
 // MARK: - Subviews
 private extension MacPalette {
 
+    var typed: MacPaletteQuery { model.typed }
+
     var field: some View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(.secondary)
-            TextField(text: $query) { Text("search.prompt", bundle: .module) }
+            TextField(text: $model.query) { Text("search.prompt", bundle: .module) }
                 .textFieldStyle(.plain)
                 .font(.system(size: 17))
                 .focused($isFocused)
                 .macInitialFocus($isFocused)
                 .accessibilityIdentifier(MacShellIdentifiers.paletteField)
-            if store.state.phase == .searching { ProgressView().controlSize(.small) }
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+            if model.store.state.phase == .searching { ProgressView().controlSize(.small) }
+            if !model.query.isEmpty {
+                Button { model.query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.plain)
                     .macHelp(Text("search.clear", bundle: .module))
             }
@@ -80,9 +70,9 @@ private extension MacPalette {
     var scopes: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 4) {
-                ForEach(Self.scopes, id: \.self) { scope in
-                    let isSelected = store.state.scope == scope
-                    Button { select(scope) } label: {
+                ForEach(MacPaletteModel.scopes, id: \.self) { scope in
+                    let isSelected = model.store.state.scope == scope
+                    Button { model.select(scope) } label: {
                         Text(verbatim: scope?.title ?? String(localized: "search.scope.all", bundle: .module))
                             .font(MacTypography.caption.weight(isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
@@ -102,13 +92,14 @@ private extension MacPalette {
     }
 
     func list(_ sections: [MacPaletteSection], rows: [MacPaletteRow]) -> some View {
-        ScrollViewReader { reader in
+        let selected = rows.indices.contains(model.cursor) ? rows[model.cursor].id : nil
+        return ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(sections) { section in
                         heading(section)
                         ForEach(section.rows) { row in
-                            line(row, isSelected: rows.indices.contains(cursor) && rows[cursor].id == row.id)
+                            line(row, isSelected: row.id == selected)
                                 .id(row.id)
                                 .onContinuousHover(coordinateSpace: .global) { hover(row, $0, rows: rows) }
                         }
@@ -118,7 +109,7 @@ private extension MacPalette {
                 .padding(.horizontal, 8)
                 .padding(.bottom, 8)
             }
-            .onChange(of: cursor) { _, cursor in
+            .onChange(of: model.cursor) { _, cursor in
                 if rows.indices.contains(cursor) { reader.scrollTo(cursor == 0 ? sections.first?.id : rows[cursor].id) }
             }
         }
@@ -141,7 +132,7 @@ private extension MacPalette {
     }
 
     func line(_ row: MacPaletteRow, isSelected: Bool) -> some View {
-        Button { choose(row, MacDisposition.requested) } label: {
+        Button { model.choose(row, MacDisposition.requested) } label: {
             HStack(alignment: row.snippet == nil ? .center : .top, spacing: 10) {
                 MacPageIconView(row.icon, size: 22)
                 VStack(alignment: .leading, spacing: 2) {
@@ -179,12 +170,12 @@ private extension MacPalette {
 
     @ViewBuilder var status: some View {
         if !typed.isEmpty {
-            switch store.state.phase {
+            switch model.store.state.phase {
             case .empty:
                 MacStatusView(.empty(title: Text("search.empty", bundle: .module), symbol: "magnifyingglass"))
                     .frame(height: 220)
             case .failure(let failure):
-                MacStatusView(.failure(failure) { store.send(.retry) }).frame(height: 220)
+                MacStatusView(.failure(failure) { model.store.send(.retry) }).frame(height: 220)
             case .recents, .searching, .results: EmptyView()
             }
         }
@@ -213,158 +204,13 @@ private extension MacPalette {
     }
 }
 
-// MARK: - Content
+// MARK: - Pointer
 private extension MacPalette {
-
-    static let scopes: [SearchGroupType?] = [nil] + SearchGroupType.allCases
-
-    var typed: MacPaletteQuery { MacPaletteQuery(query) }
-
-    var sections: [MacPaletteSection] {
-        let commands = commands
-        guard !typed.isEmpty else {
-            return Self.nonempty([
-                section("recentPages", "search.pages", pages.prefix(7)),
-                section("recentSearches", "search.recent", store.state.recents.prefix(5).map {
-                    MacPaletteRow(
-                        id: "search." + $0, icon: MacPageIcon(symbol: "clock"), title: $0, choice: .search($0)
-                    )
-                }),
-                section("commands", "search.commands", commands)
-            ])
-        }
-        let matching = store.state.scope == nil ? commands.filter { typed.matches($0.title) } : []
-        let visited = store.state.scope == nil ? pages.filter { typed.matches($0.title) } : []
-        let subtitle = SearchSubtitle(date: DisplayDate(now: .now))
-        let results = store.state.groups.map { group in
-            MacPaletteSection(
-                id: "group.\(group.type)",
-                title: group.type.title,
-                count: count(of: group),
-                rows: group.results.map { MacPaletteRow($0, type: group.type, subtitle: subtitle) }
-            )
-        }
-        return Self.nonempty(
-            [
-                section("commands", "search.commands", matching.prefix(4)),
-                section("recentPages", "search.pages", visited.prefix(4))
-            ] + results
-        )
-    }
-
-    static func nonempty(_ sections: [MacPaletteSection]) -> [MacPaletteSection] {
-        sections.filter { !$0.rows.isEmpty }
-    }
-
-    func section(
-        _ id: String,
-        _ title: String.LocalizationValue,
-        _ rows: some Collection<MacPaletteRow>
-    ) -> MacPaletteSection {
-        MacPaletteSection(id: id, title: String(localized: title, bundle: .module), rows: Array(rows))
-    }
-
-    func count(of group: SearchGroup) -> String {
-        guard group.total > group.results.count else { return group.total.formatted() }
-        let format = String(localized: "search.group.partial", bundle: .module)
-        return String(format: format, locale: .current, group.results.count, group.total)
-    }
-
-    /// The pages visited lately but the one in front.
-    var pages: [MacPaletteRow] {
-        shell.recents.pages.filter { $0.destination != window.current.destination }.map { page in
-            let kind = page.destination.kindTitle
-            return MacPaletteRow(
-                id: "page.\(page.destination)", icon: page.displayIcon, title: page.displayTitle,
-                subtitle: page.displayTitle == kind ? nil : kind,
-                choice: .page(page.destination)
-            )
-        }
-    }
-
-    var commands: [MacPaletteRow] {
-        let window = window
-        let creations = MacCreation.available(shell.content).map { creation in
-            MacPaletteRow(
-                id: "create.\(creation.id)", icon: MacPageIcon(symbol: creation.symbol), title: creation.title,
-                hint: creation.id == "task" ? "⌘N" : nil, choice: .command { window.create(creation.what) }
-            )
-        }
-        // Two pages of one kind in front offer commands of the same ids.
-        let offered = window.frontContexts.enumerated().flatMap { index, page in page.commands.map { (index, $0) } }
-        let page = offered.filter(\.1.isEnabled).map { index, command in
-            MacPaletteRow(
-                id: "command.\(index).\(command.id)", icon: MacPageIcon(symbol: command.symbol ?? "command"),
-                title: command.title, hint: command.shortcut?.display, choice: .command(command.action)
-            )
-        }
-        let areas = MacShellPlaces.all(shell.content).map { place in
-            MacPaletteRow(
-                id: "go.\(place.id)", icon: place.icon,
-                title: String(format: String(localized: "search.goTo", bundle: .module), locale: .current, place.title),
-                choice: .page(place.destination)
-            )
-        }
-        let today = MacPaletteRow(
-            id: "go.today", icon: MacDestination.journal().kindIcon,
-            title: String(localized: "search.today", bundle: .module), hint: "⌃⌘T", choice: .page(.journal())
-        )
-        return creations + page + [today] + areas
-    }
-}
-
-// MARK: - Actions
-private extension MacPalette {
-
-    func press(_ key: MacPanelKeys.Key, _ modifiers: NSEvent.ModifierFlags, rows: [MacPaletteRow]) {
-        switch key {
-        case .previous: if !rows.isEmpty { cursor = (cursor - 1 + rows.count) % rows.count }
-        case .next: if !rows.isEmpty { cursor = (cursor + 1) % rows.count }
-        case .submit: if rows.indices.contains(cursor) { choose(rows[cursor], MacDisposition(modifiers: modifiers)) }
-        case .tab: cycleScope(modifiers.contains(.shift) ? -1 : 1)
-        case .escape: window.endSearch()
-        }
-    }
-
-    func cycleScope(_ step: Int) {
-        guard !typed.isEmpty else { return }
-        let index = Self.scopes.firstIndex(of: store.state.scope) ?? 0
-        select(Self.scopes[(index + step + Self.scopes.count) % Self.scopes.count])
-    }
-
-    func select(_ scope: SearchGroupType?) {
-        cursor = 0
-        store.send(.selectScope(scope))
-    }
 
     func hover(_ row: MacPaletteRow, _ phase: HoverPhase, rows: [MacPaletteRow]) {
         guard case .active(let point) = phase, point != pointer else { return }
         let isFirst = pointer == .zero
         pointer = point
-        if !isFirst, let index = rows.firstIndex(where: { $0.id == row.id }) { cursor = index }
-    }
-
-    func choose(_ row: MacPaletteRow, _ requested: MacDisposition?) {
-        // ⌘Return opens the tab in front, so that the panel leaves the person on what they chose.
-        let requested = requested == .backgroundTab ? .newTab : requested
-        switch row.choice {
-        case .page(let destination):
-            window.endSearch()
-            window.open(destination, requested ?? .current)
-        case .search(let text): query = text
-        case .command(let run):
-            window.endSearch()
-            run()
-        case .result(let type, let result):
-            store.send(.submit(query))
-            disposition = requested
-            store.send(.open(type: type, key: result.key))
-        }
-    }
-
-    func open(_ destination: MacDestination?) {
-        window.endSearch()
-        guard let destination else { return }
-        window.open(destination, disposition ?? destination.naturalDisposition)
+        if !isFirst, let index = rows.firstIndex(where: { $0.id == row.id }) { model.cursor = index }
     }
 }

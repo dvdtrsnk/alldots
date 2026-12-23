@@ -31,8 +31,8 @@ final class MacPaletteTests: XCTestCase {
             (result(.mail, thread: "t"), .mailThread(id: "t")),
             (result(.mail, item: "i"), nil),
             (result(.chat, thread: "t"), .semp(.thread(id: "t"))),
-            (result(.journal, period: "2026-W42", kind: "week"), journal),
-            (result(.journal, period: "x", kind: "decade"), .journal())
+            (result(.journal, page: JournalPageRef(kind: .week, period: "2026-W42")), journal),
+            (result(.journal), .journal())
         ]
         for (effect, destination) in expected { XCTAssertEqual(MacDestination(effect), destination, "\(effect)") }
     }
@@ -42,11 +42,10 @@ final class MacPaletteTests: XCTestCase {
         item: String? = nil,
         thread: String? = nil,
         database: String? = nil,
-        period: String? = nil,
-        kind: String? = nil
+        page: JournalPageRef? = nil
     ) -> SearchEffect {
         .openResult(
-            type: type, itemId: item, threadId: thread, databaseKey: database, journalType: kind, journalPeriod: period
+            type: type, itemId: item, threadId: thread, databaseKey: database, journalPage: page
         )
     }
 }
