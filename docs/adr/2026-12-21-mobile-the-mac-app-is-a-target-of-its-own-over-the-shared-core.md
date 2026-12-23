@@ -39,6 +39,10 @@ values, so a second UI repeats no rule.
   another only through the environment's `MacNavigator`, which the shell implements; the disposition says where. An
   area hands its pages to the app through `MacAreaPages`. This replaces, on the Mac, the feature routers and
   NavigatorUI of [[2026-10-24-app-owned-mobile-navigation-through-feature-routers]]; the app still owns navigation.
+- Tests and previews of the Mac modules take their models from MacKit's `ScriptedScreenModelFactory`: a scripted model
+  for what the test or preview is about, and for every other place the real, signed-out model over a session kept in
+  memory. A page builds many models, and a script for each would only repeat what the real one answers anyway. Neither
+  reaches the network or a store on the disk.
 - One composition, with one Kotlin SDK, serves all windows of the Mac app; each window has its own navigation. The
   iPhone app keeps one composition per scene.
 - The String Catalog of a Mac module names its own keys (`catalogDefinesKeys` in the architecture policy), each with

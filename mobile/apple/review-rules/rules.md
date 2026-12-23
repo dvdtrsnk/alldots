@@ -9,9 +9,14 @@
 - In the Mac app a page keeps its screen model in MacKit's `ScreenStore`, created in
   `@StateObject(wrappedValue:)` and followed with `.observing`; it opens other pages
   only with the environment's `MacNavigator`; an area imports neither another area
-  nor an iPhone feature, and registers its pages in its `MacAreaPages`. AppKit is
-  allowed there and nowhere else. The rules below about feature ViewModels, routing
+  nor an iPhone feature, and registers its pages in its `MacAreaPages`. This keeps
+  one owner of navigation and of a model's lifetime, and areas that can change apart.
+  AppKit is used freely only there; elsewhere only where SwiftUI has no API, as
+  `tasks/apple-multiplatform.md` item 6 says. A test or a preview takes its models
+  from MacKit's `ScriptedScreenModelFactory`: a scripted one for what it is about, and
+  for the rest the real signed-out model over a session in memory. The rules below about feature ViewModels, routing
   protocols, NavigatorUI and Android's identifiers are the iPhone app's.
+  (`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`)
 - No new abstraction, helper, or config flag beyond what the current issue's
   Task asks for — flag speculative generality the same way the project's
   own contribution guidance treats it: a smell, not a virtue.

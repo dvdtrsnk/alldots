@@ -68,4 +68,5 @@ finding of this task.
    comment names, is this finding.
 7. In the Mac app, a control that only the mouse reaches: an action shown on hover
    and nowhere else (no context menu, menu command or key), or a symbol-only
-   button without `.macHelp` — medium.
+   button without `.macHelp` — medium. VoiceOver and a person who uses the
+   keyboard cannot get to the first, and the second has no name and no tooltip.

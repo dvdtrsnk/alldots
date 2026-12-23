@@ -193,11 +193,11 @@ describe("ARCH-APPLE", () => {
 
   it("allows AppKit in the modules of the Mac app, and fails an import of one area by another", () => {
     const root = copyOfTree();
-    const habits = "apple/Modules/Mac/MacHabits/Sources";
-    write(root, `${habits}/AppKitProbe.swift`, "import AppKit\nimport MacKit\n");
+    const settings = "apple/Modules/Mac/MacSettings/Sources";
+    write(root, `${settings}/AppKitProbe.swift`, "import AppKit\nimport MacKit\n");
     assertViolations(root, []);
-    write(root, `${habits}/AreaProbe.swift`, "import MacTasks\n");
-    assertViolations(root, ["ARCH-APPLE"], /MacHabits imports MacTasks, which apple.targets.MacHabits.allowed does not list/);
+    write(root, `${settings}/AreaProbe.swift`, "import MacNotes\n");
+    assertViolations(root, ["ARCH-APPLE"], /MacSettings imports MacNotes, which apple.targets.MacSettings.allowed does not list/);
   });
 
   it("fails an import that the Mac app may not use in a file it compiles from the iPhone app", () => {
@@ -583,6 +583,19 @@ describe("COPY-PARITY", () => {
     const root = copyOfTree();
     replace(root, POLICY_FILE, '        "login.forgot",\n', '        "login.forgot",\n        "login.unknown",\n');
     assertViolations(root, ["COPY-PARITY"], /AuthFeature lacks the key login.unknown/);
+  });
+
+  it("takes the keys of a Mac module from its catalog, and still wants both languages of each", () => {
+    const catalog = "apple/Modules/Mac/MacKit/Resources/Localizable.xcstrings";
+    const string = (cs) => JSON.stringify({ localizations: {
+      en: { stringUnit: { state: "translated", value: "Probe" } }, cs: { stringUnit: { state: "translated", value: cs } },
+    } });
+    const root = copyOfTree();
+    replace(root, catalog, '"strings" : {', `"strings" : {\n    "probe.key" : ${string("Sonda")},`);
+    assertViolations(root, []);
+    const other = copyOfTree();
+    replace(other, catalog, '"strings" : {', `"strings" : {\n    "probe.key" : ${string("")},`);
+    assertViolations(other, ["COPY-PARITY"], /probe.key has no translated, non-empty Czech \(cs\) value/);
   });
 
   it("fails an Android string that is not a copy key of its module", () => {
