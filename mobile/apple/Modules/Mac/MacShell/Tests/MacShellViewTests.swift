@@ -119,10 +119,12 @@ final class MacShellViewTests: XCTestCase {
         model.showSemp()
         let draft = try await field()
         window.makeFirstResponder(draft)
+        try await wait { draft.currentEditor() != nil }
         model.showSearch()
-        try await settle()
+        try await wait { draft.currentEditor() == nil }
         model.endSearch()
         model.create(.task())
+        try await wait { fields.count > 1 }
         try await settle()
         XCTAssertNil(draft.currentEditor(), "The keyboard is not taken from the new panel")
         model.endCreate()
