@@ -66,7 +66,7 @@ enum InboxPreviewData {
                     InboxSharedItem(
                         name: "Jana",
                         database: "People",
-                        values: [InboxSharedValue(key: "phone", label: "Phone", content: .text("+420 600 000 000"))]
+                        values: [InboxSharedValue(key: "phones", label: "Phones", content: .text("+420 600 000 000"))]
                     )
                 ],
                 hasUnnamed: true

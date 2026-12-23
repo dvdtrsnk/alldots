@@ -694,7 +694,7 @@ describe("confirming an Inbox card into a space", () => {
       expect((await readByViewer(viewer)).get(properties.name)).toMatchObject(properties);
     });
 
-    it("lists no value that is empty, false, personal or stays behind", async () => {
+    it("lists no value that is empty, personal or stays behind", async () => {
       const cardId = await storedCard({
         proposal: {
           entityKind: "database",

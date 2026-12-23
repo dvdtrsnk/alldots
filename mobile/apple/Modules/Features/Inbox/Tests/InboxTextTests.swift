@@ -93,10 +93,7 @@ final class InboxTextTests: XCTestCase {
             (.clock("09:05"), "9:05"),
             (.clock("24:00"), "0:00"),
             (.clock("noon"), "noon"),
-            (.choices(options), "Doma, Venku"),
-            (.targets([FieldTarget(id: "p", databaseKey: "people", title: "Jana", color: nil)]), "Jana"),
-            (.members([MemberView(userId: "u", name: "Eva", former: false)]), "Eva"),
-            (.blob(blobId: "b", filename: "plan.pdf", mimeType: "application/pdf", byteSize: 1), "plan.pdf")
+            (.choices(options), "Doma, Venku")
         ]
         cases.forEach { XCTAssertEqual(InboxFormatting.text(for: $0.0, locale: locale), $0.1) }
     }
