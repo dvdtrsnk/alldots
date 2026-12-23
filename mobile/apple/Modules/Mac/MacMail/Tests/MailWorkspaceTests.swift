@@ -159,6 +159,23 @@ final class MailWorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.rows.map(\.id), ["a", "b", "c"])
     }
 
+    func testANewActionTakesTheNoticeOfTheLastRefusedOneAwaySoThatItsOwnRefusalIsNoticed() {
+        let actions: [((MailWorkspace) -> Void, MailThreadsAction)] = [
+            ({ $0.move(["a"], .trash) }, .move(threadIds: ["a"], .trash)),
+            ({ $0.setRead(["a"], true) }, .setRead(threadIds: ["a"], true)),
+            ({ $0.setFlagged(["a"], true) }, .setFlagged(threadIds: ["a"], true))
+        ]
+        for (act, action) in actions {
+            let workspace = workspace(rows)
+            let list = lists[lists.count - 1]
+            act(workspace)
+            XCTAssertEqual(list.actions, [action], "There is no notice to take away")
+            list.publish(MailThreadsState(phase: .content, threads: rows, actionFailed: true))
+            act(workspace)
+            XCTAssertEqual(list.actions, [action, .dismissFailure, action])
+        }
+    }
+
     func testOnlyANewMessageOrDraftReadsTheOpenConversationAgain() async throws {
         let workspace = workspace(rows)
         workspace.click("b", modifiers: [])

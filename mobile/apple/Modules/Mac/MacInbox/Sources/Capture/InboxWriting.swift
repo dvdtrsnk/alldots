@@ -88,6 +88,7 @@ final class InboxWriting: ObservableObject {
 
     // MARK: - Private
     private func begin(_ change: Change) {
+        // The shared layer has marked the item as changing by the time this returns, so the wait does not end early.
         capture.send(change.action)
         sending = Task {
             await capture.wait { $0.changing.contains(change.itemId) }

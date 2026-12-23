@@ -83,7 +83,7 @@ private extension InboxPickRow {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: "\(field.title), \(inboxText("inbox.add"))"))
+            .macHelp(Text(verbatim: "\(field.title), \(inboxText("inbox.add"))"))
             .accessibilityIdentifier(field.identifier + ".open")
         }
         .padding(.vertical, field.selected.isEmpty ? 0 : 4)
@@ -140,23 +140,5 @@ private struct InboxChip: View {
         .background(Color.primary.opacity(isHovering ? 0.1 : 0.065), in: .rect(cornerRadius: 5))
         .macHover($isHovering)
         .help(choice.title(in: fieldKey))
-    }
-}
-
-/// The initials of a person on their color.
-struct InboxAvatar: View {
-
-    // MARK: - Dependencies
-    let choice: InboxChoice
-    let size: CGFloat
-
-    // MARK: - Body
-    var body: some View {
-        Text(verbatim: choice.avatarInitials)
-            .font(.system(size: size * 0.4, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Color(macHex: choice.color) ?? .gray, in: .circle)
-            .accessibilityHidden(true)
     }
 }

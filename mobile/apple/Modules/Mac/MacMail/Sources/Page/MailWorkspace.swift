@@ -231,6 +231,7 @@ final class MailWorkspace: ObservableObject {
     // MARK: - Commands
     func move(_ ids: [String], _ move: MailThreadMove) {
         guard !ids.isEmpty else { return }
+        dismissFailure()
         let old = rows
         leaving.formUnion(ids)
         // The list has no row left that could go when it had lost the open thread before.
@@ -239,13 +240,20 @@ final class MailWorkspace: ObservableObject {
     }
 
     func setRead(_ ids: [String], _ read: Bool) {
+        dismissFailure()
         markOpenRow(ids, unread: !read)
         threads.send(.setRead(threadIds: ids, read))
     }
 
     func setFlagged(_ ids: [String], _ flagged: Bool) {
+        dismissFailure()
         markOpenRow(ids, flagged: flagged)
         threads.send(.setFlagged(threadIds: ids, flagged))
+    }
+
+    /// A new action takes the notice of the last refused one away, so that a refusal of its own is seen as a new one.
+    private func dismissFailure() {
+        if threads.currentState.actionFailed { threads.sendNow(.dismissFailure) }
     }
 
     /// The row of the open thread follows by itself while the list has none.
