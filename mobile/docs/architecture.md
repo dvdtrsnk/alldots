@@ -990,7 +990,8 @@ one switch go out one after another (`SwitchWrites`), and a list read while a wr
 Saving the instructions and answering a finding both give them a new version, so `SempAgentGuidanceFlow` runs one at a
 time. A part left during an answer is saved after it, over the version the answer gave; a part that the answer changed
 too gives way to it, which the page shows as a conflict; and after an answer that failed the part is saved over the
-version it was written over. A finding is answered only while no instructions wait to be saved
+version it was written over. A save that met newer instructions gives way to them, and a part typed since it was sent is
+saved over them. A finding is answered only while no instructions wait to be saved
 (`SempProjectAgentState.canAnswerFinding`).
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and

@@ -366,6 +366,9 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
     var guidanceAnswer: RepositoryResult<SempGuidanceDocument> =
         RepositoryResult.Content(SempGuidanceDocument(SempGuidance("Help", "- read", "", "Czech"), "v1"))
     var saveAnswer: RepositoryResult<SempGuidanceSave>? = null
+
+    /** The answers of the next saves, before [saveAnswer]; each save waits for its own. */
+    val heldSaves = ArrayDeque<CompletableDeferred<RepositoryResult<SempGuidanceSave>>>()
     var driftAnswer: RepositoryResult<SempDrift> = RepositoryResult.Content(SempDrift("v1", emptyList()))
     var resolveAnswer: RepositoryResult<SempGuidanceSave>? = null
 
@@ -410,7 +413,7 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
         expectedUpdatedAt: String?,
     ): RepositoryResult<SempGuidanceSave> {
         saves += guidance to expectedUpdatedAt
-        return saveAnswer ?: RepositoryResult.Content(
+        return heldSaves.removeFirstOrNull()?.await() ?: saveAnswer ?: RepositoryResult.Content(
             SempGuidanceSave.Saved(SempGuidanceDocument(guidance, "v${saves.size + 1}")),
         )
     }

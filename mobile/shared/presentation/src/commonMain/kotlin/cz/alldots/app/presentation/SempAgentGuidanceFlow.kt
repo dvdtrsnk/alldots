@@ -30,7 +30,7 @@ internal class SempAgentGuidanceFlow(
         private set
     private var unsaved: SempGuidance? = null
 
-    /** A typed part gave way to the version an answer gave, which the page says once nothing waits to be saved. */
+    /** Something typed gave way to a newer version, which the page says once nothing waits to be saved. */
     private var lost = false
     private var finding: SempDriftFinding? = null
     private var writing: Job? = null
@@ -127,29 +127,28 @@ internal class SempAgentGuidanceFlow(
         }
     }
 
-    /** Takes the answer of a save; `false` when saving has to stop. */
+    /**
+     * Takes the answer of a save; `false` when saving has to stop. A save that met newer instructions gives way to them,
+     * and a part typed since it was sent moves onto them.
+     */
     private fun settle(sent: SempGuidance, result: RepositoryResult<SempGuidanceSave>?): Boolean {
         val content = (result as? RepositoryResult.Content)?.value
-        when (content) {
-            is SempGuidanceSave.Saved -> {
-                document = content.document
-                if (unsaved == sent) unsaved = null
-                host.update {
-                    if (unsaved == null) {
-                        it.answered(content, document, lost)
-                    } else {
-                        it.copy(saveState = SempSaveState.SAVING)
-                    }
-                }
-            }
-            is SempGuidanceSave.Conflict -> {
-                document = content.current
-                unsaved = null
-                host.update { it.answered(content, document, lost) }
-            }
-            null -> saveFailed()
+        if (content == null) {
+            saveFailed()
+            return false
         }
-        return content is SempGuidanceSave.Saved && unsaved != null
+        val newer = content.document()
+        if (content is SempGuidanceSave.Conflict) {
+            lost = true
+            unsaved = unsaved?.rebased(from = sent, onto = newer.guidance)?.guidance?.takeIf { it != newer.guidance }
+        } else if (unsaved == sent) {
+            unsaved = null
+        }
+        document = newer
+        host.update {
+            if (unsaved == null) it.answered(content, document, lost) else it.copy(saveState = SempSaveState.SAVING)
+        }
+        return unsaved != null
     }
 
     private fun saveFailed() = host.update {

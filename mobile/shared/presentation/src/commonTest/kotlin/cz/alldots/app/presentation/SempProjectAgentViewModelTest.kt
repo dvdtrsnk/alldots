@@ -442,6 +442,33 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a part typed during a save that met newer instructions is saved over them unless they changed it`() =
+        runTest(dispatcher) {
+            val newer = SempGuidance("Newer", "- read", "", "Czech")
+            val cases = listOf(
+                SempSection.GENERAL to newer.copy(general = "Later"),
+                SempSection.PURPOSE to newer,
+            )
+            for ((section, shown) in cases) {
+                val fake = FakeSempProjectAgentRepository()
+                val save = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
+                fake.heldSaves += save
+                val vm = agent(fake)
+                runCurrent()
+                vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+                runCurrent()
+                vm.onAction(SempProjectAgentAction.SaveSection(section, "Later"))
+
+                save.complete(RepositoryResult.Content(SempGuidanceSave.Conflict(SempGuidanceDocument(newer, "v7"))))
+                runCurrent()
+
+                assertEquals(if (shown == newer) emptyList() else listOf(shown to "v7"), fake.saves.drop(1))
+                assertEquals(shown.toSections(), vm.state.value.sections)
+                assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
+                vm.close()
+            }
+        }
+
     @Test fun `a drift finding of Semp's behaviour can be allowed which adds its line to the instructions`() =
         runTest(dispatcher) {
             val fake = FakeSempProjectAgentRepository()
