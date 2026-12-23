@@ -123,6 +123,12 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   a space its person owns (see *Handing work to a space* in `agents-approvals-and-ai.md`). `space_tenant_id`,
   `project_item_id` and `agent_run_id` name rows of another tenant and have no key. The run in the space names the
   hand-off back in `agent_runs.handoff_id`, unique per tenant and without a key for the same reason.
+- `mail_thread_space_links` is a tenant table of a personal tenant (`tenant_id`, `thread_id`, `space_tenant_id`,
+  `project_item_id`, `created_at`) with the primary key `(tenant_id, thread_id)` and a composite key from `thread_id` to
+  `mail_threads` that deletes with the thread: the project of a space the owner of that space keeps a mail thread next to
+  (see *Links to a space project* in `domain-mail-and-inbox.md`). `space_tenant_id` and `project_item_id` name rows of
+  another tenant and have no key. A read gives the link only while the user actively owns the space, and reads nothing of
+  the space.
 - An operation that writes in two tenants, as the attach of an Event and the hand-off of a task do, uses transactions in
   the person's personal tenant and in the space, each in its own scope, never one transaction over both.
 - A hand-off starts from the personal tenant: the record there, the run in the space, the run's id on the record. The
@@ -399,7 +405,8 @@ Only these sources may supply a tenant identity:
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
   active membership in it with the role the operation requires has been read; the scope that then opens for them
   (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
-  (`POST /api/mcp-servers/:id/copy-to-space`) requires the `owner` (`ownerOnly`), the attach of an Event
+  (`POST /api/mcp-servers/:id/copy-to-space`) and the link of a mail thread to a project (`PUT
+  /api/mail/threads/:threadId/space-project`) require the `owner` (`ownerOnly`), the attach of an Event
   (`POST /api/events/:id/attach-to-space`) an `owner` or `editor`, and the sync of a calendar binding and the merge
   proposals act with the role the member has;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
@@ -446,7 +453,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   and their tools (`GET /api/mcp-servers`, `POST /api/mcp-servers/:id/sync`, `GET /api/projects/:id/mcp-grants`,
   `PATCH /api/projects/:id/mcp-grants/:registrationId` and `PATCH /api/mcp-tool-registrations/:id`). `POST
   /api/mcp-servers/:id/copy-to-space` is personal only: it reads the session user's personal tenant and writes the named
-  space in one transaction each, the space entered as its owner. The content listeners are the page
+  space in one transaction each, the space entered as its owner. So are `PUT` and `DELETE
+  /api/mail/threads/:threadId/space-project`: the `PUT` checks the named project in the space, entered as its owner, and
+  both write the personal tenant only. The content listeners are the page
   Markdown read (`read`), replace and insert (`write`), `POST /api/files`, `POST /api/blobs` and `POST /api/recordings`
   (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`), the approval request
   and run paths above and the four MCP tool routes of the project's AGENT page (`owner`). Every other path in the space

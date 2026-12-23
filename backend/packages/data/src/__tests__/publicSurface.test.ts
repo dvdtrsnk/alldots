@@ -436,6 +436,8 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "createMailThreadDetailRouteHandler",
   "createMailThreadListRouteHandler",
   "createMailThreadReadRouteHandler",
+  "createMailThreadSpaceProjectClearRouteHandler",
+  "createMailThreadSpaceProjectSetRouteHandler",
   "createMailTransportFactory",
   "createMailboxDetailRouteHandler",
   "createMailboxListRouteHandler",

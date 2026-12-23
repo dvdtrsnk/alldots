@@ -326,6 +326,7 @@ describe("GET /api/mail/threads/:threadId (issue #1632)", () => {
         project: row.project,
         company: row.company,
         links: row.links,
+        spaceProject: row.spaceProject,
       });
       expect(header.messageCount).toBe(4);
     });
