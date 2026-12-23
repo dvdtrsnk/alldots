@@ -1,4 +1,5 @@
 import CoreKit
+import MacKit
 import XCTest
 
 @testable import MacTasks
@@ -64,7 +65,8 @@ final class ItemDetailsSessionTests: XCTestCase {
         session.discard()
         session.leave(.title)
         session.write(note: "Late")
-        XCTAssertFalse(session.finish())
+        session.finish()
+        session.save()
         XCTAssertEqual(model.actions, [])
     }
 
@@ -117,10 +119,31 @@ final class ItemDetailsSessionTests: XCTestCase {
         let session = session(answering: .thisEvent)
         session.type("New", into: .title)
         session.type("Home", into: .place)
-        XCTAssertTrue(session.finish())
+        session.finish()
         XCTAssertEqual(model.actions, [.setTitle("New")])
         await settle()
         XCTAssertEqual(model.actions, [.setTitle("New"), .applyScope(.thisEvent), .setPlace("Home")])
+    }
+
+    func testTheEndOfTheAppSendsEveryTypedTextAndWaitsUntilItIsWritten() async throws {
+        model.asks = true
+        model.saves = true
+        let session = session(answering: .thisEvent)
+        session.type("New", into: .title)
+        session.type("Home", into: .place)
+        session.save()
+        XCTAssertTrue(MacPageWork.shared.hasWork)
+        await settle()
+        XCTAssertEqual(model.actions, [.setTitle("New"), .applyScope(.thisEvent), .setPlace("Home")])
+        // The person stayed: what is typed next waits for its field to be left again.
+        for _ in 0..<100 where MacPageWork.shared.hasWork { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(MacPageWork.shared.hasWork)
+        await settle()
+        session.type("Office", into: .place)
+        session.type("Newer", into: .title)
+        session.leave(.title)
+        await settle()
+        XCTAssertFalse(model.actions.contains(.setPlace("Office")))
     }
 
     func testACancelledQuestionKeepsTheTypedText() async {

@@ -30,7 +30,7 @@ struct ItemTitleField: View {
             }
             .onChange(of: title, initial: true) { _, title in if !isFocused { draft = title } }
             .onChange(of: isFocused) { _, isFocused in if isFocused { original = draft } else { save() } }
-            .onDisappear { if draft != title { save() } }
+            .macSavesOnLeaving { if draft != title { save() } }
             .accessibilityIdentifier(MacCollectionsIdentifiers.itemTitle)
     }
 
@@ -68,7 +68,7 @@ struct NotesField: View {
             .onTapGesture { isFocused = true }
             .onChange(of: saved, initial: true) { _, saved in if !isFocused { draft = saved } }
             .onChange(of: isFocused) { _, isFocused in if isFocused { original = draft } else { save() } }
-            .onDisappear { if draft != saved { save() } }
+            .macSavesOnLeaving { if draft != saved { save() } }
             .accessibilityIdentifier(MacCollectionsIdentifiers.itemNotes)
     }
 

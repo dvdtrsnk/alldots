@@ -88,12 +88,10 @@ struct ScheduleEditor: View {
         }
         .padding(8)
         .background { PopoverKeys(handle: press).accessibilityHidden(true) }
-        .onLeaving {
+        .macSavesOnLeaving {
             let new = typed
             forgetTyped()
-            guard new != schedule else { return false }
-            change(new)
-            return true
+            if new != schedule { change(new) }
         }
     }
 }

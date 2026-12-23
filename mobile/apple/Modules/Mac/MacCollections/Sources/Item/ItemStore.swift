@@ -9,7 +9,11 @@ extension ItemStore {
 
     /// Sends `action` and keeps the store until everything the item is writing is answered, also without its page.
     func write(_ action: ItemAction) {
-        send(action, keepingWhile: \.isWriting)
+        send(
+            action,
+            keepingWhile: \.isWriting,
+            isRefused: \.lostWrite
+        )
     }
 }
 
@@ -19,7 +23,11 @@ extension CollectionStore {
     /// Sends `action` and keeps the store until everything the collection is writing is answered, also without its
     /// page.
     func write(_ action: CollectionAction) {
-        send(action, keepingWhile: { $0.saving || $0.creating })
+        send(
+            action,
+            keepingWhile: { $0.saving || $0.creating },
+            isRefused: { $0.writeFailure != nil }
+        )
     }
 }
 
@@ -28,4 +36,9 @@ extension ItemState {
 
     /// An edit, the deletion or the closing of the subprojects is being written or waits to be.
     var isWriting: Bool { saving || deletion?.deleting == true || project?.closing == true }
+
+    /// What was asked for last is not saved: it was refused, or the item it waits for could not be read.
+    var lostWrite: Bool {
+        phase == .error || writeFailure != nil || choiceFailure != nil || deletion?.failure != nil
+    }
 }

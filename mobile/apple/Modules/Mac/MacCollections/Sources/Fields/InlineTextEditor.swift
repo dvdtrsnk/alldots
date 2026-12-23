@@ -47,6 +47,7 @@ private struct InlineTextField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.cell?.usesSingleLineMode = true
         field.delegate = context.coordinator
+        context.coordinator.follow(field)
         field.setAccessibilityLabel(label)
         field.setAccessibilityIdentifier(MacCollectionsIdentifiers.cellEditor)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -69,10 +70,16 @@ private struct InlineTextField: NSViewRepresentable {
         /// The text the editing began with: one the person did not touch is not written over a newer value.
         private let original: String
         private var isDone = false
+        private let editing = MacEditing()
 
         init(_ parent: InlineTextField) {
             self.parent = parent
             original = parent.text
+        }
+
+        /// What is typed is saved before the app ends, too.
+        func follow(_ control: NSControl) {
+            editing.save = { [weak self, weak control] in if let control { self?.finish(control, saving: true) } }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -92,6 +99,7 @@ private struct InlineTextField: NSViewRepresentable {
         func finish(_ control: NSControl, saving: Bool, goingOn: Bool = false) {
             guard !isDone else { return }
             isDone = true
+            editing.save = nil
             if saving, control.stringValue != original { parent.save(control.stringValue) }
             parent.end(goingOn)
         }

@@ -102,16 +102,14 @@ private extension SubtasksSection {
         .contentShape(.rect)
         .onTapGesture { isAdding = true }
         .onChange(of: isAdding) { _, adding in if !adding { add() } }
-        .onLeaving { add() }
+        .macSavesOnLeaving { add() }
     }
 
     /// Adds what is typed and leaves the field ready for the next one.
-    @discardableResult
-    func add() -> Bool {
+    func add() {
         let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return false }
+        guard !text.isEmpty else { return }
         title = ""
         send(.addSubtask(text))
-        return true
     }
 }

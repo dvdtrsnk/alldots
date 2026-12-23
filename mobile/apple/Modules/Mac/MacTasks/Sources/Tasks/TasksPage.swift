@@ -84,12 +84,13 @@ struct TasksPage: View {
             .onChange(of: session == nil) { _, closed in if closed, isActive { reopenUnsaved() } }
             // A page behind another one stays alive for a while; what its card holds is saved as the person leaves it.
             .onChange(of: isActive) { _, active in if active { reopenUnsaved() } else { commit() } }
-            .onLeaving {
+            .macSavesOnLeaving {
+                commit()
+                store.keep(while: \.saving, isRefused: { $0.notice != nil })
+            }
+            .onDisappear {
                 following?.cancel()
                 edgeScroll?.cancel()
-                commit()
-                store.keep { $0.saving }
-                return store.currentState.saving
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacTasksIdentifiers.page)

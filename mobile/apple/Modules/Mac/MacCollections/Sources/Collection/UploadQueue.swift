@@ -24,7 +24,9 @@ final class UploadQueue: ObservableObject {
         waiting += urls
         let isRunning = progress != nil
         progress = (progress?.current ?? 0, (progress?.total ?? 0) + urls.count)
-        if !isRunning { Task { await run(store) } }
+        guard !isRunning else { return }
+        Task { await run(store) }
+        MacPageWork.shared.keep(while: { self.progress != nil }, isRefused: { !self.failures.isEmpty })
     }
 
     func dismissFailures() { failures = [] }

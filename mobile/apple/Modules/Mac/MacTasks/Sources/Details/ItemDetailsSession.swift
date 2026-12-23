@@ -44,6 +44,8 @@ final class ItemDetailsSession: ObservableObject {
     private var waiting: Field?
     private var isAsking = false
     private var isLeaving = false
+    /// The app is about to end; the details are still shown and go on when the person stays.
+    private var isEnding = false
     private var isDeleted = false
     private var observations: Set<AnyCancellable> = []
 
@@ -93,16 +95,24 @@ final class ItemDetailsSession: ObservableObject {
     }
 
     // MARK: - Leaving
-    /// The details go away: what is still typed is sent, and the store lives on until that is written. Answers whether
-    /// something was sent.
-    @discardableResult
-    func finish() -> Bool {
-        guard !isDeleted else { return false }
+    /// The details go away: what is still typed is sent, and the store lives on until that is written.
+    func finish() {
+        guard !isDeleted else { return }
         isLeaving = true
-        let sends = !drafts.isEmpty
         if !submitAll() { askScope() }
         linger()
-        return sends
+    }
+
+    /// The app ends or the person signs out: what is still typed is sent and waited for, while the details stay.
+    func save() {
+        guard !isDeleted else { return }
+        isEnding = true
+        if !submitAll() { askScope() }
+        let kept = keep()
+        Task {
+            await kept.value
+            isEnding = false
+        }
     }
 
     /// The details are on screen again.
@@ -120,13 +130,20 @@ private extension ItemDetailsSession {
 
     /// Keeps the session and its store, which nobody shows any more, until every write is answered.
     func linger() {
-        Task { [self] in
-            let following = Task { await store.observe() }
-            while isAsking || store.currentState.askingScope || store.currentState.saving {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+        let following = Task { await store.observe() }
+        let kept = keep()
+        Task {
+            await kept.value
             following.cancel()
         }
+    }
+
+    /// The end of the app waits for the writes, too.
+    func keep() -> Task<Void, Never> {
+        MacPageWork.shared.keep(
+            while: { self.isAsking || self.store.currentState.askingScope || self.store.currentState.saving },
+            isRefused: { self.store.currentState.notice != nil }
+        )
     }
 
     /// Sends every typed change in turn and tells whether all of them were written; it stops at one that is held back.
@@ -162,7 +179,7 @@ private extension ItemDetailsSession {
             waiting = nil
             guard scope != nil else { return }
             if let field { drafts[field] = nil }
-            if isLeaving, !submitAll() { askScope() }
+            if isLeaving || isEnding, !submitAll() { askScope() }
         }
     }
 }

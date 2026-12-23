@@ -60,7 +60,7 @@ struct TimeField: View {
             ForEach(TaskTimeChoice.allCases, id: \.time) { choice in Button(choice.title) { set(choice.time) } }
         }
         .onChange(of: isFocused) { _, focused in if !focused { apply() } }
-        .onLeaving { typed == nil && apply() }
+        .macSavesOnLeaving { if typed == nil { apply() } }
     }
 }
 
@@ -82,13 +82,10 @@ private extension TimeField {
         isFocused = false
     }
 
-    @discardableResult
-    func apply() -> Bool {
-        guard let pending = text.wrappedValue else { return false }
+    func apply() {
+        guard let pending = text.wrappedValue else { return }
         text.wrappedValue = nil
-        guard let new = TypedTime.parse(pending), new != time else { return false }
-        set(new)
-        return true
+        if let new = TypedTime.parse(pending), new != time { set(new) }
     }
 
     func step(_ direction: Int) -> Bool {

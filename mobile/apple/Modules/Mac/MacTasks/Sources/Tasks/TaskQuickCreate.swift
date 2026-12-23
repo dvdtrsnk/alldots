@@ -53,10 +53,7 @@ struct TaskQuickCreate: View {
             case .addRefused: isSending = false
             }
         }
-        .onLeaving {
-            store.keep { $0.saving }
-            return store.currentState.saving
-        }
+        .macSavesOnLeaving { store.keep(while: \.saving, isRefused: { $0.notice != nil }) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.quickCreate)
     }

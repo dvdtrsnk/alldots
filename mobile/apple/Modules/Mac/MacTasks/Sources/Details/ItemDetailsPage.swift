@@ -89,7 +89,8 @@ struct ItemDetailsPage: View {
             .onChange(of: titleHasFocus) { _, focused in if !focused { session.leave(.title) } }
             .onChange(of: placeHasFocus) { _, focused in if !focused { session.leave(.place) } }
             .onAppear { session.resume() }
-            .onLeaving { session.finish() }
+            .macSavesBeforeEnd { session.save() }
+            .onDisappear { session.finish() }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacTasksIdentifiers.details)
     }
