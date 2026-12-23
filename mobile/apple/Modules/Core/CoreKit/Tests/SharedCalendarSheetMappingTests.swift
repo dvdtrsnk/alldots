@@ -79,6 +79,8 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
             )?.calendarId, "a"
         )
         XCTAssertEqual((Model.action(.setAllHidden(true)) as? SharedSDK.CalendarListActionSetAllHidden)?.hidden, true)
+        let only = Model.action(.showOnly(calendarId: "work")) as? SharedSDK.CalendarListActionShowOnly
+        XCTAssertEqual(only?.calendarId, "work")
         XCTAssertEqual(
             (Model.action(.openDetail(calendarId: "b")) as? SharedSDK.CalendarListActionOpenDetail)?.calendarId,
             "b"

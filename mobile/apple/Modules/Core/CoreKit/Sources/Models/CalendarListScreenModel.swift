@@ -176,6 +176,8 @@ public enum CalendarListAction: Equatable, Sendable {
     case refresh
     case change(CalendarListChange)
     case setAllHidden(Bool)
+    /// Shows this calendar and hides every other one.
+    case showOnly(calendarId: String)
     case openDetail(calendarId: String)
     case closeDetail
     case add(name: String)

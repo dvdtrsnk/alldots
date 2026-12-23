@@ -215,6 +215,20 @@ class CalendarListViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `show only shows one calendar and hides the others that are shown`() = runTest(dispatcher) {
+        catalog.calendars = catalog.calendars.map { it.copy(hidden = it.id == "work" || it.id == "feed") }
+        val vm = loaded()
+        act(vm, CalendarListAction.ShowOnly("work"))
+        val edits = catalog.calls.filter { it.startsWith("edit") }
+        assertEquals(listOf("edit work null null null false"), edits.filter { it.endsWith("false") })
+        assertEquals(catalog.calendars.size - 2, edits.count { it.endsWith("true") })
+        assertTrue(edits.none { it.startsWith("edit feed") })
+        catalog.calls.clear()
+        act(vm, CalendarListAction.ShowOnly("gone"))
+        assertTrue(catalog.calls.none { it.startsWith("edit") })
+        vm.close()
+    }
+
     @Test fun `name colour and notification are written one field at a time`() = runTest(dispatcher) {
         val vm = loaded()
         act(vm, CalendarListAction.Change.Rename("work", " Job "))

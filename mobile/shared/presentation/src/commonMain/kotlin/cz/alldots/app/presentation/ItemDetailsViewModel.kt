@@ -347,6 +347,8 @@ class ItemDetailsViewModel internal constructor(
 
     private fun delete(undoable: Boolean, operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
         val current = item ?: return
+        pendingWrites += 1
+        update { it.copy(saving = true) }
         viewModelScope.launch {
             val result = try {
                 operation(current)
@@ -356,6 +358,8 @@ class ItemDetailsViewModel internal constructor(
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             ensureActive()
+            pendingWrites -= 1
+            update { it.copy(saving = pendingWrites > 0) }
             when (result) {
                 is RepositoryResult.Content -> {
                     if (undoable) dependencies.undo.deleted(current)

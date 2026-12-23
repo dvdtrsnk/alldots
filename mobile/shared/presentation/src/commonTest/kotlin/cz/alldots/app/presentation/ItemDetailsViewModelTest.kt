@@ -635,8 +635,10 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         fake.onDeleteFollowing = { RepositoryResult.Failure(FailureKind.REJECTED) }
 
         vm.onAction(ItemDetailsAction.DeleteFollowing)
+        assertTrue(vm.state.value.saving)
         runCurrent()
 
+        assertFalse(vm.state.value.saving)
         assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertTrue(received.isEmpty())
         collector.cancel()

@@ -80,7 +80,13 @@ sealed interface CalendarListAction {
     data object Refresh : CalendarListAction
 
     /** Hides every calendar, or shows every calendar. */
-    data class SetAllHidden(val hidden: Boolean) : CalendarListAction
+    data class SetAllHidden(val hidden: Boolean) : Visibility
+
+    /** Shows this calendar and hides every other one. */
+    data class ShowOnly(val calendarId: String) : Visibility
+
+    /** Shows and hides several calendars in one write. */
+    sealed interface Visibility : CalendarListAction
 
     data class OpenDetail(val calendarId: String) : CalendarListAction
 
