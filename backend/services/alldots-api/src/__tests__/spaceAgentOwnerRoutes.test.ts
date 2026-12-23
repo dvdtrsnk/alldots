@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { CAPABILITY_IDS, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
 import {
   createRuntimeRolePool,
@@ -15,6 +16,14 @@ import {
   resetDatabase,
 } from "@alldots/data/testSupport";
 import {
+  FakeCalendarProvider,
+  remoteEvent,
+  runAccountSyncPass,
+  syncAccountCalendars,
+  syncedEventId,
+} from "@alldots/data/testSupport/accountCalendarFixture";
+import { backendPid, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
+import {
   ApprovalRequiredError,
   claimSempMessage,
   CORE_AGENT_RUN_ACTION_ID,
@@ -22,6 +31,7 @@ import {
   createChainedAgentRun,
   createChokePoint,
   createCollectionMetadataResolver,
+  createCoreTaskList,
   createHeartbeat,
   createPendingApprovalRequest,
   createSpace,
@@ -54,6 +64,7 @@ const ALL_CAPABILITIES = new Set(CAPABILITY_IDS);
 
 interface Caller {
   userId: string;
+  tenantId: string;
   headers: Record<string, string>;
 }
 
@@ -109,7 +120,11 @@ async function newCaller(): Promise<Caller> {
   const { token } = await runInTenant(tenantId, () =>
     login(admin, { email, password: PASSWORD, platform: "ios", ip: "127.0.0.1" }),
   );
-  return { userId: user.id, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } };
+  return {
+    userId: user.id,
+    tenantId,
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+  };
 }
 
 async function newSpace(): Promise<Space> {
@@ -229,7 +244,12 @@ function startRun(spaceId: string, projectItemId: string): Promise<AgentRunRow &
   );
 }
 
-function agentInvoke(spaceId: string, run: AgentRunRow, operation: "item.delete" | "item.create", input: unknown) {
+function agentInvoke(
+  spaceId: string,
+  run: AgentRunRow,
+  operation: "item.delete" | "item.create" | "relation.delete",
+  input: unknown,
+) {
   return runInTenant(spaceId, () =>
     createGenericOperationGateway(pool, resolver).invoke(
       operation,
@@ -519,6 +539,317 @@ describe("the agents of a space, its owner and its members", () => {
     );
     expect(stored.rows).toEqual([{ status: "pending", grants: 0 }]);
   });
+});
+
+describe("an agent's trash of an event and delete of its calendar edge", () => {
+  let space: Space;
+  let projectItemId: string;
+
+  beforeAll(async () => {
+    space = await newSpace();
+    projectItemId = await createProject(space.id);
+  }, 120_000);
+
+  type Operation = "item.delete" | "relation.delete";
+
+  const idRow = z.object({ id: z.uuid() });
+
+  /** The caller syncs a calendar of their own account; answers their personal Event of each remote event. */
+  async function syncOwn(caller: Caller, events: ReadonlyArray<ReturnType<typeof remoteEvent>>, readOnly = false) {
+    const fake = new FakeCalendarProvider();
+    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly: false, ctag: null });
+    for (const event of events) fake.putEvent("work", event);
+    const accountId = await syncAccountCalendars(pool, caller.tenantId, caller.userId, fake);
+    if (readOnly) {
+      fake.updateCalendar("work", { readOnly });
+      await runAccountSyncPass(pool, caller.tenantId, accountId, fake);
+    }
+    return Promise.all(events.map((event) => syncedEventId(admin, caller.tenantId, event.remoteId)));
+  }
+
+  const dinner = (remoteId: string) =>
+    remoteEvent(remoteId, { name: remoteId, date: "2026-12-26", timeFrom: "12:00", timeTo: "13:00" });
+
+  /** The caller attaches a new event of their own calendar to the space; answers the space Event. */
+  async function attachOwn(
+    caller: Caller,
+    events: ReadonlyArray<ReturnType<typeof remoteEvent>> = [dinner(randomUUID())],
+  ): Promise<string> {
+    const [personalId] = await syncOwn(caller, events);
+    const answer = await send(caller, "POST", `/api/events/${personalId}/attach-to-space`, {
+      spaceId: space.id,
+      projectId: null,
+      privateDetails: false,
+    });
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    return z.object({ eventId: z.uuid() }).parse(answer.body).eventId;
+  }
+
+  async function createUnbound(): Promise<string> {
+    const databaseId = await databaseIdOf(space.id, "events");
+    return runInTenant(space.id, async () => {
+      const properties = { name: "Unbound", date: "2026-12-28" };
+      return (await createChokePoint(pool).createItem({ databaseId, properties })).id;
+    });
+  }
+
+  const letOthersWrite = (caller: Caller, writeThrough: boolean) =>
+    ok(space, caller, "PUT", "/calendar/write-through", { writeThrough });
+
+  /** The input of the operation on the Event: the Event itself, or its `Events.calendar` edge. */
+  async function inputOf(tenantId: string, operation: Operation, eventId: string): Promise<unknown> {
+    if (operation === "item.delete") return { itemId: eventId };
+    const { rows } = await admin.query(
+      `SELECT p.id AS property_id, CASE WHEN r.item_a = $2 THEN r.item_b ELSE r.item_a END AS calendar_id
+         FROM properties p JOIN databases d ON d.id = p.database_id
+         JOIN relation_definitions rd ON p.id IN (rd.property_id_a, rd.property_id_b)
+         JOIN item_relations r ON r.relation_definition_id = rd.id AND $2 IN (r.item_a, r.item_b)
+        WHERE d.tenant_id = $1 AND d.owner_module_id = 'events' AND p.key = 'calendar'`,
+      [tenantId, eventId],
+    );
+    const edge = z.object({ property_id: z.uuid(), calendar_id: z.uuid() }).parse(rows[0]);
+    return { relationPropertyId: edge.property_id, callerItemId: eventId, targetItemId: edge.calendar_id };
+  }
+
+  /** An agent run of the tenant asks for the operation and ends; answers what it was told. */
+  async function ask(tenantId: string, projectId: string, operation: Operation, eventId: string) {
+    const input = await inputOf(tenantId, operation, eventId);
+    const run = await startRun(tenantId, projectId);
+    const error = await agentInvoke(tenantId, run, operation, input).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    await runInTenant(tenantId, () => finishAgentRun(pool, run.id, "done", "Asked"));
+    return { run, error };
+  }
+
+  async function held(operation: Operation, eventId: string) {
+    const { run, error } = await ask(space.id, projectItemId, operation, eventId);
+    if (!(error instanceof ApprovalRequiredError)) throw new Error("Not held for approval", { cause: error });
+    return { run, requestId: error.details.approvalRequestId };
+  }
+
+  const approve = (requestId: string) =>
+    ok(space, space.owner, "PATCH", `/approval-requests/${requestId}`, { decision: "approved" });
+
+  /** One delivery of the request's queued job by the production task. */
+  async function deliver(): Promise<void> {
+    const { approvalExecute } = createCoreTaskList(
+      pool,
+      new Map(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      replayApprovedGenericOperation,
+    );
+    if (!approvalExecute) throw new Error("no approval execution task");
+    await runOnce({ pgPool: admin, taskList: { [CORE_TASK_NAMES.APPROVAL_REQUEST_EXECUTE]: approvalExecute } });
+  }
+
+  const resultRow = z.object({ execution_status: z.string(), result: z.unknown() });
+
+  async function resultOf({ run, requestId }: { run: AgentRunRow; requestId: string }) {
+    const request = await admin.query(
+      "SELECT execution_status, execution_result_jsonb AS result FROM approval_requests WHERE id = $1",
+      [requestId],
+    );
+    const outcomes = await admin.query<{ system_key: string }>(
+      "SELECT system_key FROM semp_messages WHERE thread_id = $1 AND system_key LIKE 'approval.outcome.%'",
+      [run.threadId],
+    );
+    const jobs = await admin.query("SELECT 1 FROM graphile_worker.jobs WHERE key = $1", [
+      `approval-request-execute-${requestId}`,
+    ]);
+    return { ...resultRow.parse(request.rows[0]), outcomes: outcomes.rows, jobs: jobs.rowCount };
+  }
+
+  /** Whether what the operation removes is still there. */
+  async function isThere(operation: Operation, eventId: string): Promise<boolean> {
+    const { rows } = await admin.query(
+      operation === "item.delete"
+        ? "SELECT 1 FROM items WHERE id = $1 AND deleted_at IS NULL"
+        : `SELECT 1 FROM item_relations r JOIN items c ON c.id IN (r.item_a, r.item_b) AND c.id <> $1
+             JOIN databases d ON d.id = c.database_id AND d.owner_module_id = 'calendars'
+            WHERE $1 IN (r.item_a, r.item_b)`,
+      [eventId],
+    );
+    return rows.length > 0;
+  }
+
+  /** The agent gets the hook's 403, and neither a request nor a notification is left of it. */
+  async function expectRefused(
+    tenantId: string,
+    projectId: string,
+    operation: Operation,
+    eventId: string,
+    code: string,
+  ): Promise<void> {
+    const notified = async () =>
+      (await admin.query<{ id: string }>("SELECT id FROM notifications WHERE tenant_id = $1 ORDER BY id", [tenantId]))
+        .rows;
+    const before = await notified();
+
+    const { run, error } = await ask(tenantId, projectId, operation, eventId);
+
+    expect(error).toMatchObject({ status: 403, code });
+    const requests = await admin.query("SELECT 1 FROM approval_requests WHERE agent_run_id = $1", [run.id]);
+    expect(requests.rowCount).toBe(0);
+    expect(await notified()).toEqual(before);
+    expect(await isThere(operation, eventId)).toBe(true);
+  }
+
+  const OPERATIONS: ReadonlyArray<{ operation: Operation }> = [
+    { operation: "item.delete" },
+    { operation: "relation.delete" },
+  ];
+
+  it.each(OPERATIONS)("refuses $operation of a bound event at once, also of the owner's own", async ({ operation }) => {
+    for (const caller of [space.editor, space.owner]) {
+      const eventId = await attachOwn(caller);
+      await expectRefused(space.id, projectItemId, operation, eventId, "calendar_binding_read_only");
+    }
+  });
+
+  it("refuses the trash of an occurrence of a bound series at once", async () => {
+    const icalUid = `${randomUUID()}@provider.example`;
+    const zone = { timeZone: "Europe/Prague" };
+    const seriesId = await attachOwn(space.editor, [
+      remoteEvent(
+        "weekly",
+        {
+          name: "Weekly",
+          date: "2026-12-02",
+          timeFrom: "09:00",
+          timeTo: "09:30",
+          recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+          ...zone,
+        },
+        { icalUid },
+      ),
+      remoteEvent(
+        "weekly-moved",
+        {
+          name: "Weekly (moved)",
+          date: "2026-12-10",
+          timeFrom: "10:00",
+          timeTo: "10:30",
+          recurrenceId: "2026-12-09T09:00",
+          ...zone,
+        },
+        { seriesRemoteId: "weekly", icalUid },
+      ),
+    ]);
+    const { rows } = await admin.query("SELECT id FROM items WHERE tenant_id = $1 AND properties->>'seriesId' = $2", [
+      space.id,
+      seriesId,
+    ]);
+    const occurrenceId = idRow.parse(rows[0]).id;
+
+    await expectRefused(space.id, projectItemId, "item.delete", occurrenceId, "calendar_binding_read_only");
+  });
+
+  it.each(OPERATIONS)(
+    "refuses $operation of an event in a read-only account calendar at once",
+    async ({ operation }) => {
+      const personal = await newCaller();
+      const [eventId = ""] = await syncOwn(personal, [dinner("lunch")], true);
+
+      await expectRefused(
+        personal.tenantId,
+        await createProject(personal.tenantId),
+        operation,
+        eventId,
+        "calendar_read_only",
+      );
+    },
+  );
+
+  it.each(OPERATIONS)(
+    "holds $operation of an unbound event, and of a bound one whose member lets others write, and runs it",
+    async ({ operation }) => {
+      const eventIds = [await createUnbound(), await attachOwn(space.editor)];
+      await letOthersWrite(space.editor, true);
+      try {
+        for (const eventId of eventIds) {
+          const request = await held(operation, eventId);
+          await approve(request.requestId);
+
+          await deliver();
+
+          expect(await resultOf(request)).toMatchObject({
+            execution_status: "succeeded",
+            outcomes: [{ system_key: "approval.outcome.executed" }],
+            jobs: 0,
+          });
+          expect(await isThere(operation, eventId)).toBe(false);
+        }
+      } finally {
+        await letOthersWrite(space.editor, false);
+      }
+    },
+  );
+
+  it.each(OPERATIONS)(
+    "holds nothing of the event while its refusal of $operation waits for a change of the membership",
+    async ({ operation }) => {
+      const eventId = await attachOwn(space.editor);
+      const input = await inputOf(space.id, operation, eventId);
+      const run = await startRun(space.id, projectItemId);
+      const change = await admin.connect();
+      try {
+        await change.query("BEGIN");
+        await change.query("SELECT 1 FROM tenant_memberships WHERE tenant_id = $1 AND user_id = $2 FOR UPDATE", [
+          space.id,
+          space.editor.userId,
+        ]);
+        const refused = expect(agentInvoke(space.id, run, operation, input)).rejects.toMatchObject({
+          status: 403,
+          code: "calendar_binding_read_only",
+        });
+        try {
+          await waitForBackendBlockedBy(admin, await backendPid(change));
+          const free = await admin.query("SELECT 1 FROM items WHERE id = $1 FOR UPDATE SKIP LOCKED", [eventId]);
+          expect(free.rowCount).toBe(1);
+        } finally {
+          await change.query("ROLLBACK");
+        }
+
+        await refused;
+      } finally {
+        change.release();
+      }
+      await runInTenant(space.id, () => finishAgentRun(pool, run.id, "done", "Asked"));
+    },
+  );
+
+  it.each(
+    OPERATIONS.flatMap(({ operation }) => [
+      { operation, when: "after the approval", approveFirst: true },
+      { operation, when: "before the approval", approveFirst: false },
+    ]),
+  )(
+    "ends an approved $operation as a conflict on its first delivery when the member stopped letting others write $when",
+    async ({ operation, approveFirst }) => {
+      const eventId = await attachOwn(space.editor);
+      await letOthersWrite(space.editor, true);
+      const request = await held(operation, eventId);
+      if (approveFirst) await approve(request.requestId);
+      await letOthersWrite(space.editor, false);
+      if (!approveFirst) await approve(request.requestId);
+
+      await deliver();
+
+      expect(await resultOf(request)).toMatchObject({
+        execution_status: "conflict",
+        result: { error: { details: { reason: "calendar_binding_read_only" } } },
+        outcomes: [{ system_key: "approval.outcome.conflict" }],
+        jobs: 0,
+      });
+      expect(await isThere(operation, eventId)).toBe(true);
+    },
+  );
 });
 
 describe("a transfer of a space's ownership", () => {

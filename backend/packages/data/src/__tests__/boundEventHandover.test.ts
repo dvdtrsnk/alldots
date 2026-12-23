@@ -19,10 +19,11 @@ import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccou
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
+import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
 import { removeMailbox } from "../mail/mailboxRemoval.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
+import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import {
@@ -46,6 +47,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runQueuedPairingJobs,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction } from "../testSupport/heldTransaction.js";
@@ -56,7 +58,8 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 // qualifies, then or later: every way the binding ends, who qualifies, the order of the candidates, what makes a binding
 // qualify later, an ending that overlaps a pairing, and that the binding's sync, the write guard and the push follow the
 // new source of truth, while a change still waiting for the old one reaches no other member's calendar. The trash of a
-// space Event ends every member's binding with its push, so each gets their own meeting back.
+// space Event ends every member's binding with its push, so each gets their own meeting back, also when a pairing commits
+// only after the Event ended; its restore pairs the meetings again.
 
 const mocks = vi.hoisted((): { beforeNextIntent: (() => Promise<void>) | null } => ({ beforeNextIntent: null }));
 
@@ -625,7 +628,7 @@ describe("taking the source of truth over later", () => {
       what: "trashed",
       change: (eventId: string) => admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [eventId]),
     },
-  ])("gives a $what event no source when an observer qualifies", async ({ change }) => {
+  ])("gives a $what event no source when an observer qualifies, and ends its binding", async ({ change }) => {
     const world = await newWorld({ b: "viewer" });
     const eventId = await attachedLunch(world, []);
     await pairB(world);
@@ -641,7 +644,7 @@ describe("taking the source of truth over later", () => {
       }),
     );
 
-    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_OBSERVER]);
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, { ...B_OBSERVER, state: "ended" }]);
   });
 
   it("gives a cancelled event no source from a pairing", async () => {
@@ -808,6 +811,15 @@ async function personalEvents(person: Person) {
 }
 
 const remoteIds = (events: ReadonlyArray<{ remote_id: string }>) => events.map((event) => event.remote_id);
+const countRow = z.object({ n: z.number() });
+
+async function boundStates(person: Person): Promise<number> {
+  const { rows } = await admin.query("SELECT count(*)::int AS n FROM bound_event_remote_state WHERE tenant_id = $1", [
+    person.tenantId,
+  ]);
+  return countRow.parse(rows[0]).n;
+}
+
 const providerIds = (person: Person) => person.fake.events("work").map((event) => event.remoteId);
 
 const PENDING = [
@@ -1143,6 +1155,21 @@ describe("trashing a bound event", () => {
     expect(await statesOf(world, eventId)).toEqual(["ended", "active"]);
   });
 
+  it("ends no binding while the push waits, through the member's passes and a restore", async () => {
+    const { world, eventId } = await pairedLunch("viewer", "observer");
+    await leave(world, world.a);
+    await trash(world, eventId, world.owner.userId);
+    expect(await pushStatus(eventId)).toBe("pending");
+    await pass(world.b);
+    expect(await statesOf(world, eventId)).toEqual(["ended", "active"]);
+
+    await restore(world, eventId, world.owner.userId);
+    await pass(world.b);
+
+    expect(await statesOf(world, eventId)).toEqual(["ended", "active"]);
+    expect(await personalEvents(world.b)).toEqual([]);
+  });
+
   it("ends no binding of an event restored while its push runs", async () => {
     const { world, eventId } = await pairedLunch("editor", "observer");
     await trash(world, eventId, world.a.userId);
@@ -1240,5 +1267,260 @@ describe("trashing a bound series", () => {
     expect(await statesOf(world, eventId)).toEqual(["active", "active"]);
     await pass(world.b);
     expect(await personalEvents(world.b)).toEqual([]);
+  });
+
+  it("queues a pairing for the restore of the series, not for that of one occurrence", async () => {
+    const { world, eventId, occurrenceId } = await pairedSeries();
+    await runQueuedPairingJobs(admin, pool, world.space);
+    await trash(world, occurrenceId, world.a.userId);
+    await restore(world, occurrenceId, world.a.userId);
+    expect((await spaceItem(world, occurrenceId)).deleted).toBe(false);
+    expect(await runQueuedPairingJobs(admin, pool, world.space)).toBe(0);
+
+    await trash(world, eventId, world.a.userId);
+    await restore(world, eventId, world.a.userId);
+
+    expect(await runQueuedPairingJobs(admin, pool, world.space)).toBe(1);
+  });
+});
+
+/** The ways the attached Event ends for everyone. */
+const EVENT_ENDINGS: ReadonlyArray<{ what: string; endEvent: (world: World, eventId: string) => Promise<void> }> = [
+  {
+    what: "is cancelled by its source's sync",
+    endEvent: async (world) => {
+      world.a.fake.deleteEvent("work", "lunch");
+      await pass(world.a);
+    },
+  },
+  {
+    what: "is trashed and its push settled",
+    endEvent: async (world, eventId) => {
+      await trash(world, eventId, world.a.userId);
+      expect(await push(world, eventId, world.a.fake.registry())).toEqual({ kind: "sent", operation: "delete" });
+    },
+  },
+];
+
+describe("an event that ends while b's copy is being paired", () => {
+  /**
+   * Runs `pairing` up to the transaction that pairs, which it has planned, then `meanwhile`, then the rest of it with
+   * `alongside`.
+   */
+  async function whilePairing(
+    world: World,
+    pairing: () => Promise<void>,
+    meanwhile: () => Promise<void>,
+    alongside = () => Promise.resolve(),
+  ) {
+    const calendarsDatabaseId = await databaseId(world.b.tenantId, CALENDARS_MODULE_ID);
+    const calendars = await holdTransaction(
+      (fn) => runInTenant(world.b.tenantId, fn),
+      pool,
+      (client) => client.query("SELECT id FROM items WHERE database_id = $1 FOR UPDATE", [calendarsDatabaseId]),
+    );
+    const running = pairing();
+    try {
+      await waitForBackendBlockedBy(admin, calendars.pid);
+      await meanwhile();
+    } finally {
+      calendars.release();
+    }
+    await calendars.done;
+    await alongside();
+    await running;
+  }
+
+  const PAIRINGS = [
+    {
+      by: "the pairing job",
+      synced: true,
+      pair: (world: World) => joinPairing(world, world.b),
+    },
+    { by: "b's own pass", synced: false, pair: (world: World) => pass(world.b) },
+  ];
+
+  it.each(PAIRINGS.flatMap((pairing) => EVENT_ENDINGS.map((ending) => ({ ...pairing, ...ending }))))(
+    "keeps no binding that $by makes when it $what, and b's next pass brings the copy back",
+    async ({ synced, pair, endEvent }) => {
+      const world = await newWorld();
+      world.b.fake.putEvent("work", lunch("lunch-b"));
+      if (synced) await pass(world.b);
+      const eventId = await attachedLunch(world, []);
+
+      await whilePairing(
+        world,
+        () => pair(world),
+        () => endEvent(world, eventId),
+      );
+
+      expect(await rolesOf(world, eventId)).toEqual([A_ENDED, { ...B_OBSERVER, state: "ended" }]);
+      await expectBackAtB(world);
+      expect(await boundStates(world.b)).toBe(0);
+    },
+  );
+
+  it("keeps the binding when a restore of the trashed event commits while the takeover looks at it", async () => {
+    const world = await newWorld();
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    await pass(world.b);
+    const eventId = await attachedLunch(world, []);
+    let restoring: Awaited<ReturnType<typeof holdTransaction>> | null = null;
+
+    await whilePairing(
+      world,
+      () => joinPairing(world, world.b),
+      async () => {
+        await trash(world, eventId, world.a.userId);
+        await push(world, eventId, world.a.fake.registry());
+        restoring = await holdTransaction(
+          (fn) => runInSpace(world.space, { userId: world.owner.userId, role: "owner" }, fn),
+          pool,
+          (client) =>
+            restoreItemWithClient(
+              client,
+              world.spaceEventsDatabaseId,
+              eventId,
+              createActionQueueAffinity(),
+              undefined,
+              {
+                writerKind: "user",
+              },
+            ),
+        );
+      },
+      async () => {
+        if (restoring === null) throw new Error("The restore did not start");
+        try {
+          await waitForBackendBlockedBy(admin, restoring.pid);
+        } finally {
+          restoring.release();
+        }
+        await restoring.done;
+      },
+    );
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_SOURCE]);
+    expect(await personalEvents(world.b)).toEqual([]);
+  });
+
+  it("keeps no binding that b's own pass makes while a trash that found none is not committed", async () => {
+    const world = await newWorld();
+    const eventId = await attachedLunch(world, []);
+    await asSystem(() => leaveSpace(pool, world.space, world.a.userId));
+    world.b.fake.updateCalendar("work", { readOnly: true });
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    const trashing = await holdTransaction(
+      (fn) => runInSpace(world.space, { userId: world.owner.userId, role: "owner" }, fn),
+      pool,
+      (client) =>
+        itemDeleteWithClient(client, world.spaceEventsDatabaseId, eventId, {
+          queueAffinity: createActionQueueAffinity(),
+          actingUserId: world.owner.userId,
+          writer: { writerKind: "user" },
+        }),
+    );
+
+    const passing = pass(world.b);
+    try {
+      await waitForBackendBlockedBy(admin, trashing.pid);
+      expect(await rolesOf(world, eventId)).toEqual([A_ENDED, B_OBSERVER]);
+    } finally {
+      trashing.release();
+    }
+    await trashing.done;
+    await passing;
+
+    expect(await rolesOf(world, eventId)).toEqual([A_ENDED, { ...B_OBSERVER, state: "ended" }]);
+    await expectBackAtB(world);
+    expect(await boundStates(world.b)).toBe(0);
+  });
+});
+
+describe("restoring an event whose trash was settled", () => {
+  const pairings = (world: World) => runQueuedPairingJobs(admin, pool, world.space);
+
+  /** `a`'s attached lunch, paired with `b`'s copy, trashed by `a` and settled; the pairings queued so far are gone. */
+  async function settledTrash() {
+    const { world, eventId } = await pairedLunch("editor", "observer");
+    await pairings(world);
+    await trash(world, eventId, world.a.userId);
+    await push(world, eventId, world.a.fake.registry());
+    expect(await statesOf(world, eventId)).toEqual(["ended", "ended"]);
+    expect(await pairings(world)).toBe(0);
+    return { world, eventId };
+  }
+
+  async function expectSourceAtB(world: World, eventId: string): Promise<void> {
+    expect((await rolesOf(world, eventId)).filter(({ state }) => state === "active")).toEqual([B_SOURCE]);
+    expect(await personalEvents(world.b)).toEqual([]);
+    expect(await boundStates(world.b)).toBe(1);
+    expect(world.b.fake.writes).toEqual([]);
+    expect(world.a.fake.writes.map((write) => write.kind)).toEqual(["delete"]);
+  }
+
+  it("pairs the copy b got back, whose binding becomes the source", async () => {
+    const { world, eventId } = await settledTrash();
+    await expectBackAtB(world);
+
+    await restore(world, eventId, world.owner.userId);
+    expect(await pairings(world)).toBe(1);
+
+    await expectSourceAtB(world, eventId);
+    await pass(world.b);
+    await joinPairing(world, world.b);
+    await expectSourceAtB(world, eventId);
+  });
+
+  it.each([
+    { order: "before the pairing job", steps: [(world: World) => pass(world.b), pairings] },
+    { order: "after the pairing job", steps: [pairings, (world: World) => pass(world.b)] },
+  ])("pairs the copy of a pass that runs only after the restore, $order", async ({ steps }) => {
+    const { world, eventId } = await settledTrash();
+
+    await restore(world, eventId, world.owner.userId);
+    for (const step of steps) await step(world);
+
+    await expectSourceAtB(world, eventId);
+  });
+
+  it("pairs the former source's own copy too, when its provider kept the event", async () => {
+    const { world, eventId } = await pairedLunch("editor", "observer");
+    await pairings(world);
+    await trash(world, eventId, world.a.userId);
+    await push(
+      world,
+      eventId,
+      deletingWith(world.a, () => Promise.reject(new CalendarSyncWriteUnsupportedError("refused"))),
+    );
+    for (const person of [world.a, world.b]) await pass(person);
+    expect(remoteIds(await personalEvents(world.a))).toEqual(["lunch"]);
+
+    await restore(world, eventId, world.owner.userId);
+    expect(await pairings(world)).toBe(1);
+
+    const active = (await rolesOf(world, eventId)).filter(({ state }) => state === "active");
+    expect(active.map(({ who }) => who).sort()).toEqual(["a", "b"]);
+    expect(active.map(({ role }) => role).sort()).toEqual(["observer", "sourceOfTruth"]);
+    for (const person of [world.a, world.b]) {
+      expect(await personalEvents(person)).toEqual([]);
+      expect(person.fake.writes).toEqual([]);
+    }
+  });
+
+  it("queues nothing for an event that was never attached", async () => {
+    const world = await newWorld();
+    const { id } = await runInSpace(world.space, { userId: world.owner.userId, role: "owner" }, () =>
+      chokePoint.createItem({
+        databaseId: world.spaceEventsDatabaseId,
+        properties: { name: "Dinner", date: "2026-12-10" },
+      }),
+    );
+    await trash(world, id, world.a.userId);
+
+    await restore(world, id, world.a.userId);
+
+    expect((await spaceItem(world, id)).deleted).toBe(false);
+    expect(await pairings(world)).toBe(0);
   });
 });

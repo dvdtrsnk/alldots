@@ -137,14 +137,19 @@ The project set on a mail thread never takes part in a send decision.
 - A request's `resource_snapshot` is `{ kind, resourceId, sha256 }` computed by `buildResourceSnapshot`; projections
   live with the resource owner (`chokePoint/destructiveProjection.ts`, `computePageRestoreProjection` in
   `docs/docPageRestore.ts`, page replace/convert projections). The preflight rehearses the operation's refusals; a
-  refused call creates no request. Grants are checked in the projection at request time and again at replay.
+  refused call creates no request. A module states what its hooks would refuse of an `item.delete` or a
+  `relation.delete` in an approval guard (`registerItemDeleteApprovalGuard`, `registerRelationEdgeDeleteApprovalGuard`),
+  which the projection asks; a replay a guard refuses ends as `conflict`. Grants are checked in the projection at
+  request time and again at replay.
 - Projections reserve their inputs without waiting (`NOWAIT`, `tryLockRelationDefinition`); a held lock is
   `ApprovalResourceBusyError` (409 `approval_resource_busy`), which marks the transaction rollback-only and leaves an
   approved request queued for retry. Only genuine `55P03` / false try-lock map to busy.
 - Lock orders that must be kept:
   - relation put/set: relation-definition advisory, property/definition/database rows `FOR SHARE NOWAIT`, endpoint
     item rows (stable order), source edges `FOR UPDATE NOWAIT`, then `on` links;
-  - relation delete: endpoint item rows (by database id, item id), then `on` links;
+  - relation delete: what the edge-delete approval guards lock (for the `calendar` edge of a bound Event, the source
+    member's membership row and the source binding `FOR SHARE`, both waited for), endpoint item rows (by database id,
+    item id), then `on` links;
   - page restore replay: approval request row, `agent_run` row, document lock (`doc_snapshots` row).
 - `item.patch` break-link snapshots cover the affected links and the linked properties' stored values, not the whole
   item, unless the owning module contributes its own patch snapshot.

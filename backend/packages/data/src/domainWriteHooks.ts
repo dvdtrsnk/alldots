@@ -73,6 +73,7 @@ import {
   registerItemRestorePreLockHook,
   registerItemPurgePreLockHook,
   registerRelationEdgeWriteHook,
+  registerRelationEdgeDeleteApprovalGuard,
   registerRelationEdgeDeleteHook,
   registerRelationEdgeBeforeLinkBreakHook,
   registerRelationEdgeChangedHook,
@@ -146,12 +147,14 @@ import { boundEventReplyPersonalWriteHook } from "./calendar/sync/boundEventRepl
 import {
   boundEventDeleteGuard,
   boundEventDeletePreLockHook,
+  boundEventEdgeDeleteApprovalGuard,
   boundEventEdgeDeleteHook,
   boundEventEdgeWriteHook,
   boundEventRestoreGuard,
   boundEventRestorePreLockHook,
   boundEventUpdateGuard,
   boundEventUpdatePreLockHook,
+  eventDeleteApprovalGuard,
 } from "./calendar/boundEventWriteGuard.js";
 import { eventIcalIdentityTransform, prepareEventIcalIdentity } from "./calendar/eventIcalIdentityTransform.js";
 import { nextOccurrenceDateTransform, prepareNextOccurrenceDate } from "./calendar/nextOccurrenceDateTransform.js";
@@ -182,9 +185,9 @@ import {
 import { eventParticipantEdgeWriteHook } from "./calendar/eventParticipantEdgeHook.js";
 import { defaultCalendarCreateHook } from "./calendar/defaultCalendarCreateHook.js";
 import {
-  accountCalendarEventDeleteApprovalGuard,
   accountCalendarEventDeleteHook,
   accountCalendarEventDeletePreLockHook,
+  accountCalendarEventEdgeDeleteApprovalGuard,
   accountCalendarEventEdgeDeleteHook,
   accountCalendarEventEdgeWriteHook,
   accountCalendarEventUpdateHook,
@@ -711,7 +714,10 @@ registerItemUpdateCommand(TASKS_MODULE_ID, {
 registerItemDeleteApprovalGuard(MAILBOXES_MODULE_ID, mailboxDeleteApprovalGuard);
 registerItemDeleteApprovalGuard(MCP_SERVERS_MODULE_ID, mcpServerDeleteApprovalGuard);
 registerItemDeleteApprovalGuard(SYSTEM_SETTINGS_MODULE_ID, spaceSettingsDeleteApprovalGuard);
-registerItemDeleteApprovalGuard(EVENTS_MODULE_ID, accountCalendarEventDeleteApprovalGuard);
+registerItemDeleteApprovalGuard(EVENTS_MODULE_ID, eventDeleteApprovalGuard);
+// The same for its request to take an Event out of its calendar, in the order of the edge delete hooks.
+registerRelationEdgeDeleteApprovalGuard(accountCalendarEventEdgeDeleteApprovalGuard);
+registerRelationEdgeDeleteApprovalGuard(boundEventEdgeDeleteApprovalGuard);
 // A recurring task's trash covers its whole series; the delete impact reader feeds the delete preview and the
 // `item.delete` approval projection.
 registerItemCascadeExpansion(TASKS_MODULE_ID, taskCascadeExpansion);

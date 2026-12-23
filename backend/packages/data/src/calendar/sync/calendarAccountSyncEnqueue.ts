@@ -81,7 +81,8 @@ export async function enqueueCalendarBoundEventPush(
 
 /**
  * Called in the personal tenant's scope, in the transaction that created these Events of account calendars; the job
- * proposes their merges with the space Events that look like them. No Event, no job.
+ * pairs those that are copies of a space Event and proposes the others' merges with the space Events that look like
+ * them. No Event, no job.
  */
 export async function enqueueCalendarMergeProposals(
   client: Queryable,
@@ -102,8 +103,8 @@ export function calendarSpaceEventPairingJobKey(spaceId: string, target: SpaceEv
 
 /**
  * Called in the space's scope, in the transaction that recorded what the job reads: the space Event's `sourceOfTruth`
- * binding, or the member's active membership. `{ eventId }` pairs the members' copies of one space Event, `{ userId }`
- * one member's copies of every space Event.
+ * binding, its restore, or the member's active membership. `{ eventId }` pairs the members' copies of one space Event,
+ * `{ userId }` one member's copies of every space Event.
  */
 export async function enqueueCalendarSpaceEventPairing(
   client: Queryable,

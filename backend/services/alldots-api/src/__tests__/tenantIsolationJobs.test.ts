@@ -22,6 +22,7 @@ import {
 import {
   currentTenantScope,
   runAsSystem,
+  runInSpace,
   runInTenant,
   type AiGatewayClientPort,
   type AiGatewayCompletionInput,
@@ -108,6 +109,14 @@ import {
   upsertMailMessageMeta,
   writePageTextBlocks,
 } from "@alldots/data/testSupport";
+import {
+  attachSyncedEvent,
+  FakeCalendarProvider,
+  remoteEvent,
+  runBoundEventReply,
+  syncAccountCalendars,
+  syncedEventId,
+} from "@alldots/data/testSupport/accountCalendarFixture";
 import { allowLoopbackOutboundForTests } from "@alldots/data/testSupport/mcpContractServers";
 import { createApiActionRegistry } from "../actionRegistryComposition.js";
 import { createMailSyncAdapters } from "../mailSyncAdapters.js";
@@ -1521,7 +1530,8 @@ const cases: Record<string, TaskCase> = {
       const eventsId = await moduleDatabaseId(tenant, "events");
       const eventItemId = await inTenant(tenant, () =>
         withTransaction(pool, async (client) => {
-          // An Event with no source-of-truth binding pairs nothing; its row must come out of the run as it went in.
+          // An Event with no source-of-truth binding pairs nothing; its row must come out of the run as it went in. The
+          // work of this job, the reply and the proposals is in "the calendar copies of a space's members" below.
           const event = await createItemWithClient(client, {
             databaseId: eventsId,
             properties: { name: "Dinner", date: "2026-11-27" },
@@ -3182,6 +3192,191 @@ describe("background task isolation across two tenants: api runtime", () => {
         expect(await fingerprint(spaceOfA)).toEqual(spaceBefore);
       },
     );
+
+    describe("the calendar copies of a space's members", () => {
+      const LUNCH = { name: "Lunch", date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" };
+      const ORGANIZER = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
+      const INVITED = { organizer: ORGANIZER, attendees: [ORGANIZER], selfStatus: "needsAction" };
+
+      type Person = Tenant & { fake: FakeCalendarProvider };
+
+      async function newPerson(event: ReturnType<typeof remoteEvent>): Promise<Person> {
+        const person = await buildTenant(await createTestTenant(adminPool, { status: "provisioning" }));
+        const fake = new FakeCalendarProvider();
+        fake.addCalendar({
+          remoteId: "work",
+          url: "/cal/work/",
+          name: "Work",
+          color: null,
+          readOnly: false,
+          ctag: null,
+        });
+        fake.putEvent("work", event);
+        await syncAccountCalendars(pool, person.tenantId, person.userId, fake);
+        return { ...person, fake };
+      }
+
+      /**
+       * `attacher` attached a meeting to a space they share with `member`, who holds `copy` of it as a personal Event;
+       * `outsider`, who is no member, holds the same.
+       */
+      async function attachedMeeting(copy: Parameters<typeof remoteEvent>[2]) {
+        const icalUid = `${randomUUID()}@provider.example`;
+        const attacher = await newPerson(remoteEvent("lunch", LUNCH, { icalUid }));
+        const member = await newPerson(remoteEvent("copy", LUNCH, { icalUid, ...copy }));
+        const outsider = await newPerson(remoteEvent("copy", LUNCH, { icalUid, ...copy }));
+        const space = await spaceOwnedBy(attacher);
+        // Raw SQL: an accepted invitation without its mail round trip.
+        await adminPool.query(
+          "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, 'editor', 'active')",
+          [space.tenantId, member.userId],
+        );
+        const eventId = await attachSyncedEvent(adminPool, pool, attacher, "lunch", space.tenantId);
+        await discardQueuedJobs();
+        return { attacher, member, outsider, space, eventId };
+      }
+
+      type Meeting = Awaited<ReturnType<typeof attachedMeeting>>;
+
+      /** The bindings, rows of a global table no fingerprint holds. */
+      async function bindings() {
+        const { rows } = await adminPool.query(
+          "SELECT id, tenant_id, event_id, user_id, role, state FROM space_event_bindings ORDER BY created_at, id",
+        );
+        return z
+          .array(
+            z.object({
+              id: z.uuid(),
+              tenant_id: z.uuid(),
+              event_id: z.uuid(),
+              user_id: z.uuid().nullable(),
+              role: z.string(),
+              state: z.string(),
+            }),
+          )
+          .parse(rows);
+      }
+
+      const writes = ({ attacher, member, outsider }: Meeting) =>
+        [attacher, member, outsider].flatMap((person) => person.fake.writes);
+
+      /** Everything a job of this meeting could reach outside the queue. */
+      const reach = async (meeting: Meeting) => ({
+        bindings: await bindings(),
+        tenants: await Promise.all(
+          [meeting.space, meeting.attacher, meeting.member, meeting.outsider].map((tenant) => fingerprint(tenant)),
+        ),
+        writes: writes(meeting).length,
+      });
+
+      const activeRoles = async ({ eventId, attacher, member }: Meeting) =>
+        (await bindings())
+          .filter((binding) => binding.event_id === eventId && binding.state === "active")
+          .map(({ user_id: userId, role }) => [
+            userId === attacher.userId ? "attacher" : userId === member.userId ? "member" : "other",
+            role,
+          ]);
+
+      const pairIn = async (tenant: Tenant, { eventId }: Meeting) =>
+        expect(
+          await jobOutcome(await runJobIn(tenant, CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING, { eventId })),
+        ).toEqual(COMPLETED);
+
+      it("are paired by a job of the space, which leaves a non-member's copy alone, not by one of another space", async () => {
+        const meeting = await attachedMeeting({});
+        const before = await reach(meeting);
+
+        await pairIn(spaceOfB, meeting);
+
+        expect(await reach(meeting)).toEqual(before);
+        const outsiderBefore = await fingerprint(meeting.outsider);
+
+        await pairIn(meeting.space, meeting);
+
+        expect(await activeRoles(meeting)).toEqual([
+          ["attacher", "sourceOfTruth"],
+          ["member", "observer"],
+        ]);
+        await expectRows(meeting.member, "SELECT remote_id FROM event_remote_state", [], []);
+        await expectRows(
+          meeting.member,
+          "SELECT remote_id, space_event_id FROM bound_event_remote_state",
+          [],
+          [{ remote_id: "copy", space_event_id: meeting.eventId }],
+        );
+        expect(await fingerprint(meeting.outsider)).toEqual(outsiderBefore);
+        expect(writes(meeting)).toEqual([]);
+      });
+
+      it("get the member's answer once from a job of the space, none from one of another space", async () => {
+        const meeting = await attachedMeeting(INVITED);
+        const { member, space, eventId } = meeting;
+        await pairIn(space, meeting);
+        expect(await activeRoles(meeting)).toEqual([
+          ["attacher", "sourceOfTruth"],
+          ["member", "attendee"],
+        ]);
+        await runInSpace(space.tenantId, { userId: member.userId, role: "editor" }, () =>
+          chokePoint.setPersonalValues(
+            { itemId: eventId, values: { response: "accepted" } },
+            member.userId,
+            member.userId,
+            { writerKind: "user" },
+          ),
+        );
+        await discardQueuedJobs();
+        const payload = { eventItemId: eventId, userId: member.userId };
+        const before = await reach(meeting);
+
+        expect(await runBoundEventReply(pool, spaceOfB.tenantId, payload, member.fake)).toEqual({ kind: "nothing" });
+
+        expect(await reach(meeting)).toEqual(before);
+
+        expect(await runBoundEventReply(pool, space.tenantId, payload, member.fake)).toEqual({ kind: "answered" });
+
+        expect(writes(meeting)).toEqual([{ kind: "respond", calendarRemoteId: "work", remoteId: "copy" }]);
+        expect(member.fake.responses).toMatchObject([{ remoteId: "copy", response: "accepted" }]);
+        expect(await bindings()).toEqual(before.bindings);
+      });
+
+      it("get a merge proposal for a look-alike from the member's own job, none from one of another user's tenant", async () => {
+        const meeting = await attachedMeeting({ icalUid: `${randomUUID()}@forwarded.example` });
+        const { member, outsider, space, eventId } = meeting;
+        const personalId = await syncedEventId(adminPool, member.tenantId, "copy");
+        const propose = async (tenant: Tenant) =>
+          expect(
+            await jobOutcome(
+              await runJobIn(tenant, CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, { eventItemIds: [personalId] }),
+            ),
+          ).toEqual(COMPLETED);
+        const proposed = async () =>
+          (
+            await adminPool.query<Record<"tenant_id" | "event_item_id" | "space_tenant_id" | "space_event_id", string>>(
+              "SELECT tenant_id, event_item_id, space_tenant_id, space_event_id FROM event_merge_proposals WHERE event_item_id = $1",
+              [personalId],
+            )
+          ).rows;
+        const before = await reach(meeting);
+
+        for (const tenant of [tenantB, outsider]) await propose(tenant);
+
+        expect(await proposed()).toEqual([]);
+        expect(await reach(meeting)).toEqual(before);
+
+        await propose(member);
+
+        expect(await proposed()).toEqual([
+          {
+            tenant_id: member.tenantId,
+            event_item_id: personalId,
+            space_tenant_id: space.tenantId,
+            space_event_id: eventId,
+          },
+        ]);
+        expect(await bindings()).toEqual(before.bindings);
+        expect(writes(meeting)).toEqual([]);
+      });
+    });
 
     describe("heartbeat actions", () => {
       /** An action run in `scope`'s tenant against the ids `seed` made in the tenant it names. */
