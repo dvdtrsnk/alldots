@@ -1461,8 +1461,9 @@ on-demand content and attachment reads and the provider search.
   results and mark. When a live item changed since, or its trash would take along a live item the confirmation did not
   create, such as a subtask or a subpage a member put under it, it is 409 `version_conflict` and nothing changes; an item in the
   trash counts as undone. Like every undo it compares item versions, which a change of the item's page or relations does
-  not raise. A created company, one in the trash included, also loses its relation to the chosen project, because a
-  trashed company keeps it and the project would refuse the next one. When the user does not own the space any more, the
+  not raise. A created company, one in the trash included, first loses its relation to every project the card did not
+  create, by the same rule as in a personal reopen ([agents-approvals-and-ai.md](agents-approvals-and-ai.md), *Undo,
+  reopen, locked states*). When the user does not own the space any more, the
   items stay and `keptItems` names them from the card with the reason `spaceNotOwned`. A new confirmation is a new attempt
   with new items.
 - **Refusals before anything is written**: 404 for a space the user is no active member of, 403 `space_owner_required`
