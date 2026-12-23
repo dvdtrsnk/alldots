@@ -1268,7 +1268,8 @@ on-demand content and attachment reads and the provider search.
   - the linked type row is taken `FOR SHARE NOWAIT`; busy is a skip;
   - a live `confirmed`/`rejected` current card makes type changes and Inbox thread sends refuse with 409
     `proposal_locked` (`inbox/inboxTypeCardReservation.ts`, `semp`/`sempThreads` send guard); the item edit and
-    deletion instead reverse and recompute or discard it;
+    deletion instead reverse and recompute or discard it, except one confirmed into a space (*Editing and deleting an
+    Inbox item*);
   - an item-thread agent tool locks its card first, then reads the `sourceInbox` edge `FOR SHARE`, never the
     source, and requires `ifVersion`;
   - file-from-attachment confirm takes the source lock before the blob lock.
@@ -1287,6 +1288,11 @@ on-demand content and attachment reads and the provider search.
 - A deletion reverses a `confirmed` card's confirmation, discards every card of the item that is not `rejected` as
   `rejected` with a `sourceDeleted` reason (so it leaves the stack and the tick leaves it alone), then trashes the
   item as the user.
+- Both are one transaction of the personal tenant, so neither undoes what a card made in a space. An item whose primary
+  card is confirmed into a space refuses every edit with 409 `inbox_card_in_space` and nothing changes; the person
+  reopens the card first. A deletion leaves the items in the space and discards the card without its results and mark, so
+  a later reopen of the discarded card does not reach the space; while the confirmation of one of the item's cards is
+  unfinished (`writing`), it is 409 `inbox_card_in_space` too.
 
 ### Proposal context
 
@@ -1335,6 +1341,9 @@ on-demand content and attachment reads and the provider search.
   Threads item lock it returns an existing open card of the same (case-folded) name. Envelope: Tasks, `name`
   (≤ 500) and optional `date` only. Confirm locks the Threads item and calls `createThreadTask` as a user write.
 - A card created by any other writer is an ownership violation.
+- `GET /api/inbox/cards` answers for each card whether it may be confirmed into a space: `space` is `{ omitted }`, the
+  keys of the values that would stay behind, or `null` for a card that may not (*Confirming a card into a space*), an
+  approval request included. It names no space and is the same for every space.
 
 ### Proposals and types of a disabled app module
 
@@ -1396,6 +1405,65 @@ on-demand content and attachment reads and the provider search.
   checks the attachment belongs to the card's `sourceInbox` item, locks the blob, reuses a live Files item over
   the same blob or creates one (`filesTypeForMimeType`), then deletes the attachment row (409 if already gone).
   A created item gets an `inbox` origin, which the Files transcription trigger skips.
+- A card confirmed into a space executes its `create` steps only, through the same `executeProposalSteps` with an item
+  creation of its own (`createItem`).
+
+### Confirming a card into a space
+
+- `POST /api/proposals/:id/confirm` with `space: { spaceId, projectId }` creates what the card proposes in a project of a
+  space the user owns (`inbox/spaceConfirm.ts`). The card, its source and its thread stay in the personal tenant. Without
+  `space` the confirmation writes the personal tenant.
+- **Which cards** (`planSpaceConfirmation`, `inbox/proposalSpaceFit.ts`). A card of kind `inbox` with a `database`
+  envelope whose primary step creates into Tasks, Events, People or Companies and which has no active `update`,
+  `fileFromAttachment` or `create` step into another database, and no more than one that creates a company, because a
+  project has one. The decision reads the card alone, no space.
+- **What stays behind.** A `link` step, every relation to an existing item, a property that the seed gives no space's
+  database, a select value outside the seeded options and a new option. Their keys are the `omitted` of the card list.
+  Relations between the card's own steps cross. The project chosen in the request replaces the card's: `project` of a task
+  or an event, `projects` of a person or a company. A company the
+  card creates becomes the company of the chosen project, and an event shows it through the project. An event's `company`
+  and its other side, a company's `meetings`, are therefore not written between the card's steps, and `omitted` does not
+  name them for it; an event's existing company stays behind and is named. `SPACE_CONFIRM_DATABASES` lists the seeded
+  fields; a test compares it with a seeded space.
+- **What never crosses.** The captured text, the attachments and where the items came from: no `item_origins` row is
+  written in either tenant.
+- **Values.** The values of properties marked `personal` (`data-model-and-writes.md`) become the
+  owner's own.
+- **Times** (`inbox/spaceConfirmTimes.ts`) are read in the personal tenant's zone, a `date` of an event with a time or an
+  offset included. When the space has another zone, a timed event keeps them and stores the personal zone as its
+  `timeZone`. A timed task, which has no zone, gets the day and times of the same moments in the space's zone, and `24:00`
+  for an end that is no later time of its day there. Days without a time are unchanged. "Today" is the space's: an open
+  task whose day is past there lands on its today, as every task written with a past day does.
+- **Three transactions**, none over two tenants. First the card becomes `confirmed` with the mark `spaceConfirm`
+  `{ attemptId, spaceId, projectId, state: "writing" }` and without results, and the job `inboxSpaceConfirmSettle` is
+  queued to run a minute later. Then the space is entered as its active owner, the project and the values are checked
+  again, and all items are created by the user in one transaction with the primary item's page sections. Last the card gets
+  `resultItemId`, `resultLabel`, `results`, its history entry and the mark `done`. Each result carries `spaceId`.
+- **A refusal in the space** puts the card back to `proposed` with the values it had and a new `version`, and is the
+  answer of the request. Any other failure leaves the card in `writing`.
+- **An unfinished attempt** is finished by the job, whose payload names the card alone, by a repeated confirmation,
+  whatever destination it names, and by a reopen. They read the destination off the mark. A user who does not own the
+  space any more cannot enter it: the card goes back to `proposed`, and items the attempt had created stay in the space.
+  A run that finds its attempt gone from the card leaves the card as it is.
+- **Nothing twice.** The server makes `attemptId`. Each item is created under a reservation of the attempt and the step
+  (`idempotency_keys`), concurrent runs of an attempt wait on its advisory lock, and a run that finds the items, trashed
+  ones included, takes them as they are. A result of an item that changed since its creation is stored with a version the
+  item never has, so its undo is refused.
+- **Reopen** (`inbox/spaceReopen.ts`) trashes the created items in the space, then returns the card to `proposed` without
+  results and mark. When a live item changed since, or its trash would take along a live item the confirmation did not
+  create, such as a subtask or a subpage a member put under it, it is 409 `version_conflict` and nothing changes; an item in the
+  trash counts as undone. Like every undo it compares item versions, which a change of the item's page or relations does
+  not raise. A created company, one in the trash included, also loses its relation to the chosen project, because a
+  trashed company keeps it and the project would refuse the next one. When the user does not own the space any more, the
+  items stay and `keptItems` names them from the card with the reason `spaceNotOwned`. A new confirmation is a new attempt
+  with new items.
+- **Refusals before anything is written**: 404 for a space the user is no active member of, 403 `space_owner_required`
+  for another role, 400 on `projectId` for a project that is archived or not live or that a disabled app module hides, 403
+  `app_module_disabled` for a step whose database is closed in the space, 409 `proposal_not_for_space` for a card that may
+  not go, 409 `cardinality_violation` for a card that creates a company when the project has one, in the trash or not, 400
+  for a `credential` beside `space`. An already `confirmed` card is answered as it is before any of them.
+- **Readers of results.** An id with a `spaceId` names an item of another tenant. The Journal's `openTarget` of the entry
+  is `null`, and the thread of the card is told that the items are in a space, without their ids.
 
 ### Editor schemas
 
@@ -1432,6 +1500,10 @@ on-demand content and attachment reads and the provider search.
 - Attachment save: mail-thread guard → `mail_attachments` row → blob → Files item and its edges.
 - Inbox: source item → attachment row; source → blob (→ the switch rows `FOR SHARE`, when the step looks a Files item
   up for the bytes); card holders never wait for the source and source holders never wait for a card.
+- Card into a space, one transaction each: card row → the switch rows (share); in the space the user's membership (share) →
+  the attempt's advisory lock → the project's row → the switch rows (share) → the created items and their edges; card row
+  again. A reopen takes, after the membership, the locks a trash takes before a row, then the created items in id order,
+  then, for a created company, the switch rows (share) and its edge. No transaction holds a lock in both tenants.
 - Inbox card action, the app modules' switch rows being taken `FOR SHARE` in `module_key` order: confirm, recompute and
   the person's revise take the card row, then the switch rows, then the rest of the action. The thread revise and
   the `inbox.proposal.revise` tool take the card row, the `sourceInbox` edge (share), then the switch rows; the split

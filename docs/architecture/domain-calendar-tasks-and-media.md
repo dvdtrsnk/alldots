@@ -96,7 +96,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 
 - An Event's `date`, `timeFrom`, `endDate` and `timeTo` are wall-clock values in its `timeZone` (an IANA name);
   without one, in the tenant's zone (`getCalendarClock`). All-day days are not zoned. A timed Event that a member
-  attaches to a space carries its zone there, because the space's may be another (*Calendar bindings*).
+  attaches to a space carries its zone there, because the space's may be another (*Calendar bindings*), and so does one
+  an Inbox card creates in a space whose zone is another. A Task has no zone; a card's timed Task is converted to the
+  space's (*Confirming a card into a space* in `domain-mail-and-inbox.md`).
 - `timeZone`, `recurrenceRule`, `exceptionDates` and `recurrenceId` are the provider fields of a synced Event:
   system-owned with no owner process (the sync writes them together with `seriesId`, and an Events pre-write
   transform clears the raw rule), written only by `CALENDAR_SYNC_WRITER` and, for the space Events of an attach, by
@@ -105,7 +107,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   rule, the new start time of a series on its `exceptionDates`, the zone and original start of an occurrence item, the
   zone and `exceptionDates` of a split's new series and, both written as `CALENDAR_BINDING_WRITER`, the original start of
   an occurrence that a split moves to another day and the day of a purged occurrence item on its series'
-  `exceptionDates`. It judges the values for every
+  `exceptionDates`; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
+  (`withZoneOfOtherTenant`; *Confirming a card into a space* in `domain-mail-and-inbox.md`). It judges the values for every
   writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank RRULE text, a list of local starts,
   a local start; a raw rule never next to `recurrence` or on an occurrence item, `recurrenceId` only on one. A local
   start is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` in the Event's zone.
