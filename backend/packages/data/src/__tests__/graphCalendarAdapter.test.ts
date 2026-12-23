@@ -850,7 +850,14 @@ describe("Microsoft Graph calendar adapter", () => {
             originalStartTimeZone: "Central Europe Standard Time",
           }),
         "GET /me/events/AAMkSeries-standup-exc-1104": () =>
-          json({ id: "AAMkSeries-standup-exc-1104", type: "exception", seriesMasterId: "AAMkSeries-standup" }),
+          json({
+            id: "AAMkSeries-standup-exc-1104",
+            type: "exception",
+            seriesMasterId: "AAMkSeries-standup",
+            originalStart: "2026-11-04T08:00:00Z",
+            start: { dateTime: "2026-11-04T09:00:00.0000000", timeZone: "UTC" },
+            end: { dateTime: "2026-11-04T09:15:00.0000000", timeZone: "UTC" },
+          }),
         "GET /me/events/AAMkEv-gone": () => json({}, 404),
       });
       const adapter = adapterOn(graph);
@@ -866,6 +873,134 @@ describe("Microsoft Graph calendar adapter", () => {
         await adapter.getEvent(WORK, { remoteId: "AAMkSeries-standup-exc-1104", href: null, etag: null }, options),
       ).toMatchObject({ seriesRemoteId: "AAMkSeries-standup", fields: { recurrenceId: "2026-11-04T09:00" } });
       expect(await adapter.getEvent(WORK, { remoteId: "AAMkEv-gone", href: null, etag: null }, options)).toBeNull();
+    });
+
+    describe("reading one exception of a series", () => {
+      const ref = { remoteId: "AAMkExc", href: null, etag: 'W/"stored"' };
+      const master = {
+        id: "AAMkSeries",
+        "@odata.etag": 'W/"m1"',
+        type: "seriesMaster",
+        subject: "Standup",
+        isAllDay: false,
+        originalStartTimeZone: "Eastern Standard Time",
+        start: { dateTime: "2025-01-01T14:00:00", timeZone: "UTC" },
+        end: { dateTime: "2025-01-01T14:30:00", timeZone: "UTC" },
+      };
+      /** The occurrence of Wednesday 11 June 2025, 9:00 in New York, moved by an hour. */
+      const exception = {
+        id: "AAMkExc",
+        "@odata.etag": 'W/"x2"',
+        type: "exception",
+        seriesMasterId: "AAMkSeries",
+        subject: "Standup (moved)",
+        isAllDay: false,
+        originalStart: "2025-06-11T13:00:00Z",
+        originalStartTimeZone: "Eastern Standard Time",
+        start: { dateTime: "2025-06-11T14:00:00", timeZone: "UTC" },
+        end: { dateTime: "2025-06-11T14:30:00", timeZone: "UTC" },
+      };
+      const allDayMaster = {
+        ...master,
+        isAllDay: true,
+        originalStartTimeZone: "Central Europe Standard Time",
+        start: { dateTime: "2024-12-31T23:00:00", timeZone: "UTC" },
+        end: { dateTime: "2025-01-01T23:00:00", timeZone: "UTC" },
+      };
+
+      /** Reads the exception where Graph answers it and its master as given, `null` being a 404. */
+      const read = async (event: object | null, series: object | null) => {
+        const answer = (body: object | null) => () =>
+          body === null ? json({ error: { code: "ErrorItemNotFound" } }, 404) : json(body);
+        const graph = new FakeGraph({
+          "GET /me/events/AAMkExc": answer(event),
+          "GET /me/events/AAMkSeries": answer(series),
+          // As Graph answers for a window none of the series' instances is in.
+          "GET /me/events/AAMkSeries/instances": () => json({ value: [] }),
+        });
+        const result = await adapterOn(graph).getEvent(WORK, ref, { window: WINDOW, signal: signal() });
+        return { result, paths: graph.graphRequests().map((request) => request.url.pathname) };
+      };
+
+      it.each<[string, object, object, Partial<RemoteEventFields>]>([
+        [
+          "before the window",
+          exception,
+          master,
+          { date: "2025-06-11", timeFrom: "10:00", recurrenceId: "2025-06-11T09:00", timeZone: "America/New_York" },
+        ],
+        [
+          "after the window",
+          {
+            ...exception,
+            originalStart: "2029-01-10T14:00:00Z",
+            start: { dateTime: "2029-01-11T16:00:00", timeZone: "UTC" },
+            end: { dateTime: "2029-01-11T16:30:00", timeZone: "UTC" },
+          },
+          master,
+          { date: "2029-01-11", timeFrom: "11:00", recurrenceId: "2029-01-10T09:00", timeZone: "America/New_York" },
+        ],
+        [
+          "before the window in an all-day series",
+          {
+            ...exception,
+            isAllDay: true,
+            originalStart: "2025-06-10T22:00:00Z",
+            start: { dateTime: "2025-06-11T22:00:00", timeZone: "UTC" },
+            end: { dateTime: "2025-06-12T22:00:00", timeZone: "UTC" },
+          },
+          allDayMaster,
+          { date: "2025-06-12", timeFrom: null, recurrenceId: "2025-06-11", timeZone: "Europe/Prague" },
+        ],
+        [
+          "made timed in an all-day series",
+          { ...exception, originalStart: "2025-06-10T22:00:00Z" },
+          allDayMaster,
+          { date: "2025-06-11", timeFrom: "16:00", recurrenceId: "2025-06-11", timeZone: "Europe/Prague" },
+        ],
+        [
+          "that is a plain occurrence again",
+          {
+            ...exception,
+            type: "occurrence",
+            start: { dateTime: "2025-06-11T13:00:00", timeZone: "UTC" },
+            end: { dateTime: "2025-06-11T13:30:00", timeZone: "UTC" },
+          },
+          master,
+          { date: "2025-06-11", timeFrom: "09:00", recurrenceId: "2025-06-11T09:00", timeZone: "America/New_York" },
+        ],
+      ])(
+        "answers one %s with its series and current ETag, listing no instances",
+        async (_case, event, series, fields) => {
+          const { result, paths } = await read(event, series);
+          expect(result).toMatchObject({
+            remoteId: "AAMkExc",
+            etag: 'W/"x2"',
+            seriesRemoteId: "AAMkSeries",
+            fields: { ...fields, recurrenceRule: null, exceptionDates: null },
+          });
+          expect(paths).toEqual(["/v1.0/me/events/AAMkExc", "/v1.0/me/events/AAMkSeries"]);
+        },
+      );
+
+      it.each<[string, object | null, object | null]>([
+        ["is gone", null, master],
+        ["is cancelled", { ...exception, isCancelled: true }, master],
+        ["has a series that is gone", exception, null],
+        ["has a series that is cancelled", exception, { ...master, isCancelled: true }],
+        ["has a master that is no series", exception, { ...master, type: "singleInstance" }],
+      ])("is null for one that %s", async (_case, event, series) => {
+        expect((await read(event, series)).result).toBeNull();
+      });
+
+      it.each<[string, object, object]>([
+        ["without its original start", { ...exception, originalStart: null }, master],
+        ["without its series", { ...exception, seriesMasterId: null }, master],
+        ["with an unreadable start", { ...exception, start: { dateTime: "never", timeZone: "UTC" } }, master],
+        ["of a series it cannot read", exception, { ...master, type: "somethingNew" }],
+      ])("fails as invalidResponse for one %s", async (_case, event, series) => {
+        await expect(read(event, series)).rejects.toMatchObject({ code: "invalidResponse" });
+      });
     });
 
     it("reads the attendee's own answer and answers through Microsoft's actions with a response to the organizer", async () => {

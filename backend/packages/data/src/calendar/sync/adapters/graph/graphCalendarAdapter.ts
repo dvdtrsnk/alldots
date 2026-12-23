@@ -288,7 +288,10 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     };
   }
 
-  /** A cancelled Event, or one Microsoft no longer has, is `null`; a series is read with its instances in `window`. */
+  /**
+   * A cancelled Event, or one Microsoft no longer has, is `null`. A series is read with its instances in `window`; an
+   * exception, or a stored one that is a plain occurrence again, is read by its id, whatever its day.
+   */
   async getEvent(
     _calendar: RemoteCalendar,
     ref: RemoteEventRef,
@@ -299,11 +302,24 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     if (response.status === 404) return null;
     const event = parseGraphEvent(response.json);
     if (event.isCancelled) return null;
-    if (event.type === "seriesMaster" || event.type === "exception") {
-      const seriesId = event.type === "seriesMaster" ? event.id : event.seriesMasterId;
-      if (!seriesId) throw invalidResponse();
-      const series = await this.seriesChanges(seriesId, window, signal);
+    if (event.type === "seriesMaster") {
+      const series = await this.seriesChanges(event.id, window, signal);
       return series.upserts.find((upsert) => upsert.remoteId === event.id) ?? null;
+    }
+    if (event.type === "exception" || event.type === "occurrence") {
+      if (!event.seriesMasterId) throw new GraphEventUnreadableError();
+      const master = await this.liveMaster(event.seriesMasterId, signal);
+      if (master === null) return null;
+      const original = originalStartOf(event);
+      if (original === null) throw new GraphEventUnreadableError();
+      const zone = zoneOfGraphEvent(master, this.tenantTimeZone);
+      return remoteEventOf(event, {
+        seriesRemoteId: event.seriesMasterId,
+        zone,
+        recurrenceRule: null,
+        exceptionDates: null,
+        recurrenceId: localStartOf(original, zone, master.isAllDay === true),
+      });
     }
     return remoteEventOf(event, {
       seriesRemoteId: null,
@@ -581,15 +597,21 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
     }
   }
 
+  /** The master of a series; `null` when it is gone, cancelled or no longer a series. */
+  private async liveMaster(seriesId: string, signal: AbortSignal): Promise<GraphEvent | null> {
+    const response = await this.http.send({ method: "GET", url: eventPath(seriesId), tolerate: [404] }, signal);
+    if (response.status === 404) return null;
+    const master = parseGraphEvent(response.json);
+    return master.isCancelled || master.type !== "seriesMaster" ? null : master;
+  }
+
   private async seriesChanges(
     seriesId: string,
     window: CalendarSyncWindow,
     signal: AbortSignal,
   ): Promise<SeriesChanges> {
-    const masterResponse = await this.http.send({ method: "GET", url: eventPath(seriesId), tolerate: [404] }, signal);
-    if (masterResponse.status === 404) return { upserts: [], deletions: [seriesId] };
-    const master = parseGraphEvent(masterResponse.json);
-    if (master.isCancelled || master.type !== "seriesMaster") return { upserts: [], deletions: [seriesId] };
+    const master = await this.liveMaster(seriesId, signal);
+    if (master === null) return { upserts: [], deletions: [seriesId] };
     const zone = zoneOfGraphEvent(master, this.tenantTimeZone);
     const allDay = master.isAllDay === true;
     const rule = rruleOfGraphMaster(master, zone);
