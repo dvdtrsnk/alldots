@@ -50,7 +50,8 @@ extension SharedAppModulesSettingsScreenModel {
         AppModulesSettingsState(
             phase: phase(state.phase),
             failure: state.failure.map(FailureKind.init),
-            modules: state.modules.map(module)
+            modules: state.modules.map(module),
+            saving: state.saving
         )
     }
 

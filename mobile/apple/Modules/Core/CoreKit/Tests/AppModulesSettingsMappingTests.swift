@@ -27,7 +27,8 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                     SharedSDK.AppModuleSwitch(key: .finance, enabled: true),
                     SharedSDK.AppModuleSwitch(key: .habits, enabled: false),
                     SharedSDK.AppModuleSwitch(key: .appBlocking, enabled: true)
-                ]
+                ],
+                saving: true
             )
         )
         XCTAssertEqual(
@@ -43,9 +44,11 @@ final class AppModulesSettingsMappingTests: XCTestCase {
                     AppModuleSwitch(key: .finance, enabled: true),
                     AppModuleSwitch(key: .habits, enabled: false),
                     AppModuleSwitch(key: .appBlocking, enabled: true)
-                ]
+                ],
+                saving: true
             )
         )
+        XCTAssertFalse(SharedAppModulesSettingsScreenModel.state(sharedState(phase: .loading)).saving)
         XCTAssertNil(SharedAppModulesSettingsScreenModel.state(sharedState(phase: .loading)).failure)
         XCTAssertEqual(SharedAppModulesSettingsScreenModel.state(sharedState(phase: .loading)).modules, [])
     }
@@ -101,7 +104,8 @@ private var keyPairs: [(CoreKit.AppModuleKey, SharedSDK.AppModuleKey)] {
 private func sharedState(
     phase: SharedSDK.AppModulesSettingsPhase,
     failure: SharedSDK.FailureKind? = nil,
-    modules: [SharedSDK.AppModuleSwitch] = []
+    modules: [SharedSDK.AppModuleSwitch] = [],
+    saving: Bool = false
 ) -> SharedSDK.AppModulesSettingsState {
-    SharedSDK.AppModulesSettingsState(phase: phase, failure: failure, modules: modules)
+    SharedSDK.AppModulesSettingsState(phase: phase, failure: failure, modules: modules, saving: saving)
 }

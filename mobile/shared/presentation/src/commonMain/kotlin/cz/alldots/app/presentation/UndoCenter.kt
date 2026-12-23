@@ -66,6 +66,7 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
     private val mutableRevision = MutableStateFlow(0L)
     private val mutableReplays = MutableStateFlow(0L)
     private var storedChanges = 0L
+    private var sessions = 0
 
     /** The kind of each change stored, for the native undo manager to list; collect it once. */
     val recorded: Flow<UndoKind> = recordedChannel.receiveAsFlow()
@@ -89,6 +90,14 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
         return bump()
     }
 
+    /** Forgets every change, for a session that ended; one that is being taken back is not kept either. */
+    fun clear() {
+        undoable.clear()
+        redoable.clear()
+        sessions += 1
+        bump()
+    }
+
     fun undo() = replay(back = true)
 
     fun redo() = replay(back = false)
@@ -100,6 +109,7 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
                 val step = (if (back) undoable.removeLastOrNull() else redoable.removeLastOrNull()) ?: return@withLock
                 bump()
                 val storedBefore = storedChanges
+                val session = sessions
                 val answer = try {
                     if (back) step.undo() else step.redo()
                 } catch (cancelled: CancellationException) {
@@ -107,6 +117,7 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
                 } catch (_: Exception) {
                     RepositoryResult.Failure(FailureKind.UNAVAILABLE)
                 }
+                if (session != sessions) return@withLock
                 when (answer) {
                     // A change stored while an undo ran ends the redo of that undo.
                     is RepositoryResult.Content -> {

@@ -52,7 +52,8 @@ extension SharedAppBlockingSettingsScreenModel {
             settings: settings(state.settings),
             stats: state.stats.map(stats),
             saveFailed: state.saveFailed,
-            failure: state.failure.map(FailureKind.init)
+            failure: state.failure.map(FailureKind.init),
+            saving: state.saving
         )
     }
 

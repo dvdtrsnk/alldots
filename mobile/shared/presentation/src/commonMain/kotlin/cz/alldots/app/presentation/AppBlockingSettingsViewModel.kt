@@ -89,8 +89,13 @@ class AppBlockingSettingsViewModel internal constructor(
         if (wanted == null) held = state.value.settings
         val next = transform(wanted ?: state.value.settings)
         wanted = next
-        update { it.copy(settings = next, saveFailed = false) }
-        if (writing?.isActive != true) writing = viewModelScope.launch { writeWanted() }
+        update { it.copy(settings = next, saveFailed = false, saving = true) }
+        if (writing?.isActive != true) {
+            writing = viewModelScope.launch {
+                writeWanted()
+                update { it.copy(saving = false) }
+            }
+        }
     }
 
     /** Writes what is wanted until nothing newer is waiting; a refused write restores what the server held. */

@@ -28,6 +28,8 @@ extension SharedUndoModel: UndoModel {
     func undo() { center.undo() }
 
     func redo() { center.redo() }
+
+    func clear() { center.clear() }
 }
 
 // MARK: - Mapping

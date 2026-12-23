@@ -206,6 +206,10 @@ final class AccountMappingTests: XCTestCase {
         )
         XCTAssertEqual(state.writeFailure, Failed(kind: .rejected))
         XCTAssertNil(SharedNotificationSettingsScreenModel.state(notificationState(phase: .error)).choices)
+        for saving in [true, false] {
+            let mapped = SharedNotificationSettingsScreenModel.state(notificationState(phase: .content, saving: saving))
+            XCTAssertEqual(mapped.saving, saving)
+        }
     }
 
     @MainActor
@@ -320,7 +324,10 @@ private func notificationState(
     phase: SharedSDK.NotificationSettingsPhase,
     failure: SharedSDK.FailureKind? = nil,
     choices: SharedSDK.NotificationChoices? = nil,
-    writeFailure: SharedSDK.Failed? = nil
+    writeFailure: SharedSDK.Failed? = nil,
+    saving: Bool = false
 ) -> SharedSDK.NotificationSettingsState {
-    SharedSDK.NotificationSettingsState(phase: phase, failure: failure, choices: choices, writeFailure: writeFailure)
+    SharedSDK.NotificationSettingsState(
+        phase: phase, failure: failure, choices: choices, writeFailure: writeFailure, saving: saving
+    )
 }

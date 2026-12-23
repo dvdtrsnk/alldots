@@ -63,19 +63,23 @@ public struct AppBlockingSettingsState: Equatable, Sendable {
     public var stats: AppBlockingStats?
     public var saveFailed: Bool
     public var failure: FailureKind?
+    /// Whether a choice is being written.
+    public var saving: Bool
 
     public init(
         phase: AppBlockingSettingsPhase = .loading,
         settings: AppBlockingSettings = AppBlockingSettings(),
         stats: AppBlockingStats? = nil,
         saveFailed: Bool = false,
-        failure: FailureKind? = nil
+        failure: FailureKind? = nil,
+        saving: Bool = false
     ) {
         self.phase = phase
         self.settings = settings
         self.stats = stats
         self.saveFailed = saveFailed
         self.failure = failure
+        self.saving = saving
     }
 }
 

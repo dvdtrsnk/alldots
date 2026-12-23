@@ -24,7 +24,8 @@ final class AppBlockingMappingTests: XCTestCase {
                 settings: .companion.DEFAULT,
                 stats: nil,
                 saveFailed: false,
-                failure: nil
+                failure: nil,
+                saving: false
             )
             XCTAssertEqual(SharedAppBlockingSettingsScreenModel.state(state).phase, expected)
         }
@@ -39,7 +40,8 @@ final class AppBlockingMappingTests: XCTestCase {
                 ),
                 stats: SharedSDK.AppBlockingStats(pauses: 12, resisted: 9, resistedSeconds: 214),
                 saveFailed: true,
-                failure: .unavailable
+                failure: .unavailable,
+                saving: true
             )
         )
         XCTAssertEqual(
@@ -54,7 +56,8 @@ final class AppBlockingMappingTests: XCTestCase {
                 ),
                 stats: AppBlockingStats(pauses: 12, resisted: 9, resistedSeconds: 214),
                 saveFailed: true,
-                failure: .unavailable
+                failure: .unavailable,
+                saving: true
             )
         )
     }
@@ -67,7 +70,8 @@ final class AppBlockingMappingTests: XCTestCase {
                 settings: .companion.DEFAULT,
                 stats: nil,
                 saveFailed: false,
-                failure: nil
+                failure: nil,
+                saving: false
             )
         )
         XCTAssertEqual(state, AppBlockingSettingsState())

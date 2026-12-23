@@ -1,45 +1,45 @@
-Check that the change builds and behaves correctly on both Apple platforms:
-every target builds natively for iOS, iPadOS and macOS (not Mac Catalyst) from
-the same sources, the iOS-only XCUITest bundle `AlldotsUITests` aside, and no
-CI job builds either of them. A platform conditional
+Check that the change builds and behaves correctly on the Apple platforms: the
+iPhone and iPad app and the native Mac app are two targets over core modules
+(CoreKit, DesignSystem, Dependencies) that build for both, and no CI job builds
+either of them. A platform conditional
 used where shared code would do is item 2 of `tasks/architecture.md`, not a
 finding of this task.
 
-1. An API that exists on only one of iOS and macOS — a UIKit or AppKit type,
+1. An API that a platform the file builds for does not have — a UIKit or AppKit type,
    an iOS-only modifier such as `navigationBarTitleDisplayMode`, a
    platform-only `ToolbarItemPlacement` — used outside a `#if os(…)` branch or
-   an availability check, so the target no longer compiles for the other
-   platform — high. The pattern for a genuine difference is a small shared
+   an availability check, so a target no longer compiles for one of its
+   platforms — high. The core modules, and the `Projects/App` files that
+   `Projects/MacApp/Project.swift` compiles too, build for both; the other modules for
+   the platform their `Project.swift` names. The pattern for a genuine difference is a small shared
    helper with the conditional inside it, as
    `Modules/Core/DesignSystem/Sources/View+InlineNavigationTitle.swift` and
    `View+ListRowButton.swift` do.
-2. A platform conditional whose branches differ in behavior rather than
+2. A platform conditional of a core module whose branches differ in behavior rather than
    presentation — a destination, an action or a piece of state that exists on
    one platform only — without the linked issue's Task calling for it — high.
 3. A target or setting that stops building the app natively for one of the
-   platforms: a destination dropped from `AlldotsProject.destinations`, Mac
+   platforms: a core module without `platform: .all`, Mac
    Catalyst enabled, a deployment target or `ARCHS` value set apart from
    `Tuist/ProjectDescriptionHelpers/` (where `ProjectConfiguration` holds the
    minimums and `architectures`, which `AlldotsProject` and
-   `Tuist/Package.swift` read) — high. The iOS-only XCUITest bundle
-   `AlldotsUITests` builds no app and is not this item
-   (`tasks/architecture.md` item 6).
+   `Tuist/Package.swift` read) — high.
 4. A setting, Info.plist key or entitlement meant for one platform that the
-   change applies to the other: the macOS entitlements file no longer limited
-   to `CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`, an iOS-only key whose value
-   changes macOS behavior, or the runpath or embed location of
+   change applies to the other: an entitlement of one app in the file of the
+   other, a file of `Projects/App` that the Mac app compiles too (the `sources`
+   of `Projects/MacApp/Project.swift`) and that still compiles but no longer works there, or the runpath or embed location of
    `SharedSDK.framework` assumed to be the iOS one (`Frameworks/`, while a
    macOS bundle uses `Contents/Frameworks/`) — medium.
-5. State that macOS shares between windows although each window must have its
-   own — a `static`, a singleton, or an object created outside the scene's
-   `AppComposition` — medium; high when one window's screens or navigation
-   reach another window. Each `WindowGroup` window builds its own `AppScene`
-   with its own composition.
-6. UIKit or AppKit used in `DesignSystem` or a feature where a SwiftUI API
-   exists for the same purpose — medium: those modules are shared by both
-   platforms and build their UI with SwiftUI. Where SwiftUI has no API for the
+5. State that windows share although each window must have its own — medium; high
+   when one window's screens or navigation reach another window. A scene of the iPad app
+   has its own `AppComposition`. The windows of the Mac app share one
+   `MacAppComposition` and its screen model factory on purpose; their navigation
+   (`MacWindowModel`) is their own.
+6. UIKit used anywhere, or AppKit outside the Mac app, where a SwiftUI API
+   exists for the same purpose — medium. In the Mac app AppKit
+   needs a reason SwiftUI does not serve well, not a permission. Where SwiftUI has no API for the
    behavior, a UIKit type is allowed in one small file of its own, wrapped in
-   `#if os(iOS)` with the macOS path in SwiftUI, reached through `import
+   `#if os(iOS)`, and in a core module with the macOS path in SwiftUI, reached through `import
    SwiftUI` (never `import UIKit`), and with its doc comment naming what SwiftUI
    lacks; `mobile/docs/architecture.md` lists every such file. Today they are
    the calendar's `CalendarDragSource.swift` (a drag whose preview changes while
@@ -68,6 +68,7 @@ finding of this task.
    `ShareLink` cannot present without a tap) and `TriggerCodePasteboard.swift`
    (the pasteboard, which SwiftUI cannot write). Any other UIKit use, or one of these files grown beyond what its
    comment names, is this finding.
-7. A `Button` that is a whole `List` row without `.listRowButton()` — low: on
-   macOS it stays a small bordered push button that reacts only on its
-   capsule, while the same row reacts across its width on iOS and Android.
+7. In the Mac app, a control that only the mouse reaches: an action shown on hover
+   and nowhere else (no context menu, menu command or key), or a symbol-only
+   button without `.macHelp` — medium. VoiceOver and a person who uses the
+   keyboard cannot get to the first, and the second has no name and no tooltip.

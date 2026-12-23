@@ -33,7 +33,7 @@ next to its log.
 | `architecture` | `node mobile/scripts/architecture.mjs` (the rules below) and `node --test` over `mobile/scripts/*.test.mjs` (`architecture.test.mjs` for the rules; `toolchain.test.mjs` for verify's JDK and SwiftLint checks and the `xcodebuild` calls of its `apple` step, and for `kmp-framework`'s JDK lookup, its Gradle task per SDK and configuration and its embed folder check) |
 | `shared` | `./gradlew sharedJvmTest sharedAppleTest detektAll -PdetektAutoFix=false`; with `--ios-simulator`, also `-Pmobile.iosSimulatorId=<UDID>`. Needs an Apple silicon Mac |
 | `android` | `./gradlew :android:app:assembleDebug :android:app:assembleRelease androidUnitTest :android:app:lintDebug detektAll -PdetektAutoFix=false`; with `--android-serial`, also `connectedDebugAndroidTest` on that device |
-| `apple` | the Tuist version must equal `mobile/apple/.tuist-version` and the SwiftLint version `swiftlint_version` in `mobile/apple/.swiftlint.yml`; `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build` of the `Alldots` scheme, Debug and Release, for `generic/platform=iOS Simulator`, `generic/platform=iOS` (the iPhone build, which links the `iosArm64` Kotlin framework and needs no device) and `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator` (no device); `xcodebuild test` of the `Alldots` scheme on `platform=macOS,arch=arm64`; with `--ios-simulator`, also `xcodebuild test` of the `Alldots` scheme and then of the `AlldotsUITests` scheme (XCUITest, iOS only) on that simulator |
+| `apple` | the Tuist version must equal `mobile/apple/.tuist-version` and the SwiftLint version `swiftlint_version` in `mobile/apple/.swiftlint.yml`; `swiftlint lint --strict`; `tuist install`; `tuist generate --no-open`; `xcodebuild build`, Debug and Release, of the `Alldots` scheme for `generic/platform=iOS Simulator` and `generic/platform=iOS` (the iPhone build, which links the `iosArm64` Kotlin framework and needs no device) and of the `AlldotsMac` scheme for `generic/platform=macOS`, with `CODE_SIGNING_ALLOWED=NO`; `xcodebuild build-for-testing` of the `AlldotsUITests` scheme for `generic/platform=iOS Simulator` (no device); `mobile/scripts/mac-tests` (the `AlldotsMac` scheme on this Mac); with `--ios-simulator`, also `xcodebuild test` of the `Alldots` scheme and then of the `AlldotsUITests` scheme (XCUITest, iOS only) on that simulator |
 
 `mobile/docs/verify.md` describes every step and prerequisite in detail.
 
@@ -138,8 +138,10 @@ shared code); the unit tests and lint of each changed Android module, and the
 instrumented tests for the app and its features; SwiftLint on the changed Swift
 files, the test bundle of each changed Apple module (`CoreKitTests`,
 `JournalFeatureTests`, …, `AlldotsTests` for the app), the iOS Simulator build,
-a macOS build when a changed Swift file has a platform conditional, and the UI
-tests when a feature's or the app's sources changed. A change to the build
+and the UI tests when a feature's or the app's sources changed; the test bundles of
+the changed Mac modules and of the core modules both apps link on this Mac (`MacNotesTests`, …,
+`AlldotsMacTests` for the Mac app, `CoreKitTests`), or, when none of those changed, a Mac build for a
+change of the shared code or of a file of `Projects/App` the Mac app takes too. A change to the build
 itself (Gradle, Tuist manifests, `mobile/scripts/`, the lint configuration)
 runs `scripts/verify` with every step instead. Each command stops after 20
 minutes and fails. `--dry-run` prints the plan. `.bb/AGENTS.md` asks for the
@@ -155,9 +157,9 @@ app installed and driven on the reserved simulator (`bb device-lab install`,
 simulator app into
 `mobile/apple/build/DerivedData/Build/Products/Debug-iphonesimulator/Alldots.app`.
 No UI test runs on macOS, because macOS XCUITest needs the Accessibility
-permission: there `AppSceneNavigationTests` drive the shown scene in process,
-and the macOS app's runtime is otherwise not verified unless you launched and
-looked at it. For a screen backed by a shared ViewModel, open it, leave it and
+permission. The Mac app is covered by `mobile/scripts/mac-tests`: `MacShellTests` drive its
+tabs, peek and windows in process, the other `Mac*Tests` their areas and `AlldotsMacTests` the
+app around them. Its runtime is otherwise not verified unless you launched and looked at it. For a screen backed by a shared ViewModel, open it, leave it and
 open it again: the second presentation must show content, not stay loading.
 Find elements by their test identifiers, not by localized text or
 coordinates.

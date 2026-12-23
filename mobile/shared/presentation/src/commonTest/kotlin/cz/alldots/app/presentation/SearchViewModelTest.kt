@@ -214,9 +214,15 @@ class SearchViewModelTest : MainDispatcherTest() {
         collector.cancel()
         assertEquals(
             listOf<SearchEffect>(
-                SearchEffect.OpenResult(SearchGroupType.TASK, "t1", null, "tasks", null, null),
-                SearchEffect.OpenResult(SearchGroupType.MAIL, "m1", "th1", "emails", null, null),
-                SearchEffect.OpenResult(SearchGroupType.JOURNAL, "j1", null, "journal", "day", "2026-10-16"),
+                SearchEffect.OpenResult(SearchGroupType.TASK, "t1", null, "tasks", null),
+                SearchEffect.OpenResult(SearchGroupType.MAIL, "m1", "th1", "emails", null),
+                SearchEffect.OpenResult(
+                    SearchGroupType.JOURNAL,
+                    "j1",
+                    null,
+                    "journal",
+                    JournalPageRef(JournalPeriodKind.DAY, "2026-10-16"),
+                ),
             ),
             received,
         )

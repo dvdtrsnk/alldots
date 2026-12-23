@@ -11,12 +11,12 @@ final class SyncStatusMappingTests: XCTestCase {
 
     func testTheStateMapsTheOfflineStateAndTheCounts() {
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: true, waiting: 3, failed: 2, refused: [])),
+            Model.state(SharedSDK.SyncStatusState(offline: true, waiting: 3, failed: 2, refused: [], known: true)),
             SyncStatusState(offline: true, waiting: 3, failed: 2)
         )
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 0, refused: [])),
-            SyncStatusState(offline: false, waiting: 0, failed: 0)
+            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 0, refused: [], known: false)),
+            SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: false)
         )
     }
 
@@ -29,7 +29,7 @@ final class SyncStatusMappingTests: XCTestCase {
         }
         let row = SharedSDK.RefusedChangeRow(id: "w1", title: "Call", kind: .changed, reason: .rejected)
         XCTAssertEqual(
-            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 1, refused: [row])),
+            Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 1, refused: [row], known: true)),
             SyncStatusState(
                 offline: false,
                 waiting: 0,
@@ -49,7 +49,7 @@ final class SyncStatusMappingTests: XCTestCase {
 
     func testTheRealViewModelWithoutADeviceStoreIsOnlineAndClosesWithItsBridge() throws {
         var model: Model? = try XCTUnwrap(isolatedFactory().makeSyncStatus() as? Model)
-        XCTAssertEqual(model?.state, SyncStatusState(offline: false, waiting: 0, failed: 0))
+        XCTAssertEqual(model?.state, SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: true))
         model?.send(.dismissFailures)
         let lease = try XCTUnwrap(model?.lease)
         XCTAssertFalse(lease.isClosed)
@@ -60,7 +60,7 @@ final class SyncStatusMappingTests: XCTestCase {
     func testTheRealViewModelRelaysItsStateThroughTheStream() async throws {
         let model = try XCTUnwrap(isolatedFactory().makeSyncStatus() as? Model)
         let state = await firstState(of: model) { _ in true }
-        XCTAssertEqual(state, SyncStatusState(offline: false, waiting: 0, failed: 0))
+        XCTAssertEqual(state, SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: true))
     }
 }
 

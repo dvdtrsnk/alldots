@@ -51,8 +51,8 @@ class OverviewViewModelTest : MainDispatcherTest() {
         mailUnread = 5,
         problemCount = 2,
         projects = listOf(
-            OverviewProjectItem("p1", "Alldots iOS", "#007AFF", "inProgress"),
-            OverviewProjectItem("p2", "Půlmaraton", "#FF3B30", "inProgress"),
+            OverviewProjectItem("p1", "Alldots iOS", "#007AFF", "inProgress", closed = false),
+            OverviewProjectItem("p2", "Půlmaraton", "#FF3B30", "done", closed = true),
         ),
         collections = listOf(
             OverviewCollectionItem("d1", "events", "Events", "calendar", "#FF3B30"),

@@ -134,7 +134,8 @@ extension NoteEditorBlock {
             runs: block.runs.map(NoteEditorRun.init),
             pageId: block.pageId,
             marker: block.marker.map(NoteEditorMarker.init),
-            toggle: block.toggle
+            toggle: block.toggle,
+            isCode: block.isCode
         )
     }
 
@@ -148,7 +149,8 @@ extension NoteEditorBlock {
             runs: runs.map(\.shared),
             pageId: pageId,
             marker: nil,
-            toggle: toggle
+            toggle: toggle,
+            isCode: isCode
         )
     }
 }

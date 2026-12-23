@@ -53,15 +53,15 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
     @Test fun `the state follows the offline state and the changes that wait or were refused`() = runTest(dispatcher) {
         val vm = SyncStatusViewModel(source)
         runCurrent()
-        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0, known = true), vm.state.value)
 
         source.status.value = OfflineStatus(offline = true, waiting = 3, failed = 0)
         advanceTimeBy(1_001)
-        assertEquals(SyncStatusState(offline = true, waiting = 3, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = true, waiting = 3, failed = 0, known = true), vm.state.value)
 
         source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 2)
         runCurrent()
-        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 2), vm.state.value)
+        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 2, known = true), vm.state.value)
         vm.close()
     }
 
@@ -70,10 +70,10 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         runCurrent()
         source.status.value = OfflineStatus(offline = true, waiting = 1, failed = 0)
         advanceTimeBy(900)
-        assertEquals(SyncStatusState(offline = false, waiting = 1, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = false, waiting = 1, failed = 0, known = true), vm.state.value)
         source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 0)
         advanceTimeBy(2_000)
-        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0, known = true), vm.state.value)
         vm.close()
     }
 
@@ -84,10 +84,10 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         advanceTimeBy(600)
         source.status.value = OfflineStatus(offline = true, waiting = 2, failed = 0)
         advanceTimeBy(401)
-        assertEquals(SyncStatusState(offline = true, waiting = 2, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = true, waiting = 2, failed = 0, known = true), vm.state.value)
         source.status.value = OfflineStatus(offline = false, waiting = 2, failed = 0)
         runCurrent()
-        assertEquals(SyncStatusState(offline = false, waiting = 2, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = false, waiting = 2, failed = 0, known = true), vm.state.value)
         vm.close()
     }
 
@@ -95,9 +95,9 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         source.status.value = OfflineStatus(offline = true, waiting = 2, failed = 0)
         val vm = SyncStatusViewModel(source)
         runCurrent()
-        assertEquals(SyncStatusState(offline = false, waiting = 2, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = false, waiting = 2, failed = 0, known = true), vm.state.value)
         advanceTimeBy(1_001)
-        assertEquals(SyncStatusState(offline = true, waiting = 2, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = true, waiting = 2, failed = 0, known = true), vm.state.value)
         vm.close()
     }
 
@@ -148,7 +148,7 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
             vm.onAction(SyncStatusAction.Retry("w1"))
             runCurrent()
             assertEquals(listOf("w1"), source.retried)
-            assertEquals(SyncStatusState(offline = false, waiting = 1, failed = 0), vm.state.value)
+            assertEquals(SyncStatusState(offline = false, waiting = 1, failed = 0, known = true), vm.state.value)
             vm.onAction(SyncStatusAction.Discard("w2"))
             runCurrent()
             assertEquals(listOf("w2"), source.discarded)
@@ -187,7 +187,7 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         source.status.value = OfflineStatus(offline = true, waiting = 1, failed = 0)
         runCurrent()
         assertEquals(0, source.forgotten)
-        assertEquals(SyncStatusState(), vm.state.value)
+        assertEquals(SyncStatusState(known = true), vm.state.value)
     }
 
     @Test fun `without a device store it is online with nothing waiting`() = runTest(dispatcher) {
@@ -195,7 +195,17 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(SyncStatusAction.DismissFailures)
         runCurrent()
-        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0), vm.state.value)
+        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0, known = true), vm.state.value)
+        vm.close()
+    }
+
+    @Test fun `changes refused before the window opened are known only once they were read`() = runTest(dispatcher) {
+        source.status.value = OfflineStatus(offline = false, waiting = 0, failed = 1, refused = listOf(REFUSED))
+        val vm = SyncStatusViewModel(source)
+        assertEquals(SyncStatusState(), vm.state.value)
+        runCurrent()
+        assertEquals(listOf("w1"), vm.state.value.refused.map { it.id })
+        assertEquals(true, vm.state.value.known)
         vm.close()
     }
 }

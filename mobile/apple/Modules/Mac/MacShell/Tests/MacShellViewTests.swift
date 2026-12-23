@@ -1,0 +1,209 @@
+import AppKit
+import CoreKit
+import MacKit
+@testable import MacShell
+import SwiftUI
+import XCTest
+
+/// The places of a window keep the views of their pages, whatever the window looks like meanwhile.
+@MainActor
+final class MacShellViewTests: XCTestCase {
+
+    private static let suite = "MacShellViewTests"
+    private let defaults = UserDefaults(suiteName: suite) ?? .standard
+    private let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 1500, height: 800), styleMask: [.titled, .resizable],
+        backing: .buffered, defer: false
+    )
+
+    override func setUp() async throws { defaults.removePersistentDomain(forName: Self.suite) }
+
+    override func tearDown() async throws {
+        window.contentView = nil
+        window.close()
+    }
+
+    func testTheSempPanelKeepsItsDraftWhenTheWindowGetsNarrowAndWhenItIsClosed() async throws {
+        let model = try await show()
+        model.showSemp()
+        let draft = try await field()
+        draft.stringValue = "draft"
+        window.setContentSize(NSSize(width: 920, height: 800))
+        try await wait { model.showsOnePanel }
+        model.toggleSemp()
+        try await settle()
+        model.toggleSemp()
+        window.setContentSize(NSSize(width: 1500, height: 800))
+        try await wait { !model.showsOnePanel }
+        XCTAssertTrue(try XCTUnwrap(fields.first) === draft)
+        XCTAssertEqual(fields.map(\.stringValue), ["draft"])
+    }
+
+    func testTheKeyboardLeavesTheSempPanelWithItAndComesBack() async throws {
+        let model = try await show()
+        model.showSemp()
+        let draft = try await field()
+        window.makeFirstResponder(draft)
+        XCTAssertNotNil(draft.currentEditor())
+        model.toggleSemp()
+        try await wait { draft.currentEditor() == nil }
+        XCTAssertTrue(window.firstResponder === window)
+        XCTAssertTrue(draft.window === window)
+        model.toggleSemp()
+        try await wait { draft.currentEditor() != nil }
+    }
+
+    func testThePeekKeepsItsDraftBehindATabWithoutOneAndBehindTheSempPanel() async throws {
+        let model = try await show()
+        model.open(.item(kind: .task, id: "t"), .peek)
+        let draft = try await field()
+        draft.stringValue = "draft"
+        model.newTab(.inbox)
+        try await wait { draft.isHiddenOrHasHiddenAncestor }
+        model.selectTab(number: 1)
+        try await wait { !draft.isHiddenOrHasHiddenAncestor }
+        XCTAssertTrue(draft.window === window)
+        window.setContentSize(NSSize(width: 920, height: 800))
+        try await wait { model.showsOnePanel }
+        model.showSemp()
+        try await wait { draft.isHiddenOrHasHiddenAncestor }
+        model.toggleSemp()
+        try await wait { !draft.isHiddenOrHasHiddenAncestor }
+        XCTAssertEqual(draft.stringValue, "draft")
+        XCTAssertTrue(draft.window === window)
+    }
+
+    func testEscapeInAQuickCreatePanelIsTheShellsAndAsksAboutTheDraft() async throws {
+        let model = try await show()
+        model.create(.project())
+        try await settle()
+        let probe = try XCTUnwrap(probe)
+        model.creating?.holdsDraft(true)
+        XCTAssertFalse(probe.takes(try key(0)))
+        XCTAssertTrue(probe.takes(try key(53)))
+        XCTAssertTrue(model.isDiscarding)
+        model.keepDraft()
+        XCTAssertNotNil(model.creating)
+        model.creating?.holdsDraft(false)
+        try await wait { window.attachedSheet == nil }
+        XCTAssertTrue(probe.takes(try key(53)))
+        XCTAssertNil(model.creating)
+    }
+
+    func testAWindowEndsItsChoiceOfAParentHoweverItClosesAndLosesItToAnotherWindow() async throws {
+        let projects = ScriptedCollectionScreenModel(state: CollectionState())
+        let model = try await show { $0.collection = { _ in projects } }
+        let closes = { projects.actions.filter { $0 == .tree(.closeMovePicker) }.count }
+        func pick(_ id: String?) {
+            let picker = id.map { MovePicker(projectId: $0, search: "", candidates: []) }
+            projects.publish(CollectionState(tree: ProjectTreeView(picker: picker)))
+        }
+        pick("a")
+        model.movingProjectId = "a"
+        try await field()
+        XCTAssertTrue(model.escape())
+        try await wait { closes() == 1 }
+        pick(nil)
+        try await settle()
+        pick("a")
+        model.movingProjectId = "a"
+        try await field()
+        pick("b")
+        try await wait { model.movingProjectId == nil }
+        XCTAssertFalse(model.isCovered)
+        XCTAssertEqual(closes(), 1)
+    }
+
+    func testTheSearchHandsTheKeyboardToThePanelItOpensAndItGoesBackAfterThat() async throws {
+        let model = try await show { _ in }
+        model.showSemp()
+        let draft = try await field()
+        window.makeFirstResponder(draft)
+        try await wait { draft.currentEditor() != nil }
+        model.showSearch()
+        try await wait { draft.currentEditor() == nil }
+        model.endSearch()
+        model.create(.task())
+        try await wait { fields.count > 1 }
+        try await settle()
+        XCTAssertNil(draft.currentEditor(), "The keyboard is not taken from the new panel")
+        model.endCreate()
+        try await wait { draft.currentEditor() != nil }
+    }
+
+    private var probe: MacDraftProbe.ProbeView? {
+        var views = window.contentView.map { [$0] } ?? []
+        while let view = views.popLast() {
+            if let probe = view as? MacDraftProbe.ProbeView { return probe }
+            views += view.subviews
+        }
+        return nil
+    }
+
+    private func key(_ code: UInt16) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code
+        ))
+    }
+
+    // MARK: - Showing
+    /// Pages with a field to write in, for Semp and for a task.
+    private enum FieldPages: MacAreaPages {
+
+        static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
+            switch destination {
+            case .semp, .item: AnyView(FieldPage())
+            default: nil
+            }
+        }
+    }
+
+    private struct FieldPage: NSViewRepresentable {
+
+        func makeNSView(context: Context) -> NSTextField { NSTextField() }
+
+        func updateNSView(_ view: NSTextField, context: Context) {}
+    }
+
+    private func show(_ script: (ScriptedScreenModelFactory) -> Void = { _ in }) async throws -> MacWindowModel {
+        let models = ScriptedScreenModelFactory()
+        script(models)
+        let shell = MacShellModel(
+            pages: MacPageFactory(models: models, areas: [FieldPages.self]),
+            preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
+        )
+        let model = MacWindowModel(shell: shell, destination: .inbox)
+        window.isReleasedWhenClosed = false
+        let controller = NSHostingController(rootView: MacShellView(window: model, shell: shell))
+        controller.sizingOptions = []
+        window.contentViewController = controller
+        window.setContentSize(NSSize(width: 1500, height: 800))
+        window.orderFrontRegardless()
+        try await settle()
+        return model
+    }
+
+    private var fields: [NSTextField] {
+        var views = window.contentView.map { [$0] } ?? []
+        var found: [NSTextField] = []
+        while let view = views.popLast() {
+            if let field = view as? NSTextField, field.isEditable { found.append(field) }
+            views += view.subviews
+        }
+        return found
+    }
+
+    @discardableResult
+    private func field() async throws -> NSTextField {
+        try await wait { !fields.isEmpty }
+        return try XCTUnwrap(fields.first)
+    }
+
+    private func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
+
+    private func wait(_ holds: () -> Bool) async throws {
+        for _ in 0..<300 where !holds() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(holds())
+    }
+}

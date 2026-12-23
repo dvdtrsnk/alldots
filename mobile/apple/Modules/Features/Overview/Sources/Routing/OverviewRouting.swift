@@ -7,24 +7,21 @@ public struct SearchResultLink: Equatable, Sendable {
     public let itemId: String?
     public let threadId: String?
     public let databaseKey: String?
-    /// The period type (`day`, `week`, ...) and key of a journal result.
-    public let journalType: String?
-    public let journalPeriod: String?
+    /// The page of a journal result.
+    public let journalPage: JournalPageRef?
 
     public init(
         type: SearchGroupType,
         itemId: String?,
         threadId: String?,
         databaseKey: String?,
-        journalType: String?,
-        journalPeriod: String?
+        journalPage: JournalPageRef? = nil
     ) {
         self.type = type
         self.itemId = itemId
         self.threadId = threadId
         self.databaseKey = databaseKey
-        self.journalType = journalType
-        self.journalPeriod = journalPeriod
+        self.journalPage = journalPage
     }
 }
 

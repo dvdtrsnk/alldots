@@ -249,6 +249,10 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
     var writeResult: RepositoryResult<Unit> = RepositoryResult.Content(Unit)
     var impact: RepositoryResult<CalendarCancellationImpact> =
         RepositoryResult.Content(CalendarCancellationImpact(3, 2, 1))
+    /** The lasting ids of calendars added without a connection. */
+    val lasting = mutableMapOf<String, String>()
+    /** When set, the answer of what a deletion cancels waits for it. */
+    var impactGate: CompletableDeferred<Unit>? = null
     /** When set, every write waits for it before it answers. */
     var writeGate: CompletableDeferred<Unit>? = null
     /** When set, runs after a write announced its change and before it answers, as a real repository may suspend. */
@@ -278,8 +282,11 @@ class FakeCatalogRepository(val changes: CalendarChanges = CalendarChanges()) : 
 
     override suspend fun cancellationImpact(calendarId: String): RepositoryResult<CalendarCancellationImpact> {
         calls += "impact $calendarId"
+        impactGate?.await()
         return impact
     }
+
+    override suspend fun lastingId(id: String): String = lasting[id] ?: id
 
     override suspend fun delete(calendarId: String): RepositoryResult<Unit> {
         calls += "delete $calendarId"

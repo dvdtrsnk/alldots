@@ -123,7 +123,7 @@ final class OverviewRoutingTests: XCTestCase {
         router.showSearchResult(link(.file, "f1"))
         router.showSearchResult(
             SearchResultLink(
-                type: .mail, itemId: nil, threadId: "t1", databaseKey: nil, journalType: nil, journalPeriod: nil
+                type: .mail, itemId: nil, threadId: "t1", databaseKey: nil
             )
         )
         XCTAssertEqual(
@@ -210,9 +210,7 @@ private func link(_ type: SearchGroupType, _ itemId: String?) -> SearchResultLin
         type: type,
         itemId: itemId,
         threadId: nil,
-        databaseKey: nil,
-        journalType: nil,
-        journalPeriod: nil
+        databaseKey: nil
     )
 }
 

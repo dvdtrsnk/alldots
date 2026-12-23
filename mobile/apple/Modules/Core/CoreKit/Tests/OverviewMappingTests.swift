@@ -53,7 +53,7 @@ final class OverviewMappingTests: XCTestCase {
             .content,
             refreshing: true,
             projects: [
-                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "inProgress")
+                SharedSDK.OverviewProjectItem(id: "p", name: "Alldots", color: nil, status: "done", closed: true)
             ],
             collections: [
                 SharedSDK.OverviewCollectionItem(
@@ -78,7 +78,7 @@ final class OverviewMappingTests: XCTestCase {
                     habitsScheduledToday: 2,
                     habitsDoneToday: 1,
                     projects: [
-                        OverviewProject(id: "p", name: "Alldots", color: nil, status: "inProgress")
+                        OverviewProject(id: "p", name: "Alldots", color: nil, status: "done", closed: true)
                     ],
                     collections: [
                         OverviewCollection(
@@ -247,8 +247,7 @@ final class OverviewMappingTests: XCTestCase {
             itemId: "j1",
             threadId: nil,
             databaseKey: "journal",
-            journalType: "day",
-            journalPeriod: "2026-10-16"
+            journalPage: SharedSDK.JournalPageRef(kind: .day, period: "2026-10-16")
         )
         XCTAssertEqual(
             SharedSearchScreenModel.effect(effect),
@@ -257,8 +256,7 @@ final class OverviewMappingTests: XCTestCase {
                 itemId: "j1",
                 threadId: nil,
                 databaseKey: "journal",
-                journalType: "day",
-                journalPeriod: "2026-10-16"
+                journalPage: JournalPageRef(kind: .day, period: "2026-10-16")
             )
         )
     }

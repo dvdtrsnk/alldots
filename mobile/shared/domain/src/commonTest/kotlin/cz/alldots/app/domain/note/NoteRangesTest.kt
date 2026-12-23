@@ -26,6 +26,42 @@ class NoteRangesTest {
         assertEquals(NoteCaret("a", 2), change.caret)
     }
 
+    @Test fun `a moved stretch follows the text behind it to where that text went`() {
+        val lines = listOf(block("a", "one two"), block("b", "three"), block("c", "four"))
+        fun move(from: NoteCaret, to: NoteCaret, target: NoteCaret, vararg taken: NoteBlock) =
+            NoteRanges.move(lines, NoteStretch(from, to), target, taken.toList(), TestIds().newId)
+
+        val apart = move(NoteCaret("a", 3), NoteCaret("b", 3), NoteCaret("c", 4), block("", " two"), block("", "thr"))
+        assertEquals(listOf("oneee", "four two", "thr"), apart.blocks.map { it.plainText })
+        assertEquals(3, apart.caret?.offset)
+        val inEnd = move(NoteCaret("a", 0), NoteCaret("b", 1), NoteCaret("b", 4), block("", "one two"), block("", "t"))
+        assertEquals(listOf("hreone two", "te", "four"), inEnd.blocks.map { it.plainText })
+        val inOne = move(NoteCaret("a", 0), NoteCaret("a", 3), NoteCaret("a", 7), block("", "one"))
+        assertEquals(listOf(" twoone", "three", "four"), inOne.blocks.map { it.plainText })
+        val before = move(NoteCaret("a", 4), NoteCaret("a", 7), NoteCaret("a", 0), block("", "two"))
+        assertEquals("twoone ", before.blocks.first().plainText)
+    }
+
+    @Test fun `a moved subpage keeps its page and one the stretch only touches stays the place it goes behind`() {
+        val taken = block("", "Sub", PageBlockType.PAGE, pageId = "sub")
+        val moved = NoteRanges.move(
+            note,
+            NoteStretch(NoteCaret("p", 0), NoteCaret("b", 0)),
+            NoteCaret("c", 5),
+            listOf(taken),
+            TestIds().newId,
+        )
+        assertEquals(listOf(null, null, null, "sub"), moved.blocks.take(4).map { it.pageId })
+        val behind = NoteRanges.move(
+            note,
+            NoteStretch(NoteCaret("a", 2), NoteCaret("p", 0)),
+            NoteCaret("p", 3),
+            listOf(block("", "pha")),
+            TestIds().newId,
+        )
+        assertEquals(listOf("Al", "Sub", "pha", "Beta", "Gamma"), behind.blocks.map { it.plainText })
+    }
+
     @Test fun `typing over a selection keeps the formatting around it`() {
         val bold = NoteBlock("a", PageBlockType.TEXT, runs = listOf(InlineRun("one "), InlineRun("two", bold = true)))
         val change = replace(NoteCaret("a", 1), NoteCaret("a", 5), block("x", "!"), blocks = listOf(bold))
