@@ -1,0 +1,332 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The choices of a select or a multi-select: a search, the choices with the held ones ticked, and for a
+/// multi-select a way to make a new choice of the typed name and to rename, recolour or delete one for every item, as
+/// the iPhone's tags sheet does.
+struct ChoiceEditor: View {
+
+    // MARK: - Dependencies
+    let field: FieldView
+    @ObservedObject var store: ItemStore
+    let edits: ItemEditQueue
+    let commit: (ItemAction.Edit) -> Void
+    let close: () -> Void
+
+    // MARK: - State
+    @State private var query = ""
+    @State private var current = 0
+    /// The held keys as clicked, ahead of the write that is under way.
+    @State private var selection: [String] = []
+    /// The keys there were when a new choice was sent; nil while none is on its way. Until the choice is there, a click
+    /// changes what the item holds by then, so that it does not drop the new choice.
+    @State private var keysBeforeNew: Set<String>?
+    @State private var renamed: FieldOption?
+    @State private var deleted: FieldOption?
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            EditorSearchField(
+                text: $query,
+                prompt: Text(canManage ? "editor.choice.searchOrCreate" : "picker.search", bundle: .module),
+                move: { current = min(max(current + $0, 0), max(rowCount - 1, 0)) },
+                submit: submit
+            )
+            Divider()
+            list
+            failure
+        }
+        .onAppear { selection = heldKeys }
+        .onChange(of: heldKeys) { _, keys in if !store.state.saving, keysBeforeNew == nil { selection = keys } }
+        .onChange(of: options) { finishNew() }
+        .onChange(of: store.state.choiceFailure) { _, failure in if failure != nil { finishNew(failed: true) } }
+        .onChange(of: query) { current = exactIndex ?? 0 }
+        .alert(Text(verbatim: deletionTitle), isPresented: isDeleting, presenting: deleted) { option in
+            Button(role: .cancel) {} label: { Text("delete.cancel", bundle: .module) }
+            Button(role: .destructive) {
+                edits.save(.removeChoice(propertyKey: field.propertyKey, key: option.key), in: store)
+            } label: { Text("editor.choice.delete", bundle: .module) }
+        } message: { _ in
+            Text("editor.choice.delete.message", bundle: .module)
+        }
+    }
+}
+
+// MARK: - Subviews
+private extension ChoiceEditor {
+
+    var list: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 1) {
+                ForEach(Array(shown.enumerated()), id: \.element.key) { index, option in
+                    ChoiceRow(
+                        option: option,
+                        isHeld: selection.contains(option.key),
+                        isCurrent: index == current,
+                        swatches: canManage ? store.state.swatches : nil,
+                        take: { take(option) },
+                        rename: { renamed = option },
+                        recolor: { recolor(option, to: $0) },
+                        delete: { deleted = option }
+                    )
+                    .popover(isPresented: isRenaming(option), arrowEdge: .trailing) {
+                        RenameField(name: option.label) { rename(option, to: $0) }
+                    }
+                }
+                if let newName {
+                    EditorRow(isCurrent: current == shown.count, action: { create(newName) }, content: {
+                        Image(systemName: "plus").foregroundStyle(.secondary)
+                        Text(String(
+                            format: String(localized: "editor.choice.create", bundle: .module),
+                            locale: .current,
+                            newName
+                        ))
+                    })
+                    .accessibilityIdentifier(MacCollectionsIdentifiers.editorCreate)
+                } else if shown.isEmpty {
+                    Text("picker.empty", bundle: .module)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 28)
+                }
+                if field.kind == .select, !selection.isEmpty, query.isEmpty {
+                    EditorRow(isCurrent: false, action: { choose([]) }, content: {
+                        Image(systemName: "xmark").font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text("field.clear", bundle: .module).foregroundStyle(.secondary)
+                    })
+                    .accessibilityIdentifier(MacCollectionsIdentifiers.editorClear)
+                }
+            }
+            .padding(.vertical, 5)
+        }
+        .frame(maxHeight: 300)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder var failure: some View {
+        if let failure = store.state.choiceFailure, failure.propertyKey == field.propertyKey {
+            Text(verbatim: failure.kind.macMessage)
+                .font(MacTypography.caption)
+                .foregroundStyle(Theme.Colors.destructive)
+                .padding(10)
+        }
+    }
+
+    var deletionTitle: String {
+        String(
+            format: String(localized: "editor.choice.delete.title", bundle: .module),
+            locale: .current,
+            deleted?.label ?? ""
+        )
+    }
+
+    var isDeleting: Binding<Bool> {
+        Binding(get: { deleted != nil }, set: { if !$0 { deleted = nil } })
+    }
+
+    func isRenaming(_ option: FieldOption) -> Binding<Bool> {
+        Binding(get: { renamed?.key == option.key }, set: { if !$0 { renamed = nil } })
+    }
+}
+
+// MARK: - Choices
+private extension ChoiceEditor {
+
+    /// A select's choices are the server's own; the tags of a multi-select are the person's.
+    var canManage: Bool { field.kind == .multiSelect }
+
+    /// The choices as the item knows them once it is read, which has a choice just made.
+    var options: [FieldOption] {
+        store.state.fields.first { $0.propertyKey == field.propertyKey }?.options ?? field.options
+    }
+
+    var shown: [FieldOption] {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return options }
+        return options.filter { $0.label.localizedStandardContains(text) }
+    }
+
+    /// The typed name when it is no choice yet.
+    var newName: String? {
+        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canManage, !name.isEmpty else { return nil }
+        return options.contains { $0.label.compare(name, options: .caseInsensitive) == .orderedSame } ? nil : name
+    }
+
+    /// The row of the choice whose name is typed in full, which goes before one that only holds the text.
+    var exactIndex: Int? {
+        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return shown.firstIndex { $0.label.compare(name, options: .caseInsensitive) == .orderedSame }
+    }
+
+    var rowCount: Int { shown.count + (newName == nil ? 0 : 1) }
+
+    var heldKeys: [String] { field.heldKeys }
+
+    func submit() {
+        if shown.indices.contains(current) {
+            take(shown[current])
+            if canManage { query = "" }
+        } else if let newName {
+            create(newName)
+        }
+    }
+
+    func take(_ option: FieldOption) {
+        guard field.kind == .multiSelect else { return choose([option.key]) }
+        var keys = Set(selection)
+        if keys.contains(option.key) { keys.remove(option.key) } else { keys.insert(option.key) }
+        let ordered = options.map(\.key).filter(keys.contains)
+        if keysBeforeNew == nil {
+            choose(ordered)
+        } else {
+            selection = ordered
+            edits.toggle(option.key, of: field.propertyKey, in: store)
+        }
+    }
+
+    func choose(_ keys: [String]) {
+        selection = keys
+        if keys != heldKeys { commit(.setChoices(propertyKey: field.propertyKey, keys: keys)) }
+        if field.kind == .select { close() }
+    }
+
+    /// The new choice is held once the server made it.
+    func finishNew(failed: Bool = false) {
+        guard let before = keysBeforeNew else { return }
+        let added = options.map(\.key).filter { !before.contains($0) }
+        guard failed || !added.isEmpty else { return }
+        keysBeforeNew = nil
+        selection += added
+    }
+
+    func create(_ name: String) {
+        guard keysBeforeNew == nil else { return }
+        keysBeforeNew = Set(options.map(\.key))
+        edits.save(.addChoice(propertyKey: field.propertyKey, label: name), in: store)
+        query = ""
+    }
+
+    func rename(_ option: FieldOption, to name: String) {
+        renamed = nil
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed != option.label else { return }
+        edits.save(.renameChoice(propertyKey: field.propertyKey, key: option.key, label: trimmed), in: store)
+    }
+
+    func recolor(_ option: FieldOption, to swatch: CalendarSwatch) {
+        edits.save(.recolorChoice(propertyKey: field.propertyKey, key: option.key, color: swatch.hex), in: store)
+    }
+}
+
+/// One choice: its pill, a tick when the item holds it and, under the pointer, the menu that changes the choice
+/// itself (`swatches` is nil for a choice that cannot be changed).
+private struct ChoiceRow: View {
+
+    // MARK: - Dependencies
+    let option: FieldOption
+    let isHeld: Bool
+    let isCurrent: Bool
+    let swatches: [CalendarSwatch]?
+    let take: () -> Void
+    let rename: () -> Void
+    let recolor: (CalendarSwatch) -> Void
+    let delete: () -> Void
+    @State private var isHovering = false
+
+    // MARK: - Body
+    var body: some View {
+        EditorRow(isCurrent: isCurrent, action: take) {
+            ValuePill(option: option)
+            Spacer(minLength: 4)
+            if isHeld {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            if swatches != nil { Color.clear.frame(width: 18, height: 1) }
+        }
+        .accessibilityAddTraits(isHeld ? .isSelected : [])
+        .accessibilityIdentifier(MacCollectionsIdentifiers.editorOptionPrefix + option.key)
+        .overlay(alignment: .trailing) {
+            if let swatches, isHovering {
+                Menu { menu(swatches) } label: { Image(systemName: "ellipsis") }
+                    .menuStyle(.button)
+                    .buttonStyle(.plain)
+                    .menuIndicator(.hidden)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22, height: 22)
+                    .padding(.trailing, 8)
+                    .macHelp(Text("editor.choice.more", bundle: .module))
+            }
+        }
+        .contextMenu { if let swatches { menu(swatches) } }
+        .onHover { isHovering = $0 }
+    }
+
+    @ViewBuilder
+    private func menu(_ swatches: [CalendarSwatch]) -> some View {
+        Button(action: rename) {
+            Label { Text("collection.rename", bundle: .module) } icon: { Image(systemName: "pencil") }
+        }
+        Menu {
+            ForEach(swatches) { swatch in
+                Button { recolor(swatch) } label: {
+                    Label {
+                        Text(verbatim: swatch.colorName)
+                    } icon: {
+                        Image(systemName: swatch.isColor(option.color) ? "checkmark.circle.fill" : "circle.fill")
+                    }
+                    .tint(Color(macHex: swatch.hex))
+                }
+            }
+        } label: {
+            Label { Text("editor.choice.color", bundle: .module) } icon: { Image(systemName: "paintpalette") }
+        }
+        Divider()
+        Button(role: .destructive, action: delete) {
+            Label { Text("editor.choice.delete", bundle: .module) } icon: { Image(systemName: "trash") }
+        }
+    }
+}
+
+/// A small popover with one name to change; Return saves it.
+struct RenameField: View {
+
+    // MARK: - Dependencies
+    let name: String
+    let save: (String) -> Void
+    @State private var draft = ""
+    @FocusState private var isFocused: Bool
+
+    // MARK: - Body
+    var body: some View {
+        TextField(text: $draft) { Text("item.title.placeholder", bundle: .module) }
+            .textFieldStyle(.roundedBorder)
+            .focused($isFocused)
+            .macInitialFocus($isFocused)
+            .onSubmit { save(draft) }
+            .onAppear {
+                draft = name
+            }
+            .padding(10)
+            .frame(width: 240)
+            .accessibilityIdentifier(MacCollectionsIdentifiers.renameField)
+            .popoverContent()
+    }
+}
+
+// MARK: - Swatches
+extension CalendarSwatch {
+
+    /// The localized name of the colour; a key without one shows its hex value.
+    var colorName: String {
+        let name = Bundle.module.localizedString(forKey: "color.\(key)", value: hex, table: nil)
+        return name
+    }
+
+    func isColor(_ other: String?) -> Bool {
+        other.map { hex.caseInsensitiveCompare($0) == .orderedSame } ?? false
+    }
+}

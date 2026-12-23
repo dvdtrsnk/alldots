@@ -2,10 +2,12 @@ import AppKit
 import Combine
 import CoreKit
 import Dependencies
+import MacCollections
 import MacKit
 import MacNotes
 import MacSettings
 import MacShell
+import MacTasks
 
 /// What the whole app shares: the screen models over one Kotlin SDK, the session, the notifications, the undo and the
 /// preview of a preview build. The windows share it all, so a change made in one shows in the others at once and
@@ -39,7 +41,7 @@ final class MacAppComposition: ObservableObject {
 
     // MARK: - Areas
     static let areas: [any MacAreaPages.Type] = [
-        MacNotesPages.self, MacSettingsPages.self
+        MacTasksPages.self, MacCollectionsPages.self, MacNotesPages.self, MacSettingsPages.self
     ]
 
     // MARK: - Init

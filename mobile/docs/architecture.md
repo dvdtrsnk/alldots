@@ -85,6 +85,7 @@ InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
 MacShell, MacNotes, MacSettings -> CoreKit, DesignSystem, MacKit
+MacTasks, MacCollections -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the thirteen feature modules, NavigatorUI
 
@@ -178,6 +179,10 @@ iPhone and iPad app; the Mac app differs in this:
   with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
+- Its sandbox may write a file the person names in a save panel
+  (`com.apple.security.files.user-selected.read-write`), because a file of an item is
+  saved where the person chooses (`FilePanel` in `MacCollections`). The recording ADR
+  asked only to read one, which importing a recording still does.
 - The files of the iPhone app that hold neither UIKit nor an iPhone screen are
   compiled into the Mac app through the `sources` of its manifest, file by file.
 

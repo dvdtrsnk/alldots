@@ -1,0 +1,98 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The quick create panel of a project, on its own or under another one: a name, and the project opens.
+struct NewProjectPanel: View {
+
+    // MARK: - Dependencies
+    private let parentId: String?
+    @StateObject private var store: CollectionStore
+    @Environment(\.macNavigator)
+    private var navigator
+
+    // MARK: - State
+    @State private var name = ""
+    /// Return came before the projects were read; the project is created once they are.
+    @State private var isAsked = false
+    @FocusState private var isFocused: Bool
+
+    // MARK: - Init
+    init(parentId: String?, models: any ScreenModelFactory) {
+        self.parentId = parentId
+        _store = StateObject(wrappedValue: CollectionStore(models.makeCollection(target: Self.target(under: parentId))))
+    }
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                MacPageIconView(MacDestination.allProjects.kindIcon, size: 26)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(parentId == nil ? "project.new" : "project.newSubproject", bundle: .module)
+                        .font(MacTypography.sectionTitle)
+                    if let parent {
+                        Text(verbatim: parent).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            TextField(text: $name) { Text("item.title.placeholder", bundle: .module) }
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.large)
+                .focused($isFocused)
+                .macInitialFocus($isFocused)
+                .onSubmit(save)
+                .accessibilityIdentifier(MacCollectionsIdentifiers.newProjectField)
+            if let failure = store.state.writeFailure {
+                Text(verbatim: failure.kind.macMessage)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(Theme.Colors.destructive)
+            } else if store.state.phase == .error {
+                Text(verbatim: store.state.failure.macMessage)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(Theme.Colors.destructive)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button { navigator.endCreate() } label: { Text("delete.cancel", bundle: .module) }
+                    .buttonStyle(.macQuiet)
+                    .keyboardShortcut(.cancelAction)
+                Button(action: save) { Text("collection.create", bundle: .module) }
+                    .buttonStyle(.macPrimary)
+                    .disabled(!canCreate)
+                    .accessibilityIdentifier(MacCollectionsIdentifiers.newProjectSave)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .onChange(of: store.state.canCreate) { if isAsked { save() } }
+        .observing(store) { effect in
+            navigator.endCreate()
+            if case .openItem(let id, _) = effect { navigator.open(.project(id: id)) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacCollectionsIdentifiers.newProjectPanel)
+    }
+}
+
+// MARK: - Creating
+extension NewProjectPanel {
+
+    /// A project made in the collection of a project's subprojects hangs under it.
+    static func target(under parentId: String?) -> CollectionTarget {
+        parentId.map { .ofItem(databaseKey: DatabaseKey.projects, relationKey: "parent", itemId: $0) }
+            ?? .whole(databaseKey: DatabaseKey.projects, databaseId: nil)
+    }
+
+    private var parent: String? { parentId.flatMap { CollectionTitleHints.itemTitle(id: $0) } }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var canCreate: Bool { !trimmed.isEmpty && store.state.canCreate && !store.state.creating }
+
+    private func save() {
+        isAsked = !trimmed.isEmpty && !canCreate
+        if canCreate { store.send(.write(.create(title: trimmed))) }
+    }
+}

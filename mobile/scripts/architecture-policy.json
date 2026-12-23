@@ -70,6 +70,8 @@
       "SleepFeatureTests": { "project": "Modules/Features/Sleep", "sources": "Tests", "allowed": ["SleepFeature", "CoreKit"] },
       "SempFeature": { "project": "Modules/Features/Semp", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] },
+      "MacCollections": { "project": "Modules/Mac/MacCollections", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
+      "MacCollectionsTests": { "project": "Modules/Mac/MacCollections", "sources": "Tests", "allowed": ["MacCollections", "CoreKit", "MacKit"], "mac": true },
       "MacKit": { "project": "Modules/Mac/MacKit", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"], "mac": true },
       "MacKitTests": { "project": "Modules/Mac/MacKit", "sources": "Tests", "allowed": ["MacKit", "CoreKit"], "mac": true },
       "MacNotes": { "project": "Modules/Mac/MacNotes", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
@@ -78,7 +80,9 @@
       "MacSettingsTests": { "project": "Modules/Mac/MacSettings", "sources": "Tests", "allowed": ["MacSettings", "CoreKit", "MacKit"], "mac": true },
       "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true },
-      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacKit", "MacNotes", "MacSettings", "MacShell"], "mac": true },
+      "MacTasks": { "project": "Modules/Mac/MacTasks", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
+      "MacTasksTests": { "project": "Modules/Mac/MacTasks", "sources": "Tests", "allowed": ["MacTasks", "CoreKit", "MacKit"], "mac": true },
+      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacCollections", "MacKit", "MacNotes", "MacSettings", "MacShell", "MacTasks"], "mac": true },
       "AlldotsMacTests": { "project": "Projects/MacApp", "sources": "Tests", "allowed": ["AlldotsMac", "CoreKit", "DesignSystem", "MacKit", "MacShell"], "mac": true }
     }
   },
@@ -2537,9 +2541,11 @@
       ]
     },
     { "android": null, "apple": "AlldotsMac", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacCollections", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacKit", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacNotes", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacSettings", "keys": [], "catalogDefinesKeys": true },
-    { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true }
+    { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacTasks", "keys": [], "catalogDefinesKeys": true }
   ]
 }
