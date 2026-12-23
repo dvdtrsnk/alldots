@@ -87,6 +87,8 @@ enum CollectionsIdentifiers {
     static let projectSubprojects = "project.subprojects"
     /// The heading of the tasks of a project, which opens them.
     static let projectTasks = "project.tasks"
+    /// The heading of the owner's mail linked to a project of a space, which opens it.
+    static let projectLinkedMail = "project.linkedMail"
     static let projectRelated = "project.related"
     static let projectContent = "project.content"
     /// The entry to Semp's settings in the project, in the project's settings.

@@ -203,9 +203,9 @@ class AuthenticatedApi(
 
     /**
      * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
-     * one that moves an item away from the personal tenant, deletes something with a credential, or decides an approval
-     * request whose outcome is then followed. It is never queued and goes out only after every change that waits on the
-     * device ([OfflineLayer.sendLast]).
+     * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
+     * deletes something with a credential, or decides an approval request whose outcome is then followed. It is never
+     * queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]).
      */
     suspend fun send(
         method: HttpMethod,
@@ -353,11 +353,12 @@ class AuthenticatedApi(
 
         /**
          * Whether a successful [method] on [path] changed what a screen shows. Reads are not changes, nor are the
-         * `POST`s that only read (a query, a count, the facet counts of a collection, a search, the preview of a project's mail signals), the raw
-         * staging of a blob (the item it belongs to is created by a later request), the saving of a page's own text
-         * (the diary's day page, which its load ensures with a `PUT`, and an item's `page.md`), which no list shows,
-         * and the history upload of a mailbox (`history-index`), whose leases change nothing shown and whose slices,
-         * every few seconds while it runs, add only history older than the 90 days the server imports itself.
+         * `POST`s that only read (a query, a count, the facet counts of a collection, a search, the preview of a
+         * project's mail signals), the raw staging of a blob (the item it belongs to is created by a later request),
+         * the saving of a page's own text (the diary's day page, which its load ensures with a `PUT`, and an item's
+         * `page.md`), which no list shows, and the history upload of a mailbox (`history-index`), whose leases change
+         * nothing shown and whose slices, every few seconds while it runs, add only history older than the 90 days the
+         * server imports itself.
          */
         fun announces(method: HttpMethod, path: String): Boolean {
             if (method == HttpMethod.Get || method == HttpMethod.Head) return false

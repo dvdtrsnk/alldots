@@ -184,11 +184,13 @@ final class ItemViewModelTests: XCTestCase {
         )
         viewModel.showProject(.tasks)
         viewModel.showProject(.mail)
+        viewModel.showProject(.linkedMail)
         viewModel.showProject(.mailSignals)
         viewModel.showProject(.agent)
         viewModel.showProject(.files)
         XCTAssertEqual(router.tasks, ["p1"])
         XCTAssertEqual(router.mail, ["p1"])
+        XCTAssertEqual(router.linkedMail, ["p1"])
         XCTAssertEqual(router.mailSignals, ["p1"])
         XCTAssertEqual(router.agents, ["p1"])
         XCTAssertEqual(

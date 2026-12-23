@@ -66,6 +66,7 @@ internal fun MailThreadsState.toQuery(cursor: String?) = MailThreadQuery(
     search = search,
     cursor = cursor,
     includeSubprojects = includeSubprojects,
+    spaceProject = spaceProject?.project?.toDomain(),
 )
 
 internal fun MailAccount.toChip() = MailMailboxChip(id, name)

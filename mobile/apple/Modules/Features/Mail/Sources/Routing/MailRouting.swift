@@ -27,6 +27,9 @@ public protocol MailRouting: AnyObject {
 
     /// The Files item of a saved attachment, which previews the file and hands it to other apps.
     func showFile(fileItemId: String)
+
+    /// A project, a task or a file of a space, opened in that space.
+    func showInSpace(_ item: MailSpaceItem)
 }
 
 /// A router for previews: it goes nowhere.
@@ -49,4 +52,6 @@ final class PreviewMailRouter: MailRouting {
     func showTask(taskId: String) {}
 
     func showFile(fileItemId: String) {}
+
+    func showInSpace(_ item: MailSpaceItem) {}
 }

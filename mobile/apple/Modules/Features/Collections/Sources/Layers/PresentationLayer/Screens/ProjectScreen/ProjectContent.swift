@@ -5,8 +5,9 @@ import SwiftUI
 
 /// The layout of a project over the generic item, as the diary lays out a day: sections straight on the page. Its
 /// title is in the navigation bar and everything else the project has is in its settings. The page holds the entry to
-/// its tasks, the projects below it, the collections that can point at it, and its notes edited in place. The tasks,
-/// the mail and the agent are screens of other features, reached through the router.
+/// its tasks, on a project of a space its owner's mail linked to it, the projects below it, the collections that can
+/// point at it, and its notes edited in place. The tasks, the mail and the agent are screens of other features, reached
+/// through the router.
 struct ProjectContent: View {
 
     // MARK: - Dependencies
@@ -47,6 +48,13 @@ struct ProjectContent: View {
                     identifier: CollectionsIdentifiers.projectTasks,
                     open: { show(.tasks) }
                 )
+                if state.ownsSpace {
+                    ProjectLinkHeading(
+                        title: "project.linkedMail",
+                        identifier: CollectionsIdentifiers.projectLinkedMail,
+                        open: { show(.linkedMail) }
+                    )
+                }
                 relatedSection
                 contentSection
                 AttributionSection(state: state)
@@ -153,6 +161,30 @@ private extension ProjectContent {
                 folds += 1
                 if isOpen == section.isOpenByDefault { flipped.remove(section) } else { flipped.insert(section) }
             }
+        )
+    }
+}
+
+// MARK: - Preview
+#Preview("Project of an owned space") {
+    let header = ItemHeader(
+        itemId: "p1",
+        databaseId: "projects",
+        databaseKey: "projects",
+        databaseName: "Projects",
+        icon: nil,
+        color: nil,
+        title: "Garden"
+    )
+    NavigationStack {
+        ProjectContent(
+            state: ItemState(phase: .content, header: header, inSpace: true, ownsSpace: true),
+            header: header,
+            send: { _ in },
+            show: { _ in },
+            makeNote: { _ in ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .content, maxIndent: 6)) },
+            noteFocus: NoteEditorFocus(),
+            isShowingSettings: .constant(false)
         )
     }
 }

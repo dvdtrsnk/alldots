@@ -27,6 +27,7 @@ import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
 import cz.alldots.app.data.HttpMailRepository
+import cz.alldots.app.data.HttpMailSpaceRepository
 import cz.alldots.app.data.HttpOverviewRepository
 import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSearchRepository
@@ -43,6 +44,7 @@ import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.LoadPlaceholderItem
 import cz.alldots.app.domain.LoadPlaceholderItems
+import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailThreadListCache
 import cz.alldots.app.domain.MailThreadQuery
 import cz.alldots.app.domain.NoMailThreadListCache
@@ -331,7 +333,13 @@ class HomeSDK(
     val invitees: InviteeSDK = InviteeSDK(InviteeViewModelFactory(work.people, work.mailboxes))
 
     /** The mail screens: the thread list, a thread, writing a message, the mailboxes and the accounts. */
-    val mail: MailSDK = MailSDK(auth.api, syncChanges, threadLists, undo)
+    val mail: MailSDK = MailSDK(
+        auth.api,
+        syncChanges,
+        threadLists,
+        undo,
+        MailSpaceSharing(spacesRepository, HttpMailSpaceRepository(auth.api)) { spaceId -> space(spaceId).catalog },
+    )
 
     /** The mail signals of a project: which people, domains and keywords mark its threads. */
     val mailSignals: MailSignalsSDK = MailSignalsSDK(auth.api)

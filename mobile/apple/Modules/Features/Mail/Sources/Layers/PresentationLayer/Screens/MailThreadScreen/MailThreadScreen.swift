@@ -4,7 +4,8 @@ import SwiftUI
 
 /// One thread: who it is with and which company and project it belongs to, the messages (the last one open, a body the
 /// server holds only at the mail provider fetched when its message opens), the tasks made from it, the reply Semp
-/// prepared and the buttons to answer it. Flagging, archiving and deleting sit in the toolbar.
+/// prepared and the buttons to answer it. Flagging, archiving and deleting sit in the toolbar. A person who owns a
+/// space can link the thread to a project there, and make tasks and copy attachments into it.
 struct MailThreadScreen: View {
 
     // MARK: - Dependencies
@@ -29,8 +30,14 @@ struct MailThreadScreen: View {
                 Text("mail.failure.title", bundle: .module),
                 isPresented: actionFailed,
                 actions: { dismissButton },
-                message: { Text(MailRefusal.actionMessage(for: viewModel.state.actionRefusal)) }
+                message: { Text(verbatim: failureMessage) }
             )
+            .sheet(isPresented: sheet(viewModel.state.space.picker != nil, close: .closePicker)) {
+                MailSpacePickerSheet(state: viewModel.state.space) { viewModel.send(.space($0)) }
+            }
+            .sheet(isPresented: sheet(viewModel.state.space.taskForm != nil, close: .closeTaskForm)) {
+                MailSpaceTaskSheet(state: viewModel.state.space) { viewModel.send(.space($0)) }
+            }
             .onChange(of: viewModel.closeRequests) { dismiss() }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MailIdentifiers.threadScreen)
@@ -55,10 +62,10 @@ private extension MailThreadScreen {
     var thread: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
-                MailThreadHeader(state: viewModel.state)
+                MailThreadHeader(state: viewModel.state) { viewModel.send($0) }
                 VStack(spacing: 0) {
                     ForEach(viewModel.state.messages) { message in
-                        MailMessageCard(message: message) { viewModel.send($0) }
+                        MailMessageCard(message: message, copiesToSpace: copiesToSpace) { viewModel.send($0) }
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier(MailIdentifiers.messagePrefix + message.emailId)
                         if message.id != viewModel.state.messages.last?.id { Divider().padding(.leading, 62) }
@@ -71,6 +78,7 @@ private extension MailThreadScreen {
                     open: { viewModel.send(.open(.task(taskId: $0))) },
                     add: { viewModel.send(.addTask) }
                 )
+                MailSpaceTaskSection(state: viewModel.state.space) { viewModel.send($0) }
                 if viewModel.state.draft != nil || viewModel.state.sentFrom != nil {
                     MailSempDraftCard(state: viewModel.state) { viewModel.send($0) }
                 }
@@ -136,6 +144,19 @@ private extension MailThreadScreen {
         Button(role: .cancel) { viewModel.send(.dismissFailure) } label: { Text("state.ok", bundle: .module) }
     }
 
+    /// Whether the attachments can be copied into a space: the thread is linked to a project the space still has.
+    var copiesToSpace: Bool { viewModel.state.space.link?.usable == true }
+
+    /// Why what the person did failed: the reason of a write into a space, else the one of the thread's own action.
+    var failureMessage: String {
+        viewModel.state.space.failure?.message ?? MailRefusal.actionMessage(for: viewModel.state.actionRefusal)
+    }
+
+    /// A sheet the shared state holds open while `isOpen`; closing it by hand sends `close`.
+    func sheet(_ isOpen: Bool, close: MailThreadSpaceAction) -> Binding<Bool> {
+        Binding(get: { isOpen }, set: { if !$0 { viewModel.send(.space(close)) } })
+    }
+
     var actionFailed: Binding<Bool> {
         Binding(get: { viewModel.state.actionFailed }, set: { if !$0 { viewModel.send(.dismissFailure) } })
     }
@@ -147,6 +168,17 @@ private extension MailThreadScreen {
         MailThreadScreen(
             viewModel: MailThreadViewModel(
                 model: ScriptedMailThreadScreenModel(state: PreviewMail.thread),
+                router: PreviewMailRouter()
+            )
+        )
+    }
+}
+
+#Preview("Linked to a space") {
+    NavigationStack {
+        MailThreadScreen(
+            viewModel: MailThreadViewModel(
+                model: ScriptedMailThreadScreenModel(state: PreviewMail.linkedThread),
                 router: PreviewMailRouter()
             )
         )

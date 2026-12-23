@@ -9,7 +9,8 @@ public enum MailListBox: Equatable, Hashable, Sendable {
 }
 
 /// The thread list a screen starts with: everything of the person, or the threads of a project, a folder. The list of
-/// a project holds the threads of its subprojects too unless `includeSubprojects` is false.
+/// a project holds the threads of its subprojects too unless `includeSubprojects` is false. `spaceProject` starts with
+/// the threads linked to that project of a space, instead of those of a `projectId`.
 public struct MailListStart: Equatable, Hashable, Sendable {
 
     public var projectId: String?
@@ -17,19 +18,22 @@ public struct MailListStart: Equatable, Hashable, Sendable {
     public var mailboxId: String?
     public var folderId: String?
     public var includeSubprojects: Bool
+    public var spaceProject: MailSpaceProjectRef?
 
     public init(
         projectId: String? = nil,
         box: MailListBox = .inbox,
         mailboxId: String? = nil,
         folderId: String? = nil,
-        includeSubprojects: Bool = true
+        includeSubprojects: Bool = true,
+        spaceProject: MailSpaceProjectRef? = nil
     ) {
         self.projectId = projectId
         self.box = box
         self.mailboxId = mailboxId
         self.folderId = folderId
         self.includeSubprojects = includeSubprojects
+        self.spaceProject = spaceProject
     }
 }
 

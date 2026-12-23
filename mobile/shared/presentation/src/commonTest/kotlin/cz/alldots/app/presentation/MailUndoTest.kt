@@ -21,6 +21,7 @@ class MailUndoTest : MainDispatcherTest() {
         ScriptedMailboxRepository(),
         mail,
         mail,
+        mailSpaces(),
         undo = undo,
     )
 

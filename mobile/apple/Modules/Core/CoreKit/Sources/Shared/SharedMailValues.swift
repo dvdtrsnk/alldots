@@ -29,7 +29,8 @@ extension MailListStart {
             box: MailListBox(start.box),
             mailboxId: start.mailboxId,
             folderId: start.folderId,
-            includeSubprojects: start.includeSubprojects
+            includeSubprojects: start.includeSubprojects,
+            spaceProject: start.spaceProject.map(MailSpaceProjectRef.init)
         )
     }
 
@@ -39,7 +40,8 @@ extension MailListStart {
             box: box.shared,
             mailboxId: mailboxId,
             folderId: folderId,
-            includeSubprojects: includeSubprojects
+            includeSubprojects: includeSubprojects,
+            spaceProject: spaceProject?.shared
         )
     }
 }

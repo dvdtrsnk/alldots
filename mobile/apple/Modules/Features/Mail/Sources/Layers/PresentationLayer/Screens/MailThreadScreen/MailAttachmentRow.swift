@@ -4,13 +4,15 @@ import SwiftUI
 
 /// A file of a message: the type, the name, the size and the project it is stored under, with Save to Files while it
 /// has no Files item and Open once it has one. A save in progress shows its progress, a failed one says why and can be
-/// asked for again.
+/// asked for again. On a linked thread the copy into the space has a line of its own under them.
 struct MailAttachmentRow: View {
 
     // MARK: - Dependencies
     let file: MailAttachmentItem
+    let copiesToSpace: Bool
     let save: () -> Void
-    let open: (String) -> Void
+    let copy: () -> Void
+    let open: (MailThreadTarget) -> Void
 
     // MARK: - Body
     var body: some View {
@@ -31,6 +33,7 @@ struct MailAttachmentRow: View {
                     .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(MailIdentifiers.attachmentFailurePrefix + file.attachmentId)
             }
+            if copiesToSpace { MailAttachmentCopyRow(file: file, copy: copy, open: { open(.inSpace($0)) }) }
         }
         .padding(Theme.Spacing.small)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
@@ -56,7 +59,7 @@ private extension MailAttachmentRow {
     @ViewBuilder var action: some View {
         if let fileItemId = file.fileItemId {
             VStack(alignment: .trailing, spacing: 2) {
-                Button { open(fileItemId) } label: { Text("mail.attachment.open", bundle: .module) }
+                Button { open(.file(fileItemId: fileItemId)) } label: { Text("mail.attachment.open", bundle: .module) }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .accessibilityIdentifier(MailIdentifiers.attachmentOpenPrefix + file.attachmentId)

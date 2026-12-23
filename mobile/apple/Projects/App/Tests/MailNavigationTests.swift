@@ -66,6 +66,28 @@ final class MailNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testWhatAThreadHasInASpaceOpensInThatSpaceOverTheThread() {
+        let context = NavigationContext()
+        let overview = MailStackSpy()
+        context.register(overview, for: .overview)
+        let router = AppMailRouter(context: context, tab: .overview)
+        router.showInSpace(MailSpaceItem(kind: .project, spaceId: "s1", itemId: "p1"))
+        router.showInSpace(MailSpaceItem(kind: .task, spaceId: "s1", itemId: "k1"))
+        router.showInSpace(MailSpaceItem(kind: .file, spaceId: "s1", itemId: "f1"))
+        XCTAssertEqual(
+            overview.pushed,
+            [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1")]
+        )
+        XCTAssertEqual(
+            overview.sheets,
+            [
+                .details(ItemDetailsTarget(kind: .task, id: "k1", tab: .overview, space: "s1")),
+                .itemSheet(itemId: "f1", databaseKey: "files", tab: .overview, space: "s1")
+            ]
+        )
+    }
+
+    @MainActor
     func testTheContextShowsAllMailAndTheMailOfAProjectOnTheStackOfATab() {
         let context = NavigationContext()
         let journal = MailStackSpy()

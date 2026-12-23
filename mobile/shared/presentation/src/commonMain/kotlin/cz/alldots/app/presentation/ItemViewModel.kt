@@ -49,7 +49,7 @@ class ItemViewModel internal constructor(
     private val access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
-    ItemState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
+    ItemState().inSpaceOf(access, access?.readOnly?.value == true),
 ) {
     private var readOnly = access?.readOnly?.value == true
     private var detail: ItemDetail? = null
@@ -71,6 +71,7 @@ class ItemViewModel internal constructor(
             readOnly = only
             update { s -> s.copy(fields = fieldsOf(s.fields)) }
         }
+        followRole(access) { update { it } }
         reloadOnChanges(changes) { onAction(ItemAction.Refresh) }
         finishWhenSwitchedOff(
             switchedOff,
@@ -82,14 +83,18 @@ class ItemViewModel internal constructor(
     }
 
     override val lifelong: (ItemState) -> ItemState
-        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+        get() = { state -> state.inSpaceOf(access, readOnly) }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: ItemAction) {
         if (isClosed) return
         if (readOnly && action.editsOthers()) return
         when (action) {
             ItemAction.Retry -> load(quiet = false)
-            ItemAction.Refresh -> load(quiet = true)
+            ItemAction.Refresh -> {
+                load(quiet = true)
+                if (access != null) viewModelScope.launch { access.refresh() }
+            }
             ItemAction.DismissWriteFailure -> update { it.copy(writeFailure = null, choiceFailure = null) }
             is ItemAction.Edit -> edit(action)
             is ItemAction.Picker -> picker.handle(action)
@@ -268,3 +273,7 @@ private fun ItemAction.editsOthers(): Boolean = when (this) {
 /** The user ids an item names: the members of its member properties, its creator and who last changed it. */
 private fun CollectionItem.mentionedUsers(): List<String> =
     values.values.filterIsInstance<FieldValue.Members>().flatMap { it.userIds } + listOfNotNull(createdBy, lastEditedBy)
+
+/** [this] as the item of the space of [access] shows it, or of the personal tenant for `null`. */
+private fun ItemState.inSpaceOf(access: SpaceAccess?, readOnly: Boolean) =
+    copy(inSpace = access != null, ownsSpace = access?.owner?.value == true, readOnly = readOnly)

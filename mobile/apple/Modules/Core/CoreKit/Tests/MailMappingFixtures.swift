@@ -17,7 +17,8 @@ extension XCTestCase {
         facets: SharedSDK.MailFacetsState = SharedSDK.MailFacetsState(phase: .idle, projectTotal: 0, projects: []),
         remoteSearch: SharedSDK.MailRemoteSearchSummary? = nil,
         actionRefusal: SharedSDK.MailRefusal? = nil,
-        includeSubprojects: Bool = true
+        includeSubprojects: Bool = true,
+        spaceProject: SharedSDK.MailSpaceProjectView? = nil
     ) -> SharedSDK.MailThreadsState {
         SharedSDK.MailThreadsState(
             phase: phase,
@@ -34,6 +35,7 @@ extension XCTestCase {
             projectId: "p1",
             projectName: "Web",
             includeSubprojects: includeSubprojects,
+            spaceProject: spaceProject,
             mailboxes: [SharedSDK.MailMailboxChip(id: "m1", name: "Gmail")],
             reauthorization: [SharedSDK.MailAccountNotice(id: "m2", name: "Outlook", since: "2026-10-19T09:12:00Z")],
             facets: facets,
@@ -63,12 +65,14 @@ extension XCTestCase {
         fileItemId: String? = nil,
         savePhase: SharedSDK.MailAttachmentSavePhase = .idle,
         saveFailure: SharedSDK.FailureKind? = nil,
-        saveUnavailable: SharedSDK.MailContentUnavailable? = nil
+        saveUnavailable: SharedSDK.MailContentUnavailable? = nil,
+        spaceCopy: SharedSDK.MailAttachmentCopy = SharedSDK.MailAttachmentCopy(phase: .idle, item: nil, failure: nil)
     ) -> SharedSDK.MailAttachmentItem {
         SharedSDK.MailAttachmentItem(
             attachmentId: "a1", filename: "a.pdf", contentType: "application/pdf", byteSize: 840,
             project: SharedSDK.MailLinkedValue(text: "Web", link: link), fileItemId: fileItemId,
-            savePhase: savePhase, saveFailure: saveFailure, saveUnavailable: saveUnavailable
+            savePhase: savePhase, saveFailure: saveFailure, saveUnavailable: saveUnavailable,
+            spaceCopy: spaceCopy
         )
     }
 
@@ -82,7 +86,8 @@ extension XCTestCase {
         sendPhase: SharedSDK.MailSendPhase = .idle,
         sendFailure: SharedSDK.FailureKind? = nil,
         sendRefusal: SharedSDK.MailRefusal? = nil,
-        actionRefusal: SharedSDK.MailRefusal? = nil
+        actionRefusal: SharedSDK.MailRefusal? = nil,
+        space: SharedSDK.MailThreadSpaceState? = nil
     ) -> SharedSDK.MailThreadState {
         SharedSDK.MailThreadState(
             phase: phase,
@@ -109,7 +114,30 @@ extension XCTestCase {
             acting: true,
             creatingTask: true,
             actionFailed: true,
-            actionRefusal: actionRefusal
+            actionRefusal: actionRefusal,
+            space: space ?? threadSpace()
+        )
+    }
+
+    func threadSpace(
+        spaces: [SharedSDK.ShareSpace] = [],
+        link: SharedSDK.MailSpaceProjectView? = nil,
+        writingLink: Bool = false,
+        picker: SharedSDK.MailSpacePicker? = nil,
+        creatingTask: Bool = false,
+        taskForm: SharedSDK.MailSpaceTaskForm? = nil,
+        madeTask: SharedSDK.MailSpaceMadeTask? = nil,
+        failure: SharedSDK.MailSpaceFailure? = nil
+    ) -> SharedSDK.MailThreadSpaceState {
+        SharedSDK.MailThreadSpaceState(
+            spaces: spaces,
+            link: link,
+            writingLink: writingLink,
+            picker: picker,
+            creatingTask: creatingTask,
+            taskForm: taskForm,
+            madeTask: madeTask,
+            failure: failure
         )
     }
 

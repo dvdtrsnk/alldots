@@ -11,6 +11,10 @@ enum MailIdentifiers {
     static let threadsCompose = "mail.threads.compose"
     static let threadsReauth = "mail.threads.reauth"
     static let threadsRemoteSearch = "mail.threads.remoteSearch"
+    /// The chip of the project the list is narrowed to.
+    static let threadsProject = "mail.threads.project"
+    /// The chip of the project of a space whose linked threads the list holds.
+    static let threadsSpaceProject = "mail.threads.spaceProject"
     static let filterSheet = "mail.filter.sheet"
     static let filterClear = "mail.filter.clear"
     static let filterDone = "mail.filter.done"
@@ -37,6 +41,34 @@ enum MailIdentifiers {
     static let reply = "mail.thread.reply"
     static let replyAll = "mail.thread.replyAll"
     static let forward = "mail.thread.forward"
+
+    /// The project of a space the thread is linked to, with the menu that opens, changes and removes the link.
+    static let spaceLink = "mail.thread.space.link"
+    static let spaceLinkAdd = "mail.thread.space.link.add"
+    static let spaceLinkOpen = "mail.thread.space.link.open"
+    static let spaceLinkChange = "mail.thread.space.link.change"
+    static let spaceLinkRemove = "mail.thread.space.link.remove"
+    static let spacePicker = "mail.thread.space.picker"
+    static let spacePickerClose = "mail.thread.space.picker.close"
+    static let spacePickerSpace = "mail.thread.space.picker.space"
+    /// Followed by the project id.
+    static let spacePickerProjectPrefix = "mail.thread.space.picker.project."
+    static let spaceFailure = "mail.thread.space.failure"
+    static let spaceTaskAdd = "mail.thread.space.task.add"
+    /// The task made last in the space, which it opens.
+    static let spaceTaskMade = "mail.thread.space.task.made"
+    static let spaceTaskSheet = "mail.thread.space.task.sheet"
+    static let spaceTaskClose = "mail.thread.space.task.close"
+    static let spaceTaskName = "mail.thread.space.task.name"
+    static let spaceTaskNotice = "mail.thread.space.task.notice"
+    static let spaceTaskHasDay = "mail.thread.space.task.hasDay"
+    static let spaceTaskDay = "mail.thread.space.task.day"
+    static let spaceTaskCreate = "mail.thread.space.task.create"
+    /// Each followed by the attachment id: the copy of an attachment into the space.
+    static let attachmentCopyPrefix = "mail.thread.attachment.copy."
+    static let attachmentCopyingPrefix = "mail.thread.attachment.copying."
+    static let attachmentCopyOpenPrefix = "mail.thread.attachment.copyOpen."
+    static let attachmentCopyFailurePrefix = "mail.thread.attachment.copyFailure."
 
     static let composeScreen = "mail.compose.screen"
     static let composeCancel = "mail.compose.cancel"

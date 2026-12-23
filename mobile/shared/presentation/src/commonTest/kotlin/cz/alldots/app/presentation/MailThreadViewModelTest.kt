@@ -25,7 +25,8 @@ class MailThreadViewModelTest : MainDispatcherTest() {
     private fun viewModel(
         mail: ScriptedMailRepository = ScriptedMailRepository(),
         drafts: ScriptedMailDraftRepository = ScriptedMailDraftRepository(),
-    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail).threadViewModel("t1")
+    ) = MailViewModelFactory(mail, mail, drafts, ScriptedMailboxRepository(), mail, mail, mailSpaces())
+        .threadViewModel("t1")
 
     private val withDraft = mailDetail(
         messages = listOf(

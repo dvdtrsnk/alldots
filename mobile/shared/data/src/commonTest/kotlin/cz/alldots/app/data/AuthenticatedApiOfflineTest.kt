@@ -5,6 +5,10 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.EventMergeOutcome
 import cz.alldots.app.domain.EventShareOutcome
+import cz.alldots.app.domain.MailSpaceItemRef
+import cz.alldots.app.domain.MailSpaceOutcome
+import cz.alldots.app.domain.MailSpaceProject
+import cz.alldots.app.domain.MailSpaceTask
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedEvent
@@ -34,6 +38,9 @@ import kotlin.test.assertTrue
 private const val RENAME = "PATCH /api/items/e1"
 private const val ATTACH = "POST /api/events/e1/attach-to-space"
 private const val ACCEPT = "POST /api/calendar/merge-proposals/m1/accept"
+private const val MAIL_LINK = "/api/mail/threads/th1/space-project"
+private const val MAIL_TASK = "POST /api/mail/threads/th1/space-tasks"
+private const val MAIL_COPY = "POST /api/mail/messages/m1/attachments/a1/copy-to-space"
 private const val SPACE_EVENT = """{"spaceId":"s1","eventId":"space-e1"}"""
 
 /** A queued route the device does not show from the queue, so it is sent directly while online. */
@@ -268,14 +275,34 @@ class AuthenticatedApiOfflineTest {
         assertTrue(listCacheDirectory(directory).isEmpty())
     }
 
-    /** A request that moves the event `e1` out of the personal calendar, what it is answered and how it is made. */
-    private class Move(val request: String, val done: Any, val make: suspend (AuthenticatedApi) -> RepositoryResult<*>)
+    /**
+     * A write that needs the server's own answer (it moves the event `e1` out of the personal calendar, or puts mail
+     * into a space), what it comes to, how it is made and what the server answers it.
+     */
+    private class Move(
+        val request: String,
+        val done: Any,
+        val answer: String = SPACE_EVENT,
+        val make: suspend (AuthenticatedApi) -> RepositoryResult<*>,
+    )
+
+    private val spaceProject = MailSpaceProject("s1", "p1")
 
     private val moves = listOf(
         Move(ATTACH, EventShareOutcome.Shared(SharedEvent("s1", "space-e1"))) { share(it) },
         Move(ACCEPT, EventMergeOutcome.Merged(SharedEvent("s1", "space-e1"))) {
             HttpEventMergeRepository(it).accept("m1")
         },
+        Move("PUT $MAIL_LINK", MailSpaceOutcome.Done(Unit)) { HttpMailSpaceRepository(it).link("th1", spaceProject) },
+        Move("DELETE $MAIL_LINK", MailSpaceOutcome.Done(Unit)) { HttpMailSpaceRepository(it).unlink("th1") },
+        Move(MAIL_TASK, MailSpaceOutcome.Done(MailSpaceItemRef("s1", "k1")), """{"spaceId":"s1","taskId":"k1"}""") {
+            HttpMailSpaceRepository(it).createTask("th1", spaceProject, MailSpaceTask("Call", null, "key-1"))
+        },
+        Move(
+            MAIL_COPY,
+            MailSpaceOutcome.Done(MailSpaceItemRef("s1", "f1")),
+            """{"spaceId":"s1","fileItemId":"f1"}""",
+        ) { HttpMailSpaceRepository(it).copyAttachment("m1", "a1", spaceProject) },
     )
 
     private suspend fun share(api: AuthenticatedApi, event: String = "e1") =
@@ -286,12 +313,12 @@ class AuthenticatedApiOfflineTest {
         assertIs<ApiResponse.Success>(answer)
     }
 
-    /** Runs [test] for a share and for an accepted merge, each over a server and a device that hold nothing yet. */
+    /** Runs [test] for each of [moves] over a server and a device that hold nothing yet. */
     private suspend fun TestScope.eachMove(test: suspend (Move, OfflineLayer, AuthenticatedApi) -> Unit) {
         moves.forEach { move ->
             requests.clear()
             answers.clear()
-            answers[move.request] = HttpStatusCode.OK to SPACE_EVENT
+            answers[move.request] = HttpStatusCode.OK to move.answer
             reachable = true
             val layer = OfflineLayer(
                 OfflineStore(newTestDirectory(), StandardTestDispatcher(testScheduler)),
@@ -304,7 +331,7 @@ class AuthenticatedApiOfflineTest {
     private val refusals = listOf(HttpStatusCode.BadRequest, HttpStatusCode.Forbidden, HttpStatusCode.NotFound)
     private val backoffs = listOf(HttpStatusCode.ServiceUnavailable, HttpStatusCode.TooManyRequests)
 
-    @Test fun `with nothing waiting a share and an accepted merge go out at once`() = runTest {
+    @Test fun `with nothing waiting a write that needs the server's own answer goes out at once`() = runTest {
         eachMove { move, _, api ->
             val started = currentTime
 

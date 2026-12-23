@@ -60,6 +60,7 @@ extension SharedMailThreadsScreenModel {
             projectId: state.projectId,
             projectName: state.projectName,
             includeSubprojects: state.includeSubprojects,
+            spaceProject: state.spaceProject.map(MailSpaceProjectView.init),
             mailboxes: state.mailboxes.map { MailMailboxChip(id: $0.id, name: $0.name) },
             reauthorization: state.reauthorization.map { MailAccountNotice(id: $0.id, name: $0.name, since: $0.since) },
             facets: facets(state.facets),
