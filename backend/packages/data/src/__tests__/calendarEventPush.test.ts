@@ -1327,7 +1327,14 @@ describe("the page of an occurrence of a synced series", () => {
           changeSeries(fake, { exceptionDates: ["2026-12-04T08:00"] });
         },
       },
-    ])("sends the restore of a day excluded by $by, although the series lacks it", async ({ exclude }) => {
+      {
+        by: "the provider, whose rule ends before the day",
+        exclude: async (fake: FakeCalendarProvider, _accountId: string, pageId: string) => {
+          await trash(pageId);
+          changeSeries(fake, { recurrenceRule: "FREQ=WEEKLY;BYDAY=FR;UNTIL=20261127T070000Z" });
+        },
+      },
+    ])("sends the restore of a day taken out by $by, although the series lacks it", async ({ exclude }) => {
       const fake = provider();
       const { accountId, pageId } = await seriesAndPage(fake);
       await exclude(fake, accountId, pageId);
@@ -1343,14 +1350,17 @@ describe("the page of an occurrence of a synced series", () => {
       expect(await liveEventsNamed("Weekly")).toContain(pageId);
     });
 
-    it("tells the change of a restored day whose series is gone after its push was refused, and settles it", async () => {
+    it.each([
+      { what: "with a change of its own", change: move },
+      { what: "that differs from its series in nothing", change: async () => undefined },
+    ])("tells once that a refused restore $what is lost with its series, and settles it", async ({ change }) => {
       const fake = provider();
       const { accountId, pageId } = await seriesAndPage(fake);
       await trash(pageId);
       await runPush(pageId, fake);
       await runPass(accountId, fake);
       await restore(pageId);
-      await move(pageId);
+      await change(pageId);
       expect(await refusedPush(pageId, fake)).toEqual(WAITS);
       fake.deleteEvent("family", "weekly");
       await runPass(accountId, fake);
@@ -1375,11 +1385,19 @@ describe("the page of an occurrence of a synced series", () => {
       expect(await pushState(pageId)).toMatchObject({ status: "pending", attempts: 1 });
     });
 
-    it("does not send a cancellation that would delete the provider's exception another Event here has by now", async () => {
+    it.each([
+      { sent: "for the first time", before: async () => undefined },
+      {
+        sent: "after a refusal",
+        before: async (pageId: string, fake: FakeCalendarProvider) => {
+          expect(await refusedPush(pageId, fake)).toEqual(WAITS);
+        },
+      },
+    ])("does not send, $sent, a cancellation that would delete another Event's exception", async ({ before }) => {
       const fake = provider();
       const { accountId, pageId } = await seriesAndPage(fake);
       await trash(pageId);
-      expect(await refusedPush(pageId, fake)).toEqual(WAITS);
+      await before(pageId, fake);
       fake.putEvent(
         "family",
         remoteEvent("weekly@2026-12-04T08:00", {
@@ -1390,11 +1408,13 @@ describe("the page of an occurrence of a synced series", () => {
       changeSeries(fake, {});
       await runPass(accountId, fake);
       const other = await eventOf("weekly@2026-12-04T08:00");
+      const exception = structuredClone(fake.event("family", "weekly@2026-12-04T08:00"));
 
       expect(await runPush(pageId, fake)).toEqual({ kind: "conflict" });
 
       expect(await pushState(pageId)).toMatchObject({ status: "conflict", last_error_code: "remoteConflict" });
       expect(writeCount(fake)).toBe(0);
+      expect(fake.event("family", "weekly@2026-12-04T08:00")).toEqual(exception);
       expect(other).not.toBe(pageId);
       expect(await eventOf("weekly@2026-12-04T08:00")).toBe(other);
     });

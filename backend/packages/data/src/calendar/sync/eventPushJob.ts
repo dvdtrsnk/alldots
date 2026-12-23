@@ -172,13 +172,15 @@ type Plan =
   | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; day: string; fields: RemoteEventFields }
   /**
    * The provider took the day of a changed occurrence off the series, or the series away, while the change waited:
-   * `overwritten` are the fields it changed, `version` that of the series here.
+   * `overwritten` are the fields it changed, `version` that of the series here. `restored`: the change is the restore
+   * of the day, which is lost also when it changed no field.
    */
   | {
       kind: "lostDay";
       endpoint: Endpoint;
       name: string | null;
       overwritten: RemoteEventFieldKey[];
+      restored: boolean;
       version: string | null;
     };
 
@@ -434,6 +436,7 @@ async function planPush(
         endpoint: targetEndpoint,
         name: fields.name,
         overwritten: lostOccurrenceFields(fields, former, tenantZone, item),
+        restored: lastErrorCode === RESTORED_DAY_REFUSED_PUSH_CODE,
         version,
       };
     }
@@ -647,11 +650,13 @@ async function waitForSeries(context: PushContext, endpoint: Endpoint): Promise<
 /** Ends the push of a change whose day the provider took away with nothing sent, and tells what it lost. */
 async function loseDay(
   context: PushContext,
-  { endpoint, name, overwritten, version }: Extract<Plan, { kind: "lostDay" }>,
+  { endpoint, name, overwritten, restored, version }: Extract<Plan, { kind: "lostDay" }>,
 ): Promise<CalendarEventPushResult> {
   const current = await storeResult(context, endpoint.account.accountItemId, async (client, isCurrent) => {
     if (!isCurrent) return null;
-    if (overwritten.length > 0) await notifyOverwritten(client, context, endpoint, name, `deleted:${version ?? ""}`);
+    if (restored || overwritten.length > 0) {
+      await notifyOverwritten(client, context, endpoint, name, `deleted:${version ?? ""}`);
+    }
     return "sent";
   });
   return current ? { kind: "merged", overwritten } : { kind: "superseded" };

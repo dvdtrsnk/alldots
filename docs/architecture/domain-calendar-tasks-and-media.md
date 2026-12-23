@@ -1186,7 +1186,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   finds what changed. The next applied pass queues the push again, and the write is built from the series as stored
   then. When the series lacks the day by then (`hasOccurrenceAt`) or is gone, nothing is sent: a cancellation is done,
   and a change is settled with the `calendar_change_overwritten` notification. The restore of a day (`restoredDay`,
-  `restoredDayRefused` once refused) is sent all the same while there is a series, also when that lacks the day. A
+  `restoredDayRefused` once refused) is sent all the same while there is a series, also when that lacks the day; with the
+  series gone it is told and settled as a change is, also when the day differs from its series in nothing. A
   cancellation is a `conflict`, with nothing sent, when another live Event here holds the provider's exception of that
   day, which it would delete. A newer version stored for the series starts the count of its waiting days again, so any
   number of them gets through; the fifth refusal without one is a `conflict`, and a provider failure since the first
