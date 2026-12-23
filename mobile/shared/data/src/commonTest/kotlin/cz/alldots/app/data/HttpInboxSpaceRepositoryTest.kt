@@ -99,6 +99,11 @@ class HttpInboxSpaceRepositoryTest {
                 error("validation_failed", """{"field":"status","currentStatus":"rejected"}"""),
                 InboxSpaceRefusal.CARD_CHANGED,
             ),
+            Triple(
+                HttpStatusCode.BadRequest,
+                error("validation_failed", """{"field":"status","currentStatus":null}"""),
+                InboxSpaceRefusal.CARD_CHANGED,
+            ),
         )
         for ((status, body, refusal) in cases) {
             assertEquals(
