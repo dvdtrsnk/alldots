@@ -11,10 +11,10 @@ import type { PushSenders } from "../push/pushSenders.js";
 import { upsertApnsSubscription } from "../push/pushSubscriptionsStore.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
-import { boundEventWorlds, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
-// What the push of a change the member's calendar overwrote tells the app: which Event, in which calendar, and for an
+// What the member is told of a change their calendar overwrote or deleted: which Event, in which calendar, and for an
 // Event of a space also which space, since the notification lives in the member's personal tenant.
 
 let admin: Pool;
@@ -131,4 +131,101 @@ it("names no space for a personal Event", async () => {
   ).toEqual({ kind: "merged", overwritten: ["name"] });
 
   expect(await pushedData(eventId)).toEqual({ event_id: eventId, calendar_id: await calendarItemId() });
+});
+
+it("names the same for a change that a pass lost with the event the provider deleted", async () => {
+  const eventId = await worlds.attachRemote(world, member, meeting("deleted", "Meeting"));
+  await worlds.edit(world, member, eventId, { name: "Renamed in the space" });
+  member.fake.deleteEvent("work", "deleted");
+  await worlds.pass(member);
+
+  expect(await pushedData(eventId)).toEqual({
+    event_id: eventId,
+    calendar_id: await calendarItemId(),
+    space_id: world.space,
+  });
+});
+
+/** The Events of the space the member was told a lost change of, by id. */
+async function toldEvents(): Promise<string[]> {
+  const { rows } = await admin.query<{ id: string }>(
+    `SELECT source_id AS id FROM notifications
+      WHERE tenant_id = $1 AND kind = 'calendar_change_overwritten' ORDER BY source_id`,
+    [member.tenantId],
+  );
+  return rows.map((row) => row.id);
+}
+
+/** The space's item of the day of the series, opened when the provider has no exception of it. */
+async function dayOf(seriesId: string, day: string): Promise<string> {
+  const find = async () =>
+    (await worlds.occurrencesOf(seriesId)).find(
+      ({ properties }) => (properties.occurrenceDate ?? String(properties.recurrenceId).slice(0, 10)) === day,
+    )?.id;
+  const existing = await find();
+  if (existing !== undefined) return existing;
+  await worlds.openOccurrence(world, member, seriesId, day);
+  const opened = await find();
+  if (opened === undefined) throw new Error(`The series has no item of ${day}`);
+  return opened;
+}
+
+const FIRST = "2026-12-09";
+const SECOND = "2026-12-16";
+const THIRD = "2026-12-23";
+const OPENED = "2026-12-30";
+
+it("tells every change a cancelled series lost, and no day whose change was none for the provider", async () => {
+  const seriesId = await worlds.attachRemote(world, member, weekly("cancelled"), {
+    others: [
+      exceptionOf("cancelled", FIRST),
+      exceptionOf("cancelled", SECOND),
+      exceptionOf("cancelled", THIRD, { timeZone: null }),
+    ],
+  });
+  const changed = [await dayOf(seriesId, FIRST), await dayOf(seriesId, SECOND)].sort();
+  const zoneAlone = await dayOf(seriesId, THIRD);
+  const neverSent = await dayOf(seriesId, OPENED);
+  for (const id of [...changed, neverSent]) await worlds.edit(world, member, id, { place: "Room B" });
+  // Taken back before its push, so only the zone the day would be sent with differs from the provider's.
+  await worlds.edit(world, member, zoneAlone, { place: "Room B" });
+  await worlds.edit(world, member, zoneAlone, { place: "Room A" });
+  const before = await toldEvents();
+  for (const day of [FIRST, SECOND, THIRD]) member.fake.deleteEvent("work", `cancelled-${day}`);
+  member.fake.deleteEvent("work", "cancelled");
+
+  await worlds.pass(member);
+
+  const told = (await toldEvents()).filter((id) => !before.includes(id));
+  expect(told).toEqual(changed);
+  for (const id of [seriesId, ...changed, zoneAlone, neverSent]) {
+    expect((await worlds.stored(id)).properties.cancelled).toBe(true);
+    await worlds.push(world, member, id);
+  }
+  expect(await toldEvents()).toHaveLength(before.length + changed.length);
+  const statuses = (await worlds.pushes(world)).filter((push) =>
+    [...changed, zoneAlone, neverSent].includes(push.event_item_id),
+  );
+  expect(statuses.map((push) => push.status)).toEqual(["sent", "sent", "sent", "sent"]);
+});
+
+it("cancels a changed day the provider took off the series and tells it, and an unchanged one silently", async () => {
+  const seriesId = await worlds.attachRemote(world, member, weekly("shortened"), {
+    others: [FIRST, SECOND].map((day) => exceptionOf("shortened", day)),
+  });
+  const changed = await dayOf(seriesId, FIRST);
+  const unchanged = await dayOf(seriesId, SECOND);
+  await worlds.edit(world, member, changed, { place: "Room B" });
+  const before = await toldEvents();
+  member.fake.putEvent("work", weekly("shortened", { exceptionDates: [`${FIRST}T09:00`, `${SECOND}T09:00`] }));
+  for (const day of [FIRST, SECOND]) member.fake.deleteEvent("work", `shortened-${day}`);
+
+  await worlds.pass(member);
+  expect((await worlds.stored(unchanged)).properties.cancelled).toBe(true);
+  expect(await worlds.push(world, member, changed)).toMatchObject({ kind: "merged", overwritten: ["place"] });
+  await worlds.pass(member);
+
+  expect((await worlds.stored(changed)).properties.cancelled).toBe(true);
+  expect((await worlds.stored(seriesId)).properties.cancelled ?? false).toBe(false);
+  expect((await toldEvents()).filter((id) => !before.includes(id))).toEqual([changed]);
 });

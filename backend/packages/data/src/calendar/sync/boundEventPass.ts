@@ -5,9 +5,12 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { currentTenantScope, errorName, runDetachedAsSystem, runInTenant } from "@alldots/shared";
-import { lockItemForShare } from "../../chokePoint/itemsStore.js";
+import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { getItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { runAfterCommit, withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
+import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
+import { getSystemTimezone } from "../../systemSettings.js";
 import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import { eventKeepsDetailsPrivate, insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
@@ -23,7 +26,8 @@ import {
   type SpaceEventMatch,
   type UidLookup,
 } from "./boundEventPairing.js";
-import { listAccountWaitingBoundEventPushes } from "./boundEventPushStore.js";
+import { tellCancelledChange, type PushedSpaceEvent } from "./boundEventOverwritten.js";
+import { listAccountWaitingBoundEventPushes, listCancelledBoundEventPushes } from "./boundEventPushStore.js";
 import {
   applyBoundChangeInSpace,
   isLeftBehind,
@@ -68,11 +72,11 @@ export function boundStateKey(
 const seriesKey = (calendarItemId: string, remoteId: string): string => `${calendarItemId}\n${remoteId}`;
 
 /**
- * The provider answered the account's fetches, so the changes of space Events that wait for its sign-in or grant, or for
- * the member's tenant to be active, can reach it: queues their pushes, in one transaction of each space the member
- * belongs to. A push that waits in the queue is one job with it; one that runs holds the lease, which the new job waits
- * for. The pass has written its changes already, so a space that fails is logged and left to the next pass, which finds
- * its pushes still waiting.
+ * After an applied pass: the provider answered the account's fetches, so the changes of space Events that wait for its
+ * sign-in or grant, for the member's tenant to be active, or for the pass to say what became of their deleted remote
+ * event, can go on. Queues their pushes, in one transaction of each space the member belongs to. A push that waits in
+ * the queue is one job with it; one that runs holds the lease, which the new job waits for. The pass has written its
+ * changes already, so a space that fails is logged and left to the next pass, which finds its pushes still waiting.
  */
 export async function resumeWaitingBoundPushes(pool: Pool, { memberUserId, targets }: PreparedPass): Promise<void> {
   if (memberUserId === null) return;
@@ -94,6 +98,70 @@ export async function resumeWaitingBoundPushes(pool: Pool, { memberUserId, targe
         );
       }
     }
+  });
+}
+
+interface CancelledChange {
+  calendarItemId: string;
+  event: PushedSpaceEvent;
+}
+
+/** The lost changes of the space's Events among `eventItemIds` that wait to be told; none once the member left. */
+async function readCancelledChanges(
+  pool: Pool,
+  spaceId: string,
+  memberUserId: string,
+  eventItemIds: readonly string[],
+): Promise<CancelledChange[]> {
+  return runDetachedAsSystem("calendar-bound-sync", () =>
+    runInTenant(spaceId, () =>
+      withTransaction(pool, async (client) => {
+        if ((await getActiveSpaceMembership(client, spaceId, memberUserId)) === null) return [];
+        const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+        const cancelled = await listCancelledBoundEventPushes(client, memberUserId, eventItemIds);
+        if (events === null || cancelled.length === 0) return [];
+        const spaceZone = await getSystemTimezone(client);
+        const changes: CancelledChange[] = [];
+        for (const { eventItemId, calendarItemId, privateDetails } of cancelled) {
+          const item = await getItemById(client, events.id, eventItemId);
+          if (item !== null) changes.push({ calendarItemId, event: { item, privateDetails, spaceZone } });
+        }
+        return changes;
+      }),
+    ),
+  );
+}
+
+/**
+ * Tells the changes of `rows` that were lost when their Events were cancelled and that nothing told: the pass or push
+ * that cancelled them ended before it did, or a push is about to. The pass deletes these states, without which the push
+ * that waits to tell a change no longer knows it.
+ */
+export async function tellLeftCancellations(
+  pool: Pool,
+  input: CalendarSyncApplyInput,
+  passId: string,
+  { memberUserId }: PreparedPass,
+  rows: readonly BoundRemoteEvent[],
+): Promise<PassEnd | null> {
+  const own = ownTenantId();
+  const changes: (CancelledChange & { spaceId: string })[] = [];
+  for (const spaceId of new Set(rows.map((row) => row.spaceTenantId))) {
+    // The state of an exception not stored with its item yet names the member's own tenant.
+    if (memberUserId === null || spaceId === own) continue;
+    const eventIds = rows.filter((row) => row.spaceTenantId === spaceId).map((row) => row.spaceEventId);
+    const cancelled = await readCancelledChanges(pool, spaceId, memberUserId, eventIds);
+    changes.push(...cancelled.map((change) => ({ spaceId, ...change })));
+  }
+  if (changes.length === 0) return null;
+  return withTransaction(pool, async (client): Promise<PassEnd | null> => {
+    const entered = await enterClaimedStep(client, input, passId);
+    if ("kind" in entered) return entered;
+    const { accountItemId, ids } = input;
+    for (const { event, ...calendar } of changes) {
+      await tellCancelledChange(client, { ...calendar, accountItemId, ids }, event);
+    }
+    return null;
   });
 }
 
@@ -212,7 +280,7 @@ function ownTenantId(): string {
 }
 
 /** The state `event` takes over from `row`: what was applied last stays the base, so its differences are applied. */
-function takenOver(row: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
+function takenOver({ gone: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
   const { fields, awaitsMerge } = row.baseSnapshot;
   return {
     ...row,
@@ -265,7 +333,8 @@ async function replaceMaster(
         changes.push({ kind: "update", live, event: override });
         continue;
       }
-      const left = { ...row, baseSnapshot: leftBehindSnapshot(row, event.remoteId) };
+      const { gone: _former, ...kept } = row;
+      const left = { ...kept, baseSnapshot: leftBehindSnapshot(row, event.remoteId) };
       // Without a read of its own, every day of the exception lies in the window, whose excluded days `event` names.
       const read = target.exceptionSeries?.get(row.remoteId);
       const series = read === undefined ? event.fields : read;
@@ -369,6 +438,17 @@ export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
 }
 
 /**
+ * The remote ids among the `ended` states that the provider no longer has although it may never tell it: a push found
+ * them deleted and a later pass left them as they were (`confirmBoundEventsGone`). A mark on an exception stands for its
+ * whole series, which was gone too.
+ */
+export function goneRemoteIds(ended: readonly BoundRemoteEvent[]): string[] {
+  const seriesIdOf = (row: BoundRemoteEvent) => seriesRemoteIdOf(row) ?? row.remoteId;
+  const gone = new Set(ended.filter((row) => row.gone === "confirmed").map(seriesIdOf));
+  return ended.filter((row) => gone.has(seriesIdOf(row))).map((row) => row.remoteId);
+}
+
+/**
  * Exceptions are cancelled before their series. They are set back, created and changed after it, one that is set back
  * before a new one of its day.
  */
@@ -451,6 +531,21 @@ async function isStoredAnew(client: PoolClient, { row }: LiveBoundEvent): Promis
   return current !== undefined && !isDeepStrictEqual(current, row);
 }
 
+/** A pass read the remote event that a push had found deleted: its unchanged state is stored without the mark. */
+async function endGoneMark(
+  pool: Pool,
+  input: CalendarSyncApplyInput,
+  passId: string,
+  live: LiveBoundEvent,
+): Promise<PassEnd | null> {
+  return withTransaction(pool, async (client): Promise<PassEnd | null> => {
+    const entered = await enterClaimedStep(client, input, passId);
+    if ("kind" in entered) return entered;
+    if (!(await isStoredAnew(client, live))) await updateBoundEventRemoteState(client, live.row);
+    return null;
+  });
+}
+
 /**
  * One change of a bound space Event: the space transaction first, then, in the member's tenant under the account's
  * guard, the provider's answer stored with the remote state. A pass repeated after a failure in between writes the same
@@ -473,21 +568,34 @@ export async function applyBoundOperation(
   const isTakenOver = seriesRemoteIdOf(row) !== null && row.etag === null;
   const sameSnapshot =
     change.kind === "update" && !isTakenOver && isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
-  if (sameSnapshot && row.href === change.event.href && row.etag === change.event.etag) return null;
+  const isStored = sameSnapshot && row.href === change.event.href && row.etag === change.event.etag;
+  // One that a push found deleted is back: storing it ends the mark.
+  if (isStored && row.gone === undefined) return null;
   const outcome: BoundSpaceOutcome | null = sameSnapshot
     ? { kind: "applied", spaceEventId: row.spaceEventId }
     : await applyUnlessRefused(pool, pass, change);
-  if (outcome === null) return null;
-  const mergeBase = outcome.kind === "applied" ? outcome.mergeBase : undefined;
-  const isLeft = outcome.kind === "pendingPush" || outcome.kind === "storedAnew";
+  const mergeBase = outcome?.kind === "applied" ? outcome.mergeBase : undefined;
+  const isLeft = outcome?.kind === "pendingPush" || outcome?.kind === "storedAnew";
   if (isLeft || mergeBase !== undefined) pass.heldCalendars.add(target.calendarItemId);
-  if (isLeft) return null;
+  if (outcome === null || isLeft) {
+    return change.kind === "update" && row.gone !== undefined ? endGoneMark(pool, input, passId, change.live) : null;
+  }
+  if (outcome.kind === "ended") {
+    const series = await withTransaction(pool, (client) => listBoundEventRemoteStates(client, [target.calendarItemId]));
+    const rows = series.filter((state) => (seriesRemoteIdOf(state) ?? state.remoteId) === seriesOf(change));
+    const untold = await tellLeftCancellations(pool, input, passId, pass, rows);
+    if (untold !== null) return untold;
+  }
   const passEnd = await withTransaction(pool, async (client): Promise<PassEnd | null> => {
     const entered = await enterClaimedStep(client, input, passId);
     if ("kind" in entered) return entered;
     await lockItemForShare(client, input.ids.calendarsDatabaseId, target.calendarItemId);
     const { calendarItemId } = target;
     if (change.kind === "cancel") {
+      const { accountItemId, ids } = input;
+      const calendar = { ids, calendarItemId, accountItemId, spaceId: change.live.binding.spaceId };
+      const lost = outcome.kind === "applied" ? (outcome.lost ?? []) : [];
+      for (const event of lost) await tellCancelledChange(client, calendar, event);
       await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, row.remoteId);
       return null;
     }

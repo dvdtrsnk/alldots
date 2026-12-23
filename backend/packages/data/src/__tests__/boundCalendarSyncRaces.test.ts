@@ -1155,11 +1155,17 @@ describe("a member's change that waits for its push", () => {
       expect((await propertiesOf(eventId)).name).toBe("Lunch");
     }
 
-    await runQueuedPush(world, a, eventId);
+    const pushed = await runQueuedPush(world, a, eventId);
+    if (result.name === "Lunch") {
+      expect(pushed).toEqual({ kind: "waiting", code: "remoteEventGone" });
+      await worlds.pass(a);
+      await runQueuedPush(world, a, eventId);
+    }
 
     expect(await propertiesOf(eventId)).toMatchObject(result);
     expect(await overwrittenNotices(eventId)).toBe(0);
     expect(putsOf(a)).toBe(0);
+    expect(await worlds.pushes(world)).toEqual([{ event_item_id: eventId, status: "sent" }]);
   });
 
   it("does not lose the provider's change to a push that settles while the pass runs", async () => {
@@ -1472,6 +1478,423 @@ describe("a member's change that waits for its push", () => {
 
     expect(await propertiesOf(eventId)).toMatchObject(ONE);
     expect(b.fake.writes.filter((write) => write.kind !== "get")).toEqual([]);
+  });
+});
+
+describe("a push that meets a deletion its account's pass has not seen", () => {
+  const LUNCH = { icalUid: "lunch@provider.example" };
+  const WAITS = { kind: "waiting", code: "remoteEventGone" };
+
+  /** A space whose editors may change what follows `a`'s calendar. */
+  async function openWorld() {
+    const world = await worlds.newWorld();
+    await worlds.writeThrough(world, world.a, true);
+    return world;
+  }
+
+  /** `a` attached the lunch and `b`, another editor, changed it before a pass of `a`. */
+  async function changedLunch() {
+    const world = await openWorld();
+    const eventId = await worlds.attachRemote(
+      world,
+      world.a,
+      timed("lunch", "Lunch", { timeZone: "Europe/Prague" }, LUNCH),
+    );
+    await worlds.edit(world, world.b, eventId, { name: "Ours" });
+    return { world, eventId };
+  }
+
+  /** The person's provider as a pass sees it that is not told of deletions; `afterFetch` runs once `work` answered. */
+  function withoutDeletions(person: Person, afterFetch?: () => Promise<unknown>): CalendarSyncAdapterRegistry {
+    const adapter = person.fake.adapter();
+    return {
+      imap: () => ({
+        ...adapter,
+        fetchChanges: async (calendar, ...args) => {
+          const changes = await adapter.fetchChanges(calendar, ...args);
+          if (calendar.remoteId === "work") await afterFetch?.();
+          return { ...changes, deletions: [] };
+        },
+      }),
+    };
+  }
+
+  const passWith = (person: Person, adapters: CalendarSyncAdapterRegistry) =>
+    runInTenant(person.tenantId, () =>
+      handleCalendarAccountSyncTask(pool, { accountItemId: person.accountId }, { adapters }),
+    );
+
+  const queuedSyncs = (person: Person) =>
+    count("SELECT count(*)::int AS n FROM graphile_worker.jobs WHERE key = $1", [
+      `calendar-account-sync:${person.accountId}`,
+    ]);
+
+  async function pushState(eventId: string) {
+    const { rows } = await admin.query(
+      "SELECT status, attempts, last_error_code FROM bound_event_push_state WHERE event_item_id = $1",
+      [eventId],
+    );
+    return z
+      .object({ status: z.string(), attempts: z.number(), last_error_code: z.string().nullable() })
+      .parse(rows[0]);
+  }
+
+  async function expectWaits(world: BoundWorld, eventId: string): Promise<void> {
+    expect(await pushState(eventId)).toEqual({ status: "pending", attempts: 0, last_error_code: "remoteEventGone" });
+    expect((await propertiesOf(eventId)).cancelled ?? false).toBe(false);
+    expect((await worlds.bindings(world, eventId)).map((binding) => binding.state)).not.toContain("ended");
+    expect(await overwrittenNotices(eventId)).toBe(0);
+  }
+
+  it("leaves an Event the member moved to another of their calendars live there, for every member", async () => {
+    const world = await openWorld();
+    const { a, b } = world;
+    const eventId = await worlds.attachRemote(world, a, timed("lunch", "Lunch", {}, LUNCH));
+    b.fake.putEvent("work", timed("lunch-b", "Lunch", {}, LUNCH));
+    await worlds.pass(b);
+    await worlds.edit(world, b, eventId, { name: "Ours" });
+    a.fake.deleteEvent("work", "lunch");
+    a.fake.putEvent("other", timed("lunch-moved", "Lunch", {}, LUNCH));
+
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    await expectWaits(world, eventId);
+    expect(await queuedSyncs(a)).toBe(1);
+
+    await worlds.pass(a);
+
+    expect(await worlds.bindings(world, eventId)).toMatchObject([
+      { who: "a", calendar: "work", state: "ended" },
+      { who: "b", calendar: "work", role: "observer", state: "active" },
+      { who: "a", calendar: "other", role: "sourceOfTruth", state: "active" },
+    ]);
+    await runQueuedPush(world, a, eventId);
+    expect(await worlds.pushes(world)).toEqual([{ event_item_id: eventId, status: "sent" }]);
+    expect(await propertiesOf(eventId)).toMatchObject({ name: "Ours" });
+    expect((await propertiesOf(eventId)).cancelled ?? false).toBe(false);
+    expect(putsOf(a)).toBe(0);
+    expect(await overwrittenNotices(eventId)).toBe(0);
+  });
+
+  it("sends the change to the event that replaced the deleted one in the same calendar", async () => {
+    const { world, eventId } = await changedLunch();
+    const { a } = world;
+    a.fake.deleteEvent("work", "lunch");
+    a.fake.putEvent("work", timed("lunch-again", "Lunch", {}, LUNCH));
+
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    await worlds.pass(a);
+    await runQueuedPush(world, a, eventId);
+
+    expect(a.fake.event("work", "lunch-again").fields.name).toBe("Ours");
+    expect(await propertiesOf(eventId)).toMatchObject({ name: "Ours" });
+    expect(await worlds.bindings(world, eventId)).toMatchObject([{ calendar: "work", state: "active" }]);
+    expect(await overwrittenNotices(eventId)).toBe(0);
+
+    // The replacement's own deletion is met for the first time again.
+    await worlds.edit(world, world.b, eventId, { name: "Ours again" });
+    a.fake.deleteEvent("work", "lunch-again");
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    await expectWaits(world, eventId);
+  });
+
+  it("is told by the pass that cancels the Event, once", async () => {
+    const { world, eventId } = await changedLunch();
+    const { a } = world;
+    a.fake.deleteEvent("work", "lunch");
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+
+    await worlds.pass(a);
+
+    expect(await propertiesOf(eventId)).toMatchObject({ name: "Ours", cancelled: true });
+    expect(await worlds.bindings(world, eventId)).toMatchObject([{ state: "ended" }]);
+    expect(await overwrittenNotices(eventId)).toBe(1);
+    await runQueuedPush(world, a, eventId);
+    expect(await worlds.pushes(world)).toEqual([{ event_item_id: eventId, status: "sent" }]);
+    expect(await overwrittenNotices(eventId)).toBe(1);
+  });
+
+  it("cancels the Event itself after a pass that left the event unread", async () => {
+    const { world, eventId } = await changedLunch();
+    const { a } = world;
+    a.fake.deleteEvent("work", "lunch");
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+
+    expect(await passWith(a, withoutDeletions(a))).toMatchObject({ kind: "applied" });
+    await expectWaits(world, eventId);
+    expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "merged", overwritten: ["name"] });
+
+    expect(await propertiesOf(eventId)).toMatchObject({ cancelled: true });
+    expect(await worlds.bindings(world, eventId)).toMatchObject([{ state: "ended" }]);
+    expect(await overwrittenNotices(eventId)).toBe(1);
+    await expectSettledOnce(world, eventId);
+  });
+
+  /** The queue's last push of the Event ends the wait, and the member is told once in all. */
+  async function expectSettledOnce(world: BoundWorld, eventId: string): Promise<void> {
+    await runQueuedPush(world, world.a, eventId);
+    expect(await worlds.pushes(world)).toContainEqual({ event_item_id: eventId, status: "sent" });
+    expect(await overwrittenNotices(eventId)).toBe(1);
+  }
+
+  it.each([{ what: "an Event" }, { what: "an exception whose series is gone as well" }])(
+    "moves $what to the member's other copy after a pass that left the deletion unread",
+    async ({ what }) => {
+      const world = await openWorld();
+      const { a, b } = world;
+      const copy = { icalUid: "weekly@provider.example" };
+      const day = "2026-12-09";
+      const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, copy), {
+        others: [exceptionOf("weekly", day)],
+      });
+      a.fake.putEvent("other", weekly("weekly-copy", {}, copy));
+      a.fake.putEvent("other", exceptionOf("weekly-copy", day, {}, copy));
+      await worlds.pass(a);
+      const [exception] = await worlds.occurrencesOf(seriesId);
+      if (exception === undefined) throw new Error("The exception has no item");
+      const eventId = what === "an Event" ? seriesId : exception.id;
+      await worlds.edit(world, b, eventId, { place: "Room B" });
+      a.fake.deleteEvent("work", `weekly-${day}`);
+      a.fake.deleteEvent("work", "weekly");
+      expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+      expect(await passWith(a, withoutDeletions(a))).toMatchObject({ kind: "applied" });
+      await expectWaits(world, eventId);
+
+      expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "nothing" });
+
+      expect(await worlds.bindings(world, seriesId)).toMatchObject([
+        { calendar: "work", state: "ended" },
+        { calendar: "other", role: "sourceOfTruth", state: "active" },
+      ]);
+      for (const id of [seriesId, exception.id]) expect((await propertiesOf(id)).cancelled ?? false).toBe(false);
+      expect(await propertiesOf(eventId)).toMatchObject({ place: "Room B" });
+      expect(await worlds.pushes(world)).toContainEqual({ event_item_id: eventId, status: "sent" });
+      expect(await overwrittenNotices(eventId)).toBe(0);
+    },
+  );
+
+  /** The lunch is deleted at the provider and its next push may cancel it. */
+  async function confirmedDeletion() {
+    const { world, eventId } = await changedLunch();
+    world.a.fake.deleteEvent("work", "lunch");
+    expect(await runQueuedPush(world, world.a, eventId)).toEqual(WAITS);
+    expect(await passWith(world.a, withoutDeletions(world.a))).toMatchObject({ kind: "applied" });
+    return { world, eventId };
+  }
+
+  it.each([
+    { what: "an event", event: () => timed("one", "One"), others: [] },
+    {
+      what: "a series, marked on its exception,",
+      event: () => weekly("one"),
+      others: [exceptionOf("one", "2026-12-09")],
+    },
+  ])("does not give $what back as a personal one once its confirmed deletion outlived the binding", async (row) => {
+    const world = await openWorld();
+    const { a, b } = world;
+    const masterId = await worlds.attachRemote(world, a, row.event(), { others: row.others });
+    const eventId = (await worlds.occurrencesOf(masterId))[0]?.id ?? masterId;
+    expect(eventId === masterId).toBe(row.others.length === 0);
+    await worlds.edit(world, b, eventId, { place: "Room B" });
+    for (const { remoteId } of [...row.others, { remoteId: "one" }]) a.fake.deleteEvent("work", remoteId);
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    expect(await passWith(a, withoutDeletions(a))).toMatchObject({ kind: "applied" });
+    expect(await worlds.boundStates(a)).toHaveLength(row.others.length + 1);
+    await leave(world, a);
+
+    expect(await passWith(a, withoutDeletions(a))).toMatchObject({ kind: "applied" });
+
+    expect(await personalNames(a)).toEqual([]);
+    expect(await worlds.boundStates(a)).toEqual([]);
+    expect((await propertiesOf(masterId)).cancelled ?? false).toBe(false);
+  });
+
+  /** The next push or pass ends once it wrote to the space. */
+  const endAfterSpaceStep = () => HOOKS.at("afterSpaceStep", () => Promise.reject(new Error("The process ended")));
+
+  it("is told by the queued push when the one that cancelled the Event ended before it could", async () => {
+    const { world, eventId } = await confirmedDeletion();
+    endAfterSpaceStep();
+    await runQueuedPush(world, world.a, eventId);
+    expect(await propertiesOf(eventId)).toMatchObject({ cancelled: true });
+    expect(await overwrittenNotices(eventId)).toBe(0);
+
+    await expectSettledOnce(world, eventId);
+
+    await worlds.pass(world.a);
+    expect(await worlds.boundStates(world.a)).toEqual([]);
+    expect(await worlds.personalEventCount(world.a, "Lunch")).toBe(0);
+    expect(await overwrittenNotices(eventId)).toBe(1);
+  });
+
+  it("is told once, for the source's calendar, to a member who has a read-only copy too", async () => {
+    const { world, eventId } = await changedLunch();
+    const { a } = world;
+    a.fake.putEvent("feed", timed("lunch-feed", "Lunch", {}, LUNCH));
+    await worlds.pass(a);
+    a.fake.deleteEvent("work", "lunch");
+    a.fake.deleteEvent("feed", "lunch-feed");
+
+    await worlds.pass(a);
+
+    expect(await worlds.boundStates(a)).toEqual([]);
+    await expectSettledOnce(world, eventId);
+  });
+
+  it("is told by a pass whose cancellation finds the Event cancelled by a push that ended there", async () => {
+    const { world, eventId } = await confirmedDeletion();
+    await worlds.forgetCursors(world.a);
+    HOOKS.at("beforeSpaceStep", async () => {
+      endAfterSpaceStep();
+      await meanwhile(() => runQueuedPush(world, world.a, eventId));
+    });
+
+    await worlds.pass(world.a);
+
+    expect(await worlds.boundStates(world.a)).toEqual([]);
+    await expectSettledOnce(world, eventId);
+  });
+
+  it("waits again after a pass that read the event back and left its change to the push", async () => {
+    const { world, eventId } = await changedLunch();
+    const { a } = world;
+    a.fake.deleteEvent("work", "lunch");
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    a.fake.putEvent("work", timed("lunch", "Lunch", { timeZone: "Europe/Prague", place: "Canteen" }, LUNCH));
+    await worlds.pass(a);
+    a.fake.deleteEvent("work", "lunch");
+
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+
+    await expectWaits(world, eventId);
+  });
+
+  it("waits on after a pass that had read the calendar before the push met the deletion", async () => {
+    const { world, eventId } = await changedLunch();
+    const { a } = world;
+    const readBefore = withoutDeletions(a, async () => {
+      a.fake.deleteEvent("work", "lunch");
+      expect(await meanwhile(() => runQueuedPush(world, a, eventId))).toEqual(WAITS);
+    });
+
+    expect(await passWith(a, readBefore)).toMatchObject({ kind: "applied" });
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+
+    await expectWaits(world, eventId);
+  });
+
+  it.each([
+    {
+      what: "a retry of its own",
+      run: async () => undefined,
+    },
+    {
+      what: "a pass of an observer",
+      run: async ({ b }: BoundWorld) => {
+        b.fake.putEvent("work", timed("lunch-b", "Lunch", {}, LUNCH));
+        await worlds.pass(b);
+      },
+    },
+    {
+      what: "a pass of the account that fails",
+      run: async ({ a }: BoundWorld) => {
+        a.fake.failNext = new CalendarSyncProviderError("providerUnavailable");
+        await expect(worlds.pass(a)).rejects.toMatchObject({ code: "providerUnavailable" });
+      },
+    },
+  ])("waits on after $what", async ({ run }) => {
+    const { world, eventId } = await changedLunch();
+    const { a } = world;
+    a.fake.deleteEvent("work", "lunch");
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+
+    await run(world);
+
+    expect(await queuedPushes(world)).toEqual([]);
+    expect(await worlds.push(world, a, eventId)).toEqual(WAITS);
+    await expectWaits(world, eventId);
+  });
+
+  it("begins again when the event was back at the provider in between", async () => {
+    const { world, eventId } = await changedLunch();
+    const { a, b } = world;
+    const lunch = a.fake.event("work", "lunch");
+    a.fake.deleteEvent("work", "lunch");
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    await passWith(a, withoutDeletions(a));
+    a.fake.putEvent("work", lunch);
+    expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "sent", operation: "update" });
+
+    await worlds.edit(world, b, eventId, { name: "Ours again" });
+    a.fake.deleteEvent("work", "lunch");
+
+    expect(await runQueuedPush(world, a, eventId)).toEqual(WAITS);
+    await expectWaits(world, eventId);
+  });
+
+  it("waits with a changed exception whose series is gone as well, which the pass cancels and tells", async () => {
+    const world = await openWorld();
+    const { a, b } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"), {
+      others: [exceptionOf("weekly", "2026-12-09")],
+    });
+    const [exception] = await worlds.occurrencesOf(seriesId);
+    if (exception === undefined) throw new Error("The exception has no item");
+    await worlds.edit(world, b, exception.id, { place: "Room B" });
+    a.fake.deleteEvent("work", "weekly-2026-12-09");
+    a.fake.deleteEvent("work", "weekly");
+
+    expect(await runQueuedPush(world, a, exception.id)).toEqual(WAITS);
+    await expectWaits(world, exception.id);
+    await worlds.pass(a);
+
+    expect(await propertiesOf(seriesId)).toMatchObject({ cancelled: true });
+    expect(await propertiesOf(exception.id)).toMatchObject({ cancelled: true, place: "Room B" });
+    expect(await overwrittenNotices(exception.id)).toBe(1);
+  });
+
+  /** A pass that cancelled the lunch in the space and ended before it told so. */
+  async function cancelledUntold() {
+    const { world, eventId } = await changedLunch();
+    world.a.fake.deleteEvent("work", "lunch");
+    endAfterSpaceStep();
+    await expect(worlds.pass(world.a)).rejects.toThrow("The process ended");
+    expect(await propertiesOf(eventId)).toMatchObject({ cancelled: true });
+    expect(await overwrittenNotices(eventId)).toBe(0);
+    return { world, eventId };
+  }
+
+  it.each([{ first: "its own push" }, { first: "the next pass" }])(
+    "is told once by $first when the pass that cancelled the Event ended before it could",
+    async ({ first }) => {
+      const { world, eventId } = await cancelledUntold();
+      const steps = [() => runQueuedPush(world, world.a, eventId), () => worlds.pass(world.a)];
+      if (first === "the next pass") steps.reverse();
+
+      for (const step of steps) {
+        await step();
+        expect(await overwrittenNotices(eventId)).toBe(1);
+      }
+
+      expect(await worlds.boundStates(world.a)).toEqual([]);
+      expect(await worlds.pushes(world)).toEqual([{ event_item_id: eventId, status: "sent" }]);
+    },
+  );
+
+  it.each([
+    { who: "a member who left the space", notices: 0, meantime: (world: BoundWorld) => leave(world, world.a) },
+    {
+      who: "a member whose tenant is suspended",
+      notices: 1,
+      meantime: ({ a }: BoundWorld) => setTestTenantStatus(pool, a.tenantId, "suspended"),
+    },
+  ])("tells $who $notices times of the cancelled Event", async ({ notices, meantime }) => {
+    const { world, eventId } = await cancelledUntold();
+    await meantime(world);
+
+    await runQueuedPush(world, world.a, eventId);
+
+    expect(await overwrittenNotices(eventId)).toBe(notices);
+    expect(await worlds.pushes(world)).toEqual([{ event_item_id: eventId, status: "sent" }]);
   });
 });
 

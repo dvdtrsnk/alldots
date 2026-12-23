@@ -25,7 +25,7 @@ import {
 } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY } from "../eventRecurrenceRule.js";
 import { enqueueCalendarEventPush } from "./calendarAccountSyncEnqueue.js";
-import { readEventPushContext, recordEventPushIntent, type CalendarEventPushOperation } from "./calendarSyncStore.js";
+import { readEventPushContext, recordEventPushIntent, type CalendarEventPushOperation } from "./eventPushStore.js";
 
 /** The Event properties a provider stores; a change of any other (a task's placement, `nextOccurrenceDate`) is ours. */
 export const PUSHED_EVENT_PROPERTY_KEYS = [
@@ -77,7 +77,12 @@ async function isUnchangedOccurrence(client: PoolClient, eventsDatabaseId: strin
  * page of a subscribed event) never reaches a provider. An occurrence the provider never had is created there only
  * once it differs from its series, and its cancellation in an account calendar is sent even before that.
  */
-async function recordEventPush(client: PoolClient, database: DatabaseRow, event: ItemRow): Promise<void> {
+async function recordEventPush(
+  client: PoolClient,
+  database: DatabaseRow,
+  event: ItemRow,
+  { restored = false }: { restored?: boolean } = {},
+): Promise<void> {
   if (event.properties[SUBSCRIBED_EVENT_KEY_PROPERTY_KEY] !== undefined) return;
   const trashed = event.deletedAt !== null;
   const context = await readEventPushContext(client, event.id);
@@ -96,7 +101,9 @@ async function recordEventPush(client: PoolClient, database: DatabaseRow, event:
   } else {
     operation = context.remoteCalendarItemId === target.calendarItemId ? "update" : "move";
   }
-  await recordEventPushIntent(client, event.id, operation);
+  const act = trashed ? "cancelled" : restored ? "restored" : null;
+  const isDay = event.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined;
+  await recordEventPushIntent(client, event.id, operation, isDay ? act : null);
   await enqueueCalendarEventPush(client, event.id);
 }
 
@@ -119,7 +126,7 @@ export const eventPushItemDeleteHook: ItemDeleteHook = async ({ client, database
 
 export const eventPushItemRestoreHook: ItemRestoreHook = async ({ client, database, item, systemProcess }) => {
   if (!isEventsDatabase(database) || isProviderStateWriter({ ...(systemProcess ? { systemProcess } : {}) })) return;
-  await recordEventPush(client, database, item);
+  await recordEventPush(client, database, item, { restored: true });
 };
 
 /** A move between calendars: an edge of `Events.calendar` / `Calendars.events` added or removed. */

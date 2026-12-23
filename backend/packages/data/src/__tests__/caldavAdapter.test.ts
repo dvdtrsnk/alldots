@@ -34,20 +34,25 @@ import {
   withCalDavSession,
 } from "../calendar/sync/adapters/caldav/caldavHttp.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
+import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import {
   listEventRemoteStates,
   listSyncedAccountCalendars,
   resolveCalendarSyncIds,
   type CalendarSyncIds,
 } from "../calendar/sync/calendarSyncStore.js";
+import { ensureEventPage } from "../calendar/eventPages.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
+import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
+import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { storeCredential } from "../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { ensureMailAccountSyncState } from "../mail/mailAccountSyncStateStore.js";
 import { writeMailboxAddresses } from "../mail/mailboxAddresses.js";
 import { getMailServerSettings, upsertMailServerSettings } from "../mail/mailServerSettingsStore.js";
 import type { OutboundAddressPolicy } from "../net/outboundAddressPolicy.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { FakeCalDavServer } from "../testSupport/fakeCalDavServer.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -1761,6 +1766,94 @@ describe("a calendar sync pass with the CalDAV adapter", () => {
       expect(stored.get("standup-uid")?.exceptionDates).toEqual(["2026-12-02T09:00"]);
       expect(stored.get(LATE_STANDUP_ID)).toMatchObject({ name: "Standup (late)", recurrenceId: "2026-11-25T09:00" });
       await expectSettled(pass);
+    });
+  });
+
+  describe("a series of which several days changed here between two passes", () => {
+    const CHANGED = ["2026-12-09", "2026-12-16", "2026-12-23", "2026-12-30", "2027-01-06", "2027-01-13"];
+    const CANCELLED = "2027-01-20";
+    const USER = { writerKind: "user" } as const;
+    const SERIES_ICS = withoutLastVevent(STANDUP_ICS);
+
+    /** What the queue holds for the tenant under `prefix`, taken from it as workers do. */
+    async function takeJobs(prefix: string): Promise<string[]> {
+      const { rows } = await admin.query<{ key: string }>(
+        `DELETE FROM graphile_worker._private_jobs WHERE key LIKE $1 || '%' AND payload->>'tenantId' = $2 RETURNING key`,
+        [prefix, tenant],
+      );
+      return rows.map(({ key }) => key.slice(prefix.length)).sort();
+    }
+
+    it.each([
+      { what: "the series unchanged there", place: "Room 4", meanwhile: () => undefined },
+      {
+        what: "a change of the series made there meanwhile kept",
+        place: "Room 9",
+        meanwhile: () =>
+          void server.putResource("work", "standup.ics", SERIES_ICS.replace("LOCATION:Room 4", "LOCATION:Room 9")),
+      },
+    ])("brings every exception and the exception date to the provider, with $what", async ({ place, meanwhile }) => {
+      const ids = await calendarSyncIds();
+      server.putResource("work", "standup.ics", SERIES_ICS);
+      const accountId = await createPasswordAccount(ids, `Several days ${place}`);
+      const adapters = { imap: loopbackCalDav };
+      const pass = () =>
+        runInTenant(tenant, () => handleCalendarAccountSyncTask(runtime, { accountItemId: accountId }, { adapters }));
+      await pass();
+      const { rows } = await admin.query<{ id: string }>(
+        `SELECT e.event_item_id AS id FROM event_remote_state e
+           JOIN item_relations r ON e.calendar_item_id IN (r.item_a, r.item_b)
+          WHERE e.remote_id = 'standup-uid' AND $1 IN (r.item_a, r.item_b)`,
+        [accountId],
+      );
+      const seriesId = z.object({ id: z.uuid() }).parse(rows[0]).id;
+      const open = (day: string) =>
+        inTenant((client) =>
+          ensureEventPage(client, `${seriesId}@${day}`, { writer: USER, actingUserId: randomUUID() }),
+        );
+      const databaseId = ids.eventsDatabaseId;
+      const dayIds: string[] = [];
+      for (const day of CHANGED) {
+        const { eventId } = await open(day);
+        dayIds.push(eventId);
+        const propertiesPatch = { timeFrom: "11:00", timeTo: "11:15" };
+        await inTenant((client) =>
+          updateItemWithClient(client, { databaseId, itemId: eventId, propertiesPatch }, { writer: USER }),
+        );
+      }
+      const { eventId: cancelledId } = await open(CANCELLED);
+      dayIds.push(cancelledId);
+      await inTenant((client) =>
+        itemDeleteWithClient(client, databaseId, cancelledId, {
+          writer: USER,
+          queueAffinity: createActionQueueAffinity(),
+        }),
+      );
+      meanwhile();
+
+      // Workers run what is queued: the pushes, and the pass a refused one asks for.
+      for (let round = 0; round < 2 * dayIds.length; round += 1) {
+        for (const eventItemId of await takeJobs("calendar-event-push:")) {
+          await runInTenant(tenant, () => handleCalendarEventPushTask(runtime, { eventItemId }, { adapters }));
+        }
+        for (const _account of await takeJobs("calendar-account-sync:")) await pass();
+      }
+
+      const { rows: states } = await admin.query<{ status: string }>(
+        "SELECT status FROM calendar_event_push_state WHERE event_item_id = ANY($1)",
+        [dayIds],
+      );
+      expect(states.map(({ status }) => status)).toEqual(dayIds.map(() => "sent"));
+      const text = server.resource("work", "standup.ics")?.text ?? "";
+      expect(propertyLines(text, ["RECURRENCE-ID"]).sort()).toEqual(
+        CHANGED.map((day) => `RECURRENCE-ID;TZID=Europe/Prague:${day.replaceAll("-", "")}T090000`),
+      );
+      expect(text.match(/DTSTART;TZID=Europe\/Prague:\d{8}T110000/g)).toHaveLength(CHANGED.length);
+      expect(propertyLines(text, ["EXDATE"])).toEqual([`${EXDATE_LINE},20270120T090000`]);
+      const master = text.slice(0, text.indexOf("END:VEVENT"));
+      expect(propertyLines(master, ["LOCATION"])).toEqual([`LOCATION:${place}`]);
+      const series = await inTenant((client) => getItemById(client, databaseId, seriesId));
+      expect(series?.properties.place).toBe(place);
     });
   });
 });

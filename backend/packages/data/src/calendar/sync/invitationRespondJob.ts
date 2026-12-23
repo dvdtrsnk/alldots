@@ -31,7 +31,7 @@ import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
 import { getEventRemoteState, resolveCalendarSyncIds } from "./calendarSyncStore.js";
-import { endpointOf, type Endpoint } from "./eventPushJob.js";
+import { endpointOf, type Endpoint } from "./eventPushEndpoint.js";
 import { accountOwnAddresses } from "./syncedInvitations.js";
 
 /** The deadline of the provider call. */

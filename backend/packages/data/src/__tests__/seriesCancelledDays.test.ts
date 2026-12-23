@@ -263,11 +263,18 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind, attach
     expect(await worlds.pushes(world)).toEqual([]);
   });
 
-  it("is not shown there when its push still waited, and the bound push of the series takes it to the provider", async () => {
+  it.each([
+    { what: "its push still waited", refused: false },
+    { what: "its push waited for the series the provider had changed", refused: true },
+  ])("is not shown there when $what, and the bound push of the series takes it there", async ({ refused }) => {
     const world = await worlds.newWorld();
     const { a } = world;
     const { seriesId, remoteId } = await make(world);
     const cancelledId = await cancel(a, seriesId, DAY);
+    if (refused) {
+      putAtProvider(a, remoteId, { place: "Room B" });
+      expect(await pushPersonal(a, cancelledId)).toEqual({ kind: "waiting", code: "seriesChanged" });
+    }
 
     const spaceSeriesId = await attach(world, remoteId);
 
@@ -276,11 +283,15 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind, attach
     expect(a.fake.event("work", remoteId).fields.exceptionDates).toBeNull();
 
     expect(await worlds.pushes(world)).toEqual([{ event_item_id: spaceSeriesId, status: "pending" }]);
-    expect(await worlds.push(world, a, spaceSeriesId)).toEqual({ kind: "sent", operation: "update" });
+    expect(await worlds.push(world, a, spaceSeriesId)).toEqual(
+      refused ? { kind: "merged", overwritten: [] } : { kind: "sent", operation: "update" },
+    );
 
-    expect(a.fake.event("work", remoteId).fields.exceptionDates).toEqual([`${DAY}T09:00`]);
+    const place = refused ? "Room B" : "Room A";
+    expect(a.fake.event("work", remoteId).fields).toMatchObject({ exceptionDates: [`${DAY}T09:00`], place });
     await worlds.pass(a);
     expect(await shown(world)).toEqual([`${FIRST} 09:00`, `${LAST} 09:00`]);
+    expect((await worlds.stored(spaceSeriesId)).properties.place).toBe(place);
   });
 
   it("is not shown there when the series changed its time after the cancellation", async () => {
@@ -446,7 +457,7 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind", ({ ma
     const { seriesId, remoteId } = await make(world);
     const cancelledId = await cancel(a, seriesId, DAY);
     putAtProvider(a, remoteId, { place: "Room B" });
-    expect(await pushPersonal(a, cancelledId)).toEqual({ kind: "conflict" });
+    expect(await pushPersonal(a, cancelledId)).toEqual({ kind: "waiting", code: "seriesChanged" });
     await purge(a.tenantId, cancelledId);
 
     await cancelAtProvider(a, remoteId, LAST);

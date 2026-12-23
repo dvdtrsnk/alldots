@@ -1,11 +1,21 @@
 // What the calendar sync derives from a provider's fields: the snapshot it stores, the keys it reads, the properties of
-// a new Event and the fields the provider changed since the snapshot last applied. The personal sync and the sync of a
+// a new Event and the fields the provider changed since the snapshot last applied; and the other way round, the fields
+// a push sends of an Event. The personal sync and the sync of a
 // bound space Event share them; only the latter, whose Event other members change too, takes an Event's schedule as a
 // whole.
 import { isDeepStrictEqual } from "node:util";
 import { deriveEventTimeProperties } from "../eventTime.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
+import {
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  readEventTimeZone,
+  readExceptionDates,
+} from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
+import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
 
 export const REMOTE_EVENT_FIELD_KEYS = [
   "name",
@@ -128,4 +138,52 @@ export function withoutDerivedEnd(fields: RemoteEventFields, other: ScheduleFiel
   return other.timeTo === null && sameStart && fields.timeTo === storedEnd(other)
     ? { ...fields, timeTo: null }
     : fields;
+}
+
+export function textOf(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * The Event as the provider should have it. A timed Event without a zone of its own is sent in the tenant's zone,
+ * the zone its times are wall clock in; a `recurrence` rule is sent as its RRULE. `null` without a readable date.
+ */
+export function localEventFields(
+  properties: Record<string, unknown>,
+  tenantZone: string,
+  isOverride: boolean,
+): RemoteEventFields | null {
+  const date = textOf(properties.date);
+  if (date === null) return null;
+  const timeFrom = textOf(properties.timeFrom);
+  const zone = readEventTimeZone(properties);
+  const rawRule = textOf(properties[EVENT_RECURRENCE_RULE_PROPERTY_KEY]);
+  const recurrence = properties[EVENT_RECURRENCE_PROPERTY_KEY];
+  const alertMinutes = properties.alertMinutes;
+  return {
+    name: textOf(properties.name),
+    date,
+    endDate: textOf(properties.endDate),
+    timeFrom,
+    timeTo: textOf(properties.timeTo),
+    timeZone: zone ?? (timeFrom !== null ? tenantZone : null),
+    recurrenceRule:
+      rawRule ??
+      (recurrence === undefined || recurrence === null || isOverride ? null : rruleOfEventRecurrence(recurrence)),
+    exceptionDates: readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]),
+    recurrenceId: isOverride ? textOf(properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) : null,
+    place: textOf(properties.place),
+    description: textOf(properties.description),
+    url: textOf(properties.url),
+    alertMinutes: typeof alertMinutes === "number" && Number.isInteger(alertMinutes) ? alertMinutes : null,
+  };
+}
+
+/** The base's fields with every missing one `null`, held to the fields' contract the sync stores them by. */
+export function baseFieldsOf(base: Record<string, unknown>): RemoteEventFields {
+  const parsed = remoteEventFieldsSchema.safeParse(
+    Object.fromEntries(REMOTE_EVENT_FIELD_KEYS.map((key) => [key, base[key] ?? null])),
+  );
+  if (!parsed.success) throw new Error("The Event's stored base snapshot has invalid fields");
+  return parsed.data;
 }

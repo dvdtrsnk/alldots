@@ -153,7 +153,9 @@ Reference implementation: project agent guidance drift
   still current. A sync pass leaves an Event with a pending push unwritten (checked under the Event's
   row lock) and re-queues the push, which merges the provider's change per field against the last
   base, the provider winning a field changed on both sides
-  (`data/calendar/sync/eventPushJob.ts`).
+  (`data/calendar/sync/eventPushJob.ts`). A refused write of one day of a series stays pending until an applied pass
+  stored the series: the transaction that counts the attempt queues that pass, and the pass's final transaction queues
+  the push.
 - A change of a bound space Event's pushed properties records its intent in `bound_event_push_state` in the write's
   transaction and queues `calendarBoundEventPush` (`data/calendar/sync/boundEventPushHooks.ts`). The job runs in the
   space, calls the provider with no transaction open, and stores the result in the binding member's tenant and then
@@ -161,12 +163,16 @@ Reference implementation: project agent guidance drift
   bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). A sync pass of a bound member
   does not write over a pending intent of the Event's active source binding (checked under the Event's row lock): the
   source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the push,
-  which merges the provider's change in, an observer's pass stores its state and queues it. With no intent pending, the
-  source's pass reads the stored state of the event again while it holds that row, in a short transaction of the
-  member's tenant that waits for no lock, and writes nothing when a push stored another version since the pass was
-  prepared. The push writes its own merge only while its revision is current. Every applied pass queues again the
-  intents that waited for the member's account (`data/calendar/sync/boundEventSync.ts`,
-  `data/calendar/sync/boundEventPass.ts`).
+  which merges the provider's change in, an observer's pass stores its state and queues it. The exception is a pass that
+  cancels the Event: the transaction that cancels it marks the intent and queues its push, and the change is told in the
+  member's transaction that deletes the states, by the pass or, when that ended before, by the push or the next pass.
+  With no intent pending, the source's pass reads the stored state of the event again while it holds that row, in a
+  short transaction of the member's tenant that waits for no lock, and writes nothing when a push stored another version
+  since the pass was prepared. The push writes its own merge only while its revision is current. Every applied pass
+  queues again the intents that waited for the member's account or for the pass itself: a push that waits for a pass to
+  tell what became of its deleted remote event (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*,
+  says which do) first records that in the space, then marks the state and queues the pass in the member's tenant
+  (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
 
 ## Exactly-once approved operations
 
