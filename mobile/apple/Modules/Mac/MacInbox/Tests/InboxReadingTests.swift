@@ -62,10 +62,12 @@ final class InboxReadingTests: XCTestCase {
         let disk = SlowFile()
         draft.read(disk.reading(), to: InboxCaptureStore(capture))
         try await eventually { navigator.holdsDraft }
+        draft.submit(with: nil)
         capture.emit(.captured)
         try await eventually { draft.notice == .captured }
         XCTAssertEqual(navigator.endedCreates, 0)
 
+        draft.submit(with: nil)
         disk.result = .failure(.unreadable)
         try await eventually { !navigator.holdsDraft }
         capture.emit(.captured)

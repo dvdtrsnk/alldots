@@ -1,6 +1,8 @@
+import AppKit
 import CoreKit
 @testable import MacInbox
 import MacKit
+import SwiftUI
 import XCTest
 
 /// What is written into the Inbox and not sent. Nobody observes its store here, as after the page closed.
@@ -145,34 +147,78 @@ final class InboxWritingTests: XCTestCase {
         XCTAssertFalse(writing.isSending)
     }
 
-    func testACaptureThatWentThroughLeavesWhatWasTypedSince() {
-        let cases: [(sent: String, steps: [String], rest: String)] = [
-            ("Buy milk", [], ""),
-            ("Buy milk", ["Buy milk and eggs"], " and eggs"),
-            ("Buy milk", ["Buy milk milk"], " milk"),
-            ("Buy milk", ["Buy omilk", "Buy oamilk", "Buy oatmilk", "Buy oat milk"], "oat "),
-            ("Buy milk", [" Buy milk", "- Buy milk", "- Buy milk!"], "- !"),
-            ("Buy milk", ["Buy milk?", "Buy milk"], ""),
-            ("Buy milk", ["Buy"], ""),
-            ("Buy milk", [""], ""),
-            ("Buy milk", ["Call"], "Call"),
-            ("Buy milk", ["Bread"], "Bread"),
-            ("Buy milk", ["Buy silk"], "Buy silk"),
-            ("Buy milk", ["Buy ilk", "Buy silk"], "Buy silk"),
-            ("a", ["", "b", "ba", "ban"], "ban"),
-            ("a", ["", "a", "ap", "app"], "app"),
-            ("a", ["banana"], "banana"),
-            ("", ["Bread"], "Bread")
-        ]
-        for (sent, steps, rest) in cases {
+    // MARK: - Ending
+    func testTheTextGoesOnceItsCaptureWentThroughAndStaysWhenItIsRefused() {
+        let refused = InboxCaptureState(failure: Failed(kind: .unavailable))
+        for (end, text, notice) in [
+            (InboxCaptureState(), "", InboxCaptureDraft.Notice.captured), (refused, "Buy milk", nil)
+        ] {
             let draft = InboxCaptureDraft()
-            draft.text = sent
+            draft.text = "Buy milk"
+            XCTAssertFalse(draft.isLocked(by: InboxCaptureState()))
             draft.submit(with: nil)
-            steps.forEach { draft.text = $0 }
-            draft.captured()
-            XCTAssertEqual(draft.text, rest, "\(sent), then \(steps)")
-            XCTAssertEqual(draft.notice, .captured)
+            XCTAssertTrue(draft.isLocked(by: InboxCaptureState(sending: true)))
+            XCTAssertFalse(draft.isEmpty(with: nil), "It is written until it went through")
+            if end.failure == nil {
+                XCTAssertTrue(draft.isLocked(by: end), "Until the text is gone")
+                draft.captured()
+            }
+            XCTAssertFalse(draft.isLocked(by: end))
+            XCTAssertEqual(draft.text, text)
+            XCTAssertEqual(draft.notice, notice)
         }
+    }
+
+    func testACaptureIsToldOnce() {
+        let draft = InboxCaptureDraft()
+        draft.text = "Buy milk"
+        draft.submit(with: nil)
+        draft.captured()
+        draft.text = "Call"
+        draft.captured()
+        XCTAssertEqual(draft.text, "Call")
+    }
+
+    func testTheFieldIsClosedWhileItsCaptureIsOnItsWay() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        var isCapturing = false
+        let field = InboxCaptureField(
+            capture: writing.capture, draft: writing.draft, style: .box, onWriting: { isCapturing = $0 }
+        )
+        window.contentView = NSHostingView(rootView: field.observing(writing.capture) { [writing] effect in
+            if effect == .captured { writing.draft.captured() }
+        })
+        window.makeKeyAndOrderFront(nil)
+        try await eventually { self.capture.observations == 1 }
+        let text = try XCTUnwrap(window.contentView?.textField)
+        writing.draft.text = "Buy milk"
+
+        for end in [InboxCaptureState(failure: Failed(kind: .unavailable)), InboxCaptureState()] {
+            let count = capture.actions.count
+            writing.draft.sendRequests += 1
+            try await eventually { self.capture.actions.count == count + 1 }
+            capture.publish(InboxCaptureState(sending: true))
+            try await eventually { !text.isEnabled }
+            XCTAssertTrue(isCapturing, "What is typed now is no command of the list")
+            XCTAssertEqual(writing.draft.text, "Buy milk")
+            capture.publish(end)
+            if end.failure == nil { capture.emit(.captured) }
+            try await eventually { text.isEnabled && window.firstResponder is NSTextView && isCapturing }
+            XCTAssertEqual(writing.draft.text, end.failure == nil ? "" : "Buy milk")
+        }
+    }
+}
+
+private extension NSView {
+
+    /// The first text field in this view.
+    var textField: NSTextField? {
+        (self as? NSTextField) ?? subviews.lazy.compactMap(\.textField).first
     }
 }
 

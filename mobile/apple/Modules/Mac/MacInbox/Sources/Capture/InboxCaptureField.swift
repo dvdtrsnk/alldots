@@ -5,8 +5,8 @@ import MacKit
 import SwiftUI
 
 /// Writes something down into the Inbox: a text, its type and a picture or a file, picked, dropped or pasted. Return
-/// sends it and ⇧Return starts a new line; a capture that went through clears the field and leaves the caret there for
-/// the next one.
+/// sends it and ⇧Return starts a new line. The field takes no text while its capture is on its way; one that went
+/// through clears it, and the caret is there again.
 struct InboxCaptureField: View {
 
     // MARK: - Style
@@ -24,12 +24,14 @@ struct InboxCaptureField: View {
     let style: Style
     /// Whether files are held over a larger part of the page that takes them too.
     var isDropTarget = false
-    /// Tells whether the caret is in the field.
+    /// Tells whether the caret is in the field, or comes back to it once the capture on its way ended.
     var onWriting: (Bool) -> Void = { _ in }
 
     // MARK: - State
     @State private var picking: CaptureFilePicking?
     @State private var isFieldDropTarget = false
+    /// Whether the caret comes back to the field once its capture ended, which closed the field meanwhile.
+    @State private var holdsCaret = false
     @FocusState private var isWriting: Bool
 
     // MARK: - Body
@@ -48,7 +50,13 @@ struct InboxCaptureField: View {
         .task { capture.send(.loadTypes) }
         .onChange(of: draft.focusRequests) { isWriting = true }
         .onChange(of: draft.sendRequests) { send() }
-        .onChange(of: isWriting) { _, isWriting in onWriting(isWriting) }
+        .onChange(of: isWriting || holdsCaret && isLocked) { _, isWriting in onWriting(isWriting) }
+        .onChange(of: isLocked) { _, isLocked in
+            guard !isLocked, holdsCaret else { return }
+            holdsCaret = false
+            // The person may write somewhere else by now.
+            if !(NSApp.keyWindow?.firstResponder is any NSTextInputClient) { isWriting = true }
+        }
     }
 }
 
@@ -93,13 +101,15 @@ private extension InboxCaptureField {
     }
 
     @ViewBuilder var text: some View {
-        let field = TextField(text: $draft.text, axis: .vertical) {
+        let written = Binding(get: { draft.text }, set: { if !isLocked { draft.text = $0 } })
+        let field = TextField(text: written, axis: .vertical) {
             Text("inbox.capture.placeholder", bundle: .module)
         }
         .textFieldStyle(.plain)
         .font(.system(size: style == .panel ? 16 : 13.5))
         .lineLimit(style == .panel ? 3...12 : 1...8)
         .focused($isWriting)
+        .disabled(isLocked)
         .onKeyPress(.return, phases: .down) { press in
             guard press.modifiers.contains(.shift) else { return .ignored }
             NSApp.sendAction(#selector(NSTextView.insertNewlineIgnoringFieldEditor(_:)), to: nil, from: nil)
@@ -156,7 +166,7 @@ private extension InboxCaptureField {
     }
 
     @ViewBuilder var sendButton: some View {
-        if capture.state.sending || draft.isReading {
+        if isLocked || draft.isReading {
             ProgressView().controlSize(.small).frame(width: 24, height: 24)
         } else {
             Button(action: send) {
@@ -221,6 +231,9 @@ private extension InboxCaptureField {
         capture.state.types.first { $0.id == capture.state.typeId }
     }
 
+    /// Asks the model, as its `state` follows a turn later.
+    var isLocked: Bool { draft.isLocked(by: capture.currentState) }
+
     var canSend: Bool { !draft.isReading && !draft.isEmpty(with: capture.currentState.attachment) }
 }
 
@@ -231,7 +244,8 @@ private extension InboxCaptureField {
         // The field gives the keyboard up when Return submits it.
         isWriting = true
         draft.attachWaiting(to: capture)
-        guard canSend, !capture.currentState.sending else { return }
+        guard canSend, !isLocked else { return }
+        holdsCaret = true
         draft.submit(with: capture.currentState.attachment)
         capture.send(
             .submit(text: draft.text, day: IsoDay.string(from: .now), time: ClockTime.string(from: .now)),

@@ -80,7 +80,8 @@ struct InboxPage: View {
             .onAppear { InboxWork.shared.open(desk) }
             .onDisappear { InboxWork.shared.close(desk) }
             .background { InboxKeyboardKeeper(keyboard: desk.keyboard) { isWorkingAside = $0 } }
-            .onMacKeyDown(isEnabled: !isWorkingAside) { take($0) }
+            // The caret is gone from the capture while it is sent; what is typed then is no command of the list.
+            .onMacKeyDown(isEnabled: !isWorkingAside && !isCapturing) { take($0) }
             .macCommands(commands)
             .macSempSubject(desk.card?.sempTarget ?? desk.item?.sempTarget)
             .confirmationDialog(

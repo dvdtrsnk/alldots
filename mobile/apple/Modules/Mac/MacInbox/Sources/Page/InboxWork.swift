@@ -41,7 +41,7 @@ final class InboxWork {
         guard desks[id] != nil else { return }
         desk.drafts.commit()
         let writing = desk.writing
-        let isSending = writing.capture.currentState.sending
+        let isSending = writing.draft.isLocked(by: writing.capture.currentState)
         if !isSending, !writing.isEmpty { left.append(writing) }
         closings[id]?.cancel()
         closings[id] = Task {
@@ -49,7 +49,7 @@ final class InboxWork {
             while desk.isSaving, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
             guard !Task.isCancelled else { return }
             // Nobody observes the page any more, so the end of a capture under way is noticed here.
-            if isSending, writing.capture.currentState.failure == nil { writing.draft.captured() }
+            if writing.draft.isLocked(by: writing.capture.currentState) { writing.draft.captured() }
             // What was refused meanwhile is left too, unless the next page has it already.
             if !writing.isEmpty || writing.hasNews, !isKept(writing, beside: desk) { left.append(writing) }
             desks[id] = nil

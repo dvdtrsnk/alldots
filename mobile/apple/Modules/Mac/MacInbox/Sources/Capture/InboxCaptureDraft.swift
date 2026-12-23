@@ -16,9 +16,7 @@ final class InboxCaptureDraft: ObservableObject {
     }
 
     // MARK: - Published Properties
-    @Published var text = "" {
-        didSet { follow(oldValue) }
-    }
+    @Published var text = ""
     @Published var notice: Notice?
     /// A request to put the keyboard into the field.
     @Published var focusRequests = 0
@@ -29,12 +27,10 @@ final class InboxCaptureDraft: ObservableObject {
     @Published var waitingFile: CaptureFile?
     /// How many files are being read, which are no part of the capture yet.
     @Published private var readings = 0
+    /// Whether what is written was sent and did not go through yet; a refused capture stays so until it is sent again.
+    @Published private var isSubmitted = false
 
     // MARK: - Properties
-    /// For each character of `text` whether it is one of the capture that was sent last; empty when none was.
-    private var isSent: [Bool] = []
-    /// How many characters the capture that was sent last has.
-    private var sentCount = 0
     /// The file of the capture that was sent last, until it goes through or the person takes the file off.
     var submittedFile: InboxCaptureAttachment?
     /// The reading that was asked for last.
@@ -57,25 +53,25 @@ final class InboxCaptureDraft: ObservableObject {
     }
 
     func submit(with attachment: InboxCaptureAttachment?) {
-        sentCount = text.count
-        isSent = Array(repeating: true, count: sentCount)
+        isSubmitted = true
         submittedFile = attachment
         notice = nil
     }
 
-    /// The capture went through: its text goes, and what was typed into it or after it since stays. A text that
-    /// replaced it, or a part of it, meanwhile is a new one and stays whole.
+    /// The capture went through: its text goes. It is told once, by the page or by whoever keeps a closed one.
     func captured() {
-        let typed = String(zip(text, isSent).filter { !$0.1 }.map(\.0))
-        let isWhole = isSent.count { $0 } == sentCount
-        let hadText = sentCount > 0
-        // The text that is left is followed no more.
-        isSent = []
-        sentCount = 0
-        if hadText, isWhole || typed.isEmpty { text = typed }
+        guard isSubmitted else { return }
+        isSubmitted = false
         submittedFile = nil
+        text = ""
         // Sending cleared the notice, so one that is there tells of a file given since.
         notice = notice ?? .captured
+    }
+
+    /// Whether the text is the one of a capture on its way, and nothing is typed into it: until the capture went
+    /// through and the text is gone, or until it was refused and the text is there to be sent again.
+    func isLocked(by state: InboxCaptureState) -> Bool {
+        state.sending || isSubmitted && state.failure == nil
     }
 
     /// Reads `file` and attaches it to `capture`, also when the page closes meanwhile. The file given last counts,
@@ -103,25 +99,5 @@ final class InboxCaptureDraft: ObservableObject {
     func stop() {
         isStopped = true
         waitingFile = nil
-    }
-
-    // MARK: - Private
-    /// Keeps `isSent` true to `text`, which was `old`. The field tells only the new text, so what was changed is what
-    /// the two do not share at their ends.
-    private func follow(_ old: String) {
-        guard sentCount > 0, text != old else { return }
-        let start = zip(old, text).prefix { $0 == $1 }.count
-        let shared = zip(old.reversed(), text.reversed()).prefix { $0 == $1 }.count
-        let end = min(shared, min(old.count, text.count) - start)
-        let removed = start..<(old.count - end)
-        let inserted = text.count - start - end
-        // Several characters at once before the end of what was sent may as well be a text pasted over all of it.
-        let isReplaced = inserted > 0 && isSent[removed].contains(true)
-            || inserted > 1 && isSent[start...].contains(true)
-        if isReplaced {
-            isSent = Array(repeating: false, count: text.count)
-        } else {
-            isSent.replaceSubrange(removed, with: Array(repeating: false, count: inserted))
-        }
     }
 }
