@@ -5,6 +5,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempApprovalsPage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
@@ -186,10 +187,35 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    private fun page(next: String?, vararg minutes: Int) = RepositoryResult.Content(
+        SempApprovalsPage(minutes.map { sempApproval("a$it").copy(requestedAt = "2026-12-22T10:$it:00Z") }, next),
+    )
+
+    @Test fun `more requests asked for during a refresh are those after its page`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.listAnswer = page("c1", 20, 10)
+        val vm = approvals(fake)
+        runCurrent()
+
+        val refresh = CompletableDeferred<Unit>()
+        fake.holdNextList = refresh
+        fake.listAnswer = page("c4", 50, 40)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        vm.onAction(SempApprovalsAction.LoadMore)
+        fake.listAnswer = page("c2", 30, 20)
+        runCurrent()
+        assertTrue(vm.state.value.loadingMore)
+        refresh.complete(Unit)
+        runCurrent()
+
+        assertEquals(true to "c4", fake.listCalls.last())
+        assertEquals(listOf("a50", "a40", "a30", "a20"), vm.state.value.items.map { it.id })
+        assertFalse(vm.state.value.loadingMore)
+        vm.close()
+    }
+
     @Test fun `a refresh with more new requests than a page goes on from that page`() = runTest(dispatcher) {
-        fun page(next: String?, vararg minutes: Int) = RepositoryResult.Content(
-            SempApprovalsPage(minutes.map { sempApproval("a$it").copy(requestedAt = "2026-12-22T10:$it:00Z") }, next),
-        )
         val fake = FakeSempApprovalRepository()
         fake.listAnswer = page("c1", 20, 10)
         val vm = approvals(fake)

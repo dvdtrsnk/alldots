@@ -194,12 +194,15 @@ class SempApprovalsViewModel internal constructor(
         }
     }
 
+    /** Reads the page after the rows shown. A read of the list that still runs may move its end, so it comes first. */
     private fun loadMore() {
-        val next = cursor ?: return
+        if (cursor == null) return
         if (moreJob?.isActive == true || state.value.phase != SempApprovalsPhase.READY) return
         update { it.copy(loadingMore = true) }
         moreJob = viewModelScope.launch {
-            val result = guarded { list(state.value.tab == SempApprovalsTab.PENDING, next) }
+            loadJob?.join()
+            val next = cursor.takeIf { state.value.phase == SempApprovalsPhase.READY }
+            val result = next?.let { guarded { list(state.value.tab == SempApprovalsTab.PENDING, next) } }
             currentCoroutineContext().ensureActive()
             if (result is RepositoryResult.Content) {
                 cursor = result.value.nextCursor

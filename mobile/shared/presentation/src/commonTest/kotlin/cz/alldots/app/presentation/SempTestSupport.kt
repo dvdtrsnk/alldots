@@ -181,8 +181,17 @@ class FakeSempRepository(
     private var messageIndex = 0
     private var sendIndex = 0
 
+    /** The next list of threads waits for it and then answers what the server held when it was asked. */
+    var holdNextThreads: CompletableDeferred<Unit>? = null
+
     override suspend fun threads(query: SempThreadsQuery): RepositoryResult<SempThreadsPage> {
         threadQueries += query
+        holdNextThreads?.let { gate ->
+            holdNextThreads = null
+            val asked = threadsAnswer
+            gate.await()
+            return asked
+        }
         return threadsAnswer
     }
 
