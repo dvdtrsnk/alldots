@@ -11,7 +11,7 @@ public enum MailAttachmentSavePhase: Equatable, Sendable {
 
 /// A file attached to a message; the project it is stored under follows the thread's until somebody changes it.
 /// `fileItemId` is the Files item it is saved as, which opens it; without one it can be saved. `saveFailure` and
-/// `saveUnavailable` say why the last save failed.
+/// `saveUnavailable` say why the last save failed. `spaceCopy` is its copy into the space the thread is linked to now.
 public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
 
     public let attachmentId: String
@@ -23,6 +23,7 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
     public let savePhase: MailAttachmentSavePhase
     public let saveFailure: FailureKind?
     public let saveUnavailable: MailContentUnavailable?
+    public let spaceCopy: MailAttachmentCopy
 
     public var id: String { attachmentId }
 
@@ -35,7 +36,8 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
         fileItemId: String? = nil,
         savePhase: MailAttachmentSavePhase = .idle,
         saveFailure: FailureKind? = nil,
-        saveUnavailable: MailContentUnavailable? = nil
+        saveUnavailable: MailContentUnavailable? = nil,
+        spaceCopy: MailAttachmentCopy = MailAttachmentCopy()
     ) {
         self.attachmentId = attachmentId
         self.filename = filename
@@ -46,6 +48,7 @@ public struct MailAttachmentItem: Equatable, Sendable, Identifiable {
         self.savePhase = savePhase
         self.saveFailure = saveFailure
         self.saveUnavailable = saveUnavailable
+        self.spaceCopy = spaceCopy
     }
 }
 
@@ -162,8 +165,9 @@ public enum MailThreadPhase: Equatable, Sendable {
 }
 
 /// One thread. `archivedOrTrashed` is true when the toolbar offers to restore it; `actionFailed` says a flag, move,
-/// task or reload did not go through. `sendRefusal` and `actionRefusal` name the reason the server gave for refusing
-/// the send or the flag or move.
+/// task, reload or a write of `space` whose sheet is closed did not go through. `sendRefusal` and `actionRefusal` name
+/// the reason the server gave for refusing the send or the flag or move. `space` is the thread's link to a project of
+/// a space with what the person does through it.
 public struct MailThreadState: Equatable, Sendable {
 
     public var phase: MailThreadPhase
@@ -190,6 +194,7 @@ public struct MailThreadState: Equatable, Sendable {
     public var creatingTask: Bool
     public var actionFailed: Bool
     public var actionRefusal: MailRefusal?
+    public var space: MailThreadSpaceState
 
     public init(
         phase: MailThreadPhase = .loading,
@@ -215,7 +220,8 @@ public struct MailThreadState: Equatable, Sendable {
         acting: Bool = false,
         creatingTask: Bool = false,
         actionFailed: Bool = false,
-        actionRefusal: MailRefusal? = nil
+        actionRefusal: MailRefusal? = nil,
+        space: MailThreadSpaceState = MailThreadSpaceState()
     ) {
         self.phase = phase
         self.refreshing = refreshing
@@ -241,6 +247,7 @@ public struct MailThreadState: Equatable, Sendable {
         self.creatingTask = creatingTask
         self.actionFailed = actionFailed
         self.actionRefusal = actionRefusal
+        self.space = space
     }
 }
 
@@ -251,13 +258,14 @@ public enum MailThreadMove: Equatable, Sendable {
     case restore
 }
 
-/// What the thread screen asks the app to show: a reply in the editor, a task of the thread, or the Files item of a
-/// saved attachment.
+/// What the thread screen asks the app to show: a reply in the editor, a task of the thread, the Files item of a saved
+/// attachment, or the linked project, the task made last or a copied attachment in its space.
 public enum MailThreadTarget: Equatable, Sendable {
 
     case reply(MailReplyMode)
     case task(taskId: String)
     case file(fileItemId: String)
+    case inSpace(MailSpaceItem)
 }
 
 public enum MailThreadAction: Equatable, Sendable {
@@ -270,6 +278,9 @@ public enum MailThreadAction: Equatable, Sendable {
     case loadBody(emailId: String)
     /// Saves an attachment of a message into Files.
     case saveAttachment(emailId: String, attachmentId: String)
+    /// Copies an attachment of a message into the space the thread is linked to.
+    case copyAttachment(emailId: String, attachmentId: String)
+    case space(MailThreadSpaceAction)
     case toggleFlag
     case move(MailThreadMove)
     /// Sends Semp's draft with `body` as its text; a text other than the stored one is saved first.
@@ -289,6 +300,7 @@ public enum MailThreadEffect: Equatable, Sendable {
     case openTask(taskId: String)
     /// Shows the Files item of a saved attachment, which previews the file and hands it to other apps.
     case openFile(fileItemId: String)
+    case openInSpace(MailSpaceItem)
 }
 
 public typealias MailThreadScreenModel = ScreenModel<MailThreadState, MailThreadAction, MailThreadEffect>

@@ -1,0 +1,142 @@
+@preconcurrency internal import SharedSDK
+
+// MARK: - Linked project
+extension CoreKit.MailSpaceProjectRef {
+
+    init(_ project: SharedSDK.MailSpaceProjectRef) {
+        self.init(spaceId: project.spaceId, projectId: project.projectId)
+    }
+
+    var shared: SharedSDK.MailSpaceProjectRef {
+        SharedSDK.MailSpaceProjectRef(spaceId: spaceId, projectId: projectId)
+    }
+}
+
+// MARK: - Names of a linked project
+extension CoreKit.MailSpaceProjectView {
+
+    init(_ view: SharedSDK.MailSpaceProjectView) {
+        let phase: CoreKit.MailSpaceProjectPhase
+        switch view.phase {
+        case .loading: phase = .loading
+        case .ready: phase = .ready
+        case .unavailable: phase = .unavailable
+        case .error: phase = .error
+        }
+        self.init(
+            project: CoreKit.MailSpaceProjectRef(view.project),
+            phase: phase,
+            projectName: view.projectName,
+            spaceName: view.spaceName
+        )
+    }
+}
+
+// MARK: - Refusals
+extension SharedSDK.MailSpaceRefusal {
+
+    /// The Swift value of the reason the server gave, case by case, so that a new Kotlin case fails the build here.
+    var refusal: CoreKit.MailSpaceRefusal {
+        switch self {
+        case .notFound: .notFound
+        case .notOwner: .notOwner
+        case .projectUnavailable: .projectUnavailable
+        case .notLinked: .notLinked
+        }
+    }
+}
+
+// MARK: - Failures
+extension CoreKit.MailSpaceFailure {
+
+    init(_ failure: SharedSDK.MailSpaceFailure) {
+        self.init(
+            kind: failure.kind.map(CoreKit.FailureKind.init),
+            refusal: failure.refusal?.refusal,
+            unavailable: failure.unavailable?.unavailable
+        )
+    }
+}
+
+// MARK: - Sheets
+extension CoreKit.MailSpacePicker {
+
+    @MainActor
+    init(_ picker: SharedSDK.MailSpacePicker) {
+        self.init(
+            spaceId: picker.spaceId,
+            projects: picker.projects.map(CoreKit.ProjectRef.init),
+            projectsPhase: SharedItemDetailsScreenModel.choices(picker.projectsPhase),
+            failure: picker.failure.map(CoreKit.MailSpaceFailure.init)
+        )
+    }
+}
+
+// MARK: - Items of a space
+extension CoreKit.MailSpaceItem {
+
+    init(_ item: SharedSDK.MailSpaceItem) {
+        let kind: CoreKit.MailSpaceItemKind
+        switch item.kind {
+        case .project: kind = .project
+        case .task: kind = .task
+        case .file: kind = .file
+        }
+        self.init(kind: kind, spaceId: item.spaceId, itemId: item.itemId)
+    }
+
+    var shared: SharedSDK.MailSpaceItem {
+        let kind: SharedSDK.MailSpaceItemKind
+        switch self.kind {
+        case .project: kind = .project
+        case .task: kind = .task
+        case .file: kind = .file
+        }
+        return SharedSDK.MailSpaceItem(kind: kind, spaceId: spaceId, itemId: itemId)
+    }
+}
+
+// MARK: - State of a thread
+extension CoreKit.MailThreadSpaceState {
+
+    @MainActor
+    init(_ state: SharedSDK.MailThreadSpaceState) {
+        self.init(
+            spaces: state.spaces.map(CoreKit.ShareSpace.init),
+            link: state.link.map(CoreKit.MailSpaceProjectView.init),
+            writingLink: state.writingLink,
+            picker: state.picker.map(CoreKit.MailSpacePicker.init),
+            creatingTask: state.creatingTask,
+            taskForm: state.taskForm.map {
+                CoreKit.MailSpaceTaskForm(
+                    suggestedName: $0.suggestedName,
+                    failure: $0.failure.map(CoreKit.MailSpaceFailure.init)
+                )
+            },
+            madeTask: state.madeTask.map {
+                CoreKit.MailSpaceMadeTask(
+                    item: CoreKit.MailSpaceItem($0.item),
+                    name: $0.name,
+                    spaceName: $0.spaceName
+                )
+            }
+        )
+    }
+}
+
+// MARK: - Actions
+extension CoreKit.MailThreadSpaceAction {
+
+    var shared: any SharedSDK.MailThreadSpaceAction {
+        switch self {
+        case .openPicker: SharedSDK.MailThreadSpaceActionOpenPicker.shared
+        case .chooseSpace(let id): SharedSDK.MailThreadSpaceActionChooseSpace(spaceId: id)
+        case .link(let id): SharedSDK.MailThreadSpaceActionLink(projectId: id)
+        case .closePicker: SharedSDK.MailThreadSpaceActionClosePicker.shared
+        case .unlink: SharedSDK.MailThreadSpaceActionUnlink.shared
+        case .openTaskForm: SharedSDK.MailThreadSpaceActionOpenTaskForm.shared
+        case .createTask(let name, let day): SharedSDK.MailThreadSpaceActionCreateTask(name: name, day: day)
+        case .closeTaskForm: SharedSDK.MailThreadSpaceActionCloseTaskForm.shared
+        }
+    }
+}

@@ -902,13 +902,14 @@ offline state
 
 Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
 `OfflineLayer.sendLast`): sharing an event into a space, accepting its merge, disconnecting a tool server of a space,
-and a decision made in the approvals of Semp or in a conversation. They first replay the queue, even during a backoff or
-while the process counts itself offline, and write the kept note texts of the personal tenant, and they are sent only
-when the queue as stored is empty and no such text waits, with every id the device made replaced by the server's. When
-that takes longer than 10 seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the
-server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold
-them back. With nothing waiting they go out at once. Every other write outside the offline set goes out without this
-wait.
+linking a mail thread to a project of a space and removing the link, the task and the copy of an attachment a linked
+thread makes there, and a decision made in the approvals of Semp or in a conversation. They first replay the queue,
+even during a backoff or while the process counts itself offline, and write the kept note texts of the personal
+tenant, and they are sent only when the queue as stored is empty and no such text waits, with every id the device made
+replaced by the server's. When that takes longer than 10 seconds in all, or the server cannot be reached, they fail as
+`UNAVAILABLE`, and when the server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a
+refused note text does not hold them back. With nothing waiting they go out at once. Every other write outside the
+offline set goes out without this wait.
 
 A change on the server makes stale only the kept answers it can affect
 (`docs/adr/2026-12-16-mobile-a-change-makes-stale-only-the-kept-answers-it-can-affect.md`). `KeptChange` (`shared/data`)
@@ -1133,15 +1134,35 @@ merges the groups; a result carries its tenant and the space's name, opens in it
 in `SearchState.unavailableSpaces`. A space's own overview offers no search. The device's reminders read each active
 space's calendar windows too (Notifications).
 
-The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`) writes them as JSON files under `mail-threads/` of the directory
-`HomeSDK(cacheDirectory:)` names (Apple: the caches directory for the Keychain session store, none for the in-memory
-one; Android: `Context.cacheDir` from Koin), through the `expect` file functions of `CacheFiles.kt`. One directory per
-account (a SHA-1 of the server and the session token), one file per view with the rows and the cursors, at most 20
-views (least recently used out) and 500 rows per view; a longer list is not written, signing out deletes everything,
-and a file it cannot decode reads as nothing. `SyncMailThreadList` (`shared/domain`) shows the kept rows, then asks
-`GET /api/mail/threads/changes` for the changes since their cursor and merges them, or reads the first page when there
-is no cursor or the server answers a reset. `MailThreadsState.fromCache` is `true` until the server answered; a
-failed refresh keeps the kept rows and raises `actionFailed`. Searches are not kept, and writes stay server calls.
+The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`)
+writes them as JSON files under `mail-threads/` of the directory `HomeSDK(cacheDirectory:)` names (Apple: the caches
+directory for the Keychain session store, none for the in-memory one; Android: `Context.cacheDir` from Koin), through
+the `expect` file functions of `CacheFiles.kt`. One directory per account (a SHA-1 of the server and the session
+token), one file per view with the rows and the cursors, at most 20 views (least recently used out) and 500 rows per
+view; a longer list is not written, signing out deletes everything, and a file it cannot decode reads as nothing.
+`SyncMailThreadList` (`shared/domain`) shows the kept rows, then asks `GET /api/mail/threads/changes` for the changes
+since their cursor and merges them, or reads the first page when there is no cursor or the server answers a reset. The
+project of a space whose linked threads a list holds is part of its view, so those rows are kept apart from every
+other list; such a view reads the first page every time, because the changes do not name the links that appear or
+disappear with the ownership of a space. `MailThreadsState.fromCache` is `true` until the server answered; a failed
+refresh keeps the kept rows and raises `actionFailed`. Searches are not kept, and writes stay server calls.
+
+A person who owns a space can link threads of their own mail to its projects
+(`docs/architecture/domain-mail-and-inbox.md`, *Links to a space project*). The server answers a link as ids only, so
+`MailSpaceSharing` (`shared/domain`) reads the owned spaces, the open projects of the chosen one and the names of a
+linked project from the membership list and the space's own project list, which the offline set keeps like every read
+of a space. A thread shows the link as `MailThreadState.space` (`MailThreadSpaceFlow`, `shared/presentation`):
+`UNAVAILABLE` for a project its space does not have any more, which can only be changed or removed, and nothing at all
+once the space is lost. The link, its removal, the task and the copy of an attachment are personal requests that name
+a space (`HttpMailSpaceRepository`, `shared/data`); they go out last (above), and a `403` or `404` that names the
+space makes the app read the person's spaces again (`SpaceMembership.refusedNaming`). After each one the server
+carried out or refused the thread is read again. A task keeps its `Idempotency-Key` until it is made or its name, day
+or project changes, so a retry after a lost answer makes no second one. What is kept on the device is the linked
+threads' rows, by view as above; a thread's detail, its link and the state of a copy are not kept. A project of a
+space has the row "Linked mail" only for the space's owner (`ItemState.ownsSpace`, which follows the role of
+`SpaceAccess`): it opens the personal thread list with `MailListStart.spaceProject`, which names the project it shows
+(`MailThreadsState.spaceProject`) and closes with the space's screens when the space is lost. Only the Apple app has
+these screens.
 
 The same directory holds the Inbox attachments the person opened, for the system preview: `FileInboxAttachmentFiles`
 (`shared/data`, behind the `InboxAttachmentFiles` port) downloads a server attachment with `GET /api/blobs/:id` once,

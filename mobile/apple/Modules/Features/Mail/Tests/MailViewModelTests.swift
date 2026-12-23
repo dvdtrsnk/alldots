@@ -93,12 +93,15 @@ final class MailViewModelTests: XCTestCase {
         viewModel.send(.loadBody(emailId: "e1"))
         viewModel.send(.saveAttachment(emailId: "e1", attachmentId: "a1"))
         viewModel.send(.open(.file(fileItemId: "f1")))
+        viewModel.send(.copyAttachment(emailId: "e1", attachmentId: "a1"))
+        viewModel.send(.space(.link(projectId: "p1")))
         XCTAssertEqual(
             model.actions,
             [
                 .toggleFlag, .move(.archive), .sendDraft(body: "Text"), .editDraft(body: "Edited"),
                 .loadBody(emailId: "e1"), .saveAttachment(emailId: "e1", attachmentId: "a1"),
-                .open(.file(fileItemId: "f1"))
+                .open(.file(fileItemId: "f1")), .copyAttachment(emailId: "e1", attachmentId: "a1"),
+                .space(.link(projectId: "p1"))
             ]
         )
         let observer = Task { await viewModel.observe() }
@@ -106,9 +109,10 @@ final class MailViewModelTests: XCTestCase {
         model.emit(.compose(.reply(sourceEmailId: "e1", mailboxId: "m1", mode: .replyAll)))
         model.emit(.openTask(taskId: "k1"))
         model.emit(.openFile(fileItemId: "f1"))
+        model.emit(.openInSpace(MailSpaceItem(kind: .project, spaceId: "s1", itemId: "p1")))
         model.emit(.close)
-        try await eventually { router.calls.count == 3 && viewModel.closeRequests == 1 }
-        XCTAssertEqual(router.calls, ["compose reply e1 m1", "task k1", "file f1"])
+        try await eventually { router.calls.count == 4 && viewModel.closeRequests == 1 }
+        XCTAssertEqual(router.calls, ["compose reply e1 m1", "task k1", "file f1", "space s1 project p1"])
     }
 
     // MARK: - Compose
@@ -228,5 +232,9 @@ final class MailRouterSpy: MailRouting {
 
     func showFile(fileItemId: String) {
         calls.append("file \(fileItemId)")
+    }
+
+    func showInSpace(_ item: MailSpaceItem) {
+        calls.append("space \(item.spaceId) \(item.kind) \(item.itemId)")
     }
 }

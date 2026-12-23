@@ -3148,6 +3148,22 @@
         }
       }
     },
+    "project.linkedMail" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navázaná pošta"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linked mail"
+          }
+        }
+      }
+    },
     "project.onlyThis" : {
       "localizations" : {
         "cs" : {

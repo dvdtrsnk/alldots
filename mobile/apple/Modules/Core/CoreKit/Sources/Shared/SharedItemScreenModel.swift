@@ -63,6 +63,7 @@ extension SharedItemScreenModel {
             deleted: state.deleted,
             swatches: state.swatches.map(CalendarSwatch.init),
             inSpace: state.inSpace,
+            ownsSpace: state.ownsSpace,
             readOnly: state.readOnly,
             attribution: state.attribution.map(Attribution.init)
         )

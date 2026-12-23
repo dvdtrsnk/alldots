@@ -4,7 +4,8 @@ import SwiftUI
 
 /// What the screens of a collection or an item offer in a shared space. A member who can only read keeps every control
 /// that reads and the ones that set their own reminder, alarm, pin and private note (those fields say so themselves
-/// through `FieldView.editable`); a space has no mail, no mail signals and nothing for the person's own Semp chat.
+/// through `FieldView.editable`); a space has no mail threads or mail signals of its own and nothing for the person's
+/// own Semp chat. The owner's mail linked to a project of the space is their own, which `ItemState.ownsSpace` offers.
 struct SpaceControls: Equatable {
 
     // MARK: - Properties

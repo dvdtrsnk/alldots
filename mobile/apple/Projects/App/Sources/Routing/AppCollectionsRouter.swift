@@ -4,7 +4,8 @@ import CoreKit
 /// Routes of the Collections feature, on the stack of the tab it was created for. An item opens the way
 /// `NavigationContext.showItem` says for its database. The router of an item shown in a sheet (`closesSheet`) first
 /// dismisses that sheet, so that what the item opens appears on the stack under it. A router made for a shared space
-/// opens everything in that space and has no route to what a space does not offer: mail and the project's mail signals.
+/// opens everything in that space and has no route to what a space does not have: mail and mail signals of its own. The
+/// person's own mail linked to a project of the space opens in the personal thread list.
 @MainActor
 final class AppCollectionsRouter {
 
@@ -45,6 +46,13 @@ extension AppCollectionsRouter: CollectionsRouting {
         guard space == nil else { return }
         leaveSheet()
         context.showMail(MailListStart(projectId: projectId, includeSubprojects: includeSubprojects), in: tab)
+    }
+
+    func showLinkedMail(projectId: String) {
+        guard let space else { return }
+        leaveSheet()
+        let project = MailSpaceProjectRef(spaceId: space, projectId: projectId)
+        context.showMail(MailListStart(spaceProject: project), in: tab)
     }
 
     func showProjectMailSignals(projectId: String) {

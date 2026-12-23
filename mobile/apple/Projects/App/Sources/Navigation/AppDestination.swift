@@ -45,7 +45,8 @@ enum AppDestination: Hashable {
     case inbox(tab: AppTab)
 
     // MARK: - Mail
-    /// A thread list on the stack of `tab`: all mail, a project, a folder or a mailbox.
+    /// A thread list on the stack of `tab`: all mail, a project, the mail linked to a project of a space, a folder or a
+    /// mailbox.
     case mailList(MailListStart, title: String?, tab: AppTab)
     case mailThread(threadId: String, tab: AppTab)
     case mailFolders(tab: AppTab)
@@ -95,7 +96,8 @@ extension AppDestination {
 // MARK: - Space
 extension AppDestination {
 
-    /// The shared space the destination belongs to, or nil for a screen of the person's own data.
+    /// The shared space the destination belongs to, or nil for a screen of the person's own data alone. The list of the
+    /// mail linked to a project of a space belongs to that space: it closes with the space's screens.
     var space: String? {
         switch self {
         case .space(let spaceId, _, _): spaceId
@@ -104,7 +106,8 @@ extension AppDestination {
              .transcript(_, _, let space), .sempProjectAgent(_, _, let space): space
         case .sempSpaceRun(_, _, _, let space): space
         case .details(let target): target.space
-        case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox, .mailList,
+        case .mailList(let start, _, _): start.spaceProject?.spaceId
+        case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox,
              .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempStatus,
              .appBlockingSettings, .habits, .calendarAgenda: nil
         }

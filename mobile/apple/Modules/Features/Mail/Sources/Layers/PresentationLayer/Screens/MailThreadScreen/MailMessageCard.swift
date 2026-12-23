@@ -9,6 +9,8 @@ struct MailMessageCard: View {
 
     // MARK: - Dependencies
     let message: MailMessageItem
+    /// Whether each attachment offers its copy to the space the thread is linked to.
+    let copiesToSpace: Bool
     let send: (MailThreadAction) -> Void
 
     // MARK: - Body
@@ -22,8 +24,10 @@ struct MailMessageCard: View {
                 ForEach(message.attachments) { file in
                     MailAttachmentRow(
                         file: file,
+                        copiesToSpace: copiesToSpace,
                         save: { send(.saveAttachment(emailId: message.emailId, attachmentId: file.attachmentId)) },
-                        open: { send(.open(.file(fileItemId: $0))) }
+                        copy: { send(.copyAttachment(emailId: message.emailId, attachmentId: file.attachmentId)) },
+                        open: { send(.open($0)) }
                     )
                     .padding(.leading, 50)
                 }

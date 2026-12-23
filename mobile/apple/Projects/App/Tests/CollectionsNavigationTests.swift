@@ -218,6 +218,20 @@ final class CollectionsNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testTheMailLinkedToAProjectOfASpaceOpensThePersonalListThatClosesWithTheSpace() {
+        let context = NavigationContext()
+        let overview = StackSpy()
+        context.register(overview, for: .overview)
+        AppCollectionsRouter(context: context, tab: .overview).showLinkedMail(projectId: "p1")
+        XCTAssertTrue(overview.pushed.isEmpty, "The person's own project has no linked mail")
+        AppCollectionsRouter(context: context, tab: .overview, space: "s1").showLinkedMail(projectId: "p1")
+        let start = MailListStart(spaceProject: MailSpaceProjectRef(spaceId: "s1", projectId: "p1"))
+        XCTAssertEqual(overview.pushed, [.mailList(start, title: nil, tab: .overview)])
+        XCTAssertEqual(overview.pushed.first?.space, "s1")
+        XCTAssertNil(AppDestination.mailList(MailListStart(projectId: "p1"), title: nil, tab: .overview).space)
+    }
+
+    @MainActor
     func testARouteBeforeTheStackIsRegisteredIsDroppedAndTheSameItemOnTopIsNotPushedTwice() {
         let context = NavigationContext()
         let router = AppCollectionsRouter(context: context, tab: .overview)

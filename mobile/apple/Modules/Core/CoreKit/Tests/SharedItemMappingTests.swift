@@ -177,6 +177,7 @@ final class SharedItemMappingTests: XCTestCase {
             deleted: false,
             swatches: [],
             inSpace: false,
+            ownsSpace: false,
             readOnly: false,
             attribution: nil
         )
@@ -187,11 +188,14 @@ final class SharedItemMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testItemMapsWhetherItIsInASpaceAndWhetherTheMemberCanOnlyRead() {
-        let flags = [(false, false), (true, false), (true, true)]
-        for (inSpace, readOnly) in flags {
-            let state = SharedItemScreenModel.state(fullState(inSpace: inSpace, readOnly: readOnly))
+    func testItemMapsWhetherItIsInASpaceWhetherThePersonOwnsItAndWhetherTheyCanOnlyRead() {
+        let flags = [(false, false, false), (true, true, false), (true, false, false), (true, false, true)]
+        for (inSpace, ownsSpace, readOnly) in flags {
+            let state = SharedItemScreenModel.state(
+                fullState(inSpace: inSpace, ownsSpace: ownsSpace, readOnly: readOnly)
+            )
             XCTAssertEqual(state.inSpace, inSpace)
+            XCTAssertEqual(state.ownsSpace, ownsSpace)
             XCTAssertEqual(state.readOnly, readOnly)
         }
     }
@@ -215,6 +219,7 @@ final class SharedItemMappingTests: XCTestCase {
             deleted: false,
             swatches: [],
             inSpace: false,
+            ownsSpace: false,
             readOnly: false,
             attribution: nil
         )
@@ -277,6 +282,7 @@ private extension SharedItemMappingTests {
 
     func fullState(
         inSpace: Bool = false,
+        ownsSpace: Bool = false,
         readOnly: Bool = false,
         attribution: SharedSDK.Attribution? = nil
     ) -> SharedSDK.ItemState {
@@ -322,6 +328,7 @@ private extension SharedItemMappingTests {
             deleted: true,
             swatches: [SharedSDK.CalendarSwatch(key: "green", hex: "#34C759")],
             inSpace: inSpace,
+            ownsSpace: ownsSpace,
             readOnly: readOnly,
             attribution: attribution
         )

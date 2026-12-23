@@ -70,7 +70,8 @@ extension SharedMailThreadScreenModel {
             acting: state.acting,
             creatingTask: state.creatingTask,
             actionFailed: state.actionFailed,
-            actionRefusal: state.actionRefusal.map(\.refusal)
+            actionRefusal: state.actionRefusal.map(\.refusal),
+            space: MailThreadSpaceState(state.space)
         )
     }
 
@@ -82,6 +83,9 @@ extension SharedMailThreadScreenModel {
         case .loadBody(let id): SharedSDK.MailThreadActionLoadBody(emailId: id)
         case .saveAttachment(let emailId, let attachmentId):
             SharedSDK.MailThreadActionSaveAttachment(emailId: emailId, attachmentId: attachmentId)
+        case .copyAttachment(let emailId, let attachmentId):
+            SharedSDK.MailThreadActionCopyAttachment(emailId: emailId, attachmentId: attachmentId)
+        case .space(let action): SharedSDK.MailThreadActionSpace(action: action.shared)
         case .toggleFlag: SharedSDK.MailThreadActionToggleFlag.shared
         case .move(let move): SharedSDK.MailThreadActionMove(to: sharedMove(move))
         case .sendDraft(let body): SharedSDK.MailThreadActionSendDraft(body: body)
@@ -98,6 +102,7 @@ extension SharedMailThreadScreenModel {
         case .compose(let compose): .compose(MailComposeStart(compose.start))
         case .openTask(let task): .openTask(taskId: task.taskId)
         case .openFile(let file): .openFile(fileItemId: file.fileItemId)
+        case .openInSpace(let open): .openInSpace(MailSpaceItem(open.item))
         }
     }
 
@@ -106,6 +111,7 @@ extension SharedMailThreadScreenModel {
         case .reply(let mode): SharedSDK.MailThreadTargetReply(mode: mode.shared)
         case .task(let id): SharedSDK.MailThreadTargetTask(taskId: id)
         case .file(let id): SharedSDK.MailThreadTargetFile(fileItemId: id)
+        case .inSpace(let item): SharedSDK.MailThreadTargetInSpace(item: item.shared)
         }
     }
 
@@ -162,7 +168,16 @@ extension SharedMailThreadScreenModel {
             fileItemId: item.fileItemId,
             savePhase: savePhase(item.savePhase),
             saveFailure: item.saveFailure.map(FailureKind.init),
-            saveUnavailable: item.saveUnavailable.map(\.unavailable)
+            saveUnavailable: item.saveUnavailable.map(\.unavailable),
+            spaceCopy: spaceCopy(item.spaceCopy)
+        )
+    }
+
+    private static func spaceCopy(_ copy: SharedSDK.MailAttachmentCopy) -> MailAttachmentCopy {
+        MailAttachmentCopy(
+            phase: savePhase(copy.phase),
+            item: copy.item.map(MailSpaceItem.init),
+            failure: copy.failure.map(MailSpaceFailure.init)
         )
     }
 

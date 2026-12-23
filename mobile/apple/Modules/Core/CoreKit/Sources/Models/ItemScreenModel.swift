@@ -223,8 +223,10 @@ public struct ItemState: Equatable, Sendable {
     public var deleted: Bool
     /// The colours a choice can be given, in the order they are offered.
     public var swatches: [CalendarSwatch]
-    /// The screen is the one of a shared space: no mail, agent, signals, recurrence or habit control.
+    /// The screen is the one of a shared space: no threads or mail signals of its own, recurrence or habit control.
     public var inSpace: Bool
+    /// The person owns the space of the item, so threads of their own mail can be linked to its projects.
+    public var ownsSpace: Bool
     /// The member can only read the space: the screen offers no create, edit, trash or reorder.
     public var readOnly: Bool
     /// Who created the item and who last changed it, in a space; nil outside one or when neither is named.
@@ -247,6 +249,7 @@ public struct ItemState: Equatable, Sendable {
         deleted: Bool = false,
         swatches: [CalendarSwatch] = [],
         inSpace: Bool = false,
+        ownsSpace: Bool = false,
         readOnly: Bool = false,
         attribution: Attribution? = nil
     ) {
@@ -266,6 +269,7 @@ public struct ItemState: Equatable, Sendable {
         self.deleted = deleted
         self.swatches = swatches
         self.inSpace = inSpace
+        self.ownsSpace = ownsSpace
         self.readOnly = readOnly
         self.attribution = attribution
     }
