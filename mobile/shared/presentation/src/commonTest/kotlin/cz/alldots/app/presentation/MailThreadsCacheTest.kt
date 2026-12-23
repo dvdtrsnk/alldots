@@ -50,6 +50,7 @@ class MailThreadsCacheTest : MainDispatcherTest() {
         ScriptedMailboxRepository(),
         mail,
         mail,
+        mailSpaces(),
         sync = sync,
         threadLists = cache,
     ).threadsViewModel(MailListStart())

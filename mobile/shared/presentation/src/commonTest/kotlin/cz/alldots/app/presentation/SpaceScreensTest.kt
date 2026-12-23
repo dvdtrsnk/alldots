@@ -153,6 +153,47 @@ class SpaceScreensTest : MainDispatcherTest() {
         editor.close()
     }
 
+    @Test fun `only the owner of the space owns the space of an item`() = runTest(dispatcher) {
+        for (role in SpaceRole.entries) {
+            val vm = item(accessOf(role))
+            assertEquals(role == SpaceRole.OWNER, vm.state.value.ownsSpace, "$role")
+            vm.close()
+        }
+        val personal = item(null)
+        assertFalse(personal.state.value.ownsSpace)
+        personal.close()
+    }
+
+    @Test fun `an open item follows the ownership of its space`() = runTest(dispatcher) {
+        val gone = listOf<(SpaceAccess) -> Unit>(SpaceAccess::ownerRefused, SpaceAccess::writeRefused)
+        for (end in gone) {
+            var role = SpaceRole.OWNER
+            val access = SpaceAccess { role }
+            val vm = item(access)
+            assertTrue(vm.state.value.ownsSpace)
+
+            role = SpaceRole.EDITOR
+            end(access)
+            runCurrent()
+
+            assertFalse(vm.state.value.ownsSpace)
+            assertEquals(ItemPhase.CONTENT, vm.state.value.phase)
+            vm.close()
+        }
+    }
+
+    @Test fun `a refresh of an item reads the role again`() = runTest(dispatcher) {
+        var role = SpaceRole.OWNER
+        val vm = item(SpaceAccess { role })
+        role = SpaceRole.EDITOR
+
+        vm.onAction(ItemAction.Refresh)
+        runCurrent()
+
+        assertFalse(vm.state.value.ownsSpace)
+        vm.close()
+    }
+
     @Test fun `a viewer changes no task and an editor does`() = runTest(dispatcher) {
         val viewer = tasks(accessOf(SpaceRole.VIEWER))
         assertTrue(viewer.state.value.readOnly)

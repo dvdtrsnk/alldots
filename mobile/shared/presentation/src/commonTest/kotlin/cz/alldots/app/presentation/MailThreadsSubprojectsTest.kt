@@ -29,6 +29,7 @@ class MailThreadsSubprojectsTest : MainDispatcherTest() {
         ScriptedMailboxRepository(),
         mail,
         mail,
+        mailSpaces(),
         sync = SyncChanges(),
         threadLists = cache,
     ).threadsViewModel(start)

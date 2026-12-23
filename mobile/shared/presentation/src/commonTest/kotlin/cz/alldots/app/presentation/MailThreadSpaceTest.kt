@@ -1,0 +1,462 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.MailContentUnavailable
+import cz.alldots.app.core.MailSpaceRefusal
+import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.MailSpaceItemRef
+import cz.alldots.app.domain.MailSpaceOutcome
+import cz.alldots.app.domain.MailSpaceProject
+import cz.alldots.app.domain.MailThreadDetail
+import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private val GARDEN_REF = MailSpaceProjectRef("s1", "p1")
+
+/** The link of a thread to a project of a space, and the task and the copies made through it. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class MailThreadSpaceTest : MainDispatcherTest() {
+    private val spaces = FakeSpaces()
+    private val catalogs = FakeSpaceCatalogs()
+    private val lostSpaces = MutableSharedFlow<String>()
+
+    private val messages = listOf(mailMessage("e3", attachments = listOf(mailAttachment("a1"), mailAttachment("a2"))))
+    private val unlinked = mailDetail(messages)
+    private val linked = mailDetail(messages, spaceProject = GARDEN_LINK)
+
+    private fun TestScope.open(
+        vararg threads: MailThreadDetail,
+        writes: ScriptedMailSpaceRepository = ScriptedMailSpaceRepository(),
+        mail: ScriptedMailRepository = mailOf(*threads),
+    ): MailThreadViewModel = MailViewModelFactory(
+        mail,
+        mail,
+        ScriptedMailDraftRepository(),
+        ScriptedMailboxRepository(),
+        mail,
+        mail,
+        mailSpaces(spaces, writes, catalogs),
+        lostSpaces = lostSpaces,
+    ).threadViewModel("t1").also { runCurrent() }
+
+    private fun mailOf(vararg threads: MailThreadDetail): ScriptedMailRepository {
+        val steps: Array<ScriptedStep<MailThreadDetail>> = Array(threads.size) { mailContent(threads[it]) }
+        return ScriptedMailRepository(thread = MailCall(*steps))
+    }
+
+    private fun MailThreadViewModel.space(action: MailThreadSpaceAction) = onAction(MailThreadAction.Space(action))
+
+    private val MailThreadViewModel.space get() = state.value.space
+
+    private fun MailThreadViewModel.file(id: String) =
+        state.value.messages.single().attachments.single { it.attachmentId == id }
+
+    @Test fun `the choice offers the spaces the person owns and the open projects of the chosen one`() =
+        runTest(dispatcher) {
+            spaces.spaces = listOf(FAMILY, TEAM, CLUB, FAMILY.copy(id = "s4", role = SpaceRole.EDITOR))
+            val vm = open(unlinked)
+            assertEquals(listOf(ShareSpace("s3", "Klub"), ShareSpace("s1", "Rodina")), vm.space.spaces)
+
+            vm.space(MailThreadSpaceAction.OpenPicker)
+            runCurrent()
+            assertEquals(MailSpacePicker(), vm.space.picker)
+            vm.space(MailThreadSpaceAction.ChooseSpace("s2"))
+            runCurrent()
+            assertEquals(MailSpacePicker(), vm.space.picker, "a space the person does not own")
+            vm.space(MailThreadSpaceAction.ChooseSpace("s1"))
+            assertEquals(ChoicesPhase.LOADING, vm.space.picker?.projectsPhase)
+            runCurrent()
+
+            assertEquals(MailSpacePicker("s1", listOf(GARDEN), ChoicesPhase.READY), vm.space.picker)
+            assertEquals(listOf("projects:s1"), catalogs.asked)
+            vm.close()
+        }
+
+    @Test fun `a person who owns no space is offered nothing`() = runTest(dispatcher) {
+        spaces.spaces = listOf(TEAM, FAMILY.copy(role = SpaceRole.EDITOR))
+        val vm = open(unlinked)
+
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+
+        assertEquals(MailThreadSpaceState(), vm.space)
+        vm.close()
+    }
+
+    @Test fun `the choice starts at the linked space or at the only one`() = runTest(dispatcher) {
+        val only = open(unlinked)
+        only.space(MailThreadSpaceAction.OpenPicker)
+        assertEquals("s1", only.space.picker?.spaceId)
+        only.close()
+
+        spaces.spaces = listOf(FAMILY, CLUB)
+        val changing = open(linked)
+        changing.space(MailThreadSpaceAction.OpenPicker)
+        assertEquals("s1", changing.space.picker?.spaceId)
+        changing.close()
+    }
+
+    @Test fun `projects that cannot be read are an error of the choice that choosing the space again repeats`() =
+        runTest(dispatcher) {
+            catalogs.open = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            val vm = open(unlinked)
+            vm.space(MailThreadSpaceAction.OpenPicker)
+            runCurrent()
+            assertEquals(ChoicesPhase.ERROR, vm.space.picker?.projectsPhase)
+
+            catalogs.open = RepositoryResult.Content(listOf(GARDEN))
+            vm.space(MailThreadSpaceAction.ChooseSpace("s1"))
+            runCurrent()
+
+            assertEquals(ChoicesPhase.READY, vm.space.picker?.projectsPhase)
+            vm.close()
+        }
+
+    @Test fun `a link is sent once shows its names and reads the thread again`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository()
+        val mail = mailOf(unlinked, linked)
+        val vm = open(writes = writes, mail = mail)
+        assertNull(vm.space.link)
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+
+        vm.space(MailThreadSpaceAction.Link("unknown"))
+        vm.space(MailThreadSpaceAction.Link("p1"))
+        vm.space(MailThreadSpaceAction.Link("p1"))
+        assertTrue(vm.space.writingLink)
+        runCurrent()
+
+        assertEquals(listOf("t1" to GARDEN_LINK), writes.links.asked)
+        val expected = MailSpaceProjectView(GARDEN_REF, MailSpaceProjectPhase.READY, "Zahrada", "Rodina")
+        assertEquals(MailThreadSpaceState(vm.space.spaces, expected), vm.space)
+        assertEquals(2, mail.thread.count)
+        vm.close()
+    }
+
+    @Test fun `a linked thread is linked to another project and unlinked`() = runTest(dispatcher) {
+        spaces.spaces = listOf(FAMILY, CLUB)
+        val writes = ScriptedMailSpaceRepository()
+        val moved = MailSpaceProject("s3", "p1")
+        val vm = open(linked, mailDetail(messages, spaceProject = moved), unlinked, writes = writes)
+
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        vm.space(MailThreadSpaceAction.ChooseSpace("s3"))
+        runCurrent()
+        vm.space(MailThreadSpaceAction.Link("p1"))
+        runCurrent()
+        assertEquals(listOf("t1" to moved), writes.links.asked)
+        assertEquals("Klub", vm.space.link?.spaceName)
+
+        vm.space(MailThreadSpaceAction.Unlink)
+        vm.space(MailThreadSpaceAction.Unlink)
+        runCurrent()
+        assertEquals(listOf("t1"), writes.unlinks.asked)
+        assertNull(vm.space.link)
+        assertFalse(vm.space.writingLink)
+        vm.close()
+    }
+
+    @Test fun `a link that did not go through says why in the open choice and in the thread once it is closed`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val failure = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+            val writes = ScriptedMailSpaceRepository(links = MailCall({ failure }, answersLate(gate, failure)))
+            val mail = mailOf(unlinked)
+            val vm = open(writes = writes, mail = mail)
+            vm.space(MailThreadSpaceAction.OpenPicker)
+            runCurrent()
+
+            vm.space(MailThreadSpaceAction.Link("p1"))
+            runCurrent()
+            assertEquals(MailSpaceFailure(FailureKind.UNAVAILABLE), vm.space.picker?.failure)
+            assertFalse(vm.state.value.actionFailed)
+            assertEquals(1, mail.thread.count)
+
+            vm.space(MailThreadSpaceAction.Link("p1"))
+            assertNull(vm.space.picker?.failure)
+            vm.space(MailThreadSpaceAction.ClosePicker)
+            gate.complete(Unit)
+            runCurrent()
+            assertNull(vm.space.picker)
+            assertTrue(vm.state.value.actionFailed)
+            assertNull(vm.space.link)
+            vm.close()
+        }
+
+    @Test fun `a refused link names the reason and reads the spaces and the thread again`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository(links = MailCall(spaceRefused(MailSpaceRefusal.NOT_OWNER)))
+        val mail = mailOf(unlinked)
+        val vm = open(writes = writes, mail = mail)
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        runCurrent()
+        spaces.spaces = listOf(FAMILY.copy(role = SpaceRole.EDITOR))
+
+        vm.space(MailThreadSpaceAction.Link("p1"))
+        runCurrent()
+
+        assertEquals(MailSpaceRefusal.NOT_OWNER, vm.space.picker?.failure?.refusal)
+        assertEquals(emptyList(), vm.space.spaces)
+        assertEquals(2, mail.thread.count)
+        vm.close()
+    }
+
+    @Test fun `the names of a link come from the project list of the space`() = runTest(dispatcher) {
+        val unreadable = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val cases = listOf(
+            Triple("p1", catalogs.tree, MailSpaceProjectPhase.READY to "Zahrada"),
+            Triple("p2", catalogs.tree, MailSpaceProjectPhase.READY to "Hotovo"),
+            Triple("gone", catalogs.tree, MailSpaceProjectPhase.UNAVAILABLE to null),
+            Triple("p1", unreadable, MailSpaceProjectPhase.ERROR to null),
+        )
+        for ((projectId, tree, shown) in cases) {
+            catalogs.tree = tree
+            catalogs.asked.clear()
+            val vm = open(mailDetail(messages, spaceProject = MailSpaceProject("s1", projectId)))
+
+            val link = vm.space.link
+            assertEquals(shown, link?.phase to link?.projectName, projectId)
+            assertEquals("Rodina", link?.spaceName, projectId)
+            assertEquals(listOf("tree:s1"), catalogs.asked, projectId)
+            vm.close()
+        }
+    }
+
+    @Test fun `an unavailable project can still be unlinked`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository()
+        val gone = mailDetail(messages, spaceProject = MailSpaceProject("s1", "gone"))
+        val vm = open(gone, unlinked, writes = writes)
+        assertEquals(MailSpaceProjectPhase.UNAVAILABLE, vm.space.link?.phase)
+
+        vm.space(MailThreadSpaceAction.Unlink)
+        runCurrent()
+
+        assertEquals(1, writes.unlinks.count)
+        assertNull(vm.space.link)
+        vm.close()
+    }
+
+    @Test fun `names that were read stay when the project list cannot be read again`() = runTest(dispatcher) {
+        val vm = open(linked)
+        catalogs.tree = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+
+        vm.onAction(MailThreadAction.Refresh)
+        runCurrent()
+
+        assertEquals(MailSpaceProjectPhase.READY, vm.space.link?.phase)
+        assertEquals("Zahrada", vm.space.link?.projectName)
+        vm.close()
+    }
+
+    @Test fun `a task starts with the subject is sent once and is offered to be opened in the space`() =
+        runTest(dispatcher) {
+            val writes = ScriptedMailSpaceRepository()
+            val vm = open(linked, writes = writes)
+            val effects = collectEffects(vm)
+            vm.space(MailThreadSpaceAction.OpenTaskForm)
+            assertEquals(MailSpaceTaskForm("Re: Nabídka"), vm.space.taskForm)
+
+            vm.space(MailThreadSpaceAction.CreateTask("  ", null))
+            vm.space(MailThreadSpaceAction.CreateTask(" Zavolat ", "2026-12-24"))
+            vm.space(MailThreadSpaceAction.CreateTask(" Zavolat ", "2026-12-24"))
+            assertTrue(vm.space.creatingTask)
+            runCurrent()
+
+            val (threadId, project, task) = writes.tasks.asked.single()
+            assertEquals("t1" to GARDEN_LINK, threadId to project)
+            assertEquals("Zavolat" to "2026-12-24", task.name to task.day)
+            assertFalse(vm.space.creatingTask)
+            assertNull(vm.space.taskForm)
+            val item = MailSpaceItem(MailSpaceItemKind.TASK, "s1", "k1")
+            assertEquals(MailSpaceMadeTask(item, "Zavolat", "Rodina"), vm.space.madeTask)
+
+            vm.onAction(MailThreadAction.Open(MailThreadTarget.InSpace(item)))
+            runCurrent()
+            assertEquals(listOf<MailThreadEffect>(MailThreadEffect.OpenInSpace(item)), effects)
+            vm.close()
+        }
+
+    @Test fun `a task repeated after a lost answer carries the same key and another task a new one`() =
+        runTest(dispatcher) {
+            val lost = mailFailure<MailSpaceOutcome<MailSpaceItemRef>>(FailureKind.UNAVAILABLE)
+            val made = spaceDone(MailSpaceItemRef("s1", "k1"))
+            val writes = ScriptedMailSpaceRepository(tasks = MailCall(lost, lost, lost, made))
+            val vm = open(linked, writes = writes)
+            vm.space(MailThreadSpaceAction.OpenTaskForm)
+            fun send(name: String, day: String? = null) {
+                vm.space(MailThreadSpaceAction.CreateTask(name, day))
+                runCurrent()
+            }
+
+            send("Zavolat")
+            assertEquals(MailSpaceFailure(FailureKind.UNAVAILABLE), vm.space.taskForm?.failure)
+            assertNull(vm.space.madeTask)
+            send("Zavolat")
+            send("Zavolat", "2026-12-24")
+            send("Zavolat", "2026-12-24")
+            send("Zavolat", "2026-12-24")
+
+            val keys = writes.tasks.asked.map { it.third.submissionKey }
+            assertEquals(keys[0], keys[1])
+            assertNotEquals(keys[1], keys[2], "another day")
+            assertEquals(keys[2], keys[3])
+            assertNotEquals(keys[3], keys[4], "the task was made")
+            vm.close()
+        }
+
+    @Test fun `a refused task names the reason and shows the link the server has now`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository(tasks = MailCall(spaceRefused(MailSpaceRefusal.NOT_LINKED)))
+        val vm = open(linked, unlinked, writes = writes)
+        vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+        runCurrent()
+
+        assertTrue(vm.state.value.actionFailed)
+        assertNull(vm.space.link)
+        assertNull(vm.space.madeTask)
+        vm.close()
+    }
+
+    @Test fun `an unlinked thread makes no task and copies nothing`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository()
+        val vm = open(unlinked, writes = writes)
+
+        vm.space(MailThreadSpaceAction.OpenTaskForm)
+        vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+        vm.space(MailThreadSpaceAction.Unlink)
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1"))
+        runCurrent()
+
+        assertNull(vm.space.taskForm)
+        assertEquals(listOf(0, 0, 0), listOf(writes.tasks.count, writes.unlinks.count, writes.copies.count))
+        vm.close()
+    }
+
+    @Test fun `the save and the copy of an attachment have states of their own`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository()
+        val mail = ScriptedMailRepository(thread = MailCall(mailContent(linked)), saves = MailCall(neverAnswers()))
+        val vm = open(writes = writes, mail = mail)
+
+        vm.onAction(MailThreadAction.SaveAttachment("e3", "a1"))
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1"))
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1"))
+        assertEquals(MailAttachmentSavePhase.SAVING, vm.file("a1").spaceCopy.phase)
+        runCurrent()
+
+        assertEquals(listOf(Triple("e3", "a1", GARDEN_LINK)), writes.copies.asked)
+        val item = MailSpaceItem(MailSpaceItemKind.FILE, "s1", "f1")
+        assertEquals(MailAttachmentCopy(MailAttachmentSavePhase.SAVED, item), vm.file("a1").spaceCopy)
+        assertEquals(MailAttachmentSavePhase.SAVING, vm.file("a1").savePhase)
+        assertNull(vm.file("a1").fileItemId)
+        assertEquals(MailAttachmentCopy(), vm.file("a2").spaceCopy)
+        vm.close()
+    }
+
+    @Test fun `a failed copy says why leaves the save alone and can be tried again`() = runTest(dispatcher) {
+        val tooLarge = MailContentUnavailable.ATTACHMENT_TOO_LARGE
+        val cases = listOf(
+            spaceUnavailable<MailSpaceItemRef>(tooLarge) to
+                MailSpaceFailure(FailureKind.UNAVAILABLE, unavailable = tooLarge),
+            spaceRefused<MailSpaceItemRef>(MailSpaceRefusal.PROJECT_UNAVAILABLE) to
+                MailSpaceFailure(FailureKind.REJECTED, refusal = MailSpaceRefusal.PROJECT_UNAVAILABLE),
+            mailFailure<MailSpaceOutcome<MailSpaceItemRef>>(FailureKind.UNAVAILABLE) to
+                MailSpaceFailure(FailureKind.UNAVAILABLE),
+            crashes<MailSpaceOutcome<MailSpaceItemRef>>() to MailSpaceFailure(null),
+        )
+        for ((failing, failure) in cases) {
+            val writes = ScriptedMailSpaceRepository(
+                copies = MailCall(failing, spaceDone(MailSpaceItemRef("s1", "f1"))),
+            )
+            val vm = open(linked, writes = writes)
+            vm.onAction(MailThreadAction.CopyAttachment("e3", "a1"))
+            runCurrent()
+            assertEquals(MailAttachmentCopy(MailAttachmentSavePhase.FAILED, failure = failure), vm.file("a1").spaceCopy)
+            assertEquals(MailAttachmentSavePhase.IDLE, vm.file("a1").savePhase)
+
+            vm.onAction(MailThreadAction.CopyAttachment("e3", "a1"))
+            runCurrent()
+            assertEquals(MailAttachmentSavePhase.SAVED, vm.file("a1").spaceCopy.phase)
+            vm.close()
+        }
+    }
+
+    @Test fun `a thread linked to another project is copied from again`() = runTest(dispatcher) {
+        spaces.spaces = listOf(FAMILY, CLUB)
+        val club = mailDetail(messages, spaceProject = MailSpaceProject("s3", "p1"))
+        val vm = open(linked, linked, club)
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1"))
+        runCurrent()
+        assertEquals(MailAttachmentSavePhase.SAVED, vm.file("a1").spaceCopy.phase)
+
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        vm.space(MailThreadSpaceAction.ChooseSpace("s3"))
+        runCurrent()
+        vm.space(MailThreadSpaceAction.Link("p1"))
+        runCurrent()
+
+        assertEquals(MailAttachmentCopy(), vm.file("a1").spaceCopy)
+        vm.close()
+    }
+
+    @Test fun `a lost space takes the link and what was made there off the open thread`() = runTest(dispatcher) {
+        spaces.spaces = listOf(FAMILY, CLUB)
+        val vm = open(linked, linked, linked, unlinked)
+        vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+        runCurrent()
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1"))
+        runCurrent()
+        vm.space(MailThreadSpaceAction.OpenPicker)
+        vm.space(MailThreadSpaceAction.OpenTaskForm)
+        runCurrent()
+
+        lostSpaces.emit("s3")
+        runCurrent()
+        assertEquals(GARDEN_REF, vm.space.link?.project, "another space")
+
+        spaces.spaces = listOf(CLUB)
+        lostSpaces.emit("s1")
+        runCurrent()
+
+        assertEquals(MailThreadSpaceState(listOf(ShareSpace("s3", "Klub")), picker = MailSpacePicker()), vm.space)
+        assertEquals(MailAttachmentCopy(), vm.file("a1").spaceCopy)
+        assertEquals(MailThreadPhase.CONTENT, vm.state.value.phase)
+        vm.close()
+    }
+
+    @Test fun `a read on its way when the space is lost does not bring the link back`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val stale = RepositoryResult.Content(linked)
+        val mail = ScriptedMailRepository(thread = MailCall(answersLate(gate, stale), mailContent(unlinked)))
+        val vm = open(mail = mail)
+
+        lostSpaces.emit("s1")
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(MailThreadPhase.CONTENT, vm.state.value.phase)
+        assertNull(vm.space.link)
+        vm.close()
+    }
+
+    @Test fun `closing ends a write in flight without a failure`() = runTest(dispatcher) {
+        val writes = ScriptedMailSpaceRepository(tasks = MailCall(neverAnswers()))
+        val vm = open(linked, writes = writes)
+        vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
+        runCurrent()
+
+        vm.close()
+        runCurrent()
+
+        assertEquals(1, writes.tasks.cancellations)
+        assertFalse(vm.state.value.actionFailed)
+    }
+}
