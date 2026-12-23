@@ -641,9 +641,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   other binding the exception leaves no state and is a new one again when the provider lists it next. The series row is
   locked first, so two members' syncs, or a sync and a member who opens the occurrence, make one item. A deletion seen
   through the `sourceOfTruth` binding cancels the Event and ends every binding of it (below), unless the member moved
-  the event between their own calendars or the provider set an exception back to its series; one seen through another
-  binding ends only that binding, for a series master or
-  single Event, and deletes its states; a deleted exception of such a binding deletes only its state.
+  the event between their own calendars, a new event with its UID takes over the binding (*Pairing at the sync*) or the
+  provider set an exception back to its series; one seen through another binding, unless it is taken over like that,
+  ends only that binding, for a series master or single Event, and deletes its states; a deleted exception of such a
+  binding deletes only its state.
 - **The binding's sync.** The member's pass (`applyCalendarSync`) treats the remote events of `bound_event_remote_state`
   apart from the personal Events (`calendar/sync/boundEventPass.ts` in the pass, `boundEventSync.ts` in the space). The
   states count as known to the provider (`listEventRemoteRefs`, so the pass reads one that a full fetch did not list and
@@ -956,15 +957,15 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   read, the calendar is stored without a sync token and a ctag, so the next pass fetches it in full again. Whether a
   deleted exception is set back to its series or cancelled is read from the series the fetch brought. When it brought
   none, or the exception's original day or the day it was moved to lies outside the window, the pass reads the series
-  with `getEvent` around these days, once a series (`readExceptionSeries`), and for a bound series that a new one with
-  its UID replaces the new one; a series that cannot be read counts as one without the day. Microsoft
-  resets an exception to a plain occurrence of its series when the series changes: its adapter sends a live occurrence
-  whose id is in `known` as an override with the series' content, in a full and an incremental fetch, which keeps its
-  remote state; Google keeps such an instance as well. A cancelled one is
-  a deletion of an incremental fetch. A provider answers a calendar the account lost as if its Events were gone. So a
-  `null` counts, in a push of a change (`readPushedEvent`) and after the reads of a full fetch, only while
-  `listCalendars` still lists the calendar (`requireListedCalendar`); otherwise the push or the pass fails as
-  `providerUnavailable`, and the next pass handles the calendar as no longer listed.
+  with `getEvent` around these days, once a series (`readExceptionSeries`); for a bound series whose binding a new one
+  takes over it reads the new one. A series that cannot be read counts as one without the day, for a push as well.
+  Microsoft resets an exception to a plain occurrence of its series when the series changes: its adapter sends a live
+  occurrence whose id is in `known` as an override with the series' content, in a full and an incremental fetch, which
+  keeps its remote state; Google keeps such an instance as well. A cancelled one is a deletion of an incremental fetch.
+  A provider answers a calendar the account lost as if its Events were gone. So a `null` counts, in a push of a change
+  (`readPushedEvent`) and after the reads of a full fetch, only while `listCalendars` still lists the calendar
+  (`requireListedCalendar`); otherwise the push or the pass fails as `providerUnavailable`, and the next pass handles
+  the calendar as no longer listed.
 - **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
   reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph
@@ -1090,16 +1091,16 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   that Event. Event writes pass `allowedSystemKeys` for the provider fields and `seriesId` and no `systemOwnerProcess`;
   calendar writes pass `systemOwnerProcess: "calendar"`. An Event whose push is pending (read under its row lock, after
   the calendar's share lock) is left as it is and its push re-queued: the push merges the provider's change in. After
-  the batches, with no transaction open, the pushes of bound space Events that waited for a new sign-in or grant are
-  queued, one transaction per space the member belongs to (*Writing a bound Event through*); a space where that fails is
-  logged and left to the next pass. *Final*, under the same checks: the cursors of every calendar but one whose changes
-  the next pass has to see again (*The binding's sync*), where a calendar the next pass has to fetch in full
-  (*Adapters*) is stored with neither a sync token nor a ctag, also when it holds such a change, the re-queue of the
-  pushes that waited for a new sign-in or grant, the change notifications, the `ok` state (clearing the claim) and the
-  resolution of the account's problem. A pass that ends early (a failure, a stop, a newer claim, an event that became
-  bound) keeps its committed batches and the old cursors, so the next pass fetches the same changes and re-applies them
-  by remote id and snapshot without duplicates. The result lists the Events added, changed and cancelled and whether
-  this was the account's initial sync, for notifications.
+  the batches, with no transaction open, the pushes of bound space Events that waited for a new sign-in or grant,
+  or for the member's tenant to be active, are queued, one transaction per space the member belongs to (*Writing a bound
+  Event through*); a space where that fails is logged and left to the next pass. *Final*, under the same checks: the
+  cursors of every calendar but one whose changes the next pass has to see again (*The binding's sync*), where a
+  calendar the next pass has to fetch in full (*Adapters*) is stored with neither a sync token nor a ctag, also when it
+  holds such a change, the re-queue of the pushes that waited for a new sign-in or grant, the change notifications, the
+  `ok` state (clearing the claim) and the resolution of the account's problem. A pass that ends early (a failure, a
+  stop, a newer claim, an event that became bound) keeps its committed batches and the old cursors, so the next pass
+  fetches the same changes and re-applies them by remote id and snapshot without duplicates. The result lists the Events
+  added, changed and cancelled and whether this was the account's initial sync, for notifications.
 - **Write-back** (`eventPushHooks.ts`, `eventPushJob.ts`, `eventMerge.ts`). A create, a change of a provider field
   (`name`, times, `place`, `description`, `url`, `alertMinutes`, `recurrence`), a trash, a restore or a calendar edge
   change of an Event by any writer but `calendarSync` (agents' writes after their usual approval included), in or out

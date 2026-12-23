@@ -746,19 +746,19 @@ async function storePushed(
 
 /**
  * Whether the provider set the exception it no longer has back to its series: the series there, read around the
- * exception's original start, still has the occurrence. `series` is the stored state of the series, if there is one.
+ * exception's days, still has the occurrence. `series` is the stored state of the series, if there is one.
  */
 export async function isExceptionReset(
   { pool, signal }: { pool: Pool; signal: AbortSignal },
   adapter: CalendarSyncAdapter,
-  calendar: RemoteCalendar,
+  endpoint: Endpoint,
   exception: { baseSnapshot: Record<string, unknown> },
   series: { remoteId: string; href: string | null; etag: string | null } | undefined,
 ): Promise<boolean> {
   const base = snapshotFields(exception.baseSnapshot);
   const start = textOf(base.recurrenceId);
   if (start === null || series === undefined) return false;
-  const fields = await readSeriesOnDays(adapter, calendar, refOf(series), exceptionDaysOf(base), signal);
+  const fields = await readSeriesOnDays(adapter, endpoint, refOf(series), exceptionDaysOf(base), signal);
   return fields !== null && (await withTransaction(pool, (client) => hasOccurrenceAt(client, { ...fields }, start)));
 }
 
@@ -801,7 +801,7 @@ async function mergeWithRemote(
               seriesRemoteId,
             ),
           );
-    const isReset = await isExceptionReset(context, adapter, endpoint.remote, stored, series);
+    const isReset = await isExceptionReset(context, adapter, endpoint, stored, series);
     const current = await storeResult(context, accountItemId, async (client, isCurrent) => {
       if (!isCurrent) return null;
       const queueAffinity = createActionQueueAffinity();

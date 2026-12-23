@@ -213,11 +213,22 @@ describe.each(["sourceOfTruth", "observer"] as const)("a second remote event wit
 it.each([
   { what: "excludes", exceptionDates: [`${LATE_DAY}T09:00`], cancelled: true },
   { what: "has", exceptionDates: null, cancelled: false },
+  // The space Event keeps its UID when the provider gives its copy another one.
+  { what: "excludes", exceptionDates: [`${LATE_DAY}T09:00`], cancelled: true, reissued: "other@provider.example" },
 ])("a series that takes over and $what an exception's day outside the window decides it", async (given) => {
   const bound = await bind("sourceOfTruth", "weekly", [exceptionOf("weekly", LATE_DAY, {}, { icalUid: WEEKLY_UID })]);
   const { eventId, self } = bound;
   const [occurrence] = await worlds.occurrencesOf(eventId);
   if (occurrence === undefined) throw new Error("The series has no exception");
+  if (given.reissued !== undefined) {
+    self.fake.putEvent("work", weekly("weekly", {}, { icalUid: given.reissued, etag: '"reissued"' }));
+    await worlds.pass(self);
+    const { rows } = await admin.query<{ uid: string | null }>(
+      `SELECT base_snapshot->>'icalUid' AS uid FROM bound_event_remote_state WHERE tenant_id = $1 AND remote_id = $2`,
+      [self.tenantId, "weekly"],
+    );
+    expect(rows).toEqual([{ uid: given.reissued }]);
+  }
   self.fake.deleteEvent("work", "weekly");
   self.fake.deleteEvent("work", `weekly-${LATE_DAY}`);
   self.fake.putEvent("work", weekly("second", { exceptionDates: given.exceptionDates }, { icalUid: WEEKLY_UID }));

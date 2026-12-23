@@ -13,6 +13,7 @@ import { withTransaction } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import type { RemoteEvent } from "./adapter.js";
+import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 
 /** A UID to look up, with the starts its remote series overrides, which pair with the series' occurrence items. */
 export interface UidLookup {
@@ -138,6 +139,16 @@ export function isOlderSequence(event: RemoteEvent, snapshot: Record<string, unk
 
 export function uidOf(event: RemoteEvent): string | null {
   return typeof event.icalUid === "string" && event.icalUid.trim() !== "" ? event.icalUid : null;
+}
+
+/**
+ * Whether an event with this UID takes the place of the bound master or single Event `row` that is deleted in the same
+ * calendar: it has its UID, or `match`, the space Event with the UID, is the one `row` is bound to.
+ */
+export function takesPlaceOf(row: BoundRemoteEvent, uid: string | null, match: SpaceEventMatch | undefined): boolean {
+  return (
+    (row.spaceTenantId === match?.spaceId && row.spaceEventId === match.eventId) || row.baseSnapshot.icalUid === uid
+  );
 }
 
 /** A remote event no state holds that may be a copy of a space Event: it carries a UID, with the overrides it has. */

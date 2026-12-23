@@ -341,6 +341,27 @@ describe.each<Kind>(["personal", "space"])("an exception of a %s series the prov
       await expectCancelled(kind, stage.exceptionId);
     });
 
+    it("is cancelled when the series cannot be read", async () => {
+      const stage = await stageOf(kind);
+      await stage.edit(stage.exceptionId, TWO);
+      dropException(stage);
+      const { fake } = stage.world.a;
+      const adapter = fake.adapter();
+      fake.registry = () => ({
+        imap: () => ({
+          ...adapter,
+          getEvent: (calendar, ref, options) =>
+            ref.remoteId === "weekly"
+              ? Promise.reject(new CalendarSyncProviderError("invalidResponse"))
+              : adapter.getEvent(calendar, ref, options),
+        }),
+      });
+
+      expect(await stage.push(stage.exceptionId)).toMatchObject({ kind: "merged" });
+
+      await expectCancelled(kind, stage.exceptionId);
+    });
+
     it("waits in a pass for that push, which sets it back", async () => {
       const stage = await stageOf(kind);
       const { world, seriesId, exceptionId } = stage;

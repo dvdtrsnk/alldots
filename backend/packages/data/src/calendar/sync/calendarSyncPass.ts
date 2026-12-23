@@ -21,8 +21,8 @@ export interface FetchedCalendar {
   /**
    * The series of the deleted exceptions for which `changes` do not tell it, by the exception's remote id, as the
    * provider has it around the exception's days; `null` when it has none or one that cannot be read. It is not listed,
-   * or a day lies outside the window, whose excluded days alone `changes` name. For an exception of a bound series that
-   * a new one with its UID replaces, it is the new one.
+   * or a day lies outside the window, whose excluded days alone `changes` name. For an exception of a bound series whose
+   * binding a new one takes over, it is the new one.
    */
   exceptionSeries?: ReadonlyMap<string, RemoteEventFields | null>;
 }

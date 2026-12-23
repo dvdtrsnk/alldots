@@ -19,6 +19,7 @@ import {
   findSpaceEventsByUid,
   uidOf,
   type PairableEvent,
+  takesPlaceOf,
   type SpaceEventMatch,
   type UidLookup,
 } from "./boundEventPairing.js";
@@ -64,10 +65,11 @@ export function boundStateKey(
 const seriesKey = (calendarItemId: string, remoteId: string): string => `${calendarItemId}\n${remoteId}`;
 
 /**
- * The provider answered the account's fetches, so the changes of space Events that wait for its sign-in or grant can
- * reach it: queues their pushes, in one transaction of each space the member belongs to. A push that waits in the queue
- * is one job with it; one that runs holds the lease, which the new job waits for. The pass has written its changes
- * already, so a space that fails is logged and left to the next pass, which finds its pushes still waiting.
+ * The provider answered the account's fetches, so the changes of space Events that wait for its sign-in or grant, or for
+ * the member's tenant to be active, can reach it: queues their pushes, in one transaction of each space the member
+ * belongs to. A push that waits in the queue is one job with it; one that runs holds the lease, which the new job waits
+ * for. The pass has written its changes already, so a space that fails is logged and left to the next pass, which finds
+ * its pushes still waiting.
  */
 export async function resumeWaitingBoundPushes(pool: Pool, { memberUserId, targets }: PreparedPass): Promise<void> {
   if (memberUserId === null) return;
@@ -165,10 +167,7 @@ export async function pairRemoteEvents(
   return null;
 }
 
-/**
- * The bound master or single Event this pass deletes whose place the candidate takes: one of the same calendar that has
- * its UID, or that is bound to the space Event with that UID.
- */
+/** The bound master or single Event this pass deletes in the candidate's calendar whose place the candidate takes. */
 function deletedMasterFor(
   pass: PreparedPass,
   { target, event }: PairableEvent<PassTarget>,
@@ -178,9 +177,7 @@ function deletedMasterFor(
   for (const { target: other, change } of pass.boundOperations) {
     if (change.kind !== "cancel" || other.calendarItemId !== target.calendarItemId) continue;
     const { row } = change.live;
-    if (seriesRemoteIdOf(row) !== null) continue;
-    const isMatched = row.spaceTenantId === match?.spaceId && row.spaceEventId === match.eventId;
-    if (isMatched || row.baseSnapshot.icalUid === uid) return change.live;
+    if (seriesRemoteIdOf(row) === null && takesPlaceOf(row, uid, match)) return change.live;
   }
   return null;
 }
@@ -267,6 +264,7 @@ async function replaceMaster(
         continue;
       }
       const left = { ...row, baseSnapshot: { ...row.baseSnapshot, seriesRemoteId: event.remoteId } };
+      // Without a read of its own, every day of the exception lies in the window, whose excluded days `event` names.
       const read = target.exceptionSeries?.get(row.remoteId);
       const series = read === undefined ? event.fields : read;
       const isReset =

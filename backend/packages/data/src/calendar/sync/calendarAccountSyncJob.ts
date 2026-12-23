@@ -42,6 +42,7 @@ import {
   type RemoteEventRef,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
+import { findSpaceEventsByUid, pairableEvents, takesPlaceOf, uidOf } from "./boundEventPairing.js";
 import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
@@ -334,8 +335,8 @@ async function resolveUnlistedEvents(fetch: CalendarFetch): Promise<FetchedCalen
  * `FetchedCalendar.exceptionSeries`: a fetch need not list the series of a deleted exception, and tells of a listed one
  * only which days of the window it leaves out. So for an exception of an unlisted series, or one with a day outside the
  * window (`exceptionDaysOf`), the provider is asked for the series around its days, once a series. The exceptions of a
- * bound series that a new one with its UID replaces (`replaceMaster`) are asked for in the new one.
- * A series that cannot be read says nothing; any other failure is thrown, as the deletion would not be told again.
+ * bound series whose binding a new one takes over (`takesPlaceOf`) are asked for in the new one.
+ * A failure is thrown, as the deletion would not be told again, except for a series that cannot be read.
  */
 async function readExceptionSeries(
   { pool, adapter, accountItemId, calendarItemId, calendar, known, window, signal }: CalendarFetch,
@@ -345,20 +346,31 @@ async function readExceptionSeries(
   const listed = new Set(upserts.map((event) => event.remoteId));
   const deleted = new Set(deletions.filter((remoteId) => !listed.has(remoteId)));
   if (deleted.size === 0) return found;
-  const { personal, bound } = await withTransaction(pool, async (client) => ({
+  const { personal, bound, userId } = await withTransaction(pool, async (client) => ({
     personal: await listEventRemoteStates(client, calendarItemId),
     bound: await listBoundEventRemoteStates(client, [calendarItemId]),
+    userId: await getTenantUserId(client),
   }));
   const refs = new Map<string, RemoteEventRef>([...personal, ...bound].map((state) => [state.remoteId, state]));
+  const deletedMasters = bound.filter((row) => deleted.has(row.remoteId) && seriesRemoteIdOf(row) === null);
   const replacing = new Map<string, string>();
-  const knownIds = new Set(known.map((ref) => ref.remoteId));
-  const added = upserts.filter((event) => event.seriesRemoteId === null && !knownIds.has(event.remoteId));
-  for (const { remoteId, baseSnapshot } of bound) {
-    if (!deleted.has(remoteId) || typeof baseSnapshot.icalUid !== "string") continue;
-    const event = added.find(({ icalUid }) => icalUid === baseSnapshot.icalUid);
-    if (event === undefined) continue;
-    replacing.set(remoteId, event.remoteId);
-    refs.set(event.remoteId, event);
+  if (deletedMasters.length > 0 && userId !== null) {
+    const added = pairableEvents(null, upserts, new Set(known.map((ref) => ref.remoteId)));
+    const uids = new Set(added.flatMap(({ event }) => uidOf(event) ?? []));
+    const matches = await findSpaceEventsByUid(
+      pool,
+      userId,
+      [...uids].map((uid) => ({ uid, recurrenceIds: [] })),
+    );
+    for (const { event } of added) {
+      const uid = uidOf(event);
+      const replaced = deletedMasters.find(
+        (row) => !replacing.has(row.remoteId) && takesPlaceOf(row, uid, matches.get(uid ?? "")),
+      );
+      if (replaced === undefined) continue;
+      replacing.set(replaced.remoteId, event.remoteId);
+      refs.set(event.remoteId, event);
+    }
   }
   const exceptionsOf = new Map<string, { remoteId: string; days: string[] }[]>();
   for (const { remoteId, baseSnapshot } of [...personal, ...bound]) {
@@ -373,20 +385,13 @@ async function readExceptionSeries(
   for (const [seriesRemoteId, exceptions] of exceptionsOf) {
     const series = refs.get(seriesRemoteId);
     if (series === undefined) continue;
-    let fields: RemoteEventFields | null = null;
-    try {
-      fields = await readSeriesOnDays(
-        adapter,
-        calendar,
-        { remoteId: series.remoteId, href: series.href, etag: series.etag },
-        exceptions.flatMap(({ days }) => days),
-        signal,
-      );
-    } catch (error) {
-      const { status, code } = failureRecordOf(error, signal);
-      if (status !== "error" || code !== "invalidResponse") throw error;
-      logger.warn({ accountItemId, calendarItemId, code }, "Calendar sync could not read the series of an exception");
-    }
+    const fields = await readSeriesOnDays(
+      adapter,
+      { calendarItemId, account: { accountItemId }, remote: calendar },
+      { remoteId: series.remoteId, href: series.href, etag: series.etag },
+      exceptions.flatMap(({ days }) => days),
+      signal,
+    );
     for (const { remoteId } of exceptions) found.set(remoteId, fields);
   }
   return found;
@@ -401,18 +406,36 @@ export function exceptionDaysOf({ recurrenceId, date }: Record<string, unknown>)
   return [dayOfStart(recurrenceId), ...(typeof date === "string" ? [date] : [])];
 }
 
-/** The series as the provider has it, its `exceptionDates` those from the first to the last of `days`; `null` when gone. */
+/**
+ * The series as the provider has it, its `exceptionDates` those from the first to the last of `days`; `null` when it is
+ * gone or cannot be read.
+ */
 export async function readSeriesOnDays(
   adapter: CalendarSyncAdapter,
-  calendar: RemoteCalendar,
+  { calendarItemId, account, remote }: SeriesCalendar,
   ref: RemoteEventRef,
   days: readonly string[],
   signal: AbortSignal,
 ): Promise<RemoteEventFields | null> {
   const sorted = [...days].sort();
   const [start = ""] = sorted;
-  const remote = await adapter.getEvent(calendar, ref, { window: { start, end: sorted.at(-1) ?? start }, signal });
-  return remote === null ? null : parseRemoteEvent(remote).fields;
+  try {
+    const series = await adapter.getEvent(remote, ref, { window: { start, end: sorted.at(-1) ?? start }, signal });
+    return series === null ? null : parseRemoteEvent(series).fields;
+  } catch (error) {
+    const { status, code } = failureRecordOf(error, signal);
+    if (status !== "error" || code !== "invalidResponse") throw error;
+    const { accountItemId } = account;
+    logger.warn({ accountItemId, calendarItemId, code }, "Calendar sync could not read the series of an exception");
+    return null;
+  }
+}
+
+/** The calendar `readSeriesOnDays` reads a series in. */
+interface SeriesCalendar {
+  calendarItemId: string;
+  account: { accountItemId: string };
+  remote: RemoteCalendar;
 }
 
 /**

@@ -611,7 +611,7 @@ async function remoteGoneOf(
     return { current: state, series: states[0] };
   });
   if (current !== null && current.remoteId !== remoteId) return { kind: "replaced" };
-  const isReset = await isExceptionReset(context, adapter, plan.endpoint.remote, { baseSnapshot }, series);
+  const isReset = await isExceptionReset(context, adapter, plan.endpoint, { baseSnapshot }, series);
   return { kind: "remoteGone", plan, isReset };
 }
 
