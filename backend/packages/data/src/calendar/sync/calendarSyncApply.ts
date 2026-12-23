@@ -558,7 +558,7 @@ async function applyBatch(
               kind: "changed",
               eventItemId: event.eventItemId,
               calendarItemId,
-              snapshot: reset.snapshot,
+              snapshot: { ...event.baseSnapshot, fields: reset.fields },
               etag: event.etag === null ? null : `reset:${event.etag}`,
             });
           }

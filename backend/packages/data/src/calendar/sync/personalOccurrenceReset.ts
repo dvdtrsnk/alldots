@@ -13,8 +13,8 @@ import { NOTIFIED_EVENT_FIELD_KEYS } from "./calendarChangeNotifications.js";
 import { deleteEventPushState, deleteEventRemoteStates } from "./calendarSyncStore.js";
 
 export interface OccurrenceReset {
-  /** The occurrence's content after the reset, as a change notification reads it. */
-  snapshot: Record<string, unknown>;
+  /** The occurrence's fields after the reset that a change notification names. */
+  fields: Record<string, unknown>;
   /** Whether a notified field changed. */
   news: boolean;
 }
@@ -47,7 +47,7 @@ export async function resetPersonalOccurrence(
   );
   const { name, date, timeFrom } = reset.properties;
   return {
-    snapshot: { fields: { name: name ?? null, date, timeFrom: timeFrom ?? null }, organizer: null },
+    fields: { name: name ?? null, date, timeFrom: timeFrom ?? null },
     news: NOTIFIED_EVENT_FIELD_KEYS.some((key) => Object.hasOwn(patch, key)),
   };
 }

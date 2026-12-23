@@ -546,11 +546,22 @@ describe("Google Calendar adapter", () => {
     expect((await syncTokens())[PRIMARY]).toBe("CPDAlvWFx5EDEPDAlvWFx5EDGAUggICB");
   });
 
-  it("a cancelled exception cancels its day and is not set back to its series", async () => {
+  it.each([
+    { what: "in", movedTo: "2026-11-25" },
+    { what: "after", movedTo: "2029-01-10" },
+  ])("a cancelled exception moved to a day $what the window cancels its day", async ({ movedTo }) => {
     firstPassRoutes(google);
     const accountId = await createGoogleAccount(GRANT);
     await runPass(accountId);
     const before = await itemByRemoteId("standup_20261125T140000Z");
+    // Raw SQL: stands for an exception that was moved in an earlier pass.
+    await inTenant((client) =>
+      client.query(
+        `UPDATE event_remote_state SET base_snapshot = jsonb_set(base_snapshot, '{fields,date}', to_jsonb($1::text))
+          WHERE remote_id = 'standup_20261125T140000Z'`,
+        [movedTo],
+      ),
+    );
     const cancelled = {
       kind: "calendar#event",
       id: "standup_20261125T140000Z",
@@ -566,15 +577,19 @@ describe("Google Calendar adapter", () => {
         body: { timeZone: "Europe/Prague", nextSyncToken: "next", items: [cancelled] },
       }))
       .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
-      .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+      .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({
         status: 200,
-        body: { timeZone: "Europe/Prague", items: [cancelled] },
+        body: { id: PRIMARY, timeZone: "Europe/Prague" },
       }))
+      // Google filters the instances by the time they are at, a cancelled one by its last.
+      .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, ({ query }) => {
+        const isListed = (query.get("timeMin") ?? "") <= movedTo && movedTo < (query.get("timeMax") ?? "");
+        return { status: 200, body: { timeZone: "Europe/Prague", items: isListed ? [cancelled] : [] } };
+      })
       .on("GET", `/calendars/${HOLIDAYS}/events`, () => ({ status: 200, body: fixture("holidaysIncrementalEmpty") }));
     expect((await runPass(accountId))?.kind).toBe("applied");
 
     expect((await syncedItems()).find((item) => item.id === before.id)).toMatchObject({ deleted: true });
-    expect((await itemByRemoteId("standup")).properties.exceptionDates).toContain("2026-11-25T09:00");
   });
 
   it.each(["an incremental", "a full"])(

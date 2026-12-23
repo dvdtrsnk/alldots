@@ -29,7 +29,6 @@ import { logger } from "../logger.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
-  dayOfStart,
   readExceptionDates,
   readEventTimeZone,
   SYNCED_EVENT_PROPERTY_KEYS,
@@ -59,6 +58,7 @@ import {
   failureRecordOf,
   openCalendarSyncAdapter,
   readCalendarSyncAccount,
+  exceptionDaysOf,
   readSeriesOnDays,
   recordCalendarAccountFailure,
   requireListedCalendar,
@@ -755,9 +755,10 @@ export async function isExceptionReset(
   exception: { baseSnapshot: Record<string, unknown> },
   series: { remoteId: string; href: string | null; etag: string | null } | undefined,
 ): Promise<boolean> {
-  const start = textOf(snapshotFields(exception.baseSnapshot).recurrenceId);
+  const base = snapshotFields(exception.baseSnapshot);
+  const start = textOf(base.recurrenceId);
   if (start === null || series === undefined) return false;
-  const fields = await readSeriesOnDays(adapter, calendar, refOf(series), [dayOfStart(start)], signal);
+  const fields = await readSeriesOnDays(adapter, calendar, refOf(series), exceptionDaysOf(base), signal);
   return fields !== null && (await withTransaction(pool, (client) => hasOccurrenceAt(client, { ...fields }, start)));
 }
 

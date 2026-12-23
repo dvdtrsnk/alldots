@@ -617,7 +617,10 @@ describe.each(KINDS)("a Microsoft exception of a %s series", (kind) => {
   ])("is as Microsoft has it after $fetch fetch, cancelled: $cancelled", async ({ fetch, cancelled }) => {
     const graph = new GraphStandIn();
     expect(await fullPass(graph.registry())).toMatchObject({ kind: "applied" });
-    await eventOfKind(kind, "series");
+    const seriesId = await eventOfKind(kind, "series");
+    const occurrences = async () => (await worlds.occurrencesOf(seriesId)).map((item) => item.id);
+    const before = await occurrences();
+    expect(before).toHaveLength(1);
     const timeline = async (): Promise<string[]> => {
       const [from = "", to = ""] = [DAYS[0], DAYS[3]];
       if (kind === "personal") return worlds.personalDays(member, from, to);
@@ -636,7 +639,11 @@ describe.each(KINDS)("a Microsoft exception of a %s series", (kind) => {
     });
 
     const plain = DAYS.map((day) => `${day} 09:00`);
-    if (!cancelled) return expect(await timeline()).toEqual(plain);
+    if (!cancelled) {
+      expect(await timeline()).toEqual(plain);
+      expect(await occurrences()).toEqual(before);
+      return;
+    }
     const shownCancelled = kind === "space" ? [`${EXCEPTION_DAY} 10:00 cancelled`] : [];
     expect(await timeline()).toEqual([plain[0], ...shownCancelled, plain[2], plain[3]]);
   });

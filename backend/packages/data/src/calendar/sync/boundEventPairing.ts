@@ -31,7 +31,7 @@ export interface SpaceEventMatch {
 const uidRow = z.object({ id: z.uuid(), uid: z.string() });
 const occurrenceRow = z.object({ id: z.uuid(), recurrence_id: z.string() });
 
-/** The live occurrence items of the series, by `recurrenceId`; `recurrenceIds` limits them to those starts. */
+/** The live occurrence items of the series that have a `recurrenceId`, by it; `recurrenceIds` limits them to those starts. */
 export async function listSeriesOccurrences(
   client: PoolClient,
   eventsDatabaseId: string,
@@ -42,6 +42,7 @@ export async function listSeriesOccurrences(
     `SELECT DISTINCT ON (properties->>'recurrenceId') id, properties->>'recurrenceId' AS recurrence_id
        FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
+        AND properties->>'recurrenceId' IS NOT NULL
         AND ($4::text[] IS NULL OR properties->>'recurrenceId' = ANY($4::text[]))
       ORDER BY properties->>'recurrenceId', id`,
     [eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId, recurrenceIds],

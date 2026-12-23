@@ -3,7 +3,11 @@ import type { Pool } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { RemoteEvent } from "../calendar/sync/adapter.js";
+import {
+  CalendarSyncProviderError,
+  type CalendarSyncProviderErrorCode,
+  type RemoteEvent,
+} from "../calendar/sync/adapter.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -72,11 +76,16 @@ async function onlyOccurrence(seriesId: string): Promise<StoredItem> {
 }
 
 /** `a`'s weekly series with an exception on `day`, personal or attached to the space. */
-async function stageOf(kind: Kind, day = DAY, series: RemoteEvent = weekly("weekly")): Promise<Stage> {
+async function stageOf(
+  kind: Kind,
+  day = DAY,
+  series: RemoteEvent = weekly("weekly"),
+  options: { privateDetails?: boolean } = {},
+): Promise<Stage> {
   const world = await worlds.newWorld();
   const { a } = world;
   if (kind === "space") {
-    const seriesId = await worlds.attachRemote(world, a, series, { others: [moved(day)] });
+    const seriesId = await worlds.attachRemote(world, a, series, { ...options, others: [moved(day)] });
     return {
       world,
       seriesId,
@@ -150,6 +159,14 @@ function dropException(
   if (cancelled) a.fake.putEvent("work", weekly("weekly", { exceptionDates: [`${day}T09:00`], ...series }));
 }
 
+/** The provider's cancellation trashes a personal occurrence and marks one of a space. */
+async function expectCancelled(kind: Kind, itemId: string): Promise<void> {
+  const item = await worlds.stored(itemId);
+  expect({ trashed: item.deleted, cancelled: item.properties.cancelled ?? null }).toEqual(
+    kind === "space" ? { trashed: false, cancelled: true } : { trashed: true, cancelled: null },
+  );
+}
+
 const plainOn = (day: string) => ({
   name: "Weekly",
   place: "Room A",
@@ -213,10 +230,7 @@ describe.each<Kind>(["personal", "space"])("an exception of a %s series the prov
     dropException(stage, DAY, true);
     await worlds.pass(stage.world.a);
 
-    const item = await worlds.stored(stage.exceptionId);
-    expect({ trashed: item.deleted, cancelled: item.properties.cancelled ?? null }).toEqual(
-      kind === "space" ? { trashed: false, cancelled: true } : { trashed: true, cancelled: null },
-    );
+    await expectCancelled(kind, stage.exceptionId);
     expect(await stage.shownOn(DAY)).toEqual(kind === "space" ? ["10:00 cancelled"] : []);
   });
 
@@ -229,8 +243,7 @@ describe.each<Kind>(["personal", "space"])("an exception of a %s series the prov
     stage.world.a.fake.putEvent("work", weekly("weekly", { recurrenceRule }));
     await worlds.pass(stage.world.a);
 
-    const item = await worlds.stored(stage.exceptionId);
-    expect(item.deleted || item.properties.cancelled === true).toBe(true);
+    await expectCancelled(kind, stage.exceptionId);
   });
 
   it.each([
@@ -258,13 +271,46 @@ describe.each<Kind>(["personal", "space"])("an exception of a %s series the prov
     world.a.fake.registry = () => ({ imap: () => adapter });
     await worlds.pass(world.a);
 
-    const item = await worlds.stored(exceptionId);
     if (cancelled) {
-      expect(item.deleted || item.properties.cancelled === true).toBe(true);
+      await expectCancelled(kind, exceptionId);
       return;
     }
-    expect((await onlyOccurrence(seriesId)).id).toBe(exceptionId);
+    const item = await onlyOccurrence(seriesId);
+    expect(item.id).toBe(exceptionId);
     expect(item.properties).toMatchObject(plainOn(LATE_DAY));
+  });
+
+  describe("whose series the fetch does not bring and the provider does not answer", () => {
+    /** The next pass cannot read the series: the provider refuses the read with `code`. */
+    function refuseReads({ world: { a } }: Stage, code: CalendarSyncProviderErrorCode): void {
+      const registry = a.fake.registry.bind(a.fake);
+      a.fake.registry = () => {
+        a.fake.registry = registry;
+        const getEvent = () => Promise.reject(new CalendarSyncProviderError(code));
+        return { imap: () => ({ ...a.fake.adapter(), getEvent }) };
+      };
+    }
+
+    it("waits for the next pass when the provider is unavailable", async () => {
+      const stage = await stageOf(kind);
+      const { world, seriesId, exceptionId } = stage;
+      const before = await onlyOccurrence(seriesId);
+      dropException(stage);
+      refuseReads(stage, "providerUnavailable");
+      await expect(worlds.pass(world.a)).rejects.toMatchObject({ code: "providerUnavailable" });
+      expect(await onlyOccurrence(seriesId)).toEqual(before);
+
+      await worlds.pass(world.a);
+      expect(await onlyOccurrence(seriesId)).toMatchObject({ id: exceptionId, properties: plainOn(DAY) });
+    });
+
+    it("is cancelled when the series cannot be read", async () => {
+      const stage = await stageOf(kind);
+      dropException(stage);
+      refuseReads(stage, "invalidResponse");
+      await worlds.pass(stage.world.a);
+      await expectCancelled(kind, stage.exceptionId);
+    });
   });
 
   describe("met by the push of a member's change", () => {
@@ -292,10 +338,7 @@ describe.each<Kind>(["personal", "space"])("an exception of a %s series the prov
 
       expect(await stage.push(stage.exceptionId)).toMatchObject({ kind: "merged" });
 
-      const item = await worlds.stored(stage.exceptionId);
-      expect({ trashed: item.deleted, cancelled: item.properties.cancelled ?? null }).toEqual(
-        kind === "space" ? { trashed: false, cancelled: true } : { trashed: true, cancelled: null },
-      );
+      await expectCancelled(kind, stage.exceptionId);
     });
 
     it("waits in a pass for that push, which sets it back", async () => {
@@ -335,13 +378,22 @@ it("a change of a personal occurrence that was set back is sent as a new excepti
   });
 });
 
-it("a space occurrence that was set back keeps what is the member's own", async () => {
-  const stage = await stageOf("space");
+it("a space occurrence that was set back keeps the member's own values and its private details", async () => {
+  const details = { description: "Agenda of the series", url: "https://series.example/" };
+  const stage = await stageOf("space", DAY, weekly("weekly", details), { privateDetails: true });
   const { world, exceptionId } = stage;
-  await worlds.setOwn(world, world.a, exceptionId, { alertMinutes: 45 });
+  const inSpace = { description: "Written in the space", url: "https://space.example/" };
+  await worlds.edit(world, world.a, exceptionId, inSpace);
+  const own = { alertMinutes: 45, travelMinutes: 15 };
+  await worlds.setOwn(world, world.a, exceptionId, own);
+  await worlds.push(world, world.a, exceptionId);
   dropException(stage);
   await worlds.pass(world.a);
-  expect(await worlds.readAs(world, world.a, exceptionId)).toMatchObject({ ...plainOn(DAY), alertMinutes: 45 });
+  expect(await worlds.readAs(world, world.a, exceptionId)).toMatchObject({
+    ...plainOn(DAY),
+    ...inSpace,
+    ...own,
+  });
 });
 
 it("an observer's calendar that sets its exception back changes nothing in the space", async () => {

@@ -1662,6 +1662,18 @@ describe("a calendar sync pass with the CalDAV adapter", () => {
       await expectSettled(pass);
     });
 
+    it("deletes nothing when the calendar answers a page that is no multistatus", async () => {
+      const { pass, events } = await syncedAccount();
+      const before = await events();
+      server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch moved"));
+      server.plainPages.add("/calendars/owner/work/");
+      await expect(pass()).rejects.toMatchObject({ code: "invalidResponse" });
+      expect(await events()).toEqual(before);
+
+      server.plainPages.clear();
+      expect(await pass()).toEqual({ ...NOTHING, changed: ["lunch-uid"] });
+    });
+
     it("adds an Event whose resource failed in the first pass with the next one", async () => {
       const { pass } = await syncedAccount(false);
       server.resourceStatuses.set("lunch.ics", 503);

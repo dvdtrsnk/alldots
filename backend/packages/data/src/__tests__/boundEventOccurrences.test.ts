@@ -99,7 +99,7 @@ describe.each(SERIES)("a provider's exception of a bound series with $kind", ({ 
     expect(opened).toMatchObject({ status: 201, item: { properties: { recurrenceId: `${DAY}T09:00` } } });
     const { id: itemId } = opened.item;
     if (forgetStart) {
-      // Raw SQL: only an occurrence stored before its series was bound has none, and this series is bound from its start.
+      // Raw SQL: stands for an occurrence stored before its series was bound, and this series is bound from its start.
       await admin.query("UPDATE items SET properties = properties - 'recurrenceId' WHERE id = $1", [itemId]);
     }
     await worlds.as(world, world.b, () => writePageTextBlocks(pool, itemId, ["Agenda"]));

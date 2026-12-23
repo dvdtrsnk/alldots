@@ -331,8 +331,8 @@ async function resolveUnlistedEvents(fetch: CalendarFetch): Promise<FetchedCalen
 
 /**
  * `FetchedCalendar.exceptionSeries`: a fetch need not list the series of a deleted exception, and tells of a listed one
- * only which days of the window it leaves out. So for an exception of an unlisted series, or one that replaces a day
- * outside the window, the provider is asked for the series around that day, once a series.
+ * only which days of the window it leaves out. So for an exception of an unlisted series, or one with a day outside the
+ * window (`exceptionDaysOf`), the provider is asked for the series around its days, once a series.
  * A series that cannot be read says nothing; any other failure is thrown, as the deletion would not be told again.
  */
 async function readExceptionSeries(
@@ -348,14 +348,13 @@ async function readExceptionSeries(
       ...(await listEventRemoteStatesByRemoteIds(client, calendarItemId, remoteIds)).values(),
       ...(await listBoundEventRemoteStates(client, [calendarItemId], remoteIds)),
     ]);
-  const exceptionsOf = new Map<string, { remoteId: string; day: string }[]>();
+  const exceptionsOf = new Map<string, { remoteId: string; days: string[] }[]>();
   for (const state of await readStates([...deleted])) {
     const seriesRemoteId = seriesRemoteIdOf(state);
-    const start = snapshotFields(state.baseSnapshot).recurrenceId;
-    if (seriesRemoteId === null || deleted.has(seriesRemoteId) || typeof start !== "string") continue;
-    const day = dayOfStart(start);
-    if (listed.has(seriesRemoteId) && day >= window.start && day <= window.end) continue;
-    exceptionsOf.set(seriesRemoteId, [...(exceptionsOf.get(seriesRemoteId) ?? []), { remoteId: state.remoteId, day }]);
+    const days = exceptionDaysOf(snapshotFields(state.baseSnapshot));
+    if (seriesRemoteId === null || deleted.has(seriesRemoteId) || days.length === 0) continue;
+    if (listed.has(seriesRemoteId) && days.every((day) => day >= window.start && day <= window.end)) continue;
+    exceptionsOf.set(seriesRemoteId, [...(exceptionsOf.get(seriesRemoteId) ?? []), { remoteId: state.remoteId, days }]);
   }
   if (exceptionsOf.size === 0) return found;
   for (const series of await readStates([...exceptionsOf.keys()])) {
@@ -366,7 +365,7 @@ async function readExceptionSeries(
         adapter,
         calendar,
         { remoteId: series.remoteId, href: series.href, etag: series.etag },
-        exceptions.map(({ day }) => day),
+        exceptions.flatMap(({ days }) => days),
         signal,
       );
     } catch (error) {
@@ -377,6 +376,15 @@ async function readExceptionSeries(
     for (const { remoteId } of exceptions) found.set(remoteId, fields);
   }
   return found;
+}
+
+/**
+ * The days a read of its series has to cover to tell what became of an exception with these fields: its original one,
+ * and the one it was moved to, by which Google filters a cancelled instance. None for an Event that is no exception.
+ */
+export function exceptionDaysOf({ recurrenceId, date }: Record<string, unknown>): string[] {
+  if (typeof recurrenceId !== "string") return [];
+  return [dayOfStart(recurrenceId), ...(typeof date === "string" ? [date] : [])];
 }
 
 /** The series as the provider has it, its `exceptionDates` those from the first to the last of `days`; `null` when gone. */

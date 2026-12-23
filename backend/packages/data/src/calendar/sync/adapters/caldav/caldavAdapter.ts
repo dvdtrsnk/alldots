@@ -128,7 +128,7 @@ function knownResources(known: readonly RemoteEventRef[]): Map<string, KnownReso
 }
 
 /**
- * The cursor after a pass that could not read a listed resource, with which the next pass lists the resources again:
+ * The cursor after a pass in which a listed resource was not answered, with which the next pass lists the resources again:
  * no sync-token, and an empty ctag, which counts as none. The sync stores the calendar's own ctag in place of `null`.
  */
 const COMPARE_AGAIN: CalendarSyncCursor = { syncToken: null, ctag: "" };
@@ -201,8 +201,8 @@ async function fullFetch(
 /**
  * Incremental when the delta names every Event it touches: sync-collection gives addresses only, so a deleted
  * resource, or a changed series whose overrides may have gone, is re-read by a full fetch instead. A resource that was
- * read and holds only what is cancelled deletes its stored Events. The token stays when a changed resource could not be
- * read, so the next pass gets that change again. A server without a sync-token is skipped while its ctag stays the
+ * read and holds only what is cancelled deletes its stored Events. The token stays when a changed resource was not
+ * answered, so the next pass gets that change again. A server without a sync-token is skipped while its ctag stays the
  * same, and otherwise compared by its resources' ETags.
  */
 async function fetchChanges(

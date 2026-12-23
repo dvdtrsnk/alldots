@@ -224,14 +224,21 @@ export function boundCancellations(
  * when nothing was created because the series is gone from the space. With `resumePush` the exception met an occurrence
  * that has a push waiting: `resumeExceptionPush` follows once the exception's state is stored. `mergeBase` is what the
  * occurrence was before the member's change that push carries; the state is stored with it instead of the exception's
- * fields and without an ETag, so that the push reads the exception and merges it with the change. `isReset`: the
- * exception's item is a plain occurrence of the series again, with no push state.
+ * fields and without an ETag, so that the push reads the exception and merges it with the change. `reset`: the
+ * exception's item is a plain occurrence of the series again, by this change with no push state (`done`), or since an
+ * `earlier` one, with what a member changed after that.
  */
 export type BoundSpaceOutcome =
   | { kind: "ended" }
   | { kind: "pendingPush" }
   | { kind: "storedAnew" }
-  | { kind: "applied"; spaceEventId: string | null; resumePush?: true; mergeBase?: RemoteEventFields; isReset?: true };
+  | {
+      kind: "applied";
+      spaceEventId: string | null;
+      resumePush?: true;
+      mergeBase?: RemoteEventFields;
+      reset?: "done" | "earlier";
+    };
 
 const BOUND_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
 
@@ -623,14 +630,14 @@ async function resetException(
   const series = await liveItem(client, events.id, binding.masterEventId);
   if (start === null || item === null || series === null) return null;
   if (!(await hasOccurrenceAt(client, series.properties, start))) return null;
-  const reset = { kind: "applied", spaceEventId: item.id, isReset: true } as const;
-  if (text(item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) === null) return reset;
+  const applied = { kind: "applied", spaceEventId: item.id } as const;
+  if (text(item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) === null) return { ...applied, reset: "earlier" };
   if (await leavesToPush(client, source, item.id, { isSource: true, mergeOfRevision })) return { kind: "pendingPush" };
   const kept = [...PERSONAL_FIELD_KEYS, "travelMinutes", ...(source.privateDetails ? PRIVATE_DETAIL_KEYS : [])];
   const patch = resetPatch(item.properties, series.properties, dayOfStart(start), kept);
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   await deleteBoundEventPush(client, item.id);
-  return reset;
+  return { ...applied, reset: "done" };
 }
 
 /** Writes `patch` as the calendar sync acting for the member; an empty one writes nothing. */

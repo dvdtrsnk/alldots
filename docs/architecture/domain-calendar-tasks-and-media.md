@@ -168,8 +168,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   A list holds at most 1000 entries; days added to a full one push out the oldest (`withinExceptionDatesLimit`).
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except
-  that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, and the sync clears
-  the `occurrenceDate` of an item it makes one (*The binding's sync*). Materialization copies the series' fields (not
+  that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, clear the
+  `occurrenceDate` of an item they make one (*The binding's sync*) and write that of an exception the provider set back
+  to its series (*Recurrence model*). Materialization copies the series' fields (not
   invitations) under `pg_advisory_xact_lock('eventOccurrence:<tenant>:<seriesId>:<date>')` and the series row `FOR NO
   KEY UPDATE`, and creates at most one item per occurrence: a sync that stores a provider's exception holds the series
   row too, so the day's item is looked for again once that row is locked. An occurrence of a series whose `cancelled` is
@@ -755,7 +756,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   empty value, an ended binding or a trashed Event sends nothing), then, in the member's personal tenant, plans from
   the binding's `bound_event_remote_state` of the series master and calls `respondToInvitation` with `accepted`,
   `tentative` or `declined` with no transaction open. An occurrence item is answered as `SeriesOccurrence` with its
-  `recurrenceId` and the series' own time zone, else the member's tenant's. A refused credential or grant, a provider
+  `recurrenceId` or, without one, its `occurrenceDate` at the time the series starts, and the series' own time zone,
+  else the member's tenant's. A refused credential or grant, a provider
   failure, an Event the provider no longer has and the last attempt are handled as `calendarInvitationRespond` handles
   them (the account's calendar status and Semp problem, a retry by the queue, the answer given up and logged). While
   the member's personal tenant is not `active` the job opens no account, records nothing for it and gives the answer up
@@ -952,8 +954,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   cancels none of them. When some Events were left and one of those read was gone, or the provider was unavailable for a
   read, the calendar is stored without a sync token and a ctag, so the next pass fetches it in full again. Whether a
   deleted exception is set back to its series or cancelled is read from the series the fetch brought. When it brought
-  none, or the exception replaces a day outside the window, the pass reads the series with `getEvent` around that day,
-  once a series (`readExceptionSeries`); a series that cannot be read counts as one without the day. Microsoft
+  none, or the exception's original day or the day it was moved to lies outside the window, the pass reads the series
+  with `getEvent` around these days, once a series (`readExceptionSeries`); a series that cannot be read counts as one without the day. Microsoft
   resets an exception to a plain occurrence of its series when the series changes: its adapter sends a live occurrence
   whose id is in `known` as an override with the series' content, in a full and an incremental fetch, which keeps its
   remote state; Google keeps such an instance as well. A cancelled one is
@@ -1145,7 +1147,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `calendar_event_changed` summary per calendar when a pass has more than three. A change that leaves those fields as
   the Event already had them locally (the echo of a local edit) is not notified. The copy names the organizer unless
   it is one of the account's addresses or has no name. The dedupe instance is the kind plus the provider's etag (else
-  a hash of the snapshot), so a replay writes nothing new. The APNs payload carries `event_id` (not for a summary),
+  a hash of the snapshot; for an exception set back to its series `reset:` and the etag it had), so a replay writes
+  nothing new. The APNs payload carries `event_id` (not for a summary),
   `calendar_id` and, for a change of a space Event (`calendar_change_overwritten` of the bound push), `space_id`: the
   notification is in the member's personal tenant, the Event in that space.
 - **Invitations** (`syncedInvitations.ts`, `invitationRespondJob.ts`). In the apply batch that wrote its Event,

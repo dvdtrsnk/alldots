@@ -95,6 +95,20 @@ describe.each(["sourceOfTruth", "observer"] as const)("a second remote event wit
     expect(await bindingOf(bound)).toMatchObject({ role, state: "ended" });
   });
 
+  it("stays a personal Event when the bound one is deleted", async () => {
+    const bound = await bind(role, "lunch");
+    const { eventId, self } = bound;
+    self.fake.putEvent("work", lunch("second", "14:00"));
+    await worlds.pass(self);
+
+    self.fake.deleteEvent("work", "lunch");
+    await worlds.pass(self);
+    expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBe(role === "sourceOfTruth" ? true : null);
+    expect(await bindingOf(bound)).toMatchObject({ role, state: "ended" });
+    expect(await boundIds(bound)).toEqual([]);
+    expect(await worlds.personalDays(self, DAY, DAY)).toEqual([`${DAY} 14:00`]);
+  });
+
   it("takes over the binding when the pass that brings it deletes the bound event", async () => {
     const bound = await bind(role, "lunch");
     const { world, eventId, self } = bound;
@@ -191,6 +205,85 @@ describe.each(["sourceOfTruth", "observer"] as const)("a second remote event wit
     ]);
     expect(days).toContain("2026-12-16 09:00");
     expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
+  });
+});
+
+describe("a member's change that waits while another remote event takes over the binding", () => {
+  async function replacedWithChange() {
+    const bound = await bind("sourceOfTruth", "lunch");
+    const { world, eventId, self } = bound;
+    await worlds.edit(world, self, eventId, { place: "Terrace" });
+    self.fake.deleteEvent("work", "lunch");
+    self.fake.putEvent("work", lunch("second", "13:00"));
+    return bound;
+  }
+
+  const expectMerged = async (bound: Bound) => {
+    const { world, eventId, self } = bound;
+    expect(await worlds.push(world, self, eventId)).toMatchObject({ kind: "merged", overwritten: [] });
+    const merged = { timeFrom: "13:00", place: "Terrace" };
+    expect(self.fake.event("work", "second").fields).toMatchObject(merged);
+    expect((await worlds.stored(eventId)).properties).toMatchObject(merged);
+    expect(await boundIds(bound)).toEqual(["second"]);
+  };
+
+  it("reaches the new one", async () => {
+    const bound = await replacedWithChange();
+    await worlds.pass(bound.self);
+    await expectMerged(bound);
+  });
+
+  /** Runs the push of `itemId`, with a whole pass between its first read of the provider and the answer. */
+  async function pushAroundPass({ world, self }: Bound, itemId: string) {
+    const adapter = self.fake.adapter();
+    const registry = self.fake.registry.bind(self.fake);
+    let passes = 0;
+    self.fake.registry = () => {
+      self.fake.registry = registry;
+      return {
+        imap: () => ({
+          ...adapter,
+          getEvent: async (...args) => {
+            const remote = await adapter.getEvent(...args);
+            passes += 1;
+            if (passes === 1) await worlds.pass(self);
+            return remote;
+          },
+        }),
+      };
+    };
+    const result = await worlds.push(world, self, itemId);
+    expect(passes).toBeGreaterThan(0);
+    return result;
+  }
+
+  it("reaches the new one also when its push read the old one before the pass", async () => {
+    const bound = await replacedWithChange();
+    expect(await pushAroundPass(bound, bound.eventId)).toEqual({ kind: "superseded" });
+    expect((await worlds.stored(bound.eventId)).properties.cancelled ?? null).toBeNull();
+    await expectMerged(bound);
+  });
+
+  it("is lost with the exception it was made on, whose day the new series has", async () => {
+    const bound = await bind("sourceOfTruth", "weekly", [exceptionOf("weekly", DAY, {}, { icalUid: WEEKLY_UID })]);
+    const { world, eventId, self } = bound;
+    const [occurrence] = await worlds.occurrencesOf(eventId);
+    if (occurrence === undefined) throw new Error("The series has no exception");
+    await worlds.edit(world, self, occurrence.id, { place: "Terrace" });
+    self.fake.deleteEvent("work", "weekly");
+    self.fake.deleteEvent("work", `weekly-${DAY}`);
+    self.fake.putEvent("work", weekly("second", {}, { icalUid: WEEKLY_UID }));
+
+    // The pass left the exception to the push that now holds its change.
+    expect(await pushAroundPass(bound, occurrence.id)).toEqual({ kind: "superseded" });
+    expect(await worlds.push(world, self, occurrence.id)).toEqual({ kind: "merged", overwritten: ["place"] });
+
+    expect(await shown(world)).toContain(`${DAY} 09:00`);
+    expect(await worlds.stored(occurrence.id)).toMatchObject({
+      deleted: false,
+      properties: { occurrenceDate: DAY, place: "Room A" },
+    });
+    expect(await boundIds(bound)).toEqual(["second"]);
   });
 });
 

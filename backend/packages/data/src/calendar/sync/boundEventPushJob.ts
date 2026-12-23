@@ -601,14 +601,15 @@ async function remoteGoneOf(
   adapter: CalendarSyncAdapter,
 ): Promise<MemberResult> {
   const { calendarItemId, remoteId, baseSnapshot } = plan.state;
-  const seriesRemoteId = seriesRemoteIdOf(plan.state);
-  const { current, series } = await withTransaction(context.pool, async (client) => ({
-    current: await getBoundEventRemoteStateOfSpaceEvent(client, context.spaceId, context.eventItemId, calendarItemId),
-    series:
-      seriesRemoteId === null
-        ? undefined
-        : (await listBoundEventRemoteStates(client, [calendarItemId], [seriesRemoteId]))[0],
-  }));
+  const { current, series } = await withTransaction(context.pool, async (client) => {
+    const { spaceId, eventItemId } = context;
+    const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
+    // A pass that gave the binding another series meanwhile left the exception to this push, under that series.
+    const seriesRemoteId = seriesRemoteIdOf(state ?? plan.state);
+    const states =
+      seriesRemoteId === null ? [] : await listBoundEventRemoteStates(client, [calendarItemId], [seriesRemoteId]);
+    return { current: state, series: states[0] };
+  });
   if (current !== null && current.remoteId !== remoteId) return { kind: "replaced" };
   const isReset = await isExceptionReset(context, adapter, plan.endpoint.remote, { baseSnapshot }, series);
   return { kind: "remoteGone", plan, isReset };
@@ -661,16 +662,18 @@ async function takeRemoteDeletion(
   );
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
   if (applied.kind === "pendingPush") return { kind: "superseded" };
+  const reset = applied.kind === "applied" ? applied.reset : undefined;
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
       await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
-      if (overwritten.length > 0) {
+      if (overwritten.length > 0 && reset !== "earlier") {
         await notifyOverwritten(client, context, plan, plan.fields.name, `deleted:${state.etag ?? ""}`);
       }
     }),
   );
   // The occurrence set back to its series has no push state to settle.
-  if (applied.kind === "applied" && applied.isReset === true) return { kind: "merged", overwritten };
+  if (reset === "done") return { kind: "merged", overwritten };
+  if (reset === "earlier") return settle(context, "sent", null, { kind: "nothing" });
   return settle(context, "sent", null, { kind: "merged", overwritten });
 }
 
