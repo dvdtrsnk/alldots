@@ -60,7 +60,7 @@ private extension SempRunScreen {
             if let result = run.result {
                 Section {
                     SempMarkdownText(text: result)
-                        .environment(\.openURL, webLinksOnly)
+                        .webLinksOnly()
                         .accessibilityIdentifier(SempIdentifiers.runResult)
                 } header: {
                     Text("semp.run.result", bundle: .module)
@@ -72,11 +72,6 @@ private extension SempRunScreen {
             if let total = run.totalCostUsd { usage(run, total: total) }
         }
         .groupedListStyle()
-    }
-
-    /// The result is text the agent wrote for every member, so a link in it opens a web page and no other app.
-    var webLinksOnly: OpenURLAction {
-        OpenURLAction { url in url.scheme?.lowercased() == "https" ? .systemAction : .discarded }
     }
 
     func usage(_ run: SempRunView, total: Double) -> some View {

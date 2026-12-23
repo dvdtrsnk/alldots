@@ -91,6 +91,52 @@ final class SempFormatTests: XCTestCase {
         XCTAssertEqual(SempMarkdownBlock.parse("   \n  "), [])
     }
 
+    // MARK: - Hand-offs
+    func testAHandoffSaysHowItEndedWhereAndWhyItFailed() {
+        func card(
+            _ state: SempHandoffState,
+            space: String? = nil,
+            project: String? = nil,
+            code: String? = nil
+        ) -> SempHandoffCard {
+            SempHandoffCard(
+                state: state,
+                spaceId: "s1",
+                spaceName: space,
+                projectName: project,
+                runId: "r1",
+                errorCode: code
+            )
+        }
+        XCTAssertEqual(card(.done).title, "Work in a space is done")
+        XCTAssertEqual(card(.failed).title, "Work in a space failed")
+        XCTAssertEqual(card(.done, space: "Family", project: "Holiday").place, "Family \u{00B7} Holiday")
+        XCTAssertEqual(card(.done, space: "Family").place, "Family")
+        XCTAssertNil(card(.done).place)
+        let reasons = [
+            "budgetExceeded": "The AI budget is used up.",
+            "modelError": "The AI model did not answer.",
+            "cancelled": "The run was cancelled.",
+            "interrupted": "The run was interrupted."
+        ]
+        for (code, reason) in reasons { XCTAssertEqual(card(.failed, code: code).failureReason, reason) }
+        XCTAssertNil(card(.failed, code: "internal").failureReason)
+        XCTAssertNil(card(.done).failureReason)
+    }
+
+    func testEverySystemMessageOfTheServerHasAWordingAndAnUnknownOneHasNone() {
+        let texts = [
+            "approval.outcome.executed": "Approved and done",
+            "approval.outcome.rejected": "Rejected",
+            "approval.outcome.conflict": "Not done: the data changed meanwhile",
+            "handoff.outcome.done": "Work in a space is done",
+            "handoff.outcome.error": "Work in a space failed"
+        ]
+        for (key, text) in texts { XCTAssertEqual(SempSystemText.text(for: key), text) }
+        XCTAssertNil(SempSystemText.text(for: "something.new"))
+        XCTAssertNil(SempSystemText.text(for: nil))
+    }
+
     // MARK: - Approvals
     func testAnApprovalIsDescribedFromItsTemplateAndNames() {
         let item = SempApprovalItem(

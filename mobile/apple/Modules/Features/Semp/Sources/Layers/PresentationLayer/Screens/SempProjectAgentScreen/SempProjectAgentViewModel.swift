@@ -45,7 +45,7 @@ private extension SempProjectAgentViewModel {
     func route(_ effect: SempProjectAgentEffect) {
         switch effect {
         case .openThread(let threadId): router.showThread(threadId: threadId, title: nil)
-        case .openRun(let runId, let messageId): router.showRun(runId: runId, messageId: messageId)
+        case .openRun(let runId, let messageId): router.showRun(runId: runId, messageId: messageId, spaceId: nil)
         }
     }
 }

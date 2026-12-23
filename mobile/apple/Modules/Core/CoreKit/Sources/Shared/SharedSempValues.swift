@@ -162,7 +162,9 @@ extension SempApprovalItem {
             decision: SempDecisionState(item.decision),
             conflictKey: item.conflictKey,
             decisionFailed: item.decisionFailed,
-            decisionFailure: item.decisionFailure.map(FailureKind.init)
+            decisionFailure: item.decisionFailure.map(FailureKind.init),
+            spaceId: item.spaceId,
+            spaceName: item.spaceName
         )
     }
 }

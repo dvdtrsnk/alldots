@@ -12,7 +12,7 @@ final class SempRouterSpy: SempRouting {
         case newChat
         case thread(String, String?)
         case chat(String, String)
-        case run(String, String?)
+        case run(String, String?, String? = nil)
         case approvals
         case status
         case item(String, String?)
@@ -29,7 +29,9 @@ final class SempRouterSpy: SempRouting {
         calls.append(.thread(threadId, title))
     }
     func showChat(threadId: String, messageId: String) { calls.append(.chat(threadId, messageId)) }
-    func showRun(runId: String, messageId: String?) { calls.append(.run(runId, messageId)) }
+    func showRun(runId: String, messageId: String?, spaceId: String?) {
+        calls.append(.run(runId, messageId, spaceId))
+    }
     func showApprovals() { calls.append(.approvals) }
     func showStatus() { calls.append(.status) }
     func showItem(itemId: String, databaseKey: String?) { calls.append(.item(itemId, databaseKey)) }
@@ -63,7 +65,8 @@ final class SempViewModelTests: XCTestCase {
         let model = ScriptedSempThreadScreenModel(
             state: SempThreadState(phase: .ready),
             effects: [
-                .openRun(runId: "r", messageId: "m"),
+                .openRun(runId: "r", messageId: "m", spaceId: nil),
+                .openRun(runId: "h", messageId: nil, spaceId: "s1"),
                 .openItem(itemId: "i", databaseKey: "tasks"),
                 .openApprovals,
                 .openStatus,
@@ -75,11 +78,11 @@ final class SempViewModelTests: XCTestCase {
         let viewModel = SempThreadViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
 
-        try await eventually { router.calls.count == 6 }
+        try await eventually { router.calls.count == 7 }
         observer.cancel()
         XCTAssertEqual(
             router.calls,
-            [.run("r", "m"), .item("i", "tasks"), .approvals, .status, .history, .newChat]
+            [.run("r", "m"), .run("h", nil, "s1"), .item("i", "tasks"), .approvals, .status, .history, .newChat]
         )
         viewModel.send(.send("Hi"))
         viewModel.retry()
@@ -153,15 +156,19 @@ final class SempViewModelTests: XCTestCase {
     func testTheApprovalsRouteTheThreadAndTheRun() async throws {
         let model = ScriptedSempApprovalsScreenModel(
             state: SempApprovalsState(phase: .ready),
-            effects: [.openThread(threadId: "t"), .openRun(runId: "r")]
+            effects: [
+                .openThread(threadId: "t"),
+                .openRun(runId: "r", spaceId: nil),
+                .openRun(runId: "q", spaceId: "s1")
+            ]
         )
         let router = SempRouterSpy()
         let viewModel = SempApprovalsViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
 
-        try await eventually { router.calls.count == 2 }
+        try await eventually { router.calls.count == 3 }
         observer.cancel()
-        XCTAssertEqual(router.calls, [.thread("t", nil), .run("r", nil)])
+        XCTAssertEqual(router.calls, [.thread("t", nil), .run("r", nil), .run("q", nil, "s1")])
         viewModel.send(.decide(approvalId: "a", approve: true))
         XCTAssertEqual(model.actions, [.decide(approvalId: "a", approve: true)])
     }

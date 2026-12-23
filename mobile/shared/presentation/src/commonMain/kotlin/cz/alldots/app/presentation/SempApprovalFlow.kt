@@ -4,9 +4,12 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.DecideSempApproval
 import cz.alldots.app.domain.GetSempApproval
 import cz.alldots.app.domain.RepositoryResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 /** What happened to a request while it was being decided. */
 internal sealed interface SempApprovalUpdate {
@@ -30,9 +33,10 @@ private const val SETTLE_MAX_POLLS = 20
  */
 internal class SempApprovalFlow(private val decide: DecideSempApproval, private val get: GetSempApproval) {
 
-    suspend fun run(approvalId: String, approve: Boolean, publish: (SempApprovalUpdate) -> Unit) {
+    /** [spaceId] is the space the request belongs to, `null` for a personal one; every request goes to that tenant. */
+    suspend fun run(approvalId: String, spaceId: String?, approve: Boolean, publish: (SempApprovalUpdate) -> Unit) {
         publish(SempApprovalUpdate.Deciding(approve))
-        val answer = guarded { decide(approvalId, approve) }
+        val answer = guarded { decide(approvalId, approve, spaceId) }
         currentCoroutineContext().ensureActive()
         var item = when (val result = answer) {
             is RepositoryResult.Content -> result.value.toItem()
@@ -44,7 +48,7 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
         while (item.decision == SempDecisionState.QUEUED && polls < SETTLE_MAX_POLLS) {
             delay(SETTLE_POLL_MILLIS)
             polls++
-            val next = (guarded { get(approvalId) } as? RepositoryResult.Content)?.value?.toItem()
+            val next = (guarded { get.current(approvalId, spaceId) } as? RepositoryResult.Content)?.value?.toItem()
             currentCoroutineContext().ensureActive()
             if (next != null) {
                 item = next
@@ -54,14 +58,35 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
     }
 }
 
-/** Applies [update] to [item]: a decision in flight, the answer of the server, or a failure back to pending. */
+/**
+ * The decisions under way on one screen, run in [scope]: one at a time for a request, each with the space its request
+ * belongs to, so that the decisions of a space the person lost are not followed any more.
+ */
+internal class SempDecisions(private val scope: CoroutineScope) {
+    private class Running(val spaceId: String?, val job: Job)
+
+    private val running = mutableMapOf<String, Running>()
+
+    /** Runs [work] for [item], unless a decision of it is still under way. */
+    fun start(item: SempApprovalItem, work: suspend () -> Unit) {
+        if (running[item.id]?.job?.isActive == true) return
+        running[item.id] = Running(item.spaceId, scope.launch { work() })
+    }
+
+    fun stopOf(spaceId: String) = running.values.filter { it.spaceId == spaceId }.forEach { it.job.cancel() }
+}
+
+/**
+ * Applies [update] to the request: a decision in flight, the answer of the server, or a failure back to pending. The
+ * answer names no space, so the request keeps the one it is shown with.
+ */
 internal fun SempApprovalItem.after(update: SempApprovalUpdate): SempApprovalItem = when (update) {
     is SempApprovalUpdate.Deciding -> copy(
         decision = if (update.approve) SempDecisionState.APPROVING else SempDecisionState.REJECTING,
         decisionFailed = false,
         decisionFailure = null,
     )
-    is SempApprovalUpdate.Answered -> update.item
+    is SempApprovalUpdate.Answered -> update.item.copy(spaceId = spaceId, spaceName = spaceName)
     is SempApprovalUpdate.Failed -> copy(
         decision = SempDecisionState.PENDING,
         decisionFailed = true,

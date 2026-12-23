@@ -93,6 +93,7 @@ extension SharedSempThreadScreenModel {
     private static func opening(_ opening: SempThreadOpening) -> any SharedSDK.SempThreadAction {
         switch opening {
         case .run(let runId, let messageId): SharedSDK.SempThreadActionOpenRun(runId: runId, messageId: messageId)
+        case .handoffRun(let messageId): SharedSDK.SempThreadActionOpenHandoffRun(messageId: messageId)
         case .change(let itemId, let databaseKey):
             SharedSDK.SempThreadActionOpenChange(itemId: itemId, databaseKey: databaseKey)
         case .approvals: SharedSDK.SempThreadActionOpenApprovals.shared
@@ -104,7 +105,7 @@ extension SharedSempThreadScreenModel {
 
     static func effect(_ effect: any SharedSDK.SempThreadEffect) -> SempThreadEffect {
         switch onEnum(of: effect) {
-        case .openRun(let run): .openRun(runId: run.runId, messageId: run.messageId)
+        case .openRun(let run): .openRun(runId: run.runId, messageId: run.messageId, spaceId: run.spaceId)
         case .openItem(let item): .openItem(itemId: item.itemId, databaseKey: item.databaseKey)
         case .openApprovals: .openApprovals
         case .openStatus: .openStatus

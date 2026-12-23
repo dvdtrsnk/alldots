@@ -6,6 +6,8 @@ import cz.alldots.app.domain.LoadSempRunSteps
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -37,11 +39,15 @@ private fun initialData(origin: SempThreadOrigin) = SempThreadData(
  * an automatic task. A message goes out as a local entry that shows as sending until the server has it, or as failed
  * with a retry; the reply is made by the server in the background, so the screen asks again, sooner at first, until
  * the reply is there. The server does not stream.
+ *
+ * A message that ends a hand-off opens its run in the space it worked in, as long as the person has that space: one
+ * [lostSpaces] names, or one the spaces no longer list, opens nothing.
  */
 class SempThreadViewModel internal constructor(
     private val origin: SempThreadOrigin,
     private val session: SempSession,
     private val services: SempThreadServices,
+    lostSpaces: Flow<String> = emptyFlow(),
 ) : ScreenViewModel<SempThreadState, SempThreadAction, SempThreadEffect>(initialData(origin).render()) {
     private val store = SempThreadStore(viewModelScope, initialData(origin)) { next -> update { next } }
     private val loader = SempThreadLoader(store, services.reader, services.older)
@@ -52,6 +58,7 @@ class SempThreadViewModel internal constructor(
     init {
         session.attachments.onEach { store.change { copy(attachments = it) } }.launchIn(viewModelScope)
         session.closed.onEach { store.change { copy(closedNotices = it) } }.launchIn(viewModelScope)
+        lostSpaces.onEach(loader::lose).launchIn(viewModelScope)
         load()
     }
 
@@ -78,27 +85,34 @@ class SempThreadViewModel internal constructor(
         is SempThreadAction.Dismiss.Attachment -> session.unstage(setOf(action.key))
     }
 
-    private fun open(action: SempThreadAction.Open) = emit(
-        when (action) {
+    private fun open(action: SempThreadAction.Open) {
+        val effect = when (action) {
             is SempThreadAction.Open.Run -> SempThreadEffect.OpenRun(action.runId, action.messageId)
+            is SempThreadAction.Open.HandoffRun -> handoffRun(action.messageId)
             is SempThreadAction.Open.Change -> SempThreadEffect.OpenItem(action.itemId, action.databaseKey)
             SempThreadAction.Open.Approvals -> SempThreadEffect.OpenApprovals
             SempThreadAction.Open.Status -> SempThreadEffect.OpenStatus
             SempThreadAction.Open.History -> SempThreadEffect.OpenHistory
             SempThreadAction.Open.NewChat -> SempThreadEffect.OpenNewChat
-        },
-    )
+        }
+        effect?.let(::emit)
+    }
+
+    private fun handoffRun(messageId: String): SempThreadEffect? =
+        state.value.entries.firstOrNull { it.id == messageId }?.handoff?.takeIf { it.canOpenRun }
+            ?.let { SempThreadEffect.OpenRun(it.runId, messageId = null, spaceId = it.spaceId) }
 
     private fun load() {
         loadJob?.cancel()
         loader.stopPolling()
         store.change { copy(phase = SempThreadPhase.LOADING, failure = null) }
         loadJob = viewModelScope.launch {
+            val read = loader.startRead()
             val opened = services.reader.open(origin.start, origin.threadId, origin.inboxItemId)
             currentCoroutineContext().ensureActive()
             when (opened) {
                 is SempOpened.Found -> {
-                    loader.adopt(opened.conversation)
+                    loader.adopt(opened.conversation, read)
                     if (origin.start == SempThreadStart.LATEST) loader.notice()
                 }
                 SempOpened.Empty -> store.change { copy(phase = SempThreadPhase.READY) }

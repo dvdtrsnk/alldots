@@ -3,6 +3,8 @@ package cz.alldots.app.data
 import cz.alldots.app.domain.SempChange
 import cz.alldots.app.domain.SempChangeKind
 import cz.alldots.app.domain.SempContextRef
+import cz.alldots.app.domain.SempHandoff
+import cz.alldots.app.domain.SempHandoffOutcome
 import cz.alldots.app.domain.SempMessage
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempPreview
@@ -22,6 +24,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 private const val STATE_PURGED = "purged"
+private const val HANDOFF_DONE = "handoff.outcome.done"
+private const val HANDOFF_ERROR = "handoff.outcome.error"
 
 internal fun threadKind(wire: String): SempThreadKind? = when (wire) {
     "chat" -> SempThreadKind.CHAT
@@ -93,7 +97,21 @@ internal fun SempMessageDto.toDomain(): SempMessage? {
         steps = steps.orEmpty().mapNotNull { it.toDomain() },
         incomplete = outcome == "incomplete",
         error = error?.let { SempReplyError(it.code, it.message) },
+        handoff = system?.toHandoff(),
     )
+}
+
+/** How a hand-off ended; `null` for another system message, or for one that does not name the run and its space. */
+private fun SempSystemDto.toHandoff(): SempHandoff? {
+    val spaceId = params?.string("spaceId")
+    val runId = params?.string("agentRunId")
+    val outcome = when (key) {
+        HANDOFF_DONE -> SempHandoffOutcome.Done(params?.string("result")?.ifBlank { null })
+        HANDOFF_ERROR -> SempHandoffOutcome.Failed(params?.string("errorCode"))
+        else -> null
+    }
+    if (outcome == null || spaceId == null || runId == null) return null
+    return SempHandoff(outcome, spaceId, params.string("spaceName"), params.string("projectName"), runId)
 }
 
 private fun SempChangeDto.toDomain(): SempChange? {

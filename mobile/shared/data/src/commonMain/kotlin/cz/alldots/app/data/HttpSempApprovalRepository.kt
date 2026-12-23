@@ -45,6 +45,7 @@ internal data class SempApprovalDto(
     val status: String = "pending",
     val executionStatus: String = "not_approved",
     val conflictReason: SempConflictDto? = null,
+    val decidedAt: String? = null,
 )
 
 @Serializable
@@ -71,7 +72,12 @@ internal data class SempApprovalSourceDto(
 @Serializable
 internal data class SempDecisionBody(val decision: String)
 
-/** The approval requests of the person: the queue, its count and the decision of one request. */
+/**
+ * The approval requests of the person in the tenant of [api], their own or a space they own: the queue, its count and
+ * the decision of one request. The reads are kept on the device, except [current], which goes past what is kept. A
+ * decision is never queued, although the Inbox queues its own ([QueuedRoute.APPROVAL_DECISION]): the request it answers
+ * with is the server's, and without a connection it fails as unavailable.
+ */
 class HttpSempApprovalRepository(private val api: AuthenticatedApi) : SempApprovalRepository {
 
     override suspend fun list(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage> {
@@ -91,20 +97,19 @@ class HttpSempApprovalRepository(private val api: AuthenticatedApi) : SempApprov
             .map { it.count }
 
     override suspend fun get(approvalId: String): RepositoryResult<SempApproval> =
-        api.send(HttpMethod.Get, "$APPROVALS_PATH/$approvalId").decode<SempApprovalDto>().then { dto ->
-            dto.toDomain()?.let { RepositoryResult.Content(it) }
-                ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
-        }
+        api.send(HttpMethod.Get, "$APPROVALS_PATH/$approvalId").toApproval()
+
+    override suspend fun current(approvalId: String): RepositoryResult<SempApproval> =
+        api.readFromServer("$APPROVALS_PATH/$approvalId").also { api.offline?.observed(it) }.toApproval()
 
     override suspend fun decide(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> {
         val body = ApiJson.encodeToString(SempDecisionBody(if (approve) "approved" else "rejected"))
-        return api.send(HttpMethod.Patch, "$APPROVALS_PATH/$approvalId", body = body)
-            .decode<SempApprovalDto>()
-            .then { dto ->
-                dto.toDomain()?.let { RepositoryResult.Content(it) }
-                    ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
-            }
+        return api.send(HttpMethod.Patch, "$APPROVALS_PATH/$approvalId", body = body, goesLast = true).toApproval()
     }
+}
+
+private fun ApiResponse.toApproval(): RepositoryResult<SempApproval> = decode<SempApprovalDto>().then { dto ->
+    dto.toDomain()?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
 }
 
 private fun SempApprovalDto.toDomain(): SempApproval? {
@@ -129,6 +134,7 @@ private fun SempApprovalDto.toDomain(): SempApproval? {
         status = approvalStatus,
         execution = executionOf(executionStatus),
         conflictKey = conflictReason?.key,
+        decidedAt = decidedAt,
     )
 }
 

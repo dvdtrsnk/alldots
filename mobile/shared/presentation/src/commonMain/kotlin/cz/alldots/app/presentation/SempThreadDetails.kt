@@ -35,11 +35,14 @@ internal class SempThreadDetails(
         }
     }
 
-    /** Decides the request [approvalId] and shows how it goes, from "deciding" to carried out. */
+    /**
+     * Decides the request [approvalId] and shows how it goes, from "deciding" to carried out. A thread is personal, and
+     * so is every request its replies asked for.
+     */
     fun decide(approvalId: String, approve: Boolean) {
         if (store.data.approvals[approvalId] == null || decisions[approvalId]?.isActive == true) return
         decisions[approvalId] = store.scope.launch {
-            approvalFlow.run(approvalId, approve) { update ->
+            approvalFlow.run(approvalId, spaceId = null, approve) { update ->
                 store.change {
                     val changed = approvals[approvalId]?.after(update) ?: return@change this
                     copy(approvals = approvals + (approvalId to changed))

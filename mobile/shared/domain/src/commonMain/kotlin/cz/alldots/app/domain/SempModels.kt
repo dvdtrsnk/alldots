@@ -109,6 +109,28 @@ data class SempChange(
 /** Why a reply is incomplete or failed, as the server's closed codes; [message] is the server's text. */
 data class SempReplyError(val code: String, val message: String)
 
+/** How the work Semp handed off ended. */
+sealed interface SempHandoffOutcome {
+    /** The run finished; [result] is what it answered, `null` when it answered nothing. */
+    data class Done(val result: String?) : SempHandoffOutcome
+
+    /** The run failed; [errorCode] is the server's closed code of the reason. */
+    data class Failed(val errorCode: String?) : SempHandoffOutcome
+}
+
+/**
+ * The end of a hand-off, which a system message of the chat reports: the run [runId] worked in the space [spaceId] on
+ * a project of it. The names are the ones the server knew when it ended.
+ */
+data class SempHandoff(
+    val outcome: SempHandoffOutcome,
+    val spaceId: String,
+    val spaceName: String?,
+    val projectName: String?,
+    val runId: String,
+)
+
+/** One message; [handoff] is set for a system message that reports how a hand-off ended. */
 data class SempMessage(
     val id: String,
     val role: SempRole,
@@ -125,6 +147,7 @@ data class SempMessage(
     val steps: List<SempStep>,
     val incomplete: Boolean,
     val error: SempReplyError?,
+    val handoff: SempHandoff? = null,
 )
 
 /** A page of messages, newest first; [nextCursor] continues towards older messages. */

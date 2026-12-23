@@ -20,6 +20,9 @@ struct SempApprovalCard: View {
             if let target = item.target {
                 Text(target).font(.subheadline).foregroundStyle(.secondary)
             }
+            if let spaceName = item.spaceName {
+                Label(spaceName, systemImage: "person.2").font(.caption).foregroundStyle(.secondary)
+            }
             Text(item.sourceLabel).font(.caption).foregroundStyle(.secondary)
             if let details { details }
             footer

@@ -132,7 +132,9 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
     ) -> any SempThreadScreenModel
     func makeSempChats() -> any SempChatsScreenModel
     func makeSempStatus() -> any SempStatusScreenModel
-    func makeSempApprovals() -> any SempApprovalsScreenModel
+    /// The approval requests, with the request `approvalId` of the space `spaceId` (nil for a personal one) on top when
+    /// one is given.
+    func makeSempApprovals(approvalId: String?, spaceId: String?) -> any SempApprovalsScreenModel
     func makeSempBubble() -> any SempBubbleScreenModel
 
     // MARK: - Habits

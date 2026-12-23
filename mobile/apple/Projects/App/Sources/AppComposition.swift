@@ -90,7 +90,10 @@ final class AppComposition: ObservableObject {
     /// left it, was removed from it or it was deleted.
     func watchLostSpaces() async {
         let lost = models.makeLostSpaces()
-        for await id in lost.ids() { navigation.closeSpace(id) }
+        for await id in lost.ids() {
+            sempChat.closeSpace(id)
+            navigation.closeSpace(id)
+        }
     }
 
     /// The model of the personal overview, whose rows of spaces the router reads the name of the space it opens from.
@@ -133,7 +136,7 @@ final class AppComposition: ObservableObject {
     /// Opens what the tapped notification waiting for a scene leads to, if one waits and this scene takes it.
     func openTappedNotification() {
         guard let target = notifications?.takeTarget() else { return }
-        navigation.open(target)
+        navigation.open(target, chat: sempChat)
     }
 
     // MARK: - Routers

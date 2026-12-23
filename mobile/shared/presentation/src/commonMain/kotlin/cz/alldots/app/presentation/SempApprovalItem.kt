@@ -22,7 +22,8 @@ enum class SempDecisionState { PENDING, APPROVING, REJECTING, QUEUED, EXECUTED, 
 /**
  * One approval request. The description is a template [descriptionKey] with its [descriptionParams] (names and
  * counts), never rendered text; the app writes it in its own language. [decisionFailed] is set when the last try to
- * decide it did not reach the server.
+ * decide it did not reach the server. A request of a space the person owns has its [spaceId] and [spaceName], and no
+ * thread: its run is what the person can open.
  */
 data class SempApprovalItem(
     val id: String,
@@ -43,6 +44,8 @@ data class SempApprovalItem(
     val conflictKey: String?,
     val decisionFailed: Boolean = false,
     val decisionFailure: FailureKind? = null,
+    val spaceId: String? = null,
+    val spaceName: String? = null,
 )
 
 internal fun SempApproval.toItem(): SempApprovalItem = SempApprovalItem(
@@ -71,6 +74,8 @@ internal fun SempApproval.toItem(): SempApprovalItem = SempApprovalItem(
     breaksLink = breaksLink,
     decision = decisionState(),
     conflictKey = conflictKey,
+    spaceId = space?.id,
+    spaceName = space?.name,
 )
 
 private fun SempApproval.decisionState(): SempDecisionState = when (status) {

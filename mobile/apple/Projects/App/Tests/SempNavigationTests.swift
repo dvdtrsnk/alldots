@@ -33,6 +33,28 @@ final class SempNavigationTests: XCTestCase {
         XCTAssertFalse(presenter.isPresented)
     }
 
+    @MainActor
+    func testALostSpaceClosesItsRunWithWhatIsOverItAndLeavesTheRestOfTheChat() {
+        let presenter = SempChatPresenter()
+        presenter.present(.approval(id: "a1", spaceId: "s1"))
+        presenter.push(.run(runId: "own", messageId: nil))
+        presenter.push(.run(runId: "r1", messageId: nil, space: "s1"))
+        presenter.push(.approvals)
+
+        presenter.closeSpace("s2")
+        XCTAssertEqual(presenter.path.count, 3)
+        presenter.closeSpace("s1")
+        XCTAssertEqual(presenter.root, .approval(id: "a1", spaceId: "s1"))
+        XCTAssertEqual(presenter.path, [.run(runId: "own", messageId: nil)])
+
+        presenter.present(.run(runId: "r1", messageId: nil, space: "s1"))
+        presenter.push(.status)
+        presenter.closeSpace("s1")
+        XCTAssertEqual(presenter.root, .latest)
+        XCTAssertEqual(presenter.path, [])
+        XCTAssertTrue(presenter.isPresented)
+    }
+
     // MARK: - Inside the chat
     @MainActor
     func testTheRouterOfAChatPageAddsPagesToTheChatsOwnStack() {
@@ -47,7 +69,8 @@ final class SempNavigationTests: XCTestCase {
         router.showNewChat()
         router.showThread(threadId: "t1", title: "Weekly")
         router.showChat(threadId: "t2", messageId: "m")
-        router.showRun(runId: "r", messageId: "a")
+        router.showRun(runId: "r", messageId: "a", spaceId: nil)
+        router.showRun(runId: "q", messageId: nil, spaceId: "s1")
         router.showApprovals()
         router.showStatus()
 
@@ -59,6 +82,7 @@ final class SempNavigationTests: XCTestCase {
                 .thread(start: .existing, threadId: "t1", inboxItemId: nil, title: "Weekly", meta: nil),
                 .thread(start: .existing, threadId: "t2", inboxItemId: nil, title: nil, meta: nil),
                 .run(runId: "r", messageId: "a"),
+                .run(runId: "q", messageId: nil, space: "s1"),
                 .approvals,
                 .status
             ]
@@ -80,7 +104,7 @@ final class SempNavigationTests: XCTestCase {
             presenter.root,
             .thread(start: .existing, threadId: "t1", inboxItemId: nil, title: nil, meta: nil)
         )
-        router.showRun(runId: "r", messageId: nil)
+        router.showRun(runId: "r", messageId: nil, spaceId: nil)
         XCTAssertEqual(presenter.root, .run(runId: "r", messageId: nil))
         XCTAssertEqual(presenter.path, [])
     }
@@ -139,7 +163,7 @@ final class SempNavigationTests: XCTestCase {
             presenter: presenter, context: context, tab: { .calendar }, insideChat: false, space: "s1"
         )
 
-        router.showRun(runId: "r1", messageId: nil)
+        router.showRun(runId: "r1", messageId: nil, spaceId: nil)
         router.showThread(threadId: "t1", title: nil)
         router.showItemThread(inboxItemId: "i1", title: "Idea", meta: nil)
         router.showApprovals()

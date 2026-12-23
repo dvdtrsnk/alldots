@@ -2426,13 +2426,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Žádosti, které k provedení potřebují tvůj souhlas: z chatů, automatických úloh i aplikací přes MCP."
+            "value" : "Žádosti, které k provedení potřebují tvůj souhlas: z chatů, automatických úloh, aplikací přes MCP i prostorů, které vlastníš."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Requests Semp needs your approval for: from your chats, automatic tasks and apps over MCP."
+            "value" : "Requests Semp needs your approval for: from your chats, automatic tasks, apps over MCP and the spaces you own."
           }
         }
       }
@@ -2529,6 +2529,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open the run"
+          }
+        }
+      }
+    },
+    "semp.approvals.spaces.unavailable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nepodařilo se načíst: %@. Jejich žádosti zatím chybí."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not load: %@. Their requests are left out for now."
           }
         }
       }
@@ -3377,6 +3393,134 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Something went wrong."
+          }
+        }
+      }
+    },
+    "semp.handoff.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Práce v prostoru je hotová"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work in a space is done"
+          }
+        }
+      }
+    },
+    "semp.handoff.error.budgetExceeded" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozpočet na AI je vyčerpaný."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The AI budget is used up."
+          }
+        }
+      }
+    },
+    "semp.handoff.error.cancelled" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Běh byl zrušen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The run was cancelled."
+          }
+        }
+      }
+    },
+    "semp.handoff.error.interrupted" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Běh byl přerušen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The run was interrupted."
+          }
+        }
+      }
+    },
+    "semp.handoff.error.modelError" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Model AI neodpověděl."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The AI model did not answer."
+          }
+        }
+      }
+    },
+    "semp.handoff.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Práce v prostoru selhala"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Work in a space failed"
+          }
+        }
+      }
+    },
+    "semp.handoff.openRun" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otevřít běh"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open run"
+          }
+        }
+      }
+    },
+    "semp.handoff.spaceGone" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle prostor už nemáš, jeho běh proto nejde otevřít."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You no longer have this space, so its run cannot be opened."
           }
         }
       }

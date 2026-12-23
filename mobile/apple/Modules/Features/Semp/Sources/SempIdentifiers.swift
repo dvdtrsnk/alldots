@@ -27,6 +27,8 @@ enum SempIdentifiers {
     static let discardSend = "semp.discardSend"
     /// Followed by the suggestion's position.
     static let suggestionPrefix = "semp.suggestion."
+    /// Followed by the run id.
+    static let handoffRunPrefix = "semp.handoff.run."
     /// Followed by the attachment key.
     static let attachmentPrefix = "semp.attachment."
 
@@ -40,6 +42,7 @@ enum SempIdentifiers {
     // MARK: - Approvals
     static let approvals = "semp.approvals"
     static let approvalsTabs = "semp.approvals.tabs"
+    static let approvalsSpacesNotice = "semp.approvals.spacesNotice"
     /// Followed by the request id.
     static let approvalPrefix = "semp.approval."
     static let approve = "semp.approval.approveButton"

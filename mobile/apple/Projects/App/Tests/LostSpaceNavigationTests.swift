@@ -92,7 +92,7 @@ final class LostSpaceNavigationTests: XCTestCase {
         let overview = try await registeredStack(.overview, of: scene)
         scene.collectionsRouter(in: .overview, space: "s1").showProjectAgent(projectId: "p1")
         try await eventually { space.projectAgents == ["p1"] }
-        scene.sempRouter(in: .overview, space: "s1").showRun(runId: "r1", messageId: nil)
+        scene.sempRouter(in: .overview, space: "s1").showRun(runId: "r1", messageId: nil, spaceId: nil)
         try await eventually { space.runs == ["r1"] }
         XCTAssertEqual(overview.navigator.count, 2)
 
@@ -100,6 +100,28 @@ final class LostSpaceNavigationTests: XCTestCase {
 
         try await eventually { overview.top == nil }
         XCTAssertEqual(overview.navigator.count, 0, "The lost space's agent and run must close")
+        window.close()
+    }
+
+    @MainActor
+    func testARunOfASpaceInTheChatIsReadInTheSpaceAndClosesWithIt() async throws {
+        let lost = ScriptedLostSpaces()
+        let space = RecordingSpaceModels()
+        let models = SignedInModels()
+        models.scriptedLostSpaces = lost
+        models.spaceModels["s1"] = space
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        scene.sempChat.present(.approvals)
+        scene.chatRouter.showRun(runId: "r1", messageId: nil, spaceId: "s1")
+        try await eventually { space.runs == ["r1"] }
+
+        lost.send("s1")
+
+        try await eventually { scene.sempChat.path.isEmpty }
+        XCTAssertEqual(scene.sempChat.root, .approvals, "The approvals hold every tenant's requests and must stay")
+        XCTAssertTrue(scene.sempChat.isPresented)
         window.close()
     }
 

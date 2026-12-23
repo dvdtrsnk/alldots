@@ -34,6 +34,8 @@ internal data class SempOpenedRun(val phase: SempStepsPhase, val steps: List<Sem
  * Everything a chat screen is made of, as the ViewModel holds it: the server's answers, the messages that are still
  * on their way, and what the person opened. [render] turns it into the state the screen shows; keeping the two apart
  * makes every change a plain copy of this value.
+ *
+ * [spaces] says of the spaces of the hand-offs whether the person has them; one that is not there is not known.
  */
 internal data class SempThreadData(
     val phase: SempThreadPhase = SempThreadPhase.LOADING,
@@ -57,6 +59,7 @@ internal data class SempThreadData(
     val closedNotices: Set<String> = emptySet(),
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
+    val spaces: Map<String, Boolean> = emptyMap(),
 ) {
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
@@ -139,6 +142,7 @@ private fun SempMessage.toEntry(data: SempThreadData, isLastAssistant: Boolean):
     failure = error?.let { SempReplyFailure(it.code, it.message) },
     incomplete = incomplete,
     canRegenerate = role == SempRole.ASSISTANT && status == SempMessageStatus.DONE && isLastAssistant,
+    handoff = handoff?.toCard(data.spaces),
 )
 
 private fun SempMessage.toRunChip(data: SempThreadData): SempRunChip? {

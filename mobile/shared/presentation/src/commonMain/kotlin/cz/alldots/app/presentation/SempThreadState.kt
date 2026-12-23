@@ -72,7 +72,7 @@ data class SempReplyFailure(val code: String, val message: String?)
 
 /**
  * One line of the conversation. [text] of an assistant message is Markdown. [systemKey] is the key of a system
- * message, which the app writes in its own words.
+ * message, which the app writes in its own words; the one that ends a hand-off also has its [handoff].
  */
 data class SempEntry(
     val id: String,
@@ -89,6 +89,7 @@ data class SempEntry(
     val failure: SempReplyFailure?,
     val incomplete: Boolean,
     val canRegenerate: Boolean,
+    val handoff: SempHandoffCard? = null,
 )
 
 /** The automatic task behind a tick thread. */
@@ -161,6 +162,9 @@ sealed interface SempThreadAction {
     sealed interface Open : SempThreadAction {
         data class Run(val runId: String, val messageId: String?) : Open
 
+        /** The run of the hand-off the message [messageId] reports. */
+        data class HandoffRun(val messageId: String) : Open
+
         data class Change(val itemId: String, val databaseKey: String?) : Open
 
         data object Approvals : Open
@@ -174,7 +178,8 @@ sealed interface SempThreadAction {
 }
 
 sealed interface SempThreadEffect {
-    data class OpenRun(val runId: String, val messageId: String?) : SempThreadEffect
+    /** The run [runId] of the space [spaceId], or one of the person's own. */
+    data class OpenRun(val runId: String, val messageId: String?, val spaceId: String? = null) : SempThreadEffect
 
     data class OpenItem(val itemId: String, val databaseKey: String?) : SempThreadEffect
 

@@ -46,6 +46,7 @@ private extension SempApprovalsScreen {
             VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
                 Text("semp.approvals.intro", bundle: .module).font(.subheadline).foregroundStyle(.secondary)
                 tabs
+                if !state.unavailableSpaces.isEmpty { spacesNotice }
                 if state.items.isEmpty { empty }
                 ForEach(state.items) { item in card(item) }
                 if state.hasMore {
@@ -82,6 +83,24 @@ private extension SempApprovalsScreen {
             locale: .current,
             state.pendingCount
         )
+    }
+
+    var spacesNotice: some View {
+        Label {
+            Text(
+                String(
+                    format: String(localized: "semp.approvals.spaces.unavailable", bundle: .module),
+                    locale: .current,
+                    state.unavailableSpaces.formatted(.list(type: .and))
+                )
+            )
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(SempIdentifiers.approvalsSpacesNotice)
     }
 
     var empty: some View {
@@ -173,9 +192,18 @@ private extension SempApprovalsScreen {
                                 descriptionParams: ["itemName": "Daňové přiznání", "databaseName": "Úkoly"],
                                 argumentKeys: ["databaseId", "itemId"],
                                 risk: .irreversible
+                            ),
+                            SempApprovalItem(
+                                id: "a2",
+                                descriptionKey: "approval.itemPatch",
+                                descriptionParams: ["itemName": "Nákup", "databaseName": "Úkoly"],
+                                argumentKeys: ["itemId"],
+                                spaceId: "s1",
+                                spaceName: "Rodina"
                             )
                         ],
-                        pendingCount: 1
+                        pendingCount: 2,
+                        unavailableSpaces: ["Tým"]
                     )
                 ),
                 router: PreviewSempRouter()
