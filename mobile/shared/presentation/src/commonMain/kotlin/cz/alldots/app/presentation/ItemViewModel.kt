@@ -236,10 +236,11 @@ class ItemViewModel internal constructor(
             state.value.fields.firstOrNull { it.propertyKey == propertyKey }?.editable == false
 
     /**
-     * Runs a write, then reads the item again so its values, origins and version are the server's. A refused write
-     * reads it again too: the usual refusal is a version another writer (Semp filling in a new book) moved on, and the
-     * person's next attempt must carry the version the server has now. The failure of a [choice] write is its
-     * [ItemState.choiceFailure], and [afterDone] runs when the write went through.
+     * Runs the write of the edit whose turn it is, one at a time as [take] and [goOn] hand them out, then reads the
+     * item again so its values, origins and version are the server's. A refused write reads it again too: the usual
+     * refusal is a version another writer (Semp filling in a new book) moved on, and the person's next attempt must
+     * carry the version the server has now. The failure of a [choice] write is its [ItemState.choiceFailure], and
+     * [afterDone] runs when the write went through.
      */
     private fun mutate(
         propertyKey: String?,

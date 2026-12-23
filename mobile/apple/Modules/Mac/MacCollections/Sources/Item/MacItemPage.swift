@@ -56,7 +56,7 @@ private extension MacItemPage {
         let state = store.state
         switch state.phase {
         case .loading: MacStatusView(.loading)
-        case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
+        case .error: MacStatusView(.failure(state.failure) { store.write(.retry) })
         case .content:
             if let details = Self.details(itemId: itemId, databaseKey: state.header?.databaseKey) {
                 MacEmbeddedPage(details)

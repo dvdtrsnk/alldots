@@ -37,6 +37,9 @@ final class ItemSessions: ObservableObject {
             store.write(.edit(edit))
         }
 
+        /// Reads the item again, for the edits that wait for it too, also when its page goes away meanwhile.
+        func retry() { store.write(.retry) }
+
         /// Why the item could not be read, while something waits for it.
         var readFailure: Failed? {
             guard store.state.phase == .error, savesUnread || !waiting.isEmpty else { return nil }
@@ -107,7 +110,7 @@ private struct SessionView: View {
         Color.clear
             .frame(width: 0, height: 0)
             .observing(store) { effect in if effect == .close { close() } }
-            .onChange(of: store.state) { _, state in session.follow(state) }
+            .onChange(of: store.state, initial: true) { _, state in session.follow(state) }
             .itemAlerts(store)
             .filePreview(store)
             .alert(
@@ -115,7 +118,7 @@ private struct SessionView: View {
                 isPresented: Binding(get: { session.readFailure != nil }, set: { _ in }),
                 presenting: session.readFailure
             ) { _ in
-                Button { store.send(.retry) } label: { Text("picker.retry", bundle: .module) }
+                Button { session.retry() } label: { Text("picker.retry", bundle: .module) }
                 // What waited for the item goes with its session.
                 Button(role: .cancel, action: close) { Text("delete.cancel", bundle: .module) }
             } message: { failure in

@@ -77,6 +77,20 @@ class ItemEditsWaitTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a write of a choice waits for the write before it too`() = runTest(dispatcher) {
+        val vm = open()
+        gate = CompletableDeferred()
+        vm.onAction(ItemAction.Edit.SetFlag("pinned", true))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.RenameChoice("tags", "a", "Home"))
+        runCurrent()
+        assertTrue(fake.calls.none { it.startsWith("updateOption:") })
+        letGo()
+        assertEquals(1, fake.calls.count { it.startsWith("updateOption:") })
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
     @Test fun `saving never ends between two edits`() = runTest(dispatcher) {
         val vm = open()
         gate = CompletableDeferred()

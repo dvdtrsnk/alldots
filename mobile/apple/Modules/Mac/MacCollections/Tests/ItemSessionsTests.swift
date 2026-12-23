@@ -48,6 +48,23 @@ final class ItemSessionsTests: XCTestCase {
         XCTAssertNil(held)
     }
 
+    func testReadingAnItemAgainKeepsItsStoreWhileAnEditWaits() async throws {
+        let model = ScriptedItemScreenModel(state: ItemState(phase: .error, failure: .unavailable))
+        var session: ItemSessions.Session? = ItemSessions.Session(id: "i1", store: ItemStore(model))
+        weak let held = session?.store
+        session?.save(.rename("A"))
+        // The edit is not being saved while the item cannot be read, so nothing keeps the store until the retry.
+        try await Task.sleep(for: .milliseconds(250))
+        model.publish(ItemState(phase: .loading, saving: true))
+        session?.retry()
+        session = nil
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNotNil(held)
+        model.publish(ItemState(phase: .content))
+        for _ in 0..<100 where held != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(held)
+    }
+
     func testAnEditOfAnItemThatCannotBeReadSaysSoUntilItIsRead() {
         let model = ScriptedItemScreenModel(state: ItemState(phase: .error, failure: .unavailable))
         let session = ItemSessions.Session(id: "i1", store: ItemStore(model))
