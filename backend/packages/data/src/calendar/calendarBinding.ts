@@ -2,8 +2,8 @@
 // truth. One attempt reads the space Event an earlier attempt left and, in the member's personal tenant, whether the
 // move is done already and the Event with what refuses it; creates or refreshes the space Event and its binding in the
 // space; then moves the Event's remote state to `bound_event_remote_state` and removes the personal Event for good. Every
-// write is the `calendarBinding` system writer's, so none reaches the provider; an edit whose push was still waiting is
-// recorded for the bound push instead.
+// write is the `calendarBinding` system writer's, so none reaches the provider; an edit whose push was still waiting,
+// a cancelled day of a series among them, is recorded for the bound push instead.
 //
 // The bound state is the only mark of a finished move. The move commits it while it holds the binding `FOR SHARE`, so a
 // space transaction that holds the binding `FOR UPDATE` and finds none knows that no move is done and none can end before
@@ -30,7 +30,7 @@ import {
   lockItemForShare,
   lockTrashedItemBefore,
 } from "../chokePoint/itemsStore.js";
-import { itemDeleteWithClient, purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
+import { itemDeleteWithClient, lockTrashPurge, purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
@@ -57,6 +57,7 @@ import {
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
 import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
+import { exceptionDatesWith, namesStart, readCancelledDays } from "./cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { logger } from "./logger.js";
@@ -77,7 +78,9 @@ import { snapshotFields } from "./sync/remoteEventPatch.js";
 import { copyRoleOf } from "./sync/syncedInvitations.js";
 import {
   EVENT_CANCELLED_PROPERTY_KEY,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_TIME_ZONE_PROPERTY_KEY,
+  readExceptionDates,
   SYNCED_EVENT_PROPERTY_KEYS,
 } from "./syncedEventFields.js";
 
@@ -150,6 +153,8 @@ interface AttachPlan {
   master: PlannedEvent;
   /** The series' live exceptions, by id. */
   exceptions: PlannedEvent[];
+  /** The days the member cancelled, whose trashed items stay behind (`readCancelledDays`). */
+  cancelledDays: string[];
 }
 
 /** The attempts of one request, or of one run of the pairing job, to finish an attach. */
@@ -296,7 +301,8 @@ async function readAttachPlan(client: PoolClient, ids: CalendarSyncIds, masterId
     throw new EventNotAttachableError("invitation");
   }
   if (await hasLinkedContent(client, ids.eventsDatabaseId, allIds)) throw new EventNotAttachableError("linkedContent");
-  return { calendarItemId: remote.calendarItemId, master, exceptions };
+  const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, item);
+  return { calendarItemId: remote.calendarItemId, master, exceptions, cancelledDays };
 }
 
 interface SpaceEventContent {
@@ -345,6 +351,23 @@ function spaceEventContent(
     if (note !== "") personalValues.privateNote = note;
   }
   return { properties, personalValues };
+}
+
+/** The content of the series master or single Event: a day the member cancelled is an exception date of the space's. */
+function spaceMasterContent({ master, cancelledDays }: AttachPlan, privateDetails: boolean): SpaceEventContent {
+  const content = spaceEventContent(master, null, privateDetails);
+  if (cancelledDays.length === 0) return content;
+  const exceptionDates = exceptionDatesWith(master.item.properties, cancelledDays);
+  return {
+    ...content,
+    properties: { ...content.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDates },
+  };
+}
+
+/** Whether the provider's version the last sync or push stored misses a day the space's series leaves out. */
+function hasUnsentCancellation({ master, cancelledDays }: AttachPlan): boolean {
+  const sent = readExceptionDates(snapshotFields(master.baseSnapshot).exceptionDates) ?? [];
+  return exceptionDatesWith(master.item.properties, cancelledDays).some((start) => !namesStart(sent, start));
 }
 
 interface SpaceWrite {
@@ -697,12 +720,16 @@ async function writeSpaceEvents(
   const privateDetails = resumed?.privateDetails ?? request?.privateDetails === true;
 
   const project = await projectRelationOf(client, eventsDatabaseId);
-  const write = async (planned: PlannedEvent, spaceMasterId: string | null): Promise<SpaceWrite> => {
+  const write = async (
+    planned: PlannedEvent,
+    spaceMasterId: string | null,
+    content: SpaceEventContent,
+  ): Promise<SpaceWrite> => {
     const { id: spaceEventId, created } = await ensureSpaceEvent(client, {
       eventsDatabaseId,
       userId,
       planned,
-      content: spaceEventContent(planned, spaceMasterId, privateDetails),
+      content,
     });
     // Another attach made the Event since the look above, which its UID did not hold back.
     if (!created && resumed === null && spaceMasterId === null) throw attachOutdated();
@@ -719,9 +746,12 @@ async function writeSpaceEvents(
     }
     return { planned, spaceEventId };
   };
-  const master = await write(plan.master, null);
+  const master = await write(plan.master, null, spaceMasterContent(plan, privateDetails));
   const writes = [master];
-  for (const exception of plan.exceptions) writes.push(await write(exception, master.spaceEventId));
+  for (const exception of plan.exceptions) {
+    const content = spaceEventContent(exception, master.spaceEventId, privateDetails);
+    writes.push(await write(exception, master.spaceEventId, content));
+  }
 
   if (resumed !== null) {
     const written = new Set(writes.map((event) => event.spaceEventId));
@@ -763,11 +793,13 @@ function unchanged(planned: PlannedEvent, current: ItemRow | null, snapshot: Rec
 }
 
 /**
- * The personal transaction: the Events must still be as the plan read them, in its calendar, and have no linked content, their remote
- * states move to the space Events they bind, and the personal Events are removed for good (`removePersonalItems`). The
- * account calendar is locked before the Events, the order an Event write takes them in, and a series before its
- * exceptions, the order a sync pass takes them in; the binding is held `FOR SHARE` last and must still be the member's active source, so the move never follows an undo. Answers the space Events whose
- * personal Event had an edit still waiting for its push.
+ * The personal transaction: the Events and the cancelled days must still be as the plan read them, the Events in its
+ * calendar and without linked content, their remote states move to the space Events they bind, and the personal Events
+ * are removed for good (`removePersonalItems`). The trash purge is locked before any row, the order a purge takes them
+ * in, the account calendar before the Events, the order an Event write takes them in, and a series before its
+ * exceptions, the order a sync pass takes them in; the binding is held `FOR SHARE` last and must still be the member's
+ * active source, so the move never follows an undo. Answers the space Events whose personal Event had an edit still
+ * waiting for its push, and the series when the provider does not have a cancelled day yet.
  */
 async function moveToSpace(
   client: PoolClient,
@@ -777,6 +809,7 @@ async function moveToSpace(
 ): Promise<string[]> {
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) throw new NotFoundError("Not found");
+  await lockTrashPurge(client);
   await lockItemForShare(client, ids.calendarsDatabaseId, plan.calendarItemId);
   for (const { planned: event } of writes) {
     const current = await lockItemById(client, ids.eventsDatabaseId, event.item.id);
@@ -791,6 +824,9 @@ async function moveToSpace(
   if (!isDeepStrictEqual(liveExceptions, plan.exceptions.map((exception) => exception.item.id).sort())) {
     throw attachOutdated();
   }
+  // Cancelling an occurrence takes the series row first, which is held here.
+  const cancelledDays = await readCancelledDays(client, ids.eventsDatabaseId, plan.master.item);
+  if (!isDeepStrictEqual(cancelledDays, plan.cancelledDays)) throw attachOutdated();
   if ((await eventKeepsDetailsPrivate(client, spaceId, eventId)) !== privateDetails) throw attachOutdated();
   const binding = await getSpaceEventBindingById(client, spaceId, bindingId, { lock: "share" });
   if (binding?.state !== "active" || binding.role !== "sourceOfTruth" || binding.userId !== userId) {
@@ -799,10 +835,12 @@ async function moveToSpace(
   if (await hasLinkedContent(client, ids.eventsDatabaseId, [plan.master.item.id, ...liveExceptions])) {
     throw attachOutdated();
   }
-  // The purge below deletes the push state, and the waiting push then finds nothing to send.
+  // The purge below deletes the push state, and the waiting push then finds nothing to send. A waiting cancellation has
+  // its push state on the trashed occurrence item, whose push finds no series to exclude the day from.
   const unsent: string[] = [];
   for (const { planned: event, spaceEventId } of writes) {
-    if ((await getEventPushState(client, event.item.id))?.status === "pending") unsent.push(spaceEventId);
+    const waits = (await getEventPushState(client, event.item.id))?.status === "pending";
+    if (waits || (spaceEventId === eventId && hasUnsentCancellation(plan))) unsent.push(spaceEventId);
   }
   const moved = await bindEventRemoteStates(
     client,
@@ -959,8 +997,11 @@ export async function removePersonalItems(
   const { rows } = await client.query<{ cutoff: Date }>("SELECT now() + interval '1 second' AS cutoff");
   const cutoff = rows[0]?.cutoff;
   if (cutoff === undefined) throw new Error("The database returned no time");
+  // All are trashed before the first is purged, so that no series takes over the day of an occurrence removed with it.
   for (const itemId of itemIds) {
     await itemDeleteWithClient(client, databaseId, itemId, { queueAffinity, writer: CALENDAR_BINDING_WRITER });
+  }
+  for (const itemId of itemIds) {
     await lockTrashedItemBefore(client, databaseId, itemId, cutoff);
     if (await hasPageContentLocked(client, itemId)) throw contentFound();
     await purgeTrashedSubtreeWithClient(client, itemId, cutoff);

@@ -1,6 +1,16 @@
 // The three-way merge of a synced Event whose local change met a provider change: each field against the base, the
 // provider's version the last sync or push left in `base_snapshot`.
 import { isDeepStrictEqual } from "node:util";
+import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
+import {
+  dayOfStart,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  readExceptionDates,
+  startsAt,
+  withinExceptionDatesLimit,
+  type LocalStart,
+} from "../syncedEventFields.js";
 import type { RemoteEventFields } from "./adapter.js";
 import { movedSchedule, REMOTE_EVENT_FIELD_KEYS, SCHEDULE_GROUP_KEYS, withoutDerivedEnd } from "./remoteEventPatch.js";
 
@@ -23,11 +33,105 @@ export interface EventMerge {
   overwritten: RemoteEventFieldKey[];
 }
 
+function daysOf(exceptionDates: readonly LocalStart[] | null): Set<string> {
+  return new Set((exceptionDates ?? []).map(dayOfStart));
+}
+
+/**
+ * The provider's `exceptionDates` with the days the local side added since `base` and without the days it removed since
+ * then; a day the provider took off its list stays off. The entries start at `timeFrom`, the merged start time. The
+ * provider's list stands alone when its rule replaces one changed here or ends the series, as its days are not the
+ * local rule's.
+ */
+export function mergeExceptionDates(
+  base: Readonly<Record<string, unknown>>,
+  local: Pick<RemoteEventFields, "exceptionDates" | "recurrenceRule">,
+  remote: RemoteEventFields,
+  timeFrom: string | null,
+): LocalStart[] | null {
+  const remoteDates = remote.exceptionDates ?? [];
+  const provided = remote.timeFrom === timeFrom ? remoteDates : startsAt(remoteDates, timeFrom);
+  const baseRule = base.recurrenceRule ?? null;
+  const localRuleIsLost = local.recurrenceRule !== baseRule && local.recurrenceRule !== remote.recurrenceRule;
+  if (remote.recurrenceRule !== baseRule && (remote.recurrenceRule === null || localRuleIsLost)) {
+    return provided.length === 0 ? remote.exceptionDates : provided;
+  }
+  const baseDays = daysOf(readExceptionDates(base.exceptionDates));
+  const localDays = daysOf(local.exceptionDates);
+  const remoteDays = daysOf(remoteDates);
+  const kept = provided.filter((start) => !baseDays.has(dayOfStart(start)) || localDays.has(dayOfStart(start)));
+  const added = [...localDays].filter((day) => !baseDays.has(day) && !remoteDays.has(day));
+  if (added.length === 0 && kept.length === provided.length) {
+    return provided.length === 0 ? remote.exceptionDates : provided;
+  }
+  const merged = withinExceptionDatesLimit([...kept, ...startsAt(added, timeFrom)]);
+  return merged.length === 0 ? null : merged;
+}
+
+/** What makes a write one of the days a series leaves out, or of the start time they are named by. */
+const EXCEPTION_DATES_INPUT_KEYS = [
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_RECURRENCE_RULE_PROPERTY_KEY,
+  "timeFrom",
+] as const;
+
+function textOf(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/** The rule a stored series repeats by, as an RRULE. */
+function ruleOf(series: Readonly<Record<string, unknown>>): string | null {
+  const recurrence = series[EVENT_RECURRENCE_PROPERTY_KEY] ?? null;
+  return (
+    textOf(series[EVENT_RECURRENCE_RULE_PROPERTY_KEY]) ??
+    (recurrence === null ? null : rruleOfEventRecurrence(recurrence))
+  );
+}
+
+/**
+ * `patch`, a write of the provider's change onto the stored `series`, with its `exceptionDates` merged by day with the
+ * ones the series holds, which can name days the provider has not been told of. Without them when the series holds the
+ * same starts already. An `observer`'s rule is compared with its own base alone: the series has the source's rule, which
+ * another provider spells its own way.
+ */
+export function withMergedExceptionDates(
+  patch: Readonly<Record<string, unknown>>,
+  series: Readonly<Record<string, unknown>>,
+  provider: { base: Readonly<Record<string, unknown>>; fields: RemoteEventFields; isObserver: boolean },
+): Record<string, unknown> {
+  if (!EXCEPTION_DATES_INPUT_KEYS.some((key) => Object.hasOwn(patch, key))) return { ...patch };
+  const { base, fields, isObserver } = provider;
+  const held = readExceptionDates(series[EVENT_EXCEPTION_DATES_PROPERTY_KEY]);
+  const merged = mergeExceptionDates(
+    base,
+    { exceptionDates: held, recurrenceRule: isObserver ? textOf(base.recurrenceRule) : ruleOf(series) },
+    fields,
+    textOf(Object.hasOwn(patch, "timeFrom") ? patch.timeFrom : series.timeFrom),
+  );
+  const written: Record<string, unknown> = { ...patch, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: merged };
+  if (isDeepStrictEqual(new Set(held ?? []), new Set(merged ?? []))) delete written[EVENT_EXCEPTION_DATES_PROPERTY_KEY];
+  return written;
+}
+
 /**
  * A field the provider left as in `base` keeps the local value; a field changed only at the provider takes its
  * value; a field changed on both sides takes the provider's value. A base without a field counts it as `null`.
+ * `exceptionDates` are merged day by day (`mergeExceptionDates`), so they are never overwritten.
  */
 export function mergeEventFields(
+  base: Readonly<Record<string, unknown>>,
+  local: RemoteEventFields,
+  remote: RemoteEventFields,
+): EventMerge {
+  const { fields, overwritten } = mergeEachField(base, local, remote);
+  return {
+    fields: { ...fields, exceptionDates: mergeExceptionDates(base, local, remote, fields.timeFrom) },
+    overwritten,
+  };
+}
+
+/** The merge of every field but `exceptionDates`, which are left the provider's. */
+function mergeEachField(
   base: Readonly<Record<string, unknown>>,
   local: RemoteEventFields,
   remote: RemoteEventFields,
@@ -35,6 +139,7 @@ export function mergeEventFields(
   const fields: RemoteEventFields = { ...remote };
   const overwritten: RemoteEventFieldKey[] = [];
   for (const key of REMOTE_EVENT_FIELD_KEYS) {
+    if (key === "exceptionDates") continue;
     const baseValue = base[key] ?? null;
     const remoteChanged = !isDeepStrictEqual(remote[key], baseValue);
     const localChanged = !isDeepStrictEqual(local[key], baseValue);
@@ -66,6 +171,7 @@ export function mergeBoundEventFields(
   );
   for (const key of SCHEDULE_GROUP_KEYS) assignField(merge.fields, key, remote[key]);
   if (remote.timeZone !== null) merge.fields.timeZone = remote.timeZone;
+  merge.fields.exceptionDates = mergeExceptionDates(base, local, remote, merge.fields.timeFrom);
   const isSchedule = (key: RemoteEventFieldKey): boolean =>
     key === "timeZone" || SCHEDULE_GROUP_KEYS.some((scheduled) => scheduled === key);
   return { fields: merge.fields, overwritten: [...merge.overwritten.filter((key) => !isSchedule(key)), ...lost] };

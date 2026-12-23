@@ -32,6 +32,7 @@ import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { setPersonalValuesWithClient } from "../../chokePoint/personalValueOps.js";
 import { CALENDAR_BINDING_WRITER } from "../../chokePoint/writerKind.js";
+import { lockTrashPurge } from "../../chokePoint/itemTrash.js";
 import { withTransaction } from "../../db/pool.js";
 import { hasPageContent } from "../../docs/pageContent.js";
 import { ConflictError, NotFoundError } from "../../errors.js";
@@ -332,6 +333,8 @@ async function pairCopies(
 ): Promise<boolean> {
   const { spaceId, userId, target, source } = input;
   const ids = await requireCalendarSyncIds(client);
+  // Before any row, the order a purge of the trash takes them in: the copies are purged below.
+  await lockTrashPurge(client);
   for (const calendarItemId of [...new Set(planned.map((copy) => copy.calendarItemId))].sort()) {
     await lockItemForShare(client, ids.calendarsDatabaseId, calendarItemId);
   }

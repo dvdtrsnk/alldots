@@ -92,6 +92,26 @@ describe("computeNextOccurrenceDateFromRule, the days of a series that is not st
     expect(computeNextOccurrenceDateFromRule(STANDUP, noon("2026-10-01"), PRAGUE, 0)).toBe("2026-10-12");
   });
 
+  it.each([
+    { title: "the next day it does not exclude", on: "2026-10-16", excluded: ["2026-10-16T09:00"], day: "2026-10-19" },
+    {
+      title: "its last day it does not exclude once it has ended",
+      on: "2026-11-30",
+      excluded: ["2026-10-21", "2026-10-20T08:00"],
+      day: "2026-10-19",
+    },
+    {
+      title: "no day when it excludes every one",
+      on: "2026-11-30",
+      excluded: ["12", "13", "14", "15", "16", "19", "20", "21"].map((day) => `2026-10-${day}`),
+      day: null,
+    },
+  ])("gives a series with exception dates $title", ({ on, excluded, day }) => {
+    const event = { ...STANDUP, timeFrom: "09:00", recurrenceEnd: "2026-10-21", exceptionDates: excluded };
+
+    expect(computeNextOccurrenceDateFromRule(event, noon(on), PRAGUE)).toBe(day);
+  });
+
   it("gives null for an Event without a date", () => {
     expect(computeNextOccurrenceDateFromRule({ name: "Undated" }, noon("2026-10-17"), PRAGUE)).toBeNull();
     expect(computeNextOccurrenceDateFromRule({ name: "Blank", date: "" }, noon("2026-10-17"), PRAGUE)).toBeNull();

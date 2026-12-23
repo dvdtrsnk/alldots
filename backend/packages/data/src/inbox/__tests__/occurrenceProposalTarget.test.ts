@@ -8,7 +8,7 @@ import { materializeEventOccurrence } from "../../calendar/materializeEventOccur
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { createItemWithClient } from "../../chokePoint/itemWrites.js";
 import * as itemsStore from "../../chokePoint/itemsStore.js";
-import type { WriterIdentity } from "../../chokePoint/writerKind.js";
+import { CALENDAR_SYNC_WRITER, type WriterIdentity } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
 import { seedSystem } from "../../seed/seedSystem.js";
@@ -126,6 +126,24 @@ describe("a synthetic occurrence id as the target of a proposal (issue gh-1850)"
 
       await expect(f.validate(eventLink(`${series}@2026-10-14`))).resolves.toBeNull();
       await expect(f.validate(eventLink(`${series.toUpperCase()}@2026-10-14`))).resolves.toBeNull();
+    }));
+
+  it("refuses the id of a day the series' exception dates name, and accepts the day after it", () =>
+    runInTenant(tenant, async () => {
+      const f = await setup();
+      const series = await withTransaction(runtime, (client) =>
+        createItemWithClient(
+          client,
+          { databaseId: f.db("events"), properties: { ...STANDUP, exceptionDates: ["2026-10-14T09:00"] } },
+          { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: ["exceptionDates"] },
+        ),
+      );
+
+      const error = await f.refusal(eventLink(`${series.id}@2026-10-14`));
+
+      expect(error).toBeInstanceOf(ValidationError);
+      expect(error).toMatchObject({ details: { field: "target" } });
+      await expect(f.validate(eventLink(`${series.id}@2026-10-15`))).resolves.toBeNull();
     }));
 
   it("refuses an id whose series does not exist, naming the target", () =>

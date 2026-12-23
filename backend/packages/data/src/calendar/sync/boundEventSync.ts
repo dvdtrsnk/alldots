@@ -60,6 +60,7 @@ import {
   type PendingBoundEventPush,
 } from "./boundEventPushStore.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
+import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
   boundProviderChanges,
@@ -246,19 +247,20 @@ function dropUnshared(properties: Record<string, unknown>, privateDetails: boole
 }
 
 /**
- * What to write to the space Event: what the provider changed, its schedule whole, that the Event does not hold
- * already.
+ * What to write to the space Event: what the provider changed, its schedule whole and its `exceptionDates` merged with
+ * the Event's, that the Event does not hold already.
  */
 function spacePatch(
   change: Extract<BoundChange, { kind: "update" }>,
   current: Record<string, unknown>,
 ): Record<string, unknown> {
   const { row, binding } = change.live;
-  const patch = boundProviderChanges(
-    change.event.fields,
-    snapshotFields(row.baseSnapshot),
-    seriesRemoteIdOf(row) !== null,
-  );
+  const { fields } = change.event;
+  const base = snapshotFields(row.baseSnapshot);
+  const isException = seriesRemoteIdOf(row) !== null;
+  const provided = boundProviderChanges(fields, base, isException);
+  const isObserver = binding.role !== "sourceOfTruth";
+  const patch = isException ? provided : withMergedExceptionDates(provided, current, { base, fields, isObserver });
   dropUnshared(patch, binding.privateDetails);
   if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) {
     Object.assign(patch, clearsRecurrenceReplacedByProviderRule(current));

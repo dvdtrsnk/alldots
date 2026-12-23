@@ -16,13 +16,15 @@ import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { CALENDAR_SYNC_WRITER } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
+import { NotFoundError } from "../../errors.js";
 import { writeNotification } from "../../notifications/notify.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
+import { exceptionDatesWith, occurrenceDayOf } from "../cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { EVENT_RECURRENCE_PROPERTY_KEY, parseEventRecurrenceRule } from "../eventRecurrenceRule.js";
+import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
 import { logger } from "../logger.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
@@ -80,7 +82,12 @@ import {
   type CalendarSyncIds,
   type StoredRemoteEvent as StoredRemoteEventRow,
 } from "./calendarSyncStore.js";
-import { changedEventFields, mergeEventFields, type RemoteEventFieldKey } from "./eventMerge.js";
+import {
+  changedEventFields,
+  mergeEventFields,
+  withMergedExceptionDates,
+  type RemoteEventFieldKey,
+} from "./eventMerge.js";
 import { errorName } from "@alldots/shared";
 
 /** An Event's remote state with the calendar it is in at the provider. */
@@ -165,7 +172,7 @@ type Plan =
       fields: RemoteEventFields;
       icalUid: string | null;
     }
-  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; fields: RemoteEventFields };
+  | { kind: "cancelOccurrence"; endpoint: Endpoint; series: Series; day: string; fields: RemoteEventFields };
 
 /** The series of an override, as the sync stored it. */
 interface Series {
@@ -365,14 +372,14 @@ async function planPush(client: PoolClient, ids: CalendarSyncIds, item: ItemRow,
     }
     // A cancelled occurrence of a synced series that the provider never had as an override.
     if (item.deletedAt === null || seriesId === null) return { kind: "nothing" };
-    const recurrenceId = textOf(item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+    const day = occurrenceDayOf(item.properties);
     const series = await seriesOf(client, ids, seriesId);
-    if (recurrenceId === null || series === null || series.item.deletedAt !== null) return { kind: "nothing" };
+    if (day === null || series === null || series.item.deletedAt !== null) return { kind: "nothing" };
     const endpoint = await endpointOf(client, ids, series.series.stored.calendarItemId);
     const fields = localEventFields(series.item.properties, tenantZone, false);
     if (endpoint === null || fields === null) return { kind: "nothing" };
-    const exceptionDates = [...new Set([...(fields.exceptionDates ?? []), recurrenceId])].sort();
-    return { kind: "cancelOccurrence", endpoint, series: series.series, fields: { ...fields, exceptionDates } };
+    const exceptionDates = exceptionDatesWith(series.item.properties, [day]);
+    return { kind: "cancelOccurrence", endpoint, series: series.series, day, fields: { ...fields, exceptionDates } };
   }
 
   const fields = localEventFields(item.properties, tenantZone, seriesId !== null);
@@ -447,16 +454,6 @@ function textOf(value: unknown): string | null {
   return typeof value === "string" && value !== "" ? value : null;
 }
 
-const RRULE_DAYS = { mon: "MO", tue: "TU", wed: "WE", thu: "TH", fri: "FR", sat: "SA", sun: "SU" } as const;
-
-/** The RRULE of an Events `recurrence` rule. */
-function rruleOfRecurrence(raw: unknown): string {
-  const rule = parseEventRecurrenceRule(raw);
-  if (rule.kind === "weekdays") return `FREQ=WEEKLY;BYDAY=${rule.days.map((day) => RRULE_DAYS[day]).join(",")}`;
-  if (rule.kind === "monthDates") return `FREQ=MONTHLY;BYMONTHDAY=${rule.dates.join(",")}`;
-  return `FREQ=MONTHLY;BYDAY=${rule.n}${RRULE_DAYS[rule.weekday]}`;
-}
-
 /**
  * The Event as the provider should have it. A timed Event without a zone of its own is sent in the tenant's zone,
  * the zone its times are wall clock in; a `recurrence` rule is sent as its RRULE. `null` without a readable date.
@@ -481,7 +478,8 @@ export function localEventFields(
     timeTo: textOf(properties.timeTo),
     timeZone: zone ?? (timeFrom !== null ? tenantZone : null),
     recurrenceRule:
-      rawRule ?? (recurrence === undefined || recurrence === null || isOverride ? null : rruleOfRecurrence(recurrence)),
+      rawRule ??
+      (recurrence === undefined || recurrence === null || isOverride ? null : rruleOfEventRecurrence(recurrence)),
     exceptionDates: readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]),
     recurrenceId: isOverride ? textOf(properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) : null,
     place: textOf(properties.place),
@@ -515,7 +513,7 @@ async function executePlan(
     case "update":
       return updateRemote(context, plan.endpoint, plan.stored, plan.fields, "update");
     case "cancelOccurrence":
-      return cancelOccurrence(context, plan.endpoint, plan.series, plan.fields);
+      return cancelOccurrence(context, plan);
     case "move":
       return moveRemote(context, plan);
   }
@@ -777,7 +775,7 @@ async function mergeWithRemote(
   const current = await storeResult(context, accountItemId, async (client, isCurrent) => {
     // A newer local change is merged by its own push, with the values it wrote.
     if (!isCurrent) return null;
-    await applyLocally(client, context, local, merge.fields);
+    await applyLocally(client, context, { local, base, remote: remote.fields, merged: merge.fields });
     await upsertEventRemoteState(client, {
       eventItemId: context.eventItemId,
       calendarItemId: endpoint.calendarItemId,
@@ -829,21 +827,29 @@ async function mergeWithRemote(
 
 /**
  * Writes the merge onto the Event as the calendar sync, which records no push. Only fields whose merged value
- * differs from the local one are written; a provider rule replacing a local `recurrence` clears it.
+ * differs from the local one are written; a provider rule replacing a local `recurrence` clears it. The purge of a
+ * cancelled occurrence gives the series its day without a push, so the `exceptionDates` are merged with the ones the
+ * Event holds now. The caller holds the Event's row.
  */
 async function applyLocally(
   client: PoolClient,
   context: PushContext,
-  local: RemoteEventFields,
-  merged: RemoteEventFields,
+  sides: {
+    local: RemoteEventFields;
+    base: Record<string, unknown>;
+    remote: RemoteEventFields;
+    merged: RemoteEventFields;
+  },
 ): Promise<void> {
-  const patch: Record<string, unknown> = {};
+  const { local, base, remote, merged } = sides;
+  const changes: Record<string, unknown> = {};
   for (const key of changedEventFields(local, merged)) {
     if (key === EVENT_RECURRENCE_ID_PROPERTY_KEY && local.recurrenceId === null) continue;
-    patch[key] = merged[key];
+    changes[key] = merged[key];
   }
+  const item = await getItemById(client, context.ids.eventsDatabaseId, context.eventItemId);
+  const patch = withMergedExceptionDates(changes, item?.properties ?? {}, { base, fields: remote, isObserver: false });
   if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) {
-    const item = await getItemById(client, context.ids.eventsDatabaseId, context.eventItemId);
     Object.assign(patch, clearsRecurrenceReplacedByProviderRule(item?.properties));
   }
   if (Object.hasOwn(patch, EVENT_TIME_ZONE_PROPERTY_KEY) && patch[EVENT_TIME_ZONE_PROPERTY_KEY] === null) {
@@ -897,13 +903,11 @@ async function notifyOverwritten(
 
 /**
  * Adds the cancelled occurrence to its series' exception dates at the provider, and here as the calendar sync, so
- * the next push of the series keeps it.
+ * the next push of the series keeps it: at the start the series has by then and next to the days it was given meanwhile.
  */
 async function cancelOccurrence(
   context: PushContext,
-  endpoint: Endpoint,
-  series: Series,
-  fields: RemoteEventFields,
+  { endpoint, series, day, fields }: Extract<Plan, { kind: "cancelOccurrence" }>,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
   const base = baseFieldsOf(snapshotFields(series.stored.baseSnapshot));
@@ -916,13 +920,14 @@ async function cancelOccurrence(
     return { kind: "conflict" };
   }
   await storeResult(context, endpoint.account.accountItemId, async (client) => {
-    await lockItemById(client, context.ids.eventsDatabaseId, series.eventItemId);
+    const row = await lockItemById(client, context.ids.eventsDatabaseId, series.eventItemId);
+    if (row === null) throw new NotFoundError("Not found");
     await updateItemWithClient(
       client,
       {
         databaseId: context.ids.eventsDatabaseId,
         itemId: series.eventItemId,
-        propertiesPatch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: fields.exceptionDates },
+        propertiesPatch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWith(row.properties, [day]) },
       },
       {
         writer: CALENDAR_SYNC_WRITER,
