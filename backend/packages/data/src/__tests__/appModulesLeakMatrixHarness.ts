@@ -142,6 +142,7 @@ import {
 } from "../testSupport/appModuleLeakFixtures.js";
 import { seedGuidanceWithDriftFinding } from "../testSupport/appModuleLeakGuidance.js";
 import { seedAppModuleLeakRaised, type AppModuleLeakRaised } from "../testSupport/appModuleLeakRaised.js";
+import { storeInIdOrder } from "../testSupport/heapOrder.js";
 import {
   failReply,
   nameTestProject,
@@ -384,12 +385,24 @@ interface SurfaceDefinition<T> {
   whileClosed?(f: AppModuleLeakData): Promise<void>;
 }
 
+/** The tables of the listings and of the related items that the surfaces compare. */
+const LISTED_TABLES = [
+  "agent_runs",
+  "approval_requests",
+  "databases",
+  "items",
+  "mcp_tool_registrations",
+  "project_heartbeats",
+  "views",
+];
+
 function defineSurface<T>(definition: SurfaceDefinition<T>): Surface {
   return {
     name: definition.name,
     appliesTo: definition.appliesTo,
     async run(f) {
       await setModules(ALL_ON);
+      await storeInIdOrder(adminPool, LISTED_TABLES, "ASC");
       const open = plain(await definition.observe(f));
       const openText = LOWER(JSON.stringify(open));
       const hidden = definition.shows(f).filter((secret) => !openText.includes(LOWER(secret)));
@@ -404,7 +417,9 @@ function defineSurface<T>(definition: SurfaceDefinition<T>): Surface {
       definition.expectClosed(closed, open, f);
       await definition.whileClosed?.(f);
 
+      // The rows are stored the other way round, so an answer whose order leaves ties open differs from the first one.
       await setModules({ [f.appModule]: true });
+      await storeInIdOrder(adminPool, LISTED_TABLES, "DESC");
       expect(plain(await definition.observe(f))).toEqual(open);
     },
   };

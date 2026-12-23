@@ -13,16 +13,17 @@
 	# The one log of the process: the access entries, and the entry Caddy writes when alldots-api does not answer, which
 	# repeats the whole request. Two secrets travel in the query of URLs Caddy serves itself: the first-account setup link
 	# (`/?page=setup&token=…`) and the password-reset link (`/reset-password?token=…`). A calendar feed link carries its
-	# token in the path. The logged URI is therefore cut at the query and after `/api/calendar/feeds/`; `Referer` is
-	# dropped because every asset the browser loads after either page repeats the full page URL in it, the answer's
-	# `Location` because the redirect to HTTPS repeats the requested URL in it, and `X-Goog-Channel-Token` because it is
-	# the secret a Google calendar webhook authenticates with.
+	# token in the path. The logged URI is therefore cut at the query and after `/api/calendar/feeds/`, and in any other
+	# spelling of that path a run of 43 or more base64url characters, percent-encoded or not, which is the shape of the
+	# token and of no id, is left out; `Referer` is dropped because every asset the browser loads after either page
+	# repeats the full page URL in it, the answer's `Location` because the redirect to HTTPS repeats the requested URL in
+	# it, and `X-Goog-Channel-Token` because it is the secret a Google calendar webhook authenticates with.
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "(/api/calendar/feeds/).*|[?].*" "$1"
+				request>uri regexp "(/api/calendar/feeds/).*|[?].*|(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){43,}" "$1"
 				request>headers>Referer delete
 				request>headers>X-Goog-Channel-Token delete
 				resp_headers>Location delete

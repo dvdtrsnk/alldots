@@ -5,15 +5,16 @@
 {
 	# The one log of the process: the access entries, and the entry Caddy writes when an api does not answer, which
 	# repeats the whole request. The query string can carry a setup or password-reset token and the path of a calendar
-	# feed link carries its token, so the logged URI is cut at the query and after `/api/calendar/feeds/`. `Referer` can
-	# repeat such a URL, the `Location` of the redirect to HTTPS does, and `X-Goog-Channel-Token` is the secret a Google
-	# calendar webhook authenticates with.
+	# feed link carries its token, so the logged URI is cut at the query and after `/api/calendar/feeds/`, and in any
+	# other spelling of that path a run of 43 or more base64url characters, percent-encoded or not, which is the shape of
+	# the token and of no id, is left out. `Referer` can repeat such a URL, the `Location` of the redirect to HTTPS does,
+	# and `X-Goog-Channel-Token` is the secret a Google calendar webhook authenticates with.
 	log {
 		output stderr
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp "(/api/calendar/feeds/).*|[?].*" "$1"
+				request>uri regexp "(/api/calendar/feeds/).*|[?].*|(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){43,}" "$1"
 				request>headers>Referer delete
 				request>headers>X-Goog-Channel-Token delete
 				resp_headers>Location delete

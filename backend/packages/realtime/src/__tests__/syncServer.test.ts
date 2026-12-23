@@ -1407,6 +1407,7 @@ describe("createSyncServer agent run watch tenancy", () => {
   }
 
   const replayRead = (sql: string) => sql.includes("FROM agent_run_events") && sql.includes("LIMIT $5");
+  const durableRead = (sql: string) => sql.includes("AND e.id <= $5::bigint");
 
   it("bounds voice replay before delivery and scopes callbacks to the authenticated run actor", async () => {
     const role = await runAsSystem("test:role", () =>
@@ -1489,6 +1490,43 @@ describe("createSyncServer agent run watch tenancy", () => {
       () => disposeRegistration(sink.registration),
     );
   });
+
+  const cursorRead = (sql: string) => sql.includes("AND e.id = $2::bigint");
+
+  it.each(["its cursor is read", "its drain starts"])(
+    "ends a voice watch with the signal's reason when it is aborted while %s",
+    async (moment) => {
+      const fx = await voiceFixture();
+      const watcher = await sentinel();
+      const atDrain = moment === "its drain starts";
+      let hold = holdQuery(runtimePool, atDrain ? replayRead : cursorRead, "after");
+      const controller = new AbortController();
+      const reason = new Error("The session ended for a reason of its own");
+      const failures: unknown[] = [];
+      const sink = voiceSink(fx, { signal: controller.signal, onFailure: (error) => void failures.push(error) });
+      await withCleanup(
+        async () => {
+          await waitForBarrier(hold.reached, sink.registration);
+          if (atDrain) {
+            // The event announced while the replay is held is what the drain reads first.
+            await announcedEvent(fx.run.id);
+            await watcher.flush();
+            hold.restore();
+            hold = holdQuery(runtimePool, durableRead, "after");
+            await waitForBarrier(hold.reached, sink.registration);
+          }
+          controller.abort(reason);
+          hold.release();
+          await expect(sink.registration).rejects.toBe(reason);
+          expect(sink.frames).toEqual([]);
+          expect(failures).toEqual([]);
+        },
+        () => controller.abort(),
+        () => hold.restore(),
+        () => disposeRegistration(sink.registration),
+      );
+    },
+  );
 
   it("drops malformed stream envelopes while historical unanchored deltas remain socket-only", async () => {
     const fx = await voiceFixture();
@@ -1621,8 +1659,6 @@ describe("createSyncServer agent run watch tenancy", () => {
       expect(deltas(sink.frames)).toEqual([]);
     }, dispose);
   });
-
-  const durableRead = (sql: string) => sql.includes("AND e.id <= $5::bigint");
 
   it("orders a next-cycle delta behind a held real durable event read", async () => {
     const fx = await voiceFixture();

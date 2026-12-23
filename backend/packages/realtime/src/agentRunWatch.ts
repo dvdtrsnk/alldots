@@ -397,7 +397,10 @@ export function createAgentRunWatchRegistry(pool: Pool): AgentRunWatchRegistry {
               sempMessageId: input.sempMessageId,
             }),
           );
-          if (!watcher.active || !cursor) throw new Error("Voice run cursor unavailable");
+          if (!watcher.active || !cursor) {
+            input.signal?.throwIfAborted();
+            throw new Error("Voice run cursor unavailable");
+          }
         }
         const replay = await runInTenant(input.tenantId, () =>
           listAgentRunEventsAfter(pool, input.runId, input.afterEventId, 257, {
@@ -429,6 +432,7 @@ export function createAgentRunWatchRegistry(pool: Pool): AgentRunWatchRegistry {
         await startVoiceDrain(watcher);
         if (!watcher.active) {
           if (watcher.drainFailure) throw watcher.drainFailure.error;
+          input.signal?.throwIfAborted();
           throw new Error("Voice run watch unavailable");
         }
         return async () => {

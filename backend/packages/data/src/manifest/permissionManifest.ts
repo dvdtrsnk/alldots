@@ -95,7 +95,9 @@ export async function generatePermissionManifest(
     schema_locked: boolean;
     owner_module_id: string | null;
   }>(
-    `SELECT id, name, key, schema_locked, owner_module_id FROM databases WHERE owner_project_item_id = $1 AND archived_at IS NULL`,
+    `SELECT id, name, key, schema_locked, owner_module_id FROM databases
+     WHERE owner_project_item_id = $1 AND archived_at IS NULL
+     ORDER BY key, name, id`,
     [projectItemId],
   );
 
@@ -136,7 +138,8 @@ export async function generatePermissionManifest(
   // name nor the id of the database its rule watches reaches the run's context.
   const { rows: heartbeatRows } = await client.query<{ id: string; name: string; action_id: string; rule: unknown }>(
     `SELECT h.id, h.name, h.action_id, h.rule FROM project_heartbeats h
-     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}`,
+     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}
+     ORDER BY h.created_at, h.id`,
     [projectItemId],
   );
   const ruleKinds = new Map(

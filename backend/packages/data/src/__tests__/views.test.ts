@@ -1,8 +1,10 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { type Actor } from "../chokePoint/authorization.js";
+import { listAllDatabases } from "../chokePoint/databasesStore.js";
 import * as viewsStore from "../chokePoint/viewsStore.js";
 import { viewDeleteWithClient } from "../chokePoint/viewOps.js";
 import { withTransaction } from "../db/pool.js";
@@ -92,6 +94,61 @@ describe("views", () => {
     await chokePoint.createProperty({ databaseId: db.id, key: "due", name: "Due", type: "date" });
     return db;
   }
+
+  describe("the order of rows with one name", () => {
+    const five = async (create: () => Promise<{ id: string }>): Promise<string[]> => {
+      const ids: string[] = [];
+      for (let index = 0; index < 5; index += 1) ids.push((await create()).id);
+      return ids;
+    };
+
+    interface Listing {
+      name: string;
+      table: string;
+      seed: () => Promise<{ ids: string[]; list: (client: PoolClient) => Promise<{ id: string }[]> }>;
+    }
+
+    it.each<Listing>([
+      {
+        name: "databases",
+        table: "databases",
+        seed: async () => ({
+          ids: await five(() => chokePoint.createDatabase({ name: "Same" })),
+          list: listAllDatabases,
+        }),
+      },
+      {
+        name: "the views of a database",
+        table: "views",
+        seed: async () => {
+          const { id: databaseId } = await makeTasksDb();
+          return {
+            ids: await five(() => chokePoint.createView({ databaseId, type: "table", name: "Same" })),
+            list: (client: PoolClient) => viewsStore.listViewsByDatabase(client, databaseId),
+          };
+        },
+      },
+      {
+        name: "curated views",
+        table: "views",
+        seed: async () => ({
+          ids: await five(() =>
+            chokePoint.createView({ type: "list", name: "Same", config: { membership: "manual" } }),
+          ),
+          list: viewsStore.listCuratedViews,
+        }),
+      },
+    ])("lists $name by their id, however the rows are stored", async ({ table, seed }) => {
+      const { ids, list } = await seed();
+
+      const { ascending, descending } = await readInBothHeapOrders(pool, [table], async () =>
+        (await withTransaction(pool, (client) => list(client))).map((row) => row.id),
+      );
+
+      expect(ascending.filter((id) => ids.includes(id))).toEqual([...ids].sort());
+      expect(descending).toEqual(ascending);
+    });
+  });
 
   describe("creation", () => {
     it("creates a linked (filtered) view against an existing database", async () => {

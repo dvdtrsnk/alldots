@@ -49,7 +49,7 @@ export async function getGrantedMcpAgentTools(
         AND r.active = true
         AND s.deleted_at IS NULL
         AND s.properties ->> 'active' = 'true'
-      ORDER BY r.tool_name`,
+      ORDER BY r.tool_name, r.id`,
     [mcpServersDatabase.id, projectItemId],
   );
 

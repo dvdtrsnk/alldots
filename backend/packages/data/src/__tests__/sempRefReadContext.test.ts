@@ -14,7 +14,10 @@ import {
   resetDatabase,
   setAppModulesForTest,
 } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createUser } from "../auth/usersStore.js";
+import { insertItem } from "../chokePoint/itemsStore.js";
+import { linkSourceInboxRelation } from "../inbox/inboxCardSourceLink.js";
 import { createInboxItemWithClient } from "../inbox/inboxStore.js";
 import { createAlldotsTickAction } from "../inbox/inboxTickAction.js";
 import { reviseProposalWithClient } from "../inbox/proposalActions.js";
@@ -319,6 +322,96 @@ describe("Semp reference turn reads", () => {
       await expect(read(privateRequest.id)).resolves.toBeNull();
       await expect(read(randomUUID())).resolves.toBeNull();
       expect((await snapshot()).rows).toEqual(before.rows);
+    });
+  });
+
+  describe("the order of what an item is related to", () => {
+    /** Gives the edges of `itemId` to `targetIds` the reverse of the targets' id order, and returns the targets so. */
+    async function reverseEdgeOrder(itemId: string, targetIds: readonly string[]): Promise<string[]> {
+      const inEdgeOrder = [...targetIds].sort().reverse();
+      const edgeIds = inEdgeOrder.map(() => randomUUID()).sort();
+      for (const [index, targetId] of inEdgeOrder.entries()) {
+        const { rowCount } = await admin.query(
+          "UPDATE item_relations SET id = $1 WHERE (item_a = $2 AND item_b = $3) OR (item_a = $3 AND item_b = $2)",
+          [edgeIds[index], itemId, targetId],
+        );
+        expect(rowCount).toBe(1);
+      }
+      return inEdgeOrder;
+    }
+
+    async function seededTenant(): Promise<string> {
+      const tenant = await createTestTenant(admin);
+      await createUser(admin, { tenantId: tenant, email: `${randomUUID()}@example.test`, passwordHash: "unused" });
+      await runInTenant(tenant, () => seedSystem(runtime));
+      return tenant;
+    }
+
+    it("names the targets of a relation in the order of its edges, however the items are stored", async () => {
+      const tenant = await seededTenant();
+      const { ref, names } = await runInTenant(tenant, async () => {
+        const created = await withTransaction(runtime, async (client) => {
+          const projects = await getDatabaseByModuleId(client, "projects");
+          const people = await getDatabaseByModuleId(client, "people");
+          if (!projects || !people) throw new Error("Missing reference fixture database");
+          const relation = (await listPropertiesByDatabase(client, projects.id)).find(({ key }) => key === "people");
+          if (!relation) throw new Error("Missing project people relation");
+          const project = await createItemWithClient(client, { databaseId: projects.id, properties: { name: "Trip" } });
+          const nameOf = new Map<string, string>();
+          for (const name of ["Ada", "Ben", "Cleo", "Dan", "Eva"]) {
+            const person = await createItemWithClient(client, { databaseId: people.id, properties: { name } });
+            await createRelationWithClient(client, {
+              relationPropertyId: relation.id,
+              callerItemId: project.id,
+              targetItemId: person.id,
+            });
+            nameOf.set(person.id, name);
+          }
+          return { ref: { kind: "item" as const, databaseId: projects.id, itemId: project.id }, nameOf };
+        });
+        const inEdgeOrder = await reverseEdgeOrder(created.ref.itemId, [...created.nameOf.keys()]);
+        return { ref: created.ref, names: inEdgeOrder.map((id) => created.nameOf.get(id)) };
+      });
+
+      const answers = await readInBothHeapOrders(admin, ["items"], () =>
+        runInTenant(tenant, () => withTransaction(runtime, (client) => readSempRefContext(client, ref))),
+      );
+
+      for (const answer of [answers.ascending, answers.descending])
+        expect(answer).toMatchObject({ details: { relations: { people: { names, truncated: false } } } });
+    });
+
+    it("lists the Inbox items of a card in the order of their edges, however the items are stored", async () => {
+      const tenant = await seededTenant();
+      const { ref, items } = await runInTenant(tenant, async () => {
+        const created = await withTransaction(runtime, async (client) => {
+          const inbox = await getDatabaseByModuleId(client, "inbox");
+          const proposals = await getDatabaseByModuleId(client, "processingProposals");
+          if (!inbox || !proposals) throw new Error("Missing Inbox fixture databases");
+          const card = await insertItem(client, { databaseId: proposals.id, properties: {} });
+          const sourceIds: string[] = [];
+          for (let index = 0; index < 5; index += 1) {
+            const source = await createInboxItemWithClient(client, {
+              inboxDatabaseId: inbox.id,
+              date: "2026-11-06",
+              time: "12:00",
+              text: `Capture ${index}`,
+            });
+            await linkSourceInboxRelation(client, { processingProposalsDatabaseId: proposals.id }, card.id, source.id);
+            sourceIds.push(source.id);
+          }
+          return { ref: { kind: "item" as const, databaseId: proposals.id, itemId: card.id }, sourceIds };
+        });
+        const inEdgeOrder = await reverseEdgeOrder(created.ref.itemId, created.sourceIds);
+        return { ref: created.ref, items: inEdgeOrder.map((id) => ({ id })) };
+      });
+
+      const answers = await readInBothHeapOrders(admin, ["items"], () =>
+        runInTenant(tenant, () => withTransaction(runtime, (client) => readSempRefContext(client, ref))),
+      );
+
+      for (const answer of [answers.ascending, answers.descending])
+        expect(answer).toMatchObject({ details: { inboxRelated: { items, truncated: false } } });
     });
   });
 
