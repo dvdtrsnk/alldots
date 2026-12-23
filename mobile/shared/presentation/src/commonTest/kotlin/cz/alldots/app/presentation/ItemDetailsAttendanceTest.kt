@@ -202,6 +202,30 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a change elsewhere brings the attendance even when an edit makes its item outdated`() =
+        runTest(dispatcher) {
+            serving(attendance(own = AttendanceStatus.DECLINED))
+            val vm = sheet()
+            runCurrent()
+            val load = fake.onLoad
+            val answer = CompletableDeferred<Unit>()
+            fake.onLoad = { kind, id ->
+                answer.await()
+                load(kind, id)
+            }
+            serving(attendance(own = AttendanceStatus.ACCEPTED))
+            fake.serverChanges.emit(Unit)
+            runCurrent()
+            vm.onAction(ItemDetailsAction.SetDescription("Mine"))
+            runCurrent()
+            answer.complete(Unit)
+            runCurrent()
+
+            assertEquals("Mine", vm.state.value.description)
+            assertEquals(AttendanceReply.ACCEPT, vm.state.value.attendance?.answer)
+            vm.close()
+        }
+
     @Test fun `a refused answer shows the notice and the answer as read`() = runTest(dispatcher) {
         serving(attendance(own = AttendanceStatus.DECLINED))
         val vm = sheet()

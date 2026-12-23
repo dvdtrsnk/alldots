@@ -37,6 +37,35 @@ final class CalendarInvitingTests: XCTestCase {
         XCTAssertEqual(model.actions, [])
     }
 
+    func testAChoiceOpenedAgainWhileItsPeopleAreSavedGoesOnWithThem() async {
+        let (editor, model) = editor()
+        let picker = ScriptedInviteePickerScreenModel(state: InviteePickerState(saving: true))
+        editor.beginInviting(picker)
+        let first = editor.inviting
+        editor.endInviting()
+        editor.beginInviting(ScriptedInviteePickerScreenModel(state: InviteePickerState()))
+        XCTAssertTrue(editor.isPickingInvitees)
+        XCTAssertTrue(editor.inviting === first)
+        picker.publish(InviteePickerState())
+        picker.emit(.confirmed([guest], mailboxId: nil))
+        await wait { !editor.isPickingInvitees }
+        XCTAssertEqual(model.actions, [.invite([guest], onlyOccurrence: false, mailboxId: nil)])
+    }
+
+    func testARefusalOfAChoiceOpenedAgainStaysInIt() async {
+        let (editor, _) = editor()
+        let picker = ScriptedInviteePickerScreenModel(state: InviteePickerState(saving: true))
+        editor.beginInviting(picker)
+        editor.endInviting()
+        editor.beginInviting(picker)
+        picker.publish(InviteePickerState(notice: .unavailable))
+        // Longer than the closed choice takes to look whether it was refused.
+        try? await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(asker.told, [])
+        XCTAssertTrue(editor.isPickingInvitees)
+        XCTAssertNotNil(editor.inviting)
+    }
+
     func testAChoiceThatIsClosedBeforeItIsConfirmedInvitesNobody() {
         let (editor, model) = editor()
         editor.beginInviting(ScriptedInviteePickerScreenModel(state: InviteePickerState()))

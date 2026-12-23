@@ -100,6 +100,48 @@ final class CalendarDeskTests: XCTestCase {
         XCTAssertEqual(desk.forms.count, 0)
     }
 
+    func testNothingIsWaitedForAfterTheSessionEnded() async {
+        let (desk, board) = page()
+        let form = CalendarNewItem(
+            model: ScriptedNewItemScreenModel(state: NewItemState(phase: .saving, defaultDay: day.key))
+        )
+        desk.finish(form)
+        let (editor, model) = editor(on: desk, board: board)
+        await wait { model.observations > 0 }
+        model.publish(details(isAsking: true, isSaving: true))
+        await wait { editor.isWaitingForPerson }
+        editor.beginInviting(ScriptedInviteePickerScreenModel(state: InviteePickerState(saving: true)))
+        desk.retire(editor)
+        XCTAssertTrue(editor.isBusy)
+        XCTAssertTrue(form.isSaving)
+        desk.sessionEnded()
+        XCTAssertFalse(editor.isBusy)
+        XCTAssertFalse(editor.isWaitingForPerson)
+        XCTAssertFalse(form.isSaving)
+        XCTAssertFalse(form.isTelling)
+    }
+
+    func testAnEditorAndAFormAreLetGoAfterTheSessionEnded() async {
+        weak var leftEditor: CalendarEditor?
+        weak var leftForm: CalendarNewItem?
+        let desk = CalendarDesk()
+        do {
+            let editor = CalendarEditor(
+                kind: .event, key: "k", model: ScriptedItemDetailsScreenModel(state: details(isSaving: true)),
+                asker: asker
+            )
+            let form = CalendarNewItem(
+                model: ScriptedNewItemScreenModel(state: NewItemState(phase: .saving, defaultDay: day.key))
+            )
+            desk.keep(editor)
+            desk.retire(editor)
+            desk.finish(form)
+            (leftEditor, leftForm) = (editor, form)
+        }
+        desk.sessionEnded()
+        await wait { leftEditor == nil && leftForm == nil }
+    }
+
     func testTheDeskOfTheAppIsAskedBeforeItEnds() {
         let (_, board) = page(desk: .shared)
         board.create(on: day, minutes: 600)

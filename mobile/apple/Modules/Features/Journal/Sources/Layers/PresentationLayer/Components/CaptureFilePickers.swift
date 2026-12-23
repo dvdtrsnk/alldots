@@ -74,7 +74,7 @@ private struct CaptureFilePickersModifier: ViewModifier {
                     return
                 }
                 let type = item.supportedContentTypes.first { $0.conforms(to: .image) }
-                onFile(CaptureFile.photo(data, type: type, named: name), .photoLibrary)
+                onFile(try CaptureFile.photo(data, type: type, named: name), .photoLibrary)
             } catch {
                 onUnreadable()
             }

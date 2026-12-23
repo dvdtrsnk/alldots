@@ -5,8 +5,6 @@ import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.journalAxisYear
 import cz.alldots.app.domain.startOf
 
-private const val LAST_YEAR = 9_999
-
 /** What a screen of the diary asks about periods outside the state it shows. */
 object JournalPeriods {
     /** The page of [selection]; `null` for a start that is no day. */
@@ -21,7 +19,7 @@ object JournalPeriods {
         val type = selection.kind.toType()
         val start = CalendarDay.parse(selection.start)?.startOf(type)
         val todayDay = CalendarDay.parse(today)
-        if (year !in 1..LAST_YEAR || start == null || todayDay == null) return null
+        if (year !in 1..CalendarDay.LAST_YEAR || start == null || todayDay == null) return null
         return journalAxisYear(year, type, start, todayDay).toState()
     }
 }

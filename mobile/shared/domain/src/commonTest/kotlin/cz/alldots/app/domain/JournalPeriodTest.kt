@@ -44,6 +44,10 @@ class JournalPeriodTest {
         val wrong = listOf(
             JournalPeriod(JournalPeriodType.YEAR, "0000"),
             JournalPeriod(JournalPeriodType.YEAR, "2026-10"),
+            JournalPeriod(JournalPeriodType.YEAR, "10000"),
+            JournalPeriod(JournalPeriodType.QUARTER, "2147483647-Q4"),
+            JournalPeriod(JournalPeriodType.MONTH, "178956971-01"),
+            JournalPeriod(JournalPeriodType.WEEK, "2147483647-W01"),
             JournalPeriod(JournalPeriodType.QUARTER, "2026-Q5"),
             JournalPeriod(JournalPeriodType.MONTH, "2026-13"),
             JournalPeriod(JournalPeriodType.MONTH, "2026-W10"),

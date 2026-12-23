@@ -42,10 +42,14 @@ data class CalendarInvitation(
 
 private const val SECONDS_IN_DAY = 86_400L
 
-/** The day in UTC of an ISO instant, or `null` for a text that is none. */
+/** The days that are written with a year of four digits. */
+private val WRITTEN_DAYS = CalendarDay(1, 1, 1).epochDay..CalendarDay(CalendarDay.LAST_YEAR, 12, 31).epochDay
+
+/** The day in UTC of an ISO instant, or `null` for a text that is none and for a year outside 1 to 9999. */
 @OptIn(ExperimentalTime::class)
 private fun String.utcDay(): CalendarDay? =
-    Instant.parseOrNull(this)?.let { CalendarDay.ofEpochDay(it.epochSeconds.floorDiv(SECONDS_IN_DAY)) }
+    Instant.parseOrNull(this)?.epochSeconds?.floorDiv(SECONDS_IN_DAY)?.takeIf { it in WRITTEN_DAYS }
+        ?.let(CalendarDay::ofEpochDay)
 
 /** The invitations of the person, and the one write: the answer. */
 interface InvitationRepository {

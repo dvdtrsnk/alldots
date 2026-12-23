@@ -165,13 +165,15 @@ final class CalendarEditor: ObservableObject, Identifiable {
 
     /// Whether something waits for an answer of the person.
     var isWaitingForPerson: Bool {
+        guard !isAbandoned else { return false }
         let state = store.currentState
         return state.askingScope || isAskingOccurrence || state.notice != nil || isTelling
     }
 
     /// Whether something is still to be written, asked or told.
     var isBusy: Bool {
-        !waiting.isEmpty || store.currentState.saving || isWaitingForPerson
+        guard !isAbandoned else { return false }
+        return !waiting.isEmpty || store.currentState.saving || isWaitingForPerson
             || inviting.map { $0.isSaving || !isPickingInvitees } ?? false
     }
 
@@ -269,10 +271,14 @@ extension CalendarEditor {
 // MARK: - Inviting
 extension CalendarEditor {
 
-    /// Opens the choice of people to invite.
-    func beginInviting(_ model: any InviteePickerScreenModel) {
+    /// Opens the choice of people to invite; one that closed while its people are being saved opens again instead.
+    func beginInviting(_ model: @autoclosure () -> any InviteePickerScreenModel) {
         guard !isPickingInvitees else { return }
-        inviting = CalendarInviting(model: model) { [weak self] invitees, mailboxId in
+        guard inviting == nil else {
+            isPickingInvitees = true
+            return
+        }
+        inviting = CalendarInviting(model: model()) { [weak self] invitees, mailboxId in
             guard let self, !isAbandoned else { return }
             inviting = nil
             isPickingInvitees = false
@@ -291,11 +297,13 @@ extension CalendarEditor {
             return
         }
         Task { [weak self] in
-            while picker.isSaving || self?.isTelling == true {
+            while self?.inviting === picker, picker.isSaving || self?.isTelling == true {
                 guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
             }
-            // Without a refusal the confirmed people arrive, which ends it.
-            guard let self, inviting === picker, let failure = picker.store.currentState.notice else { return }
+            // Without a refusal the confirmed people arrive, which ends it; a choice that opened again shows its own.
+            guard let self, inviting === picker, !isPickingInvitees,
+                  let failure = picker.store.currentState.notice
+            else { return }
             inviting = nil
             // A refusal of a change that came meanwhile is told after this one.
             tell(failure) { $0.tell($0.store.currentState) }

@@ -27,7 +27,7 @@ struct CaptureFile: Equatable, Sendable {
         let data = try Data(contentsOf: url)
         let type = UTType(filenameExtension: url.pathExtension)
         if let type, type.conforms(to: .image) {
-            return photo(data, type: type, named: url.deletingPathExtension().lastPathComponent)
+            return try photo(data, type: type, named: url.deletingPathExtension().lastPathComponent)
         }
         return CaptureFile(
             filename: url.lastPathComponent,
@@ -37,21 +37,15 @@ struct CaptureFile: Equatable, Sendable {
     }
 
     /// A picture's bytes under `name`. One of a type the server does not keep, as the HEIC of a photo taken here,
-    /// becomes a JPEG.
-    static func photo(_ data: Data, type: UTType?, named name: String) -> CaptureFile {
-        var data = data
-        var type = type ?? .jpeg
-        let isKept = type.preferredMIMEType.map(InboxCaptureAttachment.acceptedMimeTypes.contains) ?? false
-        if !isKept, let jpeg = jpeg(of: data) {
-            data = jpeg
-            type = .jpeg
+    /// or of an unknown type, becomes a JPEG; it throws when that picture cannot be read.
+    static func photo(_ data: Data, type: UTType?, named name: String) throws -> CaptureFile {
+        if let type, let mimeType = type.preferredMIMEType,
+           InboxCaptureAttachment.acceptedMimeTypes.contains(mimeType) {
+            let suffix = type.preferredFilenameExtension.map { ".\($0)" } ?? ""
+            return CaptureFile(filename: name + suffix, mimeType: mimeType, base64: data.base64EncodedString())
         }
-        let suffix = type.preferredFilenameExtension.map { ".\($0)" } ?? ""
-        return CaptureFile(
-            filename: name + suffix,
-            mimeType: type.preferredMIMEType ?? "image/jpeg",
-            base64: data.base64EncodedString()
-        )
+        guard let jpeg = jpeg(of: data) else { throw CocoaError(.fileReadCorruptFile) }
+        return CaptureFile(filename: name + ".jpeg", mimeType: "image/jpeg", base64: jpeg.base64EncodedString())
     }
 
     /// The picture in `data` as a JPEG with its orientation; nil when it cannot be read.

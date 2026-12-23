@@ -33,6 +33,8 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     private var following: AnyCancellable?
     private var observing: Task<Void, Never>?
     private var asker: (any CalendarAsking)?
+    /// The session ended: whether the item was made is no longer waited for.
+    private var isAbandoned = false
     /// Whether the refusal is on screen in a sheet of its own.
     private(set) var isTelling = false
     /// Whether the item exists; the shared form stays in its saving phase then.
@@ -51,7 +53,7 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     var isRefused: Bool { if case .failed = store.currentState.phase { true } else { false } }
 
     /// Whether the item is on its way to being made.
-    var isSaving: Bool { store.currentState.phase == .saving && !isMade }
+    var isSaving: Bool { store.currentState.phase == .saving && !isMade && !isAbandoned }
 
     /// The calendar the event goes to: the chosen one, else the default.
     var calendar: NewItemCalendar? {
@@ -117,6 +119,8 @@ final class CalendarNewItem: ObservableObject, Identifiable {
 
     /// The session ended: nothing more is told of the form.
     func abandon() {
+        isAbandoned = true
+        isTelling = false
         following = nil
         observing?.cancel()
         asker?.withdraw()

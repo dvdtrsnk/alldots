@@ -25,7 +25,7 @@ data class JournalPeriod(val type: JournalPeriodType, val key: String) {
     val firstDay: CalendarDay?
         get() {
             val parts = key.split('-')
-            val year = parts.first().toIntOrNull()?.takeIf { it >= 1 } ?: return null
+            val year = parts.first().toIntOrNull()?.takeIf { it in 1..CalendarDay.LAST_YEAR } ?: return null
             // The number after the year, without the letter of a quarter or a week; a wrong one names another key below.
             val number = parts.getOrNull(1)?.trimStart('Q', 'W')?.toIntOrNull()?.takeIf { it in 1..MAX_WEEKS } ?: 1
             val yearStart = CalendarDay(year, 1, 1)
