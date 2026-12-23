@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 
 /// What one change of an edited block's text was, read from the plain text before and after it. A software keyboard
