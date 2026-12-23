@@ -66,7 +66,8 @@ extension CalendarRow {
             readOnly: row.readOnly,
             remoteName: row.remoteName,
             remoteColor: row.remoteColor,
-            usesRemoteColor: row.usesRemoteColor
+            usesRemoteColor: row.usesRemoteColor,
+            takesNewEvents: row.takesNewEvents
         )
     }
 }

@@ -30,6 +30,8 @@ extension JournalPageRef {
     init(_ ref: SharedSDK.JournalPageRef) {
         self.init(kind: JournalPeriodKind(ref.kind), period: ref.period)
     }
+
+    var shared: SharedSDK.JournalPageRef { SharedSDK.JournalPageRef(kind: kind.shared, period: period) }
 }
 
 // MARK: - JournalPage
@@ -58,6 +60,13 @@ extension JournalSelection {
     init(_ selection: SharedSDK.JournalSelection) {
         self.init(kind: JournalPeriodKind(selection.kind), start: selection.start)
     }
+
+    var shared: SharedSDK.JournalSelection { SharedSDK.JournalSelection(kind: kind.shared, start: start) }
+
+    /// The page of the selected period; nil for a start that is no day.
+    public var page: JournalPageRef? {
+        SharedSDK.JournalPeriods.shared.page(selection: shared).map(JournalPageRef.init)
+    }
 }
 
 // MARK: - JournalAxisCell
@@ -76,6 +85,13 @@ extension JournalAxisCell {
             current: cell.current,
             today: cell.today
         )
+    }
+
+    /// The cell of `year` past the years the rows hold, which a wide axis shows, for the diary that shows `selection`
+    /// on the day `today`; nil for a year that is not written with four digits.
+    public static func year(_ year: Int, selection: JournalSelection, today: String) -> JournalAxisCell? {
+        SharedSDK.JournalPeriods.shared.axisYear(year: Int32(year), selection: selection.shared, today: today)
+            .map(JournalAxisCell.init)
     }
 }
 

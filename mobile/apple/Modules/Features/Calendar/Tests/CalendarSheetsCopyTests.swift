@@ -43,6 +43,11 @@ final class CalendarSheetsCopyTests: XCTestCase {
     func testAnInvitationWithoutAStartHasNoTime() {
         XCTAssertNil(InvitationItem(id: "i1", title: "Review").when)
         XCTAssertNotNil(InvitationItem(id: "i1", title: "Review", startsAt: "2026-10-23T17:00:00Z").when)
+        let allDay = InvitationItem(
+            id: "i1", title: "Review", startsAt: "2026-10-28T00:00:00Z", allDay: true, firstDay: "2026-10-28",
+            lastDay: "2026-10-28"
+        )
+        XCTAssertNotNil(allDay.when)
     }
 
     // MARK: - Calendars

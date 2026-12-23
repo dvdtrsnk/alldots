@@ -7,6 +7,11 @@ import XCTest
 @MainActor
 final class InboxCaptureMappingTests: XCTestCase {
 
+    func testTheTypesOfAnAttachmentAreTheOnesOfTheSharedLayer() {
+        XCTAssertEqual(InboxCaptureAttachment.acceptedMimeTypes, SharedSDK.InboxAttachmentTypes.shared.mimeTypes)
+        XCTAssertTrue(InboxCaptureAttachment.acceptedMimeTypes.contains("application/pdf"))
+    }
+
     func testTheStateMapsItsTypesPickAttachmentAndFailure() {
         let state = SharedSDK.InboxCaptureState(
             types: [SharedSDK.InboxCaptureTypeState(id: "t1", label: "Task", emoji: "T")],

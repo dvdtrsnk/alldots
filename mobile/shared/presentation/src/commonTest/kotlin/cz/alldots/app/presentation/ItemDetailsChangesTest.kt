@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /** The Podrobnosti sheet reading its item again after a change made outside its window. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -150,6 +151,40 @@ class ItemDetailsChangesTest : MainDispatcherTest() {
             assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
             vm.close()
         }
+
+    @Test fun `an item read before an edit that is stored first does not replace it`() = runTest(dispatcher) {
+        val reloads: List<Pair<String, suspend (ItemDetailsViewModel) -> Unit>> = listOf(
+            "after a change elsewhere" to { _ -> fake.serverChanges.emit(Unit) },
+            "after a refused edit" to { vm -> vm.onAction(ItemDetailsAction.SetPlace("Refused")) },
+        )
+        for ((name, reload) in reloads) {
+            serving("Odeslat fakturu")
+            val vm = sheet()
+            runCurrent()
+            val answer = CompletableDeferred<Unit>()
+            fake.onLoad = { _, _ ->
+                answer.await()
+                RepositoryResult.Content(task)
+            }
+            fake.onUpdate = { item, change ->
+                if (change == ItemChange.Title("Mine")) {
+                    RepositoryResult.Content(item.copy(title = "Mine"))
+                } else {
+                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                }
+            }
+            reload(vm)
+            runCurrent()
+            vm.onAction(ItemDetailsAction.SetTitle("Mine"))
+            runCurrent()
+            assertFalse(vm.state.value.saving, name)
+
+            answer.complete(Unit)
+            runCurrent()
+            assertEquals("Mine", vm.state.value.title, name)
+            vm.close()
+        }
+    }
 
     @Test fun `a change while the sheet writes is not read`() = runTest(dispatcher) {
         serving("Odeslat fakturu")

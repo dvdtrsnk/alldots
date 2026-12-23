@@ -7,6 +7,10 @@ effect opens, and the copy and test identifiers. For every changed handler,
 read its Android counterpart at the pull request's head. Rule ID:
 `PARITY-BEHAVIOR`.
 
+The Mac app (`Projects/MacApp`, `Modules/Mac/*`) has pages, copy keys and
+identifiers of its own, so items 2 and 3 do not cover it. Item 1 covers it where it
+handles a state or an effect that Android handles too, except how a page opens.
+
 Where the counterparts live (Apple under `mobile/apple/`; Android under
 `mobile/android/`, where `...` stands for the module's Kotlin package
 directories below `src/main/kotlin/`):

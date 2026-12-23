@@ -39,6 +39,12 @@ class InboxAttachmentTest {
         }
     }
 
+    @Test fun `a file of every type a capture takes is named with an extension`() {
+        for (type in INBOX_CAPTURE_MIME_TYPES) {
+            assertTrue(attachmentFileName("report", type, "files").startsWith("report."), type)
+        }
+    }
+
     @Test fun `a long name is cut and keeps its extension`() {
         val name = attachmentFileName("x".repeat(300) + ".pdf", "application/pdf", "files")
         assertEquals(100, name.length)

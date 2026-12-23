@@ -237,9 +237,20 @@ data class NewCalendarItem(
 
 /**
  * How a new item repeats from its day: every day, Monday to Friday, on its weekday, on its day of the month, or on
- * its date every year. An event does not repeat yearly.
+ * its date every year.
  */
-enum class CalendarRepeat { NEVER, DAILY, WEEKDAYS, WEEKLY, MONTHLY, YEARLY }
+enum class CalendarRepeat {
+    NEVER,
+    DAILY,
+    WEEKDAYS,
+    WEEKLY,
+    MONTHLY,
+    YEARLY,
+    ;
+
+    /** Whether a new item of [kind] can repeat like this: an event repeats at most monthly. */
+    fun fits(kind: CalendarEntryKind): Boolean = this != YEARLY || kind != CalendarEntryKind.EVENT
+}
 
 /** The calendars list, the colours, visibility and notifications of each, and adding and removing calendars. */
 interface CalendarCatalogRepository {
