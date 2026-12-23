@@ -245,22 +245,52 @@ describe("a space calendar feed over HTTP", () => {
     }
   });
 
-  it("logs no part of the token of a request refused for its origin", async () => {
-    const space = await newSpace();
-    const path = await makeLink(space.id, space.editor);
-    const warn = vi.spyOn(logger, "warn");
-    try {
-      const refused = await fetch(`${baseUrl}${path}?x=1`, {
-        method: "POST",
-        headers: { Origin: "https://elsewhere.example" },
-      });
-      expect(refused.status).toBe(403);
-      expect(warn.mock.calls).toEqual([
-        [{ method: "POST", path: "/api/calendar/feeds/[token]" }, "origin_not_allowed"],
-      ]);
-    } finally {
-      warn.mockRestore();
+  describe("the log of a request refused for its origin", () => {
+    const spaceId = randomUUID();
+    /** `token` with the character at `index` percent-encoded. */
+    const encodedAt = (token: string, index: number): string =>
+      `${token.slice(0, index)}%${token.charCodeAt(index).toString(16)}${token.slice(index + 1)}`;
+
+    /** The path the log holds of a `POST` to `target` from another origin. */
+    async function loggedPath(target: string): Promise<unknown> {
+      const warn = vi.spyOn(logger, "warn");
+      try {
+        const refused = await fetch(`${baseUrl}${target}`, {
+          method: "POST",
+          headers: { Origin: "https://elsewhere.example" },
+        });
+        expect(refused.status).toBe(403);
+        expect(warn.mock.calls).toEqual([[{ method: "POST", path: expect.any(String) }, "origin_not_allowed"]]);
+        return z.object({ path: z.string() }).parse(warn.mock.calls[0]?.[0]).path;
+      } finally {
+        warn.mockRestore();
+      }
     }
+
+    it.each([
+      { prefix: "/api/calendar/feeds/", logged: "/api/calendar/feeds/[token]" },
+      // A target that starts with two slashes names a host, so its first segment is no part of the path.
+      { prefix: "//api/calendar/feeds/", logged: "/calendar/feeds/[token]" },
+      { prefix: "/api//calendar/feeds/", logged: "/api//calendar/feeds/[token]" },
+      { prefix: "/API/calendar/feeds/", logged: "/API/calendar/feeds/[token]" },
+      {
+        prefix: `/api/spaces/${spaceId}/api/calendar/feeds/`,
+        logged: `/api/spaces/${spaceId}/api/calendar/feeds/[token]`,
+      },
+    ])("holds no part of the token of $prefix", async ({ prefix, logged }) => {
+      const space = await newSpace();
+      const token = (await makeLink(space.id, space.editor)).slice("/api/calendar/feeds/".length);
+      expect(token).toHaveLength(43);
+
+      for (const spelling of [token, encodedAt(token, 0), encodedAt(token, 21), encodedAt(token, 42)])
+        expect(await loggedPath(`${prefix}${spelling}?x=1`)).toBe(logged);
+    });
+
+    it("holds a path with ids as it was sent", async () => {
+      const path = `/api/spaces/${spaceId}/api/databases/${randomUUID()}/items/${randomUUID()}`;
+
+      expect(await loggedPath(path)).toBe(path);
+    });
   });
 
   it("is refused after the limit of reads of one token, while another token still reads", async () => {

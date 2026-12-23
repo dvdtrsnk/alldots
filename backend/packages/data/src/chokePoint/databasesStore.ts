@@ -205,7 +205,7 @@ export async function getDatabasesByModuleIds(
 /** Every non-archived database, including system databases, which no project-scoped query sees. */
 export async function listAllDatabases(client: PoolClient): Promise<DatabaseRow[]> {
   const { rows } = await client.query<DatabaseDbRow>(
-    `SELECT ${DATABASE_COLUMNS} FROM databases WHERE archived_at IS NULL ORDER BY key, name`,
+    `SELECT ${DATABASE_COLUMNS} FROM databases WHERE archived_at IS NULL ORDER BY key, name, id`,
   );
   return rows.map(mapDatabaseRow);
 }

@@ -189,7 +189,7 @@ async function requireView(client: PoolClient, id: string): Promise<ViewRow> {
 
 export async function listViewsByDatabase(client: PoolClient, databaseId: string): Promise<ViewRow[]> {
   const { rows } = await client.query<ViewDbRow>(
-    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id = $1 ORDER BY name`,
+    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id = $1 ORDER BY name, id`,
     [databaseId],
   );
   return rows.map(mapViewRow);
@@ -197,7 +197,7 @@ export async function listViewsByDatabase(client: PoolClient, databaseId: string
 
 export async function listCuratedViews(client: PoolClient): Promise<ViewRow[]> {
   const { rows } = await client.query<ViewDbRow>(
-    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id IS NULL ORDER BY name`,
+    `SELECT ${VIEW_COLUMNS} FROM views WHERE database_id IS NULL ORDER BY name, id`,
   );
   return rows.map(mapViewRow);
 }

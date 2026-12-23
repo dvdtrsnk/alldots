@@ -589,7 +589,7 @@ export async function listPendingApprovalRequests(client: Queryable, ownerUserId
     `SELECT ar.* FROM approval_requests ar
        JOIN agent_runs r ON r.id = ar.agent_run_id
       WHERE ar.status = 'pending' AND r.actor_user_id = $1 AND NOT ${approvalRequestClosedSql("ar")}
-      ORDER BY ar.requested_at ASC
+      ORDER BY ar.requested_at ASC, ar.id ASC
       LIMIT $2`,
     [ownerUserId, MAX_PENDING_APPROVAL_REQUESTS],
   );

@@ -9,6 +9,9 @@ import { logger } from "./logger.js";
 /** A generated token is 32 random bytes in base64url. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
+/** The shape of a token wherever it stands in a path, any of its characters percent-encoded. A UUID is shorter. */
+const TOKEN_SHAPE = /(?:[A-Za-z0-9_-]|%[0-9A-Fa-f]{2}){43,}/g;
+
 export interface CalendarFeedRequestListenerOptions {
   /** Defaults to one fresh limiter per listener. */
   clientIpThrottle?: ClientIpThrottle;
@@ -18,9 +21,14 @@ export function isCalendarFeedPath(pathname: string): boolean {
   return pathname.startsWith(CALENDAR_FEED_PATH_PREFIX);
 }
 
-/** The path as a log may hold it: the token of a feed's path, a member's credential, is replaced. */
+/**
+ * The path as a log may hold it. The token of a feed's path, a member's credential, is replaced: all that follows the
+ * feed prefix, and in any other path, such as another spelling of a feed's, every part that has the shape of a token.
+ */
 export function loggablePath(pathname: string): string {
-  return isCalendarFeedPath(pathname) ? `${CALENDAR_FEED_PATH_PREFIX}[token]` : pathname;
+  return isCalendarFeedPath(pathname)
+    ? `${CALENDAR_FEED_PATH_PREFIX}[token]`
+    : pathname.replace(TOKEN_SHAPE, "[token]");
 }
 
 function sendNotFound(res: ServerResponse): void {

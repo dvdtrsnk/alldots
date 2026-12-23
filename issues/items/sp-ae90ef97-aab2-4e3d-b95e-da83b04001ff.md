@@ -10,13 +10,13 @@ parent: "sp-dc56e57f-ac91-4f54-be09-215b7b2a0ff8"
 assignees: []
 milestone: null
 createdAt: "2026-12-23T17:48:18.690Z"
-updatedAt: "2026-12-23T18:04:04.576Z"
+updatedAt: "2026-12-23T19:47:52.839Z"
 closedAt: null
 source: null
-approval: {"specSha256":"686cece64cbed9420add60538e2cdbe81faecd963a05d025f3c8fd0674f6c1eb","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-23T18:04:04.576Z"}
+approval: {"specSha256":"bd00486368c455651d6819d00ae19a08ca65600d01a25e4f4cb135c1ba9ee62e","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-23T19:47:52.839Z"}
 resolution: null
 ---
-**Blocked by:** sp-9157b2c9-f02f-4fb2-b534-7b514cc26f7f, sp-7ad9873d-16aa-49f8-b5ce-2f2ca152f8b3, sp-42b8b244-9648-446c-aec4-0e90a125d3ec, sp-da947f17-ffba-4161-a46f-5656ba6844d7, sp-7e8a63d9-19d4-4403-83da-302dfb37aacd, sp-641c0741-5afd-4121-aee9-d22844e15528, sp-7164d8b8-d52e-4e97-a51d-0c27595ebe68
+**Blocked by:** sp-9157b2c9-f02f-4fb2-b534-7b514cc26f7f, sp-7ad9873d-16aa-49f8-b5ce-2f2ca152f8b3, sp-42b8b244-9648-446c-aec4-0e90a125d3ec, sp-da947f17-ffba-4161-a46f-5656ba6844d7, sp-7e8a63d9-19d4-4403-83da-302dfb37aacd, sp-641c0741-5afd-4121-aee9-d22844e15528, sp-7164d8b8-d52e-4e97-a51d-0c27595ebe68, sp-834a0337-dc61-419c-af42-313f9a49e05f, sp-28e26920-0b44-44fa-bd4e-65fa86d8ad5f, sp-a91333e5-a3ca-440f-88ae-434c6c8c617f, sp-d8c4d874-c8de-4f6d-a3ee-6b1547cfe128, sp-3120eedf-cf3f-4b66-8093-482ad268fe21, sp-cc4a834c-2124-484f-b42d-65e9fdf01c7f
 
 ## Context
 
