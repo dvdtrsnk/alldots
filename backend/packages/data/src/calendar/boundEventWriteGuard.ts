@@ -8,7 +8,8 @@
 // occurrence creates is unchanged). Personal values, the project edge and every other key pass. System writers pass:
 // the calendar sync and the binding bring the provider's state, and a derived write follows a change that was checked.
 // Moving the Event to another calendar (its `calendar` edge) is refused to the same writers: the member's calendar is
-// the Event's home.
+// the Event's home. An agent's trash of the Event and delete of the edge wait for an approval, so the approval guards
+// refuse them by the same decision before a request is stored.
 //
 // The binding is read without a lock first (most writes are to Events with no binding), and for a writer other
 // than the member again under `FOR SHARE` after the member's membership row, the order the sync of a bound Event takes
@@ -19,12 +20,15 @@ import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { currentActingUserId, currentTenantScope } from "@alldots/shared";
 import type {
+  ItemDeleteApprovalRefusal,
+  ItemDeleteApprovalGuard,
   ItemDeleteHook,
   ItemDeletePreLockHook,
   ItemRestoreHook,
   ItemRestorePreLockHook,
   ItemUpdateHook,
   ItemUpdatePreLockHook,
+  RelationEdgeDeleteApprovalGuard,
   RelationEdgeDeleteHook,
   RelationEdgeWriteHook,
 } from "../chokePoint/hooks.js";
@@ -33,7 +37,7 @@ import { ForbiddenError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getCalendarWriteThrough } from "../tenancy/membershipsStore.js";
 import type { DatabaseRow } from "../types.js";
-import { edgeCalendarId } from "./accountCalendarWriteGuard.js";
+import { accountCalendarEventDeleteApprovalGuard, edgeCalendarId } from "./accountCalendarWriteGuard.js";
 import { getSourceOfTruthBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
@@ -88,15 +92,23 @@ async function lockBoundSwitch(client: PoolClient, masterId: string): Promise<bo
   return locked?.id === binding.id ? writeThrough : null;
 }
 
-/** Throws unless `writerKind` may change the Event bound under `masterId`; see the file comment. */
+/** Why `writerKind` may not change the Event bound under `masterId`, or `null` when it may; see the file comment. */
+async function readBindingRefusal(
+  client: PoolClient,
+  masterId: string,
+  writerKind: WriterKind,
+): Promise<ItemDeleteApprovalRefusal | null> {
+  if (writerKind === "system" || (await lockBoundSwitch(client, masterId)) !== false) return null;
+  return {
+    message: "The event follows its member's calendar; its changes are not written through to it",
+    code: CALENDAR_BINDING_READ_ONLY_CODE,
+  };
+}
+
+/** Throws the refusal of `readBindingRefusal`. */
 async function assertBoundEventWritable(client: PoolClient, masterId: string, writerKind: WriterKind): Promise<void> {
-  if (writerKind === "system") return;
-  if ((await lockBoundSwitch(client, masterId)) !== false) return;
-  throw new ForbiddenError(
-    "The event follows its member's calendar; its changes are not written through to it",
-    { eventId: masterId },
-    CALENDAR_BINDING_READ_ONLY_CODE,
-  );
+  const refusal = await readBindingRefusal(client, masterId, writerKind);
+  if (refusal !== null) throw new ForbiddenError(refusal.message, { eventId: masterId }, refusal.code);
 }
 
 /** The series an occurrence item belongs to, else the item itself, read before the item's row is locked. */
@@ -162,6 +174,26 @@ export const boundEventRestorePreLockHook: ItemRestorePreLockHook = async ({ cli
   await lockBoundSwitchOfStored(client, itemId);
 };
 
+/**
+ * The one `item.delete` approval guard of the Events: the read-only account calendar's refusal, then the binding's, the
+ * order of their delete hooks.
+ */
+export const eventDeleteApprovalGuard: ItemDeleteApprovalGuard = async (context) =>
+  (await accountCalendarEventDeleteApprovalGuard(context)) ??
+  (await readBindingRefusal(context.client, boundMasterIdOf(context.item), "agent"));
+
+/** The series master or single Event at the Event's end of an `Events.calendar` edge; `null` for any other relation. */
+async function boundMasterIdOfEdge(
+  client: PoolClient,
+  edgeContext: Parameters<typeof edgeCalendarId>[1],
+  callerItemId: string,
+  targetItemId: string,
+): Promise<string | null> {
+  const calendarId = await edgeCalendarId(client, edgeContext, callerItemId, targetItemId);
+  if (calendarId === null) return null;
+  return boundMasterIdOfStored(client, calendarId === targetItemId ? callerItemId : targetItemId);
+}
+
 async function assertCalendarEdgeWritable(
   client: PoolClient,
   edgeContext: Parameters<typeof edgeCalendarId>[1],
@@ -170,10 +202,8 @@ async function assertCalendarEdgeWritable(
   writerKind: WriterKind,
 ): Promise<void> {
   if (writerKind === "system") return;
-  const calendarId = await edgeCalendarId(client, edgeContext, callerItemId, targetItemId);
-  if (calendarId === null) return;
-  const eventId = calendarId === targetItemId ? callerItemId : targetItemId;
-  await assertBoundEventWritable(client, await boundMasterIdOfStored(client, eventId), writerKind);
+  const masterId = await boundMasterIdOfEdge(client, edgeContext, callerItemId, targetItemId);
+  if (masterId !== null) await assertBoundEventWritable(client, masterId, writerKind);
 }
 
 export const boundEventEdgeWriteHook: RelationEdgeWriteHook = async ({
@@ -191,3 +221,13 @@ export const boundEventEdgeDeleteHook: RelationEdgeDeleteHook = async ({
   targetItemId,
   writer,
 }) => assertCalendarEdgeWritable(client, edgeContext, callerItemId, targetItemId, writer.writerKind);
+
+export const boundEventEdgeDeleteApprovalGuard: RelationEdgeDeleteApprovalGuard = async ({
+  client,
+  edgeContext,
+  callerItemId,
+  targetItemId,
+}) => {
+  const masterId = await boundMasterIdOfEdge(client, edgeContext, callerItemId, targetItemId);
+  return masterId === null ? null : readBindingRefusal(client, masterId, "agent");
+};

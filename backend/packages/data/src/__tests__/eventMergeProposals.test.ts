@@ -8,11 +8,8 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
-import {
-  dismissMergeProposal,
-  handleCalendarMergeProposalsTask,
-  listMergeProposals,
-} from "../calendar/eventMergeProposals.js";
+import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
+import { dismissMergeProposal, listMergeProposals } from "../calendar/eventMergeProposals.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";

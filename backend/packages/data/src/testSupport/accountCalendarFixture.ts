@@ -3,7 +3,7 @@ import { z } from "zod";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runInTenant } from "@alldots/shared";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
-import { handleCalendarMergeProposalsTask } from "../calendar/eventMergeProposals.js";
+import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";

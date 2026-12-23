@@ -11,6 +11,7 @@ import { takeOverAfterCommittedChange } from "./calendarSourceTakeover.js";
 import { decideProposal, getOpenProposal } from "./eventMergeProposals.js";
 import { getEventRemoteState } from "./sync/calendarSyncStore.js";
 import {
+  CalendarAlreadyBoundError,
   pairMember,
   readCopy,
   readSpaceEventAsMember,
@@ -35,7 +36,9 @@ function activeMembership(pool: Pool, spaceId: string, userId: string) {
 /**
  * Pairs the member's personal Event of an `open` proposal into its space Event. 404 when the proposal is not open or the
  * member is no longer active in the space; 409 `event_not_mergeable` with a `reason` (`spaceEventGone`, `linkedContent`
- * as `CopyRefusal` names it, `notPairable` for any other Event that cannot be paired as a whole), changing nothing.
+ * as `CopyRefusal` names it, `notPairable` for any other Event that cannot be paired as a whole or whose calendar the
+ * member already follows the space Event through), changing nothing. When the space Event ended while the accept waited,
+ * the accept succeeds and the new binding ends at once, so the member's next sync pass gives the Event back.
  */
 export async function acceptMergeProposal(
   pool: Pool,
@@ -51,16 +54,26 @@ export async function acceptMergeProposal(
   if (target === null) throw notMergeable("spaceEventGone");
   const source: CopySource = async (client, ids) => {
     const state = await getEventRemoteState(client, proposal.eventItemId);
-    const copy = state === null ? "notPairable" : await readCopy(client, ids, target, state);
+    const copy =
+      state === null
+        ? "notPairable"
+        : await readCopy(client, ids, { spaceId: proposal.spaceId, userId, event: target }, state);
     // Read again after the copy: a proposal decided meanwhile is not open, whatever became of its Event.
     if ((await getOpenProposal(client, proposal.id)) === null) throw new NotFoundError("Not found");
     if (typeof copy === "string") throw notMergeable(copy);
     return [copy];
   };
-  const paired = await pairMember(pool, proposal.spaceId, target, member, {
-    source,
-    beforePairing: (client) => decideProposal(client, proposal.id, "accept"),
-  });
+  let paired: boolean;
+  try {
+    paired = await pairMember(pool, proposal.spaceId, target, member, {
+      source,
+      beforePairing: (client) => decideProposal(client, proposal.id, "accept"),
+    });
+  } catch (error) {
+    // Another pairing bound the calendar after this one planned, so the copy is what `readCopy` refuses by now.
+    if (error instanceof CalendarAlreadyBoundError) throw notMergeable("notPairable");
+    throw error;
+  }
   if (!paired) {
     if ((await activeMembership(pool, proposal.spaceId, userId)) === null) throw new NotFoundError("Not found");
     throw notMergeable("spaceEventGone");

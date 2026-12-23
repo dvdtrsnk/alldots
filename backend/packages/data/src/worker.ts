@@ -1,5 +1,5 @@
 import { handleCalendarSubscriptionSweepTask } from "./calendar/calendarSubscriptionSweep.js";
-import { handleCalendarMergeProposalsTask } from "./calendar/eventMergeProposals.js";
+import { handleCalendarMergeProposalsTask } from "./calendar/calendarMergeProposalsJob.js";
 import { handleCalendarAccountCleanupTask } from "./calendar/sync/calendarAccountCleanupJob.js";
 import { handleCalendarBoundEventPushTask } from "./calendar/sync/boundEventPushJob.js";
 import { handleCalendarBoundEventReplyTask } from "./calendar/sync/boundEventReplyJob.js";
