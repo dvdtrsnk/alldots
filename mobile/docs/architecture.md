@@ -665,7 +665,7 @@ same key:
 | --- | --- | --- | --- |
 | `tab.home` | `android/app` | App | Home |
 | `tab.settings` | `android/app` | App | Settings |
-| `state.loading` | `android/core/ui` | DesignSystem | Loading… |
+| `state.loading` | (none) | DesignSystem | Loading… |
 | `state.retry` | `android/core/ui` | DesignSystem | Try again |
 | `home.title` | `android/feature/home` | HomeFeature | Home |
 | `home.item.title` | `android/feature/home` | HomeFeature | Placeholder item `%1$d` (Apple `%lld`) |
@@ -684,8 +684,9 @@ same key:
 | `about.version` | `android/feature/settings` | SettingsFeature | Version `%1$s (%2$s)` (Apple `%1$@ (%2$@)`) |
 | `about.done` | `android/feature/settings` | SettingsFeature | Done |
 
-`detail.back` is the content description of Android's top-bar back arrow; Apple
-uses the system back button and has no such string. The Czech texts are in each
+`state.loading` is the text of Apple's progress indicator; Android shows an empty space
+while a screen loads. `detail.back` is the content description of Android's top-bar back
+arrow; Apple uses the system back button and has no such string. The Czech texts are in each
 `values-cs/strings.xml` and in the catalogs' `cs` localizations.
 
 - A failure maps `UNAVAILABLE` to `failure.unavailable`, `INVALID_DATA` to
@@ -721,7 +722,7 @@ declares its own in one place.
 | `settings.row.about` | the About row | `SettingsTestTags` | `SettingsIdentifiers` |
 | `about.screen` | the About content | `SettingsTestTags` | `SettingsIdentifiers` |
 | `about.done` | the Done button | `SettingsTestTags` | `SettingsIdentifiers` |
-| `state.loading`, `state.message`, `state.retry` | `StatusView`'s progress indicator, empty or failure message, and retry button | `StatusTestTags` (`android/core/ui`) | `StatusIdentifiers` (DesignSystem) |
+| `state.loading`, `state.message`, `state.retry` | `StatusView` while it loads (Apple's progress indicator, Android's empty space), its empty or failure message, and its retry button | `StatusTestTags` (`android/core/ui`) | `StatusIdentifiers` (DesignSystem) |
 
 Android sets `testTagsAsResourceId` on the scene's `Scaffold` and on `AboutSheet`
 (a window of its own), so UIAutomator sees the tags as resource ids. The Apple
