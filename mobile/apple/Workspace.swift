@@ -30,6 +30,8 @@ let workspace = Workspace(
         "Modules/Mac/MacKit",
         "Modules/Mac/MacShell",
         "Modules/Mac/MacNotes",
+        "Modules/Mac/MacMail",
+        "Modules/Mac/MacInbox",
         "Modules/Mac/MacSettings",
     ],
     schemes: [
@@ -75,6 +77,8 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Mac/MacKit", target: "MacKitTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacShell", target: "MacShellTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacNotes", target: "MacNotesTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacMail", target: "MacMailTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacInbox", target: "MacInboxTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacSettings", target: "MacSettingsTests")),
                     .testableTarget(target: .project(path: "Projects/MacApp", target: "\(macApp)Tests")),
                 ],

@@ -70,15 +70,19 @@
       "SleepFeatureTests": { "project": "Modules/Features/Sleep", "sources": "Tests", "allowed": ["SleepFeature", "CoreKit"] },
       "SempFeature": { "project": "Modules/Features/Semp", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] },
+      "MacInbox": { "project": "Modules/Mac/MacInbox", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
+      "MacInboxTests": { "project": "Modules/Mac/MacInbox", "sources": "Tests", "allowed": ["MacInbox", "CoreKit", "MacKit"], "mac": true },
       "MacKit": { "project": "Modules/Mac/MacKit", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"], "mac": true },
       "MacKitTests": { "project": "Modules/Mac/MacKit", "sources": "Tests", "allowed": ["MacKit", "CoreKit"], "mac": true },
+      "MacMail": { "project": "Modules/Mac/MacMail", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacMailTests": { "project": "Modules/Mac/MacMail", "sources": "Tests", "allowed": ["MacMail", "CoreKit", "MacKit"], "mac": true },
       "MacNotes": { "project": "Modules/Mac/MacNotes", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacNotesTests": { "project": "Modules/Mac/MacNotes", "sources": "Tests", "allowed": ["MacNotes", "CoreKit", "MacKit"], "mac": true },
       "MacSettings": { "project": "Modules/Mac/MacSettings", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacSettingsTests": { "project": "Modules/Mac/MacSettings", "sources": "Tests", "allowed": ["MacSettings", "CoreKit", "MacKit"], "mac": true },
       "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true },
-      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacKit", "MacNotes", "MacSettings", "MacShell"], "mac": true },
+      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacInbox", "MacKit", "MacMail", "MacNotes", "MacSettings", "MacShell"], "mac": true },
       "AlldotsMacTests": { "project": "Projects/MacApp", "sources": "Tests", "allowed": ["AlldotsMac", "CoreKit", "DesignSystem", "MacKit", "MacShell"], "mac": true }
     }
   },
@@ -2537,7 +2541,9 @@
       ]
     },
     { "android": null, "apple": "AlldotsMac", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacInbox", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacKit", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacMail", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacNotes", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacSettings", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true }

@@ -8,6 +8,7 @@ final class MacAreasTests: XCTestCase {
     func testEveryPageOfTheAreasIsShownByExactlyOneOfThem() {
         let models = ScriptedScreenModelFactory()
         let pages: [MacDestination] = [
+            .inbox, .mail(), .mailThread(id: "m"), .mailCompose(.new), .projectMailSignals(projectId: "p"),
             .note(itemId: "n"), .trash
         ]
         for page in pages {

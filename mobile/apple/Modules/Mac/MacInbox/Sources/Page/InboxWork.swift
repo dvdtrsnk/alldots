@@ -1,0 +1,96 @@
+import AppKit
+import MacKit
+
+/// The Inbox pages with something that is not written yet. A page that closes is kept until its last change is saved,
+/// and what was not sent waits for the next Inbox. The app asks here before it quits.
+@MainActor
+final class InboxWork {
+
+    // MARK: - Properties
+    static let shared = InboxWork()
+    /// How long a save may take before the person is asked.
+    static let patience: Duration = .seconds(8)
+    /// How long the editor of page content may take to hand its text over after its page closed.
+    private static let handover: Duration = .milliseconds(1_100)
+    private var desks: [ObjectIdentifier: InboxDesk] = [:]
+    /// The end of each page that closed; cancelled when its desk is opened again or its session ends.
+    private var closings: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// What pages that closed left unsent, the last one at the end.
+    private var left: [InboxWriting] = []
+    /// Asks whether to quit without what is not saved.
+    var confirmsLoss: @MainActor () -> Bool = InboxWork.askAboutLoss
+
+    // MARK: - Methods
+    /// What the last closed page left unsent, for a new one to go on with.
+    func takeLeft() -> InboxWriting? { left.popLast() }
+
+    func open(_ desk: InboxDesk) {
+        MacOpenWork.shared.register(self)
+        closings.removeValue(forKey: ObjectIdentifier(desk))?.cancel()
+        desks[ObjectIdentifier(desk)] = desk
+        left.removeAll { $0 === desk.writing }
+    }
+
+    /// The page of `desk` is gone. The desk stays until everything typed in it is written. Signing out drops the desks
+    /// before their pages go; nothing of such a desk is kept, as the next Inbox may be another person's.
+    func close(_ desk: InboxDesk) {
+        let id = ObjectIdentifier(desk)
+        guard desks[id] != nil else { return }
+        desk.drafts.commit()
+        let writing = desk.writing
+        let isSending = writing.capture.currentState.sending
+        if !isSending, !writing.isEmpty { left.append(writing) }
+        closings[id]?.cancel()
+        closings[id] = Task {
+            try? await Task.sleep(for: Self.handover)
+            await settle(desk)
+            guard !Task.isCancelled else { return }
+            // Nobody observes the page any more, so the end of a capture under way is noticed here.
+            if isSending, !writing.capture.currentState.sending {
+                if writing.capture.currentState.failure == nil { writing.draft.captured() }
+                if !writing.isEmpty { left.append(writing) }
+            }
+            desks[id] = nil
+            closings[id] = nil
+        }
+    }
+
+    // MARK: - Private
+    private func settle(_ desk: InboxDesk) async {
+        let deadline = ContinuousClock.now + Self.patience
+        while desk.isSaving, !Task.isCancelled, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
+    private static func askAboutLoss() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = inboxText("inbox.quit.title")
+        alert.informativeText = inboxText("inbox.quit.text")
+        alert.addButton(withTitle: inboxText("inbox.quit.stay"))
+        alert.addButton(withTitle: inboxText("inbox.quit.leave"))
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+}
+
+// MARK: - Protocol conformance
+extension InboxWork: MacWorkKeeping {
+
+    var hasWork: Bool { !left.isEmpty || desks.values.contains { $0.hasUnsaved || !$0.writing.isEmpty } }
+
+    func finish() async -> Bool {
+        let unsaved = desks.values.filter(\.hasUnsaved)
+        for desk in unsaved { await desk.settled() }
+        for desk in unsaved { await settle(desk) }
+        let isSaved = unsaved.allSatisfy { !$0.isSaving && !$0.isEditRefused }
+        let isSent = left.isEmpty && desks.values.allSatisfy(\.writing.isEmpty)
+        return isSaved && isSent || confirmsLoss()
+    }
+
+    func sessionEnded() {
+        closings.values.forEach { $0.cancel() }
+        closings = [:]
+        desks = [:]
+        left = []
+    }
+}
