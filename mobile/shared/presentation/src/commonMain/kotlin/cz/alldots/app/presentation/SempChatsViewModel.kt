@@ -273,12 +273,15 @@ class SempChatsViewModel internal constructor(
         update { it.copy(rows = newest + older, hasMore = cursor != null) }
     }
 
+    /** Reads the page after the rows shown. A read of the list that still runs may move its end, so it comes first. */
     private fun loadMore() {
-        val next = cursor ?: return
+        if (cursor == null) return
         if (moreJob?.isActive == true || state.value.phase != SempChatsPhase.READY) return
         update { it.copy(loadingMore = true) }
         moreJob = viewModelScope.launch {
-            val result = guarded { reads.threads(query(next)) }
+            loadJob?.join()
+            val next = cursor.takeIf { state.value.phase == SempChatsPhase.READY }
+            val result = next?.let { guarded { reads.threads(query(next)) } }
             currentCoroutineContext().ensureActive()
             if (result is RepositoryResult.Content) {
                 cursor = result.value.nextCursor

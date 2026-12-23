@@ -7,6 +7,7 @@ import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempPreview
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
@@ -178,6 +179,30 @@ class SempChatsViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals("c5", fake.threadQueries.last().cursor)
         assertEquals(listOf("t5", "t1", "t3", "t2"), vm.state.value.rows.map { it.id })
+        vm.close()
+    }
+
+    @Test fun `more chats asked for during a refresh are those after its page`() = runTest(dispatcher) {
+        fun row(id: String, minute: Int) = sempThreadRow(id).copy(lastActivityAt = "2026-12-22T10:$minute:00Z")
+        val fake = FakeSempRepository(threadsAnswer = page(row("t2", 20), row("t1", 10), next = "c1"))
+        val vm = chats(fake)
+        runCurrent()
+
+        val refresh = CompletableDeferred<Unit>()
+        fake.holdNextThreads = refresh
+        fake.threadsAnswer = page(row("t5", 50), row("t4", 40), next = "c4")
+        vm.onAction(SempChatsAction.Refresh)
+        runCurrent()
+        vm.onAction(SempChatsAction.LoadMore)
+        fake.threadsAnswer = page(row("t3", 30), row("t2", 20), next = "c2")
+        runCurrent()
+        assertTrue(vm.state.value.loadingMore)
+        refresh.complete(Unit)
+        runCurrent()
+
+        assertEquals("c4", fake.threadQueries.last().cursor)
+        assertEquals(listOf("t5", "t4", "t3", "t2"), vm.state.value.rows.map { it.id })
+        assertFalse(vm.state.value.loadingMore)
         vm.close()
     }
 
