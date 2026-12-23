@@ -5,10 +5,12 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as relationsStore from "../chokePoint/relationsStore.js";
 import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { TASK_SERIES_WRITER, type WriterIdentity } from "../chokePoint/writerKind.js";
 import type { SystemRelationWriteContext } from "../chokePoint/relationEdgeContext.js";
 import { moveValueLinkItemSources } from "../chokePoint/valueLinksStore.js";
 import { assertValidTimezone } from "../timezone.js";
 import type { ItemRow } from "../types.js";
+import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, occurrenceDatesInRange } from "./nextDueDate.js";
 import {
   countSeriesOccurrences,
@@ -47,7 +49,7 @@ export interface AdvanceTaskRecurrenceInput {
 export type CreateTaskInstance = (
   client: PoolClient,
   input: { databaseId: string; properties: Record<string, unknown> },
-  options: { allowedSystemKeys: readonly string[]; systemOwnerProcess: string },
+  options: { allowedSystemKeys: readonly string[]; systemOwnerProcess: string; writer: WriterIdentity },
 ) => Promise<ItemRow>;
 
 function isCalendarDate(value: unknown): value is string {
@@ -59,7 +61,7 @@ function isCalendarDate(value: unknown): value is string {
  * the next occurrence commit or roll back together. The old occurrence is left to the caller's write.
  *
  * - No `seriesId`, or a missing or inactive series row: no-op.
- * - Locks the item first, then the series row.
+ * - Locks the item first, then the series row, then the memberships of the assignees the next instance takes over.
  * - Only the occurrence the locked row points at advances; any other occurrence is a no-op beyond its own write.
  * - The next date is the rule's first date after the occurrence, not before today in `input.timezone`. An
  *   occurrence moved later counts from the day it was moved to; a fixed series records the rule dates it passed as
@@ -71,8 +73,8 @@ function isCalendarDate(value: unknown): value is string {
  *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date.
  * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
  *   (in a space, which has no template `notifications` and `alarm`, none) and the completed occurrence's
- *   `flagged`/`description`. The series row, carried edges and value-link sources
- *   move to it; the template is unchanged.
+ *   `flagged`/`description` and those of its `assignees` who are still active members, who are not notified of it. The
+ *   series row, carried edges and value-link sources move to it; the template is unchanged.
  *
  * All writes go through the choke point's own functions, so idempotency, ownership checks, triggers and rollup
  * recomputes happen as through the public API.
@@ -135,6 +137,7 @@ export async function advanceTaskRecurrenceWithClient(
       properties: await withoutSpacePersonalValues(client, input.databaseId, {
         ...templateProperties(series.template),
         ...completedOccurrenceProperties(current.properties),
+        ...(await carriedAssignees(client, current.properties.assignees)),
         status: "notDone",
         date: nextDate,
         seriesId,
@@ -142,7 +145,7 @@ export async function advanceTaskRecurrenceWithClient(
         recurrence: current.properties.recurrence ?? null,
       }),
     },
-    { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID },
+    { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID, writer: TASK_SERIES_WRITER },
   );
   await moveTaskRecurrenceToItem(client, seriesId, newItem.id, input.itemId);
   await copyCarriedRelationEdges(client, input.databaseId, input.itemId, newItem.id);

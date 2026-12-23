@@ -1,16 +1,19 @@
 import type { PoolClient } from "pg";
 import { isDeepStrictEqual } from "node:util";
 import { createItemWithClient, rolloverTaskWithClient } from "../chokePoint/itemWrites.js";
-import { lockItemByIdNowait } from "../chokePoint/itemsStore.js";
+import { getItemById, lockItemByIdNowait } from "../chokePoint/itemsStore.js";
+import { TASK_SERIES_WRITER } from "../chokePoint/writerKind.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
+import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, firstStartOnOrAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
 import { getTaskRecurrenceBySeriesId, moveTaskRecurrenceToItem } from "./taskRecurrenceStore.js";
 
 /**
  * Closes an open occurrence of an active series whose next date has arrived as `missed` and stores the series' latest
  * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
- * stay virtual. A series that has ended leaves its last occurrence open.
+ * stay virtual. A series that has ended leaves its last occurrence open. A created occurrence takes the assignees of the
+ * series' current task, whichever occurrence is closed.
  */
 export async function closeMissedOccurrence(
   client: PoolClient,
@@ -105,6 +108,8 @@ export async function closeMissedOccurrence(
       previous.preset === "yearly")
       ? previous.preset
       : null;
+  const seriesTask =
+    series.itemId === itemId ? properties : (await getItemById(client, databaseId, series.itemId))?.properties;
   const created = await createItemWithClient(
     client,
     {
@@ -117,6 +122,7 @@ export async function closeMissedOccurrence(
         alarm: template.alarm,
         flagged: template.flagged,
         description: template.description,
+        ...(await carriedAssignees(client, seriesTask?.assignees)),
         status: "notDone",
         date: latest,
         seriesId: properties.seriesId,
@@ -124,7 +130,11 @@ export async function closeMissedOccurrence(
         recurrence: { preset, mode: series.mode, rule: series.rule },
       }),
     },
-    { allowedSystemKeys: ["seriesId", "occurrenceDate", "recurrence"], systemOwnerProcess: TASKS_MODULE_ID },
+    {
+      allowedSystemKeys: ["seriesId", "occurrenceDate", "recurrence"],
+      systemOwnerProcess: TASKS_MODULE_ID,
+      writer: TASK_SERIES_WRITER,
+    },
   );
   if (!preserveFuture) await moveTaskRecurrenceToItem(client, properties.seriesId, created.id, series.itemId);
 }

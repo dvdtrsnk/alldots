@@ -137,6 +137,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   (`moveTaskRecurrenceToItem`: the advance, including onto an open occurrence already stored, and the nightly rollover)
   each member's personal values of the previous task that the member has not set on the new one are copied to it, in the
   transaction of the move. A personal tenant keeps them as ordinary values of the template and the occurrences.
+- In a space an occurrence of a Tasks series that is created (by the advance, the nightly rollover or the materialize
+  route) takes those `assignees` of the series' current task (`task_recurrence.item_id`; in the advance the closed task)
+  who are still `active` members, or none (`tasks/carriedAssignees.ts`). The template does not hold them. The memberships
+  are held after the items and the `task_recurrence` row. A stored occurrence the series moves onto keeps its own
+  `assignees`, and a duplicate made by hand starts without any: it is a new task that a person assigns.
 - Dates and times are wall-clock values (an Event's in its zone) compared as text; a DST change there moves nothing.
 
 ### Event series and occurrences
@@ -985,8 +990,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `calendar_event_changed` summary per calendar when a pass has more than three. A change that leaves those fields as
   the Event already had them locally (the echo of a local edit) is not notified. The copy names the organizer unless
   it is one of the account's addresses or has no name. The dedupe instance is the kind plus the provider's etag (else
-  a hash of the snapshot), so a replay writes nothing new. The APNs payload carries `event_id` (not for a summary)
-  and `calendar_id`.
+  a hash of the snapshot), so a replay writes nothing new. The APNs payload carries `event_id` (not for a summary),
+  `calendar_id` and, for a change of a space Event (`calendar_change_overwritten` of the bound push), `space_id`: the
+  notification is in the member's personal tenant, the Event in that space.
 - **Invitations** (`syncedInvitations.ts`, `invitationRespondJob.ts`). In the apply batch that wrote its Event,
   after the batch's Event writes, a master or single Event the pass wrote or whose snapshot changed, whose organizer
   is not one of the account's addresses (`Mailboxes.addresses`, a password account's login name) and in which the account attends with
@@ -1345,7 +1351,8 @@ never locked by an Event trash (it must not wait for an open transcription match
 - Push hold: `findSleepMuteUntil` (`sleep/sleepMuteWindow.ts`) returns the wake time when `enabled` and `muteSemp`. A
   push inside the window (except `approvals`-category kinds) is re-enqueued as `notificationFanout` with key
   `notification-fanout-deferred:<id>:<wake ISO>`, `preserve_run_at`, run at the wake time
-  (`notifications/notificationFanoutJob.ts`). A failing sleep read sends anyway.
+  (`notifications/notificationFanoutJob.ts`). A notification resolved during the hold is not pushed at the wake time. A
+  failing sleep read sends anyway.
 - A `sleepNight:<night>` ref attached to a Semp message opens the settings, plans and that night's items for that one
   turn (`listSleepNightReadItemIds`); the prompt expands it only when `attachedThisTurn` or the project holds read on
   all three databases, otherwise `unavailable (no access)`. `loadSleepNights` requires REPEATABLE READ. The expansion

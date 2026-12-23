@@ -184,12 +184,16 @@ same generic catalog.
   The tenant deactivation signal (`alldots_tenant_status`) of a space, which `serve.ts` hands to
   `syncServer.closeTenant`, ends that space's delivery to every socket the same way and closes no socket.
 - A frame of a space carries `spaceId`; a frame of the personal tenant carries none. The binary document frames
-  have no room for one, and the client opened the document with its `spaceId`. In a space an `item`, `relation` or
-  `schema` invalidation of shared content reaches every member's sockets whatever member wrote it: the realtime hook
-  drops the writer's `userId` from it in a space scope (`realtimeHook.ts`), where in a personal tenant it narrows the
-  frame to the writer's sockets. An invalidation that names a member because their personal values changed
-  (`memberOnly` on the event) keeps the user and reaches that member alone, and so do the user-addressed scopes
-  (`approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts`, `account`) and the notification frames.
+  have no room for one, and the client opened the document with its `spaceId`. An `item`, `relation` or `schema`
+  invalidation of shared content reaches every socket of its tenant, whoever wrote it and whether or not the writing
+  scope carries a member: `wireRealtimeHooks` drops the writer's `userId` from it in spaces and in personal tenants
+  (`toRecipients`, `realtimeHook.ts`), while the process that wrote hears the event with the writer. An `item` one that
+  names a member because their personal values changed (`memberOnly` on the event) keeps the user and reaches that
+  member alone, and so do the user-addressed scopes (`approvalRequest`, `agentRuns`, `notificationPreferences`,
+  `badgeCounts`, `account`) and the notification frames.
+- The hooks of `wireRealtimeHooks` publish after the commit they announce, in the tenant of the writer's scope but
+  without its member, as *Requests in a space* of `tenancy-and-security.md` describes. A change of a member who was
+  removed or left right after it is therefore announced and logged like any other.
 - Inbound frames resolve inside the socket's tenant. `doc:open` looks up the document under RLS,
   doc-sync subscriptions are keyed by `tenantId:docId`, and agent watchers and deltas are matched on
   tenant (agent run watching is personal). `forwardNotification` re-checks the fetched row's `userId` against the

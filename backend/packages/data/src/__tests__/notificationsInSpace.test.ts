@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import http2 from "node:http2";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -25,6 +26,7 @@ import {
 import { resolveNotificationsBySource, visitNotification } from "../notifications/notificationsStore.js";
 import { writeNotification } from "../notifications/notify.js";
 import { BADGE_REFRESH_DELAY_MS, badgeRefreshJobKey, enqueueBadgeRefresh } from "../push/badgeRefreshEnqueue.js";
+import { sendApnsNotification } from "../push/apnsAdapter.js";
 import { handlePushBadgeRefreshTask } from "../push/pushBadgeRefreshJob.js";
 import { handlePushDismissTask } from "../push/pushDismissJob.js";
 import type { PushBadgeSenders, PushDismissSenders, PushSenders } from "../push/pushSenders.js";
@@ -33,7 +35,13 @@ import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
-import { leaveSpace } from "../tenancy/spaceMembers.js";
+import {
+  acceptSpaceInvitation,
+  declineSpaceInvitation,
+  inviteToSpace,
+  revokeSpaceInvitation,
+} from "../tenancy/spaceInvitations.js";
+import { leaveSpace, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -42,6 +50,7 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 
 interface Person {
   userId: string;
+  email: string;
   tenantId: string;
   webPushEndpoint: string;
   apnsToken: string;
@@ -62,10 +71,10 @@ let adminPool: Pool;
 let pool: Pool;
 let chokePoint: ChokePoint;
 
-async function newPerson(): Promise<Person> {
+async function newPerson(email = `${randomUUID()}@example.test`): Promise<Person> {
   const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
   const user = await createUser(adminPool, {
-    email: `${randomUUID()}@example.test`,
+    email,
     passwordHash: await hashPassword("s3cret-password"),
     tenantId,
     locale: "en",
@@ -89,7 +98,7 @@ async function newPerson(): Promise<Person> {
       apnsEnvironment: "sandbox",
     });
   });
-  return { userId: user.id, tenantId, webPushEndpoint, apnsToken };
+  return { userId: user.id, email, tenantId, webPushEndpoint, apnsToken };
 }
 
 async function newSpace(): Promise<Space> {
@@ -133,6 +142,29 @@ function notify(
     sourceId,
     transitionInstance: "1",
   });
+}
+
+function senders() {
+  return {
+    sendWebPush: vi.fn<PushSenders["sendWebPush"]>().mockResolvedValue({ outcome: "delivered" }),
+    sendApns: vi.fn<PushSenders["sendApns"]>().mockResolvedValue({ outcome: "delivered" }),
+  };
+}
+
+// A Friday noon, outside every night of the default sleep plans.
+const fridayNoon = () => new Date("2026-10-16T12:00:00+02:00");
+// The default plans put Saturday 02:00 (Europe/Prague) inside a night, and 09:00 after it.
+const saturdayNight = () => new Date("2026-10-17T02:00:00+02:00");
+const saturdayMorning = () => new Date("2026-10-17T09:00:00+02:00");
+
+const fanOut = (tenantId: string, notificationId: string, sending: PushSenders, now: () => Date): Promise<void> =>
+  runInTenant(tenantId, () => handleNotificationFanoutTask(pool, { notificationId }, { ...sending, now }));
+
+async function deliveriesOf(notificationId: string): Promise<number> {
+  const { rowCount } = await adminPool.query("SELECT 1 FROM push_deliveries WHERE notification_id = $1", [
+    notificationId,
+  ]);
+  return rowCount ?? 0;
 }
 
 async function unreadOf(person: Person): Promise<{ id: string; spaceId: string | null }[]> {
@@ -340,27 +372,12 @@ describe("the badge of a member", () => {
 });
 
 describe("the push of a notification written in a space", () => {
-  function senders() {
-    return {
-      sendWebPush: vi.fn<PushSenders["sendWebPush"]>().mockResolvedValue({ outcome: "delivered" }),
-      sendApns: vi.fn<PushSenders["sendApns"]>().mockResolvedValue({ outcome: "delivered" }),
-    };
-  }
-
-  // A Friday noon, outside every night of the default sleep plans.
-  const fridayNoon = () => new Date("2026-10-16T12:00:00+02:00");
-
-  const fanOut = (space: Space, notificationId: string, sending: PushSenders, now?: () => Date): Promise<void> =>
-    runInTenant(space.id, () =>
-      handleNotificationFanoutTask(pool, { notificationId }, { ...sending, ...(now ? { now } : {}) }),
-    );
-
   it("goes to the devices of the recipient only, names the space and sums the badge of all their tenants", async () => {
     const space = await newSpace();
     const id = await inSpace(space, (client) => notify(client, space.editor.userId));
     const sending = senders();
 
-    await fanOut(space, id, sending, fridayNoon);
+    await fanOut(space.id, id, sending, fridayNoon);
 
     expect(sending.sendWebPush.mock.calls.map(([target]) => target.endpoint)).toEqual([space.editor.webPushEndpoint]);
     expect(sending.sendApns.mock.calls.map(([target]) => target.deviceToken)).toEqual([space.editor.apnsToken]);
@@ -380,8 +397,8 @@ describe("the push of a notification written in a space", () => {
     const other = await inSpace(space, (client) => notify(client, space.viewer.userId));
     const sending = senders();
 
-    await fanOut(space, switchedOff, sending, fridayNoon);
-    await fanOut(space, other, sending, fridayNoon);
+    await fanOut(space.id, switchedOff, sending, fridayNoon);
+    await fanOut(space.id, other, sending, fridayNoon);
 
     expect(sending.sendWebPush.mock.calls.map(([target]) => target.endpoint)).toEqual([space.viewer.webPushEndpoint]);
   });
@@ -390,10 +407,8 @@ describe("the push of a notification written in a space", () => {
     const space = await newSpace();
     const id = await inSpace(space, (client) => notify(client, space.editor.userId));
     const sending = senders();
-    // The default plans put Saturday 02:00 (Europe/Prague) inside a night.
-    const asleep = new Date("2026-10-17T02:00:00+02:00");
 
-    await fanOut(space, id, sending, () => asleep);
+    await fanOut(space.id, id, sending, saturdayNight);
 
     expect(sending.sendWebPush).not.toHaveBeenCalled();
     // The job written with the notification and the deferred one both run in the space.
@@ -406,7 +421,7 @@ describe("the push of a notification written in a space", () => {
       { tenantId: space.id, payload: { notificationId: id } },
     ]);
 
-    await fanOut(space, id, sending, () => new Date("2026-10-17T09:00:00+02:00"));
+    await fanOut(space.id, id, sending, saturdayMorning);
     expect(sending.sendWebPush).toHaveBeenCalledTimes(1);
   });
 
@@ -416,10 +431,158 @@ describe("the push of a notification written in a space", () => {
     await runAsSystem("test", () => leaveSpace(pool, space.id, space.viewer.userId));
     const sending = senders();
 
-    await fanOut(space, id, sending, fridayNoon);
+    await fanOut(space.id, id, sending, fridayNoon);
 
     expect(sending.sendWebPush).not.toHaveBeenCalled();
     expect(sending.sendApns).not.toHaveBeenCalled();
+  });
+});
+
+describe("the push of a notification that was resolved before the job sends it", () => {
+  async function heldInvitation() {
+    const [owner, invitee] = [await newPerson(), await newPerson()];
+    const spaceId = await createSpace(pool, { ownerUserId: owner.userId, name: SPACE_NAME });
+    const invite = (role: "editor" | "viewer") =>
+      runAsSystem("test", () =>
+        inviteToSpace(pool, {
+          spaceId,
+          inviterUserId: owner.userId,
+          email: invitee.email,
+          role,
+          appBaseUrl: "https://app.example",
+          mailer: null,
+        }),
+      );
+    /** The invitation's notifications, oldest first; the invitation writes them after its commit, not awaited. */
+    const notifications = (count: number) =>
+      vi.waitFor(
+        async () => {
+          const { rows } = await adminPool.query<{ id: string; source_id: string; resolved: boolean; body: string }>(
+            `SELECT id, source_id, resolved_at IS NOT NULL AS resolved, body FROM notifications
+              WHERE user_id = $1 AND kind = 'space_invitation' ORDER BY created_at`,
+            [invitee.userId],
+          );
+          expect(rows).toHaveLength(count);
+          return rows;
+        },
+        { timeout: 10_000 },
+      );
+    await invite("editor");
+    const [notification] = await notifications(1);
+    if (!notification) throw new Error("The invitation wrote no notification");
+    const sending = senders();
+    await fanOut(invitee.tenantId, notification.id, sending, saturdayNight);
+    expect(sending.sendApns).not.toHaveBeenCalled();
+    expect(sending.sendWebPush).not.toHaveBeenCalled();
+    return { owner, invitee, spaceId, invite, notifications, notification, sending };
+  }
+  type Held = Awaited<ReturnType<typeof heldInvitation>>;
+
+  it.each([
+    {
+      answer: "revoked",
+      resolve: (held: Held) =>
+        revokeSpaceInvitation(pool, {
+          spaceId: held.spaceId,
+          actorUserId: held.owner.userId,
+          invitationId: held.notification.source_id,
+        }),
+    },
+    {
+      answer: "accepted",
+      resolve: (held: Held) => acceptSpaceInvitation(pool, held.notification.source_id, held.invitee.userId),
+    },
+    {
+      answer: "declined",
+      resolve: (held: Held) => declineSpaceInvitation(pool, held.notification.source_id, held.invitee.userId),
+    },
+  ])("sends nothing at the wake time for an invitation $answer during the night", async ({ resolve }) => {
+    const held = await heldInvitation();
+    await runAsSystem("test", () => resolve(held));
+    await vi.waitFor(async () => expect(await held.notifications(1)).toMatchObject([{ resolved: true }]), {
+      timeout: 10_000,
+    });
+
+    await fanOut(held.invitee.tenantId, held.notification.id, held.sending, saturdayMorning);
+
+    expect(held.sending.sendApns).not.toHaveBeenCalled();
+    expect(held.sending.sendWebPush).not.toHaveBeenCalled();
+    expect(await deliveriesOf(held.notification.id)).toBe(0);
+  });
+
+  it("sends an invitation that is still pending once at the wake time", async () => {
+    const held = await heldInvitation();
+
+    await fanOut(held.invitee.tenantId, held.notification.id, held.sending, saturdayMorning);
+
+    expect(held.sending.sendApns).toHaveBeenCalledTimes(1);
+    expect(held.sending.sendWebPush).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends an invitation renewed with another role during the night once, with the new role", async () => {
+    const held = await heldInvitation();
+    await held.invite("viewer");
+    const [superseded, renewed] = await held.notifications(2);
+    if (!superseded || !renewed) throw new Error("The renewal wrote no notification");
+    expect([superseded.resolved, renewed.resolved]).toEqual([true, false]);
+    expect(renewed.body).not.toBe(superseded.body);
+
+    for (const { id } of [superseded, renewed]) {
+      await fanOut(held.invitee.tenantId, id, held.sending, saturdayMorning);
+    }
+
+    for (const send of [held.sending.sendApns, held.sending.sendWebPush]) {
+      expect(send.mock.calls.map(([, payload]) => payload.body)).toEqual([renewed.body]);
+    }
+  });
+
+  it("retries no approval push to an owner who has handed the space over, and sends the new owner theirs", async () => {
+    const space = await newSpace();
+    const { requestId, notificationId } = await inSpace(space, async (client) => {
+      const run = await createAgentRun(client, { triggeredBy: "user", task: "approval", userId: space.owner.userId });
+      const request = await createPendingApprovalRequest(client, {
+        agentRunId: run.id,
+        toolName: "search_web",
+        riskClass: "unclassified",
+        payload: { mcpToolRegistrationId: randomUUID(), mcpServerItemId: randomUUID(), args: {} },
+        resourceSnapshot: { kind: "test", resourceId: "test", sha256: null },
+      });
+      return {
+        requestId: request.id,
+        notificationId: await writeNotification(client, {
+          userId: space.owner.userId,
+          kind: "approval_pending",
+          titleParams: { toolName: "search_web" },
+          linkHref: null,
+          sourceTable: "approval_requests",
+          sourceId: request.id,
+          transitionInstance: request.id,
+        }),
+      };
+    });
+    const failing = senders();
+    failing.sendApns.mockResolvedValue({ outcome: "transient-failure", error: "status 503" });
+    await expect(fanOut(space.id, notificationId, failing, fridayNoon)).rejects.toThrow("transient");
+
+    await runAsSystem("test", () =>
+      transferSpaceOwnership(pool, {
+        spaceId: space.id,
+        actorUserId: space.owner.userId,
+        newOwnerUserId: space.editor.userId,
+      }),
+    );
+    const retried = senders();
+    await fanOut(space.id, notificationId, retried, fridayNoon);
+    expect(retried.sendApns).not.toHaveBeenCalled();
+    expect(retried.sendWebPush).not.toHaveBeenCalled();
+
+    const { rows } = await adminPool.query<{ id: string }>(
+      "SELECT id FROM notifications WHERE user_id = $1 AND kind = 'approval_pending' AND source_id = $2",
+      [space.editor.userId, requestId],
+    );
+    expect(rows).toHaveLength(1);
+    for (const { id } of rows) await fanOut(space.id, id, retried, fridayNoon);
+    expect(retried.sendApns.mock.calls.map(([target]) => target.deviceToken)).toEqual([space.editor.apnsToken]);
   });
 });
 
@@ -573,7 +736,7 @@ describe("the assignment of a task", () => {
 
     expect(await assignedTo(space.owner.userId, task.id)).toEqual([]);
     expect(await assignedTo(space.editor.userId, task.id)).toEqual([
-      { title: expect.stringContaining("assigned you a task"), body: '"Plan"', link: `?page=task&id=${task.id}` },
+      { title: `${space.owner.email} assigned you a task`, body: '"Plan"', link: `?page=task&id=${task.id}` },
     ]);
   });
 
@@ -602,6 +765,99 @@ describe("the assignment of a task", () => {
     await patch([space.viewer.userId, space.editor.userId]);
     expect(await assignedTo(space.editor.userId, task.id)).toHaveLength(2);
     expect(await assignedTo(space.viewer.userId, task.id)).toHaveLength(1);
+  });
+
+  it("names a task without a name by the localized label", async () => {
+    const task = await asMember(space, space.owner, "owner", () =>
+      chokePoint.createItem({ databaseId: tasksDatabaseId, properties: { assignees: [space.editor.userId] } }),
+    );
+
+    expect(await assignedTo(space.editor.userId, task.id)).toMatchObject([{ body: '"unnamed"' }]);
+  });
+
+  describe("whose name is longer than a push can carry", () => {
+    const APNS_PAYLOAD_LIMIT_BYTES = 4096;
+    const HTTP_PAYLOAD_TOO_LARGE = 413;
+    let apnsPeer: http2.Http2Server;
+    const sessions = new Set<http2.ServerHttp2Session>();
+    const answered: number[] = [];
+
+    beforeAll(async () => {
+      apnsPeer = http2.createServer();
+      apnsPeer.on("session", (session) => {
+        sessions.add(session);
+        session.on("close", () => sessions.delete(session));
+      });
+      apnsPeer.on("stream", (stream) => {
+        let bytes = 0;
+        stream.on("data", (chunk: Buffer) => (bytes += chunk.length));
+        stream.on("end", () => {
+          const status = bytes > APNS_PAYLOAD_LIMIT_BYTES ? HTTP_PAYLOAD_TOO_LARGE : 200;
+          answered.push(status);
+          stream.respond({ ":status": status });
+          stream.end(status === 200 ? undefined : JSON.stringify({ reason: "PayloadTooLarge" }));
+        });
+      });
+      await new Promise<void>((resolve) => apnsPeer.listen(0, "127.0.0.1", resolve));
+    });
+
+    afterAll(async () => {
+      for (const session of sessions) session.destroy();
+      await new Promise<void>((resolve) => apnsPeer.close(() => resolve()));
+    });
+
+    it("keeps the name on the task, stores 120 whole characters of it and is pushed at the first attempt", async () => {
+      const name = "🎃".repeat(5000);
+      const longNamed = await newPerson(`${randomUUID()}@${`${"long".repeat(15)}.`.repeat(3)}test`);
+      await runAsSystem("test", () =>
+        withTransaction(pool, (client) => activateMembership(client, space.id, longNamed.userId, "editor")),
+      );
+
+      const task = await asMember(space, longNamed, "editor", () =>
+        chokePoint.createItem({ databaseId: tasksDatabaseId, properties: { name, assignees: [space.editor.userId] } }),
+      );
+
+      expect(task.properties.name).toBe(name);
+      expect(await assignedTo(space.editor.userId, task.id)).toEqual([
+        {
+          title: `${longNamed.email.slice(0, 120)} assigned you a task`,
+          body: `"${"🎃".repeat(120)}"`,
+          link: `?page=task&id=${task.id}`,
+        },
+      ]);
+
+      const address = apnsPeer.address();
+      if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
+      const connect = http2.connect.bind(http2);
+      vi.spyOn(http2, "connect").mockImplementation(() => connect(`http://127.0.0.1:${address.port}`));
+      const { privateKey } = generateKeyPairSync("ec", {
+        namedCurve: "prime256v1",
+        privateKeyEncoding: { type: "pkcs8", format: "pem" },
+        publicKeyEncoding: { type: "spki", format: "pem" },
+      });
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM notifications WHERE user_id = $1 AND source_id = $2",
+        [space.editor.userId, task.id],
+      );
+      const [notification] = rows;
+      if (!notification) throw new Error("The assignment wrote no notification");
+      await fanOut(
+        space.id,
+        notification.id,
+        {
+          ...senders(),
+          sendApns: (target, payload) =>
+            sendApnsNotification(target, payload, {
+              teamId: "team-1",
+              keyId: "key-1",
+              privateKey,
+              topic: "com.example.app",
+            }),
+        },
+        fridayNoon,
+      );
+      expect(answered).toEqual([200]);
+    });
   });
 
   it("writes none for an assignee a write refuses", async () => {

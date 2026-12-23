@@ -447,7 +447,10 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   `active`, fails it with the same 404, and a change of state or role waits for a `withTransaction` or `pool.query` transaction that holds the row. In a request of an
   `owner` route, whose scope says so, a re-read role other than `owner` fails it with 403 `space_owner_required`. The session of
   `pool.connect()` runs no transaction of its own, so its read holds the row for one statement only. A scope without a
-  member (personal requests, system work, queue jobs) opens transactions as before.
+  member (personal requests, system work, queue jobs) opens transactions as before. The realtime publish that follows a
+  commit runs in the same tenant without the member (`publishWithoutMember`, `realtime/src/wireHooks.ts`): the write it
+  announces is committed, so a membership that ended since then must not stop it. It takes the tenant from the scope,
+  never from the message.
 - **Viewers.** A `viewer` is refused twice: at the route (`write` routes, before the body) and in the choke point,
   where the entry points of item create, update, trash, restore and purge, relation writes, value-link changes, document
   updates and creation, blob row writes and every database, property, option and view write throw 403
@@ -485,12 +488,17 @@ decides what is pushed is always their own, read in their personal tenant.
 - **Push.** The fanout of a notification of a space runs in the space and sends only while the recipient is an `active`
   member. It reads the recipient's preferences and sleep mute window in their personal tenant, so a category the
   recipient switched off or a sleep window holds the push back as for a personal notification; a held push is
-  re-enqueued in the space. The payload names the space (`space.id`, `space.name`; `space_id` and `space_name` in the
-  APNs body, `spaceId` and `spaceName` in the Web Push body). A dismissal reaches the devices of its recipient only
-  while they are an `active` member of the space of the job.
+  re-enqueued in the space. A notification that is resolved when a run of the job reads it is not pushed, in a space and
+  in a personal tenant alike, whether the run is the first, a held or a retried one. The payload names the space
+  (`space.id`, `space.name`; `space_id` and `space_name` in the APNs body, `spaceId` and `spaceName` in the Web Push
+  body). A calendar change of a space Event is written in the personal tenant of the member whose calendar the Event is
+  bound to; its APNs body names the Event's space in `space_id` too. A dismissal reaches the devices of its recipient
+  only while they are an `active` member of the space of the job.
 - **Assignment.** A Tasks write in a space that adds users to `assignees` writes `task_assigned` (category `reminders`,
   push) in the same transaction for each added member other than the writer, linking to the task. A write without an
-  acting user writes none.
+  acting user writes none. An occurrence of a series the Tasks module stores (`TASK_SERIES_WRITER`) carries over the
+  assignees of the series' current task, which is no new assignment: it writes none, whoever completed or stored the
+  occurrence. The title and body hold at most 120 characters of the assigner's and of the task's name.
 - **Reminders.** `GET /api/calendar/reminders` serves the space form (`read`): each member's own personal values of
   alert, travel time, notifications and alarm, and their own `notify` value of the space calendar, decide what they are
   reminded of. The resync job of a space sends its silent push to the `active` iOS registrations of every `active`
