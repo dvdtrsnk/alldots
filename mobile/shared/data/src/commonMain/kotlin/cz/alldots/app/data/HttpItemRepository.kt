@@ -208,6 +208,7 @@ internal class HttpItemRepository(
         is ItemChange.WontDo,
         is ItemChange.Description,
         is ItemChange.Place,
+        is ItemChange.Url,
         is ItemChange.Flagged,
         is ItemChange.Reminder,
         is ItemChange.Reschedule,
@@ -222,6 +223,7 @@ internal class HttpItemRepository(
         ItemChange.SkipOccurrence ->
             items.send(HttpMethod.Post, "/api/tasks/${item.id}/recurrence/skip").ignoreBody()
         is ItemChange.Project -> writes.setRelation(item.id, WorkKeys.PROJECT, change.projectId)
+        is ItemChange.Calendar -> writes.setRelation(item.id, WorkKeys.CALENDAR, change.calendarId)
         is ItemChange.Parent -> writes.setRelation(item.id, WorkKeys.PARENT, change.parentId)
         is ItemChange.AddPerson -> writes.addRelation(item.id, WorkKeys.PEOPLE, change.personId)
         is ItemChange.RemovePerson -> writes.removeRelation(item.id, WorkKeys.PEOPLE, change.personId)
@@ -252,6 +254,7 @@ private fun ItemChange.ownProperties(kind: ItemKind): JsonObject? =
         ?: (this as? ItemChange.Reminder)?.properties(kind)
 
 /** The properties a change of an item of [kind] writes; an end day only exists on an event. */
+@Suppress("CyclomaticComplexMethod") // One branch per change.
 private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
     when (this) {
         is ItemChange.Title -> mapOf(WorkKeys.NAME to JsonPrimitive(text))
@@ -259,6 +262,7 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
         is ItemChange.WontDo -> mapOf(WorkKeys.STATUS to JsonPrimitive("wontDo"))
         is ItemChange.Description -> mapOf(WorkKeys.DESCRIPTION to JsonPrimitive(text))
         is ItemChange.Place -> mapOf(WorkKeys.PLACE to JsonPrimitive(text))
+        is ItemChange.Url -> mapOf(WorkKeys.URL to text.ifEmpty { null }.toJson())
         is ItemChange.Flagged -> mapOf(WorkKeys.FLAGGED to JsonPrimitive(flagged))
         is ItemChange.Reminder -> mapOf(
             WorkKeys.NOTIFICATIONS to JsonPrimitive(reminder != TaskReminder.OFF),
@@ -274,6 +278,7 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
         is ItemChange.SeriesEnd,
         ItemChange.SkipOccurrence,
         is ItemChange.Project,
+        is ItemChange.Calendar,
         is ItemChange.Parent,
         is ItemChange.AddPerson,
         is ItemChange.RemovePerson,
@@ -320,7 +325,7 @@ private fun Schedule.properties(kind: ItemKind): Map<String, JsonElement> = buil
 private const val SERIES_ROWS = 50
 
 /** An occurrence of a series that is not a stored row yet, named `series@YYYY-MM-DD` as the calendar names it. */
-private data class SeriesOccurrence(val seriesId: String, val day: CalendarDay) {
+internal data class SeriesOccurrence(val seriesId: String, val day: CalendarDay) {
 
     /** [series] as this occurrence: under its id, on its day, a last day kept as far from the first. */
     fun of(series: WorkItem): WorkItem {

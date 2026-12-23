@@ -1,7 +1,7 @@
 import Foundation
 
 /// One project of a space, by its ids.
-public struct MailSpaceProjectRef: Equatable, Hashable, Sendable {
+public struct MailSpaceProjectRef: Equatable, Hashable, Codable, Sendable {
 
     public let spaceId: String
     public let projectId: String

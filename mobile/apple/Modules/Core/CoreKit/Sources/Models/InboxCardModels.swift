@@ -181,6 +181,8 @@ public struct InboxGroup: Equatable, Sendable, Identifiable {
 public struct InboxOrigin: Equatable, Sendable {
 
     public let kind: InboxOriginKind
+    /// The Inbox item of a capture.
+    public let itemId: String?
     public let text: String?
     public let date: String?
     public let time: String?
@@ -196,6 +198,7 @@ public struct InboxOrigin: Equatable, Sendable {
 
     public init(
         kind: InboxOriginKind,
+        itemId: String? = nil,
         text: String? = nil,
         date: String? = nil,
         time: String? = nil,
@@ -209,6 +212,7 @@ public struct InboxOrigin: Equatable, Sendable {
         attachments: [InboxAttachment] = []
     ) {
         self.kind = kind
+        self.itemId = itemId
         self.text = text
         self.date = date
         self.time = time

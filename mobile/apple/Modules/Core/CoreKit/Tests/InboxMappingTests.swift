@@ -77,6 +77,7 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertEqual(mapped.phase, .invalid)
         XCTAssertEqual(mapped.approvable, .missingFields)
         XCTAssertEqual(mapped.origin?.kind, .capture)
+        XCTAssertEqual(mapped.origin?.itemId, "i1")
         XCTAssertEqual(mapped.origin?.text, "Send the invoice")
         XCTAssertEqual(mapped.origin?.typeEmoji, "T")
         XCTAssertEqual(mapped.targets, ["Tasks"])
@@ -216,6 +217,13 @@ final class InboxMappingTests: XCTestCase {
         XCTAssertTrue(SharedInboxScreenModel.action(.openResult) is SharedSDK.InboxActionOpenResult)
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissResult) is SharedSDK.InboxActionDismissResult)
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissProblem) is SharedSDK.InboxActionDismissProblem)
+        let decide = SharedInboxScreenModel.action(.decide(cardId: "b", approve: true)) as? SharedSDK.InboxActionDecide
+        XCTAssertEqual(decide?.cardId, "b")
+        XCTAssertEqual(decide?.approve, true)
+        let find = SharedInboxScreenModel.action(.findResult(cardId: "b"))
+        XCTAssertEqual((find as? SharedSDK.InboxActionFindResult)?.cardId, "b")
+        let show = SharedInboxScreenModel.action(.show(cardId: "b"))
+        XCTAssertEqual((show as? SharedSDK.InboxActionShow)?.cardId, "b")
         XCTAssertTrue(SharedInboxScreenModel.action(.dismissKept) is SharedSDK.InboxActionDismissKept)
         XCTAssertTrue(SharedInboxScreenModel.action(.closeDestinations) is SharedSDK.InboxActionCloseDestinations)
         let reset = SharedInboxScreenModel.action(.reset(cardId: "a"))
@@ -261,16 +269,5 @@ final class InboxMappingTests: XCTestCase {
                 as? SharedSDK.InboxActionToggle
         )
         XCTAssertEqual(toggle.choiceId, "p")
-    }
-
-    @MainActor
-    func testTheOpenItemEffectKeepsTheItemAndItsDatabase() {
-        let effect = SharedSDK.InboxEffectOpenItem(databaseKey: "tasks", itemId: "t1", spaceId: "s1")
-        XCTAssertEqual(
-            SharedInboxScreenModel.effect(effect),
-            .openItem(databaseKey: "tasks", itemId: "t1", spaceId: "s1")
-        )
-        let bare = SharedSDK.InboxEffectOpenItem(databaseKey: nil, itemId: "x", spaceId: nil)
-        XCTAssertEqual(SharedInboxScreenModel.effect(bare), .openItem(databaseKey: nil, itemId: "x", spaceId: nil))
     }
 }

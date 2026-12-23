@@ -6,6 +6,7 @@ import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.singleLineTitle
 
@@ -25,6 +26,9 @@ internal class TaskWrite(
     val optimistic: (WorkItem) -> WorkItem,
 )
 
+/** A task of the screen's own list, not one a space shows below it: a drag neither moves among those nor numbers them. */
+private val isOwn: (WorkItem) -> Boolean = { it.tenant == Tenant.Personal }
+
 /**
  * The writes [this] asks for: those of the new place and parent of a dragged task and of the tasks of its day on
  * [today], read against the shown [groups], or the one [taskWrite] names.
@@ -35,7 +39,8 @@ internal fun TasksAction.taskWrites(
     groups: List<TaskGroup>,
     today: IsoDate?,
 ): List<TaskWrite> = when {
-    this is TasksAction.MoveTask -> today?.let { writes(loaded, groups, it) }.orEmpty()
+    this is TasksAction.MoveTask -> today?.let { writes(loaded.filter(isOwn), groups, it) }.orEmpty()
+    this is TasksAction.MoveTasks -> today?.let { writes(loaded.filter(isOwn), groups, it) }.orEmpty()
     this is TasksAction.Batch -> actions.flatMap { it.taskWrites(loaded, projects, groups, today) }
     else -> listOfNotNull(taskWrite(loaded, projects, groups))
 }
@@ -60,7 +65,8 @@ internal fun TasksAction.taskWrite(
         ?.rows?.indentTarget(taskId)
         ?.let { target -> loaded.named(taskId)?.parentWrite(EntityRef(target.id, target.title)) }
     is TasksAction.OutdentTask -> loaded.named(taskId)?.outdentWrite(loaded)
-    is TasksAction.MoveTask, is TasksAction.DeleteTask, is TasksAction.Batch,
+    is TasksAction.MoveTask, is TasksAction.MoveTasks, is TasksAction.DeleteTask, is TasksAction.DeleteTasks,
+    is TasksAction.Batch,
     is TasksAction.SelectTab, TasksAction.ToggleHideDone, is TasksAction.SetProject, is TasksAction.SetFlaggedOnly,
     is TasksAction.SetHabitsOnly, is TasksAction.SetIncludeSubprojects, TasksAction.ClearFilters, TasksAction.Retry,
     TasksAction.Refresh,
@@ -71,7 +77,7 @@ internal fun TasksAction.taskWrite(
 internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }
 
 private fun WorkItem.toggleDoneWrite(): TaskWrite {
-    val done = status == TaskStatus.NOT_DONE || status == TaskStatus.MISSED
+    val done = finishesOnTick
     return TaskWrite(
         this,
         ItemChange.Done(done),

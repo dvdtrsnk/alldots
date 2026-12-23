@@ -36,6 +36,7 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.Frame
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -47,15 +48,14 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.ContinuationInterceptor
 import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -173,7 +173,14 @@ class AppModuleSwitchScreensLiveSDKTest {
     private val closers = mutableListOf<() -> Unit>()
     private val watching = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    /**
+     * Runs [test] with its own thread as the main one, as in the apps: what a screen does and what the server answers
+     * take turns there.
+     */
+    private fun onMain(test: suspend CoroutineScope.() -> Unit) = runBlocking {
+        Dispatchers.setMain(coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
+        test()
+    }
 
     @AfterTest fun tearDown() {
         watching.cancel()
@@ -228,7 +235,7 @@ class AppModuleSwitchScreensLiveSDKTest {
     }
 
     @Test fun `the open profile shows the new trash count after each switch of Books and an older read is dropped`() =
-        runBlocking<Unit> {
+        onMain {
             val sdk = HomeSDK(sessionStorage = storage).owned()
             val profile = sdk.account.profileViewModel().owned()
             val settings = sdk.account.appModulesSettingsViewModel().owned()
@@ -254,7 +261,7 @@ class AppModuleSwitchScreensLiveSDKTest {
         }
 
     @Test fun `an appModules frame reloads the open profile with the trash count the server holds then`() =
-        runBlocking<Unit> {
+        onMain {
             val sdk = HomeSDK(sessionStorage = storage).owned()
             val profile = sdk.account.profileViewModel().owned()
             profile.showingTrash(TRASH_WITH_BOOKS)
@@ -276,7 +283,7 @@ class AppModuleSwitchScreensLiveSDKTest {
         }
 
     @Test fun `switching Books off here closes its collection and item and leaves those of Projects`() =
-        runBlocking<Unit> {
+        onMain {
             val sdk = HomeSDK(sessionStorage = storage).owned()
             val settings = sdk.account.appModulesSettingsViewModel().owned()
             val books = sdk.collections.collectionViewModel(BOOKS_BY_ID).owned()
@@ -313,7 +320,7 @@ class AppModuleSwitchScreensLiveSDKTest {
             assertEquals(emptyList(), project.effects.toList())
         }
 
-    @Test fun `an appModules frame closes the collection and item of Books that are open`() = runBlocking<Unit> {
+    @Test fun `an appModules frame closes the collection and item of Books that are open`() = onMain {
         val sdk = HomeSDK(sessionStorage = storage).owned()
         val books = sdk.collections.collectionViewModel(BOOKS_BY_ID).owned()
         val book = sdk.collections.itemViewModel("b1", "books").owned()
@@ -343,7 +350,7 @@ class AppModuleSwitchScreensLiveSDKTest {
     }
 
     @Test fun `a collection of Books opened by its id leaves when Books goes off while its schema read is held`() =
-        runBlocking<Unit> {
+        onMain {
             val sdk = HomeSDK(sessionStorage = storage).owned()
             val settings = sdk.account.appModulesSettingsViewModel().owned()
             settings.showing(books = true)
@@ -369,7 +376,7 @@ class AppModuleSwitchScreensLiveSDKTest {
         }
 
     @Test fun `a collection of Books opened while Books is on stays when Movies is switched off`() =
-        runBlocking<Unit> {
+        onMain {
             val sdk = HomeSDK(sessionStorage = storage).owned()
             val settings = sdk.account.appModulesSettingsViewModel().owned()
             val books = sdk.collections.collectionViewModel(CollectionTarget.Whole("books", null)).owned()

@@ -21,40 +21,37 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     /// Opens the wake settings from the sleep sheet of the Calendar. It needs a signed-in session, which a fresh
-    /// simulator does not have, so it is skipped there and runs on a simulator that is signed in to a server.
+    /// simulator does not have, so it is skipped there and runs on a simulator that is signed in to a server. The
+    /// system's tab buttons expose no identifier to XCUITest, so the Calendar is the tab bar's second button, and the
+    /// sleep calendar's button is told from the other calendars' by its label, as its identifier holds a server id.
     @MainActor
     func testTheWakeSettingsOpenFromTheSleepSheet() throws {
         let app = XCUIApplication()
         app.launchSignedIn()
-        let calendarTab = app.descendants(matching: .any)[AppIdentifiers.calendarTab].firstMatch
-        try XCTSkipUnless(calendarTab.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
+        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
+        try XCTSkipUnless(profile.waitForExistence(timeout: 15), "The app is signed out, so it has no sleep sheet")
+        let calendarTab = app.tabBars.firstMatch.buttons.element(boundBy: 1)
+        XCTAssertTrue(calendarTab.waitForExistence(timeout: 10), "The tab bar must offer the Calendar")
         calendarTab.tap()
         let calendars = app.descendants(matching: .any)["calendar.calendars"].firstMatch
         XCTAssertTrue(calendars.waitForExistence(timeout: 10), "The Calendar must offer its calendars")
         calendars.tap()
-        // A calendar's buttons carry its id, which the sleep calendar has no fixed one of, so its row is found by name.
-        let sleepToggle = app.buttons
-            .matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendars.toggle.", "Spánek"
-            ))
-            .firstMatch
-        XCTAssertTrue(sleepToggle.waitForExistence(timeout: 10), "The calendars must list the sleep calendar")
-        let sleepInfo = app.descendants(matching: .any)[
-            sleepToggle.identifier.replacingOccurrences(of: "calendars.toggle.", with: "calendars.info.")
-        ].firstMatch
-        XCTAssertTrue(sleepInfo.waitForExistence(timeout: 10), "The sleep calendar must offer its sheet")
-        // The last row lies under the Semp bubble until the sheet is scrolled.
-        for _ in 0..<3 where !sleepInfo.isHittable {
-            app.swipeUp()
-        }
+        let anyInfo = NSPredicate(format: "identifier BEGINSWITH %@", "calendars.info.")
+        let infos = app.descendants(matching: .any).matching(anyInfo)
+        XCTAssertTrue(infos.firstMatch.waitForExistence(timeout: 10), "The calendars must offer their details")
+        let sleepLabels = ["Set up sleep and alarm", "Nastavit spánek a budík"]
+        let sleepInfo = infos.matching(NSPredicate(format: "label IN %@", sleepLabels)).firstMatch
+        Self.scrollToFind(sleepInfo, in: app)
+        XCTAssertTrue(sleepInfo.exists, "The sleep calendar must offer its sheet")
         sleepInfo.tap()
 
         let wakeSettings = app.descendants(matching: .any)[SleepIdentifiers.wakeSettings].firstMatch
-        // The row lies in the alarm section, below the first screen of the form.
-        for _ in 0..<5 where !wakeSettings.waitForExistence(timeout: 3) || !wakeSettings.isHittable {
-            app.swipeUp()
-        }
-        XCTAssertTrue(wakeSettings.waitForExistence(timeout: 10), "The sleep sheet must offer the wake settings")
+        XCTAssertTrue(
+            app.descendants(matching: .any)[SleepIdentifiers.screen].firstMatch.waitForExistence(timeout: 10),
+            "The sleep sheet must open"
+        )
+        Self.scrollToFind(wakeSettings, in: app)
+        XCTAssertTrue(wakeSettings.exists, "The sleep sheet must offer the wake settings")
         wakeSettings.tap()
 
         let screen = app.descendants(matching: .any)[SleepIdentifiers.wakeScreen].firstMatch
@@ -85,8 +82,9 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     /// The profile sheet's debug menu offers the deployments the app signs in to, the choice the sign-in form's hidden
-    /// menu offers too, and a session signed in to the test server has that server's deployment, the preview, chosen.
-    /// It needs the test server of the runner, so it is skipped without one.
+    /// menu offers too: production, development and the preview, exactly one of them chosen. A session signed in to
+    /// the test server has that server's deployment, the preview, chosen. It needs the test server of the runner, so
+    /// it is skipped without one.
     @MainActor
     func testTheDebugMenuOfTheProfileSheetOffersTheDeployments() throws {
         try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
@@ -290,6 +288,14 @@ final class SmokeFlowTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    /// Swipes the list up until `row` can be tapped, at most ten times: a list makes its rows as they come on screen.
+    @MainActor
+    private static func scrollToFind(_ row: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<10 where !(row.exists && row.isHittable) {
+            app.swipeUp()
+        }
+    }
+
     /// The day `offset` days from today on this device, `YYYY-MM-DD`.
     private static func day(_ offset: Int) -> String {
         let formatter = DateFormatter()

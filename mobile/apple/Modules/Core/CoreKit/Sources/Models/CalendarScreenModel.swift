@@ -237,6 +237,8 @@ public struct CalendarDrag: Equatable, Sendable {
 
     public let itemId: String
     public let date: String
+    /// The last day of an item that ends on a later day than `date`.
+    public let endDate: String?
     public let allDay: Bool
     public let startMinutes: Int?
     public let endMinutes: Int?
@@ -251,10 +253,12 @@ public struct CalendarDrag: Equatable, Sendable {
         startMinutes: Int?,
         endMinutes: Int?,
         intoEventId: String?,
-        committing: Bool
+        committing: Bool,
+        endDate: String? = nil
     ) {
         self.itemId = itemId
         self.date = date
+        self.endDate = endDate
         self.allDay = allDay
         self.startMinutes = startMinutes
         self.endMinutes = endMinutes

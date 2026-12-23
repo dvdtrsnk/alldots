@@ -3,31 +3,30 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.InboxSpaceRefusal
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxDecided
-import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxSpaceConfirmation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The decisions on the top card: approve it or discard it. A decision waits for the writes before it and then goes to
- * the server on the card they left; the card leaves the stack only when the decision was taken. An approval into a
- * space goes out only while the card still has the destination it was approved with, and why the server refused it is
- * said on the card, which stays. When its answer does not arrive the server may still have carried it out, so the next
- * decision on that card asks the server first, a personal approval and a discard included, and [InboxSettleFlow] asks
- * again once the card left the stack. A personal approval the server does not answer either is then taken like any
- * other, on the device when there is no connection: a server that had already confirmed the card answers it as it is.
- * It refuses to discard such a card, so a discard without its answer fails and the card stays.
+ * The decisions on a card, the top one or the one an action names: approve it or discard it. A decision waits for the
+ * writes before it and then goes to the server on the card they left; the card leaves the stack only when the
+ * decision was taken. An approval into a space goes out only while the card still has the destination it was approved
+ * with, and why the server refused it is said on the card, which stays. When its answer does not arrive the server
+ * may still have carried it out, so the next decision on that card asks the server first, a personal approval and a
+ * discard included, and [InboxSettleFlow] asks again once the card left the stack. A personal approval the server
+ * does not answer either is then taken like any other, on the device when there is no connection: a server that had
+ * already confirmed the card answers it as it is. It refuses to discard such a card, so a discard without its answer
+ * fails and the card stays.
  */
 internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     private val model = context.model
 
     fun handle(action: InboxAction) {
         when (action) {
-            InboxAction.Approve -> decide(approve = true)
-            InboxAction.Reject -> decide(approve = false)
-            InboxAction.OpenResult -> openResult()
-            InboxAction.DismissResult -> context.render { it.copy(result = null) }
+            InboxAction.Approve -> decide(model.cards.firstOrNull(), approve = true)
+            InboxAction.Reject -> decide(model.cards.firstOrNull(), approve = false)
+            is InboxAction.Decide -> decide(model.card(action.cardId), action.approve)
             InboxAction.DismissProblem ->
                 context.render { it.copy(problem = null, problemFailure = null, changedItem = null) }
             InboxAction.DismissKept -> context.render { it.copy(kept = emptyList()) }
@@ -35,18 +34,18 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         }
     }
 
-    private fun decide(approve: Boolean) {
-        val top = model.cards.firstOrNull()?.takeUnless { context.host.state.busy } ?: return
-        val destination = model.destinations[top.id].takeIf { approve }
-        if (approve) model.refusals.remove(top.id)
-        if (destination != null || model.mayBeConfirmed(top)) {
-            askServer(InboxConfirming(top.id, destination, approve))
+    private fun decide(target: InboxCard?, approve: Boolean) {
+        if (target == null || context.host.state.busy) return
+        val destination = model.destinations[target.id].takeIf { approve }
+        if (approve) model.refusals.remove(target.id)
+        if (destination != null || model.mayBeConfirmed(target)) {
+            askServer(InboxConfirming(target.id, destination, approve))
             return
         }
         context.start()
         context.host.scope.launch {
             model.lock.withLock {
-                val card = model.card(top.id)
+                val card = model.card(target.id)
                 if (card == null) context.ended() else take(card, approve)
             }
         }
@@ -154,16 +153,11 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
             return
         }
         model.remove(cardId)
-        model.decisions.addLast(InboxDecision(cardId, approved, inSpace || decided.outcome?.spaceId != null))
+        val intoSpace = inSpace || decided.outcome?.spaceId != null
+        model.decisions.addLast(InboxDecision(cardId, approved, intoSpace, final = decided.isFinal))
         if (approved) model.handled += 1 else model.dropped += 1
         val shown = decided.outcome?.takeIf { approved }
         context.ended { it.copy(result = shown?.toResult(model.spaces)) }
-    }
-
-    private fun openResult() {
-        val result = context.host.state.result
-        result?.itemId?.let { context.host.emit(InboxEffect.OpenItem(result.databaseKey, it, result.spaceId)) }
-        context.render { it.copy(result = null) }
     }
 }
 
@@ -173,12 +167,3 @@ private fun InboxModel.lostDestination(card: InboxCard, attempt: InboxConfirming
     card.space == null -> InboxSpaceRefusal.NOT_FOR_SPACE
     else -> InboxSpaceRefusal.NOT_FOUND
 }
-
-/** What the notice after an approval shows; [spaces] name the space it went into. */
-internal fun InboxOutcome.toResult(spaces: List<ShareSpace>) = InboxResultState(
-    label = label,
-    databaseKey = databaseKey,
-    itemId = itemId,
-    spaceId = spaceId,
-    spaceName = spaces.firstOrNull { it.id == spaceId }?.name,
-)

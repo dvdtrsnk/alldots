@@ -63,8 +63,8 @@ data class TaskRow(
     val canOutdent: Boolean = false,
 )
 
-/** A task just moved to the trash, which the person can still bring back. */
-data class DeletedTask(val id: String, val title: String)
+/** A task just moved to the trash, which the person can still bring back, the first of [count] deleted together. */
+data class DeletedTask(val id: String, val title: String, val count: Int = 1)
 
 data class TaskGroup(val kind: TaskSectionKind, val rows: List<TaskRow>)
 

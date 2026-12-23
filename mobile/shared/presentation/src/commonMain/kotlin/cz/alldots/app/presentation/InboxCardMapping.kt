@@ -65,6 +65,7 @@ internal fun InboxModel.destinationPicker(): InboxDestinationPicker? = picking?.
 private fun InboxOrigin.toState(): InboxOriginState = when (this) {
     is InboxOrigin.Capture -> InboxOriginState(
         kind = InboxOriginKind.CAPTURE,
+        itemId = itemId,
         text = text,
         date = date,
         time = time,
@@ -79,6 +80,7 @@ private fun InboxOrigin.toState(): InboxOriginState = when (this) {
     )
     is InboxOrigin.Transcript -> InboxOriginState(
         kind = InboxOriginKind.TRANSCRIPT,
+        itemId = null,
         text = null,
         date = date,
         time = null,
@@ -93,6 +95,7 @@ private fun InboxOrigin.toState(): InboxOriginState = when (this) {
     )
     is InboxOrigin.Run -> InboxOriginState(
         kind = InboxOriginKind.RUN,
+        itemId = null,
         text = null,
         date = null,
         time = null,

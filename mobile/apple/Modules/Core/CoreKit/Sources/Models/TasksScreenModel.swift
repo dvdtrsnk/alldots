@@ -1,7 +1,7 @@
 import Foundation
 
 /// The lists of the Tasks screen; `assignedToMe` is the one of a shared space, beside `all`.
-public enum TasksTab: Equatable, Hashable, Sendable, CaseIterable {
+public enum TasksTab: Equatable, Hashable, Codable, Sendable, CaseIterable {
 
     case today
     case planned
@@ -21,7 +21,7 @@ public enum TaskSectionKind: Equatable, Hashable, Sendable {
 }
 
 /// Where the Tasks screen starts: a tab and, for the list a project links to, a filter.
-public struct TasksStart: Equatable, Hashable, Sendable {
+public struct TasksStart: Equatable, Hashable, Codable, Sendable {
 
     public let tab: TasksTab
     public let hideDone: Bool
@@ -152,15 +152,17 @@ public struct TaskRow: Equatable, Sendable, Identifiable {
     }
 }
 
-/// A task just moved to the trash, which the person can still bring back.
+/// A task just moved to the trash, which the person can still bring back; the first of `count` deleted together.
 public struct DeletedTask: Equatable, Sendable {
 
     public let id: String
     public let title: String
+    public let count: Int
 
-    public init(id: String, title: String) {
+    public init(id: String, title: String, count: Int = 1) {
         self.id = id
         self.title = title
+        self.count = count
     }
 }
 
@@ -342,6 +344,8 @@ public enum TasksAction: Equatable, Sendable {
     case flag(taskId: String, flagged: Bool)
     /// Moves the task, with every task below it, to the trash; it is offered back for a moment.
     case delete(taskId: String)
+    /// Moves the tasks, each with every task below it, to the trash as one gesture, which one undo takes back.
+    case deleteAll(taskIds: [String])
     /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back.
     indirect case batch([TasksAction])
     /// Makes the task a subtask of the task shown above it on its level.
@@ -361,6 +365,12 @@ public enum TasksAction: Equatable, Sendable {
         afterTaskId: String?,
         beforeTaskId: String?,
         ontoTaskId: String?
+    )
+    /// The tasks dragged together, in the order they are shown, to one place as `moveTask` says; one undo takes the
+    /// whole move back.
+    case moveTasks(
+        taskIds: [String], section: TaskSectionKind,
+        afterTaskId: String?, beforeTaskId: String?, ontoTaskId: String?
     )
     /// A new task; a blank title adds nothing and a start time without a day is dropped. With `openDetails` the
     /// details of the created task open once it is stored.

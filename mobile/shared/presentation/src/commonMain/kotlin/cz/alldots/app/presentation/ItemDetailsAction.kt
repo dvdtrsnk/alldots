@@ -76,17 +76,14 @@ sealed interface ItemDetailsAction {
     /** Assigns a task of a space to exactly these members, from the member picker; an empty list assigns none. */
     data class SetAssignees(val userIds: List<String>) : ItemDetailsAction
 
-    /** The member's own alert before an event of a space, in minutes; `null` for none. */
-    data class SetAlert(val minutes: Int?) : ItemDetailsAction
-
-    /** The member's own travel time before an event of a space, in minutes; `null` for none. */
-    data class SetTravel(val minutes: Int?) : ItemDetailsAction
+    /** What only the member has of an event of a space. */
+    sealed interface OwnOfEvent : ItemDetailsAction
 
     /** The member's own answer to an event of a space; `null` takes it back. */
-    data class SetResponse(val response: EventResponse?) : ItemDetailsAction
+    data class SetResponse(val response: EventResponse?) : OwnOfEvent
 
     /** The member's private note on an event of a space. */
-    data class SetPrivateNote(val text: String) : ItemDetailsAction
+    data class SetPrivateNote(val text: String) : OwnOfEvent
 
     /** Puts the item of a space in the member's day or takes it out, as the member's `timelineVisibility`. */
     data class SetInMyDay(val on: Boolean) : ItemDetailsAction
@@ -96,6 +93,27 @@ sealed interface ItemDetailsAction {
 
     /** Makes the project or the people follow their source again. */
     data class Relink(val value: LinkedValue) : ItemDetailsAction
+
+    /**
+     * A new start of an event on [date], at [time] (`HH:mm`) unless it is `null`; the event lasts as long as it did,
+     * past midnight and over days too.
+     */
+    data class SetStart(val date: String, val time: String?) : ItemDetailsAction
+
+    /** A new end of an event on [date], at [time] unless it is `null`; it stays after the start. */
+    data class SetEnd(val date: String, val time: String?) : ItemDetailsAction
+
+    /** The minutes before its start an event alerts; `null` is no alert. In a space the value is the member's own. */
+    data class SetAlert(val minutes: Int?) : ItemDetailsAction
+
+    /** The minutes of travel before an event; `null` is none. In a space the value is the member's own. */
+    data class SetTravel(val minutes: Int?) : ItemDetailsAction
+
+    /** The link of an event; empty is none. */
+    data class SetUrl(val url: String) : ItemDetailsAction
+
+    /** Puts an event on the calendar [calendarId]. */
+    data class SelectCalendar(val calendarId: String) : ItemDetailsAction
 
     /** Moves the item to the trash. */
     data object Delete : ItemDetailsAction
@@ -121,6 +139,18 @@ sealed interface ItemDetailsAction {
 
     /** Removes the attendee with the address [address], with [onlyOccurrence] from this occurrence alone. */
     data class RemoveAttendee(val address: String, val onlyOccurrence: Boolean) : ItemDetailsAction
+
+    /** What is done with the tasks below the task. */
+    sealed interface Subtasks : ItemDetailsAction
+
+    /** Reads the tasks below the task and keeps following them; a sheet that never asks shows none. */
+    data object LoadSubtasks : Subtasks
+
+    /** A new task below the task, on its day and in its project; a blank title adds nothing. */
+    data class AddSubtask(val title: String) : Subtasks
+
+    /** Finishes a task below the task, or opens a closed one again. */
+    data class ToggleSubtask(val taskId: String) : Subtasks
 
     /** Opens the People item [personId] of an attendee. */
     data class OpenPerson(val personId: String) : ItemDetailsAction

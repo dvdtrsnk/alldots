@@ -317,7 +317,7 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetTitle("Moved"))
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice?.kind)
         assertFalse(vm.state.value.bindingRefused)
         vm.close()
     }

@@ -1,6 +1,5 @@
 package cz.alldots.app.sdk
 
-import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.data.AuthenticatedApi
@@ -47,6 +46,7 @@ import cz.alldots.app.presentation.MeetingViewModel
 import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
+import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
 import cz.alldots.app.presentation.SempProjectAgentViewModel
@@ -59,6 +59,7 @@ import cz.alldots.app.presentation.TasksViewModel
 import cz.alldots.app.presentation.TranscriptViewModel
 import cz.alldots.app.presentation.UndoCenter
 import cz.alldots.app.presentation.WorkViewModelFactory
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filter
@@ -68,8 +69,8 @@ import kotlinx.coroutines.flow.merge
 /**
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
  * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
- * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] and [player] are
- * the device's microphone and speaker. A route of a family that stays personal (the tasks routes, the calendar, mail,
+ * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] is the
+ * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays personal (the tasks routes, the calendar, mail,
  * the Inbox, the chat with Semp, the journal, sleep and habits) is not sent from here; [HomeSDK.space] hands it out.
  *
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
@@ -87,7 +88,7 @@ class SpaceContentSDK internal constructor(
     lostSpaces: Flow<String>,
     calendarChanges: CalendarChanges,
     recorder: AudioRecorder,
-    player: AudioPlayer,
+    playerSeats: PlayerSeats,
     zones: SpaceZones,
 ) {
     private val reads = HttpCollectionReads(api)
@@ -150,7 +151,7 @@ class SpaceContentSDK internal constructor(
      * writes of its entries, over the space's api. Writes raise [calendarChanges], which the window's calendar follows.
      */
     internal val calendars: SpaceCalendars = SpaceCalendars(
-        HttpCalendarRepository(api, calendarChanges),
+        HttpCalendarRepository(api, calendarChanges, decoding = Dispatchers.Default),
         HttpCalendarAgendaRepository(api),
         HttpCalendarCatalogRepository(api, calendarChanges),
     )
@@ -180,7 +181,7 @@ class SpaceContentSDK internal constructor(
         recordingsData.meetings,
         work.details,
         recorder,
-        player,
+        playerSeats,
         api.changes.events,
         access,
     )

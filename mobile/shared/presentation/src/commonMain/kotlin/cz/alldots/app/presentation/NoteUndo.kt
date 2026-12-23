@@ -1,17 +1,22 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStep
+import cz.alldots.app.domain.note.RestoreSubpages
+import cz.alldots.app.domain.then
 
 /**
  * Stores what the note editor wrote to a page in the undo center: the Markdown before and after each write. Undo and
- * redo make the change between the two in the page as it is then ([NoteStep]), so what anyone wrote since stays. A
- * page too long to compare is left as it is and the undo or redo refused.
+ * redo make the change between the two in the page as it is then ([NoteStep]), so what anyone wrote since stays, such
+ * as a subpage made meanwhile. A page too long to compare is left as it is and the undo or redo refused.
  */
 internal class NoteUndo(private val pages: NotePageRepository, private val center: UndoCenter) {
+    private val restore = RestoreSubpages(pages)
 
     /** Stores the write that turned [before], the Markdown it was edited from, into [after], the Markdown sent. */
     fun written(itemId: String, before: String, after: String) {
@@ -50,22 +55,45 @@ internal class NoteUndo(private val pages: NotePageRepository, private val cente
             done: (found: String, made: String) -> Unit,
         ): RepositoryResult<Unit> = when (val read = pages.read(itemId)) {
             is RepositoryResult.Failure -> read
-            is RepositoryResult.Content -> {
-                val current = read.value.markdown
-                val next = if (current == from) to else NoteStep.made(from, to, current)
-                val answer = when (next) {
-                    null -> return RepositoryResult.Failure(FailureKind.REJECTED)
+            is RepositoryResult.Content -> restored(from, to, read.value).then { change ->
+                val current = change.now.markdown
+                val answer = when (change.made) {
                     current -> RepositoryResult.Content(Unit)
-                    else -> pages.replace(itemId, next, read.value.etag, current).answered()
+                    else -> pages.replace(itemId, change.made, change.now.etag, current).answered()
                 }
-                answer.also { if (it is RepositoryResult.Content) done(current, next) }
+                answer.also { if (it is RepositoryResult.Content) done(change.found, change.made) }
             }
         }
+
+        /**
+         * The change from [from] to [to] in [page]. Subpages it names again come out of the trash first. The server
+         * adds a restored subpage at the end of the page, while the change names it at its own place, so the change is
+         * then made in the page as it is after without what the server added.
+         */
+        private suspend fun restored(from: String, to: String, page: PageDocument): RepositoryResult<PageChange> {
+            val next = made(from, to, page.markdown) ?: return RepositoryResult.Failure(FailureKind.REJECTED)
+            return restore(NoteDocument.pageIds(next), page).then { hasRestored ->
+                if (!hasRestored) return@then RepositoryResult.Content(PageChange(page, page.markdown, next))
+                pages.read(itemId).then { now ->
+                    val added = NoteDocument.pageIds(next) - NoteDocument.pageIds(page.markdown)
+                    val found = NoteDocument.withoutSubpages(now.markdown, added)
+                    made(from, to, found)?.let { RepositoryResult.Content(PageChange(now, found, it)) }
+                        ?: RepositoryResult.Failure(FailureKind.REJECTED)
+                }
+            }
+        }
+
+        private fun made(from: String, to: String, current: String): String? =
+            if (current == from) to else NoteStep.made(from, to, current)
     }
+
+    /** What a change does to the page [now]: it turns [found], what the page held before the change, into [made]. */
+    private class PageChange(val now: PageDocument, val found: String, val made: String)
 
     private fun RepositoryResult<PageWrite>.answered(): RepositoryResult<Unit> = when (this) {
         is RepositoryResult.Failure -> this
-        is RepositoryResult.Content -> when (value) {
+        is RepositoryResult.Content -> when (val answer = value) {
+            is PageWrite.Refused -> RepositoryResult.Failure(answer.kind)
             PageWrite.Conflict -> RepositoryResult.Failure(FailureKind.REJECTED)
             is PageWrite.Saved, is PageWrite.Merged, PageWrite.Kept -> RepositoryResult.Content(Unit)
         }

@@ -49,6 +49,7 @@ class WorkViewModelFactory(
     bindings: EventBindingRepository? = null,
     merges: EventMergeRepository? = null,
     foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
+    today: () -> String = ::deviceToday,
 ) {
     private val tasksDependencies = TasksDependencies(
         tasks,
@@ -67,11 +68,10 @@ class WorkViewModelFactory(
     private val detailsDependencies =
         ItemDetailsDependencies(
             catalog,
-            changes,
+            SheetWork(tasks, changes, ItemUndo(items, undo), today),
             details,
             merge(serverChanges, changes.elsewhere),
             calendarChanges,
-            ItemUndo(items, undo),
             enabledAppModules,
             access,
             directory,

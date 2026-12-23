@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.AppModuleKey
-import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
@@ -15,7 +14,8 @@ import kotlin.native.HiddenFromObjC
 /**
  * Creates the recording, transcript and meeting screens, whose constructors are internal, for the SDK in the umbrella
  * module. Hidden from Objective-C and Swift so that the domain ports it takes stay out of the exported native API.
- * [recorder] and [player] are the device's microphone and speaker, shared by every screen the factory makes.
+ * [recorder] is the device's microphone, shared by every screen the factory makes; the transcripts open at once take
+ * turns on the device's speaker through [seats].
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -25,7 +25,7 @@ class RecordingsViewModelFactory(
     private val meetings: MeetingRepository,
     private val details: ItemRepository,
     private val recorder: AudioRecorder,
-    private val player: AudioPlayer,
+    private val seats: PlayerSeats,
     private val changes: Flow<Unit> = emptyFlow(),
     private val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val switchedOffAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
@@ -38,7 +38,7 @@ class RecordingsViewModelFactory(
         RecorderViewModel(eventId, recorder, recordings, meetings::page)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
-        TranscriptViewModel(transcriptId, transcripts, player, switchedOffAppModules)
+        TranscriptViewModel(transcriptId, transcripts, seats.seat(), switchedOffAppModules)
 
     fun meetingViewModel(eventId: String): MeetingViewModel =
         MeetingViewModel(eventId, details, meetings, recordings, transcripts, changes, enabledAppModules)

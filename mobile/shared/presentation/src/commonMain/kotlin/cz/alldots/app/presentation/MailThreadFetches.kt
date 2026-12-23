@@ -12,9 +12,18 @@ import cz.alldots.app.domain.MailThreadDetail
 internal sealed interface MailBodyFetch {
     data object Loading : MailBodyFetch
 
-    data class Loaded(val bodyText: String) : MailBodyFetch
+    data class Loaded(val bodyText: String, val bodyHtml: String = "") : MailBodyFetch
 
     data class Failed(val failure: FailureKind?, val unavailable: MailContentUnavailable?) : MailBodyFetch
+}
+
+/** The HTML of a message with the images of other servers, which the person asked for. */
+internal sealed interface MailImagesFetch {
+    data object Loading : MailImagesFetch
+
+    data class Loaded(val bodyHtml: String) : MailImagesFetch
+
+    data object Failed : MailImagesFetch
 }
 
 /** An attachment save the screen asked for. */
@@ -34,9 +43,12 @@ internal data class MailAttachmentCopyKey(val attachmentId: String, val project:
  * sent. A copy belongs to one project, so a thread linked to another one can be copied from again.
  */
 internal data class MailThreadFetches(
+    /** Whether the screen shows the HTML of the messages; finding out about it costs a scan of every body. */
+    val showsHtml: Boolean,
     val bodies: Map<String, MailBodyFetch> = emptyMap(),
     val saves: Map<String, MailAttachmentSave> = emptyMap(),
     val copies: Map<MailAttachmentCopyKey, MailAttachmentCopy> = emptyMap(),
+    val images: Map<String, MailImagesFetch> = emptyMap(),
 )
 
 private fun MailAttachment.toItem(save: MailAttachmentSave?, copy: MailAttachmentCopy?): MailAttachmentItem {
@@ -60,6 +72,19 @@ private fun MailAttachment.toItem(save: MailAttachmentSave?, copy: MailAttachmen
     )
 }
 
+/** A tag of sanitized HTML; a message of plain text has none, because the server escapes what is not markup. */
+private val HTML_TAG = Regex("<[a-z][a-z0-9]*[\\s/>]", RegexOption.IGNORE_CASE)
+
+/** An image without an address, which is what the server leaves of an image on another server. */
+private val HELD_IMAGE = Regex("<img(?![^>]*\\ssrc=)[^>]*>", RegexOption.IGNORE_CASE)
+
+private fun String?.remoteImages(asked: MailImagesFetch?): MailRemoteImages = when (asked) {
+    MailImagesFetch.Loading -> MailRemoteImages.LOADING
+    is MailImagesFetch.Loaded -> MailRemoteImages.SHOWN
+    MailImagesFetch.Failed -> MailRemoteImages.FAILED
+    null -> if (this?.contains(HELD_IMAGE) == true) MailRemoteImages.BLOCKED else MailRemoteImages.NONE
+}
+
 /** Whether the screen has to fetch the body of this message from the provider before it can show it. */
 internal fun MailMessage.isRemote() = contentState == MailContentState.REMOTE
 
@@ -80,6 +105,13 @@ private fun MailMessage.toItem(
             is MailBodyFetch.Failed -> MailBodyPhase.FAILED
         }
     }
+    val images = fetches.images[emailId]
+    val html = when {
+        !fetches.showsHtml -> null
+        images is MailImagesFetch.Loaded -> images.bodyHtml
+        fetched is MailBodyFetch.Loaded -> fetched.bodyHtml
+        else -> bodyHtml
+    }?.takeIf(HTML_TAG::containsMatchIn)
     return MailMessageItem(
         emailId = emailId,
         fromName = from?.label().orEmpty(),
@@ -97,6 +129,9 @@ private fun MailMessage.toItem(
             it.toItem(fetches.saves[it.attachmentId], copy)
         },
         expanded = expanded,
+        ccNames = cc.map { it.label() },
+        bodyHtml = html,
+        remoteImages = html.remoteImages(images),
     )
 }
 

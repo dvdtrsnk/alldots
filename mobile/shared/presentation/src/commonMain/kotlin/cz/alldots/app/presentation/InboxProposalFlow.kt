@@ -8,7 +8,14 @@ import kotlinx.coroutines.sync.withLock
 internal class InboxProposalFlow(private val context: InboxFlowContext) {
     private val model = context.model
 
-    fun recompute(cardId: String) {
+    fun handle(action: InboxProposalAction) {
+        when (action) {
+            is InboxAction.Recompute -> recompute(action.cardId)
+            is InboxAction.Reset -> reset(action.cardId)
+        }
+    }
+
+    private fun recompute(cardId: String) {
         val card = model.editable(cardId) ?: return
         context.host.scope.launch {
             model.lock.withLock {
@@ -22,7 +29,7 @@ internal class InboxProposalFlow(private val context: InboxFlowContext) {
         }
     }
 
-    fun reset(cardId: String) {
+    private fun reset(cardId: String) {
         val card = model.editable(cardId) ?: return
         context.host.scope.launch {
             model.lock.withLock {

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.SpaceAccess
@@ -62,6 +63,7 @@ class NoteEditorViewModel internal constructor(
         },
         undo,
     )
+    private val history = NoteHistory(settings.undoPauseMillis, settings.elapsedMillis)
     private val subpages = NoteSubpageFlow(host, store, pages, newId, undo)
 
     init {
@@ -74,12 +76,18 @@ class NoteEditorViewModel internal constructor(
         // A page the server holds a newer version of is read again in place, unless a change waits to be written.
         viewModelScope.launch { pageChanges.collect { itemId -> if (itemId == store.itemId) store.reread() } }
         // Also after a reconnect (which raises every topic) and for a Journal period whose page another device made.
-        viewModelScope.launch { itemChanges.collect { store.reread() } }
+        // A page that could not be reached when the note opened is read as if it opened now.
+        viewModelScope.launch {
+            itemChanges.collect {
+                if (state.value.failure == FailureKind.UNAVAILABLE) store.load() else store.reread()
+            }
+        }
     }
 
     override val lifelong: (NoteEditorState) -> NoteEditorState
         get() = { state -> state.copy(readOnly = readOnly) }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per action.
     override fun onAction(action: NoteEditorAction) {
         if (isClosed) return
         if (readOnly && !action.reads()) return
@@ -93,7 +101,9 @@ class NoteEditorViewModel internal constructor(
             is NoteEditorAction.OpenPage -> subpages.open(action.blockId)
             is NoteEditorAction.SetTitle -> subpages.rename(action.title)
             is NoteEditorAction.Duplicate -> duplicate(action)
-            else -> edit(action)
+            NoteEditorAction.Undo -> replay(back = true)
+            NoteEditorAction.Redo -> replay(back = false)
+            is NoteEditorAction.Edit -> edit(action)
         }
     }
 
@@ -106,18 +116,37 @@ class NoteEditorViewModel internal constructor(
         }
     }
 
-    private fun edit(action: NoteEditorAction) {
+    private fun edit(action: NoteEditorAction.Edit) {
         if (!isEditable()) return
-        val reduction = NoteEditorReducer.typing(store.blocks, action, newId)
-            ?: NoteEditorReducer.structure(store.blocks, action, newId)
-            ?: return
-        if (reduction.blocks != store.blocks) store.change(reduction.blocks)
+        val before = store.blocks
+        val reduction = NoteEditorReducer.reduce(before, action, newId)
+        if (reduction.blocks != before) {
+            val typedIn = (action as? NoteEditorAction.SetRuns)?.blockId
+            val takeBack = history.checkpoint()
+            reduction.typed?.let { history.record(before, it, typedIn) }
+            history.record(reduction.typed ?: before, reduction.blocks, typedIn.takeIf { reduction.typed == null })
+            subpages.change(reduction.blocks) { takeBack().also { showHistory() } }
+            showHistory()
+        }
         if (reduction.movesCaret) {
             val caret = reduction.caret?.let { NoteEditorCaret(it.blockId, it.offset) }
             update { it.copy(caret = caret, caretRequest = it.caretRequest + 1) }
         }
         reduction.pendingMark?.let { emit(NoteEditorEffect.PendingMark(it)) }
     }
+
+    /** Takes back or repeats an edit of this editor; the write of it is no change of its own for the undo center. */
+    private fun replay(back: Boolean) {
+        if (!isEditable()) return
+        val takeBack = history.checkpoint()
+        val change = history.replay(back, store.blocks, newId) ?: return
+        subpages.change(change.blocks, isReplay = true) { takeBack().also { showHistory() } }
+        val caret = change.caret?.let { NoteEditorCaret(it.blockId, it.offset) }
+        update { it.copy(caret = caret, caretRequest = it.caretRequest + 1) }
+        showHistory()
+    }
+
+    private fun showHistory() = update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
 
     private fun isEditable(): Boolean = state.value.phase == NoteEditorPhase.CONTENT && !state.value.working
 }

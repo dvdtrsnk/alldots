@@ -226,6 +226,23 @@ class HttpSempRepositoryTest {
     }
 
     @Test
+    fun `an occurrence that is not stored is sent as its series`() = runTest {
+        val repository = repository { request ->
+            if (request.url.encodedPath == "/api/items/s1") {
+                json("""{"id":"s1","databaseId":"d2"}""")
+            } else {
+                json("""{"threadId":"t9","messageId":"m1","assistantMessageId":"m2"}""")
+            }
+        }
+
+        val occurrence = SempRefInput(SempRefKind.ITEM, "s1@2026-12-22", null)
+        repository.send(SempSendRequest(null, null, "Hi", listOf(occurrence)))
+
+        val context = Json.parseToJsonElement(bodies.last()).jsonObject.getValue("context").toString()
+        assertEquals("""[{"kind":"item","itemId":"s1","databaseId":"d2"}]""", context)
+    }
+
+    @Test
     fun `an item whose database cannot be read is not sent without it`() = runTest {
         val repository = repository { request ->
             if (request.url.encodedPath == "/api/items/i2") json("{}", HttpStatusCode.NotFound) else json("{}")

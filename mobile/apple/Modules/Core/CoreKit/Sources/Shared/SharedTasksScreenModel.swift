@@ -68,7 +68,7 @@ extension SharedTasksScreenModel {
             projectAllCount: Int(state.projectAllCount),
             matchesNothing: state.matchesNothing,
             notice: state.notice.map(FailureKind.init),
-            deleted: state.deleted.map { DeletedTask(id: $0.id, title: $0.title) },
+            deleted: state.deleted.map { DeletedTask(id: $0.id, title: $0.title, count: Int($0.count)) },
             inSpace: state.inSpace,
             readOnly: state.readOnly
         )
@@ -179,6 +179,7 @@ extension TasksAction {
         case .setNotes(let id, let notes): SharedSDK.TasksActionSetNotes(taskId: id, notes: notes)
         case .flag(let id, let flagged): SharedSDK.TasksActionFlagTask(taskId: id, flagged: flagged)
         case .delete(let id): SharedSDK.TasksActionDeleteTask(taskId: id)
+        case .deleteAll(let ids): SharedSDK.TasksActionDeleteTasks(taskIds: ids)
         case .batch(let actions): SharedSDK.TasksActionBatch(actions: actions.map(\.shared))
         case .indent(let id): SharedSDK.TasksActionIndentTask(taskId: id)
         case .outdent(let id): SharedSDK.TasksActionOutdentTask(taskId: id)
@@ -188,6 +189,14 @@ extension TasksAction {
         case .moveTask(let id, let section, let after, let before, let onto):
             SharedSDK.TasksActionMoveTask(
                 taskId: id,
+                section: section.shared,
+                afterTaskId: after,
+                beforeTaskId: before,
+                ontoTaskId: onto
+            )
+        case .moveTasks(let ids, let section, let after, let before, let onto):
+            SharedSDK.TasksActionMoveTasks(
+                taskIds: ids,
                 section: section.shared,
                 afterTaskId: after,
                 beforeTaskId: before,

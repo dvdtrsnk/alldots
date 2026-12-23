@@ -31,8 +31,8 @@ import kotlin.native.HiddenFromObjC
 /**
  * Creates the Semp ViewModels, whose constructors are internal, for the SDK in the umbrella module. Hidden from
  * Objective-C and Swift so that the domain ports it takes stay out of the exported native API. [session] is what the
- * bubble and the chats of one window share. [spaces] lists the spaces the person has, and [lostSpaces] names each one
- * they lose.
+ * bubble and the chats of one window share; the bubble, the chats and the requests read the waiting requests again
+ * after each of [approvalChanges]. [spaces] lists the spaces the person has, and [lostSpaces] names each one they lose.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -47,6 +47,7 @@ class SempViewModelFactory(
     private val changes: Flow<Unit> = emptyFlow(),
     private val spaces: suspend () -> RepositoryResult<List<Space>> = { RepositoryResult.Content(emptyList()) },
     private val lostSpaces: Flow<String> = emptyFlow(),
+    private val approvalChanges: Flow<Unit> = emptyFlow(),
 ) {
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
@@ -91,6 +92,7 @@ class SempViewModelFactory(
         SempChatsReads(ListSempThreads(chats), ListSempApprovals(approvals), CountSempApprovals(approvals)),
         approvalFlow(),
         lostSpaces,
+        approvalChanges,
     )
 
     fun statusViewModel(): SempStatusViewModel = SempStatusViewModel(
@@ -106,8 +108,15 @@ class SempViewModelFactory(
         approvalFlow(),
         approvalId?.let { SempApprovalOpening(it, spaceId) },
         lostSpaces,
+        approvalChanges,
     )
 
     fun bubbleViewModel(): SempBubbleViewModel =
-        SempBubbleViewModel(session, CountSempApprovals(approvals), ListSempThreads(chats), lostSpaces)
+        SempBubbleViewModel(
+            session,
+            CountSempApprovals(approvals),
+            ListSempThreads(chats),
+            lostSpaces,
+            approvalChanges,
+        )
 }

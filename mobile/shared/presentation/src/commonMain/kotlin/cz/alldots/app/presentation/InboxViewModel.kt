@@ -37,6 +37,7 @@ class InboxViewModel internal constructor(
     )
     private val edits = InboxEditFlow(context)
     private val decisions = InboxDecisionFlow(context)
+    private val results = InboxResultFlow(context)
     private val proposals = InboxProposalFlow(context)
     private val undo = InboxUndoFlow(context)
     private val unanswered = InboxSettleFlow(context)
@@ -63,11 +64,12 @@ class InboxViewModel internal constructor(
             is InboxAction.Pick, is InboxAction.Toggle, is InboxAction.SetSecret,
             -> edits.handle(action)
             is InboxAction.OpenPicker, InboxAction.ClosePicker -> options.handle(action)
-            InboxAction.Approve, InboxAction.Reject, InboxAction.OpenResult, InboxAction.DismissResult,
-            InboxAction.DismissProblem, InboxAction.DismissKept,
+            is InboxAction.Show -> model.shown = action.cardId
+            InboxAction.Approve, InboxAction.Reject, is InboxAction.Decide, InboxAction.DismissProblem,
+            InboxAction.DismissKept,
             -> decisions.handle(action)
-            is InboxAction.Recompute -> proposals.recompute(action.cardId)
-            is InboxAction.Reset -> proposals.reset(action.cardId)
+            is InboxResultAction -> results.handle(action)
+            is InboxProposalAction -> proposals.handle(action)
             InboxAction.Undo -> undo.undo()
             is InboxDestinationAction -> destinations.handle(action)
             is InboxAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))

@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.InboxApproval
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardStatus
@@ -9,12 +10,14 @@ import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxRisk
 import cz.alldots.app.domain.InboxSpaceProject
 import cz.alldots.app.domain.InboxValue
+import cz.alldots.app.domain.RepositoryResult
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.put
 
 /** The bodies of the writes on a card (`PATCH /values`, `POST /revise`, the decisions) and the answers read back. */
@@ -155,8 +158,21 @@ private fun JsonObject?.toUserValues(): Map<String, InboxValue> {
 }
 
 /** The outcome of a confirmation: the primary item it wrote, or the first one. */
-internal fun InboxItemDto.outcome(): InboxOutcome? =
-    (results.firstOrNull { it.role == "primary" } ?: results.firstOrNull())?.let {
+internal fun InboxItemDto.outcome(): InboxOutcome? = results.outcome()
+
+/** The outcome the card item itself keeps once it is confirmed; `null` for a card that is not. */
+internal fun InboxItemDto.storedOutcome(): RepositoryResult<InboxOutcome?> {
+    val stored = properties["results"]
+    return try {
+        val results = stored?.let { ApiJson.decodeFromJsonElement<List<InboxResultDto>?>(it) }
+        RepositoryResult.Content(results?.outcome())
+    } catch (_: IllegalArgumentException) {
+        RepositoryResult.Failure(FailureKind.INVALID_DATA)
+    }
+}
+
+private fun List<InboxResultDto>.outcome(): InboxOutcome? =
+    (firstOrNull { it.role == "primary" } ?: firstOrNull())?.let {
         InboxOutcome(it.label, it.databaseKey, it.itemId.ifEmpty { null }, it.spaceId)
     }
 

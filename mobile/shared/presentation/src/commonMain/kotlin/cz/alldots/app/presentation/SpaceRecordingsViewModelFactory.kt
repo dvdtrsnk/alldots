@@ -1,6 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.MeetingRepository
@@ -14,9 +13,10 @@ import kotlin.native.HiddenFromObjC
 /**
  * Creates the recordings, recorder, transcript and event page screens of one shared space, whose constructors are
  * internal, for the SDK in the umbrella module. [recordings], [transcripts], [meetings] and [details] send every
- * request to the space; [access] says what the member may do there. Transcripts is on in a space from its
- * provisioning, so no screen follows a switch. Hidden
- * from Objective-C and Swift so that the domain ports it takes stay out of the exported native API.
+ * request to the space; [access] says what the member may do there. Its transcripts take turns on the device's speaker
+ * with every other open one through [seats]. Transcripts is on in a space from its provisioning, so no screen
+ * follows a switch. Hidden from Objective-C and Swift so that the domain ports it takes stay out of the exported native
+ * API.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -27,7 +27,7 @@ class SpaceRecordingsViewModelFactory(
     private val meetings: MeetingRepository,
     private val details: ItemRepository,
     private val recorder: AudioRecorder,
-    private val player: AudioPlayer,
+    private val seats: PlayerSeats,
     private val changes: Flow<Unit>,
     private val access: SpaceAccess,
 ) {
@@ -39,7 +39,7 @@ class SpaceRecordingsViewModelFactory(
         RecorderViewModel(eventId, recorder, recordings, meetings::page, access)
 
     fun transcriptViewModel(transcriptId: String): TranscriptViewModel =
-        TranscriptViewModel(transcriptId, transcripts, player, access = access)
+        TranscriptViewModel(transcriptId, transcripts, seats.seat(), access = access)
 
     /** The page of the event [eventId] of the space: its tasks, the action items of its transcripts and its recordings. */
     fun meetingViewModel(eventId: String): MeetingViewModel =

@@ -126,6 +126,7 @@ extension SmokeFlowTests {
         try Self.moveUnder(child, parent: parent, in: app)
 
         Self.element(parent, in: app).tap()
+        Self.openRelated(in: app)
         let subproject = Self.element(CollectionsIdentifiers.subprojectPrefix + Self.id(of: child), in: app)
         XCTAssertTrue(subproject.waitForExistence(timeout: 15), "The parent must list the project under it")
         XCTAssertTrue(Self.element(CollectionsIdentifiers.projectSubprojects, in: app).exists)
@@ -145,6 +146,8 @@ extension SmokeFlowTests {
         let parentLine = Self.element(CollectionsIdentifiers.projectParent, in: app)
         XCTAssertTrue(parentLine.waitForExistence(timeout: 15), "A subproject must name its parent in its header")
         parentLine.tap()
+        XCTAssertTrue(Self.waitUntil { !parentLine.exists }, "Tapping the parent must leave the subproject")
+        Self.openRelated(in: app)
         XCTAssertTrue(
             Self.element(CollectionsIdentifiers.subprojectPrefix + Self.id(of: child), in: app)
                 .waitForExistence(timeout: 15),
@@ -173,6 +176,7 @@ extension SmokeFlowTests {
         let parentRow = Self.element(parent, in: app)
         XCTAssertTrue(parentRow.waitForExistence(timeout: 10), "The list must show the parent again")
         parentRow.tap()
+        Self.openRelated(in: app)
         let subproject = Self.element(CollectionsIdentifiers.subprojectPrefix + Self.id(of: child), in: app)
         XCTAssertTrue(subproject.waitForExistence(timeout: 15), "The parent must list the project under it")
         let parentStatus = try Self.setStatus("inProgress", in: app)
@@ -230,6 +234,16 @@ extension SmokeFlowTests {
         XCTAssertTrue(waitUntil { !element(toggle(of: parent), in: app).exists }, "The project must leave its parent")
     }
 
+    /// Opens the section of the open project that holds its subprojects, which a project's page shows closed.
+    @MainActor
+    private static func openRelated(in app: XCUIApplication) {
+        let related = element(CollectionsIdentifiers.projectRelated, in: app)
+        XCTAssertTrue(related.waitForExistence(timeout: 15), "The parent must show the section of what belongs to it")
+        guard !element(CollectionsIdentifiers.projectSubprojects, in: app).exists else { return }
+        scrollAboveTabBar(related, in: app)
+        related.tap()
+    }
+
     /// Sets the open project to done and answers the offer to close its subprojects too: with "Close subprojects too"
     /// when `closeSubprojects` is true, otherwise with "Just this project".
     @MainActor
@@ -255,6 +269,7 @@ extension SmokeFlowTests {
         of child: String,
         in app: XCUIApplication
     ) throws -> String {
+        openRelated(in: app)
         let subproject = element(CollectionsIdentifiers.subprojectPrefix + id(of: child), in: app)
         XCTAssertTrue(subproject.waitForExistence(timeout: 15), "The open project must list the project under it")
         scrollAboveTabBar(subproject, in: app)

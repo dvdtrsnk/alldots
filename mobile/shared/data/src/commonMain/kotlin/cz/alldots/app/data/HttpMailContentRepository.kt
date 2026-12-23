@@ -22,9 +22,16 @@ internal const val PROVIDER_TIMEOUT_MILLIS = 120_000L
 class HttpMailContentRepository(private val api: AuthenticatedApi) : MailContentRepository {
     override suspend fun messageContent(
         emailId: String,
+        allowRemoteImages: Boolean,
     ): RepositoryResult<MailContentOutcome<MailMessageContent>> =
-        api.send(HttpMethod.Get, "${messagePath(emailId)}/content", requestTimeoutMillis = PROVIDER_TIMEOUT_MILLIS)
-            .mailContentOutcome { decode<MailMessageContentDto>().map { MailMessageContent(it.emailId, it.bodyText) } }
+        api.send(
+            HttpMethod.Get,
+            "${messagePath(emailId)}/content",
+            if (allowRemoteImages) listOf("allowRemoteImages" to "true") else emptyList(),
+            requestTimeoutMillis = PROVIDER_TIMEOUT_MILLIS,
+        ).mailContentOutcome {
+            decode<MailMessageContentDto>().map { MailMessageContent(it.emailId, it.bodyText, it.bodyHtml) }
+        }
 
     override suspend fun saveAttachment(
         emailId: String,

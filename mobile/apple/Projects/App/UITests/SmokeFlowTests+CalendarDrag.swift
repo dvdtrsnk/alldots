@@ -37,6 +37,10 @@ extension SmokeFlowTests {
             if block.frame.maxY <= top { app.swipeDown() } else { app.swipeUp() }
         }
         let before = block.frame
+        XCTAssertTrue(
+            app.frame.contains(CGPoint(x: before.midX, y: before.midY)),
+            "Today must open around the present time, where the new event starts"
+        )
         // Towards the middle of the screen, so the block stays on the day wherever it was made.
         let travel: CGFloat = before.midY > app.frame.midY ? -120 : 120
         let grip = block.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

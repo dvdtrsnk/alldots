@@ -1,11 +1,14 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.JournalPeriod
+import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageBlock
 import cz.alldots.app.domain.note.NotePageInfo
+import cz.alldots.app.domain.note.NotePathStep
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
@@ -120,6 +123,27 @@ class HttpNotePageRepositoryTest {
     }
 
     @Test
+    fun theSummaryOfASubpageLeadsToItFromItsOutermostItem() = runTest {
+        val recorder = Recorder {
+            json(
+                """{"title":"Notes","blocks":[],"breadcrumbs":[
+                {"itemId":"d1","title":"","databaseKey":"journal","journal":{"type":"day","period":"2026-12-22"}},
+                {"itemId":"p1","title":"Trip","databaseKey":"pages"}]}""",
+            )
+        }
+
+        val info = repository(recorder).info("p1")
+
+        assertEquals(
+            listOf(
+                NotePathStep("d1", "", "journal", JournalPeriod(JournalPeriodType.DAY, "2026-12-22")),
+                NotePathStep("p1", "Trip", "pages"),
+            ),
+            assertIs<RepositoryResult.Content<NotePageInfo>>(info).value.path,
+        )
+    }
+
+    @Test
     fun aSubpageIsMadeFromTheNamedBlockOfItsParent() = runTest {
         val recorder = Recorder {
             json("""{"pages":[{"pageItemId":"p10","docId":"d10","blockId":"b2"}]}""", HttpStatusCode.Created)
@@ -145,6 +169,19 @@ class HttpNotePageRepositoryTest {
             recorder.requests.map { it.method to it.url.encodedPath },
         )
         assertEquals(JsonObject(mapOf("title" to JsonPrimitive("Trip 2"))), recorder.bodyJson(1))
+    }
+
+    @Test
+    fun subpagesAreTakenOutOfTheTrashAndOneThatIsNotRestoredIsRefused() = runTest {
+        val recorder = Recorder { json("""{"results":[{"id":"p9","status":"restored"}]}""") }
+
+        assertEquals(RepositoryResult.Content(Unit), repository(recorder).restoreSubpages(listOf("p9")))
+        assertEquals("/api/trash/restore", recorder.requests.single().url.encodedPath)
+        assertEquals(JsonObject(mapOf("itemIds" to JsonArray(listOf(JsonPrimitive("p9"))))), recorder.bodyJson())
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.REJECTED),
+            repository(recorder).restoreSubpages(listOf("p9", "p8")),
+        )
     }
 
     @Test

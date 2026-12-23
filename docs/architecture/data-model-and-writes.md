@@ -611,7 +611,9 @@ decision and its rejected alternatives are in
   `If-Match` (428 without, 409 when stale).
 - `page.replace` (`replacePageMarkdown`) and `page.restoreVersion` are destructive and approval-gated.
   Replace applies an id-preserving diff (`planBlockDiff`), validates that every `page` block names a
-  live subpage of the host, and trashes subpages it no longer links.
+  live subpage of the host, and trashes subpages it no longer links. A link to an item
+  (`alldots://items/<id>`) must name a live item unless the page held that link already, so a page whose
+  linked item was trashed stays writable.
 - `page.rename` writes the Pages item title (via `updateItemWithClient`, owner `pages`) and the first
   naming block in the parent document in one transaction.
 - `page.duplicate` copies the whole subtree as new pages (cap `MAX_DUPLICATE_PAGES` = 500, planned

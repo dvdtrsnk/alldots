@@ -3,7 +3,8 @@ import SwiftUI
 /// Keeps the keyboard up while editing moves from one block's editor to the next one's. The editor being left is
 /// removed from the screen before the next takes the focus, and with no editor holding it the keyboard would go down
 /// and come up again; a hidden field takes the focus in between, in the same turn, and lets go as soon as the next
-/// editor has taken it.
+/// editor has taken it. The keys pressed meanwhile reach the hidden field, so it hands them on to that editor: someone
+/// typing on right after Return loses none of them, however late the next editor comes.
 @MainActor
 final class NoteKeyboardHold {
 
@@ -15,6 +16,11 @@ final class NoteKeyboardHold {
     fileprivate weak var field: UITextField?
     #endif
     private var release: Task<Void, Never>?
+    /// What was typed while the hidden field held the keyboard, for the next editor.
+    private var caught = ""
+    /// The editor taking the focus, which gets what was typed. It is let go of once it has the keyboard: it leads back
+    /// to the screen, which holds this.
+    private var receiver: (@MainActor (String) -> Void)?
     /// Set while the hidden field refuses to give up the keyboard to anything but an editor taking the focus.
     fileprivate private(set) var isPinned = false
 
@@ -38,20 +44,68 @@ final class NoteKeyboardHold {
         #if canImport(UIKit)
         guard let field, field.window != nil else { return }
         isPinned = true
+        receiver = nil
         field.becomeFirstResponder()
         release?.cancel()
         release = Task { [weak self] in
             try? await Task.sleep(for: self?.window ?? .milliseconds(600))
             guard !Task.isCancelled else { return }
-            self?.letGo()
-            self?.field?.resignFirstResponder()
+            self?.giveUp()
         }
         #endif
     }
 
-    /// An editor is about to take the focus: the hidden field may lose it now.
-    func letGo() {
+    /// An editor is about to take the focus: the hidden field may lose it now, and `receiver` gets what was typed until
+    /// it does.
+    func letGo(to receiver: @escaping @MainActor (String) -> Void) {
         isPinned = false
+        self.receiver = receiver
+        if !isHolding { handOn() }
+    }
+
+    /// Keeps `typed` for the next editor, in front of what the hidden field takes from now on.
+    func keep(_ typed: String) {
+        caught += typed
+    }
+
+    /// The hidden field lost the keyboard: what was typed goes to the editor that took it.
+    fileprivate func ended() {
+        collect()
+        handOn()
+    }
+
+    /// Return in the hidden field, which itself takes no line break.
+    fileprivate func returned() {
+        collect()
+        caught += "\n"
+    }
+
+    private func collect() {
+        #if canImport(UIKit)
+        caught += field?.text ?? ""
+        field?.text = ""
+        #endif
+    }
+
+    private func handOn() {
+        guard let receiver else { return }
+        self.receiver = nil
+        // The move is over: its time running out would throw away what is kept for the next one.
+        release?.cancel()
+        guard !caught.isEmpty else { return }
+        let typed = caught
+        caught = ""
+        receiver(typed)
+    }
+
+    /// No editor took the focus in time: the keyboard goes down.
+    private func giveUp() {
+        #if canImport(UIKit)
+        isPinned = false
+        field?.resignFirstResponder()
+        #endif
+        receiver = nil
+        caught = ""
     }
 
     /// Whether the hidden field holds the keyboard now.
@@ -138,6 +192,15 @@ struct NoteKeyboardHoldField: View {
 
             func textFieldShouldEndEditing(_ textField: UITextField) -> Bool {
                 !hold.isPinned
+            }
+
+            func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+                hold.returned()
+                return false
+            }
+
+            func textFieldDidEndEditing(_ textField: UITextField) {
+                hold.ended()
             }
         }
     }

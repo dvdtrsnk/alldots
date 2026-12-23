@@ -36,8 +36,12 @@ internal fun CollectionItem.toRow(database: CollectionDatabase, subtreeOf: Strin
         rating = ratingOf(database),
         subproject = subproject?.title,
         subprojectColor = subproject?.color,
+        color = (values[COLOR_KEY] as? FieldValue.Text)?.text?.takeIf(HEX_COLOR::matches),
     )
 }
+
+private const val COLOR_KEY = "color"
+private val HEX_COLOR = Regex("#[0-9A-Fa-f]{6}")
 
 /**
  * The project [this] is tied to when it is not tied to [subtreeOf] itself, which for an item in the list of that

@@ -118,17 +118,7 @@ class ItemViewModel internal constructor(
             ensureActive()
             when (answered) {
                 // An item another window or device deleted closes its screen, as a delete made here does.
-                is Answer.Rejected -> when {
-                    quiet && answered.kind == FailureKind.NOT_FOUND -> {
-                        update { it.copy(saving = false, deleted = true) }
-                        emit(ItemEffect.Close)
-                    }
-                    quiet -> update { it.copy(saving = false) }
-                    // The first read of an item whose app module went off meanwhile: the switch is the answer.
-                    answered.kind == FailureKind.NOT_FOUND &&
-                        finishIfSwitchedOff(AppModuleKey.owningDatabase(databaseKeyHint), sinceOpening = true) -> Unit
-                    else -> update { itemFailure(answered.kind) }
-                }
+                is Answer.Rejected -> if (quiet) stayed(answered.kind) else failed(answered.kind)
                 // An item read before the switch, arriving after it, is not shown.
                 is Answer.Done -> if (!finishIfSwitchedOff(AppModuleKey.owningDatabase(answered.value.database.key))) {
                     names = directory?.namesFor(answered.value.item.mentionedUsers(), names) ?: names
@@ -139,6 +129,24 @@ class ItemViewModel internal constructor(
                 }
             }
         }
+    }
+
+    /** A quiet read failed with [kind]: what is on screen stays, unless the item is gone. */
+    private fun stayed(kind: FailureKind?) = when {
+        kind == FailureKind.NOT_FOUND -> {
+            update { it.copy(saving = false, deleted = true) }
+            emit(ItemEffect.Close)
+        }
+        // The first read was superseded by this one, so nothing is on screen yet that could stay.
+        state.value.phase == ItemPhase.LOADING -> update { itemFailure(kind) }
+        else -> update { it.copy(saving = false) }
+    }
+
+    private fun failed(kind: FailureKind?) {
+        // The first read of an item whose app module went off meanwhile: the switch is the answer.
+        val isSwitchedOff = kind == FailureKind.NOT_FOUND &&
+            finishIfSwitchedOff(AppModuleKey.owningDatabase(databaseKeyHint), sinceOpening = true)
+        if (!isSwitchedOff) update { itemFailure(kind) }
     }
 
     private fun edit(action: ItemAction.Edit) {

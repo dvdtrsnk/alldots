@@ -155,7 +155,7 @@ internal class OfflineWrites(
             queued == null -> transmit(prepared)
             route.shownAtOnce -> enqueue(account, route, prepared, made, wait = false)
             queued.writes.isNotEmpty() || offline -> enqueue(account, route, prepared, made, wait = !offline)
-            else -> sendDirectly(account, route, prepared, made, transmit)
+            else -> sendDirectly(account, route, prepared.resolved(queued.ids), made, transmit)
         }
     }
 

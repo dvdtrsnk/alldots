@@ -8,6 +8,7 @@ import cz.alldots.app.domain.SempApprovalStatus
 import cz.alldots.app.domain.SempApprovalsPage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -21,6 +22,10 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val OWNED_TEAM = TEAM.copy(role = SpaceRole.OWNER)
+
+/** A request of the space [FAMILY]. */
+internal fun inFamily(id: String, at: String = "2026-10-22T08:00:00.000Z") =
+    sempApproval(id).copy(requestedAt = at, runId = "run-$id", threadId = null, threadTitle = null)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempApprovalsViewModelTest : MainDispatcherTest() {
@@ -109,6 +114,114 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
             advanceTimeBy(1_600)
             assertEquals(SempDecisionState.EXECUTED, vm.state.value.items.single().decision)
             assertEquals(listOf("ap1" to true), fake.decisions)
+            vm.close()
+        }
+
+    @Test fun `a refresh brings new requests and keeps what was decided here`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.decideAnswer = RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
+        val vm = approvals(fake)
+        runCurrent()
+        vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+        runCurrent()
+
+        fake.pending = mutableListOf(sempApproval("ap2"))
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        val decisions = vm.state.value.items.associate { it.id to it.decision }
+        assertEquals(mapOf("ap1" to SempDecisionState.REJECTED, "ap2" to SempDecisionState.PENDING), decisions)
+
+        fake.pending.clear()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+
+        fake.listAnswer = sempFailure()
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+        vm.close()
+    }
+
+    private fun page(next: String?, vararg minutes: Int) = RepositoryResult.Content(
+        SempApprovalsPage(minutes.map { sempApproval("a$it").copy(requestedAt = "2026-12-22T10:$it:00Z") }, next),
+    )
+
+    @Test fun `more requests asked for during a refresh are those after its page`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.listAnswer = page("c1", 20, 10)
+        val vm = approvals(fake)
+        runCurrent()
+
+        val refresh = CompletableDeferred<Unit>()
+        fake.holdNextList = refresh
+        fake.listAnswer = page("c4", 50, 40)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        vm.onAction(SempApprovalsAction.LoadMore)
+        fake.listAnswer = page("c2", 30, 20)
+        runCurrent()
+        assertTrue(vm.state.value.loadingMore)
+        refresh.complete(Unit)
+        runCurrent()
+
+        assertEquals(true to "c4", fake.listCalls.last())
+        assertEquals(listOf("a50", "a40", "a30", "a20"), vm.state.value.items.map { it.id })
+        assertFalse(vm.state.value.loadingMore)
+        vm.close()
+    }
+
+    @Test fun `a refresh with more new requests than a page goes on from that page`() = runTest(dispatcher) {
+        val fake = FakeSempApprovalRepository()
+        fake.listAnswer = page("c1", 20, 10)
+        val vm = approvals(fake)
+        runCurrent()
+
+        fake.listAnswer = page("c4", 50, 40)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("a50", "a40"), vm.state.value.items.map { it.id })
+
+        fake.listAnswer = page("c2", 30, 20)
+        vm.onAction(SempApprovalsAction.LoadMore)
+        runCurrent()
+        assertEquals(true to "c4", fake.listCalls.last())
+        assertEquals(listOf("a50", "a40", "a30", "a20"), vm.state.value.items.map { it.id })
+
+        // A page that reaches what is shown keeps the older ones and their place in the list.
+        fake.listAnswer = page("c5", 55, 50)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        assertEquals(listOf("a55", "a50", "a40", "a30", "a20"), vm.state.value.items.map { it.id })
+        vm.onAction(SempApprovalsAction.LoadMore)
+        runCurrent()
+        assertEquals(true to "c2", fake.listCalls.last())
+        vm.close()
+    }
+
+    @Test fun `a change of the requests reads the list again and one during the first read is not lost`() =
+        runTest(dispatcher) {
+            val fake = FakeSempApprovalRepository()
+            val changes = MutableSharedFlow<Unit>()
+            val vm = sempFactory(approvals = fake, approvalChanges = changes).approvalsViewModel(null, null)
+            runCurrent()
+            assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
+
+            fake.pending = mutableListOf(sempApproval("ap2"))
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("ap2"), vm.state.value.items.map { it.id })
+
+            fake.listDelay = 100
+            vm.onAction(SempApprovalsAction.Retry)
+            runCurrent()
+            changes.emit(Unit)
+            advanceTimeBy(50)
+            assertEquals(SempApprovalsPhase.LOADING, vm.state.value.phase)
+            val reads = fake.listCalls.size
+            advanceTimeBy(200)
+            assertEquals(SempApprovalsPhase.READY, vm.state.value.phase)
+            assertEquals(reads + 1, fake.listCalls.size)
             vm.close()
         }
 
@@ -243,9 +356,6 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
 
         assertTrue(fake.decisions.isEmpty())
     }
-
-    private fun inFamily(id: String, at: String = "2026-10-22T08:00:00.000Z") =
-        sempApproval(id).copy(requestedAt = at, runId = "run-$id", threadId = null, threadTitle = null)
 
     @Test fun `a request of an owned space is listed by time with the space's name`() = runTest(dispatcher) {
         val spaces = FakeSempSpaces(FAMILY, TEAM)

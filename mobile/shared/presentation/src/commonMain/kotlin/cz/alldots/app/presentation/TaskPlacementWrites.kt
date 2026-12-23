@@ -32,6 +32,33 @@ internal fun TasksAction.MoveTask.writes(
     return placed + listOfNotNull(placedTask.takeIf { nestable }?.parentWrite(parent))
 }
 
+/**
+ * The writes of the new place of the tasks dragged together: those of each one as [TasksAction.MoveTask] writes them,
+ * read against the tasks as the moves before it left them, so that the tasks follow each other. An id that is not among
+ * [loaded], such as a task a space shows, is passed over.
+ */
+internal fun TasksAction.MoveTasks.writes(
+    loaded: List<WorkItem>,
+    groups: List<TaskGroup>,
+    today: IsoDate,
+): List<TaskWrite> {
+    val below = taskIds.flatMapTo(mutableSetOf()) { id -> loaded.withDescendantsOf(id).drop(1).map { it.id } }
+    val moving = taskIds.filter { it !in below && loaded.named(it) != null }
+    val written = mutableListOf<TaskWrite>()
+    var items = loaded
+    var after = afterTaskId
+    // Each task dropped onto another goes right after its shown subtasks, before the ones dropped earlier.
+    for (id in if (ontoTaskId == null) moving else moving.asReversed()) {
+        val step = TasksAction.MoveTask(id, section, after, beforeTaskId, ontoTaskId).writes(items, groups, today)
+        items = step.fold(items) { list, write ->
+            list.map { if (it.id == write.task.id) write.optimistic(it) else it }
+        }
+        written += step
+        after = id
+    }
+    return written
+}
+
 /** Whether [this] may become a subtask of [parent]: not below itself ([moving]), and both may be in a task tree. */
 private fun WorkItem.canGoUnder(parent: EntityRef, moving: Set<String>, loaded: List<WorkItem>): Boolean =
     parent.id !in moving && canJoinTaskTree && loaded.named(parent.id)?.canJoinTaskTree != false

@@ -10,6 +10,7 @@ import cz.alldots.app.domain.EditSleepNight
 import cz.alldots.app.domain.LoadCalendarWindow
 import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.SyncAccountCalendars
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.isEditable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
@@ -28,7 +29,7 @@ import kotlinx.datetime.Instant
  *
  * Each moment of [clock] (the device's clock as each minute turns, [deviceMinutes]) moves the line of the present
  * time; without it the line stays at the time the server last answered. A space [lostSpaces] names leaves the
- * calendar with its entries.
+ * calendar with its entries, the one the clipboard holds among them.
  */
 class CalendarViewModel internal constructor(
     initialDay: String,
@@ -48,7 +49,15 @@ class CalendarViewModel internal constructor(
         reloadOnChanges(dataChanges) { if (idle) reload(restart = false) }
         start(clock) { idle }
         requestAccountSync(syncAccounts)
-        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
+        viewModelScope.launch {
+            lostSpaces.collect { spaceId ->
+                if (copied?.tenant == Tenant.Space(spaceId)) {
+                    copied = null
+                    update { it.copy(clipboard = null) }
+                }
+                dropSpace(spaceId)
+            }
+        }
     }
 
     override fun onAction(action: CalendarAction) {
@@ -95,7 +104,7 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Gesture.SleepDrag -> sleepDrag(action)
             is CalendarAction.Gesture.EndSleepDrag -> endSleepDrag(action.commit)
             is CalendarAction.Gesture.DragMove -> dragMove(action)
-            is CalendarAction.Gesture.DragResize -> dragResize(action)
+            is CalendarAction.Gesture.EdgeOrPointerDrag -> edgeOrPointerDrag(action)
             is CalendarAction.Gesture.EndDrag,
             is CalendarAction.Gesture.ApplyScope,
             CalendarAction.Gesture.CancelScope,
@@ -114,7 +123,9 @@ class CalendarViewModel internal constructor(
             is CalendarAction.Edit.Cut -> hold(action.itemId, CalendarClipboardMode.CUT)
             is CalendarAction.Edit.Copy -> hold(action.itemId, CalendarClipboardMode.COPIED)
             is CalendarAction.Edit.Duplicate -> duplicate(action.itemId)
-            is CalendarAction.Edit.Paste -> paste(action)
+            is CalendarAction.Edit.Paste -> paste(action.day) { entry, day -> pasteSchedule(entry, day, action) }
+            is CalendarAction.Edit.PasteAt -> paste(action.day) { entry, day -> entry.carriedTo(day, action.rawStart) }
+            is CalendarAction.Edit.CopyTo -> copyTo(action)
             is CalendarAction.Edit.Delete -> delete(action.itemId)
             is CalendarAction.Edit.DeleteFollowing -> deleteFollowing(action.itemId)
             CalendarAction.Edit.DismissProblem -> update { it.copy(problem = false, problemFailure = null) }
@@ -160,12 +171,12 @@ class CalendarViewModel internal constructor(
         if (entry != null) write { edit.duplicate(entry, entry.schedule).then { undo?.duplicated(entry, it) } }
     }
 
-    private fun paste(action: CalendarAction.Edit.Paste) {
+    private fun paste(onDay: String, scheduleOn: (CalendarEntry, CalendarDay) -> CalendarSchedule) {
         val entry = copied
         val mode = state.value.clipboard?.mode
-        val day = CalendarDay.parse(action.day)
+        val day = CalendarDay.parse(onDay)
         if (entry == null || mode == null || day == null) return
-        val schedule = pasteSchedule(entry, day, action)
+        val schedule = scheduleOn(entry, day)
         when (mode) {
             CalendarClipboardMode.COPIED -> write {
                 edit.duplicate(entry, schedule).then { undo?.duplicated(entry, it) }

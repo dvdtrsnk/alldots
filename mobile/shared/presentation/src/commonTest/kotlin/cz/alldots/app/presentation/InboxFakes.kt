@@ -53,6 +53,8 @@ internal class ScriptedInbox(vararg stacks: ScriptedStep<InboxStack>) : InboxRep
         { card -> RepositoryResult.Content(card.copy(editedKeys = emptySet(), version = "v${++versions}")) }
     var onConfirm: suspend (InboxCard, String?) -> RepositoryResult<InboxOutcome?> =
         { _, _ -> RepositoryResult.Content(InboxOutcome("Task", "tasks", "item-1")) }
+    var onOutcome: suspend (String) -> RepositoryResult<InboxOutcome?> =
+        { RepositoryResult.Content(InboxOutcome("Task", "tasks", "item-$it")) }
     var onUnit: suspend () -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
 
     override suspend fun stack(): RepositoryResult<InboxStack> = stackScript.next().also { calls += "stack" }
@@ -88,6 +90,9 @@ internal class ScriptedInbox(vararg stacks: ScriptedStep<InboxStack>) : InboxRep
         calls += "confirm ${card.id} $credential"
         return onConfirm(card, credential)
     }
+
+    override suspend fun outcome(cardId: String): RepositoryResult<InboxOutcome?> =
+        onOutcome(cardId).also { calls += "outcome $cardId" }
 
     override suspend fun reject(card: InboxCard): RepositoryResult<Unit> {
         calls += "reject ${card.id}"
@@ -217,3 +222,16 @@ internal fun inboxClarifyCard(id: String) = InboxCard(
 
 internal fun inboxFactory(repository: ScriptedInbox, attachments: FakeAttachmentFiles = FakeAttachmentFiles()) =
     InboxViewModelFactory(repository, repository, attachments, noInboxSpaces())
+
+/** A request of Semp. */
+internal fun inboxApprovalCard(id: String) = InboxCard(
+    id = id,
+    kind = InboxCardKind.APPROVAL,
+    baseKind = InboxCardKind.APPROVAL,
+    status = InboxCardStatus.PENDING,
+    version = null,
+    origin = InboxOrigin.Run("tick", null, "Weekly summary", null),
+    targets = emptyList(),
+    envelope = null,
+    schema = null,
+)

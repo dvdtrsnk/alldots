@@ -36,7 +36,7 @@ data class SortChoice(val axis: SortAxis, val name: String)
 /**
  * One item of a list. [group] is the value of the status-like select property, [date] the item's date property,
  * [subtitle] up to three values worth showing under the title, [rating] the person's own stars (1 to 5) of a book,
- * a film or the like.
+ * a film or the like, [color] the `#RRGGBB` colour an item such as a project was given.
  */
 data class CollectionRow(
     val id: String,
@@ -53,6 +53,7 @@ data class CollectionRow(
      */
     val subproject: String? = null,
     val subprojectColor: String? = null,
+    val color: String? = null,
 )
 
 /**
@@ -143,7 +144,8 @@ data class ProjectTreeView(
  * be moved between those sections with [CollectionAction.MoveToSection]; [refreshing] is true while a new query runs
  * over the rows still on screen; [creating] while a new item or an uploaded file is saved; [writeFailure] is the last
  * write that failed. [tree] is set for the whole Projects database, which nests: its list is still sectioned by the
- * section property, and each section draws its projects as a tree ([CollectionSection.tree]).
+ * section property, and each section draws its projects as a tree ([CollectionSection.tree]). [table] is set once the
+ * screen asked for it ([CollectionAction.Table.Show]).
  */
 data class CollectionState(
     val phase: CollectionPhase = CollectionPhase.LOADING,
@@ -173,4 +175,5 @@ data class CollectionState(
     val inSpace: Boolean = false,
     /** The member can only read: the collection takes no create, upload, move or change of a section. */
     val readOnly: Boolean = false,
+    val table: CollectionTable? = null,
 )

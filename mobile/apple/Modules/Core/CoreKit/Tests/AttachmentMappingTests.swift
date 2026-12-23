@@ -49,7 +49,7 @@ final class AttachmentMappingTests: XCTestCase {
     @MainActor
     func testTheInboxCarriesTheFilesOfACaptureAndTheirPreview() {
         let origin = SharedInboxScreenModel.origin(SharedSDK.InboxOriginState(
-            kind: .capture, text: nil, date: nil, time: nil, typeLabel: nil, typeEmoji: nil, name: nil,
+            kind: .capture, itemId: nil, text: nil, date: nil, time: nil, typeLabel: nil, typeEmoji: nil, name: nil,
             sourceKind: nil, threadTitle: nil, heartbeatName: nil, mcpClientName: nil,
             attachments: [
                 SharedSDK.AttachmentState(id: "f1", name: nil, mediaType: "application/pdf"),

@@ -11,6 +11,7 @@ import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxEdit
 import cz.alldots.app.domain.InboxEntityKind
 import cz.alldots.app.domain.InboxOrigin
+import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxPropertyType
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxRisk
@@ -357,6 +358,39 @@ class HttpInboxRepositoryTest {
         assertEquals("t9", outcome.itemId)
         repository.confirm(card, null)
         assertEquals(setOf("ifVersion"), recorder.bodyJson(recorder.bodies.lastIndex).keys)
+    }
+
+    @Test
+    fun whatAConfirmationWroteIsReadFromTheCardItself() = runTest {
+        val results = """[{"itemId":"x","databaseKey":"files","label":"Side","role":"secondary"},
+            {"itemId":"t9","databaseKey":"tasks","label":"Send the invoice","role":"primary"}]"""
+        val malformed = listOf("\"soon\"", "[1]", """[{"itemId":{}}]""")
+        val inSpace = """[{"itemId":"t9","databaseKey":"tasks","label":"Plant","role":"primary","spaceId":"s1"}]"""
+        val answers = mutableListOf("""{"results":$results}""", """{"results":$inSpace}""")
+        answers += listOf("""{"status":"proposed"}""", """{"results":null}""")
+        answers += malformed.map { """{"results":$it}""" }
+        val (repository, recorder, card) = loaded { request ->
+            if (request.url.encodedPath == "/api/items/$CARD") {
+                json("""{"id":"$CARD","properties":${answers.removeFirst()},"version":"$NEWER"}""")
+            } else {
+                json(cards(TASK_CARD))
+            }
+        }
+
+        val written = (repository.outcome(card.id) as RepositoryResult.Content).value
+        assertEquals("/api/items/$CARD", recorder.requests.last().url.encodedPath)
+        assertEquals("Send the invoice", written?.label)
+        assertEquals("tasks", written?.databaseKey)
+        assertEquals("t9", written?.itemId)
+        assertEquals(null, written?.spaceId)
+        assertEquals(
+            RepositoryResult.Content(InboxOutcome("Plant", "tasks", "t9", "s1")),
+            repository.outcome(card.id),
+        )
+        repeat(2) { assertEquals(RepositoryResult.Content(null), repository.outcome(card.id)) }
+        for (results in malformed) {
+            assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository.outcome(card.id), results)
+        }
     }
 
     @Test

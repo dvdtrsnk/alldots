@@ -47,20 +47,24 @@ private const val TOAST_MILLIS = 2_600L
 /**
  * The floating bubble of Semp: how many requests wait for a decision, what is staged for the next message, and what
  * happens to an object dropped on it. An Inbox item opens its own thread; any other object that Semp can read is
- * staged for the next message of the main chat. A space [lostSpaces] names no longer counts, so the number is read again.
+ * staged for the next message of the main chat. The requests are counted again after each of [approvalChanges], and
+ * when [lostSpaces] names a space, whose requests no longer count.
  */
 class SempBubbleViewModel internal constructor(
     private val session: SempSession,
-    private val count: CountSempApprovals,
+    count: CountSempApprovals,
     private val threads: ListSempThreads,
     lostSpaces: Flow<String> = emptyFlow(),
+    approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempBubbleState, SempBubbleAction, SempBubbleEffect>(SempBubbleState()) {
+    private val counts = SempApprovalCounts(count)
     private var toastJob: Job? = null
     private var countJob: Job? = null
 
     init {
         session.attachments.onEach { staged -> update { it.copy(attachments = staged.size) } }.launchIn(viewModelScope)
         lostSpaces.onEach { refresh() }.launchIn(viewModelScope)
+        approvalChanges.onEach { refresh() }.launchIn(viewModelScope)
         refresh()
     }
 
@@ -75,9 +79,9 @@ class SempBubbleViewModel internal constructor(
     private fun refresh() {
         countJob?.cancel()
         countJob = viewModelScope.launch {
-            val result = guarded { count() }
+            val read = counts.read()
             currentCoroutineContext().ensureActive()
-            (result as? RepositoryResult.Content)?.let { content -> update { it.copy(badge = content.value) } }
+            counts.take(read)?.let { waiting -> update { it.copy(badge = waiting) } }
         }
     }
 

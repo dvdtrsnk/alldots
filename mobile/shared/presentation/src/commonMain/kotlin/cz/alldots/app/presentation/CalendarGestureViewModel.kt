@@ -210,10 +210,11 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 
-    private fun preview(entry: CalendarEntry, schedule: CalendarSchedule, intoEventId: String?) {
+    internal fun preview(entry: CalendarEntry, schedule: CalendarSchedule, intoEventId: String?) {
         dragSchedule = schedule
         dragTarget = entry.id to intoEventId
-        val timed = !schedule.allDay
+        val last = schedule.endDate?.takeIf { it > schedule.date }
+        val end = if (last != null) schedule.timeTo?.minutes else ScheduleEditing.visibleEnd(schedule)
         update {
             it.copy(
                 selectedItemId = entry.id,
@@ -222,9 +223,10 @@ abstract class CalendarGestureViewModel internal constructor(
                     date = schedule.date.toString(),
                     allDay = schedule.allDay,
                     startMinutes = schedule.timeFrom?.minutes,
-                    endMinutes = if (timed) ScheduleEditing.visibleEnd(schedule) else null,
+                    endMinutes = end.takeIf { !schedule.allDay },
                     intoEventId = intoEventId,
                     committing = false,
+                    endDate = last?.toString(),
                 ),
             )
         }
@@ -251,7 +253,7 @@ private fun CalendarState.movedTo(days: List<CalendarDayState>?): CalendarState 
     if (days == null) this else copy(drag = null, days = days)
 
 /** A trace of a past day moves like the task it stands for. */
-private fun CalendarEntryKind.forMoving(): CalendarEntryKind =
+internal fun CalendarEntryKind.forMoving(): CalendarEntryKind =
     if (this == CalendarEntryKind.TRACE) CalendarEntryKind.TASK else this
 
 /** Whether this task may be dropped into [event]: another event of its tenant, stored or a series occurrence. */

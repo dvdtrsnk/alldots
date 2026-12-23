@@ -83,6 +83,10 @@ extension SharedMailThreadsScreenModel {
         case .clearContext: SharedSDK.MailThreadsActionClearContext.shared
         case .toggleRead(let id): SharedSDK.MailThreadsActionToggleRead(threadId: id)
         case .dismissFailure: SharedSDK.MailThreadsActionDismissFailure.shared
+        case .setRead(let ids, let read): SharedSDK.MailThreadsActionSetRead(threadIds: ids, read: read)
+        case .setFlagged(let ids, let flagged):
+            SharedSDK.MailThreadsActionSetFlagged(threadIds: ids, flagged: flagged)
+        case .move(let ids, let move): SharedSDK.MailThreadsActionMove(threadIds: ids, to: move.shared)
         case .open(let target): SharedSDK.MailThreadsActionOpen(target: sharedEffect(target))
         }
     }

@@ -35,6 +35,44 @@ class NoteEditorEditingTest : NoteEditorTest() {
         vm.close()
     }
 
+    @Test fun `a typed closing mark formats its stretch and undo gives the marks back first`() = runTest(dispatcher) {
+        val vm = loaded()
+        val id = vm.block(1).id
+        val typed = listOf(NoteEditorRun("a **b**"))
+        vm.onAction(NoteEditorAction.SetRuns(id, typed, appliesPrefix = false))
+        assertEquals(typed, vm.block(1).runs)
+        vm.onAction(NoteEditorAction.SetRuns(id, typed, appliesPrefix = false, closesMarkAt = 7))
+        assertEquals(listOf(NoteEditorRun("a "), NoteEditorRun("b", bold = true)), vm.block(1).runs)
+        assertEquals(NoteEditorCaret(id, 3), vm.state.value.caret)
+        vm.onAction(NoteEditorAction.Undo)
+        assertEquals("a **b**", vm.texts()[1])
+        vm.onAction(NoteEditorAction.Undo)
+        assertEquals("First idea", vm.texts()[1])
+        vm.close()
+    }
+
+    @Test fun `text pasted up to another place replaces what is between as one edit`() = runTest(dispatcher) {
+        val vm = loaded()
+        val end = NoteEditorCaret(vm.block(3).id, 1)
+        vm.onAction(NoteEditorAction.Paste(vm.block(1).id, 5, "x\n- y", end))
+        assertEquals(listOf("Plan", "Firstx", "ywo"), vm.texts())
+        assertEquals(NoteEditorBlockType.BULLET, vm.block(2).type)
+        assertEquals(NoteEditorCaret(vm.block(2).id, 1), vm.state.value.caret)
+        vm.onAction(NoteEditorAction.Undo)
+        assertEquals(listOf("Plan", "First idea", "one", "two"), vm.texts())
+        vm.close()
+    }
+
+    @Test fun `the blocks read from pasted text are of the type they are pasted into`() {
+        val into = NoteEditorBlock("a", NoteEditorBlockType.TODO, 0, false, emptyList(), null, null)
+        val read = NoteTextReader.read("one\n**two**", into, keepsFormats = true)
+        assertEquals(listOf(NoteEditorBlockType.TODO, NoteEditorBlockType.TODO), read.map { it.type })
+        assertEquals(listOf(NoteEditorRun("two", bold = true)), read[1].runs)
+        val alone = NoteTextReader.read("**one**\n- two", null, keepsFormats = false)
+        assertEquals(listOf(NoteEditorBlockType.TEXT, NoteEditorBlockType.BULLET), alone.map { it.type })
+        assertEquals(listOf(NoteEditorRun("**one**")), alone[0].runs)
+    }
+
     @Test fun `a format without a word around the cursor waits for the next typed text`() = runTest(dispatcher) {
         val vm = loaded()
         val received = effects(vm)

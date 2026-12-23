@@ -35,10 +35,28 @@ internal fun ViewModel.followRole(access: SpaceAccess?, changed: () -> Unit) {
 
 /**
  * Whether a collection [screen] drops this action: it is closed, or the member can only read and the action writes or
- * moves an item between sections.
+ * moves an item between sections. A table still takes the member's own values, which [CollectionTableFlow] tells from
+ * the others.
  */
 internal fun CollectionAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
-    screen.isClosed || (readOnly && (this is CollectionAction.Write || this is CollectionAction.SectionChange))
+    screen.isClosed || (readOnly && !allowedWhenReadOnly())
+
+private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
+    is CollectionAction.Table.Delete -> false
+    is CollectionAction.Table -> true
+    is CollectionAction.Write, is CollectionAction.SectionChange -> false
+    CollectionAction.Retry,
+    CollectionAction.Refresh,
+    is CollectionAction.Search,
+    is CollectionAction.SelectQuickFilter,
+    is CollectionAction.SelectSort,
+    is CollectionAction.SelectLayout,
+    CollectionAction.LoadMore,
+    is CollectionAction.OpenItem,
+    CollectionAction.DismissWriteFailure,
+    is CollectionAction.Filter,
+    -> true
+}
 
 /** Whether a sheet [screen] drops this action: it is closed, or the member can only read and the action edits. */
 internal fun ItemDetailsAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
@@ -54,6 +72,7 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     ItemDetailsAction.LoadChoices,
     is ItemDetailsAction.SearchProjects,
     is ItemDetailsAction.OpenPerson,
+    ItemDetailsAction.LoadSubtasks,
     is ItemDetailsAction.AnswerAttendance,
     is ItemDetailsAction.SetReminder,
     is ItemDetailsAction.SetAlert,
@@ -82,6 +101,8 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.SetPlace,
     is ItemDetailsAction.SetFlagged,
     is ItemDetailsAction.SetDate,
+    is ItemDetailsAction.SetStart,
+    is ItemDetailsAction.SetEnd,
     is ItemDetailsAction.SetTimed,
     is ItemDetailsAction.SetEnded,
     is ItemDetailsAction.SetTimeFrom,
@@ -94,6 +115,10 @@ private fun ItemDetailsAction.allowedWhenReadOnly(): Boolean = when (this) {
     is ItemDetailsAction.SelectProject,
     is ItemDetailsAction.TogglePerson,
     is ItemDetailsAction.RemoveFile,
+    is ItemDetailsAction.SetUrl,
+    is ItemDetailsAction.SelectCalendar,
+    is ItemDetailsAction.AddSubtask,
+    is ItemDetailsAction.ToggleSubtask,
     is ItemDetailsAction.SetAssignees,
     is ItemDetailsAction.Unlink,
     is ItemDetailsAction.Relink,

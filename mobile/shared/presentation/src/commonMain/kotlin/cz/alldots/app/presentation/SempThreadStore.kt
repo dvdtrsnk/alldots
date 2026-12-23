@@ -84,6 +84,7 @@ internal class SempThreadLoader(
 
     fun stopPolling() {
         pollJob?.cancel()
+        store.change { copy(asking = false) }
     }
 
     suspend fun notice() {
@@ -103,9 +104,16 @@ internal class SempThreadLoader(
      * again if a reply is awaited. [spacesAgain] also asks again which spaces of its hand-offs the person has.
      */
     suspend fun adopt(conversation: SempConversation, read: Int, spacesAgain: Boolean = false) {
-        val approvals = reader.approvals(conversation.messages, store.data.approvals)
+        val known = store.data.approvals
+        val found = reader.approvals(conversation.messages, known)
         currentCoroutineContext().ensureActive()
-        if (read > shownRead) store.change { showing(conversation, approvals) }
+        if (read > shownRead) {
+            store.change {
+                // A decision that moved on during the read is newer than what the read found.
+                val newest = found.mapValues { (id, item) -> approvals[id]?.takeIf { it != known[id] } ?: item }
+                showing(conversation, newest)
+            }
+        }
         shownRead = maxOf(shownRead, read)
         readSpaces(spacesAgain)
         ensurePolling()
@@ -125,6 +133,7 @@ internal class SempThreadLoader(
 
     fun ensurePolling() {
         if (pollJob?.isActive == true || !store.data.awaitsReply) return
+        store.change { copy(asking = true) }
         pollJob = store.scope.launch {
             var polls = 0
             while (store.data.awaitsReply && polls < MAX_POLLS) {
@@ -132,6 +141,7 @@ internal class SempThreadLoader(
                 polls++
                 store.data.threadId?.let { reload(it) }
             }
+            store.change { copy(asking = false) }
         }
     }
 

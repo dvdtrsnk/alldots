@@ -4,6 +4,7 @@ import cz.alldots.app.domain.MailConnectOutcome
 import cz.alldots.app.domain.MailConnectRefusal
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch

@@ -20,9 +20,9 @@ import kotlin.native.HiddenFromObjC
 
 /**
  * Creates the mail ViewModels, whose constructors are internal, for the SDK in the umbrella module. Hidden from
- * Objective-C and Swift so that the repositories it takes stay out of the exported native API. The mailbox screens
- * and the thread list follow the mail changes the server reports through [sync]; the thread list keeps its rows in
- * [threadLists]. A thread drops its link to a space once [lostSpaces] names that space.
+ * Objective-C and Swift so that the repositories it takes stay out of the exported native API. The mailbox screens,
+ * the drafts and the thread list follow the mail changes the server reports through [sync]; the thread list keeps its
+ * rows in [threadLists]. A thread drops its link to a space once [lostSpaces] names that space.
  */
 @OptIn(ExperimentalObjCRefinement::class)
 @HiddenFromObjC
@@ -53,16 +53,36 @@ class MailViewModelFactory(
         sharing,
         start,
         changes,
-        merge(sync.changes(SyncTopic.MAIL_THREADS), sync.changes(SyncTopic.MAIL_ACCOUNTS)),
+        mailChanges(),
         mailUndo,
     )
 
-    fun threadViewModel(threadId: String): MailThreadViewModel =
-        MailThreadViewModel(threadId, mail, drafts, content, sharing, lostSpaces, changes, mailUndo)
+    fun threadViewModel(
+        threadId: String,
+        showsHtml: Boolean = false,
+        followsChanges: Boolean = false,
+    ): MailThreadViewModel = MailThreadViewModel(
+        threadId,
+        mail,
+        drafts,
+        content,
+        sharing,
+        lostSpaces,
+        changes,
+        mailUndo,
+        showsHtml,
+        if (followsChanges) merge(changes, mailChanges()) else emptyFlow(),
+    )
+
+    private fun mailChanges(): Flow<Unit> =
+        merge(sync.changes(SyncTopic.MAIL_THREADS), sync.changes(SyncTopic.MAIL_ACCOUNTS))
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
         MailComposeViewModel(start, drafts, mailboxes)
 
+    fun draftsViewModel(): MailDraftsViewModel =
+        MailDraftsViewModel(drafts, merge(changes, sync.changes(SyncTopic.MAIL_ACCOUNTS)))
+
     fun foldersViewModel(): MailFoldersViewModel =
-        MailFoldersViewModel(mail, mailboxes, sync.changes(SyncTopic.MAIL_ACCOUNTS))
+        MailFoldersViewModel(mail, mailboxes, merge(changes, sync.changes(SyncTopic.MAIL_ACCOUNTS)))
 }

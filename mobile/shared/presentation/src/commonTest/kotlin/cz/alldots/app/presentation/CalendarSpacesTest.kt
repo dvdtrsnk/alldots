@@ -25,6 +25,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val FAMILY_ID = "space-family"
@@ -146,6 +147,28 @@ class CalendarSpacesTest : MainDispatcherTest() {
 
             assertEquals(setOf("same-id", "team-review"), vm.items().map { it.id }.toSet())
             assertEquals(reads + 1, repository.calls.count { it == "window" })
+            vm.close()
+        }
+
+    @Test fun `a lost space takes the item the clipboard holds and the one just created in it`() =
+        runTest(dispatcher) {
+            serve(OWN_MEETING.copy(id = "mine"), FAMILY_TASK)
+            val vm = loaded()
+            vm.onAction(CalendarAction.Edit.Copy("family-task"))
+            repository.changes.created(FAMILY_DINNER.copy(id = "dinner"))
+            runCurrent()
+            assertEquals(CalendarClipboardMode.COPIED, vm.state.value.clipboard?.mode)
+            repository.onWindow = { _, _ -> RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+
+            lost.tryEmit(FAMILY_ID)
+            runCurrent()
+            vm.onAction(CalendarAction.Edit.Paste("2026-10-18", 13 * 60, false))
+            repository.changes.created(OWN_MEETING.copy(id = "new"))
+            runCurrent()
+
+            assertNull(vm.state.value.clipboard)
+            assertEquals(setOf("mine", "new"), vm.items().map { it.id }.toSet())
+            assertTrue(repository.calls.none { it.startsWith("duplicate") })
             vm.close()
         }
 

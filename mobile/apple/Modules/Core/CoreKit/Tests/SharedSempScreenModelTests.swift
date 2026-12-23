@@ -86,6 +86,9 @@ final class SharedSempScreenModelTests: XCTestCase {
             meta: nil
         )
         XCTAssertEqual(other.state.attachments, [], "Another window does not see what this window staged")
+        let sibling = factory.forWindow()
+            .makeSempThread(start: .new, threadId: nil, inboxItemId: nil, title: nil, meta: nil)
+        XCTAssertEqual(sibling.state.attachments, [], "Nor does another window over the same data")
     }
 
     func testDroppingAnInboxItemRaisesTheEffectToOpenItsThread() async {

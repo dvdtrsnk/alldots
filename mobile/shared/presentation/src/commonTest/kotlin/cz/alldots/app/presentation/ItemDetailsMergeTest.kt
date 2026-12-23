@@ -218,7 +218,7 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
             vm.onAction(action)
             runCurrent()
 
-            assertEquals(before.copy(notice = FailureKind.UNAVAILABLE), vm.state.value, "$action")
+            assertEquals(before.copy(notice = Failed(FailureKind.UNAVAILABLE)), vm.state.value, "$action")
             vm.close()
         }
     }
@@ -284,7 +284,7 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
                 runCurrent()
                 assertEquals(accepted, merges.accepted)
                 if (accepted.isEmpty()) {
-                    assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+                    assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice?.kind)
                     assertFalse(vm.state.value.merging)
                     assertEquals(listOf(SHOWN_DENTIST, SHOWN_TRAINING), vm.state.value.mergeProposals)
                 }
@@ -312,7 +312,7 @@ class ItemDetailsMergeTest : MainDispatcherTest() {
 
             vm.onAction(action)
             runCurrent()
-            assertEquals(merging.copy(notice = FailureKind.REJECTED), vm.state.value, "$action")
+            assertEquals(merging.copy(notice = Failed(FailureKind.REJECTED)), vm.state.value, "$action")
 
             answer.complete(Unit)
             runCurrent()

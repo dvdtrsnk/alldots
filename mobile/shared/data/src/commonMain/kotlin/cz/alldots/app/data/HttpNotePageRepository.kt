@@ -1,5 +1,8 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.JournalPeriod
+import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.JournalRepository
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
@@ -8,6 +11,7 @@ import cz.alldots.app.domain.map
 import cz.alldots.app.domain.note.NotePageBlock
 import cz.alldots.app.domain.note.NotePageInfo
 import cz.alldots.app.domain.note.NotePageRepository
+import cz.alldots.app.domain.note.NotePathStep
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -30,6 +34,7 @@ internal data class NotePageInfoDto(
     val title: String = "",
     val blocks: List<NoteBlockDto> = emptyList(),
     val lastEditedAt: String? = null,
+    val breadcrumbs: List<NoteBreadcrumbDto>? = null,
 )
 
 /** A page `POST /api/items/:id/page/subpages` made. */
@@ -39,6 +44,24 @@ internal data class MadeSubpageDto(val pageItemId: String)
 /** The answer of `POST /api/items/:id/page/subpages`; a request that waits on the device names no page. */
 @Serializable
 internal data class MadeSubpagesDto(val pages: List<MadeSubpageDto> = emptyList())
+
+/** One item on the way to a subpage, the subpage last. */
+@Serializable
+internal data class NoteBreadcrumbDto(
+    val itemId: String,
+    val title: String = "",
+    val databaseKey: String? = null,
+    val journal: Journal? = null,
+) {
+    @Serializable
+    data class Journal(val type: String, val period: String)
+
+    fun toStep(): NotePathStep {
+        val type = JournalPeriodType.entries.firstOrNull { it.wireName == journal?.type }
+        val period = if (type != null && journal != null) JournalPeriod(type, journal.period) else null
+        return NotePathStep(itemId, title, databaseKey, period)
+    }
+}
 
 /**
  * The note editor's page routes. The Markdown read and replace are the Journal's `page.md` routes, so both write
@@ -67,6 +90,7 @@ class HttpNotePageRepository(
                         title,
                         blocks.map { NotePageBlock.of(it.id, it.type, it.text, it.pageId) },
                         lastEditedAt,
+                        breadcrumbs.orEmpty().map { it.toStep() },
                     ),
                 )
             }
@@ -81,6 +105,22 @@ class HttpNotePageRepository(
 
     override suspend fun duplicateSubpage(pageItemId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Post, "/api/items/$pageItemId/page/duplicate", body = "{}").ignoreBody()
+
+    override suspend fun restoreSubpages(pageItemIds: List<String>): RepositoryResult<Unit> {
+        val body = buildJsonObject { put("itemIds", JsonArray(pageItemIds.map(::JsonPrimitive))) }
+        val sent = api.send(HttpMethod.Post, "/api/trash/restore", body = body.toString())
+        return when (val answer = sent.decode<AccountRestoreDto>()) {
+            is RepositoryResult.Failure -> answer
+            is RepositoryResult.Content -> {
+                val restored = answer.value.results.filter { it.status == "restored" }.map { it.id }
+                if (restored.containsAll(pageItemIds)) {
+                    RepositoryResult.Content(Unit)
+                } else {
+                    RepositoryResult.Failure(FailureKind.REJECTED)
+                }
+            }
+        }
+    }
 
     override suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit> =
         api.send(

@@ -862,7 +862,7 @@ class SpacePageRefusedTest : QueueReplayFixture() {
             answerSaves(answer)
             val saved = layer.save("Plan $index", PageDocument("Plan", server.etag(space, "p1")), space)
             assertTrue(saves().any { it.space == space && "$index" in it.body.orEmpty() }, "$space: $answer")
-            assertEquals(answer.status == 403, saved is RepositoryResult.Failure, "$space: $answer")
+            assertEquals(answer.status == 403, saved.content() is PageWrite.Refused, "$space: $answer")
             assertTrue("$index" in layer.pages.localText("p1", space).orEmpty(), "$space: $answer")
         }
         assertTrue(layer.refused().isEmpty())

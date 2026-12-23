@@ -83,6 +83,7 @@ import cz.alldots.app.presentation.ItemViewModel
 import cz.alldots.app.presentation.LoginViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
+import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.SearchViewModel
 import cz.alldots.app.presentation.SessionViewModel
 import cz.alldots.app.presentation.SettingsViewModel
@@ -143,7 +144,7 @@ class HomeSDK(
     device: DeviceInfo =
         DeviceInfo(AppPlatform.IOS, "00000000-0000-4000-8000-000000000000", "Device", "iphone", "0", "0"),
     private val recorder: AudioRecorder = UnavailableAudioRecorder(),
-    private val player: AudioPlayer = UnavailableAudioPlayer(),
+    player: AudioPlayer = UnavailableAudioPlayer(),
     pushSubscriptions: PushSubscriptionStorage = InMemoryPushSubscriptionStorage(),
     cacheDirectory: String? = null,
     dataDirectory: String? = null,
@@ -216,6 +217,9 @@ class HomeSDK(
      */
     val lostSpaces: Flow<String> get() = auth.api.lostSpaces
 
+    /** The one speaker of the device, which the transcripts of every tenant take turns on. */
+    private val playerSeats = PlayerSeats(player)
+
     private val spaceContents = AtomicReference<Map<String, Pair<Int, SpaceContentSDK>>>(emptyMap())
 
     /**
@@ -240,7 +244,7 @@ class HomeSDK(
                 lostSpaces,
                 calendarChanges,
                 recorder,
-                player,
+                playerSeats,
                 spaceZones,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
@@ -302,6 +306,7 @@ class HomeSDK(
         auth.api.enabledAppModules,
         spacesRepository,
         auth.api.lostSpaces,
+        mailChanges = syncChanges.changes(SyncTopic.MAIL_THREADS),
     )
 
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
@@ -356,7 +361,9 @@ class HomeSDK(
 
     fun homeViewModel(): HomeViewModel = viewModels.homeViewModel()
 
-    fun overviewViewModel(): OverviewViewModel = overviewViewModels.overviewViewModel()
+    /** The overview; the [lasting] one of a window that shows it all the time follows the unread mail on the server too. */
+    fun overviewViewModel(lasting: Boolean = false): OverviewViewModel =
+        if (lasting) overviewViewModels.lastingOverviewViewModel() else overviewViewModels.overviewViewModel()
 
     fun searchViewModel(): SearchViewModel = overviewViewModels.searchViewModel()
 
@@ -409,7 +416,7 @@ class HomeSDK(
     )
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
-    val semp: SempSDK = SempSDK(auth.api, spacesRepository) { spaceId -> space(spaceId).approvals }
+    val semp: SempSDK = SempSDK(auth.api, syncChanges, spacesRepository, { spaceId -> space(spaceId).approvals })
 
     /** The habits: the series the person tracks, with their streaks and days. */
     val habits: HabitsSDK = HabitsSDK(auth.api)
@@ -418,7 +425,7 @@ class HomeSDK(
     val appBlocking: AppBlockingSDK = AppBlockingSDK(auth.api)
 
     /** The recordings, the recorder, the transcript and the page of an event. */
-    val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, player)
+    val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, playerSeats)
 }
 
 /** The screens of the generic collection engine; [HomeSDK.collections] hands it out. */

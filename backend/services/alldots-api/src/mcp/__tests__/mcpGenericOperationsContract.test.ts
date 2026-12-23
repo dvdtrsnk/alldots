@@ -1213,7 +1213,7 @@ describe("generic operation MCP contract", () => {
     ]);
   });
 
-  it("reads the facets of a database through MCP database.facets and refuses an oversized list, an own-property condition under or and a key that is no facet", async () => {
+  it("reads the facets of a database through MCP database.facets and refuses an oversized list, an own-property condition beside another one under or and a key that is no facet", async () => {
     const baseUrl = await startServer();
     const fx = await buildFixtures();
     const headers = await authHeader();
@@ -1241,8 +1241,15 @@ describe("generic operation MCP contract", () => {
       },
     ]);
     expectInvalid(await facets({ facets: Array.from({ length: 21 }, () => fx.property.key) }), { field: "facets" });
+    // A choice of several values of the facet itself is left out as one value is: both items count.
+    expect(
+      output(
+        await facets({ filter: { type: "or", nodes: [titled("Dune"), titled("Arrival")] }, facets: [fx.property.key] }),
+      ),
+    ).toMatchObject([{ property: fx.property.key, all: 2 }]);
+    const unlinked = { type: "is_empty", property: fx.relationProperty.key };
     expectInvalid(
-      await facets({ filter: { type: "or", nodes: [titled("Dune"), titled("Arrival")] }, facets: [fx.property.key] }),
+      await facets({ filter: { type: "or", nodes: [titled("Dune"), unlinked] }, facets: [fx.property.key] }),
       { field: "filter" },
     );
     expectInvalid(await facets({ facets: ["missing"] }), { field: "facets" });

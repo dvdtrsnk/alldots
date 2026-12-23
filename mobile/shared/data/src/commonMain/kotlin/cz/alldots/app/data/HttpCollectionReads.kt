@@ -85,7 +85,8 @@ class HttpCollectionReads(private val api: AuthenticatedApi) : CollectionReads {
             is RepositoryResult.Content -> loaded.value
         }
         val query = buildList {
-            add("include" to "links,derived,relations")
+            // Asked for without names, the server expands every relation, and refuses a database with more than five.
+            add("include" to if (expand.isEmpty()) "links,derived" else "links,derived,relations")
             expand.forEach { add("relations.$it" to "") }
         }
         val response = api.send(HttpMethod.Get, "/api/items/${itemId.encodeURLPathPart()}", query = query)

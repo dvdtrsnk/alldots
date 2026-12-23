@@ -57,6 +57,7 @@ enum InboxKotlinBuilders {
     static func origin(_ kind: SharedSDK.InboxOriginKind) -> SharedSDK.InboxOriginState {
         SharedSDK.InboxOriginState(
             kind: kind,
+            itemId: nil,
             text: nil,
             date: "2026-10-16",
             time: nil,
@@ -107,6 +108,7 @@ enum InboxKotlinBuilders {
             approvable: .missingFields,
             origin: SharedSDK.InboxOriginState(
                 kind: .capture,
+                itemId: "i1",
                 text: "Send the invoice",
                 date: "2026-10-16",
                 time: "08:12",

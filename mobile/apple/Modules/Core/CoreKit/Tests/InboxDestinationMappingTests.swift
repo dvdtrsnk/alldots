@@ -94,4 +94,15 @@ final class InboxDestinationMappingTests: XCTestCase {
         let project = SharedInboxScreenModel.action(.pickProject("p1"))
         XCTAssertEqual((project as? SharedSDK.InboxActionPickProject)?.projectId, "p1")
     }
+
+    @MainActor
+    func testTheOpenItemEffectKeepsTheItemAndItsDatabase() {
+        let effect = SharedSDK.InboxEffectOpenItem(databaseKey: "tasks", itemId: "t1", spaceId: "s1")
+        XCTAssertEqual(
+            SharedInboxScreenModel.effect(effect),
+            .openItem(databaseKey: "tasks", itemId: "t1", spaceId: "s1")
+        )
+        let bare = SharedSDK.InboxEffectOpenItem(databaseKey: nil, itemId: "x", spaceId: nil)
+        XCTAssertEqual(SharedInboxScreenModel.effect(bare), .openItem(databaseKey: nil, itemId: "x", spaceId: nil))
+    }
 }

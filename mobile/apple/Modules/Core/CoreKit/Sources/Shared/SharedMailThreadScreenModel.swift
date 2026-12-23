@@ -71,29 +71,15 @@ extension SharedMailThreadScreenModel {
             creatingTask: state.creatingTask,
             actionFailed: state.actionFailed,
             actionRefusal: state.actionRefusal.map(\.refusal),
-            space: MailThreadSpaceState(state.space)
+            space: MailThreadSpaceState(state.space),
+            otherDrafts: state.otherDrafts.map {
+                MailThreadDraft(id: $0.id, date: $0.date, toNames: $0.toNames, preview: $0.preview)
+            }
         )
     }
 
     static func action(_ action: MailThreadAction) -> any SharedSDK.MailThreadAction {
-        switch action {
-        case .retry: SharedSDK.MailThreadActionRetry.shared
-        case .refresh: SharedSDK.MailThreadActionRefresh.shared
-        case .toggleMessage(let id): SharedSDK.MailThreadActionToggleMessage(emailId: id)
-        case .loadBody(let id): SharedSDK.MailThreadActionLoadBody(emailId: id)
-        case .saveAttachment(let emailId, let attachmentId):
-            SharedSDK.MailThreadActionSaveAttachment(emailId: emailId, attachmentId: attachmentId)
-        case .copyAttachment(let emailId, let attachmentId):
-            SharedSDK.MailThreadActionCopyAttachment(emailId: emailId, attachmentId: attachmentId)
-        case .space(let action): SharedSDK.MailThreadActionSpace(action: action.shared)
-        case .toggleFlag: SharedSDK.MailThreadActionToggleFlag.shared
-        case .move(let move): SharedSDK.MailThreadActionMove(to: sharedMove(move))
-        case .sendDraft(let body): SharedSDK.MailThreadActionSendDraft(body: body)
-        case .addTask: SharedSDK.MailThreadActionAddTask.shared
-        case .editDraft(let body): SharedSDK.MailThreadActionEditDraft(body: body)
-        case .open(let target): SharedSDK.MailThreadActionOpen(target: sharedTarget(target))
-        case .dismissFailure: SharedSDK.MailThreadActionDismissFailure.shared
-        }
+        action.shared
     }
 
     static func effect(_ effect: any SharedSDK.MailThreadEffect) -> MailThreadEffect {
@@ -107,20 +93,7 @@ extension SharedMailThreadScreenModel {
     }
 
     static func sharedTarget(_ target: MailThreadTarget) -> any SharedSDK.MailThreadTarget {
-        switch target {
-        case .reply(let mode): SharedSDK.MailThreadTargetReply(mode: mode.shared)
-        case .task(let id): SharedSDK.MailThreadTargetTask(taskId: id)
-        case .file(let id): SharedSDK.MailThreadTargetFile(fileItemId: id)
-        case .inSpace(let item): SharedSDK.MailThreadTargetInSpace(item: item.shared)
-        }
-    }
-
-    private static func sharedMove(_ move: MailThreadMove) -> SharedSDK.MailThreadMove {
-        switch move {
-        case .archive: .archive
-        case .trash: .trash
-        case .restore: .restore
-        }
+        target.shared
     }
 
     private static func phase(_ state: SharedSDK.MailThreadState) -> MailThreadPhase {
@@ -145,8 +118,21 @@ extension SharedMailThreadScreenModel {
             bodyFailure: item.bodyFailure.map(FailureKind.init),
             bodyUnavailable: item.bodyUnavailable.map(\.unavailable),
             attachments: item.attachments.map(attachment),
-            expanded: item.expanded
+            expanded: item.expanded,
+            ccNames: item.ccNames,
+            bodyHtml: item.bodyHtml,
+            remoteImages: remoteImages(item.remoteImages)
         )
+    }
+
+    private static func remoteImages(_ images: SharedSDK.MailRemoteImages) -> MailRemoteImages {
+        switch images {
+        case .none: .none
+        case .blocked: .blocked
+        case .loading: .loading
+        case .shown: .shown
+        case .failed: .failed
+        }
     }
 
     private static func bodyPhase(_ phase: SharedSDK.MailBodyPhase) -> MailBodyPhase {
@@ -200,5 +186,47 @@ extension SharedMailThreadScreenModel {
             peopleNames: item.peopleNames,
             peopleLink: item.peopleLink.map(MailLinkInfo.init)
         )
+    }
+}
+
+// MARK: - Actions
+extension MailThreadAction {
+
+    var shared: any SharedSDK.MailThreadAction {
+        switch self {
+        case .retry: SharedSDK.MailThreadActionRetry.shared
+        case .refresh: SharedSDK.MailThreadActionRefresh.shared
+        case .reload: SharedSDK.MailThreadActionReload.shared
+        case .toggleMessage(let id): SharedSDK.MailThreadActionToggleMessage(emailId: id)
+        case .loadBody(let id, let remoteImages):
+            SharedSDK.MailThreadActionLoadBody(emailId: id, remoteImages: remoteImages)
+        case .markUnread: SharedSDK.MailThreadActionMarkUnread.shared
+        case .saveAttachment(let emailId, let attachmentId):
+            SharedSDK.MailThreadActionSaveAttachment(emailId: emailId, attachmentId: attachmentId)
+        case .copyAttachment(let emailId, let attachmentId):
+            SharedSDK.MailThreadActionCopyAttachment(emailId: emailId, attachmentId: attachmentId)
+        case .space(let action): SharedSDK.MailThreadActionSpace(action: action.shared)
+        case .toggleFlag: SharedSDK.MailThreadActionToggleFlag.shared
+        case .move(let move): SharedSDK.MailThreadActionMove(to: move.shared)
+        case .showDraft(let id): SharedSDK.MailThreadActionShowDraft(draftId: id)
+        case .sendDraft(let body): SharedSDK.MailThreadActionSendDraft(body: body)
+        case .addTask: SharedSDK.MailThreadActionAddTask.shared
+        case .editDraft(let body): SharedSDK.MailThreadActionEditDraft(body: body)
+        case .open(let target): SharedSDK.MailThreadActionOpen(target: target.shared)
+        case .dismissFailure: SharedSDK.MailThreadActionDismissFailure.shared
+        }
+    }
+}
+
+// MARK: - Targets
+extension MailThreadTarget {
+
+    var shared: any SharedSDK.MailThreadTarget {
+        switch self {
+        case .reply(let mode): SharedSDK.MailThreadTargetReply(mode: mode.shared)
+        case .task(let id): SharedSDK.MailThreadTargetTask(taskId: id)
+        case .file(let id): SharedSDK.MailThreadTargetFile(fileItemId: id)
+        case .inSpace(let item): SharedSDK.MailThreadTargetInSpace(item: item.shared)
+        }
     }
 }

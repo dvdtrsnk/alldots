@@ -51,6 +51,7 @@ class InboxViewModelTest : MainDispatcherTest() {
         assertEquals(InboxApprovable.READY, top.approvable)
         assertEquals(InboxOriginKind.CAPTURE, top.origin?.kind)
         assertEquals("Send the invoice tomorrow", top.origin?.text)
+        assertEquals("item-a", top.origin?.itemId)
         assertEquals(listOf("name", "date", "allDay", "project"), top.groups.single().fields.map { it.key })
         assertEquals("Send the invoice", state.field("name").text)
         assertEquals("2026-10-17", state.field("date").date)

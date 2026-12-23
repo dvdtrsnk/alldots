@@ -3,6 +3,12 @@ package cz.alldots.app.presentation
 /** An [InboxAction] of the choice where a card goes. */
 sealed interface InboxDestinationAction : InboxAction
 
+/** An [InboxAction] of the notice about what an approval created. */
+sealed interface InboxResultAction : InboxAction
+
+/** An [InboxAction] that gives a card another proposal. */
+sealed interface InboxProposalAction : InboxAction
+
 /** What the person does in the Inbox. A field action names its card and its field by their ids. */
 sealed interface InboxAction {
     /** Loads the stack again after a failure, showing the wait. */
@@ -50,19 +56,34 @@ sealed interface InboxAction {
     /** Discards the top card without writing anything. */
     data object Reject : InboxAction
 
-    /** Returns the last decided card to the stack. */
+    /**
+     * Decides the card [cardId] wherever it is in the stack, for a screen that lists the cards beside the one shown:
+     * as [Approve] when [approve] is `true`, as [Reject] otherwise.
+     */
+    data class Decide(val cardId: String, val approve: Boolean) : InboxAction
+
+    /** The person looks at the card [cardId], so the items its fields offer are asked for as those of the top cards. */
+    data class Show(val cardId: String) : InboxAction
+
+    /** Returns the last decided card to the stack; a decided request of Semp cannot be taken back. */
     data object Undo : InboxAction
 
     /** Returns the card to the last proposal of Semp. */
-    data class Reset(val cardId: String) : InboxAction
+    data class Reset(val cardId: String) : InboxProposalAction
 
     /** Asks Semp to compute the card again. */
-    data class Recompute(val cardId: String) : InboxAction
+    data class Recompute(val cardId: String) : InboxProposalAction
+
+    /**
+     * Asks what the approval of [cardId], the last decision, created, for a screen that can wait for it: the device
+     * takes an approval at once, before the server has made anything. The answer comes as [InboxState.result].
+     */
+    data class FindResult(val cardId: String) : InboxResultAction
 
     /** Opens the item the last decision created. */
-    data object OpenResult : InboxAction
+    data object OpenResult : InboxResultAction
 
-    data object DismissResult : InboxAction
+    data object DismissResult : InboxResultAction
     data object DismissProblem : InboxAction
     data object DismissKept : InboxAction
 

@@ -66,6 +66,18 @@ extension MailReplyMode {
     }
 }
 
+// MARK: - Moves
+extension MailThreadMove {
+
+    var shared: SharedSDK.MailThreadMove {
+        switch self {
+        case .archive: .archive
+        case .trash: .trash
+        case .restore: .restore
+        }
+    }
+}
+
 // MARK: - Compose starts
 extension MailComposeStart {
 

@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.OAuthOutcome
 import cz.alldots.app.domain.OAuthSignIn
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch

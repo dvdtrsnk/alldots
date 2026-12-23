@@ -80,9 +80,13 @@ data class InboxFieldState(
 
 data class InboxGroupState(val key: String, val fields: List<InboxFieldState>)
 
-/** What a card was made from. Which members matter follows [kind]; [attachments] are the files of a capture. */
+/**
+ * What a card was made from. Which members matter follows [kind]; [itemId] is the Inbox item and
+ * [attachments] are the files of a capture.
+ */
 data class InboxOriginState(
     val kind: InboxOriginKind,
+    val itemId: String?,
     val text: String?,
     val date: String?,
     val time: String?,

@@ -17,7 +17,18 @@ data class MailDraft(
     val sourceEmailId: String?,
     val createdByAgent: Boolean,
     val version: String,
+    val attachments: List<MailDraftAttachment> = emptyList(),
+    /** When it was last written (ISO 8601). */
+    val updatedAt: String = "",
+    /** The message went out; the server still answers with it, but there is nothing left to write or send. */
+    val isSent: Boolean = false,
 )
+
+/** A file of a draft; [fileItemId] is its Files item. */
+data class MailDraftAttachment(val fileItemId: String, val filename: String, val byteSize: Long)
+
+/** A file of the device on its way into a draft. */
+class MailDraftFile(val filename: String, val mimeType: String, val bytes: ByteArray)
 
 /** The fields the person edits in a draft; the server computes everything else. */
 data class MailDraftFields(

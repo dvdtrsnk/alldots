@@ -204,6 +204,8 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeMailCompose(start: MailComposeStart) -> any MailComposeScreenModel { real.makeMailCompose(start: start) }
 
+    func makeMailDrafts() -> any MailDraftsScreenModel { real.makeMailDrafts() }
+
     func makeMailFolders() -> any MailFoldersScreenModel { real.makeMailFolders() }
 
     func makeProjectMailSignals(projectId: String) -> any ProjectMailSignalsScreenModel {

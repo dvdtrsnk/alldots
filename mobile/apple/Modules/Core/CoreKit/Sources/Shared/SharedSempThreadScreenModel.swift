@@ -60,7 +60,8 @@ extension SharedSempThreadScreenModel {
             canAttach: state.canAttach,
             sending: state.sending,
             notice: state.notice.map { SempNotice(id: $0.id, title: $0.title, text: $0.text) },
-            actionFailure: state.actionFailed ? Failed(kind: state.actionFailure.map(FailureKind.init)) : nil
+            actionFailure: state.actionFailed ? Failed(kind: state.actionFailure.map(FailureKind.init)) : nil,
+            isAsking: state.asking
         )
     }
 

@@ -79,10 +79,14 @@ fun InboxCard.optionsOf(field: InboxField): List<InboxChoice>? = when {
     field.control == InboxControl.SEG && field.options.isNotEmpty() ->
         field.options.map { InboxChoice(id = it, label = "") }
     field.key == InboxFieldKeys.EVENT_ID -> recordingEvents()
-    field.control == InboxControl.COLOR || field.control == InboxControl.SELECT || field.control == InboxControl.SEG ->
+    field.control in PROPERTY_CONTROLS ->
         properties[propertyKey(field.key)]?.options.orEmpty()
     else -> emptyList()
 }
+
+/** The controls whose choices are the options of the property they edit. */
+private val PROPERTY_CONTROLS =
+    setOf(InboxControl.COLOR, InboxControl.SELECT, InboxControl.SEG, InboxControl.MULTI)
 
 private fun InboxCard.recordingEvents(): List<InboxChoice> {
     val events = (context as? InboxContext.Recording)?.candidates.orEmpty()

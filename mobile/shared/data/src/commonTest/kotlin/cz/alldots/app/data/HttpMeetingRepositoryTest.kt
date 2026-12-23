@@ -12,15 +12,15 @@ import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.WorkItem
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 
 private const val MEETING_TASKS_DB = "db-tasks"
 
@@ -63,6 +63,7 @@ class HttpMeetingRepositoryTest {
             "/api/events/e1/transcript-action-items" -> json(items.ifEmpty { "[]" })
             "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
             "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
+            "/api/tasks/new/host-events/e1" -> json("""{"taskId":"new","hostEvents":[]}""")
             else -> json("{}", HttpStatusCode.NotFound)
         }
     }
@@ -148,15 +149,96 @@ class HttpMeetingRepositoryTest {
         val result = repository(recorder).addTask("e1", "Book room")
 
         assertEquals(RepositoryResult.Content(Unit), result)
-        val create = recorder.requests.last()
+        val create = recorder.requests[recorder.requests.lastIndex - 1]
         assertEquals(HttpMethod.Post, create.method)
         assertEquals("/api/databases/$MEETING_TASKS_DB/items", create.url.encodedPath)
-        val body = recorder.bodyJson(recorder.requests.lastIndex)
+        val body = recorder.bodyJson(recorder.requests.lastIndex - 1)
         assertEquals("Book room", body["properties"]?.jsonObject?.get("name")?.jsonPrimitive?.content)
         assertEquals("notDone", body["properties"]?.jsonObject?.get("status")?.jsonPrimitive?.content)
-        val relation = body["relations"]?.jsonArray?.single()?.jsonObject
-        assertEquals("hostEvents", relation?.get("propertyKey")?.jsonPrimitive?.content)
-        assertEquals(JsonArray(listOf(JsonPrimitive("e1"))), relation?.get("targetItemIds"))
+        assertNull(body["relations"], "the relation is the Tasks module's own to write")
+        val host = recorder.requests.last()
+        assertEquals(HttpMethod.Put, host.method)
+        assertEquals("/api/tasks/new/host-events/e1", host.url.encodedPath)
+    }
+
+    /** The calls after the task was made, when the server answers the hosting with [answer] and lists [hosted], or no list. */
+    private suspend fun afterHosting(
+        answer: HttpStatusCode,
+        hosted: String?,
+    ): Pair<RepositoryResult<Unit>, List<String>> {
+        val failing = Recorder { request ->
+            when (request.url.encodedPath) {
+                "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
+                "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
+                "/api/tasks/new/host-events/e1" -> json("{}", answer)
+                "/api/events/e1/tasks" ->
+                    if (hosted == null) json("{}", HttpStatusCode.BadGateway) else json("""{"tasks":[$hosted]}""")
+                else -> json("{}")
+            }
+        }
+        val result = repository(failing).addTask("e1", "Book room")
+        return result to failing.requests.drop(3).map { "${it.method.value} ${it.url.encodedPath}" }
+    }
+
+    @Test
+    fun `a task the event refuses is deleted again`() = runTest {
+        val refusals = mapOf(
+            HttpStatusCode.NotFound to FailureKind.NOT_FOUND,
+            HttpStatusCode.UnprocessableEntity to FailureKind.REJECTED,
+        )
+        for ((status, kind) in refusals) {
+            assertEquals(
+                RepositoryResult.Failure(kind) to listOf("DELETE /api/items/new"),
+                afterHosting(status, hosted = ""),
+            )
+        }
+    }
+
+    @Test
+    fun `a hosting without a clear answer asks the event and deletes a task it does not tell of`() = runTest {
+        val asked = listOf("GET /api/events/e1/tasks")
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to asked + "DELETE /api/items/new",
+            afterHosting(HttpStatusCode.BadGateway, hosted = ""),
+        )
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to asked,
+            afterHosting(HttpStatusCode.BadGateway, hosted = null),
+        )
+        assertEquals(
+            RepositoryResult.Content(Unit) to asked,
+            afterHosting(HttpStatusCode.BadGateway, """{"taskId":"new","state":{"kind":"open"}}"""),
+        )
+    }
+
+    @Test
+    fun `a task that was made is put into the event also when the caller is gone`() = runTest {
+        val made = CompletableDeferred<Unit>()
+        val hosting = CompletableDeferred<Unit>()
+        val server = Recorder { request ->
+            when (request.url.encodedPath) {
+                "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
+                "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
+                "/api/tasks/new/host-events/e1" -> {
+                    made.complete(Unit)
+                    hosting.await()
+                    json("{}", HttpStatusCode.NotFound)
+                }
+                else -> json("{}")
+            }
+        }
+        var answered = false
+        val adding = launch {
+            repository(server).addTask("e1", "Book room")
+            answered = true
+        }
+        made.await()
+        adding.cancel()
+        hosting.complete(Unit)
+        adding.join()
+
+        assertEquals("/api/items/new", server.requests.last().url.encodedPath)
+        assertEquals(false, answered)
     }
 
     @Test
@@ -205,6 +287,7 @@ class HttpMeetingRepositoryTest {
                 "/api/events/o1/transcript-action-items" -> json("[]")
                 "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
                 "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
+                "/api/tasks/new/host-events/o1" -> json("{}")
                 else -> json("{}", HttpStatusCode.NotFound)
             }
         }
@@ -225,6 +308,7 @@ class HttpMeetingRepositoryTest {
                 HttpMethod.Get to "$space/api/events/o1/transcript-action-items",
                 HttpMethod.Get to "$space/api/databases",
                 HttpMethod.Post to "$space/api/databases/$MEETING_TASKS_DB/items",
+                HttpMethod.Put to "$space/api/tasks/new/host-events/o1",
             ),
             recorder.requests.map { it.method to it.url.encodedPath },
         )

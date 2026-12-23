@@ -682,7 +682,6 @@ same key:
 | --- | --- | --- | --- |
 | `tab.home` | `android/app` | App | Home |
 | `tab.settings` | `android/app` | App | Settings |
-| `state.loading` | `android/core/ui` | DesignSystem | Loading… |
 | `state.retry` | `android/core/ui` | DesignSystem | Try again |
 | `home.title` | `android/feature/home` | HomeFeature | Home |
 | `home.item.title` | `android/feature/home` | HomeFeature | Placeholder item `%1$d` (Apple `%lld`) |
@@ -738,7 +737,7 @@ declares its own in one place.
 | `settings.row.about` | the About row | `SettingsTestTags` | `SettingsIdentifiers` |
 | `about.screen` | the About content | `SettingsTestTags` | `SettingsIdentifiers` |
 | `about.done` | the Done button | `SettingsTestTags` | `SettingsIdentifiers` |
-| `state.loading`, `state.message`, `state.retry` | `StatusView`'s progress indicator, empty or failure message, and retry button | `StatusTestTags` (`android/core/ui`) | `StatusIdentifiers` (DesignSystem) |
+| `state.loading`, `state.message`, `state.retry` | `StatusView` while it loads (an empty space), its empty or failure message, and its retry button | `StatusTestTags` (`android/core/ui`) | `StatusIdentifiers` (DesignSystem) |
 
 Android sets `testTagsAsResourceId` on the scene's `Scaffold` and on `AboutSheet`
 (a window of its own), so UIAutomator sees the tags as resource ids. The Apple
@@ -1014,7 +1013,8 @@ in the choice, which stays open. In the Apple app the page opens from the settin
 space; a run of the person's own opens in the chat.
 
 The approval requests of Semp are one list over the personal tenant and every active space the person owns
-(`docs/adr/2026-12-23-mobile-the-approvals-of-every-owned-space-are-one-list-merged-on-the-device.md`).
+(`docs/adr/2026-12-23-mobile-the-approvals-of-every-owned-space-are-one-list-merged-on-the-device.md`,
+followed by a window as `docs/adr/2026-12-23-mobile-a-window-that-follows-changes-reads-its-approvals-again.md` says).
 `SempApprovalTenants` (`shared/domain`) names the tenants, and `ListSempApprovals`, `CountSempApprovals`,
 `FindSempApproval`, `GetSempApproval` and `DecideSempApproval` read and write them through one `SempApprovalRepository`
 each. The list is newest first with one cursor per tenant; a space that fails is left out and named
@@ -1178,7 +1178,7 @@ the new proposal is there, and it goes back to personal when the card may not go
 space any more.
 
 The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository` in `shared/data`) is not queued: it and
-the undo of it go out last (above), so offline both fail, and the card stays on top of the stack, busy, until the server
+the undo of it go out last (above), so offline both fail, and the card keeps its place in the stack, busy, until the server
 answered. A personal confirmation without a credential and a rejection are queued writes. A refusal the server gave a
 reason for (`InboxSpaceRefusal`) is shown on the card, which keeps its destination, and a `403` or `404` makes the app
 read the person's spaces again (`SpaceMembership.refusedNaming`). A confirmation that got no readable answer may have

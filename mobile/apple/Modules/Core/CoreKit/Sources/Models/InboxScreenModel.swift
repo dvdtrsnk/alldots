@@ -128,9 +128,16 @@ public enum InboxAction: Equatable, Sendable {
     case setSecret(cardId: String, text: String)
     case approve
     case reject
+    /// Decides the card `cardId` wherever it is in the stack, as `approve` or as `reject`.
+    case decide(cardId: String, approve: Bool)
+    /// The person looks at the card `cardId`: the items its fields offer are read as those of the top cards are.
+    case show(cardId: String)
     case undo
     case reset(cardId: String)
     case recompute(cardId: String)
+    /// Asks what the approval of `cardId`, the last decision, created; the answer comes as `InboxContent.result` once
+    /// the server has it.
+    case findResult(cardId: String)
     case openResult
     case dismissResult
     case dismissProblem

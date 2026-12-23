@@ -2,8 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
-import cz.alldots.app.core.TaskStatus
 import cz.alldots.app.core.TimelineVisibility
+import cz.alldots.app.domain.EventSpanRules
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.Schedule
@@ -13,7 +13,12 @@ import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.singleLineTitle
 
 /** What an edit of the Podrobnosti sheet asks the server to change; `null` for an edit that changes nothing. */
+@Suppress("TooManyFunctions") // Each group of edits is a function.
 internal object ItemDetailsChanges {
+    /**
+     * [ownValues] is for an event of a space, which has values of the member's own, and [inMyDay] for an item of one,
+     * where [me] is the member.
+     */
     fun of(
         action: ItemDetailsAction,
         item: WorkItem,
@@ -23,6 +28,7 @@ internal object ItemDetailsChanges {
     ): ItemChange? =
         field(action, item)
             ?: reminder(action, item)
+            ?: event(action, item)
             ?: own(action, item).takeIf { ownValues }
             ?: myDay(action, item, me).takeIf { inMyDay }
             ?: relation(action, item)
@@ -31,8 +37,7 @@ internal object ItemDetailsChanges {
     private fun field(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SetTitle ->
             singleLineTitle(action.title).takeIf { it.isNotEmpty() }?.let { ItemChange.Title(it) }
-        ItemDetailsAction.ToggleDone ->
-            ItemChange.Done(item.status == TaskStatus.NOT_DONE || item.status == TaskStatus.MISSED)
+        ItemDetailsAction.ToggleDone -> ItemChange.Done(item.finishesOnTick)
         ItemDetailsAction.Skip -> ItemChange.WontDo
         is ItemDetailsAction.SetDescription -> ItemChange.Description(action.text)
         is ItemDetailsAction.SetPlace -> ItemChange.Place(action.text)
@@ -56,6 +61,9 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
         ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
         is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
+        is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd,
+        is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
         -> null
     }
 
@@ -65,20 +73,34 @@ internal object ItemDetailsChanges {
             item.kind == ItemKind.TASK && item.schedule.date != null && it.reminder != item.reminder
         }
 
-    /** The member's own values of an event of a space; an alert and a travel time keep the ranges of a new event's. */
-    private fun own(action: ItemDetailsAction, item: WorkItem): ItemChange? = when {
+    /**
+     * What only an event has; an alert, a travel time, a link or a calendar it has already changes nothing. An alert
+     * and a travel time keep the ranges of a new event's; in a space they are the member's own.
+     */
+    private fun event(action: ItemDetailsAction, item: WorkItem): ItemChange? = when {
+        item.kind != ItemKind.EVENT -> null
         action is ItemDetailsAction.SetAlert -> ItemChange.Alert(action.minutes).takeIf {
             action.minutes != item.alertMinutes && action.minutes.within(0..NewCalendarItem.MAX_ALERT_MINUTES)
         }
         action is ItemDetailsAction.SetTravel -> ItemChange.Travel(action.minutes).takeIf {
             action.minutes != item.travelMinutes && action.minutes.within(NewCalendarItem.TRAVEL_MINUTES)
         }
-        action is ItemDetailsAction.SetResponse ->
-            ItemChange.Response(action.response).takeIf { action.response != item.response }
-        action is ItemDetailsAction.SetPrivateNote ->
-            ItemChange.PrivateNote(action.text).takeIf { action.text != item.privateNote }
+        action is ItemDetailsAction.SetUrl ->
+            action.url.trim().takeIf { it != item.url }?.let { ItemChange.Url(it) }
+        action is ItemDetailsAction.SelectCalendar ->
+            ItemChange.Calendar(action.calendarId).takeIf { action.calendarId != item.calendar?.id }
         else -> null
     }
+
+    /** The member's answer to an event of a space and their private note on it. */
+    private fun own(action: ItemDetailsAction, item: WorkItem): ItemChange? =
+        when (val own = action as? ItemDetailsAction.OwnOfEvent) {
+            null -> null
+            is ItemDetailsAction.SetResponse ->
+                ItemChange.Response(own.response).takeIf { own.response != item.response }
+            is ItemDetailsAction.SetPrivateNote ->
+                ItemChange.PrivateNote(own.text).takeIf { own.text != item.privateNote }
+        }
 
     /** The member's value that puts the item in their day or out of it, `null` when the item is already as asked. */
     private fun myDay(action: ItemDetailsAction, item: WorkItem, me: String?): ItemChange? =
@@ -86,7 +108,6 @@ internal object ItemDetailsChanges {
             ?.takeIf { it.shown != item.isInDayOf(me) }
 
     private fun Int?.within(range: IntRange): Boolean = this == null || this in range
-
     private fun relation(action: ItemDetailsAction, item: WorkItem): ItemChange? = when (action) {
         is ItemDetailsAction.SelectProject -> ItemChange.Project(action.projectId)
         is ItemDetailsAction.TogglePerson ->
@@ -115,6 +136,9 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
         ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
         is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal,
+        ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
+        is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd,
+        is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
         -> null
     }
 
@@ -130,6 +154,10 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetTimeTo -> ScheduleRules.withTimeTo(current, action.time)
             is ItemDetailsAction.SetAllDay ->
                 ScheduleRules.withAllDay(current, action.allDay).takeIf { item.kind == ItemKind.EVENT }
+            is ItemDetailsAction.SetStart ->
+                EventSpanRules.withStart(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
+            is ItemDetailsAction.SetEnd ->
+                EventSpanRules.withEnd(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
             ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
             is ItemDetailsAction.SearchProjects,
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -145,6 +173,8 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetInMyDay, is ItemDetailsAction.LoadShareProjects, is ItemDetailsAction.ShareToSpace,
             ItemDetailsAction.DismissShareRefusal, is ItemDetailsAction.AcceptMerge,
             is ItemDetailsAction.DismissMerge, ItemDetailsAction.DismissMergeRefusal,
+            ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
+            is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             -> null
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }

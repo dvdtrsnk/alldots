@@ -43,8 +43,16 @@ internal data class InboxUnanswered(
     val destination: InboxDestination,
 )
 
-/** A decision the person made in this visit, which Undo can take back; [inSpace] when it created items of a space. */
-internal data class InboxDecision(val cardId: String, val approved: Boolean, val inSpace: Boolean)
+/**
+ * A decision the person made in this visit; [inSpace] when it created items of a space. Undo takes the last one back
+ * unless it is [final]: the server carries a decided request of Semp out at once and has no way to reopen it.
+ */
+internal data class InboxDecision(
+    val cardId: String,
+    val approved: Boolean,
+    val inSpace: Boolean,
+    val final: Boolean = false,
+)
 
 /**
  * What the Inbox holds apart from its screen state: the cards as the domain knows them, the person's answers that no
@@ -55,6 +63,9 @@ internal class InboxModel {
     var cards: List<InboxCard> = emptyList()
     var types: List<InboxType> = emptyList()
     var picker: InboxPickerRef? = null
+
+    /** The card the person looks at when it need not be the top one. */
+    var shown: String? = null
     var handled = 0
     var dropped = 0
 
@@ -80,6 +91,8 @@ internal class InboxModel {
     val failed = mutableSetOf<String>()
     val writing = mutableMapOf<String, Int>()
     val decisions = ArrayDeque<InboxDecision>()
+
+    val canUndo: Boolean get() = decisions.lastOrNull()?.final == false
 
     /** Edits and decisions go one after the other, each on the card as the one before left it. */
     val lock = Mutex()
@@ -110,12 +123,24 @@ internal class InboxModel {
     }
 
     /**
-     * Takes the stack the server lists. A card with a decision that waits for the server ([confirming]) stays on top,
-     * listed or not, until the server answers.
+     * Takes the stack the server lists. A card with a decision that waits for the server ([confirming]) keeps its
+     * place, listed or not, until the server answers.
      */
     fun list(stack: List<InboxCard>) {
-        val waiting = confirming?.cardId?.let { id -> stack.firstOrNull { it.id == id } ?: card(id) }
-        cards = listOfNotNull(waiting) + stack.filterNot { it.id == waiting?.id }
+        val place = cards.indexOfFirst { it.id == confirming?.cardId }
+        if (place < 0) {
+            cards = stack
+            return
+        }
+        val waiting = stack.firstOrNull { it.id == cards[place].id } ?: cards[place]
+        val others = stack.filterNot { it.id == waiting.id }
+        cards = others.take(place) + waiting + others.drop(place)
+    }
+
+    /** The server wrote the items of the approval of [cardId] into a space, so its undo is the space's too. */
+    fun wentIntoSpace(cardId: String) {
+        val index = decisions.indexOfLast { it.cardId == cardId && it.approved }
+        if (index >= 0) decisions[index] = decisions[index].copy(inSpace = true)
     }
 
     fun choicesKey(cardId: String, source: String) = "$cardId|$source"

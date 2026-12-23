@@ -14,9 +14,9 @@ import kotlinx.coroutines.sync.withLock
 internal class InboxUndoFlow(private val context: InboxFlowContext) {
     private val model = context.model
 
-    /** Takes the last decision back. */
+    /** Takes the last decision back, unless it is final. */
     fun undo() {
-        val last = model.decisions.lastOrNull()?.takeUnless { context.host.state.busy } ?: return
+        val last = model.decisions.lastOrNull()?.takeIf { model.canUndo && !context.host.state.busy } ?: return
         context.start()
         context.render { it.copy(result = null) }
         context.host.scope.launch {
@@ -43,7 +43,7 @@ internal class InboxUndoFlow(private val context: InboxFlowContext) {
             it.copy(problem = InboxProblem.UNDO, changedItem = reopening.label)
         }
         is InboxSpaceReopening.Reopened -> {
-            if (model.decisions.remove(decision)) {
+            if (model.decisions.removeAll { it.cardId == decision.cardId }) {
                 if (decision.approved) model.handled -= 1 else model.dropped -= 1
             }
             context.ended { it.copy(kept = reopening.kept) }

@@ -104,6 +104,7 @@ final class SharedSempActionMappingTests: XCTestCase {
         )
         XCTAssertTrue(SharedSempChatsScreenModel.action(.loadMore) is SharedSDK.SempChatsActionLoadMore)
         XCTAssertTrue(SharedSempChatsScreenModel.action(.retry) is SharedSDK.SempChatsActionRetry)
+        XCTAssertTrue(SharedSempChatsScreenModel.action(.refresh) is SharedSDK.SempChatsActionRefresh)
         XCTAssertEqual(
             (SharedSempChatsScreenModel.action(.openThread(threadId: "t")) as? SharedSDK.SempChatsActionOpenThread)?
                 .threadId,
@@ -121,6 +122,7 @@ final class SharedSempActionMappingTests: XCTestCase {
             .decided
         )
         XCTAssertTrue(SharedSempApprovalsScreenModel.action(.retry) is SharedSDK.SempApprovalsActionRetry)
+        XCTAssertTrue(SharedSempApprovalsScreenModel.action(.refresh) is SharedSDK.SempApprovalsActionRefresh)
         XCTAssertTrue(SharedSempApprovalsScreenModel.action(.loadMore) is SharedSDK.SempApprovalsActionLoadMore)
         XCTAssertEqual(
             (SharedSempApprovalsScreenModel.action(.toggleDetails(approvalId: "a"))

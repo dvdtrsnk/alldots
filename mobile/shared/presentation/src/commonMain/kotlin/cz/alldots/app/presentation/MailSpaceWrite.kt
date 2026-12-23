@@ -6,6 +6,7 @@ import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 
 /** A write that names a space as a screen keeps it: the value, or why it did not go through. */
 internal sealed interface MailSpaceWrite<out T> {

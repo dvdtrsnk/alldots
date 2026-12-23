@@ -135,13 +135,10 @@ private extension ProjectContent {
         ) { send(.navigate(.openRelated(databaseId: collection.databaseId))) }
     }
 
-    /// The notes of the project, edited in place under a heading that does not fold.
+    /// The notes of the project, edited in place under a divider.
     var contentSection: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.medium) {
             Divider()
-            ProjectHeading(title: "project.content")
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier(CollectionsIdentifiers.projectContent)
             NoteEditorFactory.editor(
                 variant: .light,
                 focus: noteFocus,

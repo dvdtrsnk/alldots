@@ -61,6 +61,7 @@ extension SharedSempApprovalsScreenModel {
     static func action(_ action: SempApprovalsAction) -> any SharedSDK.SempApprovalsAction {
         switch action {
         case .retry: SharedSDK.SempApprovalsActionRetry.shared
+        case .refresh: SharedSDK.SempApprovalsActionRefresh.shared
         case .setTab(let tab): SharedSDK.SempApprovalsActionSetTab(tab: tab.shared)
         case .loadMore: SharedSDK.SempApprovalsActionLoadMore.shared
         case .decide(let approvalId, let approve):

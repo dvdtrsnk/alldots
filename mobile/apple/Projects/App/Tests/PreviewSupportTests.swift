@@ -45,6 +45,14 @@ final class PreviewSupportTests: XCTestCase {
         )
     }
 
+    /// Waits until the sign-ins of `support` took `count` login states in all. The scripted model keeps only its newest
+    /// state for its observer, so a state published before the last one was taken would replace it.
+    private func taken(_ count: Int, by support: PreviewSupport) async throws {
+        let states = { support.log.text.components(separatedBy: "login state: ").count - 1 }
+        try await eventually { states() == count }
+        XCTAssertEqual(states(), count, "The sign-in must follow the state of the form")
+    }
+
     // MARK: - Start
     func testANormalBuildDoesNothing() async {
         let (models, environment) = models(selected: .preview)
@@ -198,14 +206,18 @@ final class PreviewSupportTests: XCTestCase {
         XCTAssertEqual(login.actions, [expected])
         await support.signInIfNeeded(models: models)
         XCTAssertEqual(login.actions, [expected], "A call while a sign-in runs signs nobody in")
+        try await taken(1, by: support)
         login.publish(.signingIn(provider: nil))
+        try await taken(2, by: support)
         login.publish(.editing(resetRequested: false))
         await signingIn.value
 
         let again = Task { await support.signInIfNeeded(models: models) }
         try await eventually { login.actions.count == 2 }
         XCTAssertEqual(login.actions, [expected, expected], "The next time the form shows it signs in again")
+        try await taken(4, by: support)
         login.publish(.signingIn(provider: nil))
+        try await taken(5, by: support)
         login.publish(.editing(resetRequested: false))
         await again.value
     }
@@ -224,7 +236,9 @@ final class PreviewSupportTests: XCTestCase {
 
         environment.publish(.init(selected: .preview, isSwitching: false))
         try await eventually { login.actions == [expected] }
+        try await taken(1, by: support)
         login.publish(.signingIn(provider: nil))
+        try await taken(2, by: support)
         login.publish(.editing(resetRequested: false))
         try await Task.sleep(for: .milliseconds(1_500))
         XCTAssertEqual(login.actions, [expected], "A refused sign-in is not repeated while the choice stays")

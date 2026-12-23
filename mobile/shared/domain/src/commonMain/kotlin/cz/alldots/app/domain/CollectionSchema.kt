@@ -48,6 +48,18 @@ data class CollectionProperty(
     val personal: Boolean = false,
 )
 
+/**
+ * Whether a person may write the value of this property on an item: not one the system owns, not a file, and not a
+ * value computed from another item, which [origin] tells.
+ */
+fun CollectionProperty.isWritable(origin: ValueKind = ValueKind.OWN, readOnly: Boolean = false): Boolean =
+    !system && kind != PropertyKind.FILE && kind != PropertyKind.IMAGE && origin != ValueKind.DERIVED &&
+        (!readOnly || personal)
+
+/** Whether a person may write the value of [property] on this item, as a viewer of its space with [readOnly]. */
+fun CollectionItem.canWrite(property: CollectionProperty, readOnly: Boolean = false): Boolean =
+    property.isWritable(origins[property.key]?.kind ?: ValueKind.OWN, readOnly)
+
 /** An order by a property of the database, or by an item timestamp ([systemKey] is `createdAt` or `updatedAt`). */
 data class SortSpec(val propertyKey: String?, val systemKey: String?, val descending: Boolean)
 

@@ -54,11 +54,10 @@ import kotlin.native.HiddenFromObjC
  */
 internal class ItemDetailsDependencies(
     val catalog: CatalogRepository,
-    val changes: ItemChanges,
+    val work: SheetWork,
     details: DetailRepositories,
     val reloads: Flow<Unit>,
     val calendar: CalendarChanges,
-    val undo: ItemUndo,
     val enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     val access: SpaceAccess? = null,
     val directory: SpaceDirectory? = null,
@@ -67,6 +66,8 @@ internal class ItemDetailsDependencies(
     val merges: EventMergeRepository? = null,
     val foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
 ) {
+    val changes: ItemChanges get() = work.changes
+    val undo: ItemUndo get() = work.undo
     val items: ItemRepository get() = undo.items
     val attendance: EventAttendanceRepository = details.attendance
     val habits: HabitsRepository = details.habits
@@ -156,7 +157,7 @@ class ItemDetailsViewModel internal constructor(
             viewModelScope,
             eventId = { item?.id ?: itemId },
             changed = { publish() },
-            failed = { failure -> update { it.copy(notice = failure) } },
+            failed = { failure -> update { it.copy(notice = Failed(failure)) } },
         )
     } else {
         null
@@ -183,7 +184,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                     }
                 },
-                failed = { failure -> update { it.copy(notice = failure) } },
+                failed = { failure -> update { it.copy(notice = Failed(failure)) } },
             )
         }
 
@@ -196,7 +197,7 @@ class ItemDetailsViewModel internal constructor(
                 eventId = ::masterId,
                 changed = { publish() },
                 merged = { event -> leaveFor(event) },
-                failed = { failure -> update { it.copy(notice = failure) } },
+                failed = { failure -> update { it.copy(notice = Failed(failure)) } },
             )
         }
 
@@ -221,8 +222,20 @@ class ItemDetailsViewModel internal constructor(
             viewModelScope,
             seriesId = { item?.series?.seriesId?.takeIf { habitsEnabled } },
             changed = { publish() },
-            failed = { failure -> update { it.copy(notice = failure) } },
+            failed = { failure -> update { it.copy(notice = Failed(failure)) } },
             announce = { dependencies.changes.announce() },
+        )
+    } else {
+        null
+    }
+
+    private val subtasks: ItemSubtasksFlow? = if (kind == ItemKind.TASK) {
+        ItemSubtasksFlow(
+            dependencies.work,
+            viewModelScope,
+            task = { item },
+            changed = { publish() },
+            failed = { failure -> update { it.copy(notice = Failed(failure)) } },
         )
     } else {
         null
@@ -282,6 +295,7 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.CancelScope -> answerScope(null)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee ->
                 meeting?.handle(action)
+            is ItemDetailsAction.Subtasks -> subtasks?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
             is ItemDetailsAction.LoadShareProjects -> share?.loadProjects(action.spaceId)
             is ItemDetailsAction.ShareToSpace -> share?.share(action.spaceId, action.projectId, action.privateDetails)
@@ -300,8 +314,9 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
             is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
-            is ItemDetailsAction.SetAlert, is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetResponse,
-            is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
+            is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
+            is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
+            is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
             -> if (staying()) edit(action)
         }
     }
@@ -313,7 +328,7 @@ class ItemDetailsViewModel internal constructor(
      */
     private fun staying(): Boolean {
         val leaving = share?.leaving == true || merge?.merging == true
-        if (leaving) update { it.copy(notice = FailureKind.REJECTED) }
+        if (leaving) update { it.copy(notice = Failed(FailureKind.REJECTED)) }
         return !leaving
     }
 
@@ -388,7 +403,7 @@ class ItemDetailsViewModel internal constructor(
             when (result) {
                 is RepositoryResult.Failure -> update {
                     if (silent) {
-                        it.copy(notice = it.notice ?: result.kind)
+                        it.copy(notice = it.notice ?: Failed(result.kind))
                     } else {
                         it.copy(phase = ItemDetailsPhase.ERROR, failure = result.kind)
                     }
@@ -407,6 +422,7 @@ class ItemDetailsViewModel internal constructor(
         showBindingRefusal()
         meeting?.load()
         habit?.refresh()
+        subtasks?.refresh()
         calendarBinding?.load()
         merge?.load()
         if (found.onWritableAccountCalendar) share?.loadSpaces()
@@ -451,8 +467,8 @@ class ItemDetailsViewModel internal constructor(
         asking: Boolean = state.value.askingScope,
     ) {
         item = current.applied(change)
-        publish(asking = asking)
         pendingWrites += 1
+        publish(asking = asking)
         val shown = current.calendarEdit(change, following)
         shown?.let { dependencies.calendar.edited(CalendarItemEditStep.Made(it)) }
         viewModelScope.launch {
@@ -492,6 +508,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
+                            update { it.copy(saving = pendingWrites > 0) }
                             failed(result.kind, refusals)
                             load(silent = true)
                         }
@@ -578,7 +595,7 @@ class ItemDetailsViewModel internal constructor(
      * refusal counted since [refusals]), else the notice of its failure.
      */
     private fun failed(kind: FailureKind, refusals: Int) {
-        if (bindingRefusals() != refusals) showBindingRefusal() else update { it.copy(notice = kind) }
+        if (bindingRefusals() != refusals) showBindingRefusal() else update { it.copy(notice = Failed(kind)) }
     }
 
     /**
@@ -649,6 +666,10 @@ class ItemDetailsViewModel internal constructor(
                 assignees = names?.views(current.assignees).orEmpty(),
                 attribution = names?.attribution(current.createdBy, current.lastEditedBy),
                 inMyDay = current.isInDayOf(dependencies.directory?.me).takeIf { dependencies.access != null },
+                parent = current.parent,
+                canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
+                subtasks = subtasks?.shown.orEmpty(),
+                saving = pendingWrites > 0,
             )
         }
     }
@@ -687,11 +708,13 @@ private fun WorkItem.applied(change: ItemChange): WorkItem = when (change) {
     is ItemChange.Reschedule -> copy(schedule = change.schedule)
     is ItemChange.Assignees -> copy(assignees = change.userIds)
     is ItemChange.OwnValue -> withOwnValue(change)
+    is ItemChange.Url -> copy(url = change.text)
     is ItemChange.Repeat -> withRepeat(change)
     is ItemChange.SeriesEnd -> copy(seriesEnd = change.date, repeatRule = repeatRule?.copy(until = change.date))
     ItemChange.SkipOccurrence,
     is ItemChange.Arrange,
     is ItemChange.Project,
+    is ItemChange.Calendar,
     is ItemChange.Parent,
     is ItemChange.AddPerson,
     is ItemChange.RemovePerson,
@@ -727,6 +750,8 @@ private fun WorkItem.calendarEdit(change: ItemChange, following: Boolean): Calen
     is ItemChange.Repeat,
     is ItemChange.SeriesEnd,
     ItemChange.SkipOccurrence,
+    is ItemChange.Url,
+    is ItemChange.Calendar,
     is ItemChange.Project,
     is ItemChange.Parent,
     is ItemChange.AddPerson,
@@ -800,8 +825,10 @@ private fun WorkItem.toState(previous: ItemDetailsState): ItemDetailsState {
         company = company,
         projectLink = projectLink,
         peopleLink = peopleLink,
+        calendar = calendar,
         alertMinutes = alertMinutes,
         travelMinutes = travelMinutes,
+        url = url,
         response = response,
         privateNote = privateNote,
     )

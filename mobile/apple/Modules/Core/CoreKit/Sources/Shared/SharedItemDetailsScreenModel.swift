@@ -57,6 +57,12 @@ extension SharedItemDetailsScreenModel {
         mapped.ownValuesOfSeries = state.ownValuesOfSeries
         mapped.bindingRefused = state.bindingRefused
         mapped.timezone = state.timezone
+        mapped.parent = state.parent.map(EntityRef.init)
+        mapped.canHaveSubtasks = state.canHaveSubtasks
+        mapped.subtasks = state.subtasks.map(subtask)
+        mapped.calendar = state.calendar.map(EntityRef.init)
+        mapped.url = state.url
+        mapped.saving = state.saving
         return mapped
     }
 
@@ -97,7 +103,7 @@ extension SharedItemDetailsScreenModel {
             projectChoices: state.projectChoices.map(ProjectRef.init),
             projectSearch: state.projectSearch,
             personChoices: state.personChoices.map(EntityRef.init),
-            notice: state.notice.map(FailureKind.init),
+            notice: state.notice.map(Failed.init),
             attendance: state.attendance.map(ItemAttendance.init),
             sentAnswer: state.sentAnswer.map(AttendanceReply.init),
             repeating: state.repeating,
@@ -123,6 +129,17 @@ extension SharedItemDetailsScreenModel {
         case .showPerson(let effect): .showPerson(personId: effect.personId)
         case .sharedToSpace(let effect): .sharedToSpace(spaceId: effect.spaceId, eventId: effect.eventId)
         }
+    }
+
+    private static func subtask(_ row: SharedSDK.SubtaskRow) -> SubtaskRow {
+        SubtaskRow(
+            id: row.id,
+            title: row.title,
+            done: row.done,
+            skipped: row.skipped,
+            date: row.date,
+            depth: Int(row.depth)
+        )
     }
 
     private static func phase(_ state: SharedSDK.ItemDetailsState) -> ItemDetailsPhase {
@@ -185,6 +202,10 @@ extension ItemDetailsAction {
         case .setInMyDay(let enabled): SharedSDK.ItemDetailsActionSetInMyDay(on: enabled)
         case .unlink(let value): SharedSDK.ItemDetailsActionUnlink(value: value.shared)
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
+        case .setStart(let date, let time): SharedSDK.ItemDetailsActionSetStart(date: date, time: time)
+        case .setEnd(let date, let time): SharedSDK.ItemDetailsActionSetEnd(date: date, time: time)
+        case .setUrl(let url): SharedSDK.ItemDetailsActionSetUrl(url: url)
+        case .selectCalendar(let id): SharedSDK.ItemDetailsActionSelectCalendar(calendarId: id)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
         case .deleteFollowing: SharedSDK.ItemDetailsActionDeleteFollowing.shared
         case .answerAttendance(let reply, let onlyOccurrence):
@@ -197,6 +218,9 @@ extension ItemDetailsAction {
             )
         case .removeAttendee(let address, let onlyOccurrence):
             SharedSDK.ItemDetailsActionRemoveAttendee(address: address, onlyOccurrence: onlyOccurrence)
+        case .loadSubtasks: SharedSDK.ItemDetailsActionLoadSubtasks.shared
+        case .addSubtask(let title): SharedSDK.ItemDetailsActionAddSubtask(title: title)
+        case .toggleSubtask(let id): SharedSDK.ItemDetailsActionToggleSubtask(taskId: id)
         case .openPerson(let personId): SharedSDK.ItemDetailsActionOpenPerson(personId: personId)
         case .loadShareProjects(let spaceId): SharedSDK.ItemDetailsActionLoadShareProjects(spaceId: spaceId)
         case .shareToSpace(let spaceId, let projectId, let privateDetails):

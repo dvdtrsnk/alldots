@@ -411,7 +411,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals("Odeslat fakturu", vm.state.value.title)
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         vm.onAction(ItemDetailsAction.DismissNotice)
         assertNull(vm.state.value.notice)
         vm.close()
@@ -479,7 +479,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.SetPlace("X"))
         runCurrent()
 
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         vm.close()
     }
 
@@ -494,7 +494,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         runCurrent()
 
         assertEquals(ItemDetailsPhase.CONTENT, vm.state.value.phase)
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         vm.close()
     }
 
@@ -637,7 +637,7 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.DeleteFollowing)
         runCurrent()
 
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertTrue(received.isEmpty())
         collector.cancel()
         vm.close()
@@ -651,13 +651,13 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
 
         vm.onAction(ItemDetailsAction.Delete)
         runCurrent()
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
 
         fake.onDelete = { _, _ -> error("boom") }
         vm.onAction(ItemDetailsAction.DismissNotice)
         vm.onAction(ItemDetailsAction.Delete)
         runCurrent()
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         vm.close()
     }
 
