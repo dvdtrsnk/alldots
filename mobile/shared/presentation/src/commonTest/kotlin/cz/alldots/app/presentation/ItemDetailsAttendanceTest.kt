@@ -202,6 +202,30 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a change elsewhere brings the attendance even when an edit makes its item outdated`() =
+        runTest(dispatcher) {
+            serving(attendance(own = AttendanceStatus.DECLINED))
+            val vm = sheet()
+            runCurrent()
+            val load = fake.onLoad
+            val answer = CompletableDeferred<Unit>()
+            fake.onLoad = { kind, id ->
+                answer.await()
+                load(kind, id)
+            }
+            serving(attendance(own = AttendanceStatus.ACCEPTED))
+            fake.serverChanges.emit(Unit)
+            runCurrent()
+            vm.onAction(ItemDetailsAction.SetDescription("Mine"))
+            runCurrent()
+            answer.complete(Unit)
+            runCurrent()
+
+            assertEquals("Mine", vm.state.value.description)
+            assertEquals(AttendanceReply.ACCEPT, vm.state.value.attendance?.answer)
+            vm.close()
+        }
+
     @Test fun `a refused answer shows the notice and the answer as read`() = runTest(dispatcher) {
         serving(attendance(own = AttendanceStatus.DECLINED))
         val vm = sheet()
@@ -223,6 +247,28 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
+        vm.close()
+    }
+
+    @Test fun `an answer on its way is saved until the server has answered`() = runTest(dispatcher) {
+        serving(attendance())
+        val vm = sheet()
+        runCurrent()
+        for (answer in listOf(RepositoryResult.Content(Unit), RepositoryResult.Failure(FailureKind.UNAVAILABLE))) {
+            val gate = CompletableDeferred<Unit>()
+            fake.onRespond = { _, _, _ ->
+                gate.await()
+                answer
+            }
+            vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.ACCEPT, onlyOccurrence = false))
+            assertTrue(vm.state.value.saving)
+            vm.onAction(ItemDetailsAction.SetTitle("New"))
+            runCurrent()
+            assertTrue(vm.state.value.saving, "A change that is written leaves the answer on its way")
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(vm.state.value.saving, "$answer")
+        }
         vm.close()
     }
 

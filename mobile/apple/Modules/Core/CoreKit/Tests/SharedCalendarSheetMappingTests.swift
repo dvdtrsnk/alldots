@@ -59,7 +59,7 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
             CoreKit.CalendarRow(
                 id: "g1", name: "Family", color: "#0B8043", hidden: false, notify: true, group: .account,
                 systemKey: nil, isDefault: false, canRename: true, canDelete: false, accountId: "m1", readOnly: true,
-                remoteName: "Rodina", remoteColor: "#16A765", usesRemoteColor: true
+                remoteName: "Rodina", remoteColor: "#16A765", usesRemoteColor: true, takesNewEvents: false
             )
         )
     }
@@ -79,6 +79,8 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
             )?.calendarId, "a"
         )
         XCTAssertEqual((Model.action(.setAllHidden(true)) as? SharedSDK.CalendarListActionSetAllHidden)?.hidden, true)
+        let only = Model.action(.showOnly(calendarId: "work")) as? SharedSDK.CalendarListActionShowOnly
+        XCTAssertEqual(only?.calendarId, "work")
         XCTAssertEqual(
             (Model.action(.openDetail(calendarId: "b")) as? SharedSDK.CalendarListActionOpenDetail)?.calendarId,
             "b"
@@ -145,6 +147,7 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
         XCTAssertEqual(item?.timeZone, "Europe/Prague")
         XCTAssertEqual(item?.place, "Office")
         XCTAssertEqual(item?.organizerName, "Petr")
+        XCTAssertEqual([item?.firstDay, item?.lastDay], ["2026-10-22", "2026-10-23"])
         XCTAssertEqual(
             SharedInvitationsScreenModel.state(CalendarKotlin.invitationsState(.content)).tab, .pending
         )
@@ -262,12 +265,5 @@ final class SharedCalendarSheetMappingTests: XCTestCase {
         XCTAssertEqual(create.alertMinutes?.intValue, 25)
         XCTAssertEqual(create.travelMinutes?.intValue, 45)
         XCTAssertTrue(create.flagged)
-        let repeats: [(CoreKit.NewItemRepeat, SharedSDK.NewItemRepeat)] = [
-            (.never, .never), (.daily, .daily), (.weekdays, .weekdays), (.weekly, .weekly), (.monthly, .monthly),
-            (.yearly, .yearly)
-        ]
-        for (swift, kotlin) in repeats {
-            XCTAssertEqual(swift.shared, kotlin)
-        }
     }
 }

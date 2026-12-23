@@ -41,6 +41,14 @@ extension SharedInboxCaptureScreenModel: ScreenModel {
     }
 }
 
+// MARK: - File types
+extension InboxCaptureAttachment {
+
+    /// The media types the server keeps as attachments of an Inbox item. It refuses a capture with any other, which
+    /// would then wait on the device for good.
+    public static var acceptedMimeTypes: [String] { SharedSDK.InboxAttachmentTypes.shared.mimeTypes }
+}
+
 // MARK: - Mapping
 // Pure functions between the Kotlin and the Swift values, internal so that CoreKitTests check every branch with
 // Kotlin values they build.
