@@ -10,6 +10,10 @@ struct SempProjectAgentScreen: View {
     // MARK: - Dependencies
     @StateObject private var viewModel: SempProjectAgentViewModel
 
+    // MARK: - Properties
+    /// The parts of the instructions with a draft in their field; an answer to the finding could change the same part.
+    @State private var halfTyped: Set<SempSection> = []
+
     // MARK: - Init
     init(viewModel: @autoclosure @escaping () -> SempProjectAgentViewModel) {
         _viewModel = StateObject(wrappedValue: viewModel())
@@ -116,6 +120,7 @@ private extension SempProjectAgentScreen {
             }
         }
         .groupedListStyle()
+        .scrollDismissesKeyboard(.interactively)
     }
 
     var instructions: some View {
@@ -123,7 +128,14 @@ private extension SempProjectAgentScreen {
             ForEach(SempSection.allCases, id: \.self) { section in
                 let text = state.sections.text(of: section)
                 if state.canEdit {
-                    SempSectionEditor(section: section, text: text) { viewModel.send(.saveSection(section, text: $0)) }
+                    SempSectionEditor(
+                        section: section,
+                        text: text,
+                        save: { viewModel.save(section, from: $0, text: $1) },
+                        setHalfTyped: { isHalfTyped in
+                            if isHalfTyped { halfTyped.insert(section) } else { halfTyped.remove(section) }
+                        }
+                    )
                 } else {
                     SempSectionText(section: section, text: text)
                 }
@@ -212,7 +224,7 @@ private extension SempProjectAgentScreen {
                 .accessibilityIdentifier(SempIdentifiers.driftDismiss)
         }
         .controlSize(.small)
-        .disabled(!state.canAnswerFinding)
+        .disabled(!state.canAnswerFinding || !halfTyped.isEmpty)
     }
 
     func runRow(_ run: SempAgentRunRow) -> some View {

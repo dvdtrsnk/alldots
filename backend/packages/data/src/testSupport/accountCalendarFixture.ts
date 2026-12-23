@@ -5,6 +5,7 @@ import { runInTenant } from "@alldots/shared";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
+import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarBoundEventReplyTask } from "../calendar/sync/boundEventReplyJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
@@ -43,7 +44,7 @@ export async function runAccountSyncPass(
   pool: Pool,
   tenantId: string,
   accountItemId: string,
-  fake: FakeCalendarProvider,
+  fake: Pick<FakeCalendarProvider, "registry">,
   batches: { batchEvents?: number; afterBatch?: (batch: number) => Promise<void> } = {},
 ): Promise<void> {
   const result = await runInTenant(tenantId, () =>
@@ -108,7 +109,7 @@ export async function syncAccountCalendars(
   pool: Pool,
   tenantId: string,
   userId: string,
-  fake: FakeCalendarProvider,
+  fake: Pick<FakeCalendarProvider, "registry">,
 ): Promise<string> {
   const chokePoint = createChokePoint(pool);
   const mailboxes = await runInTenant(tenantId, () =>
@@ -169,6 +170,10 @@ export async function attachSyncedEvent(
   });
   return attached.eventId;
 }
+
+/** The `calendarBoundEventPush` job as the worker runs it in the tenant, against the fake provider. */
+export const runBoundEventPush = (pool: Pool, tenantId: string, payload: unknown, fake: FakeCalendarProvider) =>
+  runInTenant(tenantId, () => handleCalendarBoundEventPushTask(pool, payload, { adapters: fake.registry() }));
 
 /** The `calendarBoundEventReply` job as the worker runs it in the tenant, against the fake provider. */
 export const runBoundEventReply = (pool: Pool, tenantId: string, payload: unknown, fake: FakeCalendarProvider) =>

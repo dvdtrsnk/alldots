@@ -76,8 +76,8 @@ extension SharedSempProjectAgentScreenModel {
     static func action(_ action: SempProjectAgentAction) -> any SharedSDK.SempProjectAgentAction {
         switch action {
         case .retry: SharedSDK.SempProjectAgentActionRetry.shared
-        case .saveSection(let section, let text):
-            SharedSDK.SempProjectAgentActionSaveSection(section: section.shared, text: text)
+        case .saveSection(let section, let from, let text):
+            SharedSDK.SempProjectAgentActionSaveSection(section: section.shared, from: from, text: text)
         case .retrySave: SharedSDK.SempProjectAgentActionRetrySave.shared
         case .resolveDrift(let answer): SharedSDK.SempProjectAgentActionResolveDrift(answer: answer.shared)
         case .setTool(let registrationId, let granted):

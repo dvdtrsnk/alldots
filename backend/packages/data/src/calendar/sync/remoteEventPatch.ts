@@ -63,6 +63,20 @@ export function snapshotOf(
   };
 }
 
+/**
+ * The snapshot of a provider's exception whose day has a change here that waits for its push: `mergeBase`, what the day
+ * was before that change, in place of the exception's fields. Stored without an ETag, so that the push reads the
+ * exception and merges it with the change. Every snapshot stored over it is a provider's version without the mark.
+ */
+export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
+  return { ...snapshotOf({ ...event, fields: mergeBase }), awaitsMerge: true };
+}
+
+/** Whether no push has merged the provider's exception since the state was stored with a `mergeBaseSnapshot`. */
+export function awaitsMerge({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.awaitsMerge === true;
+}
+
 export function snapshotFields(snapshot: Record<string, unknown>): Record<string, unknown> {
   const fields = snapshot.fields;
   return typeof fields === "object" && fields !== null && !Array.isArray(fields) ? { ...fields } : {};

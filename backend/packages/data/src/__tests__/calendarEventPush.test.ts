@@ -1268,9 +1268,15 @@ describe("the page of an occurrence of a synced series", () => {
       {
         fate: "lost the day",
         lose: (fake: FakeCalendarProvider) => changeSeries(fake, { exceptionDates: ["2026-12-04T08:00"] }),
+        // The pass that took the day off told the change and forgot its push.
+        settledChange: null,
       },
-      { fate: "is gone", lose: (fake: FakeCalendarProvider) => fake.deleteEvent("family", "weekly") },
-    ])("and the series $fate by the next pass", ({ lose }) => {
+      {
+        fate: "is gone",
+        lose: (fake: FakeCalendarProvider) => fake.deleteEvent("family", "weekly"),
+        settledChange: expect.objectContaining({ status: "sent" }),
+      },
+    ])("and the series $fate by the next pass", ({ lose, settledChange }) => {
       it("has nothing left to send of a cancellation", async () => {
         const fake = provider();
         const { accountId, pageId } = await seriesAndPage(fake);
@@ -1296,7 +1302,7 @@ describe("the page of an occurrence of a synced series", () => {
 
         await runPush(pageId, fake);
 
-        expect(await pushState(pageId)).toMatchObject({ status: "sent" });
+        expect(await pushState(pageId)).toEqual(settledChange);
         expect(writeCount(fake)).toBe(0);
         expect(await overwrittenNotifications()).toMatchObject([{ source_id: pageId }]);
       });

@@ -10,24 +10,21 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { getTenantUserId } from "../../auth/usersStore.js";
 import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
 import { CALENDAR_SYNC_WRITER } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { NotFoundError } from "../../errors.js";
-import { writeNotification } from "../../notifications/notify.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
 import { exceptionDatesWith, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
-import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { readSyncedEventSeries } from "../eventSeries.js";
 import { logger } from "../logger.js";
-import { hasOccurrenceAt } from "../occurrenceReset.js";
+import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
 import { clearsRecurrenceReplacedByProviderRule, SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
@@ -54,15 +51,10 @@ import {
   recordCalendarAccountFailure,
   syncWindow,
 } from "./calendarAccountSyncJob.js";
+import { lostOccurrenceFields, notifyOverwritten } from "./eventOverwritten.js";
 import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
-import {
-  baseFieldsOf,
-  localEventFields,
-  REMOTE_EVENT_FIELD_KEYS,
-  snapshotFields,
-  snapshotOf,
-  textOf,
-} from "./remoteEventPatch.js";
+import { trashGoneDays } from "./personalSeriesDays.js";
+import { awaitsMerge, baseFieldsOf, localEventFields, snapshotFields, snapshotOf, textOf } from "./remoteEventPatch.js";
 import {
   deleteEventRemoteStates,
   findEventByRemoteId,
@@ -78,12 +70,14 @@ import {
   claimEventPush,
   getEventPushState,
   hasExceptionOfDay,
+  isRestoredDayCode,
   recordEventPushAttemptFailure,
   recordEventPushOutcome,
   recordEventPushRefusal,
   releaseEventPush,
   RESTORED_DAY_REFUSED_PUSH_CODE,
   SERIES_CHANGED_PUSH_CODE,
+  SERIES_READ_PUSH_CODE,
   type CalendarEventPushOperation,
   type EventPushClaim,
 } from "./eventPushStore.js";
@@ -97,7 +91,6 @@ import {
 } from "./eventPushEndpoint.js";
 import {
   changedEventFields,
-  lostEventFields,
   mergeEventFields,
   withMergedExceptionDates,
   type RemoteEventFieldKey,
@@ -195,6 +188,8 @@ interface PushContext {
   ids: CalendarSyncIds;
   eventItemId: string;
   revision: number;
+  /** What earlier runs left on the push. */
+  lastErrorCode: string | null;
   window: CalendarSyncWindow;
   signal: AbortSignal;
   adapters: CalendarSyncAdapterRegistry;
@@ -228,7 +223,8 @@ export async function handleCalendarEventPushTask(
     const tenantZone = await getSystemTimezone(client);
     assertValidTimezone(tenantZone);
     const plan: Plan = item === null ? { kind: "gone" } : await planPush(client, ids, item, tenantZone, claim);
-    return { kind: "claimed", ids, revision: claim.desiredRevision, tenantZone, plan } as const;
+    const { desiredRevision: revision, lastErrorCode } = claim;
+    return { kind: "claimed", ids, revision, lastErrorCode, tenantZone, plan } as const;
   });
   if (prologue.kind === "none") return { kind: "nothing" };
   if (prologue.kind === "leased") return { kind: "deferred" };
@@ -242,7 +238,13 @@ export async function handleCalendarEventPushTask(
 async function runPush(
   pool: Pool,
   eventItemId: string,
-  prologue: { ids: CalendarSyncIds; revision: number; tenantZone: string; plan: Plan },
+  prologue: {
+    ids: CalendarSyncIds;
+    revision: number;
+    lastErrorCode: string | null;
+    tenantZone: string;
+    plan: Plan;
+  },
   timeoutMs: number,
   options: CalendarEventPushOptions,
 ): Promise<CalendarEventPushResult> {
@@ -270,6 +272,7 @@ async function runPush(
     ids: prologue.ids,
     eventItemId,
     revision: prologue.revision,
+    lastErrorCode: prologue.lastErrorCode,
     window: syncWindow(prologue.tenantZone, new Date()),
     signal,
     adapters: options.adapters ?? CALENDAR_SYNC_ADAPTERS,
@@ -481,9 +484,14 @@ async function planPush(
   };
 }
 
+/** Whether a change of the day, no restore, waits or waited for a pass that brings its series. */
+function waitedForSeries(lastErrorCode: string | null): boolean {
+  return lastErrorCode === SERIES_CHANGED_PUSH_CODE || lastErrorCode === SERIES_READ_PUSH_CODE;
+}
+
 /** Whether the provider refused an earlier write of the day because its series changed there. */
 function wasRefused(lastErrorCode: string | null): boolean {
-  return lastErrorCode === SERIES_CHANGED_PUSH_CODE || lastErrorCode === RESTORED_DAY_REFUSED_PUSH_CODE;
+  return waitedForSeries(lastErrorCode) || lastErrorCode === RESTORED_DAY_REFUSED_PUSH_CODE;
 }
 
 /**
@@ -496,28 +504,10 @@ async function isDayGone(
   series: ItemRow,
   lastErrorCode: string | null,
 ): Promise<boolean> {
-  if (lastErrorCode !== SERIES_CHANGED_PUSH_CODE) return false;
+  if (!waitedForSeries(lastErrorCode)) return false;
   const start = originalStartOf(occurrence.properties, series.properties);
   if (start === null || readSyncedEventSeries(series.properties)?.rule === null) return false;
   return !(await hasOccurrenceAt(client, series.properties, start));
-}
-
-/** What the occurrence, sent as `fields`, changed of the content its series gives the day; everything without a series. */
-function lostOccurrenceFields(
-  fields: RemoteEventFields,
-  series: ItemRow | null,
-  tenantZone: string,
-  { properties }: ItemRow,
-): RemoteEventFieldKey[] {
-  const day = series === null ? null : occurrenceDayOf(properties);
-  const content = series === null ? null : localEventFields(series.properties, tenantZone, true);
-  if (series === null || day === null || content === null) return [...REMOTE_EVENT_FIELD_KEYS];
-  const { recurrenceId, exceptionDates } = fields;
-  const endDate = copiedEndDate(series.properties, day, undefined) ?? null;
-  return lostEventFields(
-    { ...content, date: day, endDate, recurrenceRule: null, recurrenceId, exceptionDates },
-    fields,
-  );
 }
 
 async function seriesOf(
@@ -659,7 +649,7 @@ async function loseDay(
   const current = await storeResult(context, endpoint.account.accountItemId, async (client, isCurrent) => {
     if (!isCurrent) return null;
     if (restored || overwritten.length > 0) {
-      await notifyOverwritten(client, context, endpoint, name, `deleted:${version ?? ""}`);
+      await notifyOverwritten(client, pushedTo(context, endpoint), name, `deleted:${version ?? ""}`);
     }
     return "sent";
   });
@@ -690,8 +680,14 @@ async function createRemote(
       context.signal,
     );
   } catch (error) {
+    // The provider may have lost the day since the last pass, which only the next one tells. A day it had excluded
+    // already when the restore was made comes back by no pass.
+    const isNews = context.lastErrorCode !== SERIES_READ_PUSH_CODE && !isRestoredDayCode(context.lastErrorCode);
+    const isUnread = error instanceof CalendarSyncWriteUnsupportedError && isNews;
+    if (series !== null && (isUnread || error instanceof CalendarSyncEventConflictError)) {
+      return waitForSeries(context, endpoint);
+    }
     if (!(error instanceof CalendarSyncEventConflictError)) throw error;
-    if (series !== null) return waitForSeries(context, endpoint);
     await storeResult(context, endpoint.account.accountItemId, async () => "conflict");
     return { kind: "conflict" };
   }
@@ -739,6 +735,7 @@ async function updateRemote(
   operation: CalendarEventPushOperation,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
+  if (awaitsMerge(stored)) return mergeWithRemote(context, endpoint, stored, fields);
   const base = baseFieldsOf(snapshotFields(stored.baseSnapshot));
   if (changedEventFields(base, fields).length === 0) {
     await storeResult(context, endpoint.account.accountItemId, async () => "sent");
@@ -820,7 +817,8 @@ async function mergeWithRemote(
         });
         await deleteEventRemoteStates(client, [context.eventItemId]);
       }
-      if (lost.length > 0) await notifyOverwritten(client, context, endpoint, local.name, `deleted:${stored.etag}`);
+      if (lost.length > 0)
+        await notifyOverwritten(client, pushedTo(context, endpoint), local.name, `deleted:${stored.etag}`);
       return reset === null ? "sent" : null;
     });
     return current ? { kind: "merged", overwritten: lost } : { kind: "superseded" };
@@ -840,9 +838,13 @@ async function mergeWithRemote(
       etag: remote.etag,
       baseSnapshot: snapshotOf(remote),
     });
+    if (seriesRemoteIdOf(stored) === null && changesDays(remote.fields, base)) {
+      const series = { ...pushedTo(context, endpoint), version: remote.etag };
+      await trashGoneDays(client, series, createActionQueueAffinity());
+    }
     if (merge.overwritten.length > 0) {
       const version = remote.etag ?? createHash("sha256").update(JSON.stringify(remote.fields)).digest("hex");
-      await notifyOverwritten(client, context, endpoint, merge.fields.name, `overwritten:${version}`);
+      await notifyOverwritten(client, pushedTo(context, endpoint), merge.fields.name, `overwritten:${version}`);
     }
     return needsPush ? null : "sent";
   });
@@ -924,37 +926,9 @@ async function applyLocally(
   );
 }
 
-async function notifyOverwritten(
-  client: PoolClient,
-  context: PushContext,
-  endpoint: Endpoint,
-  eventName: string | null,
-  transitionInstance: string,
-): Promise<void> {
-  const userId = await getTenantUserId(client);
-  if (userId === null) {
-    logger.warn({ eventItemId: context.eventItemId, reason: "no_tenant_user" }, "overwritten change not notified");
-    return;
-  }
-  const calendar = await getItemById(client, context.ids.calendarsDatabaseId, endpoint.calendarItemId);
-  const account = await getItemById(client, context.ids.mailboxesDatabaseId, endpoint.account.accountItemId);
-  const calendarName =
-    textOf(calendar?.properties.name) ??
-    textOf(calendar?.properties.remoteName) ??
-    textOf(account?.properties.name) ??
-    "";
-  await writeNotification(client, {
-    userId,
-    kind: "calendar_change_overwritten",
-    titleParams: { calendar: calendarName },
-    bodyKey: "calendarChange.overwritten",
-    bodyParams: { event: eventName === null ? null : Array.from(eventName).slice(0, 120).join("") },
-    linkHref: `?page=event&id=${context.eventItemId}`,
-    sourceTable: "items",
-    sourceId: context.eventItemId,
-    transitionInstance,
-    payload: { eventId: context.eventItemId, calendarId: endpoint.calendarItemId },
-  });
+/** The Event of the push in the calendar at `endpoint`, for `notifyOverwritten`. */
+function pushedTo({ ids, eventItemId }: PushContext, { calendarItemId, account }: Endpoint) {
+  return { ids, eventItemId, calendarItemId, accountItemId: account.accountItemId };
 }
 
 /**

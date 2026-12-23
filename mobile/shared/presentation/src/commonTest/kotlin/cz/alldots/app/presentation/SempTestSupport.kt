@@ -451,6 +451,20 @@ fun sempTask(
     onEvent = onEvent,
 )
 
+fun SempSections.text(section: SempSection): String = when (section) {
+    SempSection.PURPOSE -> purpose
+    SempSection.ALLOWED -> allowed
+    SempSection.NOT_ALLOWED -> notAllowed
+    SempSection.GENERAL -> general
+}
+
+/** Leaves the field of [section] with [text] typed over [from], which is what the page shows unless a test says so. */
+fun SempProjectAgentViewModel.leave(
+    section: SempSection,
+    text: String,
+    from: String = state.value.sections.text(section),
+) = onAction(SempProjectAgentAction.SaveSection(section, from, text))
+
 class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTaskRepository {
     var guidanceAnswer: RepositoryResult<SempGuidanceDocument> =
         RepositoryResult.Content(SempGuidanceDocument(SempGuidance("Help", "- read", "", "Czech"), "v1"))

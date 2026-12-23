@@ -862,6 +862,33 @@ describe("Microsoft Graph calendar adapter", () => {
       });
     });
 
+    it("is a conflict when the occurrence of a new override was changed at Microsoft", async () => {
+      const instances = z
+        .object({ value: z.array(z.looseObject({ id: z.string() })) })
+        .parse(fixture("standupInstances"));
+      const graph = new FakeGraph({
+        ...workRoutes(),
+        "GET /me/events/AAMkSeries-standup/instances": () =>
+          json({
+            value: instances.value.map((instance) =>
+              instance.id === "AAMkSeries-standup-occ-1130" ? { ...instance, type: "exception" } : instance,
+            ),
+          }),
+      });
+      const override = remoteFields({
+        name: "Standup, later",
+        date: "2026-11-30",
+        timeFrom: "10:00",
+        timeZone: "Europe/Prague",
+        recurrenceId: "2026-11-30T09:00",
+      });
+      const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: 'W/"s1"' };
+      await expect(
+        adapterOn(graph).putEvent(WORK, { ref: null, fields: override, seriesRef, base: override }, signal()),
+      ).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+      expect(graph.graphRequests().filter((request) => request.method === "PATCH")).toEqual([]);
+    });
+
     it("refuses an override of an occurrence the series does not have", async () => {
       const graph = new FakeGraph(workRoutes());
       const seriesRef = { remoteId: "AAMkSeries-standup", href: null, etag: null };

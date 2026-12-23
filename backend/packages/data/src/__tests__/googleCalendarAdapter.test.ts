@@ -1063,61 +1063,132 @@ describe("Google Calendar adapter", () => {
       });
     });
 
-    it("a new override patches the series' instance at its original start", async () => {
-      google.on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
-        status: 200,
-        body: {
-          items: [
-            {
-              id: "standup_20261125T140000Z",
-              etag: '"o1"',
-              status: "confirmed",
-              recurringEventId: "standup",
-              originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
-              start: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
-              end: { dateTime: "2026-11-25T09:30:00-05:00", timeZone: "America/New_York" },
-            },
-          ],
+    describe("a new override", () => {
+      const INSTANCE = "standup_20261125T140000Z";
+      const zoned = (dateTime: string) => ({ dateTime, timeZone: "America/New_York" });
+      const content = { summary: "Standup", location: "Room A", description: "Round", reminders: { useDefault: true } };
+      const instance = {
+        ...content,
+        id: INSTANCE,
+        etag: '"o1"',
+        status: "confirmed",
+        recurringEventId: "standup",
+        originalStartTime: zoned("2026-11-25T09:00:00-05:00"),
+        start: zoned("2026-11-25T09:00:00-05:00"),
+        end: zoned("2026-11-25T09:30:00-05:00"),
+      };
+
+      async function putOverrideOf(
+        changed: Record<string, unknown>,
+        master: Record<string, unknown> = {},
+        day: Partial<RemoteEventFields> & { recurrenceId: string } = {
+          date: "2026-11-25",
+          recurrenceId: "2026-11-25T09:00",
         },
-      }));
-      google.on("PATCH", `/calendars/${PRIMARY}/events/standup_20261125T140000Z`, () => ({
-        status: 200,
-        body: { id: "standup_20261125T140000Z", etag: '"o2"', iCalUID: "standup@google.com" },
-      }));
-      const run = adapterIn(await createGoogleAccount(GRANT));
-      const ref = await run((adapter) =>
-        adapter.putEvent(
-          calendar,
-          {
-            ref: null,
-            fields: {
-              ...fields,
-              name: "Standup, once",
-              date: "2026-11-25",
-              recurrenceRule: null,
-              exceptionDates: null,
-              recurrenceId: "2026-11-25T09:00",
+      ) {
+        google
+          .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+            status: 200,
+            body: { items: [{ ...instance, ...changed }] },
+          }))
+          .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({
+            status: 200,
+            body: {
+              ...content,
+              id: "standup",
+              etag: '"e-1"',
+              status: "confirmed",
+              recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE"],
+              start: zoned("2026-11-18T09:00:00-05:00"),
+              end: zoned("2026-11-18T09:30:00-05:00"),
+              ...master,
             },
-            seriesRef: { remoteId: "standup", href: null, etag: '"e-1"' },
-            base: fields,
+          }))
+          .on("PATCH", `/calendars/${PRIMARY}/events/${INSTANCE}`, () => ({
+            status: 200,
+            body: { id: INSTANCE, etag: '"o2"', iCalUID: "standup@google.com" },
+          }));
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        return run((adapter) =>
+          adapter.putEvent(
+            calendar,
+            {
+              ref: null,
+              fields: {
+                ...fields,
+                name: "Standup, once",
+                recurrenceRule: null,
+                exceptionDates: null,
+                ...day,
+              },
+              seriesRef: { remoteId: "standup", href: null, etag: '"e-1"' },
+              base: fields,
+            },
+            signal(),
+          ),
+        );
+      }
+
+      it.each([
+        ["given in the series' zone", {}],
+        [
+          "given in another zone",
+          {
+            start: { dateTime: "2026-11-25T14:00:00Z", timeZone: "UTC" },
+            end: { dateTime: "2026-11-25T14:30:00Z", timeZone: "UTC" },
           },
-          signal(),
-        ),
-      );
-      expect(ref).toEqual({
-        remoteId: "standup_20261125T140000Z",
-        href: null,
-        etag: '"o2"',
-        icalUid: "standup@google.com",
+        ],
+      ])("patches the series' unchanged instance at its original start, %s", async (_case, given) => {
+        expect(await putOverrideOf(given)).toEqual({
+          remoteId: INSTANCE,
+          href: null,
+          etag: '"o2"',
+          icalUid: "standup@google.com",
+        });
+        const patch = google.requests.find((request) => request.method === "PATCH");
+        expect(patch?.headers.get("if-match")).toBe('"o1"');
+        expect(patch?.body).toEqual({
+          summary: "Standup, once",
+          start: { dateTime: "2026-11-25T09:00:00", timeZone: "America/New_York" },
+          end: { dateTime: "2026-11-25T09:30:00", timeZone: "America/New_York" },
+        });
       });
-      expect(google.requests.map((request) => `${request.method} ${request.headers.get("if-match")}`)).toEqual([
-        "GET null",
-        'PATCH "o1"',
-      ]);
-      expect(google.requests[1]?.body).toEqual({
-        summary: "Standup, once",
-        start: { dateTime: "2026-11-25T09:00:00", timeZone: "America/New_York" },
-        end: { dateTime: "2026-11-25T09:30:00", timeZone: "America/New_York" },
+
+      it.each([
+        ["the end's wall clock", "2026-11-01T04:00:00-05:00"],
+        ["the length", "2026-11-01T03:00:00-05:00"],
+      ])("patches an unchanged instance on the night the clocks change, which kept %s", async (_case, end) => {
+        const start = zoned("2026-10-31T23:00:00-04:00");
+        await putOverrideOf(
+          { originalStartTime: start, start, end: zoned(end) },
+          { start: zoned("2026-10-24T23:00:00-04:00"), end: zoned("2026-10-25T04:00:00-04:00") },
+          { date: "2026-10-31", timeFrom: "23:00", recurrenceId: "2026-10-31T23:00" },
+        );
+        expect(google.requests.some((request) => request.method === "PATCH")).toBe(true);
+      });
+
+      it("is a conflict with an instance of an all-day series that got a time at Google", async () => {
+        const at = zoned("2026-11-25T09:00:00-05:00");
+        const put = putOverrideOf(
+          { originalStartTime: { date: "2026-11-25" }, start: at, end: at },
+          { start: { date: "2026-11-18" }, end: { date: "2026-11-19" } },
+          { date: "2026-11-25", timeFrom: null, timeTo: null, timeZone: null, recurrenceId: "2026-11-25" },
+        );
+        await expect(put).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+      });
+
+      it.each([
+        ["renamed", { summary: "Standup, by phone" }],
+        ["with another place", { location: "Room B" }],
+        ["with another description", { description: "By phone" }],
+        ["with a link", { source: { url: "https://meet.example.test/x" } }],
+        ["with its own alert", { reminders: { useDefault: false, overrides: [{ method: "popup", minutes: 5 }] } }],
+        ["moved", { start: zoned("2026-11-25T11:00:00-05:00"), end: zoned("2026-11-25T11:30:00-05:00") }],
+        ["longer", { end: zoned("2026-11-25T10:30:00-05:00") }],
+        ["ending a day later", { end: zoned("2026-11-26T09:30:00-05:00") }],
+      ])("is a conflict with an instance changed at Google: one %s", async (_case, changed) => {
+        await expect(putOverrideOf(changed)).rejects.toBeInstanceOf(CalendarSyncEventConflictError);
+        expect(google.requests.some((request) => request.method === "PATCH")).toBe(false);
       });
     });
 

@@ -58,6 +58,30 @@ private fun projectRun(
 private fun grant(id: String, server: String, granted: Boolean = false, asks: Boolean = false) =
     SempToolGrant(id, "Tool $id", id, asks, granted, server, "Server $server", true)
 
+private fun saved(guidance: SempGuidance, version: String) =
+    RepositoryResult.Content(SempGuidanceSave.Saved(SempGuidanceDocument(guidance, version)))
+
+/**
+ * A page where another member made the general instructions "Theirs", which said "Czech" when it opened: a save of
+ * the purpose met them, and the next save ended well.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+private fun TestScope.changedElsewhere(fake: FakeSempProjectAgentRepository): SempProjectAgentViewModel {
+    val vm = sempAgentFactory(fake).projectAgentViewModel("p1")
+    runCurrent()
+    val theirs = SempGuidanceDocument(SempGuidance("Help", "- read", "", "Theirs"), "v7")
+    fake.heldSaves += CompletableDeferred(RepositoryResult.Content(SempGuidanceSave.Conflict(theirs)))
+    vm.leave(SempSection.PURPOSE, "Mine")
+    runCurrent()
+    assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
+    vm.leave(SempSection.ALLOWED, "")
+    runCurrent()
+    assertEquals(SempSections("Mine", "", "", "Theirs"), vm.state.value.sections)
+    assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
+    fake.saves.clear()
+    return vm
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class SempProjectAgentViewModelTest : MainDispatcherTest() {
 
@@ -68,6 +92,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
     private fun TestScope.answering(
         fake: FakeSempProjectAgentRepository,
         answer: RepositoryResult<SempGuidanceSave>?,
+        choice: SempDriftAnswer = SempDriftAnswer.ALLOW,
     ): SempProjectAgentViewModel {
         fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(behaviorFinding)))
         fake.resolveAnswer = answer
@@ -75,7 +100,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         val vm = agent(fake)
         runCurrent()
         assertTrue(vm.state.value.canAnswerFinding)
-        vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+        vm.onAction(SempProjectAgentAction.ResolveDrift(choice))
         runCurrent()
         assertFalse(vm.state.value.canAnswerFinding)
         return vm
@@ -160,7 +185,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         val vm = agent(fake)
         runCurrent()
 
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.ALLOWED, "- read\n- write"))
+        vm.leave(SempSection.ALLOWED, "- read\n- write")
         assertEquals(SempSaveState.SAVING, vm.state.value.saveState)
         runCurrent()
 
@@ -168,7 +193,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
         assertEquals("- read\n- write", vm.state.value.sections.allowed)
 
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Short"))
+        vm.leave(SempSection.GENERAL, "Short")
         runCurrent()
         assertEquals("v2", fake.saves.last().second)
         assertEquals(SempGuidance("Help", "- read\n- write", "", "Short"), fake.saves.last().first)
@@ -180,9 +205,9 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         val vm = agent(fake)
         runCurrent()
 
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.ALLOWED, "- read\n- write"))
+        vm.leave(SempSection.ALLOWED, "- read\n- write")
         runCurrent()
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.ALLOWED, "- read"))
+        vm.leave(SempSection.ALLOWED, "- read")
         runCurrent()
 
         assertEquals(2, fake.saves.size)
@@ -196,7 +221,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         val vm = agent(fake)
         runCurrent()
 
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Help"))
+        vm.leave(SempSection.PURPOSE, "Help")
         runCurrent()
 
         assertTrue(fake.saves.isEmpty())
@@ -210,12 +235,12 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         val vm = agent(fake)
         runCurrent()
 
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "New purpose"))
+        vm.leave(SempSection.PURPOSE, "New purpose")
         runCurrent()
         assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
 
         fake.saveAnswer = null
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.NOT_ALLOWED, "- delete"))
+        vm.leave(SempSection.NOT_ALLOWED, "- delete")
         runCurrent()
 
         assertEquals(SempGuidance("New purpose", "- read", "- delete", "Czech"), fake.saves.last().first)
@@ -228,7 +253,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         fake.saveAnswer = sempFailure()
         val vm = agent(fake)
         runCurrent()
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "New purpose"))
+        vm.leave(SempSection.PURPOSE, "New purpose")
         runCurrent()
 
         fake.saveAnswer = null
@@ -246,7 +271,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             fake.saveAnswer = sempFailure()
             val vm = agent(fake)
             runCurrent()
-            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            vm.leave(SempSection.PURPOSE, "Mine")
             runCurrent()
             fake.guidanceAnswer =
                 RepositoryResult.Content(SempGuidanceDocument(SempGuidance("Help", "Theirs", "", "Czech"), "v7"))
@@ -271,13 +296,13 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             fake.beforeTasks = { rest.await() }
 
             vm.onAction(SempProjectAgentAction.Retry)
-            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            vm.leave(SempSection.PURPOSE, "Mine", from = "Help")
             runCurrent()
             rest.complete(Unit)
             runCurrent()
 
             assertEquals("Mine", vm.state.value.sections.purpose)
-            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.GENERAL, "Short"))
+            vm.leave(SempSection.GENERAL, "Short")
             runCurrent()
             assertEquals(SempGuidance("Mine", "- read", "", "Short") to "v2", fake.saves.last())
             vm.close()
@@ -289,7 +314,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         fake.saveAnswer = sempFailure()
         val vm = agent(fake)
         runCurrent()
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+        vm.leave(SempSection.PURPOSE, "Mine")
         runCurrent()
 
         vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
@@ -313,7 +338,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             for ((answer, saved) in cases) {
                 val fake = FakeSempProjectAgentRepository()
                 val vm = answering(fake, answer?.let { RepositoryResult.Content(it) })
-                vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+                vm.leave(SempSection.PURPOSE, "Mine")
                 runCurrent()
                 assertTrue(fake.saves.isEmpty())
                 assertEquals(SempSaveState.SAVING, vm.state.value.saveState)
@@ -336,7 +361,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             for (typed in listOf(listOf(SempSection.ALLOWED), listOf(SempSection.ALLOWED, SempSection.PURPOSE))) {
                 val fake = FakeSempProjectAgentRepository()
                 val vm = answering(fake, null)
-                typed.forEach { vm.onAction(SempProjectAgentAction.SaveSection(it, "Mine")) }
+                typed.forEach { vm.leave(it, "Mine") }
 
                 fake.resolveGate?.complete(Unit)
                 runCurrent()
@@ -346,7 +371,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
                 assertEquals(answered.copy(purpose = purpose), vm.state.value.sections)
                 assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
 
-                vm.onAction(SempProjectAgentAction.SaveSection(SempSection.ALLOWED, "Again"))
+                vm.leave(SempSection.ALLOWED, "Again")
                 runCurrent()
                 assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
                 vm.close()
@@ -357,7 +382,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         runTest(dispatcher) {
             val fake = FakeSempProjectAgentRepository()
             val vm = answering(fake, sempFailure())
-            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            vm.leave(SempSection.PURPOSE, "Mine")
 
             fake.resolveGate?.complete(Unit)
             runCurrent()
@@ -431,13 +456,13 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             val vm = agent(fake)
             runCurrent()
 
-            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+            vm.leave(SempSection.PURPOSE, "Mine")
             runCurrent()
 
             assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
             assertEquals("Newer", vm.state.value.sections.purpose)
             fake.saveAnswer = null
-            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine again"))
+            vm.leave(SempSection.PURPOSE, "Mine again")
             runCurrent()
             assertEquals("v7", fake.saves.last().second)
             vm.close()
@@ -458,9 +483,9 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
                 fake.heldSaves += save
                 val vm = agent(fake)
                 runCurrent()
-                vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+                vm.leave(SempSection.PURPOSE, "Mine")
                 runCurrent()
-                section?.let { vm.onAction(SempProjectAgentAction.SaveSection(it, "Later")) }
+                section?.let { vm.leave(it, "Later") }
 
                 save.complete(RepositoryResult.Content(SempGuidanceSave.Conflict(SempGuidanceDocument(newer, "v7"))))
                 runCurrent()
@@ -471,6 +496,145 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
                 vm.close()
             }
         }
+
+    @Test fun `a draft is saved only over the text it began from`() = runTest(dispatcher) {
+        val cases = listOf(
+            // The part says another text by now and the draft changed: it gives way.
+            Triple("Czech" to "Mine", null, SempSaveState.CONFLICT),
+            Triple("Czech\n" to "", null, SempSaveState.CONFLICT),
+            // The draft did not change, or it is what the part says by now.
+            Triple("Czech" to "Czech\n", null, SempSaveState.SAVED),
+            Triple("Czech" to "Theirs ", null, SempSaveState.SAVED),
+            Triple("Theirs" to "Theirs\n", null, SempSaveState.SAVED),
+            // It began from what the part says.
+            Triple("Theirs" to "Mine", "Mine", SempSaveState.SAVED),
+            Triple("Theirs\n" to "Theirs\nand mine\n", "Theirs\nand mine", SempSaveState.SAVED),
+            Triple("Theirs" to "", "", SempSaveState.SAVED),
+        )
+        for ((draft, saved, state) in cases) {
+            val fake = FakeSempProjectAgentRepository()
+            val vm = changedElsewhere(fake)
+
+            vm.leave(SempSection.GENERAL, draft.second, from = draft.first)
+            assertEquals(saved ?: "Theirs", vm.state.value.sections.general, "$draft")
+            runCurrent()
+
+            assertEquals(listOfNotNull(saved), fake.saves.map { it.first.general }, "$draft")
+            assertEquals(saved ?: "Theirs", vm.state.value.sections.general, "$draft")
+            assertEquals(state, vm.state.value.saveState, "$draft")
+            vm.close()
+        }
+    }
+
+    @Test fun `a line an answer added stays when a draft that began before it is left`() = runTest(dispatcher) {
+        val added = SempGuidance("Help", "- read", "- Never create tasks", "Czech")
+        for (leftBeforeAnswer in listOf(true, false)) {
+            val fake = FakeSempProjectAgentRepository()
+            val vm = answering(fake, saved(added, "v9"), SempDriftAnswer.FORBID)
+
+            if (leftBeforeAnswer) vm.leave(SempSection.NOT_ALLOWED, "- delete", from = "")
+            fake.resolveGate?.complete(Unit)
+            runCurrent()
+            if (!leftBeforeAnswer) vm.leave(SempSection.NOT_ALLOWED, "- delete", from = "")
+            runCurrent()
+
+            assertNull(vm.state.value.finding)
+            assertTrue(fake.saves.isEmpty())
+            assertEquals(added.toSections(), vm.state.value.sections)
+            assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
+            vm.close()
+        }
+    }
+
+    @Test fun `typing on in a part the person left saves it again before and after the first answer`() =
+        runTest(dispatcher) {
+            for (answeredFirst in listOf(true, false)) {
+                val fake = FakeSempProjectAgentRepository()
+                val first = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
+                fake.heldSaves += first
+                val vm = agent(fake)
+                runCurrent()
+                val answer = saved(SempGuidance("Mine\nown", "- read", "", "Czech"), "v2")
+
+                vm.leave(SempSection.PURPOSE, "Mine\r\nown\n", from = "Help")
+                assertEquals("Mine\nown", vm.state.value.sections.purpose)
+                runCurrent()
+                if (answeredFirst) first.complete(answer)
+                runCurrent()
+                vm.leave(SempSection.PURPOSE, "Mine\r\nown\ntoo", from = "Mine\r\nown\n")
+                assertEquals("Mine\nown\ntoo", vm.state.value.sections.purpose)
+                first.complete(answer)
+                runCurrent()
+
+                assertEquals(listOf("Mine\nown", "Mine\nown\ntoo"), fake.saves.map { it.first.purpose })
+                assertEquals(listOf("v1", "v2"), fake.saves.map { it.second })
+                assertEquals("Mine\nown\ntoo", vm.state.value.sections.purpose)
+                assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
+                vm.close()
+            }
+        }
+
+    @Test fun `a draft that gives way while another part is saved is told once nothing waits`() = runTest(dispatcher) {
+        for (fails in listOf(false, true)) {
+            val fake = FakeSempProjectAgentRepository()
+            val vm = changedElsewhere(fake)
+            val save = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
+            fake.heldSaves += save
+            vm.leave(SempSection.ALLOWED, "- write")
+            runCurrent()
+
+            vm.leave(SempSection.GENERAL, "Mine", from = "Czech")
+            assertEquals(SempSaveState.SAVING, vm.state.value.saveState)
+            val sent = SempGuidance("Mine", "- write", "", "Theirs")
+            assertEquals(sent.toSections(), vm.state.value.sections)
+            save.complete(if (fails) sempFailure() else saved(sent, "v9"))
+            runCurrent()
+            if (fails) {
+                assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+                vm.onAction(SempProjectAgentAction.RetrySave)
+                runCurrent()
+            }
+
+            assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
+            assertTrue(fake.saves.all { it.first == sent })
+            assertEquals(sent.toSections(), vm.state.value.sections)
+            vm.close()
+        }
+    }
+
+    @Test fun `a draft that gives way while a finding could not be answered is told`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        val vm = answering(fake, sempFailure())
+
+        vm.leave(SempSection.GENERAL, "Mine", from = "Older")
+        fake.resolveGate?.complete(Unit)
+        runCurrent()
+
+        assertTrue(fake.saves.isEmpty())
+        assertTrue(vm.state.value.changeFailed)
+        assertEquals("Czech", vm.state.value.sections.general)
+        assertEquals(SempSaveState.CONFLICT, vm.state.value.saveState)
+        vm.close()
+    }
+
+    @Test fun `a page loaded again tells only of a draft that gave way while it loaded`() = runTest(dispatcher) {
+        for ((leaves, state) in listOf(true to SempSaveState.CONFLICT, false to SempSaveState.IDLE)) {
+            val fake = FakeSempProjectAgentRepository()
+            val vm = changedElsewhere(fake)
+            val read = SempGuidance("Mine", "", "", "Theirs")
+            fake.guidanceAnswer = RepositoryResult.Content(SempGuidanceDocument(read, "v8"))
+
+            vm.onAction(SempProjectAgentAction.Retry)
+            if (leaves) vm.leave(SempSection.GENERAL, "My own", from = "Czech")
+            runCurrent()
+
+            assertEquals(SempAgentPhase.READY, vm.state.value.phase)
+            assertEquals(read.toSections(), vm.state.value.sections)
+            assertEquals(state, vm.state.value.saveState)
+            assertTrue(fake.saves.isEmpty())
+            vm.close()
+        }
+    }
 
     @Test fun `a drift finding of Semp's behaviour can be allowed which adds its line to the instructions`() =
         runTest(dispatcher) {
@@ -605,7 +769,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.close()
 
-        vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Late"))
+        vm.leave(SempSection.PURPOSE, "Late")
         runCurrent()
 
         assertTrue(fake.saves.isEmpty())

@@ -148,19 +148,19 @@ export class CalendarHttpProviders {
 }
 
 /** Sends the production adapters of this process to `providers`, or, with `null`, takes their runtime away again. */
-export function useCalendarHttpProviders(pool: Pool, providers: CalendarHttpProviders | null): void {
+export function useCalendarHttpProviders(pool: Pool, providers: Pick<CalendarHttpProviders, "fetch"> | null): void {
   const runtime =
     providers === null ? null : { pool, clientId: "client", clientSecret: "secret", fetchImpl: providers.fetch };
   setGraphCalendarSyncRuntime(runtime);
   setGoogleCalendarSyncRuntime(runtime);
 }
 
-/** Creates a Microsoft or Google account with Calendars on in the tenant and runs its first pass. */
+/** Creates a Microsoft or Google account with Calendars on in the tenant, runs its first pass and answers its item id. */
 export async function syncHttpCalendarAccount(
   pool: Pool,
   tenantId: string,
   provider: HttpCalendarProviderName,
-): Promise<void> {
+): Promise<string> {
   const inTenant = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
     runInTenant(tenantId, () => withTransaction(pool, fn));
   const mailboxes = await inTenant((client) => getDatabaseByModuleId(client, "mailboxes"));
@@ -196,4 +196,5 @@ export async function syncHttpCalendarAccount(
   });
   const result = await runInTenant(tenantId, () => handleCalendarAccountSyncTask(pool, { accountItemId }));
   if (result?.kind !== "applied") throw new Error(`The sync pass did not apply: ${result?.kind ?? "no result"}`);
+  return accountItemId;
 }

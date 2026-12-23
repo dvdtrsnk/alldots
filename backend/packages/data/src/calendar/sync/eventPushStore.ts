@@ -34,21 +34,36 @@ export interface CalendarEventPushState {
 export const SERIES_CHANGED_PUSH_CODE = "seriesChanged";
 
 /**
+ * `SERIES_CHANGED_PUSH_CODE` once a sync pass of the calendar was applied that began to read it after the push began to
+ * wait, and stored the series: what the provider has of the day is here. `updated_at` is when a push with `SERIES_CHANGED_PUSH_CODE` began to.
+ */
+export const SERIES_READ_PUSH_CODE = "seriesRead";
+
+/**
  * The code of the pending restore of a day of a series: the series there may leave the day out, by a cancellation sent
  * from here or by the provider's own, which is no reason to give up the push.
  */
-const RESTORED_DAY_PUSH_CODE = "restoredDay";
+export const RESTORED_DAY_PUSH_CODE = "restoredDay";
 
 /** `SERIES_CHANGED_PUSH_CODE` for the restore of a day. */
 export const RESTORED_DAY_REFUSED_PUSH_CODE = "restoredDayRefused";
 
-const RESTORED_DAY_PUSH_CODES = [RESTORED_DAY_PUSH_CODE, RESTORED_DAY_REFUSED_PUSH_CODE] as const;
+export const RESTORED_DAY_PUSH_CODES: readonly string[] = [RESTORED_DAY_PUSH_CODE, RESTORED_DAY_REFUSED_PUSH_CODE];
+
+/** Whether the code a pending push carries says that it restores a day of a series. */
+export function isRestoredDayCode(code: string | null): boolean {
+  return code !== null && RESTORED_DAY_PUSH_CODES.includes(code);
+}
 
 /** The codes of a push of one day that the provider refused, whose attempts count for one version of the series. */
-const REFUSED_DAY_PUSH_CODES = [SERIES_CHANGED_PUSH_CODE, RESTORED_DAY_REFUSED_PUSH_CODE] as const;
+export const REFUSED_DAY_PUSH_CODES = [
+  SERIES_CHANGED_PUSH_CODE,
+  SERIES_READ_PUSH_CODE,
+  RESTORED_DAY_REFUSED_PUSH_CODE,
+] as const;
 
 /** What a pending push of one day keeps as its code through failed attempts and further changes of the day. */
-const SERIES_WAITING_PUSH_CODES = [...REFUSED_DAY_PUSH_CODES, RESTORED_DAY_PUSH_CODE] as const;
+export const SERIES_WAITING_PUSH_CODES = [...REFUSED_DAY_PUSH_CODES, RESTORED_DAY_PUSH_CODE] as const;
 
 /**
  * Records a local change for the provider: a new row, or the next revision of an existing one, `pending` with no
@@ -73,7 +88,10 @@ export async function recordEventPushIntent(
               AND calendar_event_push_state.last_error_code = ANY($6::text[]) THEN $7
          WHEN calendar_event_push_state.status = 'pending' AND calendar_event_push_state.last_error_code = ANY($5::text[])
            THEN calendar_event_push_state.last_error_code END,
-       status = 'pending', attempts = 0, updated_at = now()
+       updated_at = CASE
+         WHEN calendar_event_push_state.status = 'pending' AND calendar_event_push_state.last_error_code = $7
+           THEN calendar_event_push_state.updated_at ELSE now() END,
+       status = 'pending', attempts = 0
      RETURNING desired_revision`,
     [
       eventItemId,
@@ -202,11 +220,11 @@ export async function recordEventPushAttemptFailure(
 ): Promise<number | null> {
   const result = await client.query<{ attempts: number }>(
     `UPDATE calendar_event_push_state
-        SET attempts = attempts + 1, updated_at = now(),
+        SET attempts = attempts + 1, updated_at = CASE WHEN last_error_code = $5 THEN updated_at ELSE now() END,
             last_error_code = CASE WHEN last_error_code = ANY($4::text[]) THEN last_error_code ELSE $3 END
       WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'
       RETURNING attempts`,
-    [eventItemId, desiredRevision, errorCode, SERIES_WAITING_PUSH_CODES],
+    [eventItemId, desiredRevision, errorCode, SERIES_WAITING_PUSH_CODES, SERIES_CHANGED_PUSH_CODE],
   );
   return (result.rowCount ?? 0) === 0 ? null : (result.rows[0]?.attempts ?? null);
 }
@@ -223,7 +241,8 @@ export async function recordEventPushRefusal(
 ): Promise<number | null> {
   const result = await client.query<{ attempts: number }>(
     `UPDATE calendar_event_push_state
-        SET attempts = CASE WHEN last_error_code = ANY($3::text[]) THEN attempts + 1 ELSE 1 END, updated_at = now(),
+        SET attempts = CASE WHEN last_error_code = ANY($3::text[]) THEN attempts + 1 ELSE 1 END,
+            updated_at = CASE WHEN last_error_code = $6 THEN updated_at ELSE now() END,
             last_error_code = CASE WHEN last_error_code = ANY($4::text[]) THEN $5 ELSE $6 END
       WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'
       RETURNING attempts`,
@@ -248,6 +267,29 @@ export async function restartSeriesDayAttempts(client: Queryable, seriesItemId: 
         AND p.status = 'pending' AND p.last_error_code = ANY($3::text[])`,
     [seriesItemId, EVENT_SERIES_ID_PROPERTY_KEY, REFUSED_DAY_PUSH_CODES],
   );
+}
+
+/**
+ * Notes on those of the waiting pushes that wait for their series that a sync pass of its calendar was applied; returns
+ * how many do. The pass read the calendars from `readSince` on, so a push that has waited for less waits for the next.
+ * So does a day whose series has a change that waits: the pass left the provider's series to the push of that change.
+ */
+export async function markPersonalSeriesRead(
+  client: Queryable,
+  eventItemIds: readonly string[],
+  readSince: string,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE calendar_event_push_state p SET last_error_code = $2, updated_at = now()
+      WHERE p.event_item_id = ANY($1::uuid[]) AND p.status = 'pending' AND p.last_error_code = $3
+        AND p.updated_at < $4::timestamptz
+        AND NOT EXISTS (
+          SELECT 1 FROM items i
+            JOIN calendar_event_push_state s ON s.tenant_id = i.tenant_id AND s.event_item_id::text = i.properties->>$5
+           WHERE i.tenant_id = p.tenant_id AND i.id = p.event_item_id AND s.status = 'pending')`,
+    [eventItemIds, SERIES_READ_PUSH_CODE, SERIES_CHANGED_PUSH_CODE, readSince, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return result.rowCount ?? 0;
 }
 
 /** Whether a live Event here holds the provider's exception for `day` of the series `seriesRemoteId`. */

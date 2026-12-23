@@ -571,6 +571,23 @@ export async function getBoundEventRemoteStateOfSpaceEvent(
   return rows[0] === undefined ? null : boundRemoteOf(rows[0]);
 }
 
+/** The bound remote states of the calendar's exceptions of the series `seriesRemoteId` for `day`. */
+export async function listBoundExceptionsOfDay(
+  client: Queryable,
+  calendarItemId: string,
+  seriesRemoteId: string,
+  day: string,
+): Promise<BoundRemoteEvent[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
+      WHERE calendar_item_id = $1 AND base_snapshot->>'seriesRemoteId' = $2
+        AND left(base_snapshot->'fields'->>'recurrenceId', 10) = $3
+      ORDER BY remote_id`,
+    [calendarItemId, seriesRemoteId, day],
+  );
+  return rows.map(boundRemoteOf);
+}
+
 /** The bound remote states of the account's calendars, whether the calendars are live or trashed. */
 export async function listBoundEventRemoteStatesOfAccount(
   client: Queryable,

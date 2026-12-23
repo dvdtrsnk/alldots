@@ -1,0 +1,326 @@
+// The push of one day of a bound series that the member's calendar has no exception for (`boundEventPushJob.ts` pushes
+// every Event it has a state of). A change that makes the day differ from its series is written as a new exception, a
+// trashed day as an exception date of the series, and a day the series has lost meanwhile is told as lost. Each writes the
+// provider first and then the two tenants in transactions of their own, in an order a repeat after a stop can carry on
+// from: a new exception's state is stored before its item is marked, so that the repeat finds the state; a cancelled day
+// is on the space series before it is in the snapshot, so that no push of the series takes it for a day given back.
+import type { PoolClient } from "pg";
+import { getItemById } from "../../chokePoint/itemsStore.js";
+import { withTransaction } from "../../db/pool.js";
+import { inPersonalTenantOf, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
+import type { ItemRow } from "../../types.js";
+import { exceptionDatesWith, namesStart, occurrenceDayOf } from "../cancelledOccurrences.js";
+import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { isDayGone } from "../occurrenceReset.js";
+import {
+  dayOfStart,
+  EVENT_CANCELLED_PROPERTY_KEY,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  type LocalStart,
+} from "../syncedEventFields.js";
+import {
+  CalendarSyncEventConflictError,
+  CalendarSyncWriteUnsupportedError,
+  type PutRemoteEventInput,
+  type PutRemoteEventResult,
+  type RemoteEventFields,
+} from "./adapter.js";
+import { boundDayFields, boundStartOf, tellCancelledChange } from "./boundEventOverwritten.js";
+import {
+  adapterFor,
+  calendarOf,
+  isStoredVersion,
+  retryPush,
+  settle,
+  sourceBindingOf,
+  storeInMemberTenant,
+  storeVersion,
+  type PushContext,
+} from "./boundEventPushContext.js";
+import { recordBoundEventPushRefusal } from "./boundEventPushStore.js";
+import { writeAsSource } from "./boundEventSync.js";
+import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
+import {
+  getBoundEventRemoteStateOfSpaceEvent,
+  insertBoundEventRemoteState,
+  listBoundEventRemoteStates,
+  listBoundExceptionsOfDay,
+  type BoundRemoteEvent,
+  type CalendarSyncIds,
+} from "./calendarSyncStore.js";
+import { lostEventFields } from "./eventMerge.js";
+import { MAX_EVENT_PUSH_ATTEMPTS, type CalendarEventPushResult } from "./eventPushJob.js";
+import { isRestoredDayCode, SERIES_CHANGED_PUSH_CODE, SERIES_READ_PUSH_CODE } from "./eventPushStore.js";
+import { endpointOf, participantsOf, readPushedEvent, refOf, type Endpoint } from "./eventPushEndpoint.js";
+import { baseFieldsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+
+interface DayTarget {
+  endpoint: Endpoint;
+  ids: CalendarSyncIds;
+  /** The calendar's state of the series. */
+  series: BoundRemoteEvent;
+}
+
+export type DayPlan =
+  /** The series lost the day, or the provider's deletion cancelled it, while the change waited. */
+  | ({ kind: "loseDay" } & DayTarget)
+  /** A pass has still to give the provider's exception of the day its item. */
+  | ({ kind: "awaitException" } & DayTarget)
+  /** Another space Event holds the provider's exception of the day, which the write would replace. */
+  | ({ kind: "dayConflict" } & DayTarget)
+  | ({ kind: "createDay"; fields: RemoteEventFields; start: LocalStart } & DayTarget)
+  /** `fields` are the series' with the day excluded, `null` when the calendar has it so already. */
+  | ({ kind: "cancelDay"; day: string; fields: RemoteEventFields | null } & DayTarget);
+
+type NoDayPlan = { kind: "nothing" } | { kind: "failed"; code: string };
+
+/** What the provider needs of an occurrence item that has no state in the member's calendar. In the member's tenant. */
+export async function planDayPush(
+  client: PoolClient,
+  context: PushContext,
+  ids: CalendarSyncIds,
+): Promise<DayPlan | NoDayPlan> {
+  const { target, spaceId, lastErrorCode } = context;
+  const { item, series, calendarItemId } = target;
+  if (series === null || series.deletedAt !== null) return { kind: "nothing" };
+  const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, series.id, calendarItemId);
+  const start = state === null ? null : boundStartOf(item.properties, state);
+  const endpoint = await endpointOf(client, ids, calendarItemId);
+  if (state === null || start === null || endpoint === null) return { kind: "nothing" };
+  const day: DayTarget = { endpoint, ids, series: state };
+  const calendar = await getItemById(client, ids.calendarsDatabaseId, calendarItemId);
+  const isReadOnly = calendar?.properties.readOnly === true;
+
+  if (item.deletedAt !== null) {
+    const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
+    const cancelled = dayOfStart(start);
+    if (namesStart(base.exceptionDates ?? [], start))
+      return { ...day, kind: "cancelDay", day: cancelled, fields: null };
+    if (await isDayGone(client, { ...base }, cancelled)) return { kind: "nothing" };
+    if (isReadOnly) return { kind: "failed", code: "calendarNotWritable" };
+    const held = await heldException(client, day, spaceId, cancelled);
+    if (held !== null) return held;
+    const exceptionDates = exceptionDatesWith({ ...base }, [cancelled]);
+    return { ...day, kind: "cancelDay", day: cancelled, fields: { ...base, exceptionDates } };
+  }
+
+  const isRestore = isRestoredDayCode(lastErrorCode);
+  if (!isRestore && (await isLost(client, item, series))) return { ...day, kind: "loseDay" };
+  const sides = boundDayFields(target, state);
+  if (sides === null) return { kind: "failed", code: "invalidEvent" };
+  if (!isRestore) {
+    if (lostEventFields(sides.unchanged, sides.fields).length === 0) return { kind: "nothing" };
+    // The item was a provider's exception: that of this calendar, whose state a pass has still to store, or, when a pass
+    // brought none, that of a calendar that was the source before.
+    const wasHeld = typeof item.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] !== "string";
+    if (wasHeld && !hadPass(context)) return { ...day, kind: "awaitException" };
+  }
+  if (isReadOnly) return { kind: "failed", code: "calendarNotWritable" };
+  const held = await heldException(client, day, spaceId, dayOfStart(start));
+  return held ?? { ...day, kind: "createDay", fields: sides.fields, start };
+}
+
+/** Whether a sync pass of the source was applied since the push of this change last waited for one. */
+function hadPass({ lastErrorCode }: PushContext): boolean {
+  return lastErrorCode === SERIES_READ_PUSH_CODE;
+}
+
+/** Whether the item was cancelled by a provider's deletion, or its day is none of the space series any more. */
+async function isLost(client: PoolClient, { properties }: ItemRow, series: ItemRow): Promise<boolean> {
+  if (properties[EVENT_CANCELLED_PROPERTY_KEY] === true) return true;
+  const day = occurrenceDayOf(properties);
+  return day !== null && (await isDayGone(client, series.properties, day));
+}
+
+/** What to do instead of writing a day the calendar has an exception of, which is not the item's; `null` without one. */
+async function heldException(
+  client: PoolClient,
+  target: DayTarget,
+  spaceId: string,
+  day: string,
+): Promise<DayPlan | null> {
+  const { calendarItemId, remoteId } = target.series;
+  const held = await listBoundExceptionsOfDay(client, calendarItemId, remoteId, day);
+  if (held.length === 0) return null;
+  // A state that names the member's own tenant is of an exception a pass has read and not brought to the space yet.
+  const isStored = held.some((row) => row.spaceTenantId === spaceId);
+  return { ...target, kind: isStored ? "dayConflict" : "awaitException" };
+}
+
+/** Carries out the plan with no transaction open, from the space's scope. */
+export async function pushDay(context: PushContext, plan: DayPlan): Promise<CalendarEventPushResult> {
+  switch (plan.kind) {
+    case "loseDay":
+      return loseDay(context, plan);
+    case "awaitException":
+      return waitForSeries(context, plan);
+    case "dayConflict":
+      return settle(context, "conflict", "remoteConflict", { kind: "conflict" });
+    case "createDay":
+      return createDay(context, plan);
+    case "cancelDay":
+      return cancelDay(context, plan);
+  }
+}
+
+/** Tells the lost change; the pass that took the day off the series cancelled the item. */
+async function loseDay(context: PushContext, plan: DayTarget): Promise<CalendarEventPushResult> {
+  const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
+  const overwritten = await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, (client) => tellCancelledChange(client, calendar, context.target)),
+  );
+  return settle(context, "sent", null, overwritten.length > 0 ? { kind: "merged", overwritten } : { kind: "nothing" });
+}
+
+/**
+ * The provider refused the write of the day, for its series changed there, or a pass has the day's exception in hand. The
+ * attempt is counted, unless it is another look for a pass that has not come, and the change waits for the account's next
+ * applied sync pass, which it queues. After `MAX_EVENT_PUSH_ATTEMPTS` on the same version of the series the push is a
+ * `conflict` (`restartBoundSeriesDayAttempts` starts the count again).
+ */
+async function waitForSeries(
+  context: PushContext,
+  { endpoint, kind }: DayTarget & Pick<DayPlan, "kind">,
+): Promise<CalendarEventPushResult> {
+  const { pool, eventItemId, revision, target } = context;
+  if (kind !== "awaitException" || context.lastErrorCode !== SERIES_CHANGED_PUSH_CODE) {
+    const attempts = await withTransaction(pool, (client) =>
+      recordBoundEventPushRefusal(client, eventItemId, revision),
+    );
+    if (attempts === null) return { kind: "superseded" };
+    if (attempts >= MAX_EVENT_PUSH_ATTEMPTS) {
+      return settle(context, "conflict", "remoteConflict", { kind: "conflict" });
+    }
+  }
+  await inPersonalTenantOf(pool, target.userId, (client) =>
+    enqueueCalendarAccountSync(client, endpoint.account.accountItemId),
+  );
+  return { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+}
+
+/** Writes the provider in the member's scope; `null` when it has another version of the series. */
+function putUnlessChanged(
+  context: PushContext,
+  { endpoint, series }: DayTarget,
+  input: PutRemoteEventInput,
+): Promise<PutRemoteEventResult | null> {
+  return inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
+    const adapter = await adapterFor(context, endpoint);
+    // Without a stored ETag the write is not conditional, so the provider's version is read first.
+    if (series.etag === null) {
+      const remote = await readPushedEvent(adapter, endpoint.remote, refOf(series), context);
+      if (remote === null || !isStoredVersion(remote, series)) return null;
+    }
+    try {
+      return await adapter.putEvent(endpoint.remote, input, context.signal);
+    } catch (error) {
+      if (!(error instanceof CalendarSyncEventConflictError)) throw error;
+      return null;
+    }
+  });
+}
+
+async function createDay(
+  context: PushContext,
+  plan: Extract<DayPlan, { kind: "createDay" }>,
+): Promise<CalendarEventPushResult> {
+  const { spaceId, eventItemId, target } = context;
+  const { series, fields, start } = plan;
+  let ref;
+  try {
+    ref = await putUnlessChanged(context, plan, {
+      ref: null,
+      seriesRef: refOf(series),
+      base: baseFieldsOf(snapshotFields(series.baseSnapshot)),
+      fields,
+      icalUid: null,
+      createKey: eventItemId,
+    });
+  } catch (error) {
+    // The provider may have lost the day since the last pass, which only the next one tells. A day it had excluded
+    // already when the restore was made comes back by no pass.
+    const isNews = !hadPass(context) && !isRestoredDayCode(context.lastErrorCode);
+    if (!(error instanceof CalendarSyncWriteUnsupportedError) || !isNews) throw error;
+    ref = null;
+  }
+  if (ref === null) return waitForSeries(context, plan);
+  const written = ref;
+  const { calendarItemId, remoteId: seriesRemoteId } = series;
+  const isHeld = await inPersonalTenantScopeOf(context.pool, target.userId, () =>
+    storeInMemberTenant(context, plan, async (client) => {
+      // Without the series' state the binding ended, and the exception is the personal sync's. A state of the exception
+      // is one a pass stored since, which leaves the change to its own push.
+      const stored = await listBoundEventRemoteStates(client, [calendarItemId], [seriesRemoteId, written.remoteId]);
+      const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
+      if (own !== null) return true;
+      if (stored.length !== 1 || stored[0]?.remoteId !== seriesRemoteId) return false;
+      await insertBoundEventRemoteState(client, {
+        calendarItemId,
+        remoteId: written.remoteId,
+        href: written.href,
+        etag: written.etag,
+        baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid: written.icalUid }),
+        spaceTenantId: spaceId,
+        spaceEventId: eventItemId,
+      });
+      return true;
+    }),
+  );
+  if (!isHeld) return retryPush(context);
+  await markSentDay(context, start);
+  return settle(context, "sent", null, { kind: "sent", operation: "update" });
+}
+
+/**
+ * Makes the item one the provider holds, as the provider's own exception makes it: it names its original start and no day
+ * of its own, and a restored one is no longer cancelled. Written as the calendar sync, also when a newer change waits.
+ */
+export async function markSentDay(context: PushContext, start: LocalStart): Promise<void> {
+  await writeAsSource(context.pool, sourceBindingOf(context), context.eventItemId, () => ({
+    [EVENT_RECURRENCE_ID_PROPERTY_KEY]: start,
+    [EVENT_OCCURRENCE_DATE_PROPERTY_KEY]: null,
+    ...(isRestoredDayCode(context.lastErrorCode) ? { [EVENT_CANCELLED_PROPERTY_KEY]: null } : {}),
+  }));
+}
+
+/**
+ * Adds the day to the series' exception dates at the provider, next to what the calendar has of the series: a change of
+ * the series that waits has its own push. The space series gets it next to the days it holds by then.
+ */
+async function cancelDay(
+  context: PushContext,
+  plan: Extract<DayPlan, { kind: "cancelDay" }>,
+): Promise<CalendarEventPushResult> {
+  const { series, day, fields } = plan;
+  const base = baseFieldsOf(snapshotFields(series.baseSnapshot));
+  const ref = fields === null ? null : await putUnlessChanged(context, plan, { ref: refOf(series), fields, base });
+  if (fields !== null && ref === null) return waitForSeries(context, plan);
+  await writeAsSource(context.pool, sourceBindingOf(context), context.target.masterId, (properties) => ({
+    [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWith(properties, [day]),
+  }));
+  if (fields === null || ref === null) {
+    return settle(context, "sent", null, { kind: "sent", operation: "delete" });
+  }
+  await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, async (client) => {
+      // Another version is a later one, for the write was accepted on this one.
+      const [current] = await listBoundEventRemoteStates(client, [series.calendarItemId], [series.remoteId]);
+      if (current?.etag !== series.etag) return;
+      await storeVersion(client, series, {
+        calendarItemId: series.calendarItemId,
+        remoteId: ref.remoteId,
+        href: ref.href ?? series.href,
+        etag: ref.etag,
+        baseSnapshot: snapshotOf({ fields, seriesRemoteId: null, ...participantsOf(series.baseSnapshot) }),
+      });
+    }),
+  );
+  return settle(
+    context,
+    "sent",
+    null,
+    { kind: "sent", operation: "delete" },
+    { storedSeriesId: context.target.masterId },
+  );
+}

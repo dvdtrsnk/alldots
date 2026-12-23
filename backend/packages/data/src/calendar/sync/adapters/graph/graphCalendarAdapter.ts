@@ -251,6 +251,10 @@ export class GraphCalendarAdapter implements CalendarSyncAdapter {
         );
       }
       const occurrence = await this.occurrenceAt(event.seriesRef.remoteId, fields.recurrenceId, signal);
+      // The caller knows no change of the day, so the write would replace one made at Microsoft.
+      if (occurrence.type === "exception") {
+        throw new CalendarSyncEventConflictError("The occurrence was changed at Microsoft since it was last synced");
+      }
       const response = await this.http.send(
         {
           method: "PATCH",

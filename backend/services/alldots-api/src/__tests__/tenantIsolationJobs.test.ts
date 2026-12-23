@@ -61,6 +61,7 @@ import {
   insertAgentRunEvent,
   instantToWallClock,
   loadFullModuleRegistry,
+  materializeEventOccurrence,
   LocalFsBlobStorageWriter,
   mergeModuleTaskListForAffinity,
   mintMcpRunCredential,
@@ -115,6 +116,7 @@ import {
   attachSyncedEvent,
   FakeCalendarProvider,
   remoteEvent,
+  runBoundEventPush,
   runBoundEventReply,
   syncAccountCalendars,
   syncedEventId,
@@ -3388,11 +3390,14 @@ describe("background task isolation across two tenants: api runtime", () => {
        * `attacher` attached a meeting to a space they share with `member`, who holds `copy` of it as a personal Event;
        * `outsider`, who is no member, holds the same.
        */
-      async function attachedMeeting(copy: Parameters<typeof remoteEvent>[2]) {
+      async function attachedMeeting(
+        copy: Parameters<typeof remoteEvent>[2],
+        lunch: Parameters<typeof remoteEvent>[1] = LUNCH,
+      ) {
         const icalUid = `${randomUUID()}@provider.example`;
-        const attacher = await newPerson(remoteEvent("lunch", LUNCH, { icalUid }));
-        const member = await newPerson(remoteEvent("copy", LUNCH, { icalUid, ...copy }));
-        const outsider = await newPerson(remoteEvent("copy", LUNCH, { icalUid, ...copy }));
+        const attacher = await newPerson(remoteEvent("lunch", lunch, { icalUid }));
+        const member = await newPerson(remoteEvent("copy", lunch, { icalUid, ...copy }));
+        const outsider = await newPerson(remoteEvent("copy", lunch, { icalUid, ...copy }));
         const space = await spaceOwnedBy(attacher);
         // Raw SQL: an accepted invitation without its mail round trip.
         await adminPool.query(
@@ -3505,6 +3510,65 @@ describe("background task isolation across two tenants: api runtime", () => {
         expect(writes(meeting)).toEqual([{ kind: "respond", calendarRemoteId: "work", remoteId: "copy" }]);
         expect(member.fake.responses).toMatchObject([{ remoteId: "copy", response: "accepted" }]);
         expect(await bindings()).toEqual(before.bindings);
+      });
+
+      it.each([
+        {
+          change: "changed",
+          act: (databaseId: string, itemId: string, userId: string) =>
+            chokePoint.updateItem({ databaseId, itemId, propertiesPatch: { name: "Late lunch" } }, userId, userId, {
+              writerKind: "user",
+            }),
+          states: ["lunch", "lunch@2026-12-17T12:00"],
+        },
+        {
+          change: "cancelled",
+          act: (databaseId: string, itemId: string, userId: string) =>
+            chokePoint.softDeleteItem(databaseId, itemId, userId, { writerKind: "user" }),
+          states: ["lunch"],
+        },
+      ])("get one $change day of a series from a job of the space alone, in the source's calendar", async (day) => {
+        const meeting = await attachedMeeting(
+          {},
+          { ...LUNCH, timeZone: "Europe/Prague", recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" },
+        );
+        const { attacher, space, eventId } = meeting;
+        await pairIn(space, meeting);
+        const eventsId = await moduleDatabaseId(space, "events");
+        const inSpace = <T>(fn: () => Promise<T>) =>
+          runInSpace(space.tenantId, { userId: attacher.userId, role: "owner" }, fn);
+        const { item } = await inSpace(() =>
+          withTransaction(pool, (client) =>
+            materializeEventOccurrence(client, {
+              seriesId: eventId,
+              occurrenceDate: "2026-12-17",
+              options: { writer: { writerKind: "user" }, actingUserId: attacher.userId },
+            }),
+          ),
+        );
+        await inSpace(() => day.act(eventsId, item.id, attacher.userId));
+        await discardQueuedJobs();
+        const push = (tenant: Tenant) =>
+          runBoundEventPush(pool, tenant.tenantId, { eventItemId: item.id }, attacher.fake);
+        const before = await reach(meeting);
+
+        expect(await push(spaceOfB)).toEqual({ kind: "nothing" });
+
+        expect(await reach(meeting)).toEqual(before);
+        const others = () => Promise.all([meeting.member, meeting.outsider].map((tenant) => fingerprint(tenant)));
+        const othersBefore = await others();
+
+        expect(await push(space)).toMatchObject({ kind: "sent" });
+
+        expect(await others()).toEqual(othersBefore);
+        expect([meeting.member, meeting.outsider].flatMap((person) => person.fake.writes)).toEqual([]);
+        expect(await bindings()).toEqual(before.bindings);
+        await expectRows(
+          attacher,
+          "SELECT remote_id FROM bound_event_remote_state ORDER BY remote_id",
+          [],
+          day.states.map((remoteId) => ({ remote_id: remoteId })),
+        );
       });
 
       it("get a merge proposal for a look-alike from the member's own job, none from one of another user's tenant", async () => {

@@ -177,7 +177,11 @@ sealed interface SempProjectAgentAction {
 
     data object Retry : SempProjectAgentAction
 
-    data class SaveSection(val section: SempSection, val text: String) : Edit
+    /**
+     * Leaves the field of [section] with [text] in it. [from] is the text the field showed when the person began to
+     * change it: when the section holds another one by now, a changed [text] gives way to that one.
+     */
+    data class SaveSection(val section: SempSection, val from: String, val text: String) : Edit
 
     data object RetrySave : Edit
 
