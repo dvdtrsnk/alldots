@@ -224,6 +224,53 @@ async function spaceWithProject(member: Member): Promise<{ spaceId: string; proj
   return { spaceId, projectId };
 }
 
+/** What a request may write in the tenants, as counts read by the superuser. */
+async function contentCounts(...tenantIds: string[]): Promise<Record<string, number>> {
+  const { rows } = await adminPool.query<Record<string, number>>(
+    `SELECT (SELECT count(*)::int FROM items WHERE tenant_id = ANY($1)) AS items,
+            (SELECT count(*)::int FROM item_relations WHERE tenant_id = ANY($1)) AS edges,
+            (SELECT count(*)::int FROM blobs WHERE tenant_id = ANY($1)) AS blobs`,
+    [tenantIds],
+  );
+  return rows[0] ?? {};
+}
+
+/** The member who was invited to the space of `owner` and accepted. */
+async function invitedMember(owner: Member, spaceId: string, role: "editor" | "viewer"): Promise<Member> {
+  const member = await newSpaceMember();
+  await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: member.email, role }));
+  const { rows } = await adminPool.query<{ id: string }>(
+    "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",
+    [spaceId, member.email],
+  );
+  await sendOk(member, POST(`/api/space-invitations/${rows[0]?.id}/accept`));
+  return member;
+}
+
+/**
+ * A request that B makes for a thread of theirs, refused while the thread has no link, once B is an editor of the linked
+ * space and once B left it, and in the space form. Each refusal writes nothing in B's tenant or the space.
+ */
+async function expectLinkedSpaceRefusals(threadId: string, request: Request): Promise<void> {
+  const refused = async (sent: Request, spaceId?: string): Promise<[number, string]> => {
+    const tenantIds = [b.tenantId, ...(spaceId === undefined ? [] : [spaceId])];
+    const before = await contentCounts(...tenantIds);
+    const answer = await send(b.member, sent);
+    expect(await contentCounts(...tenantIds)).toEqual(before);
+    return [answer.status, readString(answer.text, "error", "code")];
+  };
+  expect(await refused(request)).toEqual([409, "mail_thread_not_linked"]);
+
+  const shared = await spaceWithProject(b.member);
+  await sendOk(b.member, PUT(`/api/mail/threads/${threadId}/space-project`, shared));
+  expect(await refused(inSpaceForm(shared.spaceId, request), shared.spaceId)).toEqual([404, "not_found"]);
+  const successor = await invitedMember(b.member, shared.spaceId, "editor");
+  await sendOk(b.member, POST(`/api/spaces/${shared.spaceId}/ownership`, { userId: successor.userId }));
+  expect(await refused(request, shared.spaceId)).toEqual([403, "space_owner_required"]);
+  await sendOk(b.member, POST(`/api/spaces/${shared.spaceId}/leave`));
+  expect(await refused(request, shared.spaceId)).toEqual([404, "not_found"]);
+}
+
 export const ROUTE_CASES: Record<string, RouteCase> = {
   "project guidance read": async () => {
     const own = await sendOk(b.member, GET(`/api/projects/${b.projectItemId}/agent-guidance`));
@@ -1377,6 +1424,70 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const answer = await expectExcludesA(b.member, unlinkOf(own), [own]);
     expect(JSON.parse(answer.text)).toEqual({ threadId: own, spaceProject: null });
     expect((await threadSpaceLinks(b.tenantId)).map((row) => row.threadId)).not.toContain(own);
+  },
+  "mail thread space task create": async () => {
+    const [own, foreign] = [await isolatedThreadOf(b), await isolatedThreadOf(a)];
+    const taskOf = (threadId: string | undefined): Request =>
+      POST(`/api/mail/threads/${threadId}/space-tasks`, { name: "Space task", date: "2027-12-01" });
+    // Without a link, a thread that B could reach would answer 409.
+    await expectForeign404(b.member, [foreign], ([id]) => taskOf(id));
+    await expectLinkedSpaceRefusals(own, taskOf(own));
+
+    const [spaceOfB, spaceOfA] = [await spaceWithProject(b.member), await spaceWithProject(a.member)];
+    await sendOk(b.member, PUT(`/api/mail/threads/${own}/space-project`, spaceOfB));
+    await sendOk(a.member, PUT(`/api/mail/threads/${foreign}/space-project`, spaceOfA));
+    const before = await contentCounts(a.tenantId, spaceOfA.spaceId, b.tenantId);
+    await expectForeign404(b.member, [foreign], ([id]) => taskOf(id));
+
+    const editor = await invitedMember(b.member, spaceOfB.spaceId, "editor");
+    const answer = await expectExcludesA(b.member, taskOf(own), [spaceOfB.spaceId]);
+    expect(answer.status).toBe(201);
+    const taskId = readString(answer.text, "taskId");
+    const seen = await sendOk(editor, inSpaceForm(spaceOfB.spaceId, GET(`/api/items/${taskId}`)));
+    expect(seen).toContain("Space task");
+    expect((await send(b.member, GET(`/api/items/${taskId}`))).status).toBe(404);
+    expect(await contentCounts(a.tenantId, spaceOfA.spaceId, b.tenantId)).toEqual(before);
+  },
+  "mail attachment copy to space": async () => {
+    const seed = async (fixture: TenantFixture) => {
+      const filename = `copied-${randomUUID()}.pdf`;
+      const threadId = await seedMailThread(
+        fixture,
+        `<${randomUUID()}@example.test>`,
+        `copy-${randomUUID()}`,
+        `thread-${randomUUID()}`,
+        [filename],
+      );
+      return { filename, threadId, ...(await mailMessageOf(fixture, threadId)) };
+    };
+    const [own, foreign] = [await seed(b), await seed(a)];
+    const copyOf = (emailId: string | undefined, attachmentId: string | undefined): Request =>
+      POST(`/api/mail/messages/${emailId}/attachments/${attachmentId}/copy-to-space`);
+    // Without a link, an attachment that B could reach would answer 409.
+    await expectForeign404(b.member, [foreign.emailId, foreign.attachmentId], ([emailId, attachmentId]) =>
+      copyOf(emailId, attachmentId),
+    );
+    await expectLinkedSpaceRefusals(own.threadId, copyOf(own.emailId, own.attachmentId));
+
+    const [spaceOfB, spaceOfA] = [await spaceWithProject(b.member), await spaceWithProject(a.member)];
+    await sendOk(b.member, PUT(`/api/mail/threads/${own.threadId}/space-project`, spaceOfB));
+    await sendOk(a.member, PUT(`/api/mail/threads/${foreign.threadId}/space-project`, spaceOfA));
+    const before = await contentCounts(a.tenantId, spaceOfA.spaceId, b.tenantId);
+    await expectForeign404(b.member, [foreign.emailId, foreign.attachmentId], ([emailId, attachmentId]) =>
+      copyOf(emailId, attachmentId),
+    );
+    await expectForeign404(b.member, [foreign.attachmentId], ([attachmentId]) => copyOf(own.emailId, attachmentId));
+
+    const viewer = await invitedMember(b.member, spaceOfB.spaceId, "viewer");
+    const answer = await expectExcludesA(b.member, copyOf(own.emailId, own.attachmentId), [spaceOfB.spaceId]);
+    const fileItemId = readString(answer.text, "fileItemId");
+    const item = await sendOk(viewer, inSpaceForm(spaceOfB.spaceId, GET(`/api/items/${fileItemId}`)));
+    const blobId = readString(item, "properties", "file", "blobId");
+    const download = GET(`/api/blobs/${blobId}`);
+    // The seeded attachment holds its own file name.
+    expect(await sendOk(viewer, inSpaceForm(spaceOfB.spaceId, download))).toBe(own.filename);
+    expect((await send(b.member, download)).status).toBe(404);
+    expect(await contentCounts(a.tenantId, spaceOfA.spaceId, b.tenantId)).toEqual(before);
   },
   // The grant has no writer by design: both tenants' projects get `emailSendAutonomous` by SQL, as
   // the server operator would set it.

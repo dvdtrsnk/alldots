@@ -208,6 +208,7 @@ export async function createDispatcher(
         oauth: callerDependencies.oauth ?? {},
         ...(callerDependencies.outboundHttp ? { fetchImpl: callerDependencies.outboundHttp } : {}),
         attachmentStorage: options.mailAttachmentStorage ?? options.blobStorage,
+        filesStorage: options.blobStorage,
       }),
     // Transports of the mailbox's sync mode, built from the container's OAuth clients. A caller's
     // own `send` is kept.

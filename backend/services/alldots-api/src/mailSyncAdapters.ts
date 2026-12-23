@@ -125,6 +125,8 @@ export interface CreateMailContentProvidersOptions {
   imapSessions?: ImapSessionPool;
   /** The mail attachment root. */
   attachmentStorage: BlobStorageWriter;
+  /** The file root. */
+  filesStorage: BlobStorageWriter;
 }
 
 /**
@@ -137,6 +139,7 @@ export function createMailContentProviders(options: CreateMailContentProvidersOp
   const imapSessions = options.imapSessions ?? sharedImapSessionPool;
   const providers: MailContentProviders = {
     attachmentStorage: options.attachmentStorage,
+    filesStorage: options.filesStorage,
     createImapClient: (mailboxItemId, credential, accountLimit, signal) =>
       checkoutMailboxImapClient(pool, imapSessions, mailboxItemId, credential, accountLimit, signal),
   };

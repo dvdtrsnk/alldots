@@ -63,9 +63,9 @@ export interface CustomRouteDependencies {
   mailServerClients?: MailServerClients;
   mailLiveSync?: MailLiveSyncControl;
   /**
-   * The provider clients and attachment storage of the on-demand message content and attachment save routes.
-   * `createDispatcher` builds them from `oauth`, `outboundHttp` and its mail attachment storage when the container
-   * carries none.
+   * The provider clients and storages of the on-demand message content, attachment save and attachment copy routes.
+   * `createDispatcher` builds them from `oauth`, `outboundHttp` and its file and mail attachment storages when the
+   * container carries none.
    */
   mailContent?: MailContentProviders;
   outboundHttp?: typeof fetch;

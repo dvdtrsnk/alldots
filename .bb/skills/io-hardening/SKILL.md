@@ -37,8 +37,9 @@ add one soon add the other.
   membership; the space a Semp chat's `space.*` tool names, after the run actor's active
   `owner` membership; and a space named in the body of a personal route or stored in a row
   of the user's own personal tenant, after that user's active membership with the role the
-  operation requires (`owner` for the copy of an MCP server and the link of a mail thread,
-  `owner` or `editor` for the attach of an Event), read again in the space's transaction.
+  operation requires (`owner` for the copy of an MCP server, the link of a mail thread and
+  what is made in the space from a linked one, `owner` or `editor` for the attach of an
+  Event), read again in the space's transaction.
 - **A foreign resource id answers exactly like a random id.** Same status, body
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes

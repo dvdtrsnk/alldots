@@ -21,7 +21,9 @@ import {
   readLiveEmail,
   readMailMessageLocator,
   requireMailContentDependency,
+  requireMailContentStorage,
   withImapClient,
+  type EmailRow,
   type MailContentProviders,
   type MailContentRouteDependencies,
   type MailMessageLocator,
@@ -90,8 +92,8 @@ async function storeProviderBytes(
   }
 }
 
-/** Best effort: a failed removal is logged and leaves an unreferenced file, never replacing the save's outcome. */
-async function deleteStoredBytes(storage: BlobStorageWriter, storageKey: string): Promise<void> {
+/** Best effort: a failed removal is logged and leaves an unreferenced file, never replacing the caller's outcome. */
+export async function deleteStoredBytes(storage: BlobStorageWriter, storageKey: string): Promise<void> {
   try {
     await storage.delete(storageKey);
   } catch (error) {
@@ -109,28 +111,44 @@ interface AttachmentToFetch {
   storageKey: string;
 }
 
-type AttachmentSource = { kind: "stored"; fileItemId: string | null } | { kind: "remote"; fetch: AttachmentToFetch };
+/** Where an attachment's bytes are: a blob of the tenant, or still with the provider. */
+type AttachmentSource =
+  { kind: "stored"; blobId: string; filename: string } | { kind: "remote"; filename: string; fetch: AttachmentToFetch };
 
 /** An IMAP body part id (`2`, `1.3`): what the light fetch records as an attachment's part. */
 const IMAP_PART = /^[1-9]\d{0,3}(\.[1-9]\d{0,3}){0,19}$/;
 
-async function readAttachmentSource(client: PoolClient, emailId: string, attachmentId: string) {
+interface AttachmentRow {
+  blob_id: string | null;
+  provider_part: string | null;
+  filename: string;
+}
+
+/** The attachment of a live message; an unknown, foreign or trashed message and another message's attachment are 404. */
+export async function requireMailAttachment(
+  client: PoolClient,
+  emailId: string,
+  attachmentId: string,
+): Promise<{ email: EmailRow; attachment: AttachmentRow }> {
   const email = await readLiveEmail(client, emailId);
-  const { rows } = await client.query<{ blob_id: string | null; provider_part: string | null; filename: string }>(
+  const { rows } = await client.query<AttachmentRow>(
     `SELECT blob_id, provider_part, filename FROM mail_attachments
       WHERE tenant_id = app_tenant_default() AND id = $1 AND message_item_id = $2`,
     [attachmentId, emailId],
   );
   const [attachment] = rows;
   if (!attachment) throw new NotFoundError("Attachment not found");
-  if (attachment.blob_id !== null) {
-    const fileItemId = await findAttachmentFileItem(client, {
-      messageItemId: emailId,
-      blobId: attachment.blob_id,
-      filename: attachment.filename,
-    });
-    return { kind: "stored", fileItemId } satisfies AttachmentSource;
-  }
+  return { email, attachment };
+}
+
+/** Refuses an attachment whose bytes only the provider holds and whose account cannot be asked. */
+export async function readAttachmentSource(
+  client: PoolClient,
+  emailId: string,
+  attachmentId: string,
+): Promise<AttachmentSource> {
+  const { email, attachment } = await requireMailAttachment(client, emailId, attachmentId);
+  if (attachment.blob_id !== null) return { kind: "stored", blobId: attachment.blob_id, filename: attachment.filename };
   // A row without bytes records where the provider holds them (`mail_attachments_stored_or_located_check`).
   if (attachment.provider_part === null || email.message_id === null)
     throw new Error("A mail attachment without bytes records no provider part");
@@ -144,6 +162,7 @@ async function readAttachmentSource(client: PoolClient, emailId: string, attachm
     throw new MailContentUnavailableError("messageNotFound");
   return {
     kind: "remote",
+    filename: attachment.filename,
     fetch: {
       locator,
       providerPart: attachment.provider_part,
@@ -153,7 +172,7 @@ async function readAttachmentSource(client: PoolClient, emailId: string, attachm
         `${locator.mailboxItemId}/${randomUUID()}-${safeStorageFilename(attachment.filename)}`,
       ),
     },
-  } satisfies AttachmentSource;
+  };
 }
 
 /** The attachment's bytes from the provider into storage, outside any transaction. */
@@ -200,6 +219,22 @@ async function fetchAttachmentBytes(
 }
 
 /**
+ * The provider's bytes in the mail attachment storage, as one counted fetch of the user, outside any transaction. No
+ * row names them yet: the caller records them or deletes them (`deleteStoredBytes`).
+ */
+export async function fetchRemoteAttachment(
+  pool: Pool,
+  dependencies: MailContentRouteDependencies,
+  fetch: AttachmentToFetch,
+  userId: string,
+): Promise<{ storage: BlobStorageWriter; fetched: FetchedAttachmentBytes }> {
+  const providers = requireMailContentDependency(dependencies, "mailContent");
+  const storage = requireMailContentStorage(providers, "attachmentStorage");
+  acquireMailContentFetch(dependencies, userId);
+  return { storage, fetched: await fetchAttachmentBytes(pool, providers, storage, fetch, userId) };
+}
+
+/**
  * Saves an attachment into the user's Files. Stored bytes need no provider; otherwise the bytes are fetched (one
  * counted fetch of the user) and written to storage before the transaction, which records them as the full ingest
  * does. Saving the same attachment again answers its existing Files item.
@@ -209,21 +244,23 @@ export async function saveMailAttachment(
   dependencies: MailContentRouteDependencies,
   input: { emailId: string; attachmentId: string; userId: string },
 ): Promise<{ fileItemId: string }> {
-  const source = await withTransaction(pool, (client) =>
-    readAttachmentSource(client, input.emailId, input.attachmentId),
-  );
-  if (source.kind === "stored" && source.fileItemId !== null) return { fileItemId: source.fileItemId };
+  const { source, savedFileItemId } = await withTransaction(pool, async (client) => {
+    const source = await readAttachmentSource(client, input.emailId, input.attachmentId);
+    const savedFileItemId =
+      source.kind === "stored"
+        ? await findAttachmentFileItem(client, {
+            messageItemId: input.emailId,
+            blobId: source.blobId,
+            filename: source.filename,
+          })
+        : null;
+    return { source, savedFileItemId };
+  });
+  if (savedFileItemId !== null) return { fileItemId: savedFileItemId };
   let fetched: FetchedAttachmentBytes | null = null;
   let storage: BlobStorageWriter | null = null;
-  if (source.kind === "remote") {
-    const providers = requireMailContentDependency(dependencies, "mailContent");
-    const attachmentStorage = providers.attachmentStorage;
-    if (!attachmentStorage)
-      throw new Error('custom route dependency "mailContent.attachmentStorage" is not configured');
-    storage = attachmentStorage;
-    acquireMailContentFetch(dependencies, input.userId);
-    fetched = await fetchAttachmentBytes(pool, providers, attachmentStorage, source.fetch, input.userId);
-  }
+  if (source.kind === "remote")
+    ({ fetched, storage } = await fetchRemoteAttachment(pool, dependencies, source.fetch, input.userId));
   let saved: { fileItemId: string; fetchedKeyUsed: boolean };
   try {
     saved = await withTransaction(pool, (client) =>
