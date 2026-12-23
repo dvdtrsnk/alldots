@@ -153,7 +153,7 @@ class MailMessageHtmlTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `marking unread writes it and closes the screen, and a refusal keeps it open`() = runTest(dispatcher) {
+    @Test fun `marking unread writes it and closes the screen and a refusal keeps it open`() = runTest(dispatcher) {
         val mail = ScriptedMailRepository(read = MailCall(mailDone(true)))
         val vm = viewModel(mail)
         val effects = collectEffects(vm)

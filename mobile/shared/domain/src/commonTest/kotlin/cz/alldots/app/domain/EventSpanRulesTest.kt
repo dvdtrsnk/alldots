@@ -4,7 +4,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class EventSpanRulesTest {
-    @Test fun `a new start moves the end as far, past midnight and over days`() {
+    @Test fun `a new start moves the end as far past midnight and over days`() {
         val party = Schedule("2026-10-16", "19:00", "01:30", "2026-10-17")
         assertEquals(
             Schedule("2026-10-18", "20:00", "02:30", "2026-10-19"),

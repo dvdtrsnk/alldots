@@ -98,7 +98,7 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a draft of Semp is offered in its thread, stays through a reload and is sent`() = runTest(dispatcher) {
+    @Test fun `a draft of Semp is offered in its thread stays through a reload and is sent`() = runTest(dispatcher) {
         val drafts = ScriptedMailDraftRepository()
         val vm = factory(drafts).threadViewModel("t1")
         runCurrent()
@@ -135,7 +135,7 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `an offered draft leaves once it was sent, here or in its editor`() = runTest(dispatcher) {
+    @Test fun `an offered draft leaves once it was sent here or in its editor`() = runTest(dispatcher) {
         val sent = mailContent(mailDraft(version = "v2").copy(isSent = true))
         val drafts = ScriptedMailDraftRepository(read = MailCall(mailContent(mailDraft()), sent, sent))
         val vm = factory(drafts).threadViewModel("t1")

@@ -97,7 +97,7 @@ class MailComposeDraftTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a file that is refused says why, holds the send up and can be taken off`() = runTest(dispatcher) {
+    @Test fun `a file that is refused says why holds the send up and can be taken off`() = runTest(dispatcher) {
         val drafts = ScriptedMailDraftRepository(attach = MailCall(mailRefused(MailRefusal.ATTACHMENT_TOO_LARGE)))
         val vm = viewModel(drafts, MailComposeStart.Draft("d1"))
         runCurrent()

@@ -52,7 +52,7 @@ class NoteEditorUndoTest : NoteEditorTest() {
         vm.close()
     }
 
-    @Test fun `an undo keeps what the page got since the change, such as a subpage`() = runTest(dispatcher) {
+    @Test fun `an undo keeps what the page got since the change such as a subpage`() = runTest(dispatcher) {
         val vm = noteViewModel().also { runCurrent() }
         typed(vm, 1, "First draft")
         pages.put("p1", "${pages.markdown["p1"]}\n\n[Trip](alldots://page/t1)")
@@ -93,7 +93,7 @@ class NoteEditorUndoTest : NoteEditorTest() {
         vm.close()
     }
 
-    @Test fun `the undo of a subpage deleted offline keeps the page as it was, without the server`() =
+    @Test fun `the undo of a subpage deleted offline keeps the page as it was without the server`() =
         runTest(dispatcher) {
             val page = "One\n\n[Trip](alldots://page/t1)"
             pages.put("p1", page)

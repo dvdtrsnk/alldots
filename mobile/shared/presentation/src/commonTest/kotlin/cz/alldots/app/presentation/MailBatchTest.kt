@@ -64,7 +64,7 @@ class MailBatchTest : MainDispatcherTest() {
         return kinds
     }
 
-    @Test fun `only the threads that change are written, as one undo step`() = runTest(dispatcher) {
+    @Test fun `only the threads that change are written as one undo step`() = runTest(dispatcher) {
         val mail = repository()
         val vm = viewModel(mail)
         val kinds = kinds()
@@ -111,7 +111,7 @@ class MailBatchTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `the thread the server refused shows as it was, with the reason`() = runTest(dispatcher) {
+    @Test fun `the thread the server refused shows as it was with the reason`() = runTest(dispatcher) {
         val mail = repository(read = MailCall(mailDone(false), mailRefused(MailRefusal.NO_RECEIVED_MESSAGE)))
         val vm = viewModel(mail)
         val kinds = kinds()

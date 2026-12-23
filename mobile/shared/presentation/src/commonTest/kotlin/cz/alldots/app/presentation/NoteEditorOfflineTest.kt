@@ -72,7 +72,7 @@ class NoteEditorOfflineTest : NoteEditorTest() {
             assertFalse(vm.state.value.saving)
         }
 
-    @Test fun `taking a refused change back is written, as the device still holds the refused text`() =
+    @Test fun `taking a refused change back is written as the device still holds the refused text`() =
         runTest(dispatcher) {
             val vm = loaded()
             pages.writeAnswer = { _, _ -> PageWrite.Refused(FailureKind.REJECTED) }

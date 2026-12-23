@@ -146,7 +146,7 @@ class NoteEditorHistoryTest : NoteEditorTest() {
             vm.close()
         }
 
-    @Test fun `a subpage deleted offline goes back as it was, without the server`() = runTest(dispatcher) {
+    @Test fun `a subpage deleted offline goes back as it was without the server`() = runTest(dispatcher) {
         val page = "One\n\n[Trip](alldots://page/t1)\n\nTwo"
         pages.put("p1", page)
         val vm = editor()
