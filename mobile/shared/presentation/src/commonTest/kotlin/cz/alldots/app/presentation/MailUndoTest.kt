@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -28,6 +29,32 @@ class MailUndoTest : MainDispatcherTest() {
         val kinds = mutableListOf<UndoKind>()
         backgroundScope.launch { undo.recorded.collect { kinds += it } }
         return kinds
+    }
+
+    @Test fun `a flag is written and taken back also when its thread was closed right after`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val mail = ScriptedMailRepository(
+            flag = MailCall(
+                {
+                    gate.await()
+                    mailDone(true)()
+                },
+                mailDone(false),
+            ),
+        )
+        val vm = factory(mail).threadViewModel("t1")
+        val kinds = kinds()
+        runCurrent()
+        vm.onAction(MailThreadAction.ToggleFlag)
+        runCurrent()
+        vm.close()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(0, mail.flag.cancellations)
+        assertEquals(1, kinds.size)
+        undo.undo()
+        runCurrent()
+        assertEquals(listOf("t1" to true, "t1" to false), mail.flag.asked)
     }
 
     @Test fun `marking a thread read is taken back and repeated`() = runTest(dispatcher) {
