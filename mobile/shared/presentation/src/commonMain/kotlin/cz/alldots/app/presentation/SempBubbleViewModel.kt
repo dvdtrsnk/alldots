@@ -10,6 +10,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
@@ -17,7 +19,10 @@ import kotlinx.coroutines.launch
 /** What the bubble tells the person after an object was dropped on it. */
 enum class SempBubbleToast { ADDED, ALREADY_ADDED, CANNOT_ADD, NEW_THREAD, CONTINUE_THREAD }
 
-/** [badge] is the number of requests waiting for the person's decision; [attachments] counts what is staged. */
+/**
+ * [badge] is the number of requests waiting for the person's decision, their own and those of the spaces they own;
+ * [attachments] counts what is staged.
+ */
 data class SempBubbleState(
     val badge: Int = 0,
     val attachments: Int = 0,
@@ -42,17 +47,20 @@ private const val TOAST_MILLIS = 2_600L
 /**
  * The floating bubble of Semp: how many requests wait for a decision, what is staged for the next message, and what
  * happens to an object dropped on it. An Inbox item opens its own thread; any other object that Semp can read is
- * staged for the next message of the main chat.
+ * staged for the next message of the main chat. A space [lostSpaces] names no longer counts, so the number is read again.
  */
 class SempBubbleViewModel internal constructor(
     private val session: SempSession,
     private val count: CountSempApprovals,
     private val threads: ListSempThreads,
+    lostSpaces: Flow<String> = emptyFlow(),
 ) : ScreenViewModel<SempBubbleState, SempBubbleAction, SempBubbleEffect>(SempBubbleState()) {
     private var toastJob: Job? = null
+    private var countJob: Job? = null
 
     init {
         session.attachments.onEach { staged -> update { it.copy(attachments = staged.size) } }.launchIn(viewModelScope)
+        lostSpaces.onEach { refresh() }.launchIn(viewModelScope)
         refresh()
     }
 
@@ -65,7 +73,8 @@ class SempBubbleViewModel internal constructor(
     }
 
     private fun refresh() {
-        viewModelScope.launch {
+        countJob?.cancel()
+        countJob = viewModelScope.launch {
             val result = guarded { count() }
             currentCoroutineContext().ensureActive()
             (result as? RepositoryResult.Content)?.let { content -> update { it.copy(badge = content.value) } }

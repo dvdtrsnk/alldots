@@ -45,6 +45,7 @@ internal data class SempApprovalDto(
     val status: String = "pending",
     val executionStatus: String = "not_approved",
     val conflictReason: SempConflictDto? = null,
+    val decidedAt: String? = null,
 )
 
 @Serializable
@@ -71,7 +72,10 @@ internal data class SempApprovalSourceDto(
 @Serializable
 internal data class SempDecisionBody(val decision: String)
 
-/** The approval requests of the person: the queue, its count and the decision of one request. */
+/**
+ * The approval requests of the person in the tenant of [api], their own or a space they own: the queue, its count and
+ * the decision of one request.
+ */
 class HttpSempApprovalRepository(private val api: AuthenticatedApi) : SempApprovalRepository {
 
     override suspend fun list(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage> {
@@ -129,6 +133,7 @@ private fun SempApprovalDto.toDomain(): SempApproval? {
         status = approvalStatus,
         execution = executionOf(executionStatus),
         conflictKey = conflictReason?.key,
+        decidedAt = decidedAt,
     )
 }
 

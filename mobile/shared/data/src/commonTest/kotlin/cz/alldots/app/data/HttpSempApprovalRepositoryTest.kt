@@ -153,4 +153,35 @@ class HttpSempApprovalRepositoryTest {
         assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), repository.decide("a1", approve = false))
         assertEquals("""{"decision":"rejected"}""", bodies.single())
     }
+
+    @Test
+    fun `a decided row says when it was decided`() = runTest {
+        val decided = ROW.dropLast(1) + ""","status":"rejected","decidedAt":"2026-10-21T14:00:00.000Z"}"""
+        val repository = repository { json("""{"rows":[$decided],"nextCursor":null}""") }
+
+        val row = (repository.list(pending = false, cursor = null) as RepositoryResult.Content).value.rows.single()
+
+        assertEquals("2026-10-21T14:00:00.000Z", row.decidedAt)
+    }
+
+    @Test
+    fun `the requests of a space are listed counted read and decided in the space`() = runTest {
+        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
+        val engine = MockEngine { request ->
+            requests += request
+            json("{}")
+        }
+        val space = HttpSempApprovalRepository(AuthenticatedApi(ApiClient(engine), storage) {}.inSpace("S1"))
+
+        space.list(pending = true, cursor = null)
+        space.pendingCount()
+        space.get("a1")
+        space.decide("a1", approve = true)
+
+        val path = "/api/spaces/S1/api/approval-requests"
+        assertEquals(
+            listOf("GET $path", "GET $path/count", "GET $path/a1", "PATCH $path/a1"),
+            requests.map { "${it.method.value} ${it.url.encodedPath}" },
+        )
+    }
 }

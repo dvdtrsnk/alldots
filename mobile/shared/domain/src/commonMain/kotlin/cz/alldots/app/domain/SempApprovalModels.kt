@@ -17,6 +17,13 @@ data class SempApprovalDescription(val key: String, val params: Map<String, Stri
 /** What the request calls: a generic operation, an MCP tool or a module tool, with only the names of its arguments. */
 data class SempApprovalCall(val label: String?, val argumentKeys: List<String>)
 
+/** The shared space a request belongs to: the one the run that asked for it works in. */
+data class SempApprovalSpace(val id: String, val name: String)
+
+/**
+ * One request; its [id] is unique across the tenants. [decidedAt] is `null` while it waits, and [space] is `null` for
+ * a request of the person's own tenant.
+ */
 data class SempApproval(
     val id: String,
     val toolName: String,
@@ -34,10 +41,13 @@ data class SempApproval(
     val status: SempApprovalStatus,
     val execution: SempApprovalExecution,
     val conflictKey: String?,
+    val decidedAt: String? = null,
+    val space: SempApprovalSpace? = null,
 )
 
 data class SempApprovalsPage(val rows: List<SempApproval>, val nextCursor: String?)
 
+/** The approval requests of one tenant. */
 interface SempApprovalRepository {
     /** The requests that wait ([pending] `true`) or that were decided, newest first. */
     suspend fun list(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage>

@@ -209,6 +209,23 @@ class DeviceNotificationsTest {
         for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
     }
 
+    @Test fun `a tapped approval names the request and the space it is in`() {
+        val chat = "?page=semp-chats&tab=semp&approvalRequestId=A1"
+        val cases: List<Pair<Map<String, String>, NotificationTarget?>> = listOf(
+            mapOf("link_href" to chat, "notification_id" to "n1") to NotificationTarget.Approval("A1"),
+            mapOf("link_href" to chat, "space_id" to "S1", "space_name" to "Rodina") to
+                NotificationTarget.Approval("A1", "S1"),
+            mapOf("link_href" to "?page=inbox&approvalRequestId=A1") to NotificationTarget.Approval("A1"),
+            mapOf("link_href" to "?page=inbox&approvalRequestId=A1", "space_id" to "S1") to
+                NotificationTarget.Approval("A1", "S1"),
+            mapOf("link_href" to chat, "space_id" to " ") to NotificationTarget.Approval("A1"),
+            mapOf("link_href" to "?page=inbox&approvalRequestId=", "space_id" to "S1") to null,
+            mapOf("link_href" to "?page=inbox") to null,
+        )
+        val notifications = notifications()
+        for ((payload, target) in cases) assertEquals(target, notifications.target(payload), "$payload")
+    }
+
     @Test fun `the payload of a reminder leads back to its item`() {
         val notifications = notifications()
         val event = DeviceReminder("e1:a", DeviceReminderKind.EVENT, "e1", "Dinner", "f", "s")

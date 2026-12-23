@@ -55,21 +55,13 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
         val approvals = FakeSempApprovalRepository()
         val vm = bubble(approvals = approvals)
         runCurrent()
-        approvals.listAnswer = sempFailure(FailureKind.UNAVAILABLE)
-        val failing = object : cz.alldots.app.domain.SempApprovalRepository by approvals {
-            override suspend fun pendingCount(): RepositoryResult<Int> = sempFailure()
-        }
-        val other = SempBubbleViewModel(
-            session,
-            cz.alldots.app.domain.CountSempApprovals(failing),
-            cz.alldots.app.domain.ListSempThreads(FakeSempRepository()),
-        )
+        approvals.countAnswer = sempFailure(FailureKind.UNAVAILABLE)
+
+        vm.onAction(SempBubbleAction.Refresh)
         runCurrent()
 
         assertEquals(1, vm.state.value.badge)
-        assertEquals(0, other.state.value.badge)
         vm.close()
-        other.close()
     }
 
     @Test fun `an object dropped on the bubble is staged for the next message and the bubble says so`() =
@@ -198,5 +190,20 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
         vm.onAction(SempBubbleAction.Drop(target(SempTargetKind.TASK)))
         runCurrent()
         assertTrue(session.refs().isEmpty())
+    }
+
+    @Test fun `the badge is the sum over the tenants and drops with a lost space`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY, TEAM)
+        spaces.approvalsOf(FAMILY.id).pending += listOf(sempApproval("s1"), sempApproval("s2"))
+        val vm = sempFactory(spaces = spaces).bubbleViewModel()
+        runCurrent()
+        assertEquals(3, vm.state.value.badge)
+
+        spaces.lose(FAMILY.id)
+        runCurrent()
+
+        assertEquals(1, vm.state.value.badge)
+        assertEquals(setOf(FAMILY.id), spaces.asked)
+        vm.close()
     }
 }

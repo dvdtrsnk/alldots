@@ -12,6 +12,7 @@ import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SempApprovalRisk
 import cz.alldots.app.domain.SempApprovalSource
 import cz.alldots.app.domain.SempApprovalStatus
+import cz.alldots.app.domain.SempApprovalTenants
 import cz.alldots.app.domain.SempApprovalsPage
 import cz.alldots.app.domain.SempChange
 import cz.alldots.app.domain.SempChangeKind
@@ -21,6 +22,8 @@ import cz.alldots.app.domain.SempDriftChoice
 import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceDocument
 import cz.alldots.app.domain.SempGuidanceSave
+import cz.alldots.app.domain.SempHandoff
+import cz.alldots.app.domain.SempHandoffOutcome
 import cz.alldots.app.domain.SempMessage
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempMessagesPage
@@ -59,9 +62,11 @@ import cz.alldots.app.domain.SempThreadsPage
 import cz.alldots.app.domain.SempThreadsQuery
 import cz.alldots.app.domain.SempTickHeader
 import cz.alldots.app.domain.SempToolGrant
+import cz.alldots.app.domain.Space
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
 
@@ -92,6 +97,14 @@ fun sempUser(id: String, text: String, at: String, context: List<SempContextRef>
     steps = emptyList(),
     incomplete = false,
     error = null,
+)
+
+/** The system message that ends a hand-off to the space [spaceId]. */
+fun sempHandoff(id: String, at: String, outcome: SempHandoffOutcome, spaceId: String) = sempUser(id, "", at).copy(
+    role = SempRole.SYSTEM,
+    text = null,
+    systemKey = "handoff.outcome",
+    handoff = SempHandoff(outcome, spaceId, "Rodina", "Trip", "r-$id"),
 )
 
 fun sempReply(
@@ -304,10 +317,38 @@ fun sempRun(status: SempRunStatus = SempRunStatus.DONE, trigger: SempRunTrigger 
 fun sempRunStep(id: String, title: String = "Step $id") =
     SempRunStep(id, SempRunStepKind.TOOL, SempRunStepState.OK, "t", 300, title, "summary", null, null)
 
+/** The spaces of the person, with the approval requests of each. */
+class FakeSempSpaces(vararg spaces: Space) {
+    var answer: RepositoryResult<List<Space>> = RepositoryResult.Content(spaces.toList())
+    var reads = 0
+
+    /** What the device tells when it finds a space gone. */
+    val lost = MutableSharedFlow<String>()
+    private val approvals = mutableMapOf<String, FakeSempApprovalRepository>()
+
+    /** The spaces whose requests were asked for. */
+    val asked: Set<String> get() = approvals.keys
+
+    suspend fun list(): RepositoryResult<List<Space>> {
+        reads += 1
+        return answer
+    }
+
+    fun approvalsOf(spaceId: String): FakeSempApprovalRepository =
+        approvals.getOrPut(spaceId) { FakeSempApprovalRepository().apply { pending.clear() } }
+
+    /** The person has the space [spaceId] no longer, and the device tells it. */
+    suspend fun lose(spaceId: String) {
+        answer = RepositoryResult.Content((answer as RepositoryResult.Content).value.filterNot { it.id == spaceId })
+        lost.emit(spaceId)
+    }
+}
+
 class FakeSempApprovalRepository : SempApprovalRepository {
     var pending = mutableListOf(sempApproval())
     var decided = mutableListOf<SempApproval>()
     var listAnswer: RepositoryResult<SempApprovalsPage>? = null
+    var countAnswer: RepositoryResult<Int>? = null
     var decideAnswer: RepositoryResult<SempApproval> =
         RepositoryResult.Content(
             sempApproval(status = SempApprovalStatus.APPROVED, execution = SempApprovalExecution.QUEUED),
@@ -322,7 +363,7 @@ class FakeSempApprovalRepository : SempApprovalRepository {
         return listAnswer ?: RepositoryResult.Content(SempApprovalsPage(if (pending) this.pending else decided, null))
     }
 
-    override suspend fun pendingCount(): RepositoryResult<Int> = RepositoryResult.Content(pending.size)
+    override suspend fun pendingCount(): RepositoryResult<Int> = countAnswer ?: RepositoryResult.Content(pending.size)
 
     override suspend fun get(approvalId: String): RepositoryResult<SempApproval> {
         val answer = getAnswers.getOrNull(getCalls) ?: getAnswers.lastOrNull()
@@ -501,7 +542,19 @@ fun sempFactory(
     session: SempSession = SempSession(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     changes: Flow<Unit> = emptyFlow(),
-) = SempViewModelFactory(chats, status, runs, approvals, agent, session, enabledAppModules, changes)
+    spaces: FakeSempSpaces = FakeSempSpaces(),
+) = SempViewModelFactory(
+    chats,
+    status,
+    runs,
+    SempApprovalTenants(approvals, spaces::list, spaces::approvalsOf),
+    agent,
+    session,
+    enabledAppModules,
+    changes,
+    spaces::list,
+    spaces.lost,
+)
 
 /** Makes the page of a project's agent and of a run; [space] for the agent of a space's project. */
 fun sempAgentFactory(

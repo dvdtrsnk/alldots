@@ -12,6 +12,7 @@ import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpEventBindingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpSearchRepository
+import cz.alldots.app.data.HttpSempApprovalRepository
 import cz.alldots.app.data.HttpSempProjectAgentRepository
 import cz.alldots.app.data.HttpSempProjectTaskRepository
 import cz.alldots.app.data.HttpSempRunRepository
@@ -29,6 +30,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
+import cz.alldots.app.domain.SempApprovalRepository
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.SpaceZones
@@ -111,6 +113,9 @@ class SpaceContentSDK internal constructor(
 
     /** The projects of the space, which a personal event picks one of when it moves into the space. */
     internal val catalog: CatalogRepository = work.catalog
+
+    /** The approval requests of the space's runs, which the person's own list merges with theirs when they own it. */
+    internal val approvals: SempApprovalRepository = HttpSempApprovalRepository(api)
 
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(HttpSpaceOverviewRepository(api)),

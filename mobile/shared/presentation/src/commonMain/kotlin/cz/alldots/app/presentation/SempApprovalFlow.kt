@@ -30,9 +30,10 @@ private const val SETTLE_MAX_POLLS = 20
  */
 internal class SempApprovalFlow(private val decide: DecideSempApproval, private val get: GetSempApproval) {
 
-    suspend fun run(approvalId: String, approve: Boolean, publish: (SempApprovalUpdate) -> Unit) {
+    /** [spaceId] is the space the request belongs to, `null` for a personal one; every request goes to that tenant. */
+    suspend fun run(approvalId: String, spaceId: String?, approve: Boolean, publish: (SempApprovalUpdate) -> Unit) {
         publish(SempApprovalUpdate.Deciding(approve))
-        val answer = guarded { decide(approvalId, approve) }
+        val answer = guarded { decide(approvalId, approve, spaceId) }
         currentCoroutineContext().ensureActive()
         var item = when (val result = answer) {
             is RepositoryResult.Content -> result.value.toItem()
@@ -44,7 +45,7 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
         while (item.decision == SempDecisionState.QUEUED && polls < SETTLE_MAX_POLLS) {
             delay(SETTLE_POLL_MILLIS)
             polls++
-            val next = (guarded { get(approvalId) } as? RepositoryResult.Content)?.value?.toItem()
+            val next = (guarded { get(approvalId, spaceId) } as? RepositoryResult.Content)?.value?.toItem()
             currentCoroutineContext().ensureActive()
             if (next != null) {
                 item = next
@@ -54,14 +55,17 @@ internal class SempApprovalFlow(private val decide: DecideSempApproval, private 
     }
 }
 
-/** Applies [update] to [item]: a decision in flight, the answer of the server, or a failure back to pending. */
+/**
+ * Applies [update] to the request: a decision in flight, the answer of the server, or a failure back to pending. The
+ * answer names no space, so the request keeps the one it is shown with.
+ */
 internal fun SempApprovalItem.after(update: SempApprovalUpdate): SempApprovalItem = when (update) {
     is SempApprovalUpdate.Deciding -> copy(
         decision = if (update.approve) SempDecisionState.APPROVING else SempDecisionState.REJECTING,
         decisionFailed = false,
         decisionFailure = null,
     )
-    is SempApprovalUpdate.Answered -> update.item
+    is SempApprovalUpdate.Answered -> update.item.copy(spaceId = spaceId, spaceName = spaceName)
     is SempApprovalUpdate.Failed -> copy(
         decision = SempDecisionState.PENDING,
         decisionFailed = true,

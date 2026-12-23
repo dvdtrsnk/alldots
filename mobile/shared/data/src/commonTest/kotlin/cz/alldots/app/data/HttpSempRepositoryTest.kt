@@ -5,6 +5,8 @@ import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempChangeKind
+import cz.alldots.app.domain.SempHandoff
+import cz.alldots.app.domain.SempHandoffOutcome
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
@@ -276,5 +278,34 @@ class HttpSempRepositoryTest {
         assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), missing.messages("t1", null))
         assertEquals(RepositoryResult.Failure(FailureKind.UNAVAILABLE), busy.retry("t1", "a1"))
         assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), garbled.threads(SempThreadsQuery(emptySet())))
+    }
+
+    @Test
+    fun `a message that ends a hand-off says how it ended and where its run is`() = runTest {
+        val names = """"spaceId":"S1","spaceName":"Family","projectItemId":"p1","agentRunId":"r1""""
+        fun handoff(outcome: SempHandoffOutcome, space: String? = "Family", project: String? = "Trip") =
+            SempHandoff(outcome, "S1", space, project, "r1")
+        val cases: List<Pair<String, SempHandoff?>> = listOf(
+            """{"key":"handoff.outcome.done","params":{$names,"projectName":"Trip","result":"Booked."}}""" to
+                handoff(SempHandoffOutcome.Done("Booked.")),
+            """{"key":"handoff.outcome.done","params":{$names,"projectName":null,"result":""}}""" to
+                handoff(SempHandoffOutcome.Done(null), project = null),
+            """{"key":"handoff.outcome.error","params":{$names,"projectName":"Trip","errorCode":"maxSteps"}}""" to
+                handoff(SempHandoffOutcome.Failed("maxSteps")),
+            """{"key":"handoff.outcome.done","params":{"spaceId":"S1","spaceName":null,"agentRunId":"r1"}}""" to
+                handoff(SempHandoffOutcome.Done(null), space = null, project = null),
+            """{"key":"handoff.outcome.done","params":{"spaceId":"S1"}}""" to null,
+            """{"key":"handoff.outcome.error","params":null}""" to null,
+            """{"key":"approval.outcome.executed","params":{$names}}""" to null,
+        )
+        val rows = cases.mapIndexed { index, (system, _) ->
+            """{"id":"m$index","role":"system","text":null,"system":$system,"createdAt":"2026-12-22"}"""
+        }
+        val repository = repository { json("""{"rows":[${rows.joinToString(",")}],"nextCursor":null}""") }
+
+        val messages = (repository.messages("t1", null) as RepositoryResult.Content).value.rows
+
+        assertEquals(cases.map { it.second }, messages.map { it.handoff })
+        assertEquals("handoff.outcome.done", messages.first().systemKey)
     }
 }

@@ -75,7 +75,11 @@ internal data class SempMessageDto(
 )
 
 @Serializable
-internal data class SempSystemDto(val key: String)
+internal data class SempSystemDto(
+    val key: String,
+    /** The values of the message's text; which there are depends on [key]. */
+    val params: JsonObject? = null,
+)
 
 @Serializable
 internal data class SempChangeDto(

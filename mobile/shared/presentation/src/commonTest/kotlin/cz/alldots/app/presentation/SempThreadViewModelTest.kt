@@ -5,6 +5,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempApprovalExecution
 import cz.alldots.app.domain.SempApprovalStatus
+import cz.alldots.app.domain.SempHandoffOutcome
 import cz.alldots.app.domain.SempMessageStatus
 import cz.alldots.app.domain.SempStatusSummary
 import cz.alldots.app.domain.SempStepApproval
@@ -42,7 +43,8 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         agent: FakeSempProjectAgentRepository = FakeSempProjectAgentRepository(),
         status: FakeSempStatusRepository = FakeSempStatusRepository(),
         runs: FakeSempRunRepository = FakeSempRunRepository(),
-    ) = sempFactory(chats, status, runs, approvals, agent, session)
+        spaces: FakeSempSpaces = FakeSempSpaces(),
+    ) = sempFactory(chats, status, runs, approvals, agent, session, spaces = spaces)
         .threadViewModel(
             start,
             "t1".takeIf {
@@ -564,5 +566,93 @@ class SempThreadViewModelTest : MainDispatcherTest() {
 
         assertEquals(SempThreadPhase.LOADING, vm.state.value.phase)
         assertTrue(vm.state.value.entries.isEmpty())
+    }
+
+    @Test fun `a hand-off shows how it ended and opens its run in the space`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val vm = thread(
+            chatWith(
+                sempHandoff("h1", T1, SempHandoffOutcome.Done("**Booked.**"), FAMILY.id),
+                sempHandoff("h2", T2, SempHandoffOutcome.Failed("maxSteps"), FAMILY.id),
+            ),
+            spaces = spaces,
+        )
+        val effects = effectsOf(vm)
+        runCurrent()
+
+        val (done, failed) = vm.state.value.entries.map { it.handoff }
+        assertEquals(
+            SempHandoffCard(SempHandoffState.DONE, FAMILY.id, "Rodina", "Trip", "r-h1", "**Booked.**", null, true),
+            done,
+        )
+        assertEquals(SempHandoffState.FAILED, failed?.state)
+        assertEquals("maxSteps", failed?.errorCode)
+        assertNull(failed?.result)
+
+        vm.onAction(SempThreadAction.Open.HandoffRun("h1"))
+        vm.onAction(SempThreadAction.Open.HandoffRun("missing"))
+        runCurrent()
+        assertEquals(listOf<SempThreadEffect>(SempThreadEffect.OpenRun("r-h1", null, FAMILY.id)), effects)
+        assertEquals(1, spaces.reads)
+        vm.close()
+    }
+
+    @Test fun `the hand-off of a space the person no longer has keeps its text and opens nothing`() =
+        runTest(dispatcher) {
+            val spaces = FakeSempSpaces(FAMILY)
+            val vm = thread(
+                chatWith(
+                    sempHandoff("h1", T1, SempHandoffOutcome.Done("Booked."), FAMILY.id),
+                    sempHandoff("h2", T2, SempHandoffOutcome.Done("Old."), "gone"),
+                ),
+                spaces = spaces,
+            )
+            val effects = effectsOf(vm)
+            runCurrent()
+            assertEquals(listOf(true, false), vm.state.value.entries.map { it.handoff?.canOpenRun })
+
+            spaces.lose(FAMILY.id)
+            runCurrent()
+            vm.onAction(SempThreadAction.Open.HandoffRun("h1"))
+            vm.onAction(SempThreadAction.Open.HandoffRun("h2"))
+            runCurrent()
+
+            assertEquals(listOf("Booked.", "Old."), vm.state.value.entries.map { it.handoff?.result })
+            assertEquals(listOf(false, false), vm.state.value.entries.map { it.handoff?.canOpenRun })
+            assertTrue(effects.isEmpty())
+            vm.close()
+        }
+
+    @Test fun `a refresh asks again for the spaces and a list that cannot be read leaves the run to open`() =
+        runTest(dispatcher) {
+            val spaces = FakeSempSpaces()
+            spaces.answer = sempFailure(FailureKind.UNAVAILABLE)
+            val vm = thread(
+                chatWith(sempHandoff("h1", T1, SempHandoffOutcome.Done(null), FAMILY.id)),
+                spaces = spaces,
+            )
+            runCurrent()
+            assertEquals(true, vm.state.value.entries.single().handoff?.canOpenRun)
+
+            spaces.answer = RepositoryResult.Content(emptyList())
+            vm.onAction(SempThreadAction.Refresh)
+            runCurrent()
+            assertEquals(false, vm.state.value.entries.single().handoff?.canOpenRun)
+
+            spaces.answer = RepositoryResult.Content(listOf(FAMILY))
+            vm.onAction(SempThreadAction.Refresh)
+            runCurrent()
+            assertEquals(true, vm.state.value.entries.single().handoff?.canOpenRun)
+            vm.close()
+        }
+
+    @Test fun `a thread without a hand-off does not ask for the spaces`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val vm = thread(chatWith(sempUser("u1", "Hi", T1)), spaces = spaces)
+        runCurrent()
+
+        assertEquals(0, spaces.reads)
+        assertNull(vm.state.value.entries.single().handoff)
+        vm.close()
     }
 }

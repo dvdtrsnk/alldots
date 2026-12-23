@@ -198,4 +198,29 @@ class SempChatsViewModelTest : MainDispatcherTest() {
         assertEquals(SempChatsPhase.LOADING, vm.state.value.phase)
         assertEquals(SempChatsFilter.ALL, vm.state.value.filter)
     }
+
+    @Test fun `a request of an owned space is shown counted and decided in the space until the space is lost`() =
+        runTest(dispatcher) {
+            val spaces = FakeSempSpaces(FAMILY)
+            val inSpace = spaces.approvalsOf(FAMILY.id)
+            inSpace.pending += sempApproval("s1").copy(requestedAt = "2026-10-22T08:00:00.000Z")
+            inSpace.decideAnswer = sempFailure(FailureKind.UNAVAILABLE)
+            val personal = FakeSempApprovalRepository()
+            val vm = sempFactory(approvals = personal, spaces = spaces).chatsViewModel()
+            runCurrent()
+            assertEquals(listOf("Rodina", null), vm.state.value.approvals.map { it.spaceName })
+            assertEquals(2, vm.state.value.approvalCount)
+
+            vm.onAction(SempChatsAction.Decide("s1", approve = true))
+            runCurrent()
+            assertEquals(listOf("s1" to true), inSpace.decisions)
+            assertTrue(personal.decisions.isEmpty())
+            assertTrue(vm.state.value.approvals.first().decisionFailed)
+
+            spaces.lose(FAMILY.id)
+            runCurrent()
+            assertEquals(listOf("ap1"), vm.state.value.approvals.map { it.id })
+            assertEquals(1, vm.state.value.approvalCount)
+            vm.close()
+        }
 }

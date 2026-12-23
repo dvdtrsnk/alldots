@@ -56,25 +56,6 @@ class ListSempProjectRuns(private val repository: SempRunRepository) {
         repository.projectRuns(projectId)
 }
 
-/** The queue of approval requests, and what a decision on one of them turns it into. */
-class ListSempApprovals(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(pending: Boolean, cursor: String?): RepositoryResult<SempApprovalsPage> =
-        repository.list(pending, cursor)
-}
-
-class GetSempApproval(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(approvalId: String): RepositoryResult<SempApproval> = repository.get(approvalId)
-}
-
-class CountSempApprovals(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(): RepositoryResult<Int> = repository.pendingCount()
-}
-
-class DecideSempApproval(private val repository: SempApprovalRepository) {
-    suspend operator fun invoke(approvalId: String, approve: Boolean): RepositoryResult<SempApproval> =
-        repository.decide(approvalId, approve)
-}
-
 /** What a project's agent page reads and writes. */
 class LoadSempProjectAgent(private val repository: SempProjectAgentRepository) {
     suspend fun projectName(projectId: String) = repository.projectName(projectId)

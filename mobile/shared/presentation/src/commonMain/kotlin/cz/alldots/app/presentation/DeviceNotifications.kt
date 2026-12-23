@@ -67,6 +67,9 @@ sealed interface NotificationTarget {
 
     data object Invitations : NotificationTarget
 
+    /** The approval request [approvalId] of the person's own tenant; with a [spaceId] one of that space. */
+    data class Approval(val approvalId: String, val spaceId: String? = null) : NotificationTarget
+
     /** The spaces the person belongs to and the invitations to them. */
     data object Spaces : NotificationTarget
 }
@@ -141,20 +144,22 @@ class DeviceNotifications internal constructor(
 
     /**
      * Where a notification with [payload] (its custom keys with their string values) leads: an invitation opens
-     * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task (both in
-     * the space `space_id` names when it names one), and
-     * a notification whose link (`link_href`) is the page of the space invitations or of the spaces opens the spaces,
-     * and one whose link is the page of a task opens that task, in the space `space_id` names when it names one.
+     * the invitations, a change of an event or an event's reminder opens the event, a task's reminder the task,
+     * a notification whose link (`link_href`) names an approval request opens that request, one whose link is the
+     * page of the space invitations or of the spaces opens the spaces, and one whose link is the page of a task opens
+     * that task. An event, a task and a request are the ones of the space `space_id` names when it names one.
      * `null` for a notification that leads nowhere in particular.
      */
     fun target(payload: Map<String, String>): NotificationTarget? {
         fun named(key: String): String? = payload[key]?.takeIf { it.isNotBlank() }
         val eventId = named(EVENT_ID)
         val taskId = named(TASK_ID)
+        val approvalId = linkParameter(named(LINK_HREF), APPROVAL_REQUEST_ID)
         return when {
             named(INVITATION_ID) != null -> NotificationTarget.Invitations
             eventId != null -> NotificationTarget.Event(eventId, named(SPACE_ID))
             taskId != null -> NotificationTarget.Task(taskId, named(SPACE_ID))
+            approvalId != null -> NotificationTarget.Approval(approvalId, named(SPACE_ID))
             linkParameter(named(LINK_HREF), PAGE) in SPACES_PAGES -> NotificationTarget.Spaces
             linkParameter(named(LINK_HREF), PAGE) == TASK_PAGE -> linkParameter(named(LINK_HREF), ID)
                 ?.let { NotificationTarget.Task(it, named(SPACE_ID)) }
@@ -187,6 +192,7 @@ class DeviceNotifications internal constructor(
         const val SPACE_ID = "space_id"
         const val PAGE = "page"
         const val ID = "id"
+        const val APPROVAL_REQUEST_ID = "approvalRequestId"
         const val TASK_PAGE = "task"
         const val KIND = "kind"
         const val REMINDERS_RESYNC = "remindersResync"

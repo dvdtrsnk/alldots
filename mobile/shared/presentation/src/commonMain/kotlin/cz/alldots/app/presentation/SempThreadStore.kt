@@ -51,9 +51,13 @@ internal class SempThreadLoader(
         store.change { copy(summary = summary) }
     }
 
-    /** Takes a conversation just read as the newest state of the thread, and asks again if a reply is awaited. */
-    suspend fun adopt(conversation: SempConversation) {
+    /**
+     * Takes a conversation just read as the newest state of the thread, and asks again if a reply is awaited.
+     * [spacesAgain] also asks again which spaces of its hand-offs the person has.
+     */
+    suspend fun adopt(conversation: SempConversation, spacesAgain: Boolean = false) {
         val approvals = reader.approvals(conversation.messages, store.data.approvals)
+        val spaces = reader.spaces(store.data.older + conversation.messages, store.data.spaces, spacesAgain)
         currentCoroutineContext().ensureActive()
         store.change {
             copy(
@@ -65,20 +69,21 @@ internal class SempThreadLoader(
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
                 approvals = approvals,
+                spaces = spaces,
             )
         }
         ensurePolling()
     }
 
-    suspend fun reload(threadId: String) {
+    suspend fun reload(threadId: String, spacesAgain: Boolean = false) {
         val opened = reader.read(threadId)
         currentCoroutineContext().ensureActive()
-        if (opened is SempOpened.Found) adopt(opened.conversation)
+        if (opened is SempOpened.Found) adopt(opened.conversation, spacesAgain)
     }
 
     fun refreshNow() {
         val id = store.data.threadId ?: return
-        store.scope.launch { reload(id) }
+        store.scope.launch { reload(id, spacesAgain = true) }
     }
 
     fun ensurePolling() {
@@ -100,6 +105,8 @@ internal class SempThreadLoader(
         store.change { copy(loadingOlder = true) }
         olderJob = store.scope.launch {
             val result = guarded { olderMessages(threadId, cursor) }
+            val rows = (result as? RepositoryResult.Content)?.value?.rows.orEmpty()
+            val spaces = reader.spaces(rows, store.data.spaces, again = false)
             currentCoroutineContext().ensureActive()
             store.change {
                 when (result) {
@@ -107,6 +114,7 @@ internal class SempThreadLoader(
                         older = older + result.value.rows,
                         olderCursor = result.value.nextCursor,
                         loadingOlder = false,
+                        spaces = spaces,
                     )
                     else -> copy(loadingOlder = false)
                 }

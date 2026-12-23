@@ -14,6 +14,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 enum class SempChatsPhase { LOADING, READY, ERROR }
@@ -83,12 +85,14 @@ internal class SempChatsReads(
 )
 
 /**
- * The history of chats and automatic-task threads, searched and filtered by the server, and the approval requests of
- * the chats that wait for a decision, which can be decided here.
+ * The history of chats and automatic-task threads, searched and filtered by the server, and the newest of the approval
+ * requests that wait for a decision, the person's own and those of the spaces they own, which can be decided here. The
+ * requests of a space [lostSpaces] names leave the screen at once, and the screen is read again.
  */
 class SempChatsViewModel internal constructor(
     private val reads: SempChatsReads,
     private val approvalFlow: SempApprovalFlow,
+    lostSpaces: Flow<String> = emptyFlow(),
 ) : ScreenViewModel<SempChatsState, SempChatsAction, SempChatsEffect>(SempChatsState()) {
     private var loadJob: Job? = null
     private var moreJob: Job? = null
@@ -96,6 +100,7 @@ class SempChatsViewModel internal constructor(
     private val decisions = mutableMapOf<String, Job>()
 
     init {
+        viewModelScope.launch { lostSpaces.collect(::dropSpace) }
         load(wait = false)
     }
 
@@ -183,10 +188,16 @@ class SempChatsViewModel internal constructor(
         }
     }
 
+    private fun dropSpace(spaceId: String) {
+        update { current -> current.copy(approvals = current.approvals.filterNot { it.spaceId == spaceId }) }
+        load(wait = false)
+    }
+
     private fun decide(approvalId: String, approve: Boolean) {
-        if (state.value.approvals.none { it.id == approvalId } || decisions[approvalId]?.isActive == true) return
+        val item = state.value.approvals.firstOrNull { it.id == approvalId }
+        if (item == null || decisions[approvalId]?.isActive == true) return
         decisions[approvalId] = viewModelScope.launch {
-            approvalFlow.run(approvalId, approve) { change ->
+            approvalFlow.run(approvalId, item.spaceId, approve) { change ->
                 update { current ->
                     current.copy(
                         approvals = current.approvals.map { if (it.id == approvalId) it.after(change) else it },
