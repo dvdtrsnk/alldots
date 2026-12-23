@@ -8,6 +8,7 @@ import cz.alldots.app.domain.InboxEdit
 import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxRisk
+import cz.alldots.app.domain.InboxSpaceProject
 import cz.alldots.app.domain.InboxValue
 import cz.alldots.app.domain.RepositoryResult
 import kotlinx.serialization.json.JsonArray
@@ -79,8 +80,18 @@ internal object InboxWire {
         card.version?.let { put("ifVersion", it) }
     }
 
-    fun confirm(version: String?, secret: String?): JsonObject = buildJsonObject {
+    /** [space] is the project the card goes into, `null` for the personal tenant. */
+    fun confirm(version: String?, secret: String?, space: InboxSpaceProject? = null): JsonObject = buildJsonObject {
         version?.let { put("ifVersion", it) }
+        if (space != null) {
+            put(
+                "space",
+                buildJsonObject {
+                    put("spaceId", space.spaceId)
+                    put("projectId", space.projectId)
+                },
+            )
+        }
         if (secret != null) {
             put(
                 "credential",
@@ -162,7 +173,7 @@ internal fun InboxItemDto.storedOutcome(): RepositoryResult<InboxOutcome?> {
 
 private fun List<InboxResultDto>.outcome(): InboxOutcome? =
     (firstOrNull { it.role == "primary" } ?: firstOrNull())?.let {
-        InboxOutcome(it.label, it.databaseKey, it.itemId.ifEmpty { null })
+        InboxOutcome(it.label, it.databaseKey, it.itemId.ifEmpty { null }, it.spaceId)
     }
 
 private val RISKS = mapOf(

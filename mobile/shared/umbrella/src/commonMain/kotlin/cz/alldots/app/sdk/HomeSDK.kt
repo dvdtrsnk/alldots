@@ -26,6 +26,7 @@ import cz.alldots.app.data.HttpEventMergeRepository
 import cz.alldots.app.data.HttpEventSharingRepository
 import cz.alldots.app.data.HttpHabitsRepository
 import cz.alldots.app.data.HttpInboxRepository
+import cz.alldots.app.data.HttpInboxSpaceRepository
 import cz.alldots.app.data.HttpMailRepository
 import cz.alldots.app.data.HttpMailSpaceRepository
 import cz.alldots.app.data.HttpOverviewRepository
@@ -40,6 +41,7 @@ import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.InMemoryRecentSearches
+import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.LoadPlaceholderItem
@@ -273,14 +275,22 @@ class HomeSDK(
         )
 
     private val inboxRepository = HttpInboxRepository(auth.api, collectionReads)
+    private val spacesRepository = HttpSpacesRepository(auth.api)
 
     /** The Inbox screen: the stack of cards the person approves, edits or discards. */
     val inbox: InboxSDK =
-        InboxSDK(InboxViewModelFactory(inboxRepository, inboxRepository, attachmentFiles, auth.api.changes.events))
+        InboxSDK(
+            InboxViewModelFactory(
+                inboxRepository,
+                inboxRepository,
+                attachmentFiles,
+                InboxSpaces(spacesRepository, HttpInboxSpaceRepository(auth.api)) { spaceId -> space(spaceId).catalog },
+                auth.api.changes.events,
+                auth.api.lostSpaces,
+            ),
+        )
 
     // The overview and its search; the recent searches live as long as this SDK, that is, as long as the window.
-    private val spacesRepository = HttpSpacesRepository(auth.api)
-
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(HttpOverviewRepository(auth.api)),
         SearchEverywhere(

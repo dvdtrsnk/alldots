@@ -16,7 +16,7 @@ final class InboxCaptureMappingTests: XCTestCase {
             sending: true,
             failure: SharedSDK.Failed(kind: .rejected),
             changing: ["i1"],
-            changeFailure: SharedSDK.Failed(kind: .unavailable)
+            changeFailure: SharedSDK.InboxItemChangeFailure(kind: .unavailable, refusal: nil)
         )
         XCTAssertEqual(
             SharedInboxCaptureScreenModel.state(state),
@@ -28,7 +28,7 @@ final class InboxCaptureMappingTests: XCTestCase {
                 sending: true,
                 failure: CoreKit.Failed(kind: .rejected),
                 changing: ["i1"],
-                changeFailure: CoreKit.Failed(kind: .unavailable)
+                changeFailure: CoreKit.InboxItemChangeFailure(kind: .unavailable)
             )
         )
         let empty = SharedSDK.InboxCaptureState(
@@ -36,6 +36,23 @@ final class InboxCaptureMappingTests: XCTestCase {
             changeFailure: nil
         )
         XCTAssertEqual(SharedInboxCaptureScreenModel.state(empty), CoreKit.InboxCaptureState())
+    }
+
+    func testAChangeFailureKeepsWhyItWasRefused() {
+        let refusals: [(SharedSDK.InboxItemRefusal, CoreKit.InboxItemRefusal)] = [
+            (.cardInSpace, .cardInSpace), (.cardEnteringSpace, .cardEnteringSpace)
+        ]
+        XCTAssertEqual(refusals.count, SharedSDK.InboxItemRefusal.allCases.count)
+        for (kotlin, swift) in refusals {
+            let state = SharedSDK.InboxCaptureState(
+                types: [], typesPhase: .idle, typeId: nil, attachment: nil, sending: false, failure: nil, changing: [],
+                changeFailure: SharedSDK.InboxItemChangeFailure(kind: .rejected, refusal: kotlin)
+            )
+            XCTAssertEqual(
+                SharedInboxCaptureScreenModel.state(state).changeFailure,
+                CoreKit.InboxItemChangeFailure(kind: .rejected, refusal: swift)
+            )
+        }
     }
 
     func testEveryPhaseMaps() {

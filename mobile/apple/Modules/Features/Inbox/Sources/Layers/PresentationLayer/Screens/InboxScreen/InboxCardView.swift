@@ -3,7 +3,7 @@ import DesignSystem
 import SwiftUI
 
 /// One card: what it is, what it was made from, why Semp proposed it and the fields of the proposal, every one of
-/// which the person can change by hand.
+/// which the person can change by hand, unless a confirmation into a space waits for the server.
 struct InboxCardView: View {
 
     // MARK: - Dependencies
@@ -25,10 +25,12 @@ struct InboxCardView: View {
                 } else {
                     sectionHeader
                     InboxFieldsView(card: card, focus: focus, send: send)
+                    InboxDestinationView(card: card, send: send)
                     footer
                 }
             }
             .padding(Theme.Spacing.medium + 2)
+            .disabled(card.confirming)
         }
         .scrollIndicators(.hidden)
         .background(

@@ -17,6 +17,11 @@ import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxRepository
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxSchema
+import cz.alldots.app.domain.InboxSpaceConfirmation
+import cz.alldots.app.domain.InboxSpaceDecisions
+import cz.alldots.app.domain.InboxSpaceProject
+import cz.alldots.app.domain.InboxSpaceReopening
+import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.InboxStack
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.InboxValue
@@ -110,6 +115,39 @@ internal class ScriptedInbox(vararg stacks: ScriptedStep<InboxStack>) : InboxRep
     }
 }
 
+/** The decisions that reach a space, recorded in [calls] and answered by the lambda that a test replaces. */
+internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
+    val calls = mutableListOf<String>()
+    var onConfirm: InboxWrite<InboxSpaceConfirmation> = {
+        RepositoryResult.Content(InboxSpaceConfirmation.Confirmed(InboxOutcome("Task", "tasks", "item-9", "s1")))
+    }
+    var onReject: InboxWrite<Unit> = { RepositoryResult.Content(Unit) }
+    var onReopen: InboxWrite<InboxSpaceReopening> =
+        { RepositoryResult.Content(InboxSpaceReopening.Reopened(emptyList())) }
+
+    override suspend fun confirm(
+        card: InboxCard,
+        project: InboxSpaceProject?,
+    ): RepositoryResult<InboxSpaceConfirmation> {
+        calls += "confirm ${card.id} ${card.version} ${project?.let { "${it.spaceId}/${it.projectId}" }}"
+        return onConfirm()
+    }
+
+    override suspend fun reject(card: InboxCard): RepositoryResult<Unit> {
+        calls += "reject ${card.id} ${card.version}"
+        return onReject()
+    }
+
+    override suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> {
+        calls += "reopen $cardId"
+        return onReopen()
+    }
+}
+
+/** The spaces of a person who owns none. */
+internal fun noInboxSpaces() =
+    InboxSpaces(FakeSpaces(emptyList()), ScriptedInboxSpaceDecisions(), FakeSpaceCatalogs()::of)
+
 private val inboxTaskSchema = InboxSchema(
     "task",
     listOf(
@@ -183,7 +221,7 @@ internal fun inboxClarifyCard(id: String) = InboxCard(
 )
 
 internal fun inboxFactory(repository: ScriptedInbox, attachments: FakeAttachmentFiles = FakeAttachmentFiles()) =
-    InboxViewModelFactory(repository, repository, attachments)
+    InboxViewModelFactory(repository, repository, attachments, noInboxSpaces())
 
 /** A request of Semp. */
 internal fun inboxApprovalCard(id: String) = InboxCard(

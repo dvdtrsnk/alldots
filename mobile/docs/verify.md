@@ -270,8 +270,8 @@ The UI tests sign in to a backend they own instead of whatever session the simul
 `backend/` on free loopback ports, in a new temporary directory (the only place it writes), with
 the migrations, the seed and the tenancy check run, one owner created through `POST /api/setup`
 with a generated password, one space named `UI test space` with a project, a task and an event in it,
-and four projects of the owner's own in three tag sections (the all-projects list shows them), all
-made through the API. It prints one JSON line `{serverUrl, email, password, spaceName}` and keeps
+four projects of the owner's own in three tag sections (the all-projects list shows them) and one
+Inbox card that proposes a task, all made through the API. It prints one JSON line `{serverUrl, email, password, spaceName}` and keeps
 running until it receives SIGINT, SIGTERM or SIGHUP, or until the process that started it is gone;
 then it stops the API and Postgres and deletes the directory. `backend/` must be built first
 (`pnpm install --frozen-lockfile && pnpm run build` in `backend/`); the server refuses to start

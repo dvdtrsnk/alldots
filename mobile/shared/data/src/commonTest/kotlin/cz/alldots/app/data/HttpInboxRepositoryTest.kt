@@ -11,9 +11,11 @@ import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxEdit
 import cz.alldots.app.domain.InboxEntityKind
 import cz.alldots.app.domain.InboxOrigin
+import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxPropertyType
 import cz.alldots.app.domain.InboxRevision
 import cz.alldots.app.domain.InboxRisk
+import cz.alldots.app.domain.InboxSpaceFit
 import cz.alldots.app.domain.InboxStack
 import cz.alldots.app.domain.InboxValue
 import cz.alldots.app.domain.RepositoryResult
@@ -87,6 +89,30 @@ class HttpInboxRepositoryTest {
         val (repository, recorder) = fixture(handler)
         val stack = assertIs<RepositoryResult.Content<InboxStack>>(repository.stack()).value
         return Triple(repository, recorder, stack.cards.first())
+    }
+
+    @Test
+    fun aCardThatMayGoIntoASpaceNamesTheValuesThatStayBehind() = runTest {
+        val omitted = """["name","people","status","unknown"]"""
+        val fits = TASK_CARD.replaceFirst("{", """{"space":{"omitted":$omitted},""")
+            .replace(""""label":"Status"""", """"label":""""")
+        val card = loaded { json(cards(fits)) }.third
+
+        assertEquals(
+            InboxSpaceFit(listOf("Name", null, "Status", null)),
+            card.space,
+        )
+        // A value of a step into another database than the card's own is named by that database.
+        val step = """"operations":[{"ref":"s1","op":"create","role":"primary","databaseKey":"tasks"}],"""
+        val stepped = fits
+            .replace(""""target":"$TASKS_DB",""", """"target":"gone",$step""")
+            .replace(""""key":"status","control"""", """"key":"state","control"""")
+        assertEquals(
+            InboxSpaceFit(listOf("Name", null, "Status", null)),
+            loaded { json(cards(stepped)) }.third.space,
+        )
+        assertNull(loaded { json(cards(TASK_CARD.replaceFirst("{", """{"space":null,"""))) }.third.space)
+        assertNull(loaded().third.space)
     }
 
     @Test
@@ -331,7 +357,7 @@ class HttpInboxRepositoryTest {
         assertEquals("tasks", outcome.databaseKey)
         assertEquals("t9", outcome.itemId)
         repository.confirm(card, null)
-        assertNull(recorder.bodyJson(recorder.bodies.lastIndex)["credential"])
+        assertEquals(setOf("ifVersion"), recorder.bodyJson(recorder.bodies.lastIndex).keys)
     }
 
     @Test
@@ -339,7 +365,9 @@ class HttpInboxRepositoryTest {
         val results = """[{"itemId":"x","databaseKey":"files","label":"Side","role":"secondary"},
             {"itemId":"t9","databaseKey":"tasks","label":"Send the invoice","role":"primary"}]"""
         val malformed = listOf("\"soon\"", "[1]", """[{"itemId":{}}]""")
-        val answers = mutableListOf("""{"results":$results}""", """{"status":"proposed"}""", """{"results":null}""")
+        val inSpace = """[{"itemId":"t9","databaseKey":"tasks","label":"Plant","role":"primary","spaceId":"s1"}]"""
+        val answers = mutableListOf("""{"results":$results}""", """{"results":$inSpace}""")
+        answers += listOf("""{"status":"proposed"}""", """{"results":null}""")
         answers += malformed.map { """{"results":$it}""" }
         val (repository, recorder, card) = loaded { request ->
             if (request.url.encodedPath == "/api/items/$CARD") {
@@ -354,6 +382,11 @@ class HttpInboxRepositoryTest {
         assertEquals("Send the invoice", written?.label)
         assertEquals("tasks", written?.databaseKey)
         assertEquals("t9", written?.itemId)
+        assertEquals(null, written?.spaceId)
+        assertEquals(
+            RepositoryResult.Content(InboxOutcome("Plant", "tasks", "t9", "s1")),
+            repository.outcome(card.id),
+        )
         repeat(2) { assertEquals(RepositoryResult.Content(null), repository.outcome(card.id)) }
         for (results in malformed) {
             assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository.outcome(card.id), results)

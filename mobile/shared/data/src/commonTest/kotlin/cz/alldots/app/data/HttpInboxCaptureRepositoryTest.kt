@@ -2,12 +2,14 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.InboxCapture
 import cz.alldots.app.domain.InboxCaptureFile
 import cz.alldots.app.domain.InboxCaptureSource
 import cz.alldots.app.domain.InboxItemEdit
+import cz.alldots.app.domain.InboxItemOutcome
 import cz.alldots.app.domain.InboxType
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.client.engine.mock.MockEngine
@@ -33,6 +35,7 @@ import kotlin.test.assertIs
 private const val CAPTURE_SERVER = "https://s.example"
 private const val CAPTURE_BLOB = "0f8fad5b-d9cb-469f-a165-70867728950e"
 private val CAPTURE_DAY = CalendarDay(2026, 11, 16)
+private val ITEM_DONE = RepositoryResult.Content(InboxItemOutcome.Done)
 
 class HttpInboxCaptureRepositoryTest {
     private val requests = mutableListOf<HttpRequestData>()
@@ -120,7 +123,7 @@ class HttpInboxCaptureRepositoryTest {
     fun aChangeOfACapturedItemSendsOnlyWhatChanged() = runTest {
         val edit = InboxItemEdit(text = "New", day = CAPTURE_DAY, time = "09:30", typeId = "t2")
 
-        assertIs<RepositoryResult.Content<Unit>>(repository().edit("i1", edit))
+        assertEquals(ITEM_DONE, repository().edit("i1", edit))
 
         val request = requests.single()
         assertEquals(HttpMethod.Patch, request.method)
@@ -137,9 +140,9 @@ class HttpInboxCaptureRepositoryTest {
     fun aFileForACapturedItemIsUploadedFirstAndAnAttachmentIsRemovedById() = runTest {
         val file = InboxCaptureFile("scan.pdf", "application/pdf", byteArrayOf(1), InboxCaptureSource.CAMERA)
 
-        assertIs<RepositoryResult.Content<Unit>>(repository().edit("i1", InboxItemEdit(file = file)))
+        assertEquals(ITEM_DONE, repository().edit("i1", InboxItemEdit(file = file)))
         val removal = InboxItemEdit(removeAttachmentIds = listOf("a1"))
-        assertIs<RepositoryResult.Content<Unit>>(repository().edit("i1", removal))
+        assertEquals(ITEM_DONE, repository().edit("i1", removal))
 
         assertEquals(
             listOf("/api/blobs", "/api/inbox/items/i1", "/api/inbox/items/i1"),
@@ -155,12 +158,27 @@ class HttpInboxCaptureRepositoryTest {
 
     @Test
     fun aCapturedItemIsDeletedAndARefusalIsAFailure() = runTest {
-        assertIs<RepositoryResult.Content<Unit>>(repository().delete("i1"))
+        assertEquals(ITEM_DONE, repository().delete("i1"))
         assertEquals(HttpMethod.Delete, requests.single().method)
         assertEquals("/api/inbox/items/i1", requests.single().url.encodedPath)
 
         handler = { json("""{"error":"not found"}""", HttpStatusCode.NotFound) }
         assertIs<RepositoryResult.Failure>(repository().delete("gone"))
+    }
+
+    @Test
+    fun aChangeRefusedOverACardInASpaceKeepsItsReasonAndAnyOtherConflictIsAFailure() = runTest {
+        val changes = listOf<Pair<InboxItemRefusal, suspend (HttpInboxCaptureRepository) -> RepositoryResult<*>>>(
+            InboxItemRefusal.CARD_IN_SPACE to { it.edit("i1", InboxItemEdit(text = "New")) },
+            InboxItemRefusal.CARD_ENTERING_SPACE to { it.delete("i1") },
+        )
+        for ((refusal, change) in changes) {
+            handler = { json("""{"error":{"code":"inbox_card_in_space","message":"No"}}""", HttpStatusCode.Conflict) }
+            assertEquals(RepositoryResult.Content(InboxItemOutcome.Refused(refusal)), change(repository()))
+
+            handler = { json("""{"error":{"code":"version_conflict","message":"No"}}""", HttpStatusCode.Conflict) }
+            assertEquals(RepositoryResult.Failure(FailureKind.REJECTED), change(repository()))
+        }
     }
 
     @Test

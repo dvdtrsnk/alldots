@@ -8,8 +8,8 @@ final class InboxRoutingTests: XCTestCase {
     @MainActor
     func testATaskAndAnEventOpenAsPodrobnostiOverTheStackOfTheInbox() {
         let (router, stack) = makeRouter()
-        router.showItem(databaseKey: "tasks", itemId: "t1")
-        router.showItem(databaseKey: "events", itemId: "e1")
+        router.showItem(databaseKey: "tasks", itemId: "t1", spaceId: nil)
+        router.showItem(databaseKey: "events", itemId: "e1", spaceId: nil)
         XCTAssertEqual(
             stack.sheets,
             [.details(ItemDetailsTarget(kind: .task, id: "t1")), .details(ItemDetailsTarget(kind: .event, id: "e1"))]
@@ -20,8 +20,8 @@ final class InboxRoutingTests: XCTestCase {
     @MainActor
     func testAnyOtherItemOpensAsTheGenericItemOnTheStackOfTheInbox() {
         let (router, stack) = makeRouter()
-        router.showItem(databaseKey: "projects", itemId: "p1")
-        router.showItem(databaseKey: nil, itemId: "x1")
+        router.showItem(databaseKey: "projects", itemId: "p1", spaceId: nil)
+        router.showItem(databaseKey: nil, itemId: "x1", spaceId: nil)
         XCTAssertEqual(
             stack.pushed,
             [
@@ -30,6 +30,25 @@ final class InboxRoutingTests: XCTestCase {
             ]
         )
         XCTAssertTrue(stack.sheets.isEmpty)
+    }
+
+    @MainActor
+    func testWhatADecisionCreatedInASpaceOpensInThatSpace() {
+        let (router, stack) = makeRouter()
+        router.showItem(databaseKey: "tasks", itemId: "t1", spaceId: "s1")
+        router.showItem(databaseKey: "events", itemId: "e1", spaceId: "s1")
+        router.showItem(databaseKey: "people", itemId: "x1", spaceId: "s1")
+        XCTAssertEqual(
+            stack.sheets,
+            [
+                .details(ItemDetailsTarget(kind: .task, id: "t1", space: "s1")),
+                .details(ItemDetailsTarget(kind: .event, id: "e1", space: "s1"))
+            ]
+        )
+        XCTAssertEqual(
+            stack.pushed,
+            [.collectionItem(itemId: "x1", databaseKey: "people", tab: .overview, space: "s1")]
+        )
     }
 
     @MainActor

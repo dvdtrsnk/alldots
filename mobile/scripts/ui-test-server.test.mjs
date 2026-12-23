@@ -7,6 +7,7 @@ import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   buildFiles,
+  createInboxCard,
   createOwnProjects,
   createShutdown,
   createSpaceContent,
@@ -142,6 +143,37 @@ describe("the seeded projects of the owner", () => {
     const send = async (_serverUrl, _method, path) =>
       path === "/api/databases" ? { databases: [{ key: "projects", id: "db-projects" }] } : { properties: [{ key: "name", id: "p" }] };
     await assert.rejects(createOwnProjects("http://server", "token", send), /the projects database has no tags property/);
+  });
+});
+
+describe("the seeded Inbox card", () => {
+  const databases = [{ key: null, ownerModuleId: "inbox", id: "db-inbox" }, { key: "tasks", ownerModuleId: "tasks", id: "db-tasks" }];
+
+  it("waits for the card of the captured item and gives it a task to propose", async () => {
+    const sent = [];
+    let reads = 0;
+    const send = async (_serverUrl, method, path, { body } = {}) => {
+      if (path === "/api/databases") return { databases };
+      if (path === "/api/inbox/cards") return { cards: ++reads < 3 ? [] : [{ cardId: "c1", version: "4" }] };
+      sent.push({ method, path, body });
+      return {};
+    };
+
+    await createInboxCard("http://server", "token", send, { pollMs: 1 });
+
+    assert.deepEqual(sent.map(({ method, path }) => `${method} ${path}`), [
+      "POST /api/databases/db-inbox/items",
+      "POST /api/proposals/c1/revise",
+    ]);
+    assert.equal(sent[0].body.properties.text, "", "a text would need a model");
+    assert.equal(sent[1].body.target, "db-tasks");
+    assert.equal(sent[1].body.ifVersion, "4");
+  });
+
+  it("fails when the item gets no card in time or the databases are missing", async () => {
+    const send = async (_serverUrl, _method, path) => (path === "/api/databases" ? { databases } : { cards: [] });
+    await assert.rejects(createInboxCard("http://server", "token", send, { timeoutMs: 5, pollMs: 1 }), /got no card within/);
+    await assert.rejects(createInboxCard("http://server", "token", async () => ({ databases: [] })), /no Inbox or no tasks database/);
   });
 });
 

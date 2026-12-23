@@ -2417,6 +2417,38 @@
         }
       }
     },
+    "sync.reason.inboxCardInSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky je potvrzená do prostoru. Nejdřív ji vrať do Inboxu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card is confirmed into a space. Return the card to the Inbox first."
+          }
+        }
+      }
+    },
+    "sync.reason.inboxCardEnteringSpace" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Karta položky se ještě ukládala do prostoru."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its card was still being saved to a space."
+          }
+        }
+      }
+    },
     "sync.reason.unauthorized" : {
       "localizations" : {
         "cs" : {

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InboxItemRefusal
 import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RefusedChange
@@ -24,9 +25,16 @@ enum class RefusedChangeKind { CREATED, CHANGED, DELETED, OTHER }
 
 /**
  * A change the server refused: [id] names it for [SyncStatusAction.Retry] and [SyncStatusAction.Discard], [title] is
- * what its item is called when the device knew it, [kind] what it did, [reason] why it was refused.
+ * what its item is called when the device knew it, [kind] what it did, [reason] why it was refused. [inboxItem] is set
+ * for a change of a captured Inbox item that was refused because its card is in a space.
  */
-data class RefusedChangeRow(val id: String, val title: String?, val kind: RefusedChangeKind, val reason: FailureKind)
+data class RefusedChangeRow(
+    val id: String,
+    val title: String?,
+    val kind: RefusedChangeKind,
+    val reason: FailureKind,
+    val inboxItem: InboxItemRefusal? = null,
+)
 
 /**
  * What a signed-in window tells of the changes it has not brought to the server: whether it is [offline], how many
@@ -109,6 +117,7 @@ private fun RefusedChange.toRow() = RefusedChangeRow(
         ChangeKind.OTHER -> RefusedChangeKind.OTHER
     },
     reason = reason,
+    inboxItem = inboxItem,
 )
 
 /** How long the connection must stay lost before the window says it is offline. */

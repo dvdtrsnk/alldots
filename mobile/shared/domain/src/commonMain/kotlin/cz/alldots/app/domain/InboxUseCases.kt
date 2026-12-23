@@ -59,4 +59,10 @@ class DecideInboxCard(private val repository: InboxDecisions) {
         } else {
             repository.reject(card).map { InboxDecided(null) }
         }
+
+    /** What the confirmation of [cardId] wrote (see [InboxDecisions.outcome]). */
+    suspend fun outcome(cardId: String): RepositoryResult<InboxOutcome?> = repository.outcome(cardId)
+
+    /** Returns the decided card [cardId] to the stack. */
+    suspend fun reopen(cardId: String): RepositoryResult<Unit> = repository.reopen(cardId)
 }

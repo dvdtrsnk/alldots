@@ -505,7 +505,8 @@ internal class QueueReplayer(
         // A 403 refuses the change, not the session that UNAUTHORIZED stands for.
         val forbidden = (response as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
         val reason = if (forbidden && kind == FailureKind.UNAUTHORIZED) FailureKind.REJECTED else kind
-        val failure = store.failureOf(replaying.account, write, reason, clock.now())
+        val refusal = (response as? ApiResponse.Failure)?.inboxItemRefusal(HttpMethod.parse(write.method))
+        val failure = store.failureOf(replaying.account, write, reason, clock.now()).copy(inboxItem = refusal)
         store.queue.drop(replaying.account, write, failure)?.let(publish)
         waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
         state.settledOrChanged(write)

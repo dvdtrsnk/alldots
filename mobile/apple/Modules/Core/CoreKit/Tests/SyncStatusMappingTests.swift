@@ -27,18 +27,25 @@ final class SyncStatusMappingTests: XCTestCase {
         for (kotlin, swift) in kinds {
             XCTAssertEqual(Model.kind(kotlin), swift)
         }
-        let row = SharedSDK.RefusedChangeRow(id: "w1", title: "Call", kind: .changed, reason: .rejected)
+        let row = SharedSDK.RefusedChangeRow(
+            id: "w1", title: "Call", kind: .changed, reason: .rejected, inboxItem: .cardInSpace
+        )
         XCTAssertEqual(
             Model.state(SharedSDK.SyncStatusState(offline: false, waiting: 0, failed: 1, refused: [row])),
             SyncStatusState(
                 offline: false,
                 waiting: 0,
                 failed: 1,
-                refused: [RefusedChange(id: "w1", title: "Call", kind: .changed, reason: .rejected)]
+                refused: [
+                    RefusedChange(id: "w1", title: "Call", kind: .changed, reason: .rejected, inboxItem: .cardInSpace)
+                ]
             )
         )
-        let untitled = SharedSDK.RefusedChangeRow(id: "w2", title: nil, kind: .other, reason: .notFound)
+        let untitled = SharedSDK.RefusedChangeRow(
+            id: "w2", title: nil, kind: .other, reason: .notFound, inboxItem: nil
+        )
         XCTAssertNil(Model.refused(untitled).title)
+        XCTAssertNil(Model.refused(untitled).inboxItem)
     }
 
     func testEveryActionMapsToItsKotlinAction() throws {

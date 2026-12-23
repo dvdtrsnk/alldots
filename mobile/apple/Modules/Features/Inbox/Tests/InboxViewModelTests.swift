@@ -35,8 +35,10 @@ final class InboxViewModelTests: XCTestCase {
             .setFlag(cardId: "a", key: "allDay", value: true),
             .setDate(cardId: "a", key: "date", date: "2026-10-17"), .setTime(cardId: "a", key: "date", time: "09:00"),
             .pick(cardId: "a", key: "project", choiceId: nil), .toggle(cardId: "a", key: "people", choiceId: "p"),
-            .openPicker(cardId: "a", key: "project"), .closePicker, .setSecret(cardId: "a", text: "sk"), .approve,
-            .reject, .undo, .reset(cardId: "a"), .recompute(cardId: "a"), .openResult, .dismissResult, .dismissProblem,
+            .openPicker(cardId: "a", key: "project"), .closePicker, .openDestinations(cardId: "a"),
+            .pickSpace("s1"), .pickSpace(nil), .pickProject("p1"), .closeDestinations, .dismissKept,
+            .setSecret(cardId: "a", text: "sk"), .approve, .reject,
+            .undo, .reset(cardId: "a"), .recompute(cardId: "a"), .openResult, .dismissResult, .dismissProblem,
             .openAttachment(cardId: "a", attachmentId: "f1"), .closeAttachment
         ]
         actions.forEach(viewModel.send)
@@ -50,9 +52,9 @@ final class InboxViewModelTests: XCTestCase {
         let viewModel = InboxViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
         defer { observer.cancel() }
-        model.emit(.openItem(databaseKey: "tasks", itemId: "t7"))
+        model.emit(.openItem(databaseKey: "tasks", itemId: "t7", spaceId: "s1"))
         try await eventually { !router.shown.isEmpty }
-        XCTAssertEqual(router.shown, ["tasks/t7"])
+        XCTAssertEqual(router.shown, ["tasks/t7@s1"])
     }
 
     @MainActor
@@ -60,7 +62,10 @@ final class InboxViewModelTests: XCTestCase {
         let router = RouterSpy()
         let model = ScriptedInboxScreenModel(
             state: .content(InboxContent()),
-            effects: [.openItem(databaseKey: nil, itemId: "t1"), .openItem(databaseKey: "files", itemId: "f2")]
+            effects: [
+                .openItem(databaseKey: nil, itemId: "t1", spaceId: nil),
+                .openItem(databaseKey: "files", itemId: "f2", spaceId: nil)
+            ]
         )
         let viewModel = InboxViewModel(model: model, router: router)
         let observer = Task { await viewModel.observe() }
@@ -103,7 +108,7 @@ private final class RouterSpy: InboxRouting {
     private(set) var shown: [String] = []
 
     // MARK: - InboxRouting
-    func showItem(databaseKey: String?, itemId: String) {
-        shown.append("\(databaseKey ?? "-")/\(itemId)")
+    func showItem(databaseKey: String?, itemId: String, spaceId: String?) {
+        shown.append("\(databaseKey ?? "-")/\(itemId)" + (spaceId.map { "@\($0)" } ?? ""))
     }
 }

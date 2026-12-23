@@ -15,6 +15,16 @@ final class JournalFormattingTests: XCTestCase {
         XCTAssertNil(Color(hex: ""))
     }
 
+    // MARK: - Failures
+    func testAChangeOfACapturedItemSaysWhatItsCardDoes() {
+        let messages = [nil, InboxItemRefusal.cardInSpace, .cardEnteringSpace].map {
+            InboxItemChangeFailure(kind: .rejected, refusal: $0).message
+        }
+        XCTAssertEqual(messages.first, FailureKind.message(for: .rejected))
+        XCTAssertEqual(Set(messages).count, 3)
+        XCTAssertFalse(messages.contains { $0.hasPrefix("journal.") }, "Every text is in the catalog")
+    }
+
     // MARK: - Dates
     // MARK: - Page turns
     func testTheFingerTurnsThePagePastAThirdOfTheWidthOrWithAFlickTheWayItMoved() {

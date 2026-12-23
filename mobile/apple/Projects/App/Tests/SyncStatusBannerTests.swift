@@ -75,4 +75,18 @@ final class SyncStatusBannerTests: XCTestCase {
 
         XCTAssertEqual(model.actions, [.retry("w1"), .discard("w2")])
     }
+
+    @MainActor
+    func testARefusedEditOfACapturedItemSaysWhatItsCardDoes() {
+        let reason = { (item: InboxItemRefusal?) in
+            RefusedChangesSheet.reason(
+                of: RefusedChange(id: "w1", title: "Call", kind: .changed, reason: .rejected, inboxItem: item)
+            )
+        }
+        XCTAssertEqual(reason(nil), String(localized: "sync.reason.rejected"))
+        XCTAssertEqual(reason(.cardInSpace), String(localized: "sync.reason.inboxCardInSpace"))
+        XCTAssertEqual(reason(.cardEnteringSpace), String(localized: "sync.reason.inboxCardEnteringSpace"))
+        XCTAssertEqual(Set([reason(nil), reason(.cardInSpace), reason(.cardEnteringSpace)]).count, 3)
+        XCTAssertFalse(reason(.cardInSpace).hasPrefix("sync."), "The text is in the catalog")
+    }
 }
