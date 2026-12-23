@@ -13,6 +13,8 @@ import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSuppor
 pinServerDay("2026-12-01");
 
 const DAY = "2026-12-09";
+/** A Wednesday after the sync window. */
+const LATE_DAY = "2029-12-05";
 const FROM = "2026-12-01";
 const TO = "2026-12-31";
 const LUNCH_UID = "lunch@provider.example";
@@ -206,6 +208,40 @@ describe.each(["sourceOfTruth", "observer"] as const)("a second remote event wit
     expect(days).toContain("2026-12-16 09:00");
     expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
   });
+});
+
+it.each([
+  { what: "excludes", exceptionDates: [`${LATE_DAY}T09:00`], cancelled: true },
+  { what: "has", exceptionDates: null, cancelled: false },
+])("a series that takes over and $what an exception's day outside the window decides it", async (given) => {
+  const bound = await bind("sourceOfTruth", "weekly", [exceptionOf("weekly", LATE_DAY, {}, { icalUid: WEEKLY_UID })]);
+  const { eventId, self } = bound;
+  const [occurrence] = await worlds.occurrencesOf(eventId);
+  if (occurrence === undefined) throw new Error("The series has no exception");
+  self.fake.deleteEvent("work", "weekly");
+  self.fake.deleteEvent("work", `weekly-${LATE_DAY}`);
+  self.fake.putEvent("work", weekly("second", { exceptionDates: given.exceptionDates }, { icalUid: WEEKLY_UID }));
+  // A fetch names the excluded days of the window only; a read of the series around the day names that one.
+  const adapter = self.fake.adapter();
+  self.fake.registry = () => ({
+    imap: () => ({
+      ...adapter,
+      fetchChanges: async (...args) => {
+        const changes = await adapter.fetchChanges(...args);
+        const upserts = changes.upserts.map((event) => ({
+          ...event,
+          fields: { ...event.fields, exceptionDates: null },
+        }));
+        return { ...changes, upserts };
+      },
+    }),
+  });
+  await worlds.pass(self);
+
+  const { properties } = await worlds.stored(occurrence.id);
+  expect(properties.cancelled ?? null).toBe(given.cancelled ? true : null);
+  expect(properties.timeFrom).toBe(given.cancelled ? "10:00" : "09:00");
+  expect(await boundIds(bound)).toEqual(["second"]);
 });
 
 describe("a member's change that waits while another remote event takes over the binding", () => {

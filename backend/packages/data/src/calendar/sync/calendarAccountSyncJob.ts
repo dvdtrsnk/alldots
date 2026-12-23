@@ -53,6 +53,7 @@ import {
   listBoundEventRemoteStates,
   listCalendarAccountsDueForSync,
   listEventRemoteRefs,
+  listEventRemoteStates,
   listEventRemoteStatesByRemoteIds,
   listSyncedAccountCalendars,
   recordCalendarSyncFailure,
@@ -332,33 +333,46 @@ async function resolveUnlistedEvents(fetch: CalendarFetch): Promise<FetchedCalen
 /**
  * `FetchedCalendar.exceptionSeries`: a fetch need not list the series of a deleted exception, and tells of a listed one
  * only which days of the window it leaves out. So for an exception of an unlisted series, or one with a day outside the
- * window (`exceptionDaysOf`), the provider is asked for the series around its days, once a series.
+ * window (`exceptionDaysOf`), the provider is asked for the series around its days, once a series. The exceptions of a
+ * bound series that a new one with its UID replaces (`replaceMaster`) are asked for in the new one.
  * A series that cannot be read says nothing; any other failure is thrown, as the deletion would not be told again.
  */
 async function readExceptionSeries(
-  { pool, adapter, accountItemId, calendarItemId, calendar, window, signal }: CalendarFetch,
+  { pool, adapter, accountItemId, calendarItemId, calendar, known, window, signal }: CalendarFetch,
   { upserts, deletions }: CalendarChanges,
 ): Promise<Map<string, RemoteEventFields | null>> {
   const found = new Map<string, RemoteEventFields | null>();
   const listed = new Set(upserts.map((event) => event.remoteId));
   const deleted = new Set(deletions.filter((remoteId) => !listed.has(remoteId)));
   if (deleted.size === 0) return found;
-  const readStates = (remoteIds: readonly string[]) =>
-    withTransaction(pool, async (client) => [
-      ...(await listEventRemoteStatesByRemoteIds(client, calendarItemId, remoteIds)).values(),
-      ...(await listBoundEventRemoteStates(client, [calendarItemId], remoteIds)),
-    ]);
-  const exceptionsOf = new Map<string, { remoteId: string; days: string[] }[]>();
-  for (const state of await readStates([...deleted])) {
-    const seriesRemoteId = seriesRemoteIdOf(state);
-    const days = exceptionDaysOf(snapshotFields(state.baseSnapshot));
-    if (seriesRemoteId === null || deleted.has(seriesRemoteId) || days.length === 0) continue;
-    if (listed.has(seriesRemoteId) && days.every((day) => day >= window.start && day <= window.end)) continue;
-    exceptionsOf.set(seriesRemoteId, [...(exceptionsOf.get(seriesRemoteId) ?? []), { remoteId: state.remoteId, days }]);
+  const { personal, bound } = await withTransaction(pool, async (client) => ({
+    personal: await listEventRemoteStates(client, calendarItemId),
+    bound: await listBoundEventRemoteStates(client, [calendarItemId]),
+  }));
+  const refs = new Map<string, RemoteEventRef>([...personal, ...bound].map((state) => [state.remoteId, state]));
+  const replacing = new Map<string, string>();
+  const knownIds = new Set(known.map((ref) => ref.remoteId));
+  const added = upserts.filter((event) => event.seriesRemoteId === null && !knownIds.has(event.remoteId));
+  for (const { remoteId, baseSnapshot } of bound) {
+    if (!deleted.has(remoteId) || typeof baseSnapshot.icalUid !== "string") continue;
+    const event = added.find(({ icalUid }) => icalUid === baseSnapshot.icalUid);
+    if (event === undefined) continue;
+    replacing.set(remoteId, event.remoteId);
+    refs.set(event.remoteId, event);
   }
-  if (exceptionsOf.size === 0) return found;
-  for (const series of await readStates([...exceptionsOf.keys()])) {
-    const exceptions = exceptionsOf.get(series.remoteId) ?? [];
+  const exceptionsOf = new Map<string, { remoteId: string; days: string[] }[]>();
+  for (const { remoteId, baseSnapshot } of [...personal, ...bound]) {
+    const formerId = seriesRemoteIdOf({ baseSnapshot });
+    const days = exceptionDaysOf(snapshotFields(baseSnapshot));
+    if (formerId === null || days.length === 0) continue;
+    const seriesRemoteId = replacing.get(formerId) ?? formerId;
+    if (deleted.has(seriesRemoteId) || (seriesRemoteId === formerId && !deleted.has(remoteId))) continue;
+    if (listed.has(seriesRemoteId) && days.every((day) => day >= window.start && day <= window.end)) continue;
+    exceptionsOf.set(seriesRemoteId, [...(exceptionsOf.get(seriesRemoteId) ?? []), { remoteId, days }]);
+  }
+  for (const [seriesRemoteId, exceptions] of exceptionsOf) {
+    const series = refs.get(seriesRemoteId);
+    if (series === undefined) continue;
     let fields: RemoteEventFields | null = null;
     try {
       fields = await readSeriesOnDays(

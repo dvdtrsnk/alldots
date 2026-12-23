@@ -267,7 +267,10 @@ async function replaceMaster(
         continue;
       }
       const left = { ...row, baseSnapshot: { ...row.baseSnapshot, seriesRemoteId: event.remoteId } };
-      const isReset = typeof start === "string" && (await hasOccurrenceAt(client, { ...event.fields }, start));
+      const read = target.exceptionSeries?.get(row.remoteId);
+      const series = read === undefined ? event.fields : read;
+      const isReset =
+        typeof start === "string" && series !== null && (await hasOccurrenceAt(client, { ...series }, start));
       stored.push(left);
       changes.push({ kind: "cancel", live: { row: left, binding }, isReset });
     }

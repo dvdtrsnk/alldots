@@ -170,9 +170,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except
   that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, clear the
   `occurrenceDate` of an item they make one (*The binding's sync*) and write that of an exception the provider set back
-  to its series (*Recurrence model*). Materialization copies the series' fields (not
-  invitations) under `pg_advisory_xact_lock('eventOccurrence:<tenant>:<seriesId>:<date>')` and the series row `FOR NO
-  KEY UPDATE`, and creates at most one item per occurrence: a sync that stores a provider's exception holds the series
+  to its series (below). Materialization copies the series' fields (not invitations) under
+  `pg_advisory_xact_lock('eventOccurrence:<tenant>:<seriesId>:<date>')` and the series row `FOR NO KEY UPDATE`, and
+  creates at most one item per occurrence: a sync that stores a provider's exception holds the series
   row too, so the day's item is looked for again once that row is locked. An occurrence of a series whose `cancelled` is
   set (*Calendar bindings*) is stored `cancelled` too. `POST
   /api/events/series/:seriesId/occurrences/:date` is idempotent (201 then 200).
@@ -718,17 +718,18 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     it takes the provider's fields, and that push is queued again.
   - A deletion of a bound remote event (a provider deletion, a `null` read after a full fetch that did not list it, or a
     cancellation the adapter reports as a deletion) seen through the `sourceOfTruth` binding, unless it is a move of a
-    series master or single Event (*A move between the source member's own calendars*), sets `cancelled` on its space
-    Event and, for a series master or a single Event, on the exceptions of its series too, ends every binding of the
-    Event (`state` `ended`) and deletes the states of the series. The Event is not trashed, keeps its edges, and no
+    series master or single Event (*A move between the source member's own calendars*) or the same pass brings a new
+    event with its UID in that calendar, which takes over the binding (*Pairing at the sync*), sets `cancelled` on its
+    space Event and, for a series master or a single Event, on the exceptions of its series too, ends every binding of
+    the Event (`state` `ended`) and deletes the states of the series. The Event is not trashed, keeps its edges, and no
     `calendar_event_cancelled` notice is written. The Event entry of the timeline then has the status `cancelled` and
     the feed writes `STATUS:CANCELLED`. A deleted exception is marked and its own state deleted; the bindings stay. An
     exception that is set back to its series (below) is not marked. An
     exception deleted together with its series cancels nothing by itself: the series' step decides, and deletes the
     exceptions' states also when the binding had ended meanwhile.
   - A deleted exception whose occurrence the provider's series and the space series both still have is set back to its
-    series (*Recurrence model*): in place of the cancellation its item takes the series' content and loses the state and
-    the push row. `alertMinutes`, `travelMinutes` and the members' own values stay as they are, and with
+    series (*Event series and occurrences*): in place of the cancellation its item takes the series' content and loses
+    the state and the push row. `alertMinutes`, `travelMinutes` and the members' own values stay as they are, and with
     `privateDetails` so do `description` and `url`.
   - The deletion of a series master or single Event holds the Event's `sourceOfTruth` rows, ended ones included, `FOR
     UPDATE` after the membership (`lockSourceRows`). A cancellation then locks the Event's other active bindings in id
@@ -955,7 +956,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   read, the calendar is stored without a sync token and a ctag, so the next pass fetches it in full again. Whether a
   deleted exception is set back to its series or cancelled is read from the series the fetch brought. When it brought
   none, or the exception's original day or the day it was moved to lies outside the window, the pass reads the series
-  with `getEvent` around these days, once a series (`readExceptionSeries`); a series that cannot be read counts as one without the day. Microsoft
+  with `getEvent` around these days, once a series (`readExceptionSeries`), and for a bound series that a new one with
+  its UID replaces the new one; a series that cannot be read counts as one without the day. Microsoft
   resets an exception to a plain occurrence of its series when the series changes: its adapter sends a live occurrence
   whose id is in `known` as an override with the series' content, in a full and an incremental fetch, which keeps its
   remote state; Google keeps such an instance as well. A cancelled one is
@@ -1074,14 +1076,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   merge moved it since the prepare step, ends the pass as superseded before the batch writes anything; the next pass
   applies the change to the space Event), deletes the bound states of its remote ids, which belong to bindings that
   ended, and applies the Events by `(calendar, remote_id)`: a deletion is trashed and its remote state deleted, or, for
-  an exception set back to its series (*Recurrence model*), written as the series' plain occurrence and reported as
-  changed; an Event
-  whose `base_snapshot` (fields, series, organizer, attendees, and the iCalendar UID, `SEQUENCE` and the account's own
-  answer where the provider reports them) equals the fetched one writes nothing, and only its remote state when its href
-  or etag changed; otherwise the fields the provider changed since the snapshot are written and other fields keep local
-  edits. The `exceptionDates` of a series are merged by day with the ones it holds, as in *Write-back*: a day whose
-  cancellation the provider refused is on them once its item was purged. Overrides follow their series (`seriesId`, `recurrenceId`).
-  A new override of an occurrence that already has a
+  an exception set back to its series (*Event series and occurrences*), written as the series' plain occurrence and
+  reported as changed; an Event whose `base_snapshot` (fields, series, organizer, attendees, and the iCalendar UID,
+  `SEQUENCE` and the account's own answer where the provider reports them) equals the fetched one writes nothing, and
+  only its remote state when its href or etag changed; otherwise the fields the provider changed since the snapshot are
+  written and other fields keep local edits. The `exceptionDates` of a series are merged by day with the ones it holds,
+  as in *Write-back*: a day whose cancellation the provider refused is on them once its item was purged. Overrides
+  follow their series (`seriesId`, `recurrenceId`). A new override of an occurrence that already has a
   live item here without a remote state (an event page made before the provider had one, or an earlier override set back
   to the series) takes over that item: the
   provider's fields are written onto it and its remote state stored, or, while its push is pending, only its remote
