@@ -213,9 +213,9 @@ export interface CalendarSyncAdapter {
   deleteEvent(calendar: RemoteCalendar, event: RemoteEventRef, signal: AbortSignal): Promise<void>;
   /**
    * The provider's current version of one Event. `null` only when the provider answers that it no longer has the Event
-   * or that it is cancelled, for an exception also when its series is gone or cancelled: callers take it for a deletion.
-   * A version the adapter cannot read throws the provider error `invalidResponse`. `window` bounds only the exception
-   * dates of a series master; an Event outside it is answered like any other.
+   * or that it is cancelled, for an exception also when its series is gone, cancelled or no longer a series: callers
+   * take it for a deletion. A version the adapter cannot read throws the provider error `invalidResponse`. `window`
+   * bounds only the exception dates of a series master; an Event outside it is answered like any other.
    */
   getEvent(
     calendar: RemoteCalendar,
