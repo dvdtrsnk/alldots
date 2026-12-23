@@ -29,6 +29,25 @@ final class RecordingEditsTests: XCTestCase {
         XCTAssertEqual(draft.text, "Write")
     }
 
+    func testAddingATaskWaitsForItsEndAndTellsARefusal() async {
+        for refused in ["Call Eva", nil] {
+            let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content, working: true))
+            let store = MeetingStore(model)
+            var isOver = false
+            let adding = Task { @MainActor in
+                let title = await store.addTask("Call Eva")
+                isOver = true
+                return title
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(model.actions, [.addTask(title: "Call Eva")])
+            XCTAssertFalse(isOver, "the change still runs")
+            model.publish(MeetingState(phase: .content, refusedTask: refused))
+            let title = await adding.value
+            XCTAssertEqual(title, refused)
+        }
+    }
+
     func testABlankTaskIsNotSentAndStays() {
         var draft = MeetingTaskDraft()
         draft.text = "  "

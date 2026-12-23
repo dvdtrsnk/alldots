@@ -47,10 +47,7 @@ private extension SempStatusPage {
     func send(_ action: SempStatusAction) {
         switch action {
         case .fix(let issueId):
-            store.write(action) { state in
-                // An issue that is not listed tells nothing about its request.
-                state.issues.first { $0.id == issueId }?.busy ?? true
-            }
+            store.write(action) { $0.issues.isFixing(issueId) }
         case .retry, .open, .toggleHistory: store.send(action)
         }
     }

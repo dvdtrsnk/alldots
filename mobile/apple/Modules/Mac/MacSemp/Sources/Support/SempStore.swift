@@ -25,3 +25,10 @@ extension [SempApprovalItem] {
         first { $0.id == id }?.isSendingDecision ?? true
     }
 }
+
+// MARK: - Fixes
+extension [SempIssue] {
+
+    /// Whether the fix of `id` is still on its way, also when the list does not have the problem at the moment.
+    func isFixing(_ id: String) -> Bool { first { $0.id == id }?.busy ?? true }
+}

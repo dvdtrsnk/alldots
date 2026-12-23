@@ -60,13 +60,8 @@ private extension MeetingTasks {
     /// text stays until it is over.
     func add() {
         guard !store.currentState.working, let title = draft.send() else { return }
-        store.write(.addTask(title: title))
         isTyping = true
-        Task { @MainActor in
-            // The change is in `currentState` as soon as it is sent, and its requests end by their time limit.
-            while store.currentState.working { try? await Task.sleep(for: .milliseconds(50)) }
-            draft.takeBack(store.currentState.refusedTask)
-        }
+        Task { @MainActor in draft.takeBack(await store.addTask(title)) }
     }
 
     var note: String {

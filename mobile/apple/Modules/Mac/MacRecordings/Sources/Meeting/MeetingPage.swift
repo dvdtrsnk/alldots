@@ -250,6 +250,14 @@ extension ScreenStore where State == MeetingState, Action == MeetingAction {
     func write(_ action: MeetingAction) {
         send(action) { $0.working }
     }
+
+    /// Adds a task and waits until that is over, which the time limit of its requests ends. The title when it was
+    /// refused, nil when the task was added.
+    func addTask(_ title: String) async -> String? {
+        write(.addTask(title: title))
+        repeat { try? await Task.sleep(for: .milliseconds(50)) } while currentState.working
+        return currentState.refusedTask
+    }
 }
 
 /// The heading of a part of the page.

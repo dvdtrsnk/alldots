@@ -113,6 +113,17 @@ final class SempEffectsTests: XCTestCase {
         XCTAssertTrue([SempApprovalItem]().isSendingDecision(on: "a1"), "another tab does not list it")
     }
 
+    func testAFixIsKeptUntilItsProblemSaysItIsOver() {
+        for isBusy in [true, false] {
+            let issue = SempIssue(
+                id: "i", category: "c", critical: false, title: "T", text: "", since: nil, mergedCount: 1,
+                projectName: nil, fix: nil, link: nil, busy: isBusy, fixFailed: false
+            )
+            XCTAssertEqual([issue].isFixing("i"), isBusy)
+        }
+        XCTAssertTrue([SempIssue]().isFixing("i"), "a list that is read again does not have it")
+    }
+
     func testAWriteOutlivesThePageForAsLongAsARequestMayTake() async throws {
         let model = ScriptedSempApprovalsScreenModel(state: SempApprovalsState(phase: .ready))
         var store: ScreenStore<SempApprovalsState, SempApprovalsAction, SempApprovalsEffect>? = ScreenStore(model)
