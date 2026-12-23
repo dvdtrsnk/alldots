@@ -45,6 +45,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             problemFailure: nil,
             caret: nil,
             caretRequest: 0,
+            caretMark: .code,
             maxIndent: 3,
             canUndo: true,
             canRedo: false,
@@ -57,6 +58,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         )
         let shown = SharedNoteEditorScreenModel.state(state)
         XCTAssertEqual(shown.maxIndent, 3)
+        XCTAssertEqual(shown.caretMark, .code)
         XCTAssertTrue(shown.canUndo)
         XCTAssertFalse(shown.canRedo)
         XCTAssertEqual(shown.path, [
@@ -109,6 +111,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             isCode: true
         )
         XCTAssertTrue(NoteEditorBlock(code).isCode)
+        XCTAssertEqual(NoteEditorBlock(code).shared, code)
         XCTAssertFalse(NoteEditorBlock(block.shared).isCode)
         XCTAssertFalse(try XCTUnwrap(actions[1] as? SharedSDK.NoteEditorActionSetRuns).appliesPrefix)
         XCTAssertTrue(actions[2] is SharedSDK.NoteEditorActionUndo)

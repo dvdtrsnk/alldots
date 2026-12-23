@@ -105,6 +105,18 @@ object NoteTyping {
         }
     }
 
+    /**
+     * Three back quotes typed as all the text of a text block make it code: they go, and what is typed next is code.
+     * `null` when [blockId] holds anything else.
+     */
+    fun startCode(blocks: List<NoteBlock>, blockId: String): NoteChange? {
+        val index = blocks.indexOfFirst { it.id == blockId }
+        val block = blocks.getOrNull(index)?.takeIf { it.type == PageBlockType.TEXT && it.plainText == CODE_FENCE }
+        return block?.let { NoteChange(blocks.replacing(index, it.copy(runs = emptyList())), NoteCaret(blockId, 0)) }
+    }
+
+    private const val CODE_FENCE = "```"
+
     private val PREFIXES: List<Pair<String, PageBlockType>> = listOf(
         "### " to PageBlockType.H3,
         "## " to PageBlockType.H2,

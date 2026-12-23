@@ -19,7 +19,8 @@ import cz.alldots.app.domain.note.NoteWords
 
 /**
  * What an editing action does to the blocks: the blocks after it, whether the cursor moves (and where; `null` ends
- * editing) and a format waiting for the next typed text. [typed] is the note as it was typed, before its Markdown
+ * editing) and a format waiting for the next typed text: [pendingMark] switches it where the cursor stands, [caretMark] is the one
+ * the text typed where the cursor went has. [typed] is the note as it was typed, before its Markdown
  * prefix or marks made [blocks] of it: undo takes back the two one after the other. The document rules are the
  * domain's; this only routes.
  */
@@ -28,6 +29,7 @@ internal data class NoteReduction(
     val movesCaret: Boolean = false,
     val caret: NoteCaret? = null,
     val pendingMark: NoteEditorMark? = null,
+    val caretMark: NoteEditorMark? = null,
     val typed: List<NoteBlock>? = null,
 )
 
@@ -125,7 +127,7 @@ internal object NoteEditorReducer {
 
     /**
      * The typed text; a Markdown prefix at the start of a text block then turns it into its type, and a closing mark
-     * formats the stretch it ends.
+     * formats the stretch it ends. An editor in which marks close also makes a block code by three back quotes.
      */
     private fun setRuns(blocks: List<NoteBlock>, action: NoteEditorAction.SetRuns): NoteReduction {
         val runs = action.runs.map { it.toDomain() }
@@ -136,6 +138,8 @@ internal object NoteEditorReducer {
         val prefixed = if (action.appliesPrefix) NoteTyping.applyPrefix(typed, action.blockId) else null
         // The cursor counts in the text as it was typed, not in one a change from elsewhere was merged into.
         val closing = action.closesMarkAt?.takeIf { merged == runs }
+        val code = closing?.let { NoteTyping.startCode(typed, action.blockId) }
+        if (code != null) return code.moved().copy(typed = typed, caretMark = NoteEditorMark.CODE)
         val marked = prefixed ?: closing?.let { NoteInlineMarks.close(typed, NoteCaret(action.blockId, it)) }
         return marked?.moved()?.copy(typed = typed) ?: NoteReduction(typed)
     }

@@ -237,6 +237,7 @@ class InternetAccountViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(listOf("m1"), boxes.remove.asked)
         assertEquals(listOf<InternetAccountEffect>(InternetAccountEffect.Removed), effects)
+        assertEquals(InternetAccountRemovalPhase.IDLE, vm.state.value.removal)
         vm.close()
     }
 

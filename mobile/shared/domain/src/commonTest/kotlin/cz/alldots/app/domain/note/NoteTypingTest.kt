@@ -160,4 +160,12 @@ class NoteTypingTest {
         assertEquals(PageBlockType.TODO, once[1].type)
         assertFalse(once[1].done)
     }
+
+    @Test fun `three back quotes are code only as all the text of a text block`() {
+        val change = NoteTyping.startCode(listOf(block("a", "```")), "a")
+        assertEquals("", change?.blocks?.single()?.plainText)
+        assertEquals(NoteCaret("a", 0), change?.caret)
+        assertNull(NoteTyping.startCode(listOf(block("a", "```x")), "a"))
+        assertNull(NoteTyping.startCode(listOf(block("a", "```", PageBlockType.BULLET)), "a"))
+    }
 }

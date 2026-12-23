@@ -119,6 +119,7 @@ class CalendarListViewModel internal constructor(
                 is RepositoryResult.Content -> {
                     val hasAccounts = result.value.any { it.kind == CalendarKind.ACCOUNT }
                     val known = if (hasAccounts) accounts.accountsOrNone() else null
+                    writes.follow(result.value, repository::lastingId)
                     ensureActive()
                     show(result.value, known)
                 }
@@ -135,7 +136,6 @@ class CalendarListViewModel internal constructor(
     }
 
     private fun show(calendars: List<CalendarInfo>, known: List<InternetAccount>?) {
-        writes.follow(before = infos, after = calendars)
         infos = calendars
         update {
             it.copy(
@@ -183,8 +183,8 @@ class CalendarListViewModel internal constructor(
         val id = writes.idOf(calendarId)
         val calendar = infos.withId(id)
         if (calendar == null || calendar.kind != CalendarKind.OWN || calendar.isDefault) return
-        job?.cancel()
-        job = viewModelScope.launch {
+        writes.asks()
+        viewModelScope.launch {
             val result = guarded { repository.cancellationImpact(id) }
             ensureActive()
             when (result) {
@@ -196,6 +196,7 @@ class CalendarListViewModel internal constructor(
                 is RepositoryResult.Failure -> failed(result.kind)
                 null -> failed(null)
             }
+            writes.answered()
         }
     }
 

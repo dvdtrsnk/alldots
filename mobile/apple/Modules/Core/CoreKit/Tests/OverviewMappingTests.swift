@@ -247,8 +247,7 @@ final class OverviewMappingTests: XCTestCase {
             itemId: "j1",
             threadId: nil,
             databaseKey: "journal",
-            journalType: "day",
-            journalPeriod: "2026-10-16"
+            journalPage: SharedSDK.JournalPageRef(kind: .day, period: "2026-10-16")
         )
         XCTAssertEqual(
             SharedSearchScreenModel.effect(effect),
@@ -257,8 +256,7 @@ final class OverviewMappingTests: XCTestCase {
                 itemId: "j1",
                 threadId: nil,
                 databaseKey: "journal",
-                journalType: "day",
-                journalPeriod: "2026-10-16"
+                journalPage: JournalPageRef(kind: .day, period: "2026-10-16")
             )
         )
     }

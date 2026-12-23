@@ -98,7 +98,7 @@ class HomeSDKTest {
         val statuses = sync.statusViewModel() to sync.statusViewModel()
         runCurrent()
         assertNotSame(statuses.first, statuses.second)
-        assertEquals(SyncStatusState(offline = false, waiting = 0, failed = 0), statuses.first.state.value)
+        assertEquals(SyncStatusState(known = true), statuses.first.state.value)
         listOf(statuses.first, statuses.second).forEach { it.close() }
     }
 

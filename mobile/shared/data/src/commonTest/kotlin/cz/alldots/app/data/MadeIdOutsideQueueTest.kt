@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.CalendarChanges
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -101,5 +102,14 @@ class MadeIdOutsideQueueTest {
         val made = created(api, head = 1.seconds)
         api.upload("/api/files", RawBody("text/plain", byteArrayOf(1)), listOf(ATTACHED_ITEM to made))
         assertEquals(listOf<String?>(SERVER_ID), attachedTo)
+    }
+
+    @Test fun `a calendar added on the device has the id of the server once it was created`() = runTest {
+        val api = api()
+        val catalog = HttpCalendarCatalogRepository(api, CalendarChanges())
+        val made = created(api, head = Duration.ZERO)
+        assertEquals(made, catalog.lastingId(made))
+        advanceTimeBy(1.seconds)
+        assertEquals(SERVER_ID, catalog.lastingId(made))
     }
 }

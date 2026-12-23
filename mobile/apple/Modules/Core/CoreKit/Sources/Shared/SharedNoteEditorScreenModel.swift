@@ -58,6 +58,7 @@ extension SharedNoteEditorScreenModel {
             problem: NoteEditorProblem(state.problem, failure: state.problemFailure),
             caret: state.caret.map { NoteEditorCaret(blockId: $0.blockId, offset: Int($0.offset)) },
             caretRequest: Int(state.caretRequest),
+            caretMark: state.caretMark.map(NoteEditorMark.init),
             maxIndent: Int(state.maxIndent),
             canUndo: state.canUndo,
             canRedo: state.canRedo,

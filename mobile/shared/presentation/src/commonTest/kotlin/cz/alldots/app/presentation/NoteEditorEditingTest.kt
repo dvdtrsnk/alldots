@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -214,6 +215,43 @@ class NoteEditorEditingTest : NoteEditorTest() {
         vm.onAction(NoteEditorAction.Delete(listOf(vm.block(0).id)))
         assertEquals(listOf(NoteEditorBlockType.TEXT), vm.state.value.blocks.map { it.type })
         assertEquals(listOf(""), vm.texts())
+        vm.close()
+    }
+
+    @Test fun `three back quotes typed into an empty block make what is typed next code`() = runTest(dispatcher) {
+        val vm = loaded()
+        val id = vm.block(1).id
+        val fence = listOf(NoteEditorRun("```"))
+        vm.onAction(NoteEditorAction.SetRuns(id, fence, appliesPrefix = false))
+        assertEquals("```", vm.texts()[1])
+        vm.onAction(NoteEditorAction.SetRuns(id, fence, appliesPrefix = false, closesMarkAt = 3))
+        runCurrent()
+        assertEquals("", vm.texts()[1])
+        assertEquals(NoteEditorCaret(id, 0), vm.state.value.caret)
+        assertEquals(NoteEditorMark.CODE, vm.state.value.caretMark)
+        vm.onAction(NoteEditorAction.SetRuns(id, listOf(NoteEditorRun("let a", code = true)), appliesPrefix = false))
+        assertTrue(vm.block(1).isCode)
+        vm.onAction(NoteEditorAction.SetRuns(id, listOf(NoteEditorRun("a"), NoteEditorRun("b", code = true))))
+        assertFalse(vm.block(1).isCode)
+        vm.close()
+    }
+
+    @Test fun `text moved to another block goes there as one edit`() = runTest(dispatcher) {
+        val vm = loaded()
+        val (from, to) = vm.block(1).id to vm.block(3).id
+        val moved = vm.block(1).copy(runs = listOf(NoteEditorRun("First ")))
+        vm.onAction(
+            NoteEditorAction.MoveRange(
+                NoteEditorCaret(from, 0),
+                NoteEditorCaret(from, 6),
+                NoteEditorCaret(to, 3),
+                listOf(moved),
+            ),
+        )
+        assertEquals(listOf("Plan", "idea", "one", "twoFirst "), vm.texts())
+        assertEquals(to, vm.state.value.caret?.blockId)
+        vm.onAction(NoteEditorAction.Undo)
+        assertEquals(listOf("Plan", "First idea", "one", "two"), vm.texts())
         vm.close()
     }
 }

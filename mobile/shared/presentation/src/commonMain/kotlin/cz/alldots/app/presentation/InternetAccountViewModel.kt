@@ -239,6 +239,7 @@ class InternetAccountViewModel internal constructor(
                 val result = mailAttempt { mailboxes.remove(accountId) }
                 ensureActive()
                 if (result is RepositoryResult.Content) {
+                    update { it.copy(removal = InternetAccountRemovalPhase.IDLE, impact = null) }
                     emit(InternetAccountEffect.Removed)
                 } else {
                     update { it.copy(removal = InternetAccountRemovalPhase.CONFIRMING, actionFailed = true) }

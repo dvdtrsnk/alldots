@@ -31,14 +31,14 @@ internal class CollectionTreeFlow(
 ) {
     private val moveProject = MoveProject(writes)
     private var expanded: Set<String> = emptySet()
-    private var seeded = false
+    private var parents: Set<String> = emptySet()
     private var picker: Pair<String, String>? = null
     private var refusal: ProjectTreeRefusal? = null
 
     /** Forgets what the person opened and closed: the next tree starts open again. */
     fun reset() {
         expanded = emptySet()
-        seeded = false
+        parents = emptySet()
         picker = null
         refusal = null
     }
@@ -71,10 +71,9 @@ internal class CollectionTreeFlow(
         status: CollectionProperty?,
     ): List<CollectionSection> {
         val context = now.projects ?: return sections
-        if (!seeded) {
-            expanded = context.tree.ids.filterTo(mutableSetOf()) { context.tree.childrenOf(it).isNotEmpty() }
-            seeded = true
-        }
+        val nowParents = context.tree.ids.filterTo(mutableSetOf()) { context.tree.childrenOf(it).isNotEmpty() }
+        expanded = expanded + (nowParents - parents)
+        parents = nowParents
         return nestSections(sections, now.opened.database, context, now.items, expanded, status)
     }
 

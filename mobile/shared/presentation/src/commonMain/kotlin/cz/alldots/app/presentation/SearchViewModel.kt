@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SearchGroupType
+import cz.alldots.app.domain.JournalPeriodType
 import cz.alldots.app.domain.RecentSearches
 import cz.alldots.app.domain.RememberRecentSearch
 import cz.alldots.app.domain.RepositoryResult
@@ -61,8 +62,7 @@ class SearchViewModel internal constructor(
                 itemId = result.itemId,
                 threadId = result.threadId,
                 databaseKey = result.databaseKey,
-                journalType = result.journalType,
-                journalPeriod = result.journalPeriod,
+                journalPage = result.journalPage(),
             ),
         )
     }
@@ -89,6 +89,12 @@ class SearchViewModel internal constructor(
             update { it.after(result) }
         }
     }
+}
+
+/** The page of the diary this result is, `null` for any other. */
+private fun SearchResultItem.journalPage(): JournalPageRef? {
+    val type = JournalPeriodType.entries.firstOrNull { it.wireName == journalType } ?: return null
+    return journalPeriod?.let { JournalPageRef(type.toKind(), it) }
 }
 
 private fun SearchState.after(result: RepositoryResult<List<SearchGroup>>?): SearchState = when (result) {

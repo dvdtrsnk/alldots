@@ -28,17 +28,11 @@ enum NoteTextChange: Equatable {
         let removed = before.count - prefix - suffix
         let inserted = String(decoding: after[prefix..<(after.count - suffix)], as: UTF16.self)
         if inserted == "\n", removed == 0 { return softBreak ? .typed : .enter(offset: prefix) }
-        if removed > 0, isAddress(inserted) { return .linked(start: prefix, end: prefix + removed, address: inserted) }
+        if removed > 0, NotePastedText.isWebAddress(inserted) {
+            return .linked(start: prefix, end: prefix + removed, address: inserted)
+        }
         // Fast typing arrives several characters at once, so only lines put in at once are read as a paste.
         if inserted.contains("\n") { return .inserted(offset: prefix, removed: removed, text: inserted) }
         return .typed
-    }
-
-    /// Whether `text` is one web address and nothing else.
-    static func isAddress(_ text: String) -> Bool {
-        guard !text.contains(where: \.isWhitespace), let url = URL(string: text), let scheme = url.scheme else {
-            return false
-        }
-        return ["http", "https"].contains(scheme.lowercased()) && url.host() != nil
     }
 }

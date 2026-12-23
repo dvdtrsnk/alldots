@@ -24,5 +24,9 @@ object NoteWords {
         return if (SCHEME.containsMatchIn(trimmed)) trimmed else "https://$trimmed"
     }
 
+    /** Whether [text] is one web address and nothing else, as one pasted to make a link. */
+    fun isWebAddress(text: String): Boolean = WEB_ADDRESS.matches(text)
+
+    private val WEB_ADDRESS = Regex("https?://[^\\s/?#:@]\\S*", RegexOption.IGNORE_CASE)
     private val SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
 }

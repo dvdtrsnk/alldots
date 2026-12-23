@@ -320,6 +320,7 @@ class CalendarListViewModelTest : MainDispatcherTest() {
             act(vm, CalendarListAction.Add("Trips"))
             assertEquals("new-cal", vm.state.value.detailId)
             catalog.calendars = catalog.calendars.map { if (it.id == "new-cal") it.copy(id = "lasting") else it }
+            catalog.lasting["new-cal"] = "lasting"
             sync.raise(setOf(SyncTopic.CALENDAR))
             runCurrent()
             assertEquals("lasting", vm.state.value.detailId)
@@ -333,11 +334,47 @@ class CalendarListViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `an added calendar that is gone does not pass its id to an older or another kind of calendar`() =
+    @Test fun `each of the calendars added offline keeps its own changes`() = runTest(dispatcher) {
+        val vm = loaded()
+        act(vm, CalendarListAction.Add("Trips"))
+        catalog.calendars = catalog.calendars.map { if (it.id == "new-cal") it.copy(id = "first") else it }
+        act(vm, CalendarListAction.Add("Garden"))
+        catalog.lasting += listOf("first" to "l1", "new-cal" to "l2")
+        catalog.calendars = catalog.calendars.map { it.copy(id = catalog.lasting[it.id] ?: it.id) }.reversed()
+        sync.raise(setOf(SyncTopic.CALENDAR))
+        runCurrent()
+        act(vm, CalendarListAction.Change.Rename("new-cal", "Yard"))
+        assertEquals("edit l2 Yard null null null", catalog.calls.last { it != "list" })
+        vm.close()
+    }
+
+    @Test fun `a change made while a deletion asks what it cancels waits for the answer`() = runTest(dispatcher) {
+        val vm = loaded()
+        val writing = CompletableDeferred<Unit>()
+        val asking = CompletableDeferred<Unit>()
+        catalog.writeGate = writing
+        catalog.impactGate = asking
+        act(vm, CalendarListAction.Change.ToggleHidden("work"))
+        act(vm, CalendarListAction.RequestDelete("work"))
+        act(vm, CalendarListAction.Change.Rename("personal", "Mine"))
+        writing.complete(Unit)
+        runCurrent()
+        sync.raise(setOf(SyncTopic.CALENDAR))
+        runCurrent()
+        assertTrue("impact work" in catalog.calls)
+        assertTrue(catalog.calls.none { "Mine" in it })
+        asking.complete(Unit)
+        runCurrent()
+        assertEquals("work", vm.state.value.impact?.calendarId)
+        assertTrue("edit personal Mine null null null" in catalog.calls)
+        vm.close()
+    }
+
+    @Test fun `an added calendar that is gone does not pass its id to another calendar`() =
         runTest(dispatcher) {
             val vm = loaded()
             act(vm, CalendarListAction.Add("Trips"))
-            catalog.calendars = catalog.calendars.filter { it.id != "new-cal" } + accountCalendar("g1", "m1")
+            catalog.calendars = catalog.calendars.filter { it.id != "new-cal" } + calendarInfo("other")
             sync.raise(setOf(SyncTopic.CALENDAR))
             runCurrent()
             assertNull(vm.state.value.detailId)

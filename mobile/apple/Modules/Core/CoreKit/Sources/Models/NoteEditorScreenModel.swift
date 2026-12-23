@@ -157,6 +157,8 @@ public struct NoteEditorState: Equatable, Sendable {
     public var problem: NoteEditorProblem?
     public var caret: NoteEditorCaret?
     public var caretRequest: Int
+    /// The format of what is typed next where `caret` went, for a line just made code.
+    public var caretMark: NoteEditorMark?
     /// The deepest indent a block may have.
     public var maxIndent: Int
     /// Whether `undo` has an edit of this editor to take back, and `redo` one to repeat.
@@ -177,6 +179,7 @@ public struct NoteEditorState: Equatable, Sendable {
         problem: NoteEditorProblem? = nil,
         caret: NoteEditorCaret? = nil,
         caretRequest: Int = 0,
+        caretMark: NoteEditorMark? = nil,
         maxIndent: Int,
         canUndo: Bool = false,
         canRedo: Bool = false,
@@ -193,6 +196,7 @@ public struct NoteEditorState: Equatable, Sendable {
         self.problem = problem
         self.caret = caret
         self.caretRequest = caretRequest
+        self.caretMark = caretMark
         self.maxIndent = maxIndent
         self.canUndo = canUndo
         self.canRedo = canRedo
