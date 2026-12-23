@@ -9,7 +9,10 @@ import cz.alldots.app.domain.sempTaskCanRun
 
 enum class SempAgentPhase { LOADING, READY, ERROR }
 
-/** Where the saving of the instructions stands. [CONFLICT] is a save that met newer instructions and took them. */
+/**
+ * Where the saving of the instructions stands. [CONFLICT] is a save that met newer instructions: they are on the page,
+ * and what was typed gave way to them where they changed the same part.
+ */
 enum class SempSaveState { IDLE, SAVING, SAVED, FAILED, CONFLICT }
 
 /** The four parts of the project's instructions (AGENT.md). */

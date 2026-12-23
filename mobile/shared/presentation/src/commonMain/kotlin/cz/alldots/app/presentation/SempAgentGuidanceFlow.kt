@@ -30,8 +30,8 @@ internal class SempAgentGuidanceFlow(
         private set
     private var unsaved: SempGuidance? = null
 
-    /** Something typed gave way to a newer version, which the page says once nothing waits to be saved. */
-    private var lost = false
+    /** The running write met newer instructions, or a typed part gave way; the page says so once all is saved. */
+    private var conflicted = false
     private var finding: SempDriftFinding? = null
     private var writing: Job? = null
 
@@ -61,7 +61,7 @@ internal class SempAgentGuidanceFlow(
         val base = unsaved ?: document?.guidance ?: return
         val changed = base.with(section, text)
         if (changed == base) return
-        if (unsaved == null) lost = false
+        if (unsaved == null && writing?.isActive != true) conflicted = false
         unsaved = changed
         if (mayEdit()) retry() else saveFailed()
     }
@@ -84,6 +84,7 @@ internal class SempAgentGuidanceFlow(
             SempDriftAnswer.FORBID -> SempDriftChoice.FORBID
             SempDriftAnswer.DISMISS -> SempDriftChoice.DISMISS
         }
+        conflicted = false
         write {
             send(current, choice)
             if (unsaved == null || mayEdit()) sendUnsaved() else saveFailed()
@@ -95,60 +96,52 @@ internal class SempAgentGuidanceFlow(
         writing = host.scope.launch { work() }
     }
 
-    /**
-     * Sends the answer and takes the version it gave. The parts typed meanwhile move onto that version; one that the
-     * version changed too gives way to it, as in a save that meets newer instructions.
-     */
     private suspend fun send(answered: SempDriftFinding, choice: SempDriftChoice) {
         val result = guarded { edit.resolveDrift(projectId, answered, choice, document?.updatedAt) }
         currentCoroutineContext().ensureActive()
         val content = (result as? RepositoryResult.Content)?.value
         if (content is SempGuidanceSave.Saved && finding?.id == answered.id) finding = null
         count.add()
-        content?.document()?.let { newer ->
-            val moved = document?.let { unsaved?.rebased(from = it.guidance, onto = newer.guidance) }
-            lost = moved?.lost == true
-            unsaved = moved?.guidance?.takeIf { it != newer.guidance }
-            document = newer
-        }
+        content?.let { take(it, sent = null) }
         host.update {
             val shown = it.copy(finding = finding?.toFinding(), changeFailed = it.changeFailed || content == null)
-            if (unsaved != null) shown else shown.answered(content, document, lost)
+            if (unsaved != null) shown else shown.answered(content, document, conflicted)
         }
     }
 
     private suspend fun sendUnsaved() {
-        var pending = unsaved
-        while (pending != null) {
-            val sending: SempGuidance = pending
-            val result = guarded { edit.saveGuidance(projectId, sending, document?.updatedAt) }
+        var sending = unsaved
+        while (sending != null) {
+            val sent: SempGuidance = sending
+            val result = guarded { edit.saveGuidance(projectId, sent, document?.updatedAt) }
             currentCoroutineContext().ensureActive()
-            pending = if (settle(sending, result)) unsaved else null
+            val content = (result as? RepositoryResult.Content)?.value ?: return saveFailed()
+            take(content, sent)
+            host.update {
+                if (unsaved == null) {
+                    it.answered(content, document, conflicted)
+                } else {
+                    it.copy(saveState = SempSaveState.SAVING)
+                }
+            }
+            sending = unsaved
         }
     }
 
     /**
-     * Takes the answer of a save; `false` when saving has to stop. A save that met newer instructions gives way to them,
-     * and a part typed since it was sent moves onto them.
+     * Takes the version the server answered a write with; [sent] is what a save sent. When the version holds more than
+     * what was sent, each part that waits to be saved moves onto it, and one that the version changed too gives way.
      */
-    private fun settle(sent: SempGuidance, result: RepositoryResult<SempGuidanceSave>?): Boolean {
-        val content = (result as? RepositoryResult.Content)?.value
-        if (content == null) {
-            saveFailed()
-            return false
-        }
+    private fun take(content: SempGuidanceSave, sent: SempGuidance?) {
         val newer = content.document()
-        if (content is SempGuidanceSave.Conflict) {
-            lost = true
-            unsaved = unsaved?.rebased(from = sent, onto = newer.guidance)?.guidance?.takeIf { it != newer.guidance }
-        } else if (unsaved == sent) {
-            unsaved = null
+        if (sent != null && content is SempGuidanceSave.Saved) {
+            if (unsaved == sent) unsaved = null
+        } else {
+            val moved = document?.let { unsaved?.rebased(from = it.guidance, onto = newer.guidance) }
+            if (content is SempGuidanceSave.Conflict || moved?.lost == true) conflicted = true
+            unsaved = moved?.guidance?.takeIf { it != newer.guidance }
         }
         document = newer
-        host.update {
-            if (unsaved == null) it.answered(content, document, lost) else it.copy(saveState = SempSaveState.SAVING)
-        }
-        return unsaved != null
     }
 
     private fun saveFailed() = host.update {
@@ -161,16 +154,16 @@ private fun SempGuidanceSave.document(): SempGuidanceDocument = when (this) {
     is SempGuidanceSave.Conflict -> current
 }
 
-/** This state after a write that [content] answered, which left the page at [document], with a typed part [lost]. */
+/** This state after a write that [content] answered, which left the page at [document]. */
 private fun SempProjectAgentState.answered(
     content: SempGuidanceSave?,
     document: SempGuidanceDocument?,
-    lost: Boolean,
+    conflicted: Boolean,
 ) = copy(
-    saveState = when (content) {
-        is SempGuidanceSave.Saved -> if (lost) SempSaveState.CONFLICT else SempSaveState.SAVED
-        is SempGuidanceSave.Conflict -> SempSaveState.CONFLICT
-        null -> SempSaveState.IDLE
+    saveState = when {
+        content == null -> SempSaveState.IDLE
+        conflicted -> SempSaveState.CONFLICT
+        else -> SempSaveState.SAVED
     },
     sections = document?.guidance?.toSections() ?: sections,
 )

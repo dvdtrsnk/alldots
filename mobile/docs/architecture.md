@@ -988,10 +988,11 @@ typed outlasts their right to edit: a form that is open stays until they close i
 stay on the page, marked as not saved, so that both can be copied. A switch of the page changes at once; the writes of
 one switch go out one after another (`SwitchWrites`), and a list read while a write ended is read again (`WriteCount`).
 Saving the instructions and answering a finding both give them a new version, so `SempAgentGuidanceFlow` runs one at a
-time. A part left during an answer is saved after it, over the version the answer gave; a part that the answer changed
-too gives way to it, which the page shows as a conflict; and after an answer that failed the part is saved over the
-version it was written over. A save that met newer instructions gives way to them, and a part typed since it was sent is
-saved over them. A finding is answered only while no instructions wait to be saved
+time; a part left meanwhile waits. When a write comes back with instructions that hold more than what was sent (the line
+an answer added, or a change of another member), each part that waits to be saved, also the one just refused, is saved
+over them; only a part that they changed too gives way. The page then shows the newer instructions, and `CONFLICT` when
+they came from elsewhere or a typed part gave way. After a write that failed, a part is saved over the version it was
+written over. A finding is answered only while no instructions wait to be saved
 (`SempProjectAgentState.canAnswerFinding`).
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and

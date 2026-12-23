@@ -323,8 +323,9 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
 
                 assertEquals(saved, fake.saves.single())
                 assertEquals(saved.first.toSections(), vm.state.value.sections)
-                assertEquals(SempSaveState.SAVED, vm.state.value.saveState)
-                assertEquals(answer != null, vm.state.value.canAnswerFinding)
+                val conflicted = answer is SempGuidanceSave.Conflict
+                assertEquals(if (conflicted) SempSaveState.CONFLICT else SempSaveState.SAVED, vm.state.value.saveState)
+                assertEquals(conflicted, vm.state.value.canAnswerFinding)
                 vm.close()
             }
         }
@@ -442,14 +443,16 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a part typed during a save that met newer instructions is saved over them unless they changed it`() =
+    @Test fun `a typed part is saved over newer instructions a save met unless they changed it`() =
         runTest(dispatcher) {
-            val newer = SempGuidance("Newer", "- read", "", "Czech")
+            val help = SempGuidance("Help", "- read", "", "Czech")
             val cases = listOf(
-                SempSection.GENERAL to newer.copy(general = "Later"),
-                SempSection.PURPOSE to newer,
+                Triple(SempSection.GENERAL, help.copy(purpose = "Newer"), help.copy("Newer", general = "Later")),
+                Triple(SempSection.PURPOSE, help.copy(purpose = "Newer"), help.copy("Newer")),
+                Triple(SempSection.PURPOSE, help.copy(general = "Theirs"), help.copy("Later", general = "Theirs")),
+                Triple(null, help.copy(general = "Theirs"), help.copy("Mine", general = "Theirs")),
             )
-            for ((section, shown) in cases) {
+            for ((section, newer, shown) in cases) {
                 val fake = FakeSempProjectAgentRepository()
                 val save = CompletableDeferred<RepositoryResult<SempGuidanceSave>>()
                 fake.heldSaves += save
@@ -457,7 +460,7 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
                 runCurrent()
                 vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
                 runCurrent()
-                vm.onAction(SempProjectAgentAction.SaveSection(section, "Later"))
+                section?.let { vm.onAction(SempProjectAgentAction.SaveSection(it, "Later")) }
 
                 save.complete(RepositoryResult.Content(SempGuidanceSave.Conflict(SempGuidanceDocument(newer, "v7"))))
                 runCurrent()
