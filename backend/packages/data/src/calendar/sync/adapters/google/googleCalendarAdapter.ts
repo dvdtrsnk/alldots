@@ -434,7 +434,8 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
 
   /**
    * A cancelled event, or one Google no longer has, is `null`; one whose times cannot be read is `invalidResponse`. An
-   * override is read with its series' zone.
+   * override is read with its series' zone. Its own status decides, not its master's: a guest invited to one occurrence
+   * has it without the series.
    */
   async getEvent(
     calendar: RemoteCalendar,

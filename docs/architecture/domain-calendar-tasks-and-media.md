@@ -827,8 +827,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   only an unusable page envelope fails the pass. A full fetch then treats a stored copy of a left-out Event as one the
   provider no longer lists. Reading one Event (`getEvent`) fails as `invalidResponse` instead: its `null` means only
   that the provider no longer has the Event or has it cancelled (for an exception also that its series is gone, cancelled
-  or no longer a series), since a push lets that deletion win. The sync window does not bound the answer: an Event
-  outside it is read like any other, and only the exception dates of a series master are the window's.
+  or no longer a series), since a push lets that deletion win. An exception Google itself still answers is live there
+  also without its series, which a guest invited to one occurrence does not have. The sync window does not bound the
+  answer: an Event outside it is read like any other, and only the exception dates of a series master are the window's.
 - **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
   reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph

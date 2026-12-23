@@ -1096,6 +1096,19 @@ describe("Google Calendar adapter", () => {
         expect((await fetch()).upserts.map(({ remoteId }) => remoteId)).toEqual(["standup"]);
       });
 
+      it.each<[string, Reply]>([
+        ["is gone", { status: 404 }],
+        ["is cancelled", { status: 200, body: { id: "standup", status: "cancelled" } }],
+      ])("answers an override Google still has when its master %s", async (_case, master) => {
+        google.on("GET", `/calendars/${PRIMARY}/events/standup`, () => master);
+
+        expect(await (await reading(override)).get()).toMatchObject({
+          remoteId: "read",
+          seriesRemoteId: "standup",
+          fields: { recurrenceId: "2026-11-25T09:00", timeZone: "America/New_York" },
+        });
+      });
+
       it.each<[string, Record<string, unknown>]>([
         ["single event", single],
         ["override", override],
