@@ -25,6 +25,7 @@ import {
   namesLocalStart,
   readExceptionDates,
   startsAt,
+  withinExceptionDatesLimit,
   type LocalStart,
 } from "./syncedEventFields.js";
 
@@ -63,7 +64,8 @@ export async function readCancelledDays(
 
 /**
  * The series' `exceptionDates` with every day of `days`, each at the time the series starts now, which is the start a
- * raw rule and the providers compare; the stored list when it names all of them.
+ * raw rule and the providers compare; the stored list when it names all of them. The oldest days give way when the list
+ * is full (`withinExceptionDatesLimit`).
  */
 export function exceptionDatesWith(properties: Record<string, unknown>, days: readonly string[]): LocalStart[] {
   const stored = readExceptionDates(properties[EVENT_EXCEPTION_DATES_PROPERTY_KEY]) ?? [];
@@ -73,7 +75,7 @@ export function exceptionDatesWith(properties: Record<string, unknown>, days: re
   if (missing.length === 0) return stored;
   // An entry of such a day at another start is no occurrence of a raw rule or of the provider's: this one replaces it.
   const missingDays = new Set(missing.map(dayOfStart));
-  return [...stored.filter((entry) => !missingDays.has(dayOfStart(entry))), ...missing].sort();
+  return withinExceptionDatesLimit([...stored.filter((entry) => !missingDays.has(dayOfStart(entry))), ...missing]);
 }
 
 /** Whether an entry of `exceptionDates` names the occurrence that starts at `start`. */

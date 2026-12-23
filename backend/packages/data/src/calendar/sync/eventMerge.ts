@@ -8,6 +8,7 @@ import {
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   readExceptionDates,
   startsAt,
+  withinExceptionDatesLimit,
   type LocalStart,
 } from "../syncedEventFields.js";
 import type { RemoteEventFields } from "./adapter.js";
@@ -63,7 +64,7 @@ export function mergeExceptionDates(
   if (added.length === 0 && kept.length === provided.length) {
     return provided.length === 0 ? remote.exceptionDates : provided;
   }
-  const merged = [...kept, ...startsAt(added, timeFrom)].sort();
+  const merged = withinExceptionDatesLimit([...kept, ...startsAt(added, timeFrom)]);
   return merged.length === 0 ? null : merged;
 }
 

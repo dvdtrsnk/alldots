@@ -165,6 +165,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, compared by day in
   the series' zone, so a day with a time names its occurrence whatever time the series has. Such a series has the list
   from its provider, the push of a cancelled occurrence, an attach, a split or the purge of a cancelled occurrence.
+  A list holds at most 1000 entries; days added to a full one push out the oldest (`withinExceptionDatesLimit`).
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except
   that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, and the sync clears
@@ -1068,7 +1069,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   an Event the provider has already only the changed ones (*Partial writes*), a
   timed Event without a zone in the tenant's, a `recurrence` rule as its RRULE; a new override as a change of its
   series' occurrence (`seriesRef`); a cancelled occurrence the provider never had as an override as an exception date
-  of its series, at the time the series starts then, and once the provider has it on the list the series holds by then.
+  of its series, at the time the series starts then; once the provider has it, the day is also added to the
+  `exceptionDates` the stored series holds by then, at the start time it has by then.
   After a push the sent fields are the new `base_snapshot`, so the next fetch of them is no change; a create stores the
   UID the provider answered in it. A move to another calendar of the account is the adapter's `moveEvent` (Google) and
   then the changes, otherwise a

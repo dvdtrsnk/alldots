@@ -520,6 +520,22 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind", ({ ma
     },
   );
 
+  it("takes the place of the oldest day when the purge finds the series' list full", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const { seriesId, remoteId } = await make(world);
+    const full = Array.from(
+      { length: 1000 },
+      (_, index) => `${new Date(Date.UTC(2020, 0, 1 + index)).toISOString().slice(0, 10)}T09:00`,
+    );
+    await changeAtProvider(a, remoteId, { exceptionDates: full });
+    const cancelledId = await cancel(a, seriesId, DAY);
+
+    expect((await purge(a.tenantId, cancelledId)).purgedItemIds).toEqual([cancelledId]);
+
+    expect((await worlds.stored(seriesId)).properties.exceptionDates).toEqual([...full.slice(1), `${DAY}T09:00`]);
+  });
+
   it("is on the series once when the purge finds it there already", async () => {
     const world = await worlds.newWorld();
     const { a } = world;

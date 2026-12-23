@@ -120,3 +120,18 @@ describe.each([
     expect(result.overwritten).toEqual(overwritten);
   });
 });
+
+describe("a list that is full", () => {
+  it("gives up its oldest day for one cancelled here", () => {
+    const day = (index: number): string => new Date(Date.UTC(2020, 0, 1 + index)).toISOString().slice(0, 10) + "T09:00";
+    const full = Array.from({ length: 1000 }, (_, index) => day(index));
+
+    const { fields } = mergeEventFields(
+      { ...series({}) },
+      series({ exceptionDates: ["2026-12-09T09:00"] }),
+      series({ exceptionDates: full }),
+    );
+
+    expect(fields.exceptionDates).toEqual([...full.slice(1), "2026-12-09T09:00"]);
+  });
+});

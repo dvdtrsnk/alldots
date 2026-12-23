@@ -81,6 +81,11 @@ export function readExceptionDates(value: unknown): LocalStart[] | null {
   return parsed.data;
 }
 
+/** `starts` in order, without the oldest ones that are more than an Event may carry. */
+export function withinExceptionDatesLimit(starts: readonly LocalStart[]): LocalStart[] {
+  return [...starts].sort().slice(-MAX_EXCEPTION_DATES);
+}
+
 /** `null` for no zone (the tenant's); `undefined` for a value that is no IANA zone name. */
 export function readEventTimeZone(properties: Record<string, unknown>): string | null | undefined {
   const value = properties[EVENT_TIME_ZONE_PROPERTY_KEY];
