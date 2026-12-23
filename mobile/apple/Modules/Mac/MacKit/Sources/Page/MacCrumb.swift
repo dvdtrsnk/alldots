@@ -1,5 +1,3 @@
-import SwiftUI
-
 /// One step of the path above a page, outermost first: a project over its subproject, a page over its subpage.
 public struct MacCrumb: Hashable, Sendable {
 

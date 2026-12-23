@@ -24,7 +24,8 @@ public struct MacAlert: Equatable, Sendable {
     }
 
     // MARK: - Methods
-    /// Shows the alert over `window`, on its own without one, and answers whether the person confirmed it.
+    /// Shows the alert over `window`, on its own without one, and answers whether the person confirmed it. A sheet
+    /// whose task is cancelled closes and counts as not confirmed.
     @MainActor
     @discardableResult
     public func present(over window: NSWindow?) async -> Bool {
@@ -34,6 +35,12 @@ public struct MacAlert: Equatable, Sendable {
         if let confirm { alert.addButton(withTitle: confirm).hasDestructiveAction = isDestructive }
         if let cancel { alert.addButton(withTitle: cancel) }
         guard let window, window.isVisible else { return alert.runModal() == .alertFirstButtonReturn }
-        return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
+        guard !Task.isCancelled else { return false }
+        let answer = await withTaskCancellationHandler {
+            await alert.beginSheetModal(for: window)
+        } onCancel: {
+            Task { @MainActor in window.endSheet(alert.window, returnCode: .abort) }
+        }
+        return answer == .alertFirstButtonReturn
     }
 }

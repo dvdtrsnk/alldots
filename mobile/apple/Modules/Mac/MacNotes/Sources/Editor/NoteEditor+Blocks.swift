@@ -208,6 +208,14 @@ extension NoteEditor {
         if blockSelection != nil, let index = rows.index(of: ids[0]) { scrollToRow(index) } else { revealCaret() }
     }
 
+    /// An empty text block above the chosen blocks, or under them and what is under them, with the caret in it.
+    func addBlock(above: Bool) {
+        let ids = touchedBlockIds
+        guard let id = above ? ids.first : ids.last else { return }
+        insertBlock(besides: id, above: above)
+        revealCaret()
+    }
+
     /// An empty text block under the block `blockId` and what is under it, or above it, with the caret in it.
     func insertBlock(besides blockId: String, above: Bool) {
         blockSelection = nil

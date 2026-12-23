@@ -122,10 +122,11 @@ extension View {
             case .space where press.isPlain:
                 guard let onToggle, !selection.isEmpty else { return false }
                 onToggle(selection)
-            case .delete:
+            case .delete where !press.isShift && !press.isOption && !press.isControl:
                 guard let onDelete, !selection.isEmpty else { return false }
                 onDelete(selection)
-            default: return false
+            case .upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape, .space, .tab, .delete, .pageUp,
+                 .pageDown, .character: return false
             }
             return true
         }

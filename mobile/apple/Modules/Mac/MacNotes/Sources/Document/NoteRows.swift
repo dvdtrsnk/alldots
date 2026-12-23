@@ -95,10 +95,4 @@ extension NoteEditorBlock {
 
     /// The length of the text in UTF-16 units, as the shared layer counts offsets.
     var length: Int { runs.reduce(0) { $0 + $1.text.utf16.count } }
-
-    /// Whether the block is code and nothing else: it is shown on a panel, and Return goes on in it. The page model has
-    /// no type for code, so this is a text block whose whole text has the mark, with soft breaks between its lines.
-    var isCodePanel: Bool {
-        type == .text && !runs.isEmpty && runs.allSatisfy(\.code)
-    }
 }

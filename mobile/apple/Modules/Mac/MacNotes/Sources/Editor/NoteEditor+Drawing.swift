@@ -150,7 +150,7 @@ extension NoteEditor {
         let block = rows.rows[index].block
         guard block.runs.contains(where: { $0.code || $0.highlight != nil }) else { return }
         let codeColor = NSColor.labelColor.withAlphaComponent(0.06)
-        let isPanel = block.isCodePanel
+        let isPanel = block.isCode
         if isPanel { drawPanel(index, codeColor) }
         storage.enumerateAttribute(.noteFormat, in: rows.textRange(index)) { value, range, _ in
             guard let run = (value as? NoteFormat)?.run, run.highlight != nil || (run.code && !isPanel) else { return }

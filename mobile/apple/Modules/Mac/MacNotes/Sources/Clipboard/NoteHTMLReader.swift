@@ -220,25 +220,32 @@ struct NoteHTMLScanner {
 
     // MARK: - Methods
     mutating func next() -> Token? {
+        skipSilentTags()
         guard let first = rest.first else { return nil }
         guard first == "<" else {
             let end = rest.firstIndex(of: "<") ?? rest.endIndex
             defer { rest = rest[end...] }
             return .text(Self.unescaped(String(rest[..<end])))
         }
-        if rest.hasPrefix("<!--") {
-            rest = rest.range(of: "-->").map { rest[$0.upperBound...] } ?? ""
-            return next()
-        }
         let second = rest.dropFirst().first
-        guard second == "/" || second == "!" || second == "?" || second?.isLetter == true else {
+        guard second == "/" || second?.isLetter == true else {
             rest = rest.dropFirst()
             return .text("<")
         }
         let tag = takeTag()
-        if second == "!" || second == "?" { return next() }
         if second == "/" { return .close(tag.dropFirst().trimmingCharacters(in: .whitespaces).lowercased()) }
         return Self.opening(tag)
+    }
+
+    /// Passes the comments and the declarations that stand here, however many follow each other.
+    private mutating func skipSilentTags() {
+        while rest.hasPrefix("<!") || rest.hasPrefix("<?") {
+            if rest.hasPrefix("<!--") {
+                rest = rest.range(of: "-->").map { rest[$0.upperBound...] } ?? ""
+            } else {
+                _ = takeTag()
+            }
+        }
     }
 
     /// The inside of the tag that starts here; a `>` in a quoted value does not end it.

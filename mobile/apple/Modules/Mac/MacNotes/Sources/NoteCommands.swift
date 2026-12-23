@@ -10,7 +10,9 @@ enum NoteCommands {
     static func all(_ editor: NoteEditor) -> [MacCommand] {
         let isOn = editor.isFocused
         let moves: NSEvent.ModifierFlags = [.command, .control]
-        let down = MacShortcut.downArrow
+        let (enter, down) = (MacShortcut.return, MacShortcut.downArrow)
+        let below = MacShortcut(enter, [.command, .option])
+        let above = MacShortcut(enter, [.command, .option, .shift])
         return NoteEditorMark.allCases.map { mark in
             command("\(mark)", mark.titleKey, mark.shortcut, isOn) { [weak editor] in editor?.toggle(mark) }
         } + [
@@ -23,6 +25,8 @@ enum NoteCommands {
             command("moveDown", "notes.menu.moveDown", MacShortcut(down, moves), isOn) { [weak editor] in
                 editor?.moveChosen(upward: false)
             },
+            command("addBelow", "notes.menu.addBelow", below, isOn) { [weak editor] in editor?.addBlock(above: false) },
+            command("addAbove", "notes.menu.addAbove", above, isOn) { [weak editor] in editor?.addBlock(above: true) },
             command("duplicate", "notes.menu.duplicate", MacShortcut("d"), isOn) { [weak editor] in
                 guard let editor else { return }
                 editor.duplicate(editor.chosenBlockIds)

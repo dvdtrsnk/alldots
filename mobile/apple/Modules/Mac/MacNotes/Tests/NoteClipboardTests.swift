@@ -35,6 +35,8 @@ final class NoteClipboardTests: XCTestCase {
             ["todo+: done", "todo: open"]
         )
         XCTAssertEqual(shape(NoteHTMLReader.read("a<br>b<div>c < d</div>")), ["text: a", "text: b", "text: c < d"])
+        let silent = String(repeating: "<!-- x --><!y><?z>", count: 50_000)
+        XCTAssertEqual(shape(NoteHTMLReader.read("<p>\(silent)a</p>")), ["text: a"])
         XCTAssertEqual(
             NoteHTMLReader.read("<b style='font-weight:normal'><span style='font-weight:700'>x</span>y</b>")[0].runs,
             [NoteEditorRun("x", bold: true), NoteEditorRun("y")]

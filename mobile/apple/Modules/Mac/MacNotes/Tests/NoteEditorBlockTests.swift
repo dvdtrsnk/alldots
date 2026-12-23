@@ -63,6 +63,36 @@ final class NoteEditorBlockTests: XCTestCase {
         )
     }
 
+    func testABlockIsAddedBesideTheCaretFromItsMenu() throws {
+        let note = NoteEditorFixture("one\n\ntwo")
+        note.place(0, 1)
+        let add = { (key: String.LocalizationValue) in
+            let title = String(localized: key, bundle: Bundle(for: NoteEditor.self))
+            let menu = note.editor.blockMenu(note.editor.touchedBlockIds)
+            let item = try XCTUnwrap(menu.items.first { $0.title == title }, title)
+            _ = try XCTUnwrap(item.target).perform(item.action, with: item)
+        }
+        try add("notes.menu.addBelow")
+        note.type("under")
+        try add("notes.menu.addAbove")
+        note.type("over")
+        XCTAssertEqual(note.lines, ["text: one", "text: over", "text: under", "text: two"])
+    }
+
+    func testADraggedBlockGoesWhereItIsLetGoOfAfterTheNoteChanged() throws {
+        let note = NoteEditorFixture("one\n\ntwo\n\nthree")
+        let ids = [note.editor.rows.rows[0].block.id]
+        let place = { NSPoint(x: 0, y: note.view.rowRect($0).maxY - 1) }
+        let drop = { note.editor.handle.drop(ids, level: 0, from: .zero, to: $0) }
+        XCTAssertEqual(drop(place(1))?.target, 2)
+        // A block that comes above while the pointer rests puts another one under it.
+        note.editor.insertBlock(besides: note.editor.rows.rows[2].block.id, above: false)
+        note.editor.delete([note.editor.rows.rows[1].block.id])
+        XCTAssertEqual(drop(place(1))?.target, 2)
+        note.editor.delete(ids)
+        XCTAssertNil(drop(place(0)))
+    }
+
     func testTextDraggedInsideTheNoteMovesAsOneEdit() {
         let note = NoteEditorFixture("one two\n\nthree\n\nfour")
         note.select((0, 3), (1, 3))

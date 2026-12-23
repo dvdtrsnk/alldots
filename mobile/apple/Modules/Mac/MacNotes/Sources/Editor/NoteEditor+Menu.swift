@@ -41,7 +41,7 @@ final class NoteMenuItem: NSMenuItem {
 // MARK: - Block menu
 extension NoteEditor {
 
-    /// What can be done with the blocks `ids`: their type, colours, order, copies and deletion.
+    /// What can be done with the blocks `ids`: their type, colours, neighbours, order, copies and deletion.
     func blockMenu(_ ids: [String]) -> NSMenu {
         let menu = NSMenu()
         let blocks = state.blocks.filter { ids.contains($0.id) }
@@ -59,14 +59,23 @@ extension NoteEditor {
             add(NoteMenuItem("notes.menu.open", symbol: "arrow.right") { [weak self] in self?.openPage(block) })
             menu.addItem(.separator())
         }
+        let (enter, option): (String, NSEvent.ModifierFlags) = (MacShortcut.return, [.command, .option])
+        add(NoteMenuItem("notes.menu.addBelow", symbol: "plus", key: enter, modifiers: option) { [weak self] in
+            self?.addBlock(above: false)
+        })
+        let above: NSEvent.ModifierFlags = [.command, .option, .shift]
+        add(NoteMenuItem("notes.menu.addAbove", symbol: "plus", key: enter, modifiers: above) { [weak self] in
+            self?.addBlock(above: true)
+        })
+        menu.addItem(.separator())
         let copies = "plus.square.on.square"
         add(NoteMenuItem("notes.menu.duplicate", symbol: copies, key: "d", modifiers: .command) { [weak self] in
             self?.duplicate(all)
         })
         add(NoteMenuItem("notes.menu.copy", symbol: "doc.on.doc") { [weak self] in self?.copyBlocks(all) })
         menu.addItem(.separator())
-        let (above, down) = (MacShortcut.upArrow, MacShortcut.downArrow)
-        add(NoteMenuItem("notes.menu.moveUp", symbol: "arrow.up", key: above, modifiers: moves) { [weak self] in
+        let (upward, down) = (MacShortcut.upArrow, MacShortcut.downArrow)
+        add(NoteMenuItem("notes.menu.moveUp", symbol: "arrow.up", key: upward, modifiers: moves) { [weak self] in
             self?.moveChosen(upward: true)
         })
         add(NoteMenuItem("notes.menu.moveDown", symbol: "arrow.down", key: down, modifiers: moves) { [weak self] in

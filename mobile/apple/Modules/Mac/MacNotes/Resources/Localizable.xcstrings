@@ -449,6 +449,38 @@
         }
       }
     },
+    "notes.menu.addAbove" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat blok nad"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add block above"
+          }
+        }
+      }
+    },
+    "notes.menu.addBelow" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přidat blok pod"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add block below"
+          }
+        }
+      }
+    },
     "notes.menu.block" : {
       "localizations" : {
         "cs" : {

@@ -41,7 +41,8 @@ private struct NotePageContent: View {
                         focusTitle: focusTitle,
                         focus: focus,
                         onEdit: { editor.titleDraft = $0 },
-                        onLeave: { editor.rename() }
+                        onLeave: { editor.rename() },
+                        window: { editor.textView.window }
                     )
                 }
                 NoteBody(
@@ -84,6 +85,8 @@ private struct NotePageHeader: View {
     /// The title the person typed, nil when it is the page's again, and that the person left it.
     let onEdit: (String?) -> Void
     let onLeave: () -> Void
+    /// The window the page is in, which need not be the one with the keyboard.
+    let window: () -> NSWindow?
 
     // MARK: - State
     @State private var field = NoteTitleField()
@@ -127,7 +130,7 @@ private struct NotePageHeader: View {
             guard !field.text.isEmpty else { return }
             // A field selects its text as it takes the focus; typing goes on behind what is there.
             DispatchQueue.main.async {
-                (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
+                (window()?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
             }
         }
         .onDisappear {

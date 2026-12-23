@@ -71,13 +71,15 @@ extension NoteEditor {
 extension NoteEditor {
 
     /// Pastes blocks of a note, formatted text or plain text in place of the selection; `isPlain` leaves formats out.
-    /// A web address pasted over selected text links it.
+    /// A web address pasted over selected text links it, except in code.
     func paste(from pasteboard: NSPasteboard, isPlain: Bool = false) {
         guard !rows.isEmpty else { return }
         let text = pasteboard.string(forType: .string)
         let selection = textView.selectedRange()
-        if let address = text?.trimmingCharacters(in: .whitespacesAndNewlines), NoteLink.isAddress(address), !isPlain,
-           blockSelection == nil {
+        let target = rows.rows[rows.index(at: selection.location)].block
+        // Code takes an address as the text it is.
+        if !target.isCode, !isPlain, blockSelection == nil,
+           let address = text?.trimmingCharacters(in: .whitespacesAndNewlines), NoteLink.isAddress(address) {
             paste(address, over: selection)
             return
         }
@@ -87,7 +89,7 @@ extension NoteEditor {
             return
         }
         if isPlain, let text, !text.isEmpty { return replace([selection], by: [text]) }
-        let blocks = fragment(on: pasteboard, into: rows.rows[rows.index(at: selection.location)].block)
+        let blocks = fragment(on: pasteboard, into: target)
         if !blocks.isEmpty { replace([(selection, blocks)]) }
     }
 
@@ -99,7 +101,7 @@ extension NoteEditor {
     /// but into code as plain lines.
     private func fragment(on pasteboard: NSPasteboard, into target: NoteEditorBlock?) -> [NoteEditorBlock] {
         let text = pasteboard.string(forType: .string)
-        if target?.isCodePanel == true { return plain(text, into: target) }
+        if target?.isCode == true { return plain(text, into: target) }
         if let data = pasteboard.data(forType: .noteBlocks),
            let clip = try? JSONDecoder().decode(NoteClip.self, from: data) {
             return clip.blocks(for: options.noteId, maxIndent: state.maxIndent)
@@ -133,22 +135,11 @@ extension NoteEditor {
         insert(blocks, below: lastBlock(under: block), indent: block.indent)
     }
 
-    /// Moves the selected text to `place`, which is outside of it, as one edit: it is taken out first, so a subpage
-    /// in it is moved and not copied. A place in the block the text ends in is in the block it starts in afterwards.
+    /// Moves the selected text to `place`, which is outside of it, as one edit.
     func moveSelection(to place: NoteEditorCaret) {
         guard let text = selectedCarets else { return }
         let blocks = NoteFragment.cut(state.blocks, from: text.start, to: text.end)
-        var target = place
-        if place.blockId == text.end.blockId, place.offset >= text.end.offset {
-            let first = state.blocks.first { $0.id == text.start.blockId }
-            let joins = first?.type != .page && text.start.blockId != text.end.blockId
-            target.offset -= text.end.offset - (joins || text.start.blockId == text.end.blockId ? text.start.offset : 0)
-            if joins { target.blockId = text.start.blockId }
-        }
-        send([
-            .typing(.replaceRange(start: text.start, end: text.end)),
-            .typing(.replaceRange(start: target, end: target, blocks: blocks))
-        ])
+        send(.typing(.moveRange(start: text.start, end: text.end, target: place, blocks: blocks)))
     }
 
     /// Text dropped on the note is pasted where it is dropped; text dragged inside the note moves there, unless Option

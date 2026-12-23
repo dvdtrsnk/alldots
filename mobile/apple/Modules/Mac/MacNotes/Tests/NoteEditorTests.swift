@@ -223,6 +223,13 @@ final class NoteEditorTests: XCTestCase {
         note.editor.paste(from: pasteboard)
         XCTAssertEqual(note.lines, ["text: # a *b* __c__ - `d` /\n# x\n\n  y"])
         XCTAssertEqual(note.editor.state.blocks[0].runs.map(\.code), [true])
+        pasteboard.clearContents()
+        pasteboard.setString("https://a.cz", forType: .string)
+        note.type("\n")
+        note.editor.paste(from: pasteboard)
+        XCTAssertEqual(note.lines, ["text: # a *b* __c__ - `d` /\n# x\n\n  y\nhttps://a.cz"])
+        XCTAssertTrue(note.editor.state.blocks[0].isCode)
+        XCTAssertNil(note.editor.state.blocks[0].runs.first?.link)
     }
 
     // MARK: - Zoom

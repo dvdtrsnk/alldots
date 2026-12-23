@@ -11,7 +11,7 @@ extension View {
         macPage(title: title, icon: icon, breadcrumb: breadcrumb, actions: { EmptyView() }, menu: { EmptyView() })
     }
 
-    /// `actions` are the buttons at the trailing end of the header, for which `MacIconButton` is made.
+    /// `actions` are the buttons at the trailing end of the header, drawn with `.buttonStyle(.macIcon)`.
     public func macPage<Actions: View>(
         title: String?,
         icon: MacPageIcon? = nil,

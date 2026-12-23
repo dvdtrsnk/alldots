@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 /// Where a page opens.
 public enum MacDisposition: Hashable, Sendable {

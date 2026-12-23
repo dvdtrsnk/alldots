@@ -123,12 +123,11 @@ final class NoteBlockHandle {
 
     // MARK: - Dragging
     /// Follows the pointer with the chosen blocks. The note can change from elsewhere meanwhile, so the rows are looked
-    /// up again with every move.
+    /// up again with every move and when the blocks are let go of.
     private func drag(from start: NSPoint) {
         let view = editor.textView
         let ids = editor.chosenBlockIds
-        let moving = Set(ids)
-        guard let (first, last) = rows(of: moving) else { return }
+        guard let (first, last) = rows(of: Set(ids)) else { return }
         let origin = view.convert(start, from: nil)
         let level = editor.rows.rows[first].block.indent
         let ghost = ghost(first...last)
@@ -137,20 +136,30 @@ final class NoteBlockHandle {
         defer { ghost.removeFromSuperview() }
         NSCursor.closedHand.push()
         defer { NSCursor.pop() }
+        var end = origin
         editor.trackDrag { [self] point in
-            guard let (first, last) = rows(of: moving) else { return editor.drop = nil }
+            end = point
             ghost.setFrameOrigin(NSPoint(x: point.x - offset.x + view.gutter, y: point.y - offset.y))
-            var target = editor.rows.rows.indices.first { view.rowRect($0).midY > point.y } ?? editor.rows.count
-            if (first...(last + 1)).contains(target) { target = first }
-            let levels = editor.outline.dropLevels(before: target, moving: moving, folded: editor.folded)
-            let wanted = level + Int(((point.x - origin.x) / editor.style.step).rounded())
-            editor.drop = NoteDrop(
-                blockIds: ids, target: target, indent: min(max(wanted, levels.lowerBound), levels.upperBound)
-            )
+            editor.drop = drop(ids, level: level, from: origin, to: point)
         }
-        guard let drop = editor.drop else { return }
+        // Escape ends the drag without a drop. The note can have changed since the pointer moved last.
+        let isDropped = editor.drop != nil
         editor.drop = nil
+        guard isDropped, let drop = drop(ids, level: level, from: origin, to: end) else { return }
         editor.move(drop.blockIds, before: drop.target, indent: drop.indent)
+    }
+
+    /// Where the blocks `ids`, `level` levels deep and gripped at `origin`, go when they are let go of at `point`; nil
+    /// when the note has none of them any more.
+    func drop(_ ids: [String], level: Int, from origin: NSPoint, to point: NSPoint) -> NoteDrop? {
+        let view = editor.textView
+        let moving = Set(ids)
+        guard let (first, last) = rows(of: moving) else { return nil }
+        var target = editor.rows.rows.indices.first { view.rowRect($0).midY > point.y } ?? editor.rows.count
+        if (first...(last + 1)).contains(target) { target = first }
+        let levels = editor.outline.dropLevels(before: target, moving: moving, folded: editor.folded)
+        let wanted = level + Int(((point.x - origin.x) / editor.style.step).rounded())
+        return NoteDrop(blockIds: ids, target: target, indent: min(max(wanted, levels.lowerBound), levels.upperBound))
     }
 
     /// The first and the last row that shows one of `ids`.

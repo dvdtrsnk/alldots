@@ -80,7 +80,7 @@ extension NoteEditor: NSTextStorageDelegate {
         let index = rows.index(at: caret)
         let offset = caret - rows.starts[index]
         let height = textView.rowRect(index).height
-        if rows.rows[index].block.isCodePanel || typingFormat.run.code, insertedText != "`" {
+        if rows.rows[index].block.isCode || typingFormat.run.code, insertedText != "`" {
             sendTyped()
         } else if insertedText == "`", rows.rows[index].block.text == "```", rows.rows[index].block.type == .text {
             startCode(rows.rows[index].block)
