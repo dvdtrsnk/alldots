@@ -3,6 +3,9 @@ package cz.alldots.app.domain.note
 import cz.alldots.app.domain.InlineRun
 import cz.alldots.app.domain.PageBlockType
 
+/** The part of a note between two places, which may span several blocks. */
+data class NoteStretch(val start: NoteCaret, val end: NoteCaret)
+
 /**
  * Replacing a stretch of the note that may span several blocks: typing over a selection, deleting or cutting it and
  * pasting formatted blocks. The block the stretch starts in keeps its id, type and the text before the stretch; the
@@ -39,6 +42,27 @@ object NoteRanges {
         val fitted = inserted.map { it.fitted(kept, level, newId) }
         val middle = joined(head, fitted, tail, NoteBlock(newId(), PageBlockType.TEXT, level))
         return NoteChange(NoteDocument.normalize(above + middle.blocks + below, newId), middle.caret)
+    }
+
+    /**
+     * [stretch] moved to [target], which is outside of it, as the blocks [taken] that hold what it held. It is taken out
+     * first, so a subpage in it is moved and not copied; a [target] behind it in the block it ends in follows the text
+     * there to where that text joins what stands before the stretch.
+     */
+    fun move(
+        blocks: List<NoteBlock>,
+        stretch: NoteStretch,
+        target: NoteCaret,
+        taken: List<NoteBlock>,
+        newId: () -> String,
+    ): NoteChange {
+        val left = replace(blocks, stretch.start, stretch.end, emptyList(), newId)
+        val behind = target.offset - stretch.end.offset
+        val follows = target.blockId == stretch.end.blockId && behind >= 0 &&
+            blocks.none { it.id == target.blockId && it.type == PageBlockType.PAGE }
+        val joined = left.caret?.takeIf { follows }?.let { it.copy(offset = it.offset + behind) }
+        val place = joined ?: target
+        return replace(left.blocks, place, place, taken, newId)
     }
 
     /**

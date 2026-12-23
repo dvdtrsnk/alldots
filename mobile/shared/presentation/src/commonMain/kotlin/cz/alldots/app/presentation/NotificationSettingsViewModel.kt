@@ -5,6 +5,7 @@ import cz.alldots.app.core.AccountNotificationSwitch
 import cz.alldots.app.core.AccountProblemsLevel
 import cz.alldots.app.domain.AccountNotificationPrefs
 import cz.alldots.app.domain.AccountNotificationRepository
+import cz.alldots.app.domain.RepositoryResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -20,6 +21,7 @@ class NotificationSettingsViewModel internal constructor(
     NotificationSettingsState(),
 ) {
     private var loadJob: Job? = null
+    private var writes = 0
 
     init {
         load()
@@ -56,17 +58,7 @@ class NotificationSettingsViewModel internal constructor(
         if (before.isOn(switch) == on) return
         update { it.copy(choices = before.with(switch, on), writeFailure = null) }
         if (on) emit(NotificationSettingsEffect.RequestPermission)
-        viewModelScope.launch {
-            val result = answer { repository.setSwitch(switch, on) }
-            ensureActive()
-            update {
-                when (result) {
-                    is Answer.Done -> it.copy(choices = result.value.toChoices())
-                    is Answer.Rejected ->
-                        it.copy(choices = it.choices?.with(switch, !on), writeFailure = Failed(result.kind))
-                }
-            }
-        }
+        write({ repository.setSwitch(switch, on) }) { it.with(switch, !on) }
     }
 
     private fun setLevel(level: AccountProblemsLevel) {
@@ -74,15 +66,27 @@ class NotificationSettingsViewModel internal constructor(
         if (before.problemsLevel == level) return
         update { it.copy(choices = before.copy(problemsLevel = level), writeFailure = null) }
         if (before.problemsLevel == AccountProblemsLevel.OFF) emit(NotificationSettingsEffect.RequestPermission)
+        write({ repository.setProblemsLevel(level) }) { it.copy(problemsLevel = before.problemsLevel) }
+    }
+
+    /** Writes a choice that is already shown; [undo] takes it back when the server refuses it. */
+    private fun write(
+        call: suspend () -> RepositoryResult<AccountNotificationPrefs>,
+        undo: (NotificationChoices) -> NotificationChoices,
+    ) {
+        writes += 1
+        update { it.copy(saving = true) }
         viewModelScope.launch {
-            val result = answer { repository.setProblemsLevel(level) }
+            val result = answer(call)
             ensureActive()
+            writes -= 1
             update {
                 when (result) {
-                    is Answer.Done -> it.copy(choices = result.value.toChoices())
+                    is Answer.Done -> it.copy(choices = result.value.toChoices(), saving = writes > 0)
                     is Answer.Rejected -> it.copy(
-                        choices = it.choices?.copy(problemsLevel = before.problemsLevel),
+                        choices = it.choices?.let(undo),
                         writeFailure = Failed(result.kind),
+                        saving = writes > 0,
                     )
                 }
             }

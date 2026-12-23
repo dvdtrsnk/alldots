@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -114,7 +115,9 @@ class NotificationSettingsViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(NotificationSettingsAction.Set(AccountNotificationSwitch.INVITES, on = false))
         assertEquals(false, vm.state.value.choices?.invites)
+        assertTrue(vm.state.value.saving)
         runCurrent()
+        assertFalse(vm.state.value.saving)
         assertEquals(listOf(AccountNotificationSwitch.INVITES to false), prefs.switches)
         assertEquals(false, vm.state.value.choices?.invites)
         assertEquals(true, vm.state.value.choices?.badgeInbox)
@@ -153,6 +156,7 @@ class NotificationSettingsViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(CHOICES, vm.state.value.choices)
         assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertFalse(vm.state.value.saving)
         vm.onAction(NotificationSettingsAction.DismissFailure)
         assertNull(vm.state.value.writeFailure)
         vm.close()

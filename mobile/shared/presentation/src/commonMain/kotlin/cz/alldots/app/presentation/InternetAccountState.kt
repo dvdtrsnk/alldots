@@ -66,6 +66,7 @@ data class InternetAccountDetail(
  * service synced. [syncRequested] is `true` while the request to sync the calendars now is under way. [signingIn] is
  * `true` from the start of a browser sign-in until the browser came back and the server answered, and
  * [signInFailure] says why the last one did not succeed. [passwordSignIn] is the password sign-in, while it is open.
+ * [saving] is `true` while a switch, the name or the connection limit is being written.
  */
 data class InternetAccountState(
     val phase: InternetAccountPhase = InternetAccountPhase.LOADING,
@@ -79,6 +80,7 @@ data class InternetAccountState(
     val signingIn: Boolean = false,
     val signInFailure: InternetConnectFailure? = null,
     val passwordSignIn: InternetPasswordSignIn? = null,
+    val saving: Boolean = false,
 )
 
 sealed interface InternetAccountAction {

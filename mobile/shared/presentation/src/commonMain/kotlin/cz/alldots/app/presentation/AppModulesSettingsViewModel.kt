@@ -52,7 +52,7 @@ class AppModulesSettingsViewModel internal constructor(
     private fun load(quietly: Boolean) {
         loadJob?.cancel()
         val keepShown = quietly && state.value.phase == AppModulesSettingsPhase.CONTENT
-        if (!keepShown) update { AppModulesSettingsState() }
+        if (!keepShown) update { AppModulesSettingsState(saving = writing.isNotEmpty()) }
         val takenBefore = switchesTaken
         loadJob = viewModelScope.launch {
             val result = answer { loadModules() }
@@ -66,11 +66,16 @@ class AppModulesSettingsViewModel internal constructor(
                             AppModulesSettingsPhase.CONTENT,
                             null,
                             current.modules.withAnswer(result.value),
+                            saving = writing.isNotEmpty(),
                         )
                         is Answer.Rejected -> if (keepShown) {
                             current
                         } else {
-                            AppModulesSettingsState(AppModulesSettingsPhase.ERROR, result.kind)
+                            AppModulesSettingsState(
+                                AppModulesSettingsPhase.ERROR,
+                                result.kind,
+                                saving = writing.isNotEmpty(),
+                            )
                         }
                     }
                 }
@@ -82,7 +87,7 @@ class AppModulesSettingsViewModel internal constructor(
         val before = state.value.modules.firstOrNull { it.key == key }?.enabled ?: return
         if (before == enabled || key in writing) return
         writing += key
-        update { it.copy(modules = it.modules.with(key, enabled)) }
+        update { it.copy(modules = it.modules.with(key, enabled), saving = true) }
         viewModelScope.launch {
             val result = answer { setModule(key, enabled) }
             ensureActive()
@@ -91,10 +96,10 @@ class AppModulesSettingsViewModel internal constructor(
                 is Answer.Done -> {
                     switchesTaken += 1
                     val value = result.value.firstOrNull { it.key == key }?.enabled ?: enabled
-                    update { it.copy(modules = it.modules.with(key, value)) }
+                    update { it.copy(modules = it.modules.with(key, value), saving = writing.isNotEmpty()) }
                 }
                 is Answer.Rejected -> {
-                    update { it.copy(modules = it.modules.with(key, before)) }
+                    update { it.copy(modules = it.modules.with(key, before), saving = writing.isNotEmpty()) }
                     emit(AppModulesSettingsEffect.Failed(result.kind))
                 }
             }

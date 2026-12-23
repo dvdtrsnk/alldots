@@ -34,6 +34,8 @@ sealed interface NoteEditorMarker {
 /**
  * One block of the note. A [NoteEditorBlockType.PAGE] block has its subpage's title in [runs] and its [pageId]. A
  * heading with [toggle] and a [NoteEditorBlockType.TOGGLE] block fold the blocks under them with a greater indent.
+ * [isCode] says that the block is code and nothing else, a text block all of whose text has the format: Enter goes on
+ * in it.
  */
 data class NoteEditorBlock(
     val id: String,
@@ -44,6 +46,7 @@ data class NoteEditorBlock(
     val pageId: String?,
     val marker: NoteEditorMarker?,
     val toggle: Boolean = false,
+    val isCode: Boolean = false,
 )
 
 /** Where the cursor goes after an edit: [offset] UTF-16 units into the text of [blockId]. */
@@ -152,6 +155,14 @@ sealed interface NoteEditorAction {
         val start: NoteEditorCaret,
         val end: NoteEditorCaret,
         val blocks: List<NoteEditorBlock> = emptyList(),
+    ) : Arrangement
+
+    /** Moves the text [start]..[end], which [blocks] hold as they were copied, to [target] outside of it. */
+    data class MoveRange(
+        val start: NoteEditorCaret,
+        val end: NoteEditorCaret,
+        val target: NoteEditorCaret,
+        val blocks: List<NoteEditorBlock>,
     ) : Arrangement
 
     /**

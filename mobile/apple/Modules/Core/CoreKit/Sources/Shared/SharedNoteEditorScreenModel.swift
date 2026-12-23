@@ -128,6 +128,10 @@ private extension SharedNoteEditorScreenModel {
             SharedSDK.NoteEditorActionReplaceRange(
                 start: start.shared, end: end.shared, blocks: blocks.map(\.shared)
             )
+        case .moveRange(let start, let end, let target, let blocks):
+            SharedSDK.NoteEditorActionMoveRange(
+                start: start.shared, end: end.shared, target: target.shared, blocks: blocks.map(\.shared)
+            )
         case .toggleMark(let blockId, let start, let end, let mark):
             SharedSDK.NoteEditorActionToggleMark(
                 blockId: blockId, start: Int32(start), end: Int32(end), mark: mark.shared

@@ -19,7 +19,10 @@ data class OverviewProject(
     val status: String?,
     val pinned: Boolean,
     val pinnedOrder: Double?,
-)
+) {
+    /** Whether the project is over. */
+    val closed: Boolean get() = status in CLOSED_PROJECT_STATUSES
+}
 
 /** A collection (a database the person browses) and how the server wants it listed. */
 data class OverviewCollection(

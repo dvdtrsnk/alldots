@@ -11,6 +11,7 @@ import cz.alldots.app.domain.note.NotePaste
 import cz.alldots.app.domain.note.NoteRanges
 import cz.alldots.app.domain.note.NoteRunStyles
 import cz.alldots.app.domain.note.NoteRuns
+import cz.alldots.app.domain.note.NoteStretch
 import cz.alldots.app.domain.note.NoteStructure
 import cz.alldots.app.domain.note.NoteToggles
 import cz.alldots.app.domain.note.NoteTyping
@@ -101,6 +102,13 @@ internal object NoteEditorReducer {
                 blocks,
                 action.start.toDomain(),
                 action.end.toDomain(),
+                action.blocks.map { it.toDomain() },
+                newId,
+            ).moved()
+            is NoteEditorAction.MoveRange -> NoteRanges.move(
+                blocks,
+                NoteStretch(action.start.toDomain(), action.end.toDomain()),
+                action.target.toDomain(),
                 action.blocks.map { it.toDomain() },
                 newId,
             ).moved()

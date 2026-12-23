@@ -42,6 +42,7 @@ class InternetAccountViewModel internal constructor(
 ) : ScreenViewModel<InternetAccountState, InternetAccountAction, InternetAccountEffect>(InternetAccountState()) {
     private var loadJob: Job? = null
     private var statusJob: Job? = null
+    private var writes = 0
     private var switchWrites = 0
 
     private val browser = BrowserSignInFlow(
@@ -144,12 +145,15 @@ class InternetAccountViewModel internal constructor(
 
     private fun writeService(account: InternetAccountDetail, service: InternetAccountService, enabled: Boolean) {
         val next = account.switched(service, enabled)
-        update { it.copy(account = next) }
+        update { it.copy(account = next, saving = true) }
+        writes += 1
         switchWrites += 1
         viewModelScope.launch {
             val result = mailAttempt { accounts.setServiceEnabled(accountId, service.toDomain(), enabled) }
             ensureActive()
+            writes -= 1
             switchWrites -= 1
+            update { it.copy(saving = writes > 0) }
             if (result is RepositoryResult.Content) {
                 if (service == InternetAccountService.CALENDARS && enabled) {
                     emit(InternetAccountEffect.CalendarsTurnedOn)
@@ -197,10 +201,13 @@ class InternetAccountViewModel internal constructor(
         previous: InternetAccountDetail,
         write: suspend () -> RepositoryResult<Unit>,
     ) {
-        update { it.copy(account = next) }
+        update { it.copy(account = next, saving = true) }
+        writes += 1
         viewModelScope.launch {
             val result = mailAttempt(write)
             ensureActive()
+            writes -= 1
+            update { it.copy(saving = writes > 0) }
             if (result !is RepositoryResult.Content) {
                 update { current ->
                     current.copy(account = current.account?.restore(next, previous), actionFailed = true)

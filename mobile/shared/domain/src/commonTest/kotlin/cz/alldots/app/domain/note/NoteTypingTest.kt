@@ -55,6 +55,33 @@ class NoteTypingTest {
         assertEquals(NoteCaret("n1", 0), change.caret)
     }
 
+    private fun code(text: String, indent: Int = 0) =
+        NoteBlock("a", PageBlockType.TEXT, indent, runs = listOf(InlineRun(text, code = true)))
+
+    @Test fun `enter in code goes on in it wherever the cursor is`() {
+        for ((offset, text) in listOf(0 to "\nlet a", 3 to "let\n a", 5 to "let a\n")) {
+            val change = NoteTyping.enter(listOf(code("let a")), NoteCaret("a", offset), TestIds().newId)
+            assertEquals(listOf(code(text)), change.blocks, "$offset")
+            assertEquals(NoteCaret("a", offset + 1), change.caret)
+        }
+        // An empty last line is left only from its own end.
+        val inside = NoteTyping.enter(listOf(code("a\n")), NoteCaret("a", 1), TestIds().newId)
+        assertEquals(listOf(code("a\n\n")), inside.blocks)
+    }
+
+    @Test fun `enter on an empty last line of code leaves it for a plain block below`() {
+        val change = NoteTyping.enter(listOf(code("let a\n", indent = 1)), NoteCaret("a", 6), TestIds().newId)
+        assertEquals(listOf("a:text:1:let a", "n1:text:1:"), change.blocks.shape())
+        assertTrue(change.blocks[0].isCode)
+        assertEquals(NoteCaret("n1", 0), change.caret)
+    }
+
+    @Test fun `enter splits a text that is code only in part`() {
+        val partly = block("a", "x").copy(runs = listOf(InlineRun("a "), InlineRun("bc", code = true)))
+        val change = NoteTyping.enter(listOf(partly), NoteCaret("a", 3), TestIds().newId)
+        assertEquals(listOf("a:text:0:a b", "n1:text:0:c"), change.blocks.shape())
+    }
+
     @Test fun `enter on a page block only ends editing`() {
         val page = block("p", "Release", PageBlockType.PAGE, pageId = "p1")
         val change = NoteTyping.enter(listOf(page), NoteCaret("p", 3), TestIds().newId)

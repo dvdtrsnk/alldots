@@ -64,7 +64,8 @@ extension SharedInternetAccountScreenModel {
             actionFailed: state.actionFailed,
             signingIn: state.signingIn,
             signInFailure: state.signInFailure.map(InternetConnectFailure.init),
-            passwordSignIn: state.passwordSignIn.map(InternetPasswordSignIn.init)
+            passwordSignIn: state.passwordSignIn.map(InternetPasswordSignIn.init),
+            saving: state.saving
         )
     }
 

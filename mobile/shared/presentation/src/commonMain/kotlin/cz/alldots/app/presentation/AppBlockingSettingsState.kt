@@ -10,7 +10,7 @@ enum class AppBlockingSettingsPhase { LOADING, READY, FAILED }
 /**
  * [settings] is what the screen shows, which is the person's latest choice while it is written. [stats] is `null`
  * while the pauses could not be read. [saveFailed] says the last choice was not written and [settings] is what the
- * server holds again.
+ * server holds again. [saving] is `true` while a choice is being written.
  */
 data class AppBlockingSettingsState(
     val phase: AppBlockingSettingsPhase = AppBlockingSettingsPhase.LOADING,
@@ -18,6 +18,7 @@ data class AppBlockingSettingsState(
     val stats: AppBlockingStats? = null,
     val saveFailed: Boolean = false,
     val failure: FailureKind? = null,
+    val saving: Boolean = false,
 )
 
 sealed interface AppBlockingSettingsAction {

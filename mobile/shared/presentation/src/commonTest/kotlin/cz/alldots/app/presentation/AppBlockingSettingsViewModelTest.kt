@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -268,8 +269,10 @@ class AppBlockingSettingsViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(AppBlockingSettingsAction.SetLandingPage(AppBlockingLandingPage.OVERVIEW))
         vm.onAction(AppBlockingSettingsAction.SetWaitSeconds(120))
+        assertTrue(vm.state.value.saving)
         gate.complete(Unit)
         runCurrent()
+        assertFalse(vm.state.value.saving)
 
         val newest = AppBlockingSettings(AppBlockingLandingPage.OVERVIEW, 120, 0, true)
         assertEquals(
@@ -298,6 +301,7 @@ class AppBlockingSettingsViewModelTest : MainDispatcherTest() {
 
         assertEquals(AppBlockingSettings(AppBlockingLandingPage.CALENDAR, 60, 0, true), vm.state.value.settings)
         assertTrue(vm.state.value.saveFailed)
+        assertFalse(vm.state.value.saving)
         vm.close()
     }
 

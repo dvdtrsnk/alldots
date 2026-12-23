@@ -367,6 +367,15 @@ class CollectionProjectSectionsTest : ProjectSectionsTestBase() {
             vm.close()
         }
 
+    @Test fun `a done project says that it is closed`() = runTest(dispatcher) {
+        matching = everyone
+        val vm = open()
+
+        assertTrue(!vm.rowOf(SECTION_A, "p1").closed)
+        assertTrue(vm.rowOf(SECTION_B, "p3").closed)
+        vm.close()
+    }
+
     @Test fun `a dimmed parent cannot be closed`() = runTest(dispatcher) {
         val vm = open()
         matching = listOf(childProject)

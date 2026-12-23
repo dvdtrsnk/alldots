@@ -296,7 +296,8 @@ extension SharedCollectionScreenModel {
             childCount: Int(row.childCount),
             expanded: row.expanded,
             dimmed: row.dimmed,
-            hasParent: row.hasParent
+            hasParent: row.hasParent,
+            closed: row.closed
         )
     }
 

@@ -78,6 +78,8 @@ public struct NoteEditorBlock: Equatable, Sendable, Identifiable {
     public var marker: NoteEditorMarker?
     /// A heading that folds the blocks under it.
     public var toggle: Bool
+    /// Whether the block is code and nothing else, a text block all of whose text has the format: Return goes on in it.
+    public var isCode: Bool
 
     public init(
         id: String,
@@ -87,7 +89,8 @@ public struct NoteEditorBlock: Equatable, Sendable, Identifiable {
         runs: [NoteEditorRun] = [],
         pageId: String? = nil,
         marker: NoteEditorMarker? = nil,
-        toggle: Bool = false
+        toggle: Bool = false,
+        isCode: Bool = false
     ) {
         self.id = id
         self.type = type
@@ -97,6 +100,7 @@ public struct NoteEditorBlock: Equatable, Sendable, Identifiable {
         self.pageId = pageId
         self.marker = marker
         self.toggle = toggle
+        self.isCode = isCode
     }
 
     public var text: String { runs.map(\.text).joined() }
@@ -244,6 +248,8 @@ public enum NoteEditorTyping: Equatable, Sendable {
     /// used and their indents count from the block of `start`. The first one joins the text before the stretch and the
     /// text after it joins the last one.
     case replaceRange(start: NoteEditorCaret, end: NoteEditorCaret, blocks: [NoteEditorBlock] = [])
+    /// Moves the text `start` to `end`, which `blocks` hold as they were copied, to `target` outside of it.
+    case moveRange(start: NoteEditorCaret, end: NoteEditorCaret, target: NoteEditorCaret, blocks: [NoteEditorBlock])
     /// An empty range inside a word formats the word.
     case toggleMark(blockId: String, start: Int, end: Int, mark: NoteEditorMark)
     /// `nil` gives the stretch the default colour.
