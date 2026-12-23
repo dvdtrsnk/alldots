@@ -58,18 +58,18 @@ private struct MacFocusKeeper: NSViewRepresentable {
 
     private final class KeeperView: NSView {
 
-        private weak var kept: NSResponder?
+        private weak var kept: NSView?
         private weak var home: NSWindow?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window, home == nil else { return }
             home = window
-            kept = window.firstResponder === window ? nil : window.firstResponder
+            kept = window.keyboardOwner
         }
 
         func giveBack() {
-            guard let home, let view = kept as? NSView, view.window === home, !view.isHiddenOrHasHiddenAncestor
+            guard let home, let view = kept, view.window === home, !view.isHiddenOrHasHiddenAncestor
             else { return }
             DispatchQueue.main.async { home.makeFirstResponder(view) }
         }

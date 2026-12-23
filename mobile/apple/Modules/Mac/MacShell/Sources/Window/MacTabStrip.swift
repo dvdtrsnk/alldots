@@ -251,12 +251,17 @@ private extension MacTabItem {
             select: { window.select(tab.id) },
             close: { window.close(tab.id) },
             drag: onDrag,
-            menu: { MacTabMenu.make(tab: tab, window: window) }
+            menu: { MacTabCommand.menu(window.commands(ofTab: tab.id)) }
         )
         .accessibilityElement()
         .accessibilityLabel(Text(verbatim: context.displayTitle))
         .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { window.select(tab.id) }
+        .accessibilityActions {
+            ForEach(window.commands(ofTab: tab.id).filter(\.isEnabled)) { command in
+                Button { command.run() } label: { Text(verbatim: command.title) }
+            }
+        }
         .accessibilityIdentifier(MacShellIdentifiers.tabPrefix + context.displayTitle)
     }
 }
@@ -322,64 +327,5 @@ struct MacTabMouse: NSViewRepresentable {
         }
 
         override func menu(for event: NSEvent) -> NSMenu? { mouse?.menu() }
-    }
-}
-
-/// The context menu of a tab.
-@MainActor
-enum MacTabMenu {
-
-    static func make(tab: MacTab, window: MacWindowModel) -> NSMenu {
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        let others = window.tabs.filter { $0.id != tab.id && !$0.isPinned }
-        let index = window.tabs.firstIndex { $0.id == tab.id } ?? 0
-        let right = window.tabs[(index + 1)...].filter { !$0.isPinned }
-        menu.addItem(item("tab.close") { window.close(tab.id) })
-        menu.addItem(item("tab.closeOthers", isEnabled: !others.isEmpty) { window.closeOthers(tab.id) })
-        menu.addItem(item("tab.closeRight", isEnabled: !right.isEmpty) { window.closeToTheRight(of: tab.id) })
-        menu.addItem(.separator())
-        menu.addItem(item("tab.duplicate") { window.duplicate(tab.id) })
-        menu.addItem(item(tab.isPinned ? "tab.unpin" : "tab.pin") { window.togglePin(tab.id) })
-        menu.addItem(item("tab.toNewWindow", isEnabled: window.tabs.count > 1) { window.moveToNewWindow(tab.id) })
-        return menu
-    }
-
-    private static func item(
-        _ title: String.LocalizationValue,
-        isEnabled: Bool = true,
-        action: @escaping @MainActor () -> Void
-    ) -> NSMenuItem {
-        let item = MacActionMenuItem(title: String(localized: title, bundle: .module), action: action)
-        item.isEnabled = isEnabled
-        return item
-    }
-}
-
-/// A menu item that runs a closure, enabled while it is available.
-public final class MacActionMenuItem: NSMenuItem, NSMenuItemValidation {
-
-    // MARK: - Properties
-    public var isAvailable = true
-    private let run: @MainActor () -> Void
-
-    // MARK: - Init
-    public init(title: String, action: @escaping @MainActor () -> Void) {
-        run = action
-        super.init(title: title, action: #selector(runAction), keyEquivalent: "")
-        target = self
-    }
-
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("A menu item of the app is made in code") }
-
-    // MARK: - NSMenuItemValidation
-    public func validateMenuItem(_ item: NSMenuItem) -> Bool { isAvailable }
-
-    // MARK: - Action
-    @objc
-    private func runAction() {
-        let run = run
-        MainActor.assumeIsolated { run() }
     }
 }

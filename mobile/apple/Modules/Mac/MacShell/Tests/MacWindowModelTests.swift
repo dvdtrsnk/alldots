@@ -245,4 +245,39 @@ final class MacWindowModelTests: XCTestCase {
         XCTAssertFalse(window.isSempOpen)
         XCTAssertFalse(panel.isActive)
     }
+
+    func testAPeekUnderTheSempPanelIsNotInFront() throws {
+        let window = window(.inbox)
+        window.open(.item(kind: .task, id: "t"), .peek)
+        window.showSemp()
+        let peek = try XCTUnwrap(window.activeTab.peek?.current.context)
+        XCTAssertTrue(peek.isActive)
+        window.showsOnePanel = true
+        XCTAssertFalse(peek.isActive)
+        XCTAssertFalse(window.frontContexts.contains { $0 === peek })
+        XCTAssertTrue(window.escape())
+        XCTAssertFalse(window.isSempOpen)
+        XCTAssertNotNil(window.activeTab.peek)
+        XCTAssertTrue(peek.isActive)
+        XCTAssertTrue(window.escape())
+        XCTAssertNil(window.activeTab.peek)
+    }
+
+    // MARK: - Commands of a tab
+    func testATabOffersWhatItsPlaceInTheStripAllows() {
+        let window = window(.inbox)
+        XCTAssertEqual(offered(window), [.close, .duplicate, .pin])
+        window.newTab(.trash)
+        XCTAssertEqual(offered(window), [.close, .closeOthers, .duplicate, .pin, .toNewWindow])
+        window.selectTab(number: 1)
+        XCTAssertEqual(offered(window), MacTabCommand.Kind.allCases)
+        window.activeTabCommands.first { $0.id == .closeRight }?.run()
+        XCTAssertEqual(pages(window), [.inbox])
+        window.activeTabCommands.first { $0.id == .duplicate }?.run()
+        XCTAssertEqual(pages(window), [.inbox, .inbox])
+    }
+
+    private func offered(_ window: MacWindowModel) -> [MacTabCommand.Kind] {
+        window.activeTabCommands.filter(\.isEnabled).map(\.id)
+    }
 }

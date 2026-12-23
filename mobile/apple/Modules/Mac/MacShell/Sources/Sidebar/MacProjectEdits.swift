@@ -11,17 +11,33 @@ final class MacProjectEdits {
     // MARK: - Dependencies
     private let models: any ScreenModelFactory
     private let present: Present
+    /// How long an edit waits for the project or its write; the shared layer answers from the device at once.
+    private let patience: Duration
 
     /// Shows an alert over a window and answers whether the person confirmed it.
     typealias Present = @MainActor (MacAlert, NSWindow?) async -> Bool
 
+    // MARK: - Properties
+    private var running: [UUID: Task<Void, Never>] = [:]
+
     // MARK: - Init
-    init(models: any ScreenModelFactory, present: @escaping Present = { await $0.present(over: $1) }) {
+    init(
+        models: any ScreenModelFactory,
+        patience: Duration = .seconds(20),
+        present: @escaping Present = { await $0.present(over: $1) }
+    ) {
         self.models = models
+        self.patience = patience
         self.present = present
     }
 
     // MARK: - Methods
+    /// Stops the edits that still run and closes what they ask: the session they belong to is over.
+    func end() {
+        running.values.forEach { $0.cancel() }
+        running = [:]
+    }
+
     func rename(_ id: String, to title: String) { edit(id, .rename(title)) }
 
     func setPinned(_ id: String, _ isPinned: Bool) { edit(id, .setFlag(propertyKey: "pinned", isOn: isPinned)) }
@@ -37,11 +53,12 @@ final class MacProjectEdits {
                 confirm: String(localized: "project.closeOffer.confirm", bundle: .module),
                 cancel: String(localized: "project.closeOffer.dismiss", bundle: .module)
             )
-            guard await present(question, window) else { return model.send(.project(.dismissCloseOffer)) }
+            let agreed = await present(question, window)
+            guard !Task.isCancelled else { return }
+            guard agreed else { return model.send(.project(.dismissCloseOffer)) }
             model.send(.project(.closeSubprojects))
             // A refused close keeps the offer, so only the end of the closing tells that it is over.
-            let ended = await reached(of: model) { $0.project?.closing != true }
-            if ended == nil { return await tell(.unavailable, over: window) }
+            let ended = await reached(of: model, over: window) { $0.project?.closing != true }
             if let failure = ended?.writeFailure { await tell(failure.kind, over: window) }
         }
     }
@@ -50,8 +67,8 @@ final class MacProjectEdits {
     func trash(_ id: String, title: String) {
         run(id) { [self] model, window in
             model.send(.deletion(.request))
-            guard let asked = await reached(of: model, where: { $0.deletion?.loading == false })?.deletion
-            else { return }
+            guard let asked = await reached(of: model, over: window, where: { $0.deletion?.loading == false })?.deletion
+            else { return model.send(.deletion(.cancel)) }
             if let failure = asked.failure { return await tell(failure.kind, over: window) }
             var message = String(
                 format: String(localized: "project.trash.message", bundle: .module), locale: .current, title
@@ -64,9 +81,11 @@ final class MacProjectEdits {
                 confirm: String(localized: "project.trash.confirm", bundle: .module),
                 cancel: String(localized: "common.cancel", bundle: .module), isDestructive: true
             )
-            guard await present(question, window) else { return model.send(.deletion(.cancel)) }
+            let agreed = await present(question, window)
+            guard !Task.isCancelled else { return }
+            guard agreed else { return model.send(.deletion(.cancel)) }
             model.send(.deletion(.confirm))
-            let ended = await reached(of: model) { $0.deleted || $0.deletion?.failure != nil }
+            let ended = await reached(of: model, over: window) { $0.deleted || $0.deletion?.failure != nil }
             if let ended, !ended.deleted { await tell(ended.deletion?.failure?.kind, over: window) }
         }
     }
@@ -75,9 +94,6 @@ final class MacProjectEdits {
 // MARK: - Running
 private extension MacProjectEdits {
 
-    /// How long an edit waits for the project or its write; the shared layer answers from the device at once.
-    static var patience: Duration { .seconds(20) }
-
     func edit(_ id: String, _ edit: ItemAction.Edit) {
         run(id) { [self] model, window in _ = await write(.edit(edit), with: model, over: window) }
     }
@@ -85,9 +101,10 @@ private extension MacProjectEdits {
     func run(_ id: String, _ work: @escaping @MainActor (any ItemScreenModel, NSWindow?) async -> Void) {
         let model = models.makeItem(itemId: id, databaseKey: "projects")
         let window = NSApp.keyWindow
-        Task { [self] in
-            guard let state = await reached(of: model, where: { $0.phase != .loading })
-            else { return await tell(.unavailable, over: window) }
+        let edit = UUID()
+        running[edit] = Task { [self] in
+            defer { running[edit] = nil }
+            guard let state = await reached(of: model, over: window, where: { $0.phase != .loading }) else { return }
             guard state.phase == .content else { return await tell(state.failure, over: window) }
             await work(model, window)
         }
@@ -97,7 +114,7 @@ private extension MacProjectEdits {
     func write(_ action: ItemAction, with model: any ItemScreenModel, over window: NSWindow?) async -> ItemState? {
         model.send(action)
         // The model takes the action at once, so `saving` is up already unless there was nothing to write.
-        guard let state = await reached(of: model, where: { !$0.saving }) else { return nil }
+        guard let state = await reached(of: model, over: window, where: { !$0.saving }) else { return nil }
         if let failure = state.writeFailure {
             await tell(failure.kind, over: window)
             return nil
@@ -105,8 +122,10 @@ private extension MacProjectEdits {
         return state
     }
 
+    /// The first state that `matches`; nil when it did not come in time, which the person is told, or the edit ended.
     func reached(
         of model: any ItemScreenModel,
+        over window: NSWindow?,
         where matches: @escaping @MainActor @Sendable (ItemState) -> Bool
     ) async -> ItemState? {
         if matches(model.state) { return model.state }
@@ -114,12 +133,14 @@ private extension MacProjectEdits {
             for await state in model.states() where matches(state) { return state }
             return nil
         }
-        let timer = Task {
-            try? await Task.sleep(for: Self.patience)
+        let timer = Task { [patience] in
+            try? await Task.sleep(for: patience)
             reading.cancel()
         }
         defer { timer.cancel() }
-        return await reading.value
+        let state = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
+        if state == nil { await tell(.unavailable, over: window) }
+        return state
     }
 }
 
@@ -127,6 +148,7 @@ private extension MacProjectEdits {
 private extension MacProjectEdits {
 
     func tell(_ failure: FailureKind?, over window: NSWindow?) async {
+        guard !Task.isCancelled else { return }
         let title = String(localized: "project.failed.title", bundle: .module)
         _ = await present(MacAlert(title: title, message: failure.macMessage), window)
     }

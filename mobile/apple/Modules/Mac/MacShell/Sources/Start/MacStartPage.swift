@@ -158,7 +158,10 @@ private extension MacStartPage {
 /// The greeting of the start page, by the hour.
 enum MacGreeting {
 
-    static func text(at date: Date, name: String?, calendar: Calendar = .current) -> String {
+    static func text(
+        at date: Date, name: String?, calendar: Calendar = .current,
+        isEnglish: Bool = Bundle.module.preferredLocalizations.first == "en"
+    ) -> String {
         let greeting = switch calendar.component(.hour, from: date) {
         case 5..<9: String(localized: "start.morning", bundle: .module)
         case 9..<12: String(localized: "start.forenoon", bundle: .module)
@@ -166,7 +169,7 @@ enum MacGreeting {
         default: String(localized: "start.evening", bundle: .module)
         }
         // Only the given name in English; a Czech greeting would need its vocative, so it goes without one.
-        guard let name, Bundle.module.preferredLocalizations.first == "en" else { return greeting }
+        guard let name, isEnglish else { return greeting }
         let given = PersonNameComponentsFormatter().personNameComponents(from: name)?.givenName
         return given.map { "\(greeting), \($0)" } ?? greeting
     }

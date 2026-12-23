@@ -14,6 +14,7 @@ struct ProjectOutline: Equatable {
         let status: String?
         /// Shown only for a project below it that matches what the list is narrowed by.
         let isDimmed: Bool
+        let isClosed: Bool
         let hasParent: Bool
         fileprivate(set) var children: [String] = []
     }
@@ -85,7 +86,7 @@ private extension ProjectOutline.Node {
     init(_ row: ProjectTreeRow) {
         self.init(
             id: row.id, title: row.row.title, color: row.row.color, status: row.row.group?.key, isDimmed: row.dimmed,
-            hasParent: row.hasParent
+            isClosed: row.closed, hasParent: row.hasParent
         )
     }
 }

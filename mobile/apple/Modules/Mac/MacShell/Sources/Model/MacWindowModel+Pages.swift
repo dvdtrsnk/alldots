@@ -55,7 +55,9 @@ extension MacWindowModel {
         case (.peek(let tab, let host), .current, _), (.peek(let tab, let host), .peek, _):
             openInPeek(destination, of: host, in: tab.id)
         case (.tab(let tab), _, _): open(destination, disposition, in: tab.id)
-        default: open(destination, disposition)
+        case (.panel, .newTab, _), (.panel, .backgroundTab, _), (.panel, .peek, _), (.panel, .newWindow, _),
+             (.peek, .newTab, _), (.peek, .backgroundTab, _), (.peek, .newWindow, _):
+            open(destination, disposition)
         }
     }
 
@@ -168,11 +170,11 @@ extension MacWindowModel {
         change(tabId) { _ in host.peek?.push(entry) }
     }
 
-    public func canStepPeek(_ steps: Int) -> Bool { activeTab.peek?.current.context.steps.contains(steps) == true }
+    public func canStepPeek(_ steps: Int) -> Bool { shownPeek?.current.context.steps.contains(steps) == true }
 
     /// Goes to another thing of the list beside the peek.
     public func stepPeek(_ steps: Int) {
-        if let peek = activeTab.peek?.current { step(steps, from: peek) }
+        if let peek = shownPeek?.current { step(steps, from: peek) }
     }
 
     public func closePeek() {

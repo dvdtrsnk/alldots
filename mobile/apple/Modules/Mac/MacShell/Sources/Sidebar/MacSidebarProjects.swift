@@ -316,12 +316,12 @@ extension MacSempDrag {
 private extension ProjectOutline.Node {
 
     /// Whether the row is drawn back: the project is closed, or shown only for the ones below it.
-    var isQuiet: Bool { isDimmed || status == "done" || status == "archived" }
+    var isQuiet: Bool { isDimmed || isClosed }
 
     init(_ project: OverviewProject) {
         self.init(
             id: project.id, title: project.name, color: project.color, status: project.status, isDimmed: false,
-            hasParent: false
+            isClosed: project.closed, hasParent: false
         )
     }
 }

@@ -24,7 +24,7 @@ public final class MacWindowModel: ObservableObject {
     let sempObjects = MacSempObjects()
     /// Whether the window is too narrow for the Semp panel beside the page: the peek and the panel then float over the
     /// page, and the one opened last is there alone.
-    var showsOnePanel = false
+    @Published var showsOnePanel = false { didSet { if showsOnePanel != oldValue { settle() } } }
     /// Opens the Settings window, which belongs to the app.
     public var openSettings: @MainActor (MacSettingsPage) -> Void = { _ in }
     /// Opens another window of the app with a tab of its own.
@@ -87,11 +87,15 @@ public final class MacWindowModel: ObservableObject {
     public var tabCount: Int { tabs.count }
     /// Whether something floats over the page: the search or the quick create panel.
     public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil }
+    /// The peek of the active tab, unless the Semp panel stands in its place.
+    var shownPeek: MacPageStack? { isPanelAlone ? nil : activeTab.peek }
+    /// Whether the Semp panel floats over the page and the peek.
+    private var isPanelAlone: Bool { showsOnePanel && isPanelOpen }
     /// The page of the active tab.
     public var pageContext: MacPageContext { current.context }
     /// The pages in front, the one whose commands count first at the start.
     public var frontContexts: [MacPageContext] {
-        [activeTab.peek?.current, current, isPanelOpen ? panel?.current : nil].compactMap { $0?.context }
+        [shownPeek?.current, current, isPanelOpen ? panel?.current : nil].compactMap { $0?.context }
     }
     /// The command `id` as `page` offers it now; nil when the page is not in front or a panel floats over it. Two pages
     /// of one kind in front have commands of the same ids.
@@ -327,6 +331,7 @@ extension MacWindowModel {
         if isSearching { endSearch(); return true }
         if creating != nil { endCreate(); return true }
         if movingProjectId != nil { movingProjectId = nil; return true }
+        if isPanelAlone { closePanel(); return true }
         if activeTab.peek != nil { closePeek(); return true }
         return false
     }
@@ -338,7 +343,7 @@ private extension MacWindowModel {
     /// Tells every page whether it is in front, keeps the pages shown last mounted and remembers the visit.
     func settle() {
         let peek = activeTab.peek?.current
-        let front = Set([current, peek, isPanelOpen ? panel?.current : nil].compactMap { $0?.id })
+        let front = Set([current, shownPeek?.current, isPanelOpen ? panel?.current : nil].compactMap { $0?.id })
         for entry in tabs.flatMap(\.entries) + (panel?.entries ?? []) {
             let isActive = front.contains(entry.id)
             if entry.context.isActive != isActive { entry.context.isActive = isActive }

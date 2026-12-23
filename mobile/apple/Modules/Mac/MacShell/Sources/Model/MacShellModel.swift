@@ -92,7 +92,10 @@ public final class MacShellModel: ObservableObject {
         }
     }
 
-    isolated deinit { observations.forEach { $0.cancel() } }
+    isolated deinit {
+        observations.forEach { $0.cancel() }
+        projectEdits.end()
+    }
 
     // MARK: - Methods
     /// The app is in front again: the counts the server changed on its own are read again.
@@ -142,7 +145,9 @@ public final class MacShellModel: ObservableObject {
         case .collection(.whole(_, let databaseId?, _)):
             guard let found = content?.collections.first(where: { $0.databaseId == databaseId }) else { return nil }
             return MacPageHint(title: found.name, icon: .collection(found))
-        default: return nil
+        case .start, .inbox, .journal, .calendar, .invitations, .tasks, .item, .meeting, .collection, .note, .mail,
+             .mailThread, .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .habit, .sleep, .recordings,
+             .transcript, .trash, .settings, .pending: return nil
         }
     }
 }

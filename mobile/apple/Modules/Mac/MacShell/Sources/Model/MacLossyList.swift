@@ -1,8 +1,10 @@
-/// A stored list whose elements an older or a newer build may not read: the ones it cannot read are left out.
+/// A stored list whose elements an older or a newer build may not read: the ones it cannot read are left out, and are
+/// gone once the list is saved again.
 struct MacLossyList<Element: Codable>: Codable {
 
     // MARK: - Properties
-    /// Every stored element in its place, nil for one this build cannot read.
+    /// Every element as it was read, in its place, nil for one this build cannot read: an index into the stored list is
+    /// counted by it.
     let elements: [Element?]
     var values: [Element] { elements.compactMap(\.self) }
 

@@ -92,6 +92,44 @@ final class MacProjectEditsTests: XCTestCase {
         XCTAssertEqual(model.actions, [.deletion(.request)])
     }
 
+    // MARK: - Silence and the end of the session
+    func testAWriteAndATrashThatDoNotEndAreTold() async throws {
+        let saving = ScriptedItemScreenModel(state: ItemState(phase: .content, saving: true))
+        edits(saving, patience: .milliseconds(20)).rename("p", to: "New")
+        try await wait { alerts.count == 1 }
+        let asked = ItemState(
+            phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
+        )
+        for (state, last) in [(ready, ItemAction.deletion(.cancel)), (asked, .deletion(.confirm))] {
+            alerts = []
+            let model = ScriptedItemScreenModel(state: state)
+            edits(model, patience: .milliseconds(20)).trash("p", title: "Alldots")
+            try await wait { alerts.last?.message == FailureKind?.some(.unavailable).macMessage }
+            try await wait { model.actions == [.deletion(.request), last] }
+        }
+    }
+
+    func testTheEndOfTheSessionStopsTheEditsAndTellsNothing() async throws {
+        let waiting = ScriptedItemScreenModel(state: ItemState(phase: .loading))
+        let edits = edits(waiting)
+        edits.rename("p", to: "New")
+        try await wait { waiting.observations == 1 }
+        edits.end()
+        waiting.publish(ready)
+        let asked = ItemState(
+            phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
+        )
+        let model = ScriptedItemScreenModel(state: asked)
+        var asking: MacProjectEdits?
+        asking = self.edits(model) { asking?.end() }
+        asking?.trash("p", title: "Alldots")
+        try await wait { alerts.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(alerts.map(\.isDestructive), [true])
+        XCTAssertEqual(model.actions, [.deletion(.request)])
+        XCTAssertEqual(waiting.actions, [])
+    }
+
     // MARK: - Refused moves
     func testEveryRefusalOfAMoveHasItsOwnWords() {
         let refusals: [ProjectTreeRefusal] = [.ownParent, .systemNotNestable, .cycle, .depthExceeded]
@@ -103,11 +141,13 @@ final class MacProjectEditsTests: XCTestCase {
 
     // MARK: - Helpers
     private func edits(
-        _ model: ScriptedItemScreenModel, onAnswer: @escaping @MainActor () -> Void = {}
+        _ model: ScriptedItemScreenModel,
+        patience: Duration = .seconds(20),
+        onAnswer: @escaping @MainActor () -> Void = {}
     ) -> MacProjectEdits {
         let models = ScriptedScreenModelFactory()
         models.item = { _, _ in model }
-        return MacProjectEdits(models: models) { [self] alert, _ in
+        return MacProjectEdits(models: models, patience: patience) { [self] alert, _ in
             alerts.append(alert)
             if alert.confirm != nil { onAnswer() }
             return isConfirming
