@@ -47,6 +47,17 @@ final class InboxAttachmentsTests: XCTestCase {
         XCTAssertEqual(files.urls(of: attachments).map(\.lastPathComponent), ["voice"])
     }
 
+    func testAFileAskedForDoesNotOpenOverWhatIsSelectedLater() {
+        files.show("voice", of: card)
+        files.select(attachments)
+        XCTAssertEqual(files.openingId, "voice", "It is still among the files of what is selected")
+        files.select([])
+        XCTAssertNil(files.openingId)
+        files.take(open("voice"))
+        XCTAssertNil(files.shown)
+        XCTAssertEqual(files.urls(of: attachments).map(\.lastPathComponent), ["voice"])
+    }
+
     func testAFileThePersonAskedForThatCannotBeOpenedSaysSo() {
         files.show("voice", of: card)
         files.take(AttachmentPreview(attachmentId: "voice", phase: .failed(.notFound)))

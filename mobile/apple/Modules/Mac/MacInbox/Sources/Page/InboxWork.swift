@@ -94,6 +94,7 @@ extension InboxWork: MacWorkKeeping {
     func sessionEnded() {
         closings.values.forEach { $0.cancel() }
         closings = [:]
+        (left + desks.values.map(\.writing)).forEach { $0.stop() }
         desks = [:]
         left = []
     }

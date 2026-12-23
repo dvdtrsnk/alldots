@@ -31,7 +31,6 @@ struct InboxPage: View {
     @State var isCapturing = false
     /// Whether the last click was in the panel at the side, which then has the keyboard.
     @State var isWorkingAside = false
-    @State var keyboard = InboxKeyboard()
 
     /// The person comes back to the app, or the day changed while the page stayed open.
     private static var returns: some Publisher<Notification, Never> {
@@ -80,7 +79,7 @@ struct InboxPage: View {
             }
             .onAppear { InboxWork.shared.open(desk) }
             .onDisappear { InboxWork.shared.close(desk) }
-            .background { InboxKeyboardKeeper(keyboard: keyboard) { isWorkingAside = $0 } }
+            .background { InboxKeyboardKeeper(keyboard: desk.keyboard) { isWorkingAside = $0 } }
             .onMacKeyDown(isEnabled: !isWorkingAside) { take($0) }
             .macCommands(commands)
             .macSempSubject(desk.card?.sempTarget ?? desk.item?.sempTarget)
@@ -123,7 +122,7 @@ struct InboxPage: View {
             .alert(
                 Text("inbox.item.changeFailed", bundle: .module),
                 isPresented: isChangeRefused,
-                presenting: desk.capture.state.changeFailure
+                presenting: desk.writing.changeFailure
             ) { _ in
                 Button(role: .cancel) {} label: { Text("inbox.dismiss", bundle: .module) }
             } message: {
@@ -286,8 +285,8 @@ private extension InboxPage {
 
     var isChangeRefused: Binding<Bool> {
         Binding(
-            get: { desk.capture.state.changeFailure != nil },
-            set: { if !$0 { desk.capture.send(.dismissFailure) } }
+            get: { desk.writing.changeFailure != nil },
+            set: { if !$0 { desk.writing.changeFailure = nil } }
         )
     }
 }

@@ -22,6 +22,16 @@ final class InboxTextTests: XCTestCase {
         assertWords([InboxCardType.approval, .clarify, .task].map(\.approveTitle))
     }
 
+    func testOnlyAnAddressTheAppOpensIsALink() {
+        for (text, link) in [
+            ("Viz https://x.cz/a", "https://x.cz/a"), ("petr@novak.cz", "mailto:petr@novak.cz"),
+            ("file:///etc/passwd", nil), ("Viz ftp://x.cz/a", nil)
+        ] {
+            let links = InboxSourceView.linked(text).runs.compactMap(\.link?.absoluteString)
+            XCTAssertEqual(links, link.map { [$0] } ?? [], text)
+        }
+    }
+
     func testAFieldAndAnOptionOfTheAppAreNamedByTheirKeysAndAServerLabelWins() {
         XCTAssertEqual(InboxField(key: "who", type: .choice).title, "Person")
         XCTAssertEqual(InboxField(key: "name", type: .text, label: "Název").title, "Název")

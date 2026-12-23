@@ -7,7 +7,12 @@ extension InboxDesk {
     func take(_ new: InboxState) {
         let old = content ?? InboxContent()
         state = new
-        guard case .content(let content) = new else { return }
+        guard case .content(let content) = new else {
+            // The cards that come next tell nothing about a decision or an undo of these.
+            deciding = nil
+            isUndoing = false
+            return
+        }
         attachments.take(content.attachment)
         drafts.keep(cards: Set(content.cards.map(\.id)))
         conclude(content, before: old)

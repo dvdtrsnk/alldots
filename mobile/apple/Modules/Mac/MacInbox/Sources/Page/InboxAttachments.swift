@@ -68,6 +68,12 @@ final class InboxAttachments: ObservableObject {
         next()
     }
 
+    /// What is selected now has `attachments`. A file the person asked for elsewhere is still fetched, but no longer
+    /// shown over it.
+    func select(_ attachments: [InboxAttachment]) {
+        if !attachments.contains(where: { $0.id == openingId }) { openingId = nil }
+    }
+
     /// Makes the files with a thumbnail ready, in the place of those asked for before.
     func prepare(_ attachments: [InboxAttachment], of owner: Owner) {
         waiting = attachments

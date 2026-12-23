@@ -172,7 +172,7 @@ private extension MailRecipientRow {
     }
 
     func changed(_ text: String) {
-        if text.contains(where: MailAddressText.separators.contains) {
+        if MailAddressText.isSeparated(text) {
             take()
         } else {
             store.send(.searchContacts(text))

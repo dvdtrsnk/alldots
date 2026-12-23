@@ -91,7 +91,7 @@ private extension MailConversationView {
                         if index == hidden?.lowerBound { showAll(hidden?.count ?? 0) }
                         if hidden?.contains(index) != true {
                             Divider()
-                            MailMessageView(message: message) { store.send($0) }
+                            MailMessageView(message: message) { store.sendKeeping($0) }
                                 .accessibilityElement(children: .contain)
                                 .accessibilityIdentifier(MacMailIdentifiers.messagePrefix + message.id)
                         }
@@ -105,9 +105,9 @@ private extension MailConversationView {
                 .padding(.top, 14)
                 if state.canReply { replyButtons.padding(.top, 14) }
                 if state.draft != nil || state.sentFrom != nil {
-                    MailSempDraftCard(state: state) { store.send($0) }.padding(.top, 20)
+                    MailSempDraftCard(state: state) { store.sendKeeping($0) }.padding(.top, 20)
                 }
-                MailTasksSection(state: state) { store.send($0) }.padding(.top, 24)
+                MailTasksSection(state: state) { store.sendKeeping($0) }.padding(.top, 24)
             }
             .frame(maxWidth: 820, alignment: .leading)
             .padding(.horizontal, 24)
@@ -131,6 +131,19 @@ private extension MailConversationView {
         }
         .buttonStyle(.mailOutline)
         .accessibilityIdentifier("mail.thread.bottom.\(symbol)")
+    }
+}
+
+// MARK: - Sending
+extension MailThreadStore {
+
+    /// Sends `action` and keeps the store until what it writes is written: the person may open another conversation or
+    /// close the page meanwhile, and the shared ViewModel, released, would give the write up.
+    func sendKeeping(_ action: MailThreadAction) {
+        send(action) { state in
+            state.sendPhase == .sending || state.acting || state.creatingTask
+                || state.messages.contains { $0.attachments.contains { $0.savePhase == .saving } }
+        }
     }
 }
 

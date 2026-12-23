@@ -50,6 +50,8 @@ final class InboxKeyboardKeeperView: NSView {
     private var observers: [any NSObjectProtocol] = []
     /// Whether the person wrote in a text when the window stopped being the key one.
     private var wasWriting = false
+    /// The popover of this window that is closing.
+    private weak var closing: NSPopover?
 
     // MARK: - NSView
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -65,17 +67,15 @@ final class InboxKeyboardKeeperView: NSView {
         }
         observe(NSWindow.didResignKeyNotification, of: window) { $0.wasWriting = $0.isWriting }
         observe(NSWindow.didBecomeKeyNotification, of: window) { $0.became() }
-        // Whatever had the keyboard while a popover was open, nobody writes in the page when it closed.
-        observe(NSPopover.didCloseNotification, of: nil) {
-            $0.wasWriting = false
-            $0.became()
-        }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(willClose), name: NSPopover.willCloseNotification, object: nil)
+        center.addObserver(self, selector: #selector(didClose), name: NSPopover.didCloseNotification, object: nil)
         became()
     }
 
     private func observe(
         _ name: Notification.Name,
-        of window: NSWindow?,
+        of window: NSWindow,
         _ react: @escaping @MainActor (InboxKeyboardKeeperView) -> Void
     ) {
         let center = NotificationCenter.default
@@ -86,6 +86,24 @@ final class InboxKeyboardKeeperView: NSView {
 
     isolated deinit { stop() }
 
+    // MARK: - Popovers
+    @objc
+    private func willClose(_ notification: Notification) {
+        guard let popover = notification.object as? NSPopover, let window,
+              popover.contentViewController?.view.window?.parent === window else { return }
+        // A closed popover no longer tells which window it was in.
+        closing = popover
+    }
+
+    @objc
+    private func didClose(_ notification: Notification) {
+        guard let closing, notification.object as? NSPopover === closing else { return }
+        self.closing = nil
+        // Whatever had the keyboard while the popover was open, nobody writes in the page when it closed.
+        wasWriting = false
+        became()
+    }
+
     // MARK: - Private
     private func stop() {
         watching?.cancel()
@@ -93,6 +111,9 @@ final class InboxKeyboardKeeperView: NSView {
         monitor = nil
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        for name in [NSPopover.willCloseNotification, NSPopover.didCloseNotification] {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        }
     }
 
     private var isWriting: Bool { window?.firstResponder is any NSTextInputClient }

@@ -207,7 +207,7 @@ private extension InboxCaptureField {
         capture.state.types.first { $0.id == capture.state.typeId }
     }
 
-    var canSend: Bool { !draft.isEmpty(with: capture.state.attachment) }
+    var canSend: Bool { !draft.isEmpty(with: capture.currentState.attachment) }
 }
 
 // MARK: - Actions
@@ -216,7 +216,8 @@ private extension InboxCaptureField {
     func send() {
         // The field gives the keyboard up when Return submits it.
         isWriting = true
-        guard canSend, !capture.state.sending else { return }
+        draft.attachWaiting(to: capture)
+        guard canSend, !capture.currentState.sending else { return }
         draft.submit()
         capture.send(
             .submit(text: draft.text, day: IsoDay.string(from: .now), time: ClockTime.string(from: .now)),
@@ -228,7 +229,7 @@ private extension InboxCaptureField {
         switch result {
         case .success(let file):
             draft.notice = nil
-            capture.attach(file)
+            draft.attach(file, to: capture)
         case .failure(let problem): draft.notice = .problem(problem)
         }
         isWriting = true
@@ -286,43 +287,37 @@ extension CaptureFileProblem {
 }
 
 // MARK: - Sending
+extension InboxCaptureDraft {
+
+    /// Attaches `file` to what is being written. The end of a capture on its way clears the attachment, so the file
+    /// waits for it.
+    func attach(_ file: CaptureFile, to capture: InboxCaptureStore) {
+        let isWaiting = waitingFile != nil
+        waitingFile = file
+        guard capture.currentState.sending else { return attachWaiting(to: capture) }
+        guard !isWaiting else { return }
+        Task {
+            await capture.wait(while: \.sending)
+            attachWaiting(to: capture)
+        }
+    }
+
+    /// Attaches the file that waits for the end of a capture, once that ended.
+    func attachWaiting(to capture: InboxCaptureStore) {
+        guard let file = waitingFile, !capture.currentState.sending else { return }
+        waitingFile = nil
+        capture.send(
+            .attach(filename: file.filename, mimeType: file.mimeType, base64: file.base64, source: file.source)
+        )
+    }
+}
+
+// MARK: - Waiting
 extension InboxCaptureStore {
 
-    /// Attaches `file` to the capture being written, once the one being sent, whose end clears the attachment, is gone.
-    func attach(_ file: CaptureFile) {
-        guard !currentState.sending else {
-            Task {
-                await wait(while: \.sending)
-                attach(file)
-            }
-            return
-        }
-        send(.attach(filename: file.filename, mimeType: file.mimeType, base64: file.base64, source: file.source))
-    }
-
-    /// Attaches `file` to the item `itemId`, captured before.
-    func attach(_ file: CaptureFile, to itemId: String) {
-        change(itemId, with: .attachToItem(
-            itemId: itemId,
-            filename: file.filename,
-            mimeType: file.mimeType,
-            base64: file.base64,
-            source: file.source
-        ))
-    }
-
-    /// Sends `action`, which changes the item `itemId`, after the change of it that is on its way: an item takes one
-    /// at a time.
-    func change(_ itemId: String, with action: InboxCaptureAction) {
-        guard currentState.changing.contains(itemId) else { return send(action) }
-        Task {
-            await wait { $0.changing.contains(itemId) }
-            change(itemId, with: action)
-        }
-    }
-
-    /// Returns once `isBusy` ended. It asks the model, because nobody updates `state` once the page is gone.
+    /// Returns once `isBusy` ended or the task was cancelled. It asks the model, because nobody updates `state` once
+    /// the page is gone.
     func wait(while isBusy: (InboxCaptureState) -> Bool) async {
-        while isBusy(currentState) { try? await Task.sleep(for: .milliseconds(50)) }
+        while isBusy(currentState), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
     }
 }

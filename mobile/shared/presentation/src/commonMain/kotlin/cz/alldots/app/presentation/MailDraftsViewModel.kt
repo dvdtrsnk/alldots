@@ -8,10 +8,12 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val PREVIEW_LENGTH = 200
 
@@ -64,7 +66,8 @@ class MailDraftsViewModel internal constructor(
         val shown = state.value.drafts
         update { it.copy(drafts = shown.filterNot { draft -> draft.id == draftId }) }
         viewModelScope.launch {
-            val result = mailAttempt { drafts.discard(draftId) }
+            // The draft leaves at once, so it is discarded also when the list is closed right after.
+            val result = withContext(NonCancellable) { mailAttempt { drafts.discard(draftId) } }
             ensureActive()
             if (result !is RepositoryResult.Content) update { it.copy(actionFailed = true) }
             load()

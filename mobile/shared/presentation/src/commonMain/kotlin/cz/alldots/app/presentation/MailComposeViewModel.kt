@@ -18,7 +18,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 private const val SUGGESTION_DELAY_MILLIS = 250L
-private val ADDRESS_PATTERN = Regex("^[^\\s@,]+@[^\\s@,]+$")
 
 /**
  * A new message, the reply to one, or a saved draft. A new message becomes a draft on the server when it is saved, gets
@@ -110,7 +109,7 @@ class MailComposeViewModel internal constructor(
     }
 
     private fun addAddress(text: String, field: MailRecipientField) {
-        if (ADDRESS_PATTERN.matches(text)) {
+        if (MailAddressRule.accepts(text)) {
             addRecipient(MailRecipient("", text), field)
         } else {
             update { it.copy(invalidAddress = true) }

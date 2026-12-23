@@ -71,7 +71,7 @@
       "SempFeature": { "project": "Modules/Features/Semp", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] },
       "MacInbox": { "project": "Modules/Mac/MacInbox", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
-      "MacInboxTests": { "project": "Modules/Mac/MacInbox", "sources": "Tests", "allowed": ["MacInbox", "CoreKit", "MacKit"], "mac": true },
+      "MacInboxTests": { "project": "Modules/Mac/MacInbox", "sources": "Tests", "allowed": ["MacInbox", "CoreKit", "MacKit", "MacNotes"], "mac": true },
       "MacKit": { "project": "Modules/Mac/MacKit", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"], "mac": true },
       "MacKitTests": { "project": "Modules/Mac/MacKit", "sources": "Tests", "allowed": ["MacKit", "CoreKit"], "mac": true },
       "MacMail": { "project": "Modules/Mac/MacMail", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },

@@ -34,7 +34,7 @@ struct MailSignalsPage: View {
                 MacCommand(
                     "mail.signals.save", title: mailText("mail.signals.save"), menu: .file, shortcut: MacShortcut("s"),
                     isEnabled: store.state.canSave
-                ) { store.send(.save) }
+                ) { store.sendKeeping(.save) }
             ])
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacMailIdentifiers.signalsScreen)
@@ -47,7 +47,7 @@ private extension MailSignalsPage {
     var state: ProjectMailSignalsState { store.state }
 
     var save: some View {
-        Button { store.send(.save) } label: { Text("mail.signals.save", bundle: .module) }
+        Button { store.sendKeeping(.save) } label: { Text("mail.signals.save", bundle: .module) }
             .buttonStyle(.macPrimary)
             .disabled(!state.canSave)
             .accessibilityIdentifier(MacMailIdentifiers.signalsSave)
@@ -79,7 +79,7 @@ private extension MailSignalsPage {
                 list(.domains, title: "mail.signals.domains", footer: "mail.signals.domains.footer")
                 list(.addresses, title: "mail.signals.addresses", footer: "mail.signals.addresses.footer")
                 list(.keywords, title: "mail.signals.keywords", footer: "mail.signals.keywords.footer")
-                MailSignalsPreview(state: state) { store.send($0) }
+                MailSignalsPreview(state: state) { store.sendKeeping($0) }
             }
         }
     }
@@ -193,8 +193,13 @@ private struct MailSignalInput: View {
     }
 }
 
-// MARK: - Input
+// MARK: - Sending
 extension MailSignalsStore {
+
+    /// Sends `action` and keeps the store until what it writes is written, also when the page closes meanwhile.
+    func sendKeeping(_ action: ProjectMailSignalsAction) {
+        send(action) { $0.saving || $0.assigning }
+    }
 
     /// The text being typed for `field`, which lives in the shared state and is there as soon as it is written.
     func input(_ field: MailSignalField) -> Binding<String> {

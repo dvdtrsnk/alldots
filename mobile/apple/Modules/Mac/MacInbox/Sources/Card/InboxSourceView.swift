@@ -90,13 +90,17 @@ private extension InboxSourceView {
         case .run: return origin.runSource
         }
     }
+}
 
-    /// `text` with its web addresses as links.
+// MARK: - Links
+extension InboxSourceView {
+
+    /// `text` with the addresses the app opens as links.
     static func linked(_ text: String) -> AttributedString {
         var linked = AttributedString(text)
         let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
         for match in detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? [] {
-            guard let url = match.url, let range = Range(match.range, in: text),
+            guard let url = match.url, url.isOpenable, let range = Range(match.range, in: text),
                   let place = Range(range, in: linked) else { continue }
             linked[place].link = url
             linked[place].foregroundColor = Theme.Colors.appAccent

@@ -103,7 +103,10 @@ final class MailWebView: WKWebView, MacReadOnlyText {
             source: MailBodyScript.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: world
         ))
         controller.add(WeakMessageHandler(observer), contentWorld: world, name: MailBodyScript.handler)
-        return MailWebView(frame: .zero, configuration: configuration)
+        let view = MailWebView(frame: .zero, configuration: configuration)
+        // The preview of a link would load its page here, before the person decided to open it.
+        view.allowsLinkPreview = false
+        return view
     }
 
     // MARK: - NSView

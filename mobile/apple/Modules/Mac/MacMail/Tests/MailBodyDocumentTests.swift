@@ -60,6 +60,10 @@ final class MailBodyDocumentTests: XCTestCase {
         XCTAssertEqual(text("> A\nOdpověď pod citací"), "[&gt; A\nOdpověď pod citací]")
         XCTAssertEqual(text("> A\n> B"), "[&gt; A\n&gt; B]")
         XCTAssertEqual(text(""), "[]")
+        XCTAssertEqual(
+            text("Ahoj\r\n\r\nPetr napsal:\r\n> A\r\n> B\r\n"),
+            "[Ahoj]<details><s>[Petr napsal:\n&gt; A\n&gt; B]</details>"
+        )
     }
 
     // MARK: - Links

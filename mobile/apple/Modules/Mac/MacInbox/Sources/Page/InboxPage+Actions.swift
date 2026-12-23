@@ -45,6 +45,11 @@ extension InboxPage {
     func take(_ press: MacKeyPress) -> Bool {
         guard let command = InboxCommand(press) else { return false }
         guard isPossible(command) else { return false }
+        desk.inOrder { if isPossible(command) { run(command) } }
+        return true
+    }
+
+    private func run(_ command: InboxCommand) {
         switch command {
         case .move(let steps): desk.move(steps, in: listed)
         case .process: process()
@@ -58,7 +63,6 @@ extension InboxPage {
         case .pickType(let index): pickType(index)
         case .back: desk.isDetailOpen = false
         }
-        return true
     }
 
     /// Whether the key means anything now; one that does not is left to whoever else wants it.
@@ -136,7 +140,7 @@ extension InboxPage {
     /// Whether the command comes from keys pressed while the person works beside the page: in the Semp panel or in
     /// the peek, ⌘Return must not decide the card. A command picked in the menu is meant for it.
     var isTypedElsewhere: Bool {
-        NSApp.currentEvent?.type == .keyDown && (isWorkingAside || keyboard.isWritingElsewhere)
+        NSApp.currentEvent?.type == .keyDown && (isWorkingAside || desk.keyboard.isWritingElsewhere)
     }
 
     // MARK: Menu bar

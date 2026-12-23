@@ -35,6 +35,49 @@ final class MailConversationTests: XCTestCase {
         XCTAssertEqual(reply.text, "Next")
     }
 
+    // MARK: - Writes
+    func testAWriteIsFinishedAlsoWhenItsConversationIsLeft() async throws {
+        let file = MailAttachmentItem(
+            attachmentId: "f", filename: "a.pdf", contentType: "application/pdf", byteSize: 1,
+            project: MailLinkedValue(text: nil, link: nil), savePhase: .saving
+        )
+        let message = MailMessageItem(emailId: "e", fromName: "", fromAddress: "", attachments: [file])
+        for busy in [
+            MailThreadState(acting: true), MailThreadState(creatingTask: true), MailThreadState(sendPhase: .sending),
+            MailThreadState(messages: [message])
+        ] {
+            let model = ScriptedMailThreadScreenModel(state: busy)
+            weak var left: MailThreadStore?
+            do {
+                let store = MailThreadStore(model)
+                left = store
+                store.sendKeeping(.markUnread)
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertNotNil(left)
+            model.publish(MailThreadState())
+            for _ in 0..<200 where left != nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNil(left)
+        }
+    }
+
+    func testSignalsAreSavedAlsoWhenTheirPageIsLeft() async throws {
+        for busy in [ProjectMailSignalsState(saving: true), ProjectMailSignalsState(assigning: true)] {
+            let model = ScriptedProjectMailSignalsScreenModel(state: busy)
+            weak var left: MailSignalsStore?
+            do {
+                let store = MailSignalsStore(model)
+                left = store
+                store.sendKeeping(.save)
+            }
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertNotNil(left)
+            model.publish(ProjectMailSignalsState())
+            for _ in 0..<200 where left != nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNil(left)
+        }
+    }
+
     // MARK: - Signals
     func testEveryChangeOfASignalBeingTypedIsSentAlsoOneBackToTheTextBefore() {
         let model = ScriptedProjectMailSignalsScreenModel(state: ProjectMailSignalsState())

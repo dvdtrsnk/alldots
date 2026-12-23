@@ -22,6 +22,8 @@ final class InboxCaptureDraft: ObservableObject {
     @Published var focusRequests = 0
     /// A request to send what is written, from the menu bar.
     @Published var sendRequests = 0
+    /// A file that came while a capture was on its way and belongs to the next one.
+    @Published var waitingFile: CaptureFile?
 
     // MARK: - Properties
     private var submitted = ""
@@ -29,7 +31,7 @@ final class InboxCaptureDraft: ObservableObject {
     // MARK: - Methods
     /// Whether there is anything to send, with the file `attachment`.
     func isEmpty(with attachment: InboxCaptureAttachment?) -> Bool {
-        attachment == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        attachment == nil && waitingFile == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func submit() {

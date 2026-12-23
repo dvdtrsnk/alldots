@@ -17,6 +17,19 @@ final class MailComposeTests: XCTestCase {
             ]
         )
         XCTAssertEqual(MailAddressText.recipients(in: " , "), [])
+        XCTAssertEqual(
+            MailAddressText.recipients(in: "\"Novák, Petr\" <petr@novak.cz>, a@x.cz\r\nb@x.cz"),
+            [
+                MailRecipient(name: "Novák, Petr", address: "petr@novak.cz"),
+                MailRecipient(name: "", address: "a@x.cz"), MailRecipient(name: "", address: "b@x.cz")
+            ]
+        )
+    }
+
+    func testARecipientBeingTypedEndsWithASeparatorOutsideItsQuotedName() {
+        for (text, isSeparated) in [("a@x.cz", false), ("a@x.cz,", true), ("\"Novák, P", false), ("a@x.cz\r\n", true)] {
+            XCTAssertEqual(MailAddressText.isSeparated(text), isSeparated, text)
+        }
     }
 
     func testAnAddressIsCheckedByTheSharedLayerUnlessItCameWithAName() {
@@ -30,15 +43,6 @@ final class MailComposeTests: XCTestCase {
         XCTAssertEqual(
             MailRecipient(name: "Eva", address: "eva").adding(to: .blindCopy), .addAddress("eva", field: .blindCopy)
         )
-    }
-
-    func testWhatLooksLikeAnAddress() {
-        for address in ["a@x.cz", "a.b+c@x"] {
-            XCTAssertTrue(MailRecipient(name: "", address: address).looksLikeAnAddress, address)
-        }
-        for address in ["", "a", "a@", "@x.cz", "a b@x.cz", "a@b@c"] {
-            XCTAssertFalse(MailRecipient(name: "", address: address).looksLikeAnAddress, address)
-        }
     }
 
     // MARK: - Unsaved text

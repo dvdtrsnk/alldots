@@ -24,11 +24,8 @@ struct CaptureFile: Equatable, Sendable {
     let source: InboxCaptureSource
 
     // MARK: - Types
-    /// The files an Inbox item takes (`attachmentTypes.ts`), and pictures of any type, which are attached as one the
-    /// server keeps.
-    static let acceptedTypes: [UTType] = [.pdf, .image, .mp3, .mpeg4Audio] + ["docx", "xlsx"].compactMap {
-        UTType(filenameExtension: $0)
-    }
+    /// The files an Inbox item takes, and pictures of any type, which are attached as one the server keeps.
+    static let acceptedTypes: [UTType] = InboxAttachmentTypes.mimeTypes.compactMap { UTType(mimeType: $0) } + [.image]
 
     // MARK: - Reading
     /// Reads the file at `url`, which may be outside the app's sandbox and then needs its security scope, away from

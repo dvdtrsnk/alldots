@@ -67,6 +67,17 @@ final class MailBodyViewTests: XCTestCase {
         XCTAssertTrue(wide.scrollsSideways)
     }
 
+    func testALinkTellsWhereItLeadsWhateverItsSenderSays() async throws {
+        let (view, _) = try await load(
+            "<a id=\"l\" href=\"https://x.cz/\" title=\"https://bank.cz\"><b id=\"b\" title=\"bank\">A</b></a>"
+        )
+        let title = try await view.evaluateJavaScript("document.getElementById('l').title") as? String
+        let inner = try await view.evaluateJavaScript("document.getElementById('b').title") as? String
+        XCTAssertEqual(title, "https://x.cz/")
+        XCTAssertEqual(inner, "")
+        XCTAssertFalse(view.allowsLinkPreview, "The preview would load the page")
+    }
+
     func testOnlyTheDocumentItselfIsLoadedAndLinksGoToTheApp() async throws {
         let (view, _) = try await load("<a id=\"l\" href=\"https://x.cz/\">A</a>")
         var opened: [URL] = []

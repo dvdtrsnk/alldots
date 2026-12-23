@@ -24,6 +24,7 @@ let project = Project(
             dependencies: [
                 .project(target: "CoreKit", path: "../../Core/CoreKit"),
                 .project(target: "MacKit", path: "../MacKit"),
+                .project(target: "MacNotes", path: "../MacNotes"),
             ]
         ),
     ],

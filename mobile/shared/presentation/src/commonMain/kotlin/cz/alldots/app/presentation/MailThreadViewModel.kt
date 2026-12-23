@@ -13,11 +13,13 @@ import cz.alldots.app.domain.mailAttempt
 import cz.alldots.app.domain.mailWrite
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One mail thread with the reply Semp prepared as a draft. Opening a thread that is unread marks it read. A flag, a move
@@ -149,7 +151,8 @@ class MailThreadViewModel internal constructor(
         val flagged = state.value.flagged
         update { it.copy(flagged = !flagged) }
         viewModelScope.launch {
-            val result = mailWrite { mail.setFlagged(threadId, flagged = !flagged) }
+            // The flag shows at once, so it is written also when the thread is closed right after.
+            val result = withContext(NonCancellable) { mailWrite { mail.setFlagged(threadId, flagged = !flagged) } }
             ensureActive()
             when (result) {
                 is MailWrite.Done -> {

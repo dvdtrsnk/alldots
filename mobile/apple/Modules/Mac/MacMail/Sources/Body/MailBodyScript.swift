@@ -10,7 +10,11 @@ enum MailBodyScript {
       const message = document.getElementById("message");
       if (!message) return;
       const smallest = 0.6;
-      for (const link of message.querySelectorAll("a[href]")) if (!link.title) link.title = link.href;
+      for (const link of message.querySelectorAll("a[href]")) {
+        // A title of the sender could name another address than the link has.
+        for (const element of link.querySelectorAll("[title]")) element.removeAttribute("title");
+        link.title = link.href;
+      }
 
       const parts = (color) => (color.match(/[\\d.]+/g) || []).map(Number);
       const luminance = (rgb) => {

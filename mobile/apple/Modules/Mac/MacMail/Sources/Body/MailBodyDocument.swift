@@ -112,7 +112,8 @@ extension MailBodyDocument {
 
     /// A plain text with its links and with the quote it ends with folded.
     static func html(ofText text: String) -> String {
-        let lines = text.trimmingCharacters(in: .newlines).split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = text.trimmingCharacters(in: .newlines)
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         guard let start = quoteStart(lines) else { return "<div class=\"text\">\(linked(lines))</div>" }
         return "<div class=\"text\">\(linked(lines[..<start]))</div><details>\(summary)"
             + "<div class=\"text\">\(linked(lines[start...]))</div></details>"

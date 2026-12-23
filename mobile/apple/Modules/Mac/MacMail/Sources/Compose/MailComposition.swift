@@ -36,6 +36,8 @@ final class MailComposition: ObservableObject {
     private var stored = MailWriting()
     /// What the save under way was asked to store. The person may type on meanwhile.
     private var saving: MailWriting?
+    /// Files that came before there was an account to write from, without which the shared layer takes none.
+    private var waitingFiles: [MailComposeFile] = []
     private var changes: Set<AnyCancellable> = []
 
     // MARK: - Init
@@ -61,6 +63,7 @@ final class MailComposition: ObservableObject {
     /// Whether going away would lose something the drafts do not have.
     var losesWriting: Bool {
         guard isWritable, !isFinished else { return false }
+        if !waitingFiles.isEmpty { return true }
         return !writing.isBlank && (writing != stored || !uncommitted.isEmpty)
     }
 
@@ -72,7 +75,7 @@ final class MailComposition: ObservableObject {
 
     private var uncommitted: [MailRecipient] {
         MailRecipientField.allCases.flatMap { MailAddressText.recipients(in: typed[$0] ?? "") }
-            .filter(\.looksLikeAnAddress)
+            .filter(\.hasValidAddress)
     }
 }
 
@@ -87,7 +90,7 @@ extension MailComposition {
         guard store.currentState.phase == .editing else { return false }
         let found = MailAddressText.recipients(in: typed[field] ?? "")
         found.forEach { store.send($0.adding(to: field)) }
-        typed[field] = found.filter { !$0.looksLikeAnAddress }.map(\.address).joined(separator: " ")
+        typed[field] = found.filter { !$0.hasValidAddress }.map(\.address).joined(separator: " ")
         return typed[field, default: ""].isEmpty
     }
 
@@ -105,8 +108,8 @@ extension MailComposition {
 
     func attach(_ files: [MailComposeFile]) {
         missesFile = false
-        guard !files.isEmpty else { return }
-        store.send(.attachFiles(files, subject: subject, body: text))
+        waitingFiles += files
+        attachWaiting()
     }
 
     /// Sends the message, unless a header still holds something that is no address.
@@ -136,6 +139,8 @@ extension MailComposition {
     /// Brings what is written to the drafts, and answers whether nothing was lost. It goes on without a view.
     func keep() async -> Bool {
         if losesWriting { await wait { $0.phase != .loading } }
+        // Without a view nobody hands the states over, and the save needs what this one brings into the fields.
+        follow(store.currentState)
         guard store.currentState.phase == .editing else { return !losesWriting }
         let following = Task { [weak self, store] in
             await store.observe { [weak self] effect in
@@ -154,6 +159,9 @@ extension MailComposition {
             return true
         }
         guard store.currentState.senderId != nil else { return false }
+        let hasFiles = await hasFiles()
+        if isFinished { return true }
+        guard hasFiles else { return false }
         save(closing: true)
         await wait { $0.savePhase == .failed }
         return isFinished
@@ -163,11 +171,23 @@ extension MailComposition {
     /// its way out is waited for.
     func saveToDrafts() async -> Bool {
         await wait { $0.phase != .loading && $0.sendPhase != .sending }
+        follow(store.currentState)
         if isFinished || store.currentState.sendPhase == .sent { return true }
         guard store.currentState.phase == .editing, store.currentState.senderId != nil else { return false }
+        let hasFiles = await hasFiles()
+        if isFinished { return true }
+        guard hasFiles else { return false }
         save()
         await wait { $0.savePhase != .saving }
         return store.currentState.savePhase == .saved
+    }
+
+    /// Waits for the files on their way into the draft, which would stop with the editor, and answers whether all of
+    /// them got there.
+    private func hasFiles() async -> Bool {
+        let coming = store.currentState.attachments.filter { $0.phase == .uploading }.map(\.id)
+        await wait { $0.attachments.allSatisfy { $0.phase != .uploading } }
+        return store.currentState.attachments.allSatisfy { !coming.contains($0.id) || $0.phase == .ready }
     }
 
     /// Waits until the message is finished or `condition` holds, for as long as the server may take to answer.
@@ -190,6 +210,7 @@ private extension MailComposition {
             letter.recipients.forEach { store.send(.addAddress($0, field: .primary)) }
             letter.copies.forEach { store.send(.addAddress($0, field: .copy)) }
         }
+        if isReady { attachWaiting() }
         if state.sendPhase == .sent { isFinished = true }
         switch state.savePhase {
         case .saved:
@@ -200,6 +221,14 @@ private extension MailComposition {
         case .failed: saving = nil
         case .idle, .saving: break
         }
+    }
+
+    func attachWaiting() {
+        let current = store.currentState
+        guard current.phase == .editing, current.senderId != nil, !waitingFiles.isEmpty else { return }
+        let files = waitingFiles
+        waitingFiles = []
+        store.send(.attachFiles(files, subject: subject, body: text))
     }
 
     /// Puts the draft into the fields.

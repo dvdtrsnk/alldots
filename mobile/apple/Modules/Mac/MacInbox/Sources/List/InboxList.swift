@@ -226,7 +226,7 @@ private extension InboxList {
             switch await Result.reading({ () throws(CaptureFileProblem) in try await CaptureFile.read(provider) }) {
             case .success(let file):
                 draft.notice = providers.count > 1 ? .oneFile : nil
-                desk.capture.attach(file)
+                draft.attach(file, to: desk.capture)
             case .failure(let problem): draft.notice = .problem(problem)
             }
             draft.focusRequests += 1

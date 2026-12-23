@@ -2,7 +2,8 @@ import CoreKit
 import MacKit
 import SwiftUI
 
-/// The panel that writes something down into the Inbox from any page. It closes once the capture is kept.
+/// The panel that writes something down into the Inbox from any page. It closes once the capture is kept, unless
+/// something was written since.
 struct InboxQuickCapture: View {
 
     // MARK: - Dependencies
@@ -19,12 +20,16 @@ struct InboxQuickCapture: View {
     // MARK: - Body
     var body: some View {
         InboxCaptureField(capture: capture, draft: draft, style: .panel)
-            .onChange(of: capture.state.attachment != nil, initial: true) { _, holds in navigator.holdsDraft(holds) }
+            .onChange(of: holdsFile, initial: true) { _, holds in navigator.holdsDraft(holds) }
             .observing(capture) { effect in
                 switch effect {
-                case .captured: navigator.endCreate()
+                case .captured:
+                    draft.captured()
+                    if draft.isEmpty(with: capture.currentState.attachment) { navigator.endCreate() }
                 case .changed: break
                 }
             }
     }
+
+    private var holdsFile: Bool { capture.state.attachment != nil || draft.waitingFile != nil }
 }

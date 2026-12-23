@@ -82,6 +82,20 @@ final class InboxWorkTests: XCTestCase {
         XCTAssertEqual(makeDesk().writing.sourceDrafts, [:], "It is left once")
     }
 
+    func testAPageThatClosesStaysUntilItsDecisionIsMade() async throws {
+        weak var closed: InboxDesk?
+        do {
+            let desk = makeDesk()
+            closed = desk
+            inbox.publish(.content(InboxContent(cards: [InboxSamples.task("a")], busy: true)))
+            work.close(desk)
+        }
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertNotNil(closed)
+        inbox.publish(.content(InboxContent()))
+        try await eventually { closed == nil }
+    }
+
     // MARK: - Quitting
     func testQuittingSendsAFieldWithoutAsking() async {
         work.confirmsLoss = { XCTFail("Everything was saved"); return false }

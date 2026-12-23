@@ -113,7 +113,7 @@ private extension InboxItemPane {
                     owner: .item(item.id),
                     files: desk.attachments,
                     remove: isEditable ? { attachment in
-                        desk.capture.send(.removeItemAttachment(itemId: item.id, attachmentId: attachment.id))
+                        change(.removeItemAttachment(itemId: item.id, attachmentId: attachment.id))
                     } : nil
                 )
             }
@@ -152,7 +152,7 @@ private extension InboxItemPane {
                 .macPopover(isPresented: $isPickingTime, width: 190) {
                     InboxTimeForm(time: item.time ?? ClockTime.string(from: .now)) { time in
                         isPickingTime = false
-                        if time != item.time { desk.capture.send(.changeTime(itemId: item.id, time: time)) }
+                        if time != item.time { change(.changeTime(itemId: item.id, time: time)) }
                     }
                 }
             }
@@ -209,18 +209,20 @@ private extension InboxItemPane {
 // MARK: - Actions
 private extension InboxItemPane {
 
-    var isChanging: Bool { desk.capture.state.changing.contains(item.id) }
+    var isChanging: Bool { desk.writing.isChanging(item.id) }
 
     var isEditable: Bool { desk.isChangeable(item) }
 
+    func change(_ action: InboxCaptureAction) { desk.writing.change(item.id, with: action) }
+
     func changeType(_ typeId: String?) {
         guard let typeId, typeId != item.typeId else { return }
-        desk.capture.send(.changeType(itemId: item.id, typeId: typeId))
+        change(.changeType(itemId: item.id, typeId: typeId))
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
         switch result {
-        case .success(let file): desk.capture.attach(file, to: item.id)
+        case .success(let file): desk.writing.attach(file, to: item.id)
         case .failure(let problem): self.problem = problem
         }
     }

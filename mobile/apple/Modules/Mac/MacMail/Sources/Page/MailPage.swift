@@ -347,7 +347,7 @@ private extension MailPageContent {
         case .trash: workspace.move(ids, .trash)
         case .toggleFlag: workspace.setFlagged(ids, !face.isFlagged)
         case .toggleRead: workspace.setRead(ids, face.isUnread)
-        case .addTask: shown?.store.send(.addTask)
+        case .addTask: shown?.store.sendKeeping(.addTask)
         case .askSemp: navigator.showSemp(about: rows.map(\.sempTarget))
         case .openPage: navigator.open(.mailThread(id: first), .current)
         case .openTab: navigator.open(.mailThread(id: first), .newTab)

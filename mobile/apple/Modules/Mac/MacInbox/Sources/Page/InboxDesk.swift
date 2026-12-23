@@ -46,6 +46,7 @@ final class InboxDesk: ObservableObject {
     let attachments: InboxAttachments
     /// The caret in the page content of a card.
     let note = MacNoteFocus()
+    let keyboard = InboxKeyboard()
 
     // MARK: - Published Properties
     /// The state of the Inbox, taken together with the selection that follows it.
@@ -76,6 +77,8 @@ final class InboxDesk: ObservableObject {
     /// The card a taken back decision returns, to be selected once it is listed.
     var returning: String?
     private var isNoteDelivered = false
+    /// What waits for the page content to be handed over, in the order it was asked for.
+    private var settling: [@MainActor () -> Void] = []
     /// The attachments of the selected row whose pictures were asked for.
     private var prepared: [String] = []
     private var changes: Set<AnyCancellable> = []
@@ -111,6 +114,7 @@ final class InboxDesk: ObservableObject {
         inbox.$state.sink { [weak self] in self?.take($0) }.store(in: &changes)
         day.$state.sink { [weak self] in self?.take($0) }.store(in: &changes)
         // The views read the stores through the desk, so a change of theirs is one of the desk.
+        writing.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &changes)
         capture.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &changes)
         attachments.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &changes)
     }
@@ -125,13 +129,13 @@ final class InboxDesk: ObservableObject {
 
     /// Whether the item can be changed: it is on the server, and no change of it is on its way.
     func isChangeable(_ item: JournalInboxItem) -> Bool {
-        item.status != .waiting && !capture.state.changing.contains(item.id)
+        item.status != .waiting && !writing.isChanging(item.id)
     }
 
     /// Whether the captured text of the card can be changed.
     func isSourceChangeable(_ card: InboxCard) -> Bool {
         guard card.origin?.kind == .capture, let itemId = card.origin?.itemId else { return false }
-        return !capture.state.changing.contains(itemId)
+        return !writing.isChanging(itemId)
     }
 
     var sections: [InboxSection] {
@@ -176,16 +180,21 @@ final class InboxDesk: ObservableObject {
 extension InboxDesk {
 
     func select(_ id: InboxRowID?) {
-        guard id != selection else { return }
-        settle { [weak self] in self?.show(id) }
+        inOrder { [weak self] in
+            guard let self, id != selection else { return }
+            settle { [weak self] in self?.show(id) }
+        }
     }
 
     /// Selects the row `steps` below the selected one, above it for a negative number; it stops at the ends of `rows`,
     /// the rows that are not folded away.
     func move(_ steps: Int, in rows: [InboxRowID]) {
         guard !rows.isEmpty else { return }
-        let index = selection.flatMap(rows.firstIndex).map { min(max($0 + steps, 0), rows.count - 1) }
-        select(rows[index ?? (steps > 0 ? 0 : rows.count - 1)])
+        inOrder { [weak self] in
+            guard let self else { return }
+            let index = selection.flatMap(rows.firstIndex).map { min(max($0 + steps, 0), rows.count - 1) }
+            select(rows[index ?? (steps > 0 ? 0 : rows.count - 1)])
+        }
     }
 
     func show(kind: InboxCardType?) {
@@ -200,6 +209,7 @@ extension InboxDesk {
     func show(_ id: InboxRowID?) {
         selection = id
         wantedField = nil
+        attachments.select(shownAttachments?.files ?? [])
         guard let id else { return isDetailOpen = false }
         if let cardId = id.cardId { inbox.send(.show(cardId: cardId)) }
         prepareAttachments()
@@ -224,23 +234,32 @@ extension InboxDesk {
 
     /// Ends what is being typed and sends it, then runs `next`: a decision has to take the text the person sees, and
     /// leaving a card must not lose it. The editor of page content hands its text over a moment later, so then `next`
-    /// waits for it.
+    /// waits for it, and so does everything asked for meanwhile.
     func settle(_ next: @escaping @MainActor () -> Void) {
-        let wasWriting = note.isEditing
-        isNoteDelivered = false
-        if let window = NSApp.keyWindow, window.firstResponder is any NSTextInputClient {
+        let mustWait = note.isEditing || !settling.isEmpty
+        if settling.isEmpty { isNoteDelivered = false }
+        if let window = keyboard.page?.window, window.firstResponder is any NSTextInputClient {
             window.makeFirstResponder(nil)
         }
         note.end()
         drafts.commit()
-        guard wasWriting else { return next() }
+        guard mustWait else { return next() }
+        settling.append(next)
+        guard settling.count == 1 else { return }
         Task {
             // Nothing says that there was nothing to hand over, so the wait ends by itself.
             for _ in 0..<25 where !isNoteDelivered {
                 try? await Task.sleep(for: .milliseconds(16))
             }
-            next()
+            let steps = settling
+            settling = []
+            steps.forEach { $0() }
         }
+    }
+
+    /// Runs `step`, which reads what is selected, after what waits for the page content and may select something else.
+    func inOrder(_ step: @escaping @MainActor () -> Void) {
+        if settling.isEmpty { step() } else { settling.append(step) }
     }
 
     /// Returns once what was typed is on its way.
@@ -249,11 +268,12 @@ extension InboxDesk {
     }
 
     /// Whether something typed in a card is not on the server yet.
-    var hasUnsaved: Bool { !drafts.isEmpty || note.isEditing || isSaving }
+    var hasUnsaved: Bool { !drafts.isEmpty || note.isEditing || !settling.isEmpty || isSaving }
 
+    /// Whether a change or a decision is on its way.
     var isSaving: Bool {
         guard case .content(let content) = inbox.currentState else { return writing.isSending }
-        return writing.isSending || content.cards.contains(where: \.saving)
+        return writing.isSending || content.busy || content.cards.contains(where: \.saving)
     }
 
     /// Whether the last change of a card did not go through.
@@ -299,11 +319,7 @@ extension InboxDesk {
         writing.save(text, of: edit.itemId)
     }
 
-    /// Deletes the captured item, and with it what was typed for it and not saved.
-    func delete(_ item: JournalInboxItem) {
-        writing.sourceDrafts[item.id] = nil
-        capture.send(.deleteItem(itemId: item.id))
-    }
+    func delete(_ item: JournalInboxItem) { writing.delete(item.id) }
 }
 
 // MARK: - Deciding
@@ -312,8 +328,10 @@ extension InboxDesk {
     /// Approves or discards the card `cardId`, the selected one without an id. A card that lacks a value is not
     /// approved: its first missing field gets the keyboard.
     func decide(approve: Bool, cardId: String? = nil) {
-        guard let cardId = cardId ?? card?.id else { return }
-        settle { [weak self] in self?.decide(cardId, approve: approve) }
+        inOrder { [weak self] in
+            guard let self, let cardId = cardId ?? card?.id else { return }
+            settle { [weak self] in self?.decide(cardId, approve: approve) }
+        }
     }
 
     private func decide(_ cardId: String, approve: Bool) {
@@ -338,8 +356,8 @@ extension InboxDesk {
         guard let card, card.type == .approval else { return decide(approve: true) }
         guard content?.busy == false else { return }
         Task {
-            // A Return that is still held would press the default button of the question.
-            while CGEventSource.keyState(.combinedSessionState, key: 36) {
+            // A Return or an Enter that is still held would press the default button of the question.
+            while [36, 76].contains(where: { CGEventSource.keyState(.combinedSessionState, key: $0) }) {
                 try? await Task.sleep(for: .milliseconds(30))
             }
             if self.card?.id == card.id { confirming = card }
