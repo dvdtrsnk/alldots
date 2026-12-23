@@ -102,9 +102,9 @@ final class MacProjectEditsTests: XCTestCase {
         let asked = ItemState(
             phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
         )
-        let unread = FailureKind?.some(.unavailable).macMessage
+        let unanswered = "Nothing was changed. Try it again in a moment."
         for (state, last, message) in [
-            (ready, ItemAction.deletion(.cancel), unread), (asked, .deletion(.confirm), pending)
+            (ready, ItemAction.deletion(.cancel), unanswered), (asked, .deletion(.confirm), pending)
         ] {
             alerts = []
             let model = ScriptedItemScreenModel(state: state)

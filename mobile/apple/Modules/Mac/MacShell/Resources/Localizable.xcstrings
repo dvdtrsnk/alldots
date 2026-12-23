@@ -921,6 +921,38 @@
         }
       }
     },
+    "project.unanswered.message" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nic se nezměnilo. Zkus to za chvíli znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nothing was changed. Try it again in a moment."
+          }
+        }
+      }
+    },
+    "project.unanswered.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Server neodpověděl"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server has not answered"
+          }
+        }
+      }
+    },
     "project.unpin" : {
       "localizations" : {
         "cs" : {

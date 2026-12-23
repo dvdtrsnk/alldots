@@ -126,7 +126,7 @@ private extension MacProjectEdits {
     }
 
     /// The first state that `matches`; nil when it did not come in time, which the person is told, or the edit ended.
-    /// Once the change `isSent`, one not answered in time may still go through, so it is not told as failed.
+    /// Silence is no failure: once the change `isSent` it may still go through, and before that nothing was changed.
     func reached(
         of model: any ItemScreenModel,
         over window: NSWindow?,
@@ -144,12 +144,10 @@ private extension MacProjectEdits {
         }
         defer { timer.cancel() }
         let state = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
-        guard state == nil else { return state }
-        if isSent {
-            await tellPending(over: window)
-        } else {
-            await tell(.unavailable, over: window)
-        }
+        guard state == nil, !Task.isCancelled else { return state }
+        // It may have come as the time ran out.
+        if matches(model.state) { return model.state }
+        await tellUnanswered(isSent: isSent, over: window)
         return nil
     }
 }
@@ -163,10 +161,17 @@ private extension MacProjectEdits {
         _ = await present(MacAlert(title: title, message: failure.macMessage), window)
     }
 
-    func tellPending(over window: NSWindow?) async {
+    func tellUnanswered(isSent: Bool, over window: NSWindow?) async {
         guard !Task.isCancelled else { return }
-        let title = String(localized: "project.pending.title", bundle: .module)
-        let message = String(localized: "project.pending.message", bundle: .module)
-        _ = await present(MacAlert(title: title, message: message), window)
+        let alert = isSent
+            ? MacAlert(
+                title: String(localized: "project.pending.title", bundle: .module),
+                message: String(localized: "project.pending.message", bundle: .module)
+            )
+            : MacAlert(
+                title: String(localized: "project.unanswered.title", bundle: .module),
+                message: String(localized: "project.unanswered.message", bundle: .module)
+            )
+        _ = await present(alert, window)
     }
 }

@@ -17,7 +17,7 @@ final class MacPaletteModelTests: XCTestCase {
 
     // MARK: - Sections
     func testBeforeAnythingIsTypedItOffersPagesSearchesAndCommands() {
-        let (palette, window, _) = palette()
+        let (palette, window) = palette()
         window.open(.habits)
         window.open(.trash)
         XCTAssertEqual(palette.sections.map(\.id), ["recentPages", "recentSearches", "commands"])
@@ -29,7 +29,7 @@ final class MacPaletteModelTests: XCTestCase {
     }
 
     func testATypedTextNarrowsTheCommandsAndShowsWhatWasFoundUntilAKindIsChosen() {
-        let (palette, _, _) = palette()
+        let (palette, _) = palette()
         palette.query = "new task"
         publish(.results, scope: nil, to: palette)
         XCTAssertEqual(search.actions.first, .queryChanged("new task"))
@@ -42,7 +42,7 @@ final class MacPaletteModelTests: XCTestCase {
 
     // MARK: - Keys
     func testTheArrowsGoAroundAndANewTextStartsAtTheFirstRow() {
-        let (palette, _, _) = palette()
+        let (palette, _) = palette()
         let last = palette.rows.count - 1
         palette.press(.previous, [])
         XCTAssertEqual(palette.cursor, last)
@@ -54,7 +54,7 @@ final class MacPaletteModelTests: XCTestCase {
     }
 
     func testTabGoesThroughTheKindsOnceSomethingIsTyped() {
-        let (palette, _, _) = palette()
+        let (palette, _) = palette()
         palette.press(.tab, [])
         XCTAssertEqual(search.actions, [])
         palette.query = "x"
@@ -68,7 +68,7 @@ final class MacPaletteModelTests: XCTestCase {
     // MARK: - Choosing
     func testAResultIsRememberedAndOpensWhereTheKeysAskedOnceItsPageIsKnown() throws {
         for (modifiers, tabs) in [(NSEvent.ModifierFlags(), 1), (.command, 2)] {
-            let (palette, window, _) = palette()
+            let (palette, window) = palette()
             window.showSearch()
             palette.query = "zz"
             publish(.results, scope: nil, to: palette)
@@ -84,7 +84,7 @@ final class MacPaletteModelTests: XCTestCase {
     }
 
     func testARecentSearchIsTypedAndAPageAndACommandCloseThePanel() throws {
-        let (palette, window, _) = palette()
+        let (palette, window) = palette()
         window.showSearch()
         palette.choose(try row("search.vltava", in: palette), nil)
         XCTAssertEqual(palette.query, "vltava")
@@ -100,7 +100,7 @@ final class MacPaletteModelTests: XCTestCase {
     }
 
     // MARK: - Helpers
-    private func palette() -> (MacPaletteModel, MacWindowModel, MacShellModel) {
+    private func palette() -> (MacPaletteModel, MacWindowModel) {
         let models = ScriptedScreenModelFactory()
         models.search = { [search] in search }
         let shell = MacShellModel(
@@ -108,7 +108,7 @@ final class MacPaletteModelTests: XCTestCase {
             preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
         )
         let window = MacWindowModel(shell: shell, destination: .inbox)
-        return (MacPaletteModel(window: window, shell: shell), window, shell)
+        return (MacPaletteModel(window: window, shell: shell), window)
     }
 
     private func publish(_ phase: SearchPhase, scope: SearchGroupType?, to palette: MacPaletteModel) {
