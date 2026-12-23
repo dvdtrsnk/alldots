@@ -95,6 +95,7 @@ extension AppSempRouter: SempRouting {
     }
 
     func showItemThread(inboxItemId: String, title: String, meta: String?) {
+        guard space == nil else { return }
         presenter.present(.thread(start: .item, threadId: nil, inboxItemId: inboxItemId, title: title, meta: meta))
     }
 }

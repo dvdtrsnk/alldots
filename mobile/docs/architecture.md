@@ -987,6 +987,9 @@ the page, and reads the role again from the server; when it still says owner, th
 typed outlasts their right to edit: a form that is open stays until they close it, and instructions that were not saved
 stay on the page, marked as not saved, so that both can be copied. A switch of the page changes at once; the writes of
 one switch go out one after another (`SwitchWrites`), and a list read while a write ended is read again (`WriteCount`).
+Saving the instructions and answering a finding both give them a new version, so `SempAgentGuidanceFlow` runs one at a
+time: a part left during an answer is saved after it, over the version the answer gave, and a finding is answered only
+while no instructions wait to be saved (`SempProjectAgentState.canAnswerFinding`).
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and
 `interval` (`SempTaskRule`); a rule of another kind keeps the server's label and is not edited. A field the server

@@ -120,6 +120,7 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
         XCTAssertEqual([state.inSpace, state.canEdit, state.canManage], [true, true, false])
         XCTAssertEqual([state.partialFailure, state.changeFailed], [true, false])
         XCTAssertEqual(state.saveState, .failed)
+        XCTAssertFalse(state.canAnswerFinding)
         XCTAssertEqual(state.servers.first?.connection, CoreKit.SempServerConnection(url: nil, sync: .ok))
         XCTAssertEqual(state.choice, CoreKit.SempServerChoice(phase: .loading))
         XCTAssertEqual(state.databases, [CoreKit.SempDatabaseRow(id: "d1", name: "Tasks", access: .read)])
@@ -128,6 +129,34 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
         XCTAssertEqual(state.tasks.map(\.canRun), [true, false])
         XCTAssertEqual(state.tasks.first?.rule, .interval(minutes: 30))
         XCTAssertEqual(state.tasks.first?.start, .alreadyRunning)
+    }
+
+    func testAFindingCanBeAnsweredWhileNoInstructionsWaitToBeSaved() {
+        for (saveState, answerable) in [(SharedSDK.SempSaveState.idle, true), (.saving, false)] {
+            let kotlin = SharedSDK.SempProjectAgentState(
+                phase: .ready,
+                failure: nil,
+                projectName: nil,
+                sections: SharedSDK.SempSections(purpose: "", allowed: "", notAllowed: "", general: ""),
+                saveState: saveState,
+                finding: SharedSDK.SempFinding(
+                    id: "f", kind: .behavior, claim: "c", blocking: false, canAllow: true, canForbid: false
+                ),
+                inSpace: false,
+                canEdit: true,
+                canManage: true,
+                servers: [],
+                choice: nil,
+                databases: [],
+                form: nil,
+                tasks: [],
+                runs: [],
+                partialFailure: false,
+                changeFailed: false
+            )
+
+            XCTAssertEqual(SharedSempProjectAgentScreenModel.state(kotlin).canAnswerFinding, answerable)
+        }
     }
 
     private func task(enabled: Bool, onEvent: Bool) -> SharedSDK.SempTaskRow {

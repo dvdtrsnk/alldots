@@ -141,6 +141,7 @@ final class SempNavigationTests: XCTestCase {
 
         router.showRun(runId: "r1", messageId: nil)
         router.showThread(threadId: "t1", title: nil)
+        router.showItemThread(inboxItemId: "i1", title: "Idea", meta: nil)
         router.showApprovals()
 
         XCTAssertEqual(stack.pushed, [.sempSpaceRun(runId: "r1", messageId: nil, tab: .calendar, space: "s1")])

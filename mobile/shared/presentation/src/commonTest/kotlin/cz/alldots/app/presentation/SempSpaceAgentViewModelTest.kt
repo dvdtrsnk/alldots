@@ -209,6 +209,77 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    private fun TestScope.become(fixture: SempSpaceFixture, role: SpaceRole) {
+        fixture.keptRole = role
+        backgroundScope.launch { fixture.access.refresh() }
+        runCurrent()
+    }
+
+    @Test fun `an owner's read that a later one replaced shows nothing`() = runTest(dispatcher) {
+        val replacements = listOf<TestScope.(SempSpaceFixture, SempProjectAgentViewModel) -> Unit>(
+            { fixture, _ ->
+                become(fixture, SpaceRole.EDITOR)
+                become(fixture, SpaceRole.OWNER)
+            },
+            { _, vm -> act(vm, SempProjectAgentAction.Retry) },
+        )
+        for (replace in replacements) {
+            val fixture = SempSpaceFixture(SpaceRole.EDITOR)
+            val vm = page(fixture)
+            val held = CompletableDeferred<Unit>()
+            fixture.owner.serversGate = held
+            become(fixture, SpaceRole.OWNER)
+            assertTrue(vm.state.value.servers.isEmpty())
+            fixture.owner.serversGate = null
+            fixture.owner.servers = listOf(sempServer("s1"), sempServer("s2"))
+
+            replace(fixture, vm)
+            held.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("s1", "s2"), vm.state.value.servers.map { it.id })
+            assertFalse(vm.state.value.partialFailure)
+            vm.close()
+        }
+    }
+
+    @Test fun `the owner's sections are read again when the ownership was lost while the page opened`() =
+        runTest(dispatcher) {
+            val fixture = SempSpaceFixture(SpaceRole.OWNER)
+            val held = CompletableDeferred<Unit>()
+            fixture.owner.serversGate = held
+            val vm = page(fixture)
+            become(fixture, SpaceRole.EDITOR)
+            become(fixture, SpaceRole.OWNER)
+            // The held read fails and the next one does not.
+            fixture.owner.serversFail = true
+            fixture.owner.onServers = { fixture.owner.serversFail = false }
+
+            held.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("s1"), vm.state.value.servers.map { it.id })
+            assertFalse(vm.state.value.partialFailure)
+            vm.close()
+        }
+
+    @Test fun `servers not read after a sync because the ownership lapsed are no failure of the page`() =
+        runTest(dispatcher) {
+            val fixture = SempSpaceFixture(SpaceRole.OWNER)
+            val vm = page(fixture)
+            agent.onGrants = {
+                agent.onGrants = {}
+                fixture.access.ownerRefused()
+            }
+
+            act(vm, SempProjectAgentAction.SyncServer("s1"))
+
+            assertEquals(1, fixture.serverReads)
+            assertEquals(listOf("s1"), vm.state.value.servers.map { it.id })
+            assertFalse(vm.state.value.partialFailure)
+            vm.close()
+        }
+
     @Test fun `a refused first request of the owner's is the last one`() = runTest(dispatcher) {
         val fixture = SempSpaceFixture(SpaceRole.OWNER).apply { serverRole = SpaceRole.EDITOR }
         agent.onGrants = { fixture.access.ownerRefused() }
@@ -238,6 +309,24 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
 
             assertEquals(1, agent.saves.size)
             assertEquals(SempSections("Mine", "- read", "", "Also mine"), vm.state.value.sections)
+            assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
+            vm.close()
+        }
+
+    @Test fun `a part typed while a finding is answered is not sent once the right to edit ended`() =
+        runTest(dispatcher) {
+            val fixture = SempSpaceFixture(SpaceRole.EDITOR)
+            val vm = page(fixture)
+            agent.resolveGate = CompletableDeferred()
+            act(vm, SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+            act(vm, SempProjectAgentAction.SaveSection(SempSection.PURPOSE, "Mine"))
+
+            fixture.access.writeRefused()
+            agent.resolveGate?.complete(Unit)
+            runCurrent()
+
+            assertTrue(agent.saves.isEmpty())
+            assertEquals(SempSections("Mine", "- read\n- tasks", "", "Czech"), vm.state.value.sections)
             assertEquals(SempSaveState.FAILED, vm.state.value.saveState)
             vm.close()
         }
@@ -502,6 +591,26 @@ class SempSpaceAgentViewModelTest : MainDispatcherTest() {
         assertEquals(listOf(false, false), vm.state.value.servers.map { it.connection?.busy })
         vm.close()
     }
+
+    @Test fun `of two servers synced at once the list read first does not replace the newer one`() =
+        runTest(dispatcher) {
+            val fixture = SempSpaceFixture(SpaceRole.OWNER)
+            fixture.owner.servers = listOf(sempServer("s1"), sempServer("s2", SempServerSync.NEVER))
+            val vm = page(fixture)
+            val first = CompletableDeferred<Unit>()
+            fixture.owner.serversGate = first
+            act(vm, SempProjectAgentAction.SyncServer("s1"))
+            fixture.owner.serversGate = null
+            fixture.owner.servers = listOf(sempServer("s1"), sempServer("s2", SempServerSync.OK))
+
+            act(vm, SempProjectAgentAction.SyncServer("s2"))
+            first.complete(Unit)
+            runCurrent()
+
+            assertEquals(SempServerSync.OK, vm.state.value.servers.last().connection?.sync)
+            assertEquals(listOf(false, false), vm.state.value.servers.map { it.connection?.busy })
+            vm.close()
+        }
 
     @Test fun `a server disconnected while another one syncs does not come back with the list read for the sync`() =
         runTest(dispatcher) {

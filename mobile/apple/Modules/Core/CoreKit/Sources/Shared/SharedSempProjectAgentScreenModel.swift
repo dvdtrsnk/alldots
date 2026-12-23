@@ -61,6 +61,7 @@ extension SharedSempProjectAgentScreenModel {
             inSpace: state.inSpace,
             canEdit: state.canEdit,
             canManage: state.canManage,
+            canAnswerFinding: state.canAnswerFinding,
             servers: state.servers.map(SempToolServer.init),
             choice: state.choice.map(SempServerChoice.init),
             databases: state.databases.map(SempDatabaseRow.init),

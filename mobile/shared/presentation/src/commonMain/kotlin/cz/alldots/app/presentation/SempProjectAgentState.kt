@@ -5,6 +5,7 @@ import cz.alldots.app.core.SempDatabaseAccess
 import cz.alldots.app.core.SempServerSync
 import cz.alldots.app.core.SempTaskField
 import cz.alldots.app.core.SempTaskRule
+import cz.alldots.app.domain.sempTaskCanRun
 
 enum class SempAgentPhase { LOADING, READY, ERROR }
 
@@ -93,7 +94,7 @@ data class SempTaskRow(
     val onEvent: Boolean,
     val start: SempTaskStart = SempTaskStart.IDLE,
 ) {
-    val canRun: Boolean get() = enabled && !onEvent
+    val canRun: Boolean get() = sempTaskCanRun(enabled, onEvent)
 }
 
 /**
@@ -153,7 +154,14 @@ data class SempProjectAgentState(
     val runs: List<SempAgentRunRow> = emptyList(),
     val partialFailure: Boolean = false,
     val changeFailed: Boolean = false,
-)
+) {
+    /**
+     * An answer that adds its line gives the instructions a new version, so the finding is not answered while a write
+     * runs or typed instructions wait to be saved over the current one.
+     */
+    val canAnswerFinding: Boolean
+        get() = canEdit && finding != null && saveState != SempSaveState.SAVING && saveState != SempSaveState.FAILED
+}
 
 enum class SempDriftAnswer { ALLOW, FORBID, DISMISS }
 

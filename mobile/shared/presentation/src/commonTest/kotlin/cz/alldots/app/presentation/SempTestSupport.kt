@@ -368,6 +368,9 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
     var saveAnswer: RepositoryResult<SempGuidanceSave>? = null
     var driftAnswer: RepositoryResult<SempDrift> = RepositoryResult.Content(SempDrift("v1", emptyList()))
     var resolveAnswer: RepositoryResult<SempGuidanceSave>? = null
+
+    /** Holds the answer to a finding until it completes. */
+    var resolveGate: CompletableDeferred<Unit>? = null
     var grantsAnswer: RepositoryResult<List<SempToolGrant>> = RepositoryResult.Content(emptyList())
     var tasksAnswer: RepositoryResult<List<SempProjectTask>> = RepositoryResult.Content(emptyList())
     var writeAnswer: RepositoryResult<Unit> = sempContent()
@@ -421,6 +424,7 @@ class FakeSempProjectAgentRepository : SempProjectAgentRepository, SempProjectTa
         expectedGuidanceUpdatedAt: String?,
     ): RepositoryResult<SempGuidanceSave> {
         resolutions += Triple(findingId, choice, expectedGuidanceUpdatedAt)
+        resolveGate?.await()
         return resolveAnswer ?: RepositoryResult.Content(
             SempGuidanceSave.Saved(SempGuidanceDocument(SempGuidance("Help", "- read\n- tasks", "", "Czech"), "v9")),
         )

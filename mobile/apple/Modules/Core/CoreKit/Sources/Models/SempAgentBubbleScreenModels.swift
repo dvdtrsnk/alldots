@@ -199,7 +199,8 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
 }
 
 /// The page of a project's agent. `canEdit` says whether the person may edit the instructions and the automatic tasks
-/// and decide a finding, `canManage` whether they manage the tools; `inSpace` marks the agent of a space's project,
+/// and decide a finding, `canAnswerFinding` whether they can right now, which they cannot while instructions are being
+/// saved or wait to be; `canManage` says whether they manage the tools. `inSpace` marks the agent of a space's project,
 /// whose owner also manages its `databases` and the connections of its `servers`. `form` is the open form of a task,
 /// `choice` the open choice of a server to connect. What the person typed outlasts the right to edit: the open `form`
 /// stays, and instructions that were not saved stay in `sections` with a failed `saveState`; both can then be copied.
@@ -213,6 +214,7 @@ public struct SempProjectAgentState: Equatable, Sendable {
     public var inSpace: Bool
     public var canEdit: Bool
     public var canManage: Bool
+    public var canAnswerFinding: Bool
     public var servers: [SempToolServer]
     public var choice: SempServerChoice?
     public var databases: [SempDatabaseRow]
@@ -231,6 +233,7 @@ public struct SempProjectAgentState: Equatable, Sendable {
         inSpace: Bool = false,
         canEdit: Bool = true,
         canManage: Bool = true,
+        canAnswerFinding: Bool = true,
         servers: [SempToolServer] = [],
         choice: SempServerChoice? = nil,
         databases: [SempDatabaseRow] = [],
@@ -248,6 +251,7 @@ public struct SempProjectAgentState: Equatable, Sendable {
         self.inSpace = inSpace
         self.canEdit = canEdit
         self.canManage = canManage
+        self.canAnswerFinding = canAnswerFinding
         self.servers = servers
         self.choice = choice
         self.databases = databases

@@ -11,11 +11,11 @@ import kotlinx.coroutines.launch
 /**
  * The tool servers of a space: reading the tools of one again, disconnecting one, and connecting one of the person's
  * own. The server answers first and the page shows it after. [read] answers the servers with their tools, `null` when
- * they cannot be read.
+ * the person stopped managing them.
  */
 internal class SempAgentServersFlow(
     private val space: SempSpaceAgentRepository,
-    private val read: suspend () -> List<SempToolServer>?,
+    private val read: suspend () -> RepositoryResult<List<SempToolServer>>?,
     private val host: FlowHost<SempProjectAgentState, SempProjectAgentEffect>,
     private val count: WriteCount,
 ) {
@@ -24,6 +24,8 @@ internal class SempAgentServersFlow(
     /** Reads the tools of a server again. A failed read is shown on the server too, so the list is read after both. */
     fun sync(serverId: String) = onServer(serverId) {
         val result = guarded { space.sync(serverId) }
+        currentCoroutineContext().ensureActive()
+        count.add()
         val servers = count.settled(read)
         host.update {
             it.showing(servers, idle = serverId)
@@ -98,15 +100,19 @@ internal class SempAgentServersFlow(
 }
 
 /**
- * This page with [servers] read again, each still busy that is, but the one that is [idle] now; `null` could not be
- * read, which the page says.
+ * This page with [servers] read again, each still busy that is, but the one that is [idle] now. Servers that could not
+ * be read stay as they are, which the page says of a failure.
  */
-private fun SempProjectAgentState.showing(servers: List<SempToolServer>?, idle: String? = null): SempProjectAgentState {
+private fun SempProjectAgentState.showing(
+    servers: RepositoryResult<List<SempToolServer>>?,
+    idle: String? = null,
+): SempProjectAgentState {
     val busy = this.servers.filter { it.connection?.busy == true && it.id != idle }.map { it.id }
-    val listed = servers ?: idle?.let { this.servers.withBusy(it, false) } ?: this.servers
+    val read = (servers as? RepositoryResult.Content)?.value
+    val listed = read ?: idle?.let { this.servers.withBusy(it, false) } ?: this.servers
     return copy(
         servers = busy.fold(listed) { list, id -> list.withBusy(id, true) },
-        partialFailure = partialFailure || servers == null,
+        partialFailure = partialFailure || servers is RepositoryResult.Failure,
     )
 }
 

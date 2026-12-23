@@ -212,7 +212,7 @@ private extension SempProjectAgentScreen {
                 .accessibilityIdentifier(SempIdentifiers.driftDismiss)
         }
         .controlSize(.small)
-        .disabled(state.saveState == .saving || state.saveState == .failed)
+        .disabled(!state.canAnswerFinding)
     }
 
     func runRow(_ run: SempAgentRunRow) -> some View {

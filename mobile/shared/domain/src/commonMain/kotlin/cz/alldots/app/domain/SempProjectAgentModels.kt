@@ -3,6 +3,24 @@ package cz.alldots.app.domain
 /** The four parts of a project's AGENT.md. */
 data class SempGuidance(val purpose: String, val allowed: String, val notAllowed: String, val general: String)
 
+/**
+ * This guidance, written over [from], as written over [onto]: each part changed here stays and every other part is
+ * [onto]'s. `null` when both changed the same part differently.
+ */
+fun SempGuidance.rebased(from: SempGuidance, onto: SempGuidance): SempGuidance? {
+    val reads = listOf(SempGuidance::purpose, SempGuidance::allowed, SempGuidance::notAllowed, SempGuidance::general)
+    val parts = reads.mapNotNull { read ->
+        when (read(from)) {
+            read(this) -> read(onto)
+            read(onto) -> read(this)
+            else -> read(this).takeIf { it == read(onto) }
+        }
+    }
+    return parts.takeIf { it.size == reads.size }?.let { (purpose, allowed, notAllowed, general) ->
+        SempGuidance(purpose, allowed, notAllowed, general)
+    }
+}
+
 /** The guidance with the version it was read at; [updatedAt] is `null` when the project has none yet. */
 data class SempGuidanceDocument(val guidance: SempGuidance, val updatedAt: String?)
 

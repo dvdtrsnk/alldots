@@ -10,6 +10,7 @@ import cz.alldots.app.domain.SempServerConnect
 import cz.alldots.app.domain.SempSpaceAgentRepository
 import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.yield
 
 fun sempServer(id: String, sync: SempServerSync = SempServerSync.OK, name: String = "Server $id") =
     SempMcpServer(id, name, active = true, url = "https://$id.example", sync = sync)
@@ -94,7 +95,11 @@ class SempSpaceFixture(role: SpaceRole?) {
     var serverReads = 0
     val owner = FakeSempSpaceAgentRepository()
     val access = SpaceAccess { fromServer ->
-        if (fromServer) serverReads += 1
+        if (fromServer) {
+            serverReads += 1
+            // A request suspends, so the page sees the refusal before the answer.
+            yield()
+        }
         if (fromServer) serverRole else keptRole
     }
     val space = SempSpace(access, owner)

@@ -90,6 +90,18 @@ class HttpSempSpaceAgentRepositoryTest {
         assertEquals(listOf("GET $SPACE_API/mcp-servers", "GET /api/mcp-servers"), recorder.sent())
     }
 
+    @Test fun `an access or a sync state the app does not know makes the whole list invalid`() = runTest {
+        val invalid = RepositoryResult.Failure(FailureKind.INVALID_DATA)
+        val rows = listOf("read", "admin").joinToString(",") {
+            """{"databaseId":"d-$it","key":"k","name":"N $it","sensitive":false,"system":false,"access":"$it"}"""
+        }
+        val grants = Recorder { json("""{"rows":[$rows]}""") }
+        assertEquals(invalid, repositoryOf(grants).databases("p1"))
+
+        val servers = Recorder { json(SERVERS.replace("never", "pending")) }
+        assertEquals(invalid, repositoryOf(servers).servers())
+    }
+
     @Test fun `connecting copies the person's own server into the space`() = runTest {
         val recorder =
             Recorder { json("""{"spaceId":"$SPACE_A","mcpServerItemId":"c1"}""", HttpStatusCode.Created) }

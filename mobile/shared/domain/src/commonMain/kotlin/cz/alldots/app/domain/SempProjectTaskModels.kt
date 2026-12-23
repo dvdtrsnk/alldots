@@ -5,7 +5,7 @@ import cz.alldots.app.core.SempTaskRule
 
 /**
  * An automatic task of a project. [rule] is `null` for a kind the app does not edit; [ruleLabel] is the server's text
- * of any rule, in the person's language. [onEvent] marks a task that an event starts, which cannot be run on request.
+ * of any rule, in the person's language. [onEvent] marks a task that an event starts.
  * [task] is what the agent is told to do. [threadId] is `null` in a space.
  */
 data class SempProjectTask(
@@ -22,6 +22,9 @@ data class SempProjectTask(
     val rule: SempTaskRule?,
     val onEvent: Boolean,
 )
+
+/** Whether the server runs an automatic task on request: one that is on and that no event starts. */
+fun sempTaskCanRun(enabled: Boolean, onEvent: Boolean): Boolean = enabled && !onEvent
 
 /** A new automatic task. */
 data class SempTaskDraft(val name: String, val rule: SempTaskRule, val task: String)

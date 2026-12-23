@@ -1,14 +1,20 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SempDatabaseAccess
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.map
 
-/** What the person who manages the agent sees of it; [failed] when a part could not be read. */
+/**
+ * What the person who manages the agent sees of it, each part `null` when it was not read: the person does not manage
+ * the agent, or it has no such part. [failed] when a part could not be read.
+ */
 internal class SempManagedParts(
-    val servers: List<SempToolServer>,
-    val databases: List<SempDatabaseRow>,
-    val failed: Boolean,
-)
+    val servers: RepositoryResult<List<SempToolServer>>?,
+    val databases: RepositoryResult<List<SempDatabaseRow>>?,
+) {
+    val failed get() = servers is RepositoryResult.Failure || databases is RepositoryResult.Failure
+}
 
 /**
  * What the person who manages a project's agent decides: the tools it may use and, in a space, the databases it may use
@@ -65,28 +71,29 @@ internal class SempAgentToolsFlow(
     suspend fun read(): SempManagedParts {
         val servers = readServers()
         val granted = cases.space?.let { space -> ifManaging { space.databases(projectId) } }
-        return SempManagedParts(
-            servers = servers.orEmpty(),
-            databases = (granted as? RepositoryResult.Content)?.value.orEmpty().map { it.toRow().chosen() },
-            failed = servers == null || (cases.space != null && granted !is RepositoryResult.Content),
-        )
+        return SempManagedParts(servers, granted?.map { rows -> rows.map { it.toRow().chosen() } })
     }
 
-    /** The tools by server, in a space with every server connected to it; `null` when they cannot be read. */
-    private suspend fun readServers(): List<SempToolServer>? {
-        val grants = (ifManaging { cases.load.grants(projectId) } as? RepositoryResult.Content)?.value
-        val connected = cases.space?.let { space -> ifManaging { space.servers() } }
-        val listed = when {
-            grants == null -> null
-            cases.space == null -> grants.toServers()
-            else -> (connected as? RepositoryResult.Content)?.value?.withTools(grants)
+    /** The tools by server, in a space with every server connected to it; `null` as [ifManaging] answers it. */
+    private suspend fun readServers(): RepositoryResult<List<SempToolServer>>? {
+        val grants = ifManaging { cases.load.grants(projectId) }
+        val listed = if (cases.space == null || grants !is RepositoryResult.Content) {
+            grants?.map { it.toServers() }
+        } else {
+            ifManaging { cases.space.servers() }?.map { it.withTools(grants.value) }
         }
-        return listed?.withGrants { tools.value(it.registrationId, it.granted) }
+        return listed?.map { servers -> servers.withGrants { tools.value(it.registrationId, it.granted) } }
     }
 
-    /** Runs [request] while the person manages the agent; the server refuses it to every other member. */
-    private suspend fun <T> ifManaging(request: suspend () -> RepositoryResult<T>): RepositoryResult<T>? =
-        if (mayManage()) guarded { request() } else null
+    /**
+     * Runs [request] while the person manages the agent. `null` when they do not, or stopped while it ran, because the
+     * server refuses it to every other member; that is no failure of the page.
+     */
+    private suspend fun <T> ifManaging(request: suspend () -> RepositoryResult<T>): RepositoryResult<T>? {
+        if (!mayManage()) return null
+        val result = guarded { request() } ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        return result.takeIf { it is RepositoryResult.Content || mayManage() }
+    }
 
     private fun setTool(id: String, granted: Boolean) {
         val row = host.state.servers.flatMap { it.tools }.firstOrNull { it.registrationId == id } ?: return
