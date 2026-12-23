@@ -10,6 +10,16 @@ extension InboxSpaceTarget {
     }
 }
 
+// MARK: - Shared values
+extension InboxSharedItem {
+
+    /// The item by its name and its database.
+    var title: String {
+        let shown = name ?? String(localized: "inbox.undo.unnamed", bundle: .module)
+        return [shown, database].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 // MARK: - Omitted values
 extension InboxDestination {
 

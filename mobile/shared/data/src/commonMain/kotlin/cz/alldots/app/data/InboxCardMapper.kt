@@ -106,7 +106,7 @@ internal fun InboxCardDto.toCard(schema: CollectionSchema?, approval: InboxAppro
         context = context,
         properties = propertiesOf(target),
         timedOut = computeTimedOut,
-        space = space?.toFit(editor, listOfNotNull(target) + parsed?.stepDatabases(schema).orEmpty()),
+        space = space?.toFit(editor, listOfNotNull(target) + parsed?.stepDatabases(schema).orEmpty(), schema),
     )
 }
 

@@ -401,6 +401,22 @@
         }
       }
     },
+    "inbox.destination.flag.on" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ano"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yes"
+          }
+        }
+      }
+    },
     "inbox.destination.footer" : {
       "localizations" : {
         "cs" : {

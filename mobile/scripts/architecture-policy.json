@@ -543,6 +543,7 @@
         "inbox.destination.confirming",
         "inbox.destination.shared",
         "inbox.destination.omitted",
+        "inbox.destination.flag.on",
         "inbox.destination.omitted.others",
         "inbox.destination.title",
         "inbox.destination.close",

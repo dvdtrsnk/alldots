@@ -199,7 +199,7 @@ async function storedCard(properties: Record<string, unknown>): Promise<string> 
       const card = await createItemWithClient(
         client,
         { databaseId: id, properties: { kind: "inbox", status: "proposed", ...properties } },
-        { allowedSystemKeys: ["kind", "status", "proposal"] },
+        { allowedSystemKeys: ["kind", "status", "proposal", "userOverrides"] },
       );
       return card.id;
     });
@@ -610,7 +610,7 @@ describe("confirming an Inbox card into a space", () => {
 
     it("gives the project the company of an event, which the event shows through the project", async () => {
       const { cardId } = await newCard("events", PLANTING_WITH_COMPANY);
-      expect((await listedCard(cardId)).space).toEqual({ omitted: [] });
+      expect((await listedCard(cardId)).space?.omitted).toEqual([]);
 
       await confirm(cardId);
 
@@ -637,6 +637,143 @@ describe("confirming an Inbox card into a space", () => {
       const page = await inSpace(() => withTransaction(pool, (client) => readPageMarkdown(client, result!.itemId)));
       expect(JSON.stringify(page)).toContain("Seeds");
       expect(JSON.stringify(page)).not.toContain(CAPTURED);
+    });
+  });
+
+  describe("what the card says members will read", () => {
+    /** What a viewer of the space reads of its items, by name. */
+    async function readByViewer(viewer: Member): Promise<Map<unknown, Record<string, unknown>>> {
+      const items = await writtenItems(spaceId);
+      return runAsSystem("test", () =>
+        runInSpace(spaceId, { userId: viewer.userId, role: "viewer" }, async () => {
+          const read = new Map<unknown, Record<string, unknown>>();
+          for (const { module, id, name } of items) {
+            const item = await createChokePoint(pool).getItem(await databaseId(module), id);
+            read.set(name, item?.properties ?? {});
+          }
+          return read;
+        }),
+      );
+    }
+
+    const createdOf = async (cardId: string) => (await listedCard(cardId)).space?.created;
+
+    const DOCTOR = { name: "Dr. Novak", relationship: "therapist", phones: "+420777000222" };
+
+    it.each([
+      [
+        "tasks",
+        { name: "Drive Jana", date: "2030-12-24", timeFrom: "08:00", timeTo: "09:30", status: "notDone" },
+        { description: "Third floor", flagged: true },
+      ],
+      [
+        "events",
+        { name: "Visit", date: "2030-12-28", timeFrom: "08:00", type: "meeting" },
+        {
+          timeTo: "09:30",
+          endDate: "2030-12-29",
+          description: "Bring the papers",
+          place: "Clinic, floor 3",
+          url: "https://clinic.test/visit",
+        },
+      ],
+      [
+        "people",
+        { name: "Jana", contact: "phone" },
+        { phones: "+420777000111", birthday: "1990-05-05", relationship: "therapist" },
+      ],
+      ["companies", { name: "Seeds Ltd" }, { ico: "123", web: "https://seeds.test" }],
+    ] as const)("lists every value of a card for %s that a viewer then reads", async (module, shown, hidden) => {
+      const properties = { ...shown, ...hidden };
+      const { cardId } = await newCard(module, { properties });
+      const viewer = await newSpaceMember("viewer");
+
+      expect(await createdOf(cardId)).toEqual([{ databaseKey: module, primary: true, values: properties }]);
+
+      await confirm(cardId);
+      expect((await readByViewer(viewer)).get(properties.name)).toMatchObject(properties);
+    });
+
+    it("lists no value that is empty, personal or stays behind", async () => {
+      const cardId = await storedCard({
+        proposal: {
+          entityKind: "database",
+          target: await asOwner(() => databaseId("events")),
+          properties: {
+            name: "Visit",
+            date: "2030-12-28",
+            place: "",
+            url: null,
+            alertMinutes: 30,
+            travelMinutes: 15,
+            type: "workshop",
+          },
+        },
+      });
+
+      expect((await listedCard(cardId)).space).toEqual({
+        omitted: ["type"],
+        created: [{ databaseKey: "events", primary: true, values: { name: "Visit", date: "2030-12-28" } }],
+      });
+    });
+
+    it.each([
+      ["tasks", "2030-12-24"],
+      ["events", "2030-12-24"],
+      ["events", "2030-12-24T10:00:00Z"],
+    ])("lists no times of an all-day card for %s that stores some (%s)", async (module, date) => {
+      const cardId = await storedCard({
+        proposal: {
+          entityKind: "database",
+          target: await asOwner(() => databaseId(module)),
+          properties: { name: "Trip", date, timeFrom: "10:00", timeTo: "11:00" },
+        },
+        userOverrides: { primary: { allDay: true } },
+      });
+      const viewer = await newSpaceMember("viewer");
+
+      const values = { name: "Trip", date: "2030-12-24" };
+      expect(await createdOf(cardId)).toEqual([{ databaseKey: module, primary: true, values }]);
+
+      await confirm(cardId);
+      const read = (await readByViewer(viewer)).get("Trip");
+      expect(read).toMatchObject(values);
+      expect([read?.timeFrom ?? null, read?.timeTo ?? null]).toEqual([null, null]);
+    });
+
+    it("lists the time in an event's date in the person's zone, whatever the zone of the space", async () => {
+      await updateSpace(pool, { spaceId, actorUserId: owner.userId, update: { timezone: "America/New_York" } });
+      const { cardId } = await newCard("events", { properties: { name: "Visit", date: "2030-01-15T10:00:00Z" } });
+
+      expect(await createdOf(cardId)).toEqual([
+        { databaseKey: "events", primary: true, values: { name: "Visit", date: "2030-01-15", timeFrom: "11:00" } },
+      ]);
+    });
+
+    it("lists a person the card creates beside its event, with every value of them", async () => {
+      const event = { name: "Visit", date: "2030-12-28" };
+      const { cardId } = await newCard("events", {
+        properties: {},
+        operations: [
+          {
+            op: "create",
+            database: "events",
+            alias: "event",
+            properties: event,
+            relations: { people: [{ alias: "doctor" }] },
+          },
+          { op: "create", database: "people", alias: "doctor", properties: DOCTOR },
+        ],
+      });
+      const viewer = await newSpaceMember("viewer");
+
+      expect(await createdOf(cardId)).toEqual([
+        { databaseKey: "events", primary: true, values: event },
+        { databaseKey: "people", primary: false, values: DOCTOR },
+      ]);
+
+      await confirm(cardId);
+      expect((await readByViewer(viewer)).get(DOCTOR.name)).toMatchObject(DOCTOR);
     });
   });
 
@@ -673,7 +810,7 @@ describe("confirming an Inbox card into a space", () => {
         relations: { company: [company] },
       });
 
-      expect((await listedCard(cardId)).space).toEqual({ omitted: ["company"] });
+      expect((await listedCard(cardId)).space?.omitted).toEqual(["company"]);
       await confirm(cardId);
 
       expect(await namesInSpace()).toEqual(["Planting"]);
@@ -683,7 +820,7 @@ describe("confirming an Inbox card into a space", () => {
     it("is empty for a card that crosses whole", async () => {
       const { cardId } = await newCard("events", PLANTING);
 
-      expect((await listedCard(cardId)).space).toEqual({ omitted: [] });
+      expect((await listedCard(cardId)).space?.omitted).toEqual([]);
     });
 
     it("is the whole card when it creates two companies, updates an item, writes a page, a project or an MCP server or is a recording", async () => {

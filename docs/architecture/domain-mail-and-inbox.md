@@ -1349,9 +1349,15 @@ on-demand content and attachment reads and the provider search.
   Threads item lock it returns an existing open card of the same (case-folded) name. Envelope: Tasks, `name`
   (≤ 500) and optional `date` only. Confirm locks the Threads item and calls `createThreadTask` as a user write.
 - A card created by any other writer is an ownership violation.
-- `GET /api/inbox/cards` answers for each card whether it may be confirmed into a space: `space` is `{ omitted }`, the
-  keys of the values that would stay behind, or `null` for a card that may not (*Confirming a card into a space*), an
-  approval request included. It names no space and is the same for every space.
+- `GET /api/inbox/cards` answers for each card whether it may be confirmed into a space: `space` is
+  `{ omitted, created }`, or `null` for a card that may not (*Confirming a card into a space*), an approval request
+  included. `omitted` are the keys of the values that would stay behind. `created` has one entry `{ databaseKey, primary, values }` for each
+  item the confirmation of the stored card would create, the primary one first and then in the order of the steps: the
+  values the members of the space would read, planned from the envelope as the confirmation normalizes it
+  (`normalizeEnvelopeForWrite`). The card's times stand in the person's zone, and a time inside an event's `date` is its
+  `timeFrom`. An entry leaves out the values of `personal` properties, read from the person's own databases, the values
+  that stay behind, every empty value and `false`; the hour's end an event without an end gets is no value of the card.
+  `space` names no space and is the same for every space.
 
 ### Proposals and types of a disabled app module
 
@@ -1426,8 +1432,10 @@ on-demand content and attachment reads and the provider search.
   `fileFromAttachment` or `create` step into another database, and no more than one that creates a company, because a
   project has one. The decision reads the card alone, no space.
 - **What stays behind.** A `link` step, every relation to an existing item, a property that the seed gives no space's
-  database, a select value outside the seeded options and a new option. Their keys are the `omitted` of the card list.
-  Relations between the card's own steps cross. The project chosen in the request replaces the card's: `project` of a task
+  database, a select value outside the seeded options and a new option. Their keys are the `omitted` of the card list,
+  and the property values its members will read are its `created`: the app lists those the editor does not show, before
+  the confirmation. Relations between the card's own steps and the page sections of its primary item cross and are in
+  neither. The project chosen in the request replaces the card's: `project` of a task
   or an event, `projects` of a person or a company. A company the
   card creates becomes the company of the chosen project, and an event shows it through the project. An event's `company`
   and its other side, a company's `meetings`, are therefore not written between the card's steps, and `omitted` does not

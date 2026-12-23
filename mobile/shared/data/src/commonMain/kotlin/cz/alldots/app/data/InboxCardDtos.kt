@@ -33,9 +33,20 @@ internal data class InboxCardDto(
     val space: InboxSpaceFitDto? = null,
 )
 
-/** Of a card that may go into a space: the keys of the values that stay behind. */
+/** Of a card that may go into a space: the keys of the values that stay behind, and the items it would create there. */
 @Serializable
-internal data class InboxSpaceFitDto(val omitted: List<String> = emptyList())
+internal data class InboxSpaceFitDto(
+    val omitted: List<String> = emptyList(),
+    val created: List<InboxCreatedItemDto> = emptyList(),
+)
+
+/** An item a card would create in a space, with the values of it that the members read, by property key. */
+@Serializable
+internal data class InboxCreatedItemDto(
+    val databaseKey: String = "",
+    val primary: Boolean = false,
+    val values: JsonObject = JsonObject(emptyMap()),
+)
 
 /** What the card was made from; [kind] is `inboxItem`, `transcript` or `run`, and the other fields follow it. */
 @Serializable

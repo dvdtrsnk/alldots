@@ -1253,12 +1253,15 @@ these screens.
 A person who owns a space can confirm an Inbox card into one of its open projects
 (`docs/architecture/domain-mail-and-inbox.md`, *Confirming a card into a space*). `InboxCard.space` is what the server
 says of the card: `null` when it may not go, else the values that would stay behind, which the card shows by the labels
-of its own editor or of the schema. A card that may go shows its destination (`InboxCardState.destination`,
-`InboxDestinationFlow` in `shared/presentation`) once the owned spaces are read and there is at least one: the personal
-tenant, or the chosen space and project, which hide the card's own project field unless that field is what makes the
-card invalid. The choice lives in the open Inbox and is stored nowhere. A card that Semp computes again keeps it until
-the new proposal is there, and it goes back to personal when the card may not go any more or the person does not own the
-space any more.
+of its own editor or of the schema, and the items its confirmation creates. A card that may go shows its destination
+(`InboxCardState.destination`, `InboxDestinationFlow` in `shared/presentation`) once the owned spaces are read and there
+is at least one: the personal tenant, or the chosen space and project, which hide the card's own project field unless
+that field is what makes the card invalid. With a space chosen it also lists what the space's members will read and the
+editor does not show at that moment (`InboxDestinationState.shared`, `InboxSharedMapping.kt`): values of the card's own
+item by label and text, every other item by its name and database with its other values, a value the app cannot write as
+text by its label alone, and values without a label once under one general name. The choice lives in the open Inbox and
+is stored nowhere. A card that Semp computes again keeps it until the new proposal is there, and it goes back to
+personal when the card may not go any more or the person does not own the space any more.
 
 The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository` in `shared/data`) is not queued: it and
 the undo of it go out last (above), so offline both fail, and the card keeps its place in the stack, busy, until the server
