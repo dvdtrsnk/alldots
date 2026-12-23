@@ -11,6 +11,8 @@ final class MacWindowsTests: XCTestCase {
         SessionUser(email: "a@b.cz", role: "owner", serverUrl: "https://alldots.example.cz")
     ))
     private let work = MacOpenWork()
+    private let undoModel = ScriptedUndoModel()
+    private var composition: MacAppComposition?
     private let defaults = UserDefaults(suiteName: "MacWindowsTests") ?? .standard
 
     override func tearDown() async throws { defaults.removePersistentDomain(forName: "MacWindowsTests") }
@@ -84,6 +86,43 @@ final class MacWindowsTests: XCTestCase {
         window.close()
     }
 
+    func testANotificationOpensWhatItIsAboutInTheFrontWindow() async throws {
+        let (windows, window) = try await open()
+        let model = try XCTUnwrap(windows.active)
+        let notifications = try XCTUnwrap(composition).notifications
+        for (target, id) in [(NotificationTarget.event(id: "e"), MacDestination.item(kind: .event, id: "e")),
+                             (.task(id: "t"), .item(kind: .task, id: "t"))] {
+            notifications.openTarget(target)
+            XCTAssertEqual(model.activeTab.peek?.current.destination, id)
+        }
+        notifications.openTarget(.invitations)
+        XCTAssertEqual(model.current.destination, .invitations)
+        window.close()
+    }
+
+    func testANotificationThatStartsTheAppOpensOnceThePersonIsThere() async throws {
+        let composition = composition(session)
+        let windows = MacWindows(composition: composition, defaults: defaults)
+        windows.open()
+        composition.notifications.openTarget(.invitations)
+        XCTAssertNil(windows.active)
+        composition.start()
+        try await eventually { windows.active?.current.destination == .invitations }
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
+    }
+
+    func testTheChangesOfOnePersonAreNotTakenBackInTheSessionOfAnother() async throws {
+        let (windows, window) = try await open()
+        let undo = try XCTUnwrap(composition).undo
+        undoModel.record(.deleteTask)
+        try await eventually { undo.manager.canUndo }
+        session.publish(.signedIn(member("b@b.cz")))
+        try await eventually { !undo.manager.canUndo }
+        XCTAssertEqual(undoModel.clearCalls, 1)
+        XCTAssertNotNil(windows.active)
+        window.close()
+    }
+
     func testSempAskedFromTheSettingsTakesTheObjectsAlong() async throws {
         let (windows, window) = try await open()
         let model = try XCTUnwrap(windows.active)
@@ -110,6 +149,7 @@ final class MacWindowsTests: XCTestCase {
     /// A window of someone who is signed in.
     private func open() async throws -> (MacWindows, NSWindow) {
         let composition = composition(session)
+        self.composition = composition
         let windows = MacWindows(composition: composition, defaults: defaults)
         composition.start()
         windows.open()
@@ -120,6 +160,7 @@ final class MacWindowsTests: XCTestCase {
     private func composition(_ session: ScriptedSessionScreenModel) -> MacAppComposition {
         let models = ScriptedScreenModelFactory()
         models.session = { session }
+        models.undo = { [undoModel] in undoModel }
         let service = ServiceDouble()
         return MacAppComposition(
             models: models,

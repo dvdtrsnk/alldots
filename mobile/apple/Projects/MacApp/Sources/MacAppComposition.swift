@@ -124,7 +124,7 @@ private extension MacAppComposition {
             await notifications.askForPermissionIfUndecided()
         case .signedOut:
             models.stopLiveUpdates()
-            undo.manager.removeAllActions()
+            undo.clear()
             openWork.sessionEnded()
             shell?.forgetPerson()
             // Also when the session ended while the app was not running and no shell was made.
@@ -140,6 +140,7 @@ private extension MacAppComposition {
     func enter(_ user: SessionUser) {
         guard person?.account != user.account else { return }
         if shell != nil {
+            undo.clear()
             openWork.sessionEnded()
             shell?.forgetPerson()
             shell = nil

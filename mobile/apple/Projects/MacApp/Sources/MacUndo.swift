@@ -23,6 +23,12 @@ final class MacUndo {
     }
 
     // MARK: - Methods
+    /// Forgets the changes of a session that ended: they are not of the person who signs in next.
+    func clear() {
+        manager.removeAllActions()
+        model.clear()
+    }
+
     func start() {
         Task { [model, registrar, manager] in
             for await kind in model.recordings() { registrar.register(kind, back: true, in: manager) }
