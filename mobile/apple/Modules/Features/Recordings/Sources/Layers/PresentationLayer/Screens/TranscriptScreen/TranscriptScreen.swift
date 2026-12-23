@@ -65,7 +65,7 @@ extension TranscriptScreen {
                 .failure(message: Text(FailureKind.message(for: state.failure)), retry: { viewModel.send(.retry) })
             )
         case .content:
-            if state.status == .done || !state.segments.isEmpty {
+            if state.readable {
                 transcriptList
             } else {
                 unfinished

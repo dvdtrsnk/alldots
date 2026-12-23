@@ -4,12 +4,14 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempConversation
+import cz.alldots.app.domain.SempMessageStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.datetime.Instant
 
 private const val FAST_POLL_MILLIS = 1_500L
 private const val SLOW_POLL_MILLIS = 5_000L
@@ -37,6 +39,7 @@ internal class SempThreadLoader(
     private val store: SempThreadStore,
     private val reader: SempThreadReader,
     private val olderMessages: LoadOlderSempMessages,
+    private val now: () -> Instant,
 ) {
     private var pollJob: Job? = null
     private var olderJob: Job? = null
@@ -57,6 +60,7 @@ internal class SempThreadLoader(
         val known = store.data.approvals
         val read = reader.approvals(conversation.messages, known)
         currentCoroutineContext().ensureActive()
+        val readAt = now()
         store.change {
             copy(
                 phase = SempThreadPhase.READY,
@@ -64,6 +68,9 @@ internal class SempThreadLoader(
                 type = conversation.thread.kind.toType(),
                 thread = conversation.thread,
                 tickRunning = conversation.thread.activeRunId != null,
+                askedAt = readAt,
+                queuedSince = conversation.messages.filter { it.status == SempMessageStatus.QUEUED }
+                    .associate { it.id to (queuedSince[it.id] ?: readAt) },
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
                 // A decision that moved on during the read is newer than what the read found.

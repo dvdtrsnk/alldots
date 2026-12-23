@@ -1,0 +1,38 @@
+import CoreKit
+@testable import MacSemp
+import XCTest
+
+/// The words of Semp that a key or a kind of failure picks.
+final class SempWordsTests: XCTestCase {
+
+    private func words(_ key: String) -> String {
+        Bundle(for: SempInstructionsWork.self).localizedString(forKey: key, value: nil, table: nil)
+    }
+
+    func testEveryFailureHasItsOwnWords() {
+        let expected: [(FailureKind?, String)] = [
+            (.unavailable, "semp.failure.unavailable"), (.invalidData, "semp.failure.invalidData"),
+            (.unauthorized, "semp.failure.unauthorized"), (.notFound, "semp.failure.notFound"),
+            (.rejected, "semp.failure.rejected"), (nil, "semp.failure.unexpected")
+        ]
+        for (kind, key) in expected {
+            let text = words(key)
+            XCTAssertNotEqual(text, key, "The catalog has no \(key)")
+            XCTAssertEqual(FailureKind.sempMessage(for: kind), text)
+        }
+    }
+
+    func testTheSystemMessagesAreWrittenFromTheirKeys() {
+        let expected = [
+            "approval.outcome.executed": "semp.system.executed", "approval.outcome.rejected": "semp.system.rejected",
+            "approval.outcome.conflict": "semp.system.conflict"
+        ]
+        for (messageKey, key) in expected {
+            let text = words(key)
+            XCTAssertNotEqual(text, key, "The catalog has no \(key)")
+            XCTAssertEqual(SempSystemMessage.text(messageKey), text)
+        }
+        XCTAssertNil(SempSystemMessage.text("approval.outcome.later"))
+        XCTAssertNil(SempSystemMessage.text(nil))
+    }
+}

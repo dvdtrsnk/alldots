@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CoreKit
 import MacKit
+import MacRecordings
 import MacSettings
 import MacShell
 import SwiftUI
@@ -50,6 +51,7 @@ final class MacWindows: NSObject {
         super.init()
         composition.openWork.register(self)
         composition.notifications.openTarget = { [weak self] target in self?.show(target) }
+        MacRecordingsPages.openPage = { [weak self] page in self?.show(page, .current) }
         composition.undo.refused = { [weak self] in self?.showUndoRefusal() }
         composition.$shell.dropFirst()
             .sink { [weak self] shell in self?.shellChanged(to: shell) }

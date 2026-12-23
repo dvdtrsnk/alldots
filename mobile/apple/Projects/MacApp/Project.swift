@@ -83,6 +83,10 @@ let project = Project(
                 .project(target: "MacNotes", path: "../../Modules/Mac/MacNotes"),
                 .project(target: "MacJournal", path: "../../Modules/Mac/MacJournal"),
                 .project(target: "MacCalendar", path: "../../Modules/Mac/MacCalendar"),
+                .project(target: "MacSemp", path: "../../Modules/Mac/MacSemp"),
+                .project(target: "MacHabits", path: "../../Modules/Mac/MacHabits"),
+                .project(target: "MacSleep", path: "../../Modules/Mac/MacSleep"),
+                .project(target: "MacRecordings", path: "../../Modules/Mac/MacRecordings"),
                 .project(target: "MacSettings", path: "../../Modules/Mac/MacSettings"),
             ],
             // The app claims alldots.app (Associated Domains) and Sign in with Apple only in Release: on macOS those
@@ -110,6 +114,7 @@ let project = Project(
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
                 .project(target: "MacKit", path: "../../Modules/Mac/MacKit"),
+                .project(target: "MacRecordings", path: "../../Modules/Mac/MacRecordings"),
                 .project(target: "MacShell", path: "../../Modules/Mac/MacShell"),
             ],
             resources: [.folderReference(path: "Entitlements")]

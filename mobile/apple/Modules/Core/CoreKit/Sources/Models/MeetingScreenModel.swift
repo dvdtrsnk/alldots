@@ -99,6 +99,9 @@ public struct MeetingState: Equatable, Sendable {
     public var working: Bool
     public var writeFailure: Failed?
     public var transcriptsEnabled: Bool
+    /// The title of the new task the last change could not add. A `writeFailure` alone can also mean that the change
+    /// was made and only the page could not be read again.
+    public var refusedTask: String?
 
     public init(
         phase: MeetingPhase = .loading,
@@ -119,7 +122,8 @@ public struct MeetingState: Equatable, Sendable {
         recordings: [RecordingRow] = [],
         working: Bool = false,
         writeFailure: Failed? = nil,
-        transcriptsEnabled: Bool = false
+        transcriptsEnabled: Bool = false,
+        refusedTask: String? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -140,6 +144,7 @@ public struct MeetingState: Equatable, Sendable {
         self.working = working
         self.writeFailure = writeFailure
         self.transcriptsEnabled = transcriptsEnabled
+        self.refusedTask = refusedTask
     }
 }
 

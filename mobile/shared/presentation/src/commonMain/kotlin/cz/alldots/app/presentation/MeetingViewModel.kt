@@ -101,7 +101,7 @@ class MeetingViewModel internal constructor(
     private fun addTask(title: String) {
         val page = pageId
         if (title.isEmpty() || page == null) return
-        change { meetings.addTask(page, title) }
+        change(newTask = title) { meetings.addTask(page, title) }
     }
 
     private fun addSuggestion(action: MeetingAction.AddSuggestion) {
@@ -188,6 +188,7 @@ class MeetingViewModel internal constructor(
     private fun change(
         busyTask: String? = null,
         busySuggestion: Pair<String, Int>? = null,
+        newTask: String? = null,
         call: suspend () -> RepositoryResult<Unit>,
     ) {
         if (state.value.working || state.value.phase != MeetingPhase.CONTENT) return
@@ -195,6 +196,7 @@ class MeetingViewModel internal constructor(
             current.copy(
                 working = true,
                 writeFailure = null,
+                refusedTask = null,
                 tasks = current.tasks.map { if (it.id == busyTask) it.copy(busy = true) else it },
                 suggestions = current.suggestions.map {
                     if (busySuggestion == it.transcriptId to it.actionItemId) it.copy(busy = true) else it
@@ -216,7 +218,10 @@ class MeetingViewModel internal constructor(
                     suggestions = current.suggestions.map { it.copy(busy = false) },
                 )
                 when {
-                    result is Answer.Rejected -> idle.copy(writeFailure = Failed(result.kind))
+                    result is Answer.Rejected -> idle.copy(
+                        writeFailure = Failed(result.kind),
+                        refusedTask = newTask,
+                    )
                     fresh is Answer.Done -> fresh.value.toState(idle)
                     fresh is Answer.Rejected -> idle.copy(writeFailure = Failed(fresh.kind))
                     else -> idle

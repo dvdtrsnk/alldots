@@ -32,7 +32,9 @@ data class MeetingPersonRow(val id: String, val name: String)
  * [timeFrom] and [timeTo] `HH:MM`; no [timeFrom] is an all-day event. [refreshing] is true while a
  * [MeetingAction.Refresh] reads again with the page on screen. [transcriptsEnabled] is whether the Transcripts
  * app module is switched on, which the suggestions, the recordings and the recorder depend on: while it is `false`
- * (also until the window has learned the app modules) neither list is read and both are empty.
+ * (also until the window has learned the app modules) neither list is read and both are empty. [refusedTask] is the
+ * title of the new task the last change could not add; [writeFailure] alone can also mean that the change was made and
+ * only the page could not be read again.
  */
 data class MeetingState(
     val phase: MeetingPhase = MeetingPhase.LOADING,
@@ -54,6 +56,7 @@ data class MeetingState(
     val working: Boolean = false,
     val writeFailure: Failed? = null,
     val transcriptsEnabled: Boolean = false,
+    val refusedTask: String? = null,
 )
 
 sealed interface MeetingAction {

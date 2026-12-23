@@ -9,6 +9,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.datetime.Instant
 
 /** Where a chat opens and what it already knows about the thread, as the screen that opened it knows it. */
 internal class SempThreadOrigin(
@@ -25,6 +26,7 @@ internal class SempThreadServices(
     val older: LoadOlderSempMessages,
     val steps: LoadSempRunSteps,
     val approvals: SempApprovalFlow,
+    val now: () -> Instant,
 )
 
 private fun initialData(origin: SempThreadOrigin) = SempThreadData(
@@ -44,7 +46,7 @@ class SempThreadViewModel internal constructor(
     private val services: SempThreadServices,
 ) : ScreenViewModel<SempThreadState, SempThreadAction, SempThreadEffect>(initialData(origin).render()) {
     private val store = SempThreadStore(viewModelScope, initialData(origin)) { next -> update { next } }
-    private val loader = SempThreadLoader(store, services.reader, services.older)
+    private val loader = SempThreadLoader(store, services.reader, services.older, services.now)
     private val sender = SempThreadSender(store, loader, session, origin.inboxItemId, services.send)
     private val details = SempThreadDetails(store, loader, services.steps, services.approvals)
     private var loadJob: Job? = null

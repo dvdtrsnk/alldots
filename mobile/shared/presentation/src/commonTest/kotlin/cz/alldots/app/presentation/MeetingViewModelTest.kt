@@ -35,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val EVENT = WorkItem(
@@ -430,6 +431,21 @@ class MeetingViewModelTest : MainDispatcherTest() {
         s.vm.close()
     }
 
+    @Test fun `a task that was refused is told by its title until the next change`() = runTest(dispatcher) {
+        var answer: RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
+        val s = setup(meeting = ScriptedMeeting(write = { answer }))
+        runCurrent()
+        s.vm.onAction(MeetingAction.AddTask(" Book room "))
+        runCurrent()
+        assertEquals("Book room", s.vm.state.value.refusedTask)
+        answer = RepositoryResult.Content(Unit)
+        s.vm.onAction(MeetingAction.AddTask("Book room"))
+        assertNull(s.vm.state.value.refusedTask)
+        runCurrent()
+        assertNull(s.vm.state.value.refusedTask)
+        s.vm.close()
+    }
+
     @Test fun `a write whose reread fails keeps the page and reports the failure`() = runTest(dispatcher) {
         val s =
             setup(events = listOf({ RepositoryResult.Content(EVENT) }, { RepositoryResult.Failure(UNREADABLE) }))
@@ -437,6 +453,7 @@ class MeetingViewModelTest : MainDispatcherTest() {
         s.vm.onAction(MeetingAction.AddTask("x"))
         runCurrent()
         assertEquals(MeetingPhase.CONTENT, s.vm.state.value.phase)
+        assertNull(s.vm.state.value.refusedTask, "the server has the task")
         assertEquals(Failed(FailureKind.UNAVAILABLE), s.vm.state.value.writeFailure)
         assertEquals(false, s.vm.state.value.working)
         s.vm.close()
