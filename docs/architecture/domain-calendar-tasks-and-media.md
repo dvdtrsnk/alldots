@@ -840,16 +840,18 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   list. A series lies in the window when its rule has a day there or is outside the subset the expansion reads, so a
   series that ended before the window is neither read nor deleted. `null` is a deletion, an answered Event is applied
   like a listed one, and a read that fails leaves the Event as it is and is logged with ids and the error's code; a
-  refused sign-in or grant, a rate limit and the pass's deadline fail the pass. An exception answered with `null` stays
-  while its series was neither listed nor answered, since a series that moved to another calendar of the member cancels
-  none of its exceptions. One pass reads at most 100 such Events of a calendar, picked at random. When some were left and
-  one of those read was gone, or the provider was unavailable for a read, the calendar is stored without a sync token and
-  a ctag, so the next pass fetches it in full again. Microsoft resets an exception to a plain occurrence of its
-  series when the series changes: its adapter sends an occurrence whose id is in `known` as an override with the series'
-  content, in a full and an incremental fetch, never as a deletion. A provider answers a calendar the account lost as if
-  its Events were gone. So a `null` counts, in a push of a change (`readPushedEvent`) and after the reads of a full
-  fetch, only while `listCalendars` still lists the calendar (`requireListedCalendar`); otherwise the push or the pass
-  fails as `providerUnavailable`, and the next pass handles the calendar as no longer listed.
+  refused sign-in or grant, a rate limit and the pass's deadline fail the pass. This `null` is also the only way a full
+  fetch deletes a bound event it no longer lists (*The binding's sync*). One pass reads at most 100 such Events of a
+  calendar, picked at random. An exception answered with `null` waits for a later pass while its series was left unread
+  over that limit or its read failed, since a series that moved to another calendar of the member cancels none of its
+  exceptions. When some Events were left and one of those read was gone, when an exception waits, or when the provider
+  was unavailable for a read, the calendar is stored without a sync token and a ctag, so the next pass fetches it in
+  full again. Microsoft resets an exception to a plain occurrence of its series when the series changes: its adapter
+  sends a live occurrence whose id is in `known` as an override with the series' content, in a full and an incremental
+  fetch. A cancelled one is a deletion of an incremental fetch. A provider answers a calendar the account lost as if its
+  Events were gone. So a `null` counts, in a push of a change (`readPushedEvent`) and after the reads of a full fetch,
+  only while `listCalendars` still lists the calendar (`requireListedCalendar`); otherwise the push or the pass fails as
+  `providerUnavailable`, and the next pass handles the calendar as no longer listed.
 - **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
   reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph

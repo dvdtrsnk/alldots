@@ -270,11 +270,12 @@ interface UnlistedEvent {
  * grant, a rate limit and the pass's deadline are thrown, and so is a calendar the account lost since it was listed,
  * whose every Event a provider answers as gone.
  *
- * An exception that is gone stays while its series was not listed and not answered either: the series may have moved to
+ * An exception that is gone waits while its series was left unread or its read failed: the series may have moved to
  * another calendar of the member, which cancels none of its exceptions.
  *
  * `refetch` has the next pass fetch the calendar in full again: when Events were left and one of those read was gone,
- * since more of them may be, and when the provider was unavailable for a read, since no later change names that Event.
+ * since more of them may be, and when an exception waits or the provider was unavailable for a read, since no later
+ * change names that Event.
  */
 async function resolveUnlistedEvents(fetch: FullFetch): Promise<FetchedCalendar> {
   const { adapter, accountItemId, calendarItemId, calendar, changes, window, signal } = fetch;
@@ -314,7 +315,7 @@ async function resolveUnlistedEvents(fetch: FullFetch): Promise<FetchedCalendar>
       upserts: [...changes.upserts, ...answered],
       deletions: [...changes.deletions, ...deletions],
     },
-    refetch: providerFailed || (unlisted.length > 0 && gone.length > 0),
+    refetch: providerFailed || deletions.length < gone.length || (unlisted.length > 0 && gone.length > 0),
   };
 }
 
