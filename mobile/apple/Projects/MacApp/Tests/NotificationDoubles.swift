@@ -10,6 +10,10 @@ final class ServiceDouble: DeviceNotificationService, AppPreferencesService {
     var planned: [DeviceReminder]? = []
     private(set) var reads = 0
     private(set) var forgotten = 0
+    private(set) var syncs = 0
+    /// Tells a change of the kept data, or of the preferences.
+    let data = AsyncStream.makeStream(of: Void.self)
+    let changedPreferences = AsyncStream.makeStream(of: Void.self)
 
     // MARK: - DeviceNotificationService
     func register(deviceToken: Data, environment: PushEnvironment) async -> Bool { false }
@@ -21,7 +25,7 @@ final class ServiceDouble: DeviceNotificationService, AppPreferencesService {
 
     func sleepSchedule(from date: Date) async -> SleepSchedule? { nil }
 
-    func dataChanges() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+    func dataChanges() -> AsyncStream<Void> { data.stream }
 
     func badge() async -> Int? { 7 }
 
@@ -32,11 +36,14 @@ final class ServiceDouble: DeviceNotificationService, AppPreferencesService {
     func resync(of payload: [String: String]) -> DeviceResync? { nil }
 
     // MARK: - AppPreferencesService
-    func syncAppPreferences() async -> AppPreferencesSyncResult? { .synced }
+    func syncAppPreferences() async -> AppPreferencesSyncResult? {
+        syncs += 1
+        return .synced
+    }
 
     func forgetAppPreferences() async { forgotten += 1 }
 
-    func appPreferenceChanges() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
+    func appPreferenceChanges() -> AsyncStream<Void> { changedPreferences.stream }
 }
 
 /// The system's notification center with the permission given.

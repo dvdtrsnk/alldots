@@ -1,5 +1,4 @@
 @testable import AlldotsMac
-import CoreKit
 import MacKit
 import XCTest
 

@@ -13,7 +13,7 @@ final class MacWindows: NSObject {
 
     // MARK: - Main window
     /// A main window with the model of its navigation, which is made once someone is signed in.
-    fileprivate final class Main {
+    final class Main {
 
         let window: MacWindow
         let content: MacWindowContent
@@ -30,7 +30,7 @@ final class MacWindows: NSObject {
     let changes = PassthroughSubject<Void, Never>()
     private let composition: MacAppComposition
     private let defaults: UserDefaults
-    fileprivate var mains: [Main] = []
+    fileprivate(set) var mains: [Main] = []
     private var settings: NSWindow?
     private let settingsSelection = MacSettingsSelection()
     private var saving: Task<Void, Never>?

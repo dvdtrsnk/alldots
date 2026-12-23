@@ -111,6 +111,35 @@ final class MacWindowsTests: XCTestCase {
         NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
     }
 
+    func testAPasswordResetLinkThatStartsTheAppShowsItsFormInTheFrontWindowOnly() async throws {
+        let first = composition(session)
+        let windows = MacWindows(composition: first, defaults: defaults)
+        XCTAssertFalse(first.openLink(try XCTUnwrap(URL(string: "https://alldots.app/?page=pricing"))))
+        XCTAssertNil(first.passwordReset)
+        XCTAssertTrue(first.openLink(try Self.reset("abc")))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(first.passwordReset, "It waits for the windows")
+        windows.openStored()
+        XCTAssertEqual(tokens(in: windows), ["abc"])
+        XCTAssertNil(first.passwordReset)
+        windows.open()
+        XCTAssertTrue(first.openLink(try Self.reset("def")))
+        try await eventually { tokens(in: windows).contains("def") }
+        XCTAssertEqual(windows.mains.count, 2)
+        XCTAssertEqual(tokens(in: windows).filter { $0 == "def" }, ["def"])
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
+    }
+
+    func testAPasswordResetLinkOpensAWindowWhenThereIsNone() async throws {
+        let (windows, window) = try await open()
+        windows.openStored()
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
+        XCTAssertFalse(window.isVisible)
+        XCTAssertTrue(try XCTUnwrap(composition).openLink(try Self.reset("abc")))
+        try await eventually { tokens(in: windows) == ["abc"] }
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
+    }
+
     func testTheChangesOfOnePersonAreNotTakenBackInTheSessionOfAnother() async throws {
         let (windows, window) = try await open()
         let undo = try XCTUnwrap(composition).undo
@@ -134,6 +163,15 @@ final class MacWindowsTests: XCTestCase {
 
     // MARK: - Helpers
     private static let key = "macWindows"
+
+    /// The tokens of the forms the windows show.
+    private func tokens(in windows: MacWindows) -> [String] {
+        windows.mains.compactMap { $0.content.passwordReset?.token }
+    }
+
+    private static func reset(_ token: String) throws -> URL {
+        try XCTUnwrap(URL(string: "https://alldots.app/?page=password-reset#token=" + token))
+    }
 
     private func member(_ email: String) -> SessionUser {
         SessionUser(email: email, role: "member", serverUrl: "https://alldots.example.cz")

@@ -10,7 +10,7 @@ final class MacNotificationsTests: XCTestCase {
     private let center = CenterDouble()
     private lazy var notifications = MacNotifications(
         service: service, preferences: service, center: center, defaults: defaults,
-        now: { Date(timeIntervalSince1970: 1_000) }
+        changeDelay: .milliseconds(100), now: { Date(timeIntervalSince1970: 1_000) }
     )
 
     override func setUp() async throws {
@@ -77,6 +77,31 @@ final class MacNotificationsTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: "cz.alldots.notifications.owner"), "https://s.example|a@b.cz")
     }
 
+    // MARK: - Changes
+    func testARunOfChangesOfTheKeptDataPlansOnce() async throws {
+        notifications.start()
+        notifications.signedIn(as: Self.user("a@b.cz"))
+        service.planned = [Self.reminder("one", at: 2_000)]
+        for _ in 0..<3 { service.data.continuation.yield() }
+        try await eventually { Set(self.center.held.keys) == ["reminder.one"] }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(service.reads, 1)
+    }
+
+    func testARunOfChangedPreferencesIsWrittenOnceAndOnlyWhileSomeoneIsSignedIn() async throws {
+        notifications.start()
+        notifications.signedIn(as: Self.user("a@b.cz"))
+        for _ in 0..<3 { service.changedPreferences.continuation.yield() }
+        try await eventually { self.service.syncs == 1 }
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(service.syncs, 1)
+        await notifications.signedOut()
+        service.changedPreferences.continuation.yield()
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(service.syncs, 1)
+    }
+
+    // MARK: - Several people
     func testNothingIsPlannedOnceTheLastOfSeveralPeopleSignedOut() async throws {
         service.planned = [Self.reminder("one", at: 2_000)]
         for person in ["a@b.cz", "b@b.cz", "c@b.cz"] { notifications.signedIn(as: Self.user(person)) }
