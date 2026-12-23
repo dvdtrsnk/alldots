@@ -1,6 +1,5 @@
 import AppKit
 import CoreKit
-import DesignSystem
 
 /// The format of a stretch of text, as an attribute of the text storage. It is the only attribute the note's text is
 /// read back from; everything else is only how the format looks, so nothing foreign ever reaches the note.
@@ -140,21 +139,31 @@ enum NoteText {
                 place += 1
             }
         }
-        return min(place, after.count)
+        var boundary = min(place, after.count)
+        while isInside(new as NSString, boundary) { boundary -= 1 }
+        return boundary
     }
 
-    /// How many UTF-16 units two texts share at the start, and how many of the rest at the end.
+    /// Whether a character of `text`, as a person sees it, is on both sides of `offset`.
+    private static func isInside(_ text: NSString, _ offset: Int) -> Bool {
+        offset > 0 && offset < text.length && text.rangeOfComposedCharacterSequence(at: offset).location != offset
+    }
+
+    /// How many UTF-16 units two texts share at the start, and how many of the rest at the end. Both end between
+    /// characters: a part of an emoji is no text of its own.
     static func shared(_ old: String, _ new: String) -> (head: Int, tail: Int) {
         let before = old as NSString
         let after = new as NSString
         let shortest = min(before.length, after.length)
         var head = 0
         while head < shortest, before.character(at: head) == after.character(at: head) { head += 1 }
+        while isInside(before, head) || isInside(after, head) { head -= 1 }
         var tail = 0
         while tail < shortest - head,
               before.character(at: before.length - 1 - tail) == after.character(at: after.length - 1 - tail) {
             tail += 1
         }
+        while isInside(before, before.length - tail) || isInside(after, after.length - tail) { tail -= 1 }
         return (head, tail)
     }
 }

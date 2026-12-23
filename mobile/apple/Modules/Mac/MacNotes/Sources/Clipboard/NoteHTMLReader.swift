@@ -150,7 +150,9 @@ struct NoteHTMLReader {
     /// Text that keeps its lines: inside code they stay one block, elsewhere each is a block of its own.
     private mutating func addLines(_ text: String) {
         let isCode = open.contains { $0.name == "pre" }
-        for (index, line) in NoteFragment.split(text).enumerated() {
+        let ends = CharacterSet(charactersIn: "\n\u{2028}\u{2029}")
+        let lines = text.replacing("\r\n", with: "\n").replacing("\r", with: "\n").components(separatedBy: ends)
+        for (index, line) in lines.enumerated() {
             if index > 0 {
                 if isCode { append("\n") } else { endBlock() }
             }

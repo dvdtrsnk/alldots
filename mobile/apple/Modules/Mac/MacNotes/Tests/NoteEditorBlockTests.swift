@@ -96,6 +96,18 @@ final class NoteEditorBlockTests: XCTestCase {
         }
     }
 
+    func testDraggedTextKeepsItsFormatsAndTypesInAnotherNote() {
+        let source = NoteEditorFixture("# Head\n\n**bold** x")
+        source.select((0, 0), (1, 6))
+        let target = NoteEditorFixture("")
+        let drag = ScriptedDrag(source.view, .copy, at: target.view.convert(NSPoint(x: 50, y: 5), to: nil))
+        source.view.writeSelection(to: drag.draggingPasteboard, types: source.view.writablePasteboardTypes)
+        XCTAssertTrue(target.view.performDragOperation(drag))
+        XCTAssertEqual(target.lines, ["heading1: Head", "text: bold x"])
+        XCTAssertEqual(target.editor.state.blocks[1].runs, [NoteEditorRun("bold", bold: true), NoteEditorRun(" x")])
+        drag.draggingPasteboard.releaseGlobally()
+    }
+
     func testASubpageOpensWhereTheKeysOfTheClickSaidEvenWhenTheyAreUpAgain() throws {
         let note = NoteEditorFixture("one")
         let shell = RecordingMacNavigator()

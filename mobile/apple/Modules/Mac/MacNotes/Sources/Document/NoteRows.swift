@@ -5,6 +5,8 @@ import Foundation
 struct NoteRow: Equatable {
 
     var block: NoteEditorBlock
+    /// A toggle or a toggle heading: it folds what is under it.
+    var folds = false
     /// An open toggle without children says so in a line under its text.
     var showsEmptyHint = false
     var isFirst = false
@@ -19,22 +21,21 @@ struct NoteRows {
     private(set) var rows: [NoteRow] = []
     /// Where each row starts, and at the end the length of the whole text.
     private(set) var starts: [Int] = [0]
+    /// For each row, the index right after the rows under it.
+    private(set) var ends: [Int] = []
 
     var count: Int { rows.count }
     var isEmpty: Bool { rows.isEmpty }
     var length: Int { starts[rows.count] }
 
     // MARK: - Init
-    init(_ rows: [NoteRow] = []) {
-        replace(rows)
-    }
-
-    // MARK: - Methods
-    mutating func replace(_ rows: [NoteRow]) {
+    init(_ rows: [NoteRow] = [], ends: [Int] = []) {
         self.rows = rows
+        self.ends = ends
         starts = rows.reduce(into: [0]) { $0.append(($0.last ?? 0) + $1.length + 1) }
     }
 
+    // MARK: - Methods
     /// The text of the row at `index` was typed into.
     mutating func setRuns(_ runs: [NoteEditorRun], at index: Int) {
         let before = rows[index].length

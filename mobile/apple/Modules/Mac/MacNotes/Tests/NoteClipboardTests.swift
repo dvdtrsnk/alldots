@@ -46,43 +46,6 @@ final class NoteClipboardTests: XCTestCase {
         XCTAssertEqual(shape(NoteHTMLReader.read("<h1><img src=x></h1><p>Text</p>")), ["text: Text"])
     }
 
-    // MARK: - Plain text
-    func testLinesOfMarkdownBecomeBlocks() {
-        let text = """
-        ## Head
-        - one
-          - two
-            still two
-        - [x] done
-        1) first
-
-        ---
-        plain **bold** and `code`
-        ```swift
-        let a = 1
-
-        let b = 2
-        ```
-        """
-        let blocks = NoteFragment.plainText(text)
-        XCTAssertEqual(shape(blocks), [
-            "heading2: Head", "bullet: one", ">bullet: two", ">>text: still two", "todo+: done", "number: first",
-            "text: plain bold and code", "text: let a = 1\n\nlet b = 2"
-        ])
-        XCTAssertEqual(blocks[6].runs, [
-            NoteEditorRun("plain "), NoteEditorRun("bold", bold: true), NoteEditorRun(" and "),
-            NoteEditorRun("code", code: true)
-        ])
-    }
-
-    func testCodeInOneLineIsNoFence() {
-        XCTAssertEqual(shape(NoteFragment.plainText("```code``` here\nnext")), ["text: code here", "text: next"])
-    }
-
-    func testOneLineIsTakenAsItIs() {
-        XCTAssertEqual(shape(NoteFragment.plainText("# *not* Markdown\n")), ["text: # *not* Markdown"])
-    }
-
     // MARK: - Copying
     func testAPartOfANoteIsCutFromTheTextItStartsInToTheBlockItEndsIn() {
         let blocks = [
@@ -113,13 +76,20 @@ final class NoteClipboardTests: XCTestCase {
         XCTAssertEqual(NoteFragment.text(blocks), "Head\n- one b\n    - deep\n1. 1st\n2. 2nd\n[x] do")
         XCTAssertEqual(shape(NoteHTMLReader.read(NoteFragment.html(blocks))), shape(blocks))
         let clip = try JSONEncoder().encode(NoteClip(noteId: "n", blocks: blocks))
-        XCTAssertEqual(try JSONDecoder().decode(NoteClip.self, from: clip).blocks(for: "n"), blocks)
+        XCTAssertEqual(try JSONDecoder().decode(NoteClip.self, from: clip).blocks(for: "n", maxIndent: 5), blocks)
     }
 
     func testASubpageCopiedToAnotherNoteIsItsTitle() {
         let page = NoteEditorBlock(id: "", type: .page, runs: [NoteEditorRun("Sub")], pageId: "p")
         let clip = NoteClip(noteId: "n", blocks: [page])
-        XCTAssertEqual(clip.blocks(for: "n"), [page])
-        XCTAssertEqual(clip.blocks(for: "m"), [NoteEditorBlock(id: "", type: .text, runs: [NoteEditorRun("Sub")])])
+        XCTAssertEqual(clip.blocks(for: "n", maxIndent: 5), [page])
+        XCTAssertEqual(
+            clip.blocks(for: "m", maxIndent: 5), [NoteEditorBlock(id: "", type: .text, runs: [NoteEditorRun("Sub")])]
+        )
+    }
+
+    func testAnIndentNoNoteHasIsBroughtIntoTheLevelsThereAre() {
+        let blocks = [Int.max, 3, Int.min].map { NoteEditorBlock(id: "", type: .text, indent: $0) }
+        XCTAssertEqual(NoteClip(noteId: "n", blocks: blocks).blocks(for: "n", maxIndent: 5).map(\.indent), [5, 3, 0])
     }
 }

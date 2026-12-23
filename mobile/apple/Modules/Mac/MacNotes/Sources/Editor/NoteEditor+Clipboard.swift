@@ -40,14 +40,30 @@ extension NoteEditor {
         write(NoteFragment.leveled(state.blocks.filter { ids.contains($0.id) }))
     }
 
+    /// The forms a note puts on a pasteboard, the one with the most first.
+    static let writtenTypes: [NSPasteboard.PasteboardType] = [.noteBlocks, .html, .string]
+
+    /// Writes one form of what is selected, for a drag or a service.
+    func writeSelection(to pasteboard: NSPasteboard, as type: NSPasteboard.PasteboardType) -> Bool {
+        hasSelection && write(selectedFragment, to: pasteboard, as: type)
+    }
+
     private func write(_ blocks: [NoteEditorBlock]) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        if let clip = try? JSONEncoder().encode(NoteClip(noteId: options.noteId, blocks: blocks)) {
-            pasteboard.setData(clip, forType: .noteBlocks)
+        NSPasteboard.general.declareTypes(Self.writtenTypes, owner: nil)
+        for type in Self.writtenTypes { _ = write(blocks, to: .general, as: type) }
+    }
+
+    private func write(
+        _ blocks: [NoteEditorBlock], to pasteboard: NSPasteboard, as type: NSPasteboard.PasteboardType
+    ) -> Bool {
+        switch type {
+        case .noteBlocks:
+            let clip = try? JSONEncoder().encode(NoteClip(noteId: options.noteId, blocks: blocks))
+            return clip.map { pasteboard.setData($0, forType: type) } ?? false
+        case .html: return pasteboard.setString(NoteFragment.html(blocks), forType: type)
+        case .string: return pasteboard.setString(NoteFragment.text(blocks), forType: type)
+        default: return false
         }
-        pasteboard.setString(NoteFragment.html(blocks), forType: .html)
-        pasteboard.setString(NoteFragment.text(blocks), forType: .string)
     }
 }
 
@@ -57,6 +73,7 @@ extension NoteEditor {
     /// Pastes blocks of a note, formatted text or plain text in place of the selection; `isPlain` leaves formats out.
     /// A web address pasted over selected text links it.
     func paste(from pasteboard: NSPasteboard, isPlain: Bool = false) {
+        guard !rows.isEmpty else { return }
         let text = pasteboard.string(forType: .string)
         let selection = textView.selectedRange()
         if let address = text?.trimmingCharacters(in: .whitespacesAndNewlines), NoteLink.isAddress(address), !isPlain,
@@ -64,29 +81,34 @@ extension NoteEditor {
             paste(address, over: selection)
             return
         }
-        if let text, blockSelection == nil, rows.rows[rows.index(at: selection.location)].block.isCodePanel {
-            let lines = NoteFragment.split(text).joined(separator: "\n")
-            return replace([(selection, [NoteFragment.block(.text, [NoteEditorRun(lines, code: true)])])])
-        }
-        let blocks = isPlain ? text.map(NoteFragment.lines) ?? [] : fragment(on: pasteboard)
-        guard !blocks.isEmpty else { return }
         if let indices = blockSelection?.indices(in: rows) {
-            pasteBlocks(blocks, after: indices.upperBound)
-        } else {
-            replace([(selection, blocks)])
+            let blocks = isPlain ? plain(text, into: nil) : fragment(on: pasteboard, into: nil)
+            if !blocks.isEmpty { pasteBlocks(blocks, after: indices.upperBound) }
+            return
         }
+        if isPlain, let text, !text.isEmpty { return replace([selection], by: [text]) }
+        let blocks = fragment(on: pasteboard, into: rows.rows[rows.index(at: selection.location)].block)
+        if !blocks.isEmpty { replace([(selection, blocks)]) }
     }
 
-    private func fragment(on pasteboard: NSPasteboard) -> [NoteEditorBlock] {
+    private func plain(_ text: String?, into target: NoteEditorBlock?) -> [NoteEditorBlock] {
+        text.map { NotePastedText.blocks($0, into: target, keepsFormats: false) } ?? []
+    }
+
+    /// What is on `pasteboard` as blocks to put into `target`, or to stand on their own without one: with its formats,
+    /// but into code as plain lines.
+    private func fragment(on pasteboard: NSPasteboard, into target: NoteEditorBlock?) -> [NoteEditorBlock] {
+        let text = pasteboard.string(forType: .string)
+        if target?.isCodePanel == true { return plain(text, into: target) }
         if let data = pasteboard.data(forType: .noteBlocks),
            let clip = try? JSONDecoder().decode(NoteClip.self, from: data) {
-            return clip.blocks(for: options.noteId)
+            return clip.blocks(for: options.noteId, maxIndent: state.maxIndent)
         }
         if let html = pasteboard.string(forType: .html) {
             let blocks = NoteHTMLReader.read(html)
             if !blocks.isEmpty { return blocks }
         }
-        return pasteboard.string(forType: .string).map(NoteFragment.plainText) ?? []
+        return text.map { NotePastedText.blocks($0, into: target, keepsFormats: true) } ?? []
     }
 
     /// Selected text gets the link; without a selection the address is inserted as a link of its own.
@@ -106,11 +128,9 @@ extension NoteEditor {
 
     /// Pastes `blocks` as blocks of their own under the row at `index` and what is under it, hidden or not.
     private func pasteBlocks(_ blocks: [NoteEditorBlock], after index: Int) {
-        let row = rows.rows[index].block
-        guard let place = state.blocks.firstIndex(where: { $0.id == row.id }) else { return }
-        let last = state.blocks[NoteOutline.subtreeEnd(of: place, in: state.blocks) - 1]
+        let block = rows.rows[index].block
         blockSelection = nil
-        insert(blocks, below: last, indent: row.indent)
+        insert(blocks, below: lastBlock(under: block), indent: block.indent)
     }
 
     /// Moves the selected text to `place`, which is outside of it, as one edit: it is taken out first, so a subpage
@@ -144,7 +164,9 @@ extension NoteEditor {
             moveSelection(to: rows.caret(at: location))
             return true
         }
-        let blocks = fragment(on: sender.draggingPasteboard)
+        guard !rows.isEmpty else { return false }
+        let target = rows.rows[rows.index(at: location)].block
+        let blocks = fragment(on: sender.draggingPasteboard, into: target)
         guard !blocks.isEmpty else { return false }
         textView.window?.makeFirstResponder(textView)
         replace([(NSRange(location: location, length: 0), blocks)])

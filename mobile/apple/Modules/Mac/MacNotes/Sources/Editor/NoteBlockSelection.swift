@@ -15,7 +15,6 @@ struct NoteBlockSelection: Equatable {
     func indices(in rows: NoteRows) -> ClosedRange<Int>? {
         guard let from = rows.index(of: anchor), let end = rows.index(of: head) else { return nil }
         let last = max(from, end)
-        let under = NoteOutline.subtreeEnd(of: last, in: rows.rows.map(\.block)) - 1
-        return min(from, end)...max(last, under)
+        return min(from, end)...(rows.ends[last] - 1)
     }
 }

@@ -1,6 +1,5 @@
 import AppKit
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -82,19 +81,19 @@ private struct NotePageHeader: View {
     let face: NoteFace
     let focusTitle: Bool
     let focus: MacNoteFocus
-    /// The title as it is typed, and that the person left it.
-    let onEdit: (String) -> Void
+    /// The title the person typed, nil when it is the page's again, and that the person left it.
+    let onEdit: (String?) -> Void
     let onLeave: () -> Void
 
     // MARK: - State
-    @State private var title = ""
+    @State private var field = NoteTitleField()
     @FocusState private var isTitleFocused: Bool
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if isSubpage {
-                TextField(text: $title, axis: .vertical) { Text("notes.title.placeholder", bundle: .module) }
+                TextField(text: $field.text, axis: .vertical) { Text("notes.title.placeholder", bundle: .module) }
                     .textFieldStyle(.plain)
                     .font(MacTypography.pageTitle)
                     .focused($isTitleFocused)
@@ -102,9 +101,7 @@ private struct NotePageHeader: View {
                     .onKeyPress(.downArrow) { leaveTitle() }
                     .onKeyPress(.tab) { leaveTitle() }
                     .onChange(of: isTitleFocused) { _, isFocused in if !isFocused { onLeave() } }
-                    .onChange(of: title) { _, title in
-                        onEdit(title.replacingOccurrences(of: "\n", with: " "))
-                    }
+                    .onChange(of: field.draft) { _, draft in onEdit(draft) }
                     .accessibilityIdentifier(MacNotesIdentifiers.title)
             } else if !face.title.isEmpty {
                 Text(verbatim: face.title)
@@ -120,19 +117,24 @@ private struct NotePageHeader: View {
         }
         .padding(.bottom, 18)
         .onAppear {
-            title = face.title
-            focus.onLeaveUp = { isTitleFocused = true }
+            field.show(face.title, isEditing: false)
+            // Only the focus of the field: the header itself holds `focus` and the editor.
+            let titleFocus = $isTitleFocused
+            focus.onLeaveUp = { titleFocus.wrappedValue = true }
             guard focusTitle, isSubpage, face.title.isEmpty else { return }
-            title = NoteTitleStart.typed.removeValue(forKey: itemId) ?? ""
+            field.text = NoteTitleStart.typed.removeValue(forKey: itemId) ?? ""
             isTitleFocused = true
-            guard !title.isEmpty else { return }
+            guard !field.text.isEmpty else { return }
             // A field selects its text as it takes the focus; typing goes on behind what is there.
             DispatchQueue.main.async {
                 (NSApp.keyWindow?.firstResponder as? NSTextView)?.moveToEndOfDocument(nil)
             }
         }
-        .onDisappear { onLeave() }
-        .onChange(of: face.title) { _, next in if !isTitleFocused { title = next } }
+        .onDisappear {
+            onLeave()
+            focus.onLeaveUp = nil
+        }
+        .onChange(of: face.title) { _, next in field.show(next, isEditing: isTitleFocused) }
     }
 
     private var isSubpage: Bool { !face.path.isEmpty }

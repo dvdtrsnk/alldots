@@ -9,13 +9,13 @@ extension NoteEditor: NSTextStorageDelegate {
     func shouldChange(_ ranges: [NSRange], to strings: [String]?) -> Bool {
         guard !isRendering else { return true }
         if state.working, let string = strings?.first, typedAhead != nil {
-            typedAhead? += string
+            typedAhead?.text += string
             return false
         }
         // A change of attributes only, which the system's own formatting commands ask for.
         guard let strings, !rows.isEmpty, !state.working else { return false }
         guard ranges.count == 1, let range = ranges.first, let string = strings.first else {
-            replace(zip(ranges, strings).map { ($0, NoteFragment.lines($1)) })
+            replace(ranges, by: strings)
             return false
         }
         let index = rows.index(at: range.location)
@@ -25,7 +25,7 @@ extension NoteEditor: NSTextStorageDelegate {
             blockSelection = nil
             return true
         }
-        replace([(range, NoteFragment.lines(string))])
+        replace([range], by: [string])
         return false
     }
 
@@ -37,6 +37,19 @@ extension NoteEditor: NSTextStorageDelegate {
                 end: rows.caret(at: change.range.upperBound),
                 blocks: change.blocks
             ))
+        })
+    }
+
+    /// Replaces stretches of the text by plain text, as one edit; several lines are read as plain text is pasted.
+    func replace(_ ranges: [NSRange], by strings: [String]) {
+        send(zip(ranges, strings).sorted { $0.0.location > $1.0.location }.map { range, string in
+            let (start, end) = (rows.caret(at: range.location), rows.caret(at: range.upperBound))
+            if NoteText.hasLines(string) {
+                return .typing(.paste(blockId: start.blockId, offset: start.offset, text: string, end: end))
+            }
+            let text = string.replacingOccurrences(of: NoteText.softBreak, with: "\n")
+            let blocks = text.isEmpty ? [] : [NoteFragment.block(.text, [NoteEditorRun(text)])]
+            return .typing(.replaceRange(start: start, end: end, blocks: blocks))
         })
     }
 
@@ -73,18 +86,8 @@ extension NoteEditor: NSTextStorageDelegate {
             startCode(rows.rows[index].block)
         } else if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
             sendTyped(appliesPrefix: true)
-        } else if let marked = NoteInlineMarkdown.apply(
-            to: rows.rows[index].block, caret: offset, typed: insertedText
-        ) {
-            let id = rows.rows[index].block.id
-            sendTyped()
-            send(.batch([.typing(.setRunsVerbatim(blockId: id, runs: marked.runs))]))
-            if let place = rows.location(of: NoteEditorCaret(blockId: id, offset: marked.caret)) {
-                select(NSRange(location: place, length: 0))
-            }
-            stopFormat()
         } else {
-            sendTyped()
+            sendTyped(closesMarkAt: insertedText.count == 1 ? offset : nil)
         }
         // What came from elsewhere while the input method composed was not shown.
         if composed { showAgain() }
@@ -136,8 +139,9 @@ extension NoteEditor: NSTextStorageDelegate {
         return head == "[ ]" || !head.contains(" ")
     }
 
-    /// Sends the text typed since the last time.
-    func sendTyped(appliesPrefix: Bool = false) {
+    /// Sends the text typed since the last time. `closesMarkAt` is where the caret stands behind one character just
+    /// typed: when that closes a Markdown mark, the text typed next is plain.
+    func sendTyped(appliesPrefix: Bool = false, closesMarkAt: Int? = nil) {
         guard !typedRows.isEmpty, !textView.hasMarkedText() else { return }
         let ids = typedRows
         typedRows = []
@@ -150,11 +154,13 @@ extension NoteEditor: NSTextStorageDelegate {
                 store.sendNow(.typing(Self.replay(from: composed, to: row.block, on: now)))
                 continue
             }
+            let request = state.caretRequest
             store.sendNow(.typing(
                 appliesPrefix
                     ? .setRuns(blockId: id, runs: runs, from: shown?.runs)
-                    : .setRunsVerbatim(blockId: id, runs: runs, from: shown?.runs)
+                    : .setRunsVerbatim(blockId: id, runs: runs, from: shown?.runs, closesMarkAt: closesMarkAt)
             ))
+            if closesMarkAt != nil, state.caretRequest != request { setTypingFormat(.plain) }
         }
     }
 
@@ -232,9 +238,4 @@ extension NoteEditor {
 
     /// The format typed text gets now.
     var typingFormat: NoteFormat { textView.typingAttributes[.noteFormat] as? NoteFormat ?? .plain }
-
-    /// Text typed next has no format, as behind a stretch just marked by its Markdown.
-    private func stopFormat() {
-        setTypingFormat(.plain)
-    }
 }

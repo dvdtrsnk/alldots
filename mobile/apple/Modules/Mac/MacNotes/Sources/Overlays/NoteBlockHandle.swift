@@ -13,11 +13,24 @@ final class NoteBlockHandle {
     // MARK: - State
     private unowned let editor: NoteEditor
     private lazy var add = NoteHandleButton(
-        symbol: "plus", identifier: MacNotesIdentifiers.add, title: "notes.handle.add"
-    ) { [weak self] event in self?.addBlock(event) }
+        symbol: "plus",
+        identifier: MacNotesIdentifiers.add,
+        title: "notes.handle.add",
+        pressed: { [weak self] event in self?.addBlock(above: event.modifierFlags.contains(.option)) },
+        performed: { [weak self] in self?.addBlock(above: false) }
+    )
     private lazy var grip = NoteHandleButton(
-        symbol: nil, identifier: MacNotesIdentifiers.handle, title: "notes.handle.grip"
-    ) { [weak self] event in self?.gripped(event) }
+        symbol: nil,
+        identifier: MacNotesIdentifiers.handle,
+        title: "notes.handle.grip",
+        pressed: { [weak self] event in self?.gripped(event) },
+        performed: { [weak self] in
+            guard let self, let block else { return }
+            select(block)
+            // The menu runs until it closes, for which the one who presses does not wait.
+            DispatchQueue.main.async { self.showMenu() }
+        }
+    )
     /// Whether the menu of the grip is open or a block is being dragged: the handle then stays where it is.
     private var isHeld = false
 
@@ -61,7 +74,7 @@ final class NoteBlockHandle {
         return editor.rows.rows[index].block
     }
 
-    private func addBlock(_ event: NSEvent) {
+    private func addBlock(above: Bool) {
         guard let block else { return }
         editor.textView.window?.makeFirstResponder(editor.textView)
         let start = editor.rows.location(of: NoteEditorCaret(blockId: block.id, offset: 0))
@@ -69,21 +82,19 @@ final class NoteBlockHandle {
             editor.blockSelection = nil
             editor.select(NSRange(location: start, length: 0))
         } else {
-            editor.insertBlock(besides: block.id, above: event.modifierFlags.contains(.option))
+            editor.insertBlock(besides: block.id, above: above)
         }
         editor.slashMenu.openAtCaret()
     }
 
     private func gripped(_ event: NSEvent) {
-        guard let block, let index = editor.rows.index(of: block.id),
-              let window = editor.textView.window else { return }
-        window.makeFirstResponder(editor.textView)
-        let selected = editor.blockSelection?.indices(in: editor.rows)
+        guard let block, let window = editor.textView.window else { return }
         if event.modifierFlags.contains(.shift), editor.blockSelection != nil {
+            window.makeFirstResponder(editor.textView)
             editor.blockSelection?.head = block.id
             return
         }
-        if selected?.contains(index) != true { editor.blockSelection = NoteBlockSelection(block.id) }
+        select(block)
         isHeld = true
         defer {
             isHeld = false
@@ -95,6 +106,14 @@ final class NoteBlockHandle {
             let distance = hypot(next.locationInWindow.x - start.x, next.locationInWindow.y - start.y)
             if distance > 3 { return drag(from: start) }
         }
+    }
+
+    /// Selects `block`, unless it is one of several selected ones.
+    private func select(_ block: NoteEditorBlock) {
+        editor.textView.window?.makeFirstResponder(editor.textView)
+        let selected = editor.blockSelection?.indices(in: editor.rows)
+        guard let index = editor.rows.index(of: block.id), selected?.contains(index) != true else { return }
+        editor.blockSelection = NoteBlockSelection(block.id)
     }
 
     private func showMenu() {
@@ -123,10 +142,7 @@ final class NoteBlockHandle {
             ghost.setFrameOrigin(NSPoint(x: point.x - offset.x + view.gutter, y: point.y - offset.y))
             var target = editor.rows.rows.indices.first { view.rowRect($0).midY > point.y } ?? editor.rows.count
             if (first...(last + 1)).contains(target) { target = first }
-            let levels = NoteOutline.levels(
-                before: target == first ? first : target, in: editor.rows.rows, moving: moving,
-                maxIndent: editor.state.maxIndent
-            )
+            let levels = editor.outline.dropLevels(before: target, moving: moving, folded: editor.folded)
             let wanted = level + Int(((point.x - origin.x) / editor.style.step).rounded())
             editor.drop = NoteDrop(
                 blockIds: ids, target: target, indent: min(max(wanted, levels.lowerBound), levels.upperBound)
@@ -175,6 +191,8 @@ final class NoteHandleButton: NSView {
     /// nil draws the six dots of a grip.
     private let symbol: String?
     private let pressed: @MainActor (NSEvent) -> Void
+    /// The press of an assistive app, which has no event.
+    private let performed: @MainActor () -> Void
 
     // MARK: - State
     private var isHovering = false {
@@ -186,10 +204,12 @@ final class NoteHandleButton: NSView {
         symbol: String?,
         identifier: String,
         title: String.LocalizationValue,
-        pressed: @escaping @MainActor (NSEvent) -> Void
+        pressed: @escaping @MainActor (NSEvent) -> Void,
+        performed: @escaping @MainActor () -> Void
     ) {
         self.symbol = symbol
         self.pressed = pressed
+        self.performed = performed
         super.init(frame: .zero)
         let title = String(localized: title, bundle: .module)
         toolTip = title
@@ -209,6 +229,11 @@ final class NoteHandleButton: NSView {
 
     // MARK: - NSView
     override var isFlipped: Bool { true }
+
+    override func accessibilityPerformPress() -> Bool {
+        performed()
+        return true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         if isHovering {

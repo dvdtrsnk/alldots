@@ -39,7 +39,7 @@ extension NoteEditor {
         let marker = (CGFloat(row.block.indent) * style.step - 2)..<style.textIndent(row.block)
         let isOnFirstLine = point.y < textView.baseline(index) + 8 * style.scale
         if marker.contains(left), isOnFirstLine {
-            if NoteOutline.folds(row.block) { return .arrow(index) }
+            if row.folds { return .arrow(index) }
             if row.block.type == .todo { return .box(index) }
         }
         return left < CGFloat(row.block.indent) * style.step ? .margin(index) : .text
@@ -150,42 +150,14 @@ extension NoteEditor {
 // MARK: - Links
 extension NoteEditor {
 
-    /// Opens a link of the note: an item or a page of Alldots in the app, anything else with the system.
+    /// Opens a link of the note: an item or a page of Alldots in the app, a web or a mail address with the system.
     func openLink(_ address: String?) {
         guard let address, let url = URL(string: address) else { return }
         if let destination = NoteLink.destination(url) {
             navigator.follow(destination)
-        } else {
-            NSWorkspace.shared.open(url)
+        } else if url.isOpenable {
+            openURL(url)
         }
-    }
-}
-
-/// The links between things of Alldots that a note can hold.
-enum NoteLink {
-
-    static func destination(_ url: URL) -> MacDestination? {
-        guard url.scheme == "alldots", let id = url.pathComponents.last, id != "/" else { return nil }
-        switch url.host() {
-        case "items": return .collectionItem(id: id, databaseKey: nil)
-        case "page": return .note(itemId: id)
-        default: return nil
-        }
-    }
-
-    /// The page of an item on the way to a subpage.
-    static func destination(_ step: NoteEditorPathStep) -> MacDestination {
-        if let page = step.journalPage { return .journal(page) }
-        if step.databaseKey == "pages" { return .note(itemId: step.itemId) }
-        return .collectionItem(id: step.itemId, databaseKey: step.databaseKey)
-    }
-
-    /// Whether `text` is one web address and nothing else.
-    static func isAddress(_ text: String) -> Bool {
-        guard !text.contains(where: \.isWhitespace), let url = URL(string: text), let scheme = url.scheme else {
-            return false
-        }
-        return ["http", "https"].contains(scheme.lowercased()) && url.host() != nil
     }
 }
 
@@ -228,6 +200,11 @@ extension NoteEditor {
             menu.addItem(item)
         }
         if menu.items.last?.isSeparatorItem == false { menu.addItem(.separator()) }
+        if selection.length > 0 {
+            menu.addItem(submenu("notes.format.color", symbol: "paintpalette", colorMenu()))
+            menu.addItem(submenu("notes.format.highlight", symbol: "highlighter", highlightMenu()))
+            menu.addItem(NoteMenuItem("notes.format.clear", symbol: "eraser") { [weak self] in self?.clearFormat() })
+        }
         menu.addItem(submenu("notes.menu.block", symbol: "paragraphsign", blockMenu(touchedBlockIds)))
         return menu
     }

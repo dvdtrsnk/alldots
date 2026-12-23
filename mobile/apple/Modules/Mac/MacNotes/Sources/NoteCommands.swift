@@ -14,6 +14,9 @@ enum NoteCommands {
         return NoteEditorMark.allCases.map { mark in
             command("\(mark)", mark.titleKey, mark.shortcut, isOn) { [weak editor] in editor?.toggle(mark) }
         } + [
+            command("clearFormat", "notes.format.clear", MacShortcut("\\"), isOn) { [weak editor] in
+                editor?.clearFormat()
+            },
             command("moveUp", "notes.menu.moveUp", MacShortcut(MacShortcut.upArrow, moves), isOn) { [weak editor] in
                 editor?.moveChosen(upward: true)
             },

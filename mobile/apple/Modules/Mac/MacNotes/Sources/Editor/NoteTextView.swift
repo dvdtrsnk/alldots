@@ -165,6 +165,14 @@ final class NoteTextView: NSTextView {
         editor?.openLink(link as? String ?? (link as? URL)?.absoluteString)
     }
 
+    // MARK: - Dragging
+    /// Selected text that is dragged is written as copied text is.
+    override var writablePasteboardTypes: [NSPasteboard.PasteboardType] { NoteEditor.writtenTypes }
+
+    override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        editor?.writeSelection(to: pboard, as: type) ?? false
+    }
+
     // MARK: - Changes
     override func shouldChangeText(inRanges ranges: [NSValue], replacementStrings: [String]?) -> Bool {
         editor?.shouldChange(ranges.map(\.rangeValue), to: replacementStrings) != false

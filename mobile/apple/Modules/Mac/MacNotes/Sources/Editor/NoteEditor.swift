@@ -30,7 +30,10 @@ final class NoteEditor: NSObject, ObservableObject {
     /// rows change.
     var markerElements: [NSAccessibilityElement] = []
     var options = NoteEditorOptions()
+    private(set) var hasOptions = false
     var navigator = MacNavigator()
+    /// Opens an address outside of the app.
+    var openURL: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
 
     // MARK: - Published Properties
     @Published private(set) var face = NoteFace()
@@ -65,11 +68,19 @@ final class NoteEditor: NSObject, ObservableObject {
     /// The blocks of the state shown last, by which toggles and selected blocks are found again when an operation of
     /// the server gave the blocks new ids.
     private var shownBlocks: [NoteEditorBlock] = []
-    /// A title that is typed and not sent yet, and one that is on its way to the server.
+    private var shape = NoteShape()
+    /// How the blocks of the note hold each other now.
+    var outline: NoteOutline {
+        shape.take(state.blocks)
+        return shape.outline
+    }
+    /// A title that is typed and not sent yet, and the one the page has until the server took the title sent last.
     var titleDraft: String?
-    private var sentTitle: String?
-    /// What was typed while the server makes a subpage: the start of its title. nil while none is being made.
-    var typedAhead: String?
+    private var renamedTitle: String?
+    /// What was typed while the server makes a subpage of an empty line; nil while none is being made.
+    var typedAhead: NoteTypedAhead?
+    /// Whether the note changed since its owner, who keeps it as text, was last given its text.
+    var owesText = false
     /// Where the subpage being opened was asked to open; nil for its usual place.
     var requestedDisposition: MacDisposition?
     private var observation: AnyCancellable?
@@ -113,6 +124,7 @@ extension NoteEditor {
         let style = NoteStyle(bodySize: options.bodySize, scale: options.scale)
         if options.placeholder != self.options.placeholder { textView.needsDisplay = true }
         self.options = options
+        hasOptions = true
         textView.gutter = options.gutter
         guard style != self.style else { return }
         self.style = style
@@ -147,13 +159,17 @@ extension NoteEditor {
             problem: state.problem
         )
         if face != self.face { self.face = face }
+        if state.saving { owesText = true }
+        if state.path.last?.title != renamedTitle || state.problem != nil { renamedTitle = nil }
         guard state.phase == .content, !textView.hasMarkedText() else { return }
         let caret = state.caretRequest == caretRequest ? nil : state.caret
         caretRequest = state.caretRequest
         keepPlaces(in: state.blocks)
-        if let caret { folded = NoteOutline.revealing(caret.blockId, in: state.blocks, folded: folded) }
-        render(NoteOutline.rows(state.blocks, folded: folded))
+        shape.take(state.blocks)
+        if let caret, !folded.isEmpty { folded = shape.outline.revealing(caret.blockId, folded: folded) }
+        render(shape.rows(folded: folded))
         if let caret { place(caret) } else { keepCaretOffSubpages() }
+        returnTypedAhead(in: state)
     }
 
     /// Finds the closed toggles and the selected blocks among `blocks`: by their ids, or by their place and text when
@@ -164,7 +180,7 @@ extension NoteEditor {
         let ids = Set(blocks.map(\.id))
         let isSelected = blockSelection.map { ids.isSuperset(of: [$0.anchor, $0.head]) } ?? true
         guard !isSelected || !folded.isSubset(of: ids) else { return }
-        let renamed = NoteOutline.renamed(from: old, to: blocks)
+        let renamed = NoteBlockMatch.renamed(from: old, to: blocks)
         folded = Set(folded.compactMap { renamed[$0] })
         if let selection = blockSelection {
             let anchor = renamed[selection.anchor]
@@ -192,12 +208,15 @@ extension NoteEditor {
         showAgain()
     }
 
-    /// The last typed text is written before the app ends.
-    private func finishWriting() {
+    /// The last typed text is written before the app ends. The owner of a note kept as text gets it as an effect, for
+    /// which no state waits; text typed back to what it was brings none, so that wait is short.
+    func finishWriting() {
         rename()
         send(.flush)
         let deadline = Date(timeIntervalSinceNow: 1.5)
-        while store.currentState.saving || isRenaming, Date() < deadline {
+        let delivery = Date(timeIntervalSinceNow: 0.5)
+        while store.currentState.saving || isRenaming || (options.keepsText && owesText && Date() < delivery),
+              Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
         }
     }
@@ -207,12 +226,13 @@ extension NoteEditor {
         guard let title = titleDraft, !face.path.isEmpty else { return }
         titleDraft = nil
         guard title != face.title else { return }
-        sentTitle = title
+        renamedTitle = store.currentState.path.last?.title
         send(.setTitle(title))
     }
 
-    private var isRenaming: Bool {
-        sentTitle != nil && store.currentState.path.last?.title != sentTitle && store.currentState.problem == nil
+    /// Whether the title sent last is still on its way: a page that got another one since is not waited for.
+    var isRenaming: Bool {
+        renamedTitle != nil && store.currentState.path.last?.title == renamedTitle && store.currentState.problem == nil
     }
 }
 
@@ -231,8 +251,9 @@ extension NoteEditor {
     }
 
     /// Makes the text show `next` by changing only the rows that differ; the selection stays with its text.
-    private func render(_ next: [NoteRow]) {
+    private func render(_ shown: NoteRows) {
         let old = rows.rows
+        let next = shown.rows
         guard next != old else { return }
         let start = zip(old, next).prefix { $0 == $1 }.count
         let shared = min(old.count, next.count) - start
@@ -253,7 +274,7 @@ extension NoteEditor {
                 storage.replaceCharacters(in: range, with: text)
             }
         }
-        rows.replace(next)
+        rows = shown
         markerElements = []
         // The mark under a corrected word would stay on the end of its block, across the whole line.
         for index in start..<(start + incoming.count) {

@@ -1,7 +1,7 @@
 import CoreKit
 import Foundation
 
-/// Blocks that are not in a note yet: read from pasted text, or cut out of a note to be copied. Their indents count
+/// Blocks that are not in a note yet: read from what was pasted, or cut out of a note to be copied. Their indents count
 /// from the first level.
 enum NoteFragment {
 
@@ -9,26 +9,6 @@ enum NoteFragment {
         _ type: NoteEditorBlockType, _ runs: [NoteEditorRun], indent: Int = 0, done: Bool = false
     ) -> NoteEditorBlock {
         NoteEditorBlock(id: "", type: type, indent: indent, done: done, runs: runs)
-    }
-
-    /// `text` as it is, each line a text block.
-    static func lines(_ text: String) -> [NoteEditorBlock] {
-        guard !text.isEmpty else { return [] }
-        return split(text).map { block(.text, $0.isEmpty ? [] : [NoteEditorRun($0)]) }
-    }
-
-    static func split(_ text: String) -> [String] {
-        text.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-            .replacingOccurrences(of: "\u{2029}", with: "\n")
-            .replacingOccurrences(of: NoteText.softBreak, with: "\n")
-            .components(separatedBy: "\n")
-    }
-
-    /// `text` for a note: one line is taken as it is, several are read as Markdown.
-    static func plainText(_ text: String) -> [NoteEditorBlock] {
-        let trimmed = text.trimmingCharacters(in: .newlines)
-        return NoteText.hasLines(trimmed) ? NoteMarkdownReader.read(trimmed) : lines(trimmed)
     }
 
     /// The blocks of `blocks` between two carets, with indents from the least one.
@@ -138,15 +118,16 @@ struct NoteClip: Codable {
     }
 
     // MARK: - Methods
-    /// The blocks for the note `noteId`; a subpage of another note comes as its title.
-    func blocks(for noteId: String) -> [NoteEditorBlock] {
+    /// The blocks for the note `noteId`; a subpage of another note comes as its title. Any app can write to the
+    /// pasteboard, so an indent no note has is brought into the `maxIndent` levels there are.
+    func blocks(for noteId: String, maxIndent: Int) -> [NoteEditorBlock] {
         blocks.map { block in
             let type = NoteEditorBlockType.allCases.first { "\($0)" == block.type } ?? .text
             let isForeign = type == .page && noteId != self.noteId
             return NoteEditorBlock(
                 id: "",
                 type: isForeign ? .text : type,
-                indent: block.indent,
+                indent: min(max(block.indent, 0), maxIndent),
                 done: block.done,
                 runs: block.runs.map(\.run),
                 pageId: isForeign ? nil : block.pageId,

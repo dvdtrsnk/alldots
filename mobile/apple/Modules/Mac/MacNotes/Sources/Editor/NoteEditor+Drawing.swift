@@ -45,13 +45,14 @@ extension NoteEditor {
     }
 
     private func drawMarker(_ index: Int) {
-        let block = rows.rows[index].block
+        let row = rows.rows[index]
+        let block = row.block
         let baseline = textView.baseline(index)
         let width = style.markerWidth(block)
         let left = markerX(block)
         // The middle of the small letters of the first line.
         let middle = baseline - style.font(block.type).xHeight / 2
-        if NoteOutline.folds(block) {
+        if row.folds {
             let isOpen = !isFolded(block.id)
             draw(symbol: isOpen ? "chevron.down" : "chevron.right", size: 10.5, weight: .bold,
                  center: NSPoint(x: left + width / 2 - 3 * style.scale, y: middle))

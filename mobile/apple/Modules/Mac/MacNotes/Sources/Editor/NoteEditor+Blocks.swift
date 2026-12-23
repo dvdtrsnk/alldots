@@ -10,7 +10,7 @@ extension NoteEditor {
     var chosenBlockIds: [String] {
         guard !rows.isEmpty else { return [] }
         let indices = blockSelection?.indices(in: rows) ?? rows.indices(in: textView.selectedRange())
-        return NoteOutline.withSubtrees(Set(indices.map { rows.rows[$0].block.id }), in: state.blocks)
+        return outline.withChildren(indices.map { rows.rows[$0].block.id })
     }
 
     var hasSelection: Bool { blockSelection != nil || textView.selectedRange().length > 0 }
@@ -93,8 +93,7 @@ extension NoteEditor {
         if next.remove(blockId) == nil {
             next.insert(blockId)
             let caret = rows.index(at: textView.selectedRange().location)
-            let end = NoteOutline.subtreeEnd(of: index, in: rows.rows.map(\.block))
-            if caret > index, caret < end {
+            if caret > index, caret < rows.ends[index] {
                 select(NSRange(location: rows.textRange(index).upperBound, length: 0))
             }
         }
@@ -103,16 +102,15 @@ extension NoteEditor {
 
     /// Closes every toggle, or opens them all when all are closed.
     func toggleAllFolds() {
-        let toggles = Set(state.blocks.filter(NoteOutline.folds).map(\.id))
+        let toggles = Set(outline.rows(folded: []).filter(\.folds).map { state.blocks[$0.index].id })
         guard !toggles.isEmpty else { return }
         setFolded(toggles.isSubset(of: folded) ? [] : toggles)
     }
 
-    /// Indents or outdents the chosen blocks with what is under them; a block at the first level stays, and so does
-    /// what is under it.
+    /// Indents or outdents the chosen blocks with what is under them, as far as the shared outline lets them.
     func indent(by delta: Int) {
-        let ids = delta > 0 ? chosenBlockIds : NoteOutline.outdentable(Set(touchedBlockIds), in: state.blocks)
-        guard !ids.isEmpty, delta < 0 || NoteOutline.canIndent(ids, in: state.blocks) else { return }
+        let ids = outline.shiftable(touchedBlockIds, by: delta)
+        guard !ids.isEmpty else { return }
         send(.blocks(.shiftIndent(blockIds: ids, delta: delta)))
     }
 
@@ -135,9 +133,24 @@ extension NoteEditor {
     /// Has the server make a subpage of a line. One made of an empty line opens with its title to be typed, and what is
     /// typed until then is its start.
     func makeSubpage(_ blockId: String) {
+        guard !state.working else { return }
         let isEmpty = state.blocks.first { $0.id == blockId }?.length == 0
-        typedAhead = isEmpty ? "" : nil
         send(.blocks(.makeSubpage(blockId: blockId)))
+        typedAhead = isEmpty && store.currentState.working ? NoteTypedAhead(blockId: blockId) : nil
+    }
+
+    /// No subpage came of the line, which is still there: what was typed for its title goes into the line.
+    func returnTypedAhead(in state: NoteEditorState) {
+        guard let typed = typedAhead, !state.working,
+              state.blocks.contains(where: { $0.id == typed.blockId && $0.type != .page }) else { return }
+        typedAhead = nil
+        guard !typed.text.isEmpty else { return }
+        let start = NoteEditorCaret(blockId: typed.blockId, offset: 0)
+        let line = NoteFragment.block(.text, [NoteEditorRun(typed.text)])
+        // The state that tells it is only being taken now.
+        DispatchQueue.main.async { [weak self] in
+            self?.send(.typing(.replaceRange(start: start, end: start, blocks: [line])))
+        }
     }
 
     func duplicate(_ ids: [String]) {
@@ -189,7 +202,7 @@ extension NoteEditor {
               let last = rows.rows.lastIndex(where: { chosen.contains($0.block.id) }) else { return }
         let target = upward ? first - 1 : last + 2
         guard target >= 0, target <= rows.count else { return }
-        let levels = NoteOutline.levels(before: target, in: rows.rows, moving: chosen, maxIndent: state.maxIndent)
+        let levels = outline.dropLevels(before: target, moving: chosen, folded: folded)
         let level = rows.rows[first].block.indent
         move(ids, before: target, indent: min(max(level, levels.lowerBound), levels.upperBound))
         if blockSelection != nil, let index = rows.index(of: ids[0]) { scrollToRow(index) } else { revealCaret() }
@@ -202,8 +215,7 @@ extension NoteEditor {
         guard let index = blocks.firstIndex(where: { $0.id == blockId }) else { return }
         let line = [NoteEditorBlock(id: "", type: .text)]
         if !above {
-            let last = blocks[NoteOutline.subtreeEnd(of: index, in: blocks) - 1]
-            insert(line, below: last, indent: blocks[index].indent)
+            insert(line, below: lastBlock(under: blocks[index]), indent: blocks[index].indent)
         } else if index > 0 {
             insert(line, below: blocks[index - 1], indent: blocks[index].indent)
         } else if blocks[index].type == .page {
@@ -213,6 +225,12 @@ extension NoteEditor {
             send(.typing(.enter(blockId: blockId, offset: 0)))
             select(NSRange(location: 0, length: 0))
         }
+    }
+
+    /// The last block under `block`, hidden or not; itself when nothing is under it.
+    func lastBlock(under block: NoteEditorBlock) -> NoteEditorBlock {
+        let last = outline.withChildren([block.id]).last
+        return state.blocks.first { $0.id == last } ?? block
     }
 
     /// Puts `blocks`, `indent` levels deep, right under the one block `block`; the caret goes behind them.
@@ -233,13 +251,5 @@ extension NoteEditor {
     func openPage(_ block: NoteEditorBlock, _ disposition: MacDisposition? = .requested) {
         requestedDisposition = disposition
         send(.blocks(.openPage(blockId: block.id)))
-    }
-
-    /// Shows the subpage the shared model answered with: a new one in place of this page, any other where the click
-    /// asked for.
-    func show(subpage: MacDestination, isNew: Bool) {
-        let asked = isNew ? .current : requestedDisposition
-        requestedDisposition = nil
-        navigator.open(subpage, asked ?? subpage.naturalDisposition)
     }
 }

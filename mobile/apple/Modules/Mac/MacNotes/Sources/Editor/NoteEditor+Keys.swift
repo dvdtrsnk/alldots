@@ -97,6 +97,7 @@ extension NoteEditor {
             linkEditor.open()
         case ("d", .command): duplicate(chosenBlockIds)
         case ("t", [.command, .option]): toggleAllFolds()
+        case ("\\", .command): clearFormat()
         default: return false
         }
         return true
@@ -115,11 +116,11 @@ extension NoteEditor {
     /// Ticks a to-do, folds a toggle and opens a subpage; any other line becomes a to-do.
     private func commandEnter() {
         guard !rows.isEmpty else { return }
-        let block = rows.rows[rows.index(at: textView.selectedRange().location)].block
-        switch block.type {
-        case .page: openPage(block, nil)
-        case _ where NoteOutline.folds(block): toggleFold(block.id)
-        default:
+        let row = rows.rows[rows.index(at: textView.selectedRange().location)]
+        if row.folds { return toggleFold(row.block.id) }
+        switch row.block.type {
+        case .page: openPage(row.block, nil)
+        case .text, .heading1, .heading2, .heading3, .bullet, .number, .todo, .quote, .toggle:
             let ids = touchedBlockIds
             send(ids.map { .typing(.commandEnter(blockId: $0)) })
         }
@@ -131,7 +132,7 @@ extension NoteEditor {
 
     /// What a key means in a note where it means more than in a text. `true` when the text view must do nothing.
     func command(_ selector: Selector) -> Bool {
-        if slashMenu.isOpen, slashMenu.command(selector) { return true }
+        if editsTypedAhead(selector) || (slashMenu.isOpen && slashMenu.command(selector)) { return true }
         guard !rows.isEmpty else { return true }
         let range = textView.selectedRange()
         let index = rows.index(at: range.location)
@@ -153,9 +154,19 @@ extension NoteEditor {
             let id = rows.rows[index].block.id
             if isFolded(id) { toggleFold(id) } else { send(.typing(.deleteAtEnd(blockId: id))) }
         case #selector(NSResponder.moveUp(_:)) where index == 0 && isOnFirstLine(range.location):
-            guard let leave = options.onLeaveUp else { return false }
-            leave()
+            return options.onLeaveUp()
         default: return false
+        }
+        return true
+    }
+
+    /// While a subpage is made the keys edit its title, of which nothing is shown yet.
+    private func editsTypedAhead(_ selector: Selector) -> Bool {
+        guard state.working, let typed = typedAhead else { return false }
+        if selector == #selector(NSResponder.deleteBackward(_:)) {
+            typedAhead?.text = String(typed.text.dropLast())
+        } else if Self.deletesBackward.contains(selector) {
+            typedAhead?.text = ""
         }
         return true
     }

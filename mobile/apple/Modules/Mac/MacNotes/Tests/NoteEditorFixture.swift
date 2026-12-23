@@ -17,8 +17,12 @@ final class NoteEditorFixture {
     var view: NoteTextView { editor.textView }
 
     // MARK: - Init
-    init(_ markdown: String) {
-        editor = NoteEditor(model: ScriptedScreenModelFactory().makeNoteEditor(source: .text(markdown)))
+    convenience init(_ markdown: String) {
+        self.init(model: ScriptedScreenModelFactory().makeNoteEditor(source: .text(markdown)))
+    }
+
+    init(model: any NoteEditorScreenModel) {
+        editor = NoteEditor(model: model)
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 600),
             styleMask: .titled,
@@ -82,7 +86,9 @@ final class NoteEditorFixture {
 
     /// The text view shows exactly the blocks of the shared model.
     func checkText(file: StaticString = #filePath, line: UInt = #line) {
-        let visible = NoteOutline.rows(editor.state.blocks, folded: editor.folded)
+        var shape = NoteShape()
+        shape.take(editor.state.blocks)
+        let visible = shape.rows(folded: editor.folded).rows
         XCTAssertEqual(editor.rows.rows, visible, "The rows are not the model's", file: file, line: line)
         let text = visible.map { NoteText.stored($0.block.text) + "\n" }.joined()
         XCTAssertEqual(view.string, text, "The text is not the rows'", file: file, line: line)

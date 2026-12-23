@@ -1,6 +1,5 @@
 import AppKit
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -63,7 +62,12 @@ struct NoteBody: View {
     // MARK: - Body
     var body: some View {
         content
-            .observing(editor.store, onEffect: { handle($0) })
+            .observing(editor.store) { effect in
+                // An effect can come before the text shows, as when the page is gone. Once it shows, it takes every
+                // change of the options itself; the ones here are of the first time this view was made.
+                if !editor.hasOptions { editor.apply(options, navigator: navigator) }
+                editor.handle(effect)
+            }
             .onAppear { focus?.editor = editor }
             .onDisappear { finish() }
             .onChange(of: text) { _, text in
@@ -109,11 +113,19 @@ private extension NoteBody {
         options.gutter = configuration.showsHandles ? NoteBlockHandle.width : 0
         options.placeholder = configuration.placeholder
         options.noteId = NoteIdentity(source).clipId
-        if case .text = source {} else { options.offersSubpages = true }
+        if case .text = source { options.keepsText = true } else { options.offersSubpages = true }
+        options.isEmbedded = placement == .embedded
+        options.title = configuration.title
+        options.trail = configuration.trail
         options.onFocus = { [weak focus] isEditing in
             if focus?.isEditing != isEditing { focus?.isEditing = isEditing }
         }
-        options.onLeaveUp = focus?.onLeaveUp
+        options.onTextChanged = onTextChanged
+        options.onLeaveUp = { [weak focus] in
+            guard let leave = focus?.onLeaveUp else { return false }
+            leave()
+            return true
+        }
         return options
     }
 
@@ -122,29 +134,12 @@ private extension NoteBody {
     func finish() {
         editor.send(.flush)
         guard case .text = source else { return }
-        Task { [editor, onTextChanged] in
+        Task { [editor] in
             let listening = Task {
-                await editor.store.observe { if case .textChanged(let markdown) = $0 { onTextChanged(markdown) } }
+                await editor.store.observe { if case .textChanged = $0 { editor.handle($0) } }
             }
             try? await Task.sleep(for: .seconds(1))
             listening.cancel()
-        }
-    }
-
-    func handle(_ effect: NoteEditorEffect) {
-        switch effect {
-        case .openPage(let pageId, _, let focusTitle):
-            if focusTitle { NoteTitleStart.typed[pageId] = editor.typedAhead }
-            editor.typedAhead = nil
-            let name = configuration.title ?? editor.face.title
-            editor.show(
-                subpage: .note(itemId: pageId, trail: configuration.trail + [name], focusTitle: focusTitle),
-                isNew: focusTitle
-            )
-        case .pendingMark(let mark): editor.pend(mark)
-        case .textChanged(let markdown): onTextChanged(markdown)
-        case .close:
-            if placement != .embedded { navigator.leave() }
         }
     }
 }

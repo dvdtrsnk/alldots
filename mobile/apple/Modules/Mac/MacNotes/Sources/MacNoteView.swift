@@ -11,7 +11,8 @@ import SwiftUI
 ///     }
 ///
 /// Another `source` is another note, except for one kept as text (`.text`): there `text` is what its owner holds now,
-/// shown in place, and `onTextChanged` gets the Markdown after each pause in typing, for the owner to save.
+/// shown in place, and `onTextChanged` gets the Markdown after each pause in typing, for the owner to save. The text of
+/// another owner needs a view of another `.id`.
 public struct MacNoteView: View {
 
     /// The free width the handles of the blocks need left of the note.

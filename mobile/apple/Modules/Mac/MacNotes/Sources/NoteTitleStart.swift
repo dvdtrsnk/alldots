@@ -5,3 +5,10 @@ enum NoteTitleStart {
 
     static var typed: [String: String] = [:]
 }
+
+/// What the person types while the server makes a subpage of the empty line `blockId`: the start of its title.
+struct NoteTypedAhead: Equatable {
+
+    let blockId: String
+    var text = ""
+}

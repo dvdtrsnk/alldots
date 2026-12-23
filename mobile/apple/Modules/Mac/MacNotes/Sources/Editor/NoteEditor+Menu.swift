@@ -46,7 +46,7 @@ extension NoteEditor {
         let menu = NSMenu()
         let blocks = state.blocks.filter { ids.contains($0.id) }
         let texts = blocks.filter { $0.type != .page }.map(\.id)
-        let all = NoteOutline.withSubtrees(Set(ids), in: state.blocks)
+        let all = outline.withChildren(ids)
         let add = { (item: NoteMenuItem) in menu.addItem(item) }
         let moves: NSEvent.ModifierFlags = [.command, .control]
         if !texts.isEmpty {
@@ -101,11 +101,12 @@ extension NoteEditor {
         return menu
     }
 
-    private func colorMenu(_ ids: [String]) -> NSMenu {
+    /// Colours the blocks `ids`, or the selected text with nil.
+    func colorMenu(_ ids: [String]? = nil) -> NSMenu {
         palette { $0.map(\.text) ?? .labelColor } pick: { [weak self] in self?.setColor($0, of: ids) }
     }
 
-    private func highlightMenu(_ ids: [String]) -> NSMenu {
+    func highlightMenu(_ ids: [String]? = nil) -> NSMenu {
         palette { $0.map(\.highlight) ?? .clear } pick: { [weak self] in self?.setHighlight($0, of: ids) }
     }
 
