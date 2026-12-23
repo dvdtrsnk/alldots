@@ -567,7 +567,7 @@ describe("calendar sync of internet accounts", () => {
     expect((await remoteState()).events.map((row) => row.remote_id)).not.toContain("lunch");
   });
 
-  it("a full fetch trashes the stored Events of the window it no longer lists", async () => {
+  it("a full fetch trashes a stored Event of the window it does not list and the provider no longer has", async () => {
     const fake = provider();
     const accountId = await enableAndSync(fake);
     const lunch = await itemByRemoteId("lunch");

@@ -90,6 +90,7 @@ import {
   localEventFields,
   MAX_EVENT_PUSH_ATTEMPTS,
   participantsOf,
+  readPushedEvent,
   refOf,
   type CalendarEventPushResult,
   type Endpoint,
@@ -564,7 +565,7 @@ function readRemoteVersion(
   { endpoint, state }: Extract<Executable, { kind: "update" }>,
   adapter: CalendarSyncAdapter,
 ): Promise<RemoteEvent | null> {
-  return adapter.getEvent(endpoint.remote, refOf(state), { window: context.window, signal: context.signal });
+  return readPushedEvent(adapter, endpoint.remote, refOf(state), context);
 }
 
 /** Whether the provider still holds the version the member's tenant stored; without an ETag its content tells. */

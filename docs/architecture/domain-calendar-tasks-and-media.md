@@ -829,12 +829,27 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   answer is the provider error `invalidResponse`. Inside a fetch, an Event the provider sends that cannot be read
   (a Graph or Google item outside its schema or with an unreadable time, a CalDAV resource ical.js cannot read) is
   left out and logged without its content, and a Graph series with an unreadable master or instance is left out whole;
-  only an unusable page envelope fails the pass. A full fetch then treats a stored copy of a left-out Event as one the
-  provider no longer lists. Reading one Event (`getEvent`) fails as `invalidResponse` instead: its `null` means only
-  that the provider no longer has the Event or has it cancelled (for an exception also that its series is gone, cancelled
-  or no longer a series), since a push lets that deletion win. An exception Google itself still answers is live there
+  only an unusable page envelope fails the pass. Reading one Event (`getEvent`) fails as `invalidResponse` instead: its
+  `null` means only that the provider no longer has the Event or has it cancelled (for an exception also that its series
+  is gone, cancelled or no longer a series). An exception Google itself still answers is live there
   also without its series, which a guest invited to one occurrence does not have. The sync window does not bound the
   answer: an Event outside it is read like any other, and only the exception dates of a series master are the window's.
+  A full fetch deletes nothing by leaving an Event out, which may be unreadable or moved outside the window. After a
+  full fetch of a tracked calendar the pass reads with `getEvent`, with no transaction open, each stored Event, personal
+  or bound, that the fetch was made against (one a push stored since is not), that lies in the window and that it did not
+  list. A series lies in the window when its rule has a day there or is outside the subset the expansion reads, so a
+  series that ended before the window is neither read nor deleted. `null` is a deletion, an answered Event is applied
+  like a listed one, and a read that fails leaves the Event as it is and is logged with ids and the error's code; a
+  refused sign-in or grant, a rate limit and the pass's deadline fail the pass. An exception answered with `null` stays
+  while its series was neither listed nor answered, since a series that moved to another calendar of the member cancels
+  none of its exceptions. One pass reads at most 100 such Events of a calendar, picked at random. When some were left and
+  one of those read was gone, or the provider was unavailable for a read, the calendar is stored without a sync token and
+  a ctag, so the next pass fetches it in full again. Microsoft resets an exception to a plain occurrence of its
+  series when the series changes: its adapter sends an occurrence whose id is in `known` as an override with the series'
+  content, in a full and an incremental fetch, never as a deletion. A provider answers a calendar the account lost as if
+  its Events were gone. So a `null` counts, in a push of a change (`readPushedEvent`) and after the reads of a full
+  fetch, only while `listCalendars` still lists the calendar (`requireListedCalendar`); otherwise the push or the pass
+  fails as `providerUnavailable`, and the next pass handles the calendar as no longer listed.
 - **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
   reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph
@@ -874,8 +889,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   server without a sync-token (Purelymail answers none, and no ctag either) is never asked to filter: an unchanged ctag
   is no change, otherwise every resource is listed with its ETag by PROPFIND `Depth: 1` (a truncated listing is
   `invalidResponse`), only a resource that is new or whose ETag differs from `known` is read by calendar-multiget, and
-  a stored Event whose resource is no longer listed, or no longer holds it, is a deletion (an incremental answer, so
-  the window does not bound it). A resource that holds no Event is stored nowhere and read again by every pass. Events are read and written with `ical.js`
+  a stored Event whose resource is no longer listed, or was read and no longer holds it, is a deletion (an incremental
+  answer, so the window does not bound it); a listed resource that was not answered or cannot be read deletes nothing.
+  A resource that holds no Event is stored nowhere and read again by every pass. Events are read and written with `ical.js`
   (`caldavIcal.ts`): the remote id is the UID, an override's `["<uid>","<recurrence id>"]`; times are wall clock in
   the IANA zone of the `TZID` (vendor prefixes stripped; a zone only a VTIMEZONE defines is converted to `UTC`);
   the first display alarm before the start is `alertMinutes`. A write edits only the properties whose modelled value
@@ -918,8 +934,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   fetch is discarded), then the calendars: a new remote calendar becomes a Calendars row of `kind` `account` with its
   `account` edge and a `calendar_remote_state` row without cursor, a known one gets changed
   `remoteName`/`remoteColor`/`readOnly`, one no longer listed loses its remote state and the cleanup is queued. The
-  deletions are decided here (a deletion, or for a full fetch a stored Event of the window not listed that the fetch was
-  made against: one a push stored since stays), and the pass claims the account
+  deletions are the ones the fetch step decided, after a full fetch by its reads (*Adapters*), and the pass claims the
+  account
   (`calendar_account_sync_state.apply_pass_id`). *Batches* of at most 25 Event operations (deletions, then masters, then
   overrides): each checks that the account is live with Calendars on (else skipped) and still claimed by this pass (else
   superseded: a newer pass applies its own fetch), takes its calendars' share locks, re-reads its Events' remote state,

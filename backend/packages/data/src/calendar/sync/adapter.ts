@@ -123,9 +123,9 @@ export interface SeriesOccurrence {
 }
 
 /**
- * The result of one fetch. With `full`, `upserts` is every Event of the calendar in the window, and a stored Event
- * missing from it is treated as deleted; without it, `upserts` and `deletions` (remote ids) are the changes since the
- * cursor. `nextSyncState` is stored only when the apply commits.
+ * The result of one fetch. With `full`, `upserts` is every Event of the calendar in the window the adapter could read,
+ * and a stored Event missing from it is not deleted for that: the pass asks for it with `getEvent`. Without it, `upserts`
+ * and `deletions` (remote ids) are the changes since the cursor. `nextSyncState` is stored only when the apply commits.
  */
 export interface CalendarChanges {
   full: boolean;
@@ -196,8 +196,9 @@ export interface CalendarSyncAdapter {
    */
   delegatedServerUrl?(): string | null;
   /**
-   * A `null` cursor asks for a full fetch of `window`. `known` is the calendar's Events as `event_remote_state` holds
-   * them (remote id, href, ETag), for a provider that compares its resources' ETags against them.
+   * A `null` cursor asks for a full fetch of `window`. `known` is the calendar's stored Events, those bound to a space
+   * included (remote id, href, ETag): CalDAV compares its resources' ETags against them, and Microsoft sends an
+   * occurrence among them as an override, though it is a plain occurrence of its series again.
    */
   fetchChanges(
     calendar: RemoteCalendar,
@@ -214,7 +215,7 @@ export interface CalendarSyncAdapter {
   /**
    * The provider's current version of one Event. `null` only when the provider answers that it no longer has the Event
    * or that it is cancelled, for an exception also when its series is gone, cancelled or no longer a series: callers
-   * take it for a deletion. Google's adapter answers an exception as long as Google has it, whatever became of its
+   * take it for a deletion while the account lists the calendar. Google's adapter answers an exception as long as Google has it, whatever became of its
    * series. A version the adapter cannot read throws the provider error `invalidResponse`. `window` bounds only the
    * exception dates of a series master; an Event outside it is answered like any other.
    */

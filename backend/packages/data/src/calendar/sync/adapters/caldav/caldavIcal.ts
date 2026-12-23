@@ -351,6 +351,12 @@ export function parseCalendarResource(
   }
 }
 
+/** Whether the text is an iCalendar object without any VEVENT (a task, a journal). */
+export function holdsNoEvent(text: string): boolean {
+  const root = parseRoot(text);
+  return root !== null && root.getFirstSubcomponent("vevent") === null;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Writing
 

@@ -31,7 +31,7 @@ import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
-import type { CalendarSyncWindow, RemoteEvent } from "./adapter.js";
+import type { RemoteEvent } from "./adapter.js";
 import {
   boundCancellations,
   classifyBoundEvents,
@@ -130,19 +130,6 @@ export type CalendarSyncApplyResult =
 const REMOTE_CALENDAR_KEYS = ["remoteName", "remoteColor", "readOnly"] as const;
 const SYNC_EVENT_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
 
-/**
- * Whether a full fetch of `window` would have listed the stored Event: a series always (it may recur into the
- * window), any other Event when its days overlap the window.
- */
-function withinWindow(event: { baseSnapshot: Record<string, unknown> }, window: CalendarSyncWindow): boolean {
-  const fields = snapshotFields(event.baseSnapshot);
-  if (typeof fields.recurrenceRule === "string") return true;
-  const start = typeof fields.date === "string" ? fields.date : null;
-  if (start === null) return true;
-  const end = typeof fields.endDate === "string" ? fields.endDate : start;
-  return start <= window.end && end >= window.start;
-}
-
 function sameTracked(stored: readonly StoredAccountCalendar[], tracked: TrackedCalendarsSnapshot): boolean {
   return isDeepStrictEqual(trackedCalendarsSnapshot(stored), tracked);
 }
@@ -183,9 +170,8 @@ interface BatchOutcome {
  *
  * Calendars: a new remote calendar becomes an account calendar with its `account` edge and a remote state without
  * cursor, so a pass that ends early leaves it tracked; a known one gets changed remote fields; one no longer listed
- * loses its remote state, the bindings of its Events attached to a space end and the cleanup is queued. A full fetch
- * deletes the stored Events of the window it did not list that it was made against (`knownRemoteIds`), so an Event
- * stored since, by a push, stays; Events outside the window stay.
+ * loses its remote state, the bindings of its Events attached to a space end and the cleanup is queued. The Events
+ * the provider no longer has are the fetch's `deletions`; what a full fetch did not list is no deletion here.
  *
  * A remote event bound to a space Event (`bound_event_remote_state`) never becomes a personal Event: the prepare step
  * sets its changes, new exceptions and deletions apart (`boundEventSync.ts`), and each is applied to the space Event
@@ -213,13 +199,14 @@ interface BatchOutcome {
  * that invite the account (`syncedInvitations.ts`) get or update their Invitations row, and an Event the provider
  * deleted cancels its invitation.
  *
- * The final step stores the cursors, except of a calendar whose changes the next pass has to see again, re-queues the pushes that waited for the account to work again, writes the
- * change notifications collected over the batches, records `ok` and resolves the account's problem. Except in the
- * account's initial sync, the Events added, cancelled, or changed in title, time or place in a calendar that was
- * tracked before this pass and has `notify` on are notified; a change that leaves those fields as the Event already
- * had them locally (the echo of a local edit) is not news, and an Event whose invitation was notified gets no notice
- * of its own. A pass that ends early writes none of these notices; an invitation's own notification commits with its
- * batch.
+ * The final step stores the cursors, except of a calendar whose changes the next pass has to see again (it keeps the
+ * old cursor, or has none when it is to be fetched in full: `refetch`), re-queues the pushes that waited for the
+ * account to work again, writes the change notifications collected over the batches, records `ok` and resolves the
+ * account's problem. Except in the account's initial sync, the Events added, cancelled, or changed in title, time or
+ * place in a calendar that was tracked before this pass and has `notify` on are notified; a change that leaves those
+ * fields as the Event already had them locally (the echo of a local edit) is not news, and an Event whose invitation
+ * was notified gets no notice of its own. A pass that ends early writes none of these notices; an invitation's own
+ * notification commits with its batch.
  */
 export async function applyCalendarSync(pool: Pool, input: CalendarSyncApplyInput): Promise<CalendarSyncApplyResult> {
   const passId = randomUUID();
@@ -285,7 +272,7 @@ async function preparePass(
   const notifiedCalendars: NotifiedCalendar[] = [];
   const accountName = textProperty(account.properties, "name") ?? "";
   const memberUserId = await getTenantUserId(client);
-  for (const { calendar, changes, knownRemoteIds } of input.fetched) {
+  for (const { calendar, changes, refetch } of input.fetched) {
     const existing = storedByRemoteId.get(calendar.remoteId);
     const remote = { remoteName: calendar.name, remoteColor: calendar.color, readOnly: calendar.readOnly };
     if (existing) {
@@ -316,7 +303,7 @@ async function preparePass(
           name: textProperty(existing.properties, "name") ?? calendar.name ?? accountName,
         });
       }
-      targets.push({ calendar, changes, knownRemoteIds, calendarItemId: existing.calendarItemId, notify });
+      targets.push({ calendar, changes, refetch, calendarItemId: existing.calendarItemId, notify });
       continue;
     }
     const created = await createItemWithClient(
@@ -355,7 +342,7 @@ async function preparePass(
       ctag: null,
     });
     // A calendar new to this pass is in its own first sync: its Events are not news.
-    targets.push({ calendar, changes, knownRemoteIds, calendarItemId: created.id, notify: false });
+    targets.push({ calendar, changes, refetch, calendarItemId: created.id, notify: false });
   }
   const listed = new Set(input.fetched.map(({ calendar }) => calendar.remoteId));
   const vanished = stored
@@ -381,17 +368,7 @@ async function preparePass(
     const { live, ended } = await classifyBoundEvents(client, boundRows);
     const fetchedUpserts = target.changes.upserts;
     const fetched = new Set(fetchedUpserts.map((event) => event.remoteId));
-    const bound = [...live.map((entry) => entry.row), ...ended];
-    const deletions = target.changes.full
-      ? [...storedEvents, ...bound]
-          .filter(
-            (event) =>
-              target.knownRemoteIds.has(event.remoteId) &&
-              !fetched.has(event.remoteId) &&
-              withinWindow(event, input.window),
-          )
-          .map((event) => event.remoteId)
-      : target.changes.deletions.filter((remoteId) => !fetched.has(remoteId));
+    const deletions = target.changes.deletions.filter((remoteId) => !fetched.has(remoteId));
     const deleted = new Set(deletions);
     const upserts = [
       ...fetchedUpserts,
@@ -626,14 +603,15 @@ async function finishPass(
   const { accountItemId, ids } = input;
   const entered = await enterClaimedStep(client, input, passId);
   if ("kind" in entered) return entered;
-  for (const { calendar, changes, calendarItemId } of pass.targets) {
-    if (pass.heldCalendars.has(calendarItemId)) continue;
+  for (const { calendar, changes, refetch, calendarItemId } of pass.targets) {
+    // A calendar fetched in full again sees its held changes again too.
+    if (pass.heldCalendars.has(calendarItemId) && !refetch) continue;
     await upsertCalendarRemoteState(client, {
       calendarItemId,
       remoteId: calendar.remoteId,
       remoteUrl: calendar.url,
-      syncToken: changes.nextSyncState.syncToken,
-      ctag: changes.nextSyncState.ctag ?? calendar.ctag,
+      syncToken: refetch ? null : changes.nextSyncState.syncToken,
+      ctag: refetch ? null : (changes.nextSyncState.ctag ?? calendar.ctag),
     });
   }
   // The pushes that waited for the account to work again.

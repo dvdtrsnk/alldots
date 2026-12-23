@@ -90,7 +90,7 @@ export interface LiveBoundEvent {
 }
 
 /** The remote id of the series a bound exception belongs to; `null` for a series master or a single Event. */
-export function seriesRemoteIdOf(row: BoundRemoteEvent): string | null {
+export function seriesRemoteIdOf(row: Pick<BoundRemoteEvent, "baseSnapshot">): string | null {
   const value = row.baseSnapshot.seriesRemoteId;
   return typeof value === "string" ? value : null;
 }
