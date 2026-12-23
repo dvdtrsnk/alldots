@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -45,17 +44,11 @@ struct JournalInboxTextForm: View {
     // MARK: - Dependencies
     /// Whether the text may be emptied: an item needs a text or an attachment.
     let mayBeEmpty: Bool
+    /// The row keeps what is typed, so that a popover closed by a click beside it, or a refused change, loses none.
+    @Binding var text: String
     /// Called with the new text, or nil when the person gave up.
     let onEnd: (String?) -> Void
-    @State private var text: String
     @FocusState private var isFocused: Bool
-
-    // MARK: - Init
-    init(text: String, mayBeEmpty: Bool, onEnd: @escaping (String?) -> Void) {
-        self.mayBeEmpty = mayBeEmpty
-        self.onEnd = onEnd
-        _text = State(initialValue: text)
-    }
 
     // MARK: - Body
     var body: some View {

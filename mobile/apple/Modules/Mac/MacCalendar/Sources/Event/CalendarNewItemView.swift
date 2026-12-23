@@ -135,13 +135,17 @@ private extension CalendarNewItemView {
     var schedule: some View {
         VStack(alignment: .leading, spacing: 5) {
             CalendarFormRow(label: "newItem.allDay") {
-                Toggle(isOn: Binding(get: { draft.allDay }, set: { draft.setAllDay($0) })) { EmptyView() }
+                Toggle(isOn: Binding(get: { draft.allDay }, set: { draft.setAllDay($0) })) {
+                    Text("newItem.allDay", bundle: .module)
+                }
                     .toggleStyle(.checkbox)
                     .labelsHidden()
                     .accessibilityIdentifier(MacCalendarIdentifiers.newItemAllDay)
             }
             CalendarFormRow(label: isEvent ? "newItem.start" : "newItem.date") {
-                dayField(draft.day, label: "newItem.start") { draft.moveStart(to: $0, draft.start) }
+                dayField(draft.day, label: isEvent ? "newItem.start" : "newItem.date") {
+                    draft.moveStart(to: $0, draft.start)
+                }
                 if !draft.allDay {
                     timeField(draft.start, label: "newItem.start") { draft.moveStart(to: draft.day, $0) }
                 }
@@ -182,7 +186,7 @@ private extension CalendarNewItemView {
                         Text(verbatim: CalendarNewItem.name(of: $0)).tag($0)
                     }
                 } label: {
-                    EmptyView()
+                    Text("newItem.repeat", bundle: .module)
                 }
                 .labelsHidden()
                 .buttonStyle(.borderless)
@@ -193,6 +197,7 @@ private extension CalendarNewItemView {
                 if form.repeatRule != .never { repeatEnd }
                 CalendarFormRow(label: "newItem.alert") {
                     CalendarDurationMenu(
+                        label: "newItem.alert",
                         minutes: form.alertMinutes,
                         choices: draft.allDay ? CalendarDurations.allDayAlerts : CalendarDurations.timedAlerts,
                         name: { CalendarDurations.alert($0, allDay: draft.allDay) },
@@ -202,14 +207,16 @@ private extension CalendarNewItemView {
                 if !draft.allDay {
                     CalendarFormRow(label: "newItem.travel") {
                         CalendarDurationMenu(
-                            minutes: form.travelMinutes, choices: CalendarDurations.travels,
+                            label: "newItem.travel", minutes: form.travelMinutes, choices: CalendarDurations.travels,
                             name: CalendarDurations.travel, choose: { form.travelMinutes = $0 }
                         )
                     }
                 }
             } else {
                 CalendarFormRow(label: "newItem.flag") {
-                    Toggle(isOn: $form.isFlagged) { EmptyView() }.toggleStyle(.checkbox).labelsHidden()
+                    Toggle(isOn: $form.isFlagged) { Text("newItem.flag", bundle: .module) }
+                        .toggleStyle(.checkbox)
+                        .labelsHidden()
                 }
             }
         }
@@ -223,7 +230,7 @@ private extension CalendarNewItemView {
                 Text("newItem.repeatEnd.never", bundle: .module).tag(false)
                 Text("newItem.repeatEnd.onDate", bundle: .module).tag(true)
             } label: {
-                EmptyView()
+                Text("newItem.repeatEnd", bundle: .module)
             }
             .labelsHidden()
             .buttonStyle(.borderless)

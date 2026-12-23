@@ -8,6 +8,7 @@ final class CalendarBoardTests: XCTestCase {
 
     private let today = CalDay(year: 2026, month: 12, day: 22)
     private var defaults = UserDefaults()
+    private let desk = CalendarDesk()
 
     override func setUp() async throws {
         let name = "CalendarBoardTests"
@@ -42,7 +43,7 @@ final class CalendarBoardTests: XCTestCase {
 
     private func board(_ state: CalendarState) -> (CalendarBoard, ScriptedCalendarScreenModel) {
         let model = ScriptedCalendarScreenModel(state: state)
-        let board = CalendarBoard(place: MacCalendarPlace(mode: .week), model: model, defaults: defaults)
+        let board = CalendarBoard(place: MacCalendarPlace(mode: .week), model: model, defaults: defaults, desk: desk)
         return (board, model)
     }
 
@@ -50,7 +51,25 @@ final class CalendarBoardTests: XCTestCase {
         let (board, model) = board(state())
         board.show(.month)
         XCTAssertEqual(model.actions, [.navigation(.show(zoom: .month, day: today.key))])
-        XCTAssertEqual(CalendarBoard(place: MacCalendarPlace(), model: model, defaults: defaults).mode, .month)
+        let another = CalendarBoard(place: MacCalendarPlace(), model: model, defaults: defaults, desk: desk)
+        XCTAssertEqual(another.mode, .month)
+    }
+
+    func testAChangeGoesOnWhenThePageClosesBeforeItIsWritten() async throws {
+        var busy = state()
+        busy.busy = true
+        let model = ScriptedCalendarScreenModel(state: busy)
+        var board: CalendarBoard? = CalendarBoard(
+            place: MacCalendarPlace(mode: .week), model: model, defaults: defaults, desk: desk
+        )
+        weak var kept = board?.store
+        board?.send(.edit(.delete(itemId: "a")))
+        board = nil
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertNotNil(kept)
+        model.publish(state())
+        for _ in 0..<300 where kept != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(kept)
     }
 
     func testAnEventJustMadeIsSelectedBeforeItsDayHoldsIt() {

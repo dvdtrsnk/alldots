@@ -74,7 +74,7 @@ private extension CalendarEditorView {
                     .disabled(!canEdit)
                     if let attendance = state.attendance {
                         Divider()
-                        CalendarAttendanceView(state: state, attendance: attendance, send: editor.send)
+                        CalendarAttendanceView(attendance: attendance, send: editor.send)
                     }
                     Divider()
                     notes.disabled(!canEdit)

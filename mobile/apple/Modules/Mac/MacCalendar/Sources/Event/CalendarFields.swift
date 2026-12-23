@@ -135,6 +135,8 @@ enum CalendarDurations {
 struct CalendarDurationMenu: View {
 
     // MARK: - Dependencies
+    /// What the length is of, for VoiceOver; the row around the menu shows it.
+    let label: LocalizedStringKey
     let minutes: Int?
     let choices: [Int]
     let name: (Int?) -> String
@@ -147,7 +149,7 @@ struct CalendarDurationMenu: View {
             Divider()
             ForEach(shown, id: \.self) { Text(verbatim: name($0)).tag(Int?.some($0)) }
         } label: {
-            EmptyView()
+            Text(label, bundle: .module)
         }
         .pickerStyle(.menu)
         .labelsHidden()

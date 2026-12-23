@@ -121,12 +121,13 @@ final class CalendarBoard: ObservableObject {
 // MARK: - State
 extension CalendarBoard {
 
+    /// Sends `action`; a change goes on when the page closes before it is written.
     func send(_ action: CalendarAction) {
         let drops: [CalendarAction] = [
             .gesture(.endDrag(commit: false)), .gesture(.cancelScope), .gesture(.endSleepDrag(commit: false))
         ]
         if drops.contains(action) { wasDropped = true }
-        store.send(action)
+        store.send(action, keepingWhile: \.busy)
     }
 
     func take(_ new: CalendarState) {

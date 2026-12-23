@@ -23,6 +23,8 @@ struct JournalInboxRow: View {
     @State private var isDropTarget = false
     @State private var isPickingTime = false
     @State private var isEditing = false
+    /// What was typed into the text and is not written yet.
+    @State private var typed: String?
     @State private var isConfirmingDelete = false
     @State private var picking: CaptureFilePicking?
     @State private var problem: CaptureFileProblem?
@@ -41,11 +43,13 @@ struct JournalInboxRow: View {
             }
             .padding(.vertical, 6)
             .macPopover(isPresented: $isEditing, width: 360) {
-                JournalInboxTextForm(text: item.text ?? "", mayBeEmpty: !item.attachments.isEmpty) { text in
-                    isEditing = false
-                    if let text, text != item.text { capture.send(.editText(itemId: item.id, text: text)) }
-                }
+                JournalInboxTextForm(
+                    mayBeEmpty: !item.attachments.isEmpty,
+                    text: Binding(get: { typed ?? item.text ?? "" }, set: { typed = $0 }),
+                    onEnd: endEditing
+                )
             }
+            .onChange(of: item.text) { if !isEditing { typed = nil } }
             Spacer(minLength: MacMetrics.Spacing.small)
             moreMenu
         }
@@ -75,7 +79,7 @@ struct JournalInboxRow: View {
             Text(verbatim: $0.message)
         }
         .confirmationDialog(Text("journal.inbox.delete.title", bundle: .module), isPresented: $isConfirmingDelete) {
-            Button(role: .destructive) { capture.send(.deleteItem(itemId: item.id)) } label: {
+            Button(role: .destructive) { capture.write(.deleteItem(itemId: item.id)) } label: {
                 Text("journal.inbox.delete", bundle: .module)
             }
             .accessibilityIdentifier(MacJournalIdentifiers.inboxDeleteConfirm)
@@ -109,13 +113,30 @@ private extension JournalInboxRow {
         .macPopover(isPresented: $isPickingTime, width: 190) {
             JournalInboxTimeForm(time: item.time) { time in
                 isPickingTime = false
-                if time != item.time { capture.send(.changeTime(itemId: item.id, time: time)) }
+                if time != item.time { capture.write(.changeTime(itemId: item.id, time: time)) }
             }
         }
     }
 
-    /// The type as its emoji; a click lists the types with the item's own checked.
-    var typeMenu: some View {
+    /// The type as its emoji; a click lists the types with the item's own checked, unless the item cannot be changed.
+    @ViewBuilder var typeMenu: some View {
+        Group {
+            if isEditable { typePicker } else { typeEmoji.frame(width: 26, height: 26) }
+        }
+        .macHelp(Text("journal.capture.type", bundle: .module))
+        .accessibilityValue(typeName)
+        .accessibilityIdentifier(MacJournalIdentifiers.inboxTypePrefix + item.id)
+    }
+
+    @ViewBuilder var typeEmoji: some View {
+        if let emoji = item.emoji {
+            Text(verbatim: emoji).font(.system(size: 13, weight: .medium))
+        } else {
+            Image(systemName: "plus").foregroundStyle(.tertiary)
+        }
+    }
+
+    var typePicker: some View {
         Menu {
             Picker(selection: Binding(get: { item.typeId }, set: changeType)) {
                 ForEach(capture.state.types) { type in
@@ -126,20 +147,12 @@ private extension JournalInboxRow {
             }
             .pickerStyle(.inline)
         } label: {
-            if let emoji = item.emoji {
-                Text(verbatim: emoji)
-            } else {
-                Image(systemName: "plus").foregroundStyle(.tertiary)
-            }
+            typeEmoji
         }
         .menuStyle(.button)
         .buttonStyle(.macIcon)
         .menuIndicator(.hidden)
         .fixedSize()
-        .allowsHitTesting(isEditable)
-        .macHelp(Text("journal.capture.type", bundle: .module))
-        .accessibilityValue(typeName)
-        .accessibilityIdentifier(MacJournalIdentifiers.inboxTypePrefix + item.id)
     }
 
     var typeName: Text {
@@ -200,6 +213,8 @@ private extension JournalInboxRow {
             ProgressView().controlSize(.small).frame(width: 26, height: 26)
         } else if item.status == .waiting {
             Image(systemName: "clock").font(MacTypography.caption).foregroundStyle(.secondary).frame(width: 26)
+                // The row says it in words.
+                .accessibilityHidden(true)
         } else {
             Menu { menu } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.button)
@@ -222,12 +237,12 @@ private extension JournalInboxRow {
             if !item.attachments.isEmpty { Divider() }
             ForEach(item.attachments) { attachment in
                 Button(role: .destructive) {
-                    capture.send(.removeItemAttachment(itemId: item.id, attachmentId: attachment.id))
+                    capture.write(.removeItemAttachment(itemId: item.id, attachmentId: attachment.id))
                 } label: {
                     Label {
                         Text(verbatim: String(
                             format: String(localized: "journal.inbox.removeAttachment", bundle: .module),
-                            attachment.title
+                            locale: .current, attachment.title
                         ))
                     } icon: { Image(systemName: "minus.circle") }
                 }
@@ -252,7 +267,18 @@ private extension JournalInboxRow {
 
     func changeType(_ typeId: String?) {
         guard let typeId, typeId != item.typeId else { return }
-        capture.send(.changeType(itemId: item.id, typeId: typeId))
+        capture.write(.changeType(itemId: item.id, typeId: typeId))
+    }
+
+    /// The typed text stays until the item has it: a refused change is there again when the text is edited next.
+    func endEditing(with text: String?) {
+        isEditing = false
+        guard let text, text != item.text else {
+            typed = nil
+            return
+        }
+        typed = text
+        capture.write(.editText(itemId: item.id, text: text))
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {

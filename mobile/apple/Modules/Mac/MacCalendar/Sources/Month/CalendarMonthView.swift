@@ -90,7 +90,9 @@ final class CalendarMonthView: CalendarGridView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         // The display link would keep the view alive.
-        if newWindow == nil { motion?.stop() }
+        guard newWindow == nil else { return }
+        motion?.stop()
+        motion = nil
     }
 
     override func layout() {

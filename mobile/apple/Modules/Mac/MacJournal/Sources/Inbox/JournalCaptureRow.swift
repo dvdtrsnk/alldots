@@ -178,14 +178,14 @@ private extension JournalCaptureRow {
         guard canSend, !capture.state.sending else { return }
         draft.notice = nil
         draft.submitted = draft.text
-        capture.send(.submit(text: draft.text, day: day, time: ClockTime.string(from: .now)))
+        capture.write(.submit(text: draft.text, day: day, time: ClockTime.string(from: .now)))
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
         switch result {
         case .success(let file):
             draft.notice = nil
-            capture.attach(file)
+            capture.attach(file, holdingIn: draft)
         case .failure(let problem): draft.notice = .problem(problem)
         }
         isWriting = true

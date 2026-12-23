@@ -38,11 +38,39 @@ final class JournalDiaryPageTests: XCTestCase {
         XCTAssertEqual(diary.actions, [.select(kind: .month, start: "2026-10-01")])
     }
 
+    func testAPageShownAgainStaysWhereThePersonWent() async throws {
+        let diary = ScriptedJournalScreenModel(state: state(on: "2026-12-22", today: "2026-12-22"))
+        show(diary, ref: JournalPageRef(kind: .week, period: "2026-W42"))
+        try await wait { diary.actions.count == 1 }
+        let page = window?.contentView
+        window?.contentView = nil
+        window?.contentView = page
+        try await wait { diary.observations == 2 }
+        XCTAssertEqual(diary.actions.count, 1)
+    }
+
+    // MARK: - Capturing
+    func testTheDayIsReadAgainAfterACaptureAndAfterAChangeOfAnItem() async throws {
+        for effect in [InboxCaptureEffect.captured, .changed] {
+            let diary = ScriptedJournalScreenModel(state: state(on: "2026-12-22", today: "2026-12-22"))
+            let capture = ScriptedInboxCaptureScreenModel(state: InboxCaptureState())
+            show(diary, capture: capture)
+            try await wait { capture.observations == 1 }
+            XCTAssertEqual(diary.actions, [])
+            capture.emit(effect)
+            try await wait { !diary.actions.isEmpty }
+            XCTAssertEqual(diary.actions, [.retry])
+        }
+    }
+
     // MARK: - Helpers
-    private func show(_ diary: ScriptedJournalScreenModel, ref: JournalPageRef? = nil) {
+    private func show(
+        _ diary: ScriptedJournalScreenModel, capture: ScriptedInboxCaptureScreenModel? = nil,
+        ref: JournalPageRef? = nil
+    ) {
         let models = ScriptedScreenModelFactory()
         models.journal = { _ in diary }
-        models.inboxCapture = { ScriptedInboxCaptureScreenModel(state: InboxCaptureState()) }
+        models.inboxCapture = { capture ?? ScriptedInboxCaptureScreenModel(state: InboxCaptureState()) }
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [], backing: .buffered, defer: false
         )

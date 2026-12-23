@@ -225,12 +225,11 @@ private extension TimelineDayView {
             let top = isEvening ? frame.minY + 2 : frame.maxY - 17
             guard frame.height > 16, !isCovered(top: top) else { return }
             drawSleepLabel(sleep, isEvening: isEvening, top: top)
-        case .reminder(let sleep, let minutes):
+        case .reminder(_, let minutes):
             let top = metrics.y(minutes) - 7
             guard !isCovered(top: top) else { return }
             let words = CalendarItem.words("calendar.sleep.prep", CalendarFormats.clock(minutes))
             sleepLine(symbol: "bell", words: words, color: tint.withAlphaComponent(0.8), top: top)
-            _ = sleep
         }
     }
 

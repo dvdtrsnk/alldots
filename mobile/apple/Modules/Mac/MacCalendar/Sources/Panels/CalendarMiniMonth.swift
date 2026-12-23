@@ -95,7 +95,7 @@ struct CalendarMonthGrid: View {
 
     private var days: [CalDay] { (0..<month.monthLength).map { month + $0 } }
 
-    /// Six weeks, so that every month is as tall as any other.
+    /// The initials and six weeks, so that every month is as tall as any other.
     private static let rows = 7
 
     private func day(at place: CGPoint, in size: CGSize) -> CalDay? {

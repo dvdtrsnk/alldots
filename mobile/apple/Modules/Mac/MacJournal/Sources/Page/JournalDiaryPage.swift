@@ -1,7 +1,6 @@
 import AppKit
 import Combine
 import CoreKit
-import DesignSystem
 import MacKit
 import QuickLook
 import SwiftUI
@@ -34,6 +33,8 @@ struct JournalDiaryPage: View {
     /// The weeks and quarters whose open state the person flipped from what the page shows by default.
     @State private var flipped: Set<String> = []
     @State private var pageHeight: CGFloat = 0
+    /// Whether the page the diary was opened on was shown, from which the person may have moved on since.
+    @State private var hasShownRef = false
 
     // MARK: - Init
     init(ref: JournalPageRef?, models: any ScreenModelFactory) {
@@ -67,6 +68,7 @@ struct JournalDiaryPage: View {
                 diary.send(.retry)
                 if effect == .captured { draft.captured() }
             }
+            .onChange(of: capture.state.sending) { _, isSending in if !isSending { capture.attachHeld(in: draft) } }
             .onReceive(Self.returns) { _ in diary.send(.retry) }
     }
 }
@@ -151,7 +153,8 @@ private extension JournalDiaryPage {
 private extension JournalDiaryPage {
 
     func showRef() {
-        guard let selection = ref?.selection, let ref else { return }
+        guard !hasShownRef, let selection = ref?.selection, let ref else { return }
+        hasShownRef = true
         if [.week, .quarter].contains(ref.kind) { flipped.insert(ref.period) }
         select(selection)
     }

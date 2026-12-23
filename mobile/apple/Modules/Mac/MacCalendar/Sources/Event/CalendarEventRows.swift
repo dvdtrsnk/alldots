@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -87,6 +86,7 @@ struct CalendarEventOptions: View {
             }
             CalendarFormRow(label: "newItem.alert") {
                 CalendarDurationMenu(
+                    label: "newItem.alert",
                     minutes: state.alertMinutes,
                     choices: state.allDay ? CalendarDurations.allDayAlerts : CalendarDurations.timedAlerts,
                     name: { CalendarDurations.alert($0, allDay: state.allDay) },
@@ -97,7 +97,7 @@ struct CalendarEventOptions: View {
             if !state.allDay {
                 CalendarFormRow(label: "newItem.travel") {
                     CalendarDurationMenu(
-                        minutes: state.travelMinutes, choices: CalendarDurations.travels,
+                        label: "newItem.travel", minutes: state.travelMinutes, choices: CalendarDurations.travels,
                         name: CalendarDurations.travel, choose: { send(.setTravel($0)) }
                     )
                     .accessibilityIdentifier(MacCalendarIdentifiers.editorTravel)
@@ -116,7 +116,7 @@ struct CalendarEventOptions: View {
                 Text("newItem.repeatEnd.never", bundle: .module).tag(false)
                 Text("newItem.repeatEnd.onDate", bundle: .module).tag(true)
             } label: {
-                EmptyView()
+                Text("newItem.repeatEnd", bundle: .module)
             }
             .labelsHidden()
             .buttonStyle(.borderless)
@@ -154,14 +154,14 @@ struct CalendarTaskSchedule: View {
                     }
                 }
                 CalendarFormRow(label: "newItem.start") {
-                    toggle(state.timeFrom != nil) { send(.setTimed($0)) }
+                    toggle("newItem.start", isOn: state.timeFrom != nil) { send(.setTimed($0)) }
                     if let start = CalendarPickerDates.minutes(ofText: state.timeFrom) {
                         time(start, "newItem.start") { send(.setTimeFrom($0)) }
                     }
                 }
                 if state.timeFrom != nil {
                     CalendarFormRow(label: "newItem.end") {
-                        toggle(state.timeTo != nil) { send(.setEnded($0)) }
+                        toggle("newItem.end", isOn: state.timeTo != nil) { send(.setEnded($0)) }
                         if let end = CalendarPickerDates.minutes(ofText: state.timeTo) {
                             time(end, "newItem.end") { send(.setTimeTo($0)) }
                         }
@@ -174,14 +174,16 @@ struct CalendarTaskSchedule: View {
                 }
             }
             CalendarFormRow(label: "newItem.flag") {
-                toggle(state.flagged) { send(.setFlagged($0)) }
+                toggle("newItem.flag", isOn: state.flagged) { send(.setFlagged($0)) }
                     .accessibilityIdentifier(MacCalendarIdentifiers.editorFlag)
             }
         }
     }
 
-    private func toggle(_ isOn: Bool, set: @escaping (Bool) -> Void) -> some View {
-        Toggle(isOn: Binding(get: { isOn }, set: set)) { EmptyView() }
+    private func toggle(
+        _ label: LocalizedStringKey, isOn: Bool, set: @escaping (Bool) -> Void
+    ) -> some View {
+        Toggle(isOn: Binding(get: { isOn }, set: set)) { Text(label, bundle: .module) }
             .toggleStyle(.checkbox)
             .labelsHidden()
     }
@@ -223,6 +225,10 @@ struct CalendarProjectRow: View {
                 }
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text("details.project", bundle: .module))
+            .accessibilityValue(
+                state.project.map { Text(verbatim: $0.title) } ?? Text("details.noProject", bundle: .module)
+            )
             .accessibilityIdentifier(MacCalendarIdentifiers.editorProject)
             .macPopover(isPresented: $isPicking, width: 300) {
                 CalendarProjectPicker(state: state, send: send) { isPicking = false }

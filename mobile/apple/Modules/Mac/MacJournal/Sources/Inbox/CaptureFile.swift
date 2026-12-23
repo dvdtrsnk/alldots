@@ -82,7 +82,10 @@ struct CaptureFile: Equatable, Sendable {
 
     /// The name of a picture without a file, for the moment it is attached: `Fotka 18:02`.
     static var pictureName: String {
-        String(format: String(localized: "journal.capture.photoName", bundle: .module), ClockTime.string(from: .now))
+        String(
+            format: String(localized: "journal.capture.photoName", bundle: .module), locale: .current,
+            ClockTime.string(from: .now)
+        )
     }
 }
 

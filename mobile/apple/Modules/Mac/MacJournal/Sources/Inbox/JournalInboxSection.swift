@@ -99,7 +99,7 @@ struct JournalInboxSection: View {
             switch await Result.reading({ () throws(CaptureFileProblem) in try await CaptureFile.read(provider) }) {
             case .success(let file):
                 draft.notice = providers.count > 1 ? .oneFile : nil
-                capture.attach(file)
+                capture.attach(file, holdingIn: draft)
             case .failure(let problem): draft.notice = .problem(problem)
             }
         }
@@ -109,21 +109,31 @@ struct JournalInboxSection: View {
 // MARK: - Capture
 extension JournalCaptureStore {
 
-    /// Attaches `file` to the capture being written, once the one being sent, whose end clears the attachment, is gone.
-    func attach(_ file: CaptureFile) {
-        guard !state.sending else {
-            Task {
-                for await state in $state.values where !state.sending { break }
-                attach(file)
-            }
+    /// Sends a capture or a change of an item, which goes on when the page closes before it is written.
+    func write(_ action: InboxCaptureAction) {
+        send(action, keepingWhile: { $0.sending || !$0.changing.isEmpty })
+    }
+
+    /// Attaches `file` to the capture being written. While another one is being sent, whose end clears the attachment,
+    /// `draft` holds the file until `attachHeld(in:)`.
+    func attach(_ file: CaptureFile, holdingIn draft: JournalCaptureDraft) {
+        guard !currentState.sending else {
+            draft.heldFile = file
             return
         }
         send(.attach(filename: file.filename, mimeType: file.mimeType, base64: file.base64, source: file.source))
     }
 
+    /// The capture is no longer being sent: the file picked meanwhile is attached to the next one.
+    func attachHeld(in draft: JournalCaptureDraft) {
+        guard !currentState.sending, let file = draft.heldFile else { return }
+        draft.heldFile = nil
+        attach(file, holdingIn: draft)
+    }
+
     /// Attaches `file` to the item `itemId`, captured before.
     func attach(_ file: CaptureFile, to itemId: String) {
-        send(.attachToItem(
+        write(.attachToItem(
             itemId: itemId,
             filename: file.filename,
             mimeType: file.mimeType,

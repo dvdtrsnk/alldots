@@ -20,6 +20,8 @@ final class JournalCaptureDraft: ObservableObject {
     // MARK: - Properties
     /// The text of the capture being sent.
     var submitted = ""
+    /// A file picked while a capture is being sent, whose end clears the attachment: it waits for that end.
+    var heldFile: CaptureFile?
 
     // MARK: - Methods
     /// The capture went through: its text goes, and what was typed since stays.

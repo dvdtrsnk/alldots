@@ -7,7 +7,6 @@ import SwiftUI
 struct CalendarAttendanceView: View {
 
     // MARK: - Dependencies
-    let state: ItemDetailsState
     let attendance: ItemAttendance
     let send: (ItemDetailsAction) -> Void
 

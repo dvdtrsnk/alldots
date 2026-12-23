@@ -53,7 +53,9 @@ struct CalendarInvitations: View {
                 LazyVStack(spacing: 0) {
                     ForEach(state.items) { item in
                         CalendarInvitationRow(item: item, isWaiting: state.answering != nil) { reply in
-                            store.send(.answer(invitationId: item.id, reply: reply))
+                            store.send(
+                                .answer(invitationId: item.id, reply: reply), keepingWhile: { $0.answering != nil }
+                            )
                         }
                         if item.id != state.items.last?.id { Divider().padding(.leading, 24) }
                     }

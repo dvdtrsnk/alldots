@@ -23,9 +23,14 @@ final class CalendarEditorTests: XCTestCase {
     private func publish(
         _ state: ItemDetailsState, by model: ScriptedItemDetailsScreenModel, to editor: CalendarEditor
     ) async {
-        while model.observations == 0 { await Task.yield() }
+        await wait { model.observations > 0 }
         model.publish(state)
-        while editor.store.state != state { await Task.yield() }
+        await wait { editor.store.state == state }
+    }
+
+    private func wait(until condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition())
     }
 
     func testAnotherChangeWritesWhatWasTypedFirst() {
@@ -60,10 +65,10 @@ final class CalendarEditorTests: XCTestCase {
         editor.binding(.title).wrappedValue = "Dinner"
         editor.send(.setAllDay(true))
         XCTAssertEqual(model.actions, [.setTitle("Dinner"), .setAllDay(true)])
-        while model.observations == 0 { await Task.yield() }
+        await wait { model.observations > 0 }
         for title in ["Dinner", "Renamed elsewhere"] {
             model.publish(ItemDetailsState(phase: .content, kind: .event, title: title))
-            while editor.store.state.title != title { await Task.yield() }
+            await wait { editor.store.state.title == title }
         }
         XCTAssertEqual(editor.text(.title), "Renamed elsewhere")
         XCTAssertEqual(model.actions.count, 2)
@@ -132,12 +137,14 @@ final class CalendarEditorTests: XCTestCase {
         XCTAssertEqual(desk.editors.count, 0)
     }
 
-    func testLeavingThePageWritesWhatIsTypedInTheDetailsAndInTheFormOfANewItem() {
+    func testLeavingThePageWritesWhatIsTypedInTheDetailsAndInTheFormOfANewItem() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "CalendarEditorTests"))
+        defaults.removePersistentDomain(forName: "CalendarEditorTests")
         let desk = CalendarDesk()
         let calendar = ScriptedCalendarScreenModel(
             state: CalendarState(phase: .content, selectedDay: "2026-12-21", today: "2026-12-21")
         )
-        let board = CalendarBoard(place: MacCalendarPlace(), model: calendar, desk: desk)
+        let board = CalendarBoard(place: MacCalendarPlace(), model: calendar, defaults: defaults, desk: desk)
         let model = ScriptedItemDetailsScreenModel(state: details())
         let form = ScriptedNewItemScreenModel(state: NewItemState(phase: .editing, defaultDay: "2026-12-21"))
         let editor = CalendarEditor(kind: .event, key: "k", model: model, board: board, asker: asker)
@@ -154,26 +161,5 @@ final class CalendarEditorTests: XCTestCase {
         guard case .create(let draft)? = form.actions.last else { return XCTFail("The form was not handed over") }
         XCTAssertEqual(draft.title, "Trip")
         XCTAssertEqual(desk.forms.count, 1)
-    }
-}
-
-/// Collects the questions; the test answers them.
-@MainActor
-private final class ScriptedCalendarAsking: CalendarAsking {
-
-    private(set) var answers: [@MainActor (CalendarChangeScope?) -> Void] = []
-    var scopeNow: @MainActor () -> CalendarChangeScope? = { nil }
-    private(set) var told: [FailureKind?] = []
-    private(set) var done: [@MainActor () -> Void] = []
-
-    func askScope(near window: NSWindow?, answer: @escaping @MainActor (CalendarChangeScope?) -> Void) {
-        answers.append(answer)
-    }
-
-    func askScopeNow() -> CalendarChangeScope? { scopeNow() }
-
-    func tell(_ failure: FailureKind?, near window: NSWindow?, done: @escaping @MainActor () -> Void) {
-        told.append(failure)
-        self.done.append(done)
     }
 }
