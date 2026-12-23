@@ -92,4 +92,27 @@ class NoteRangesTest {
         assertEquals(note, replace(NoteCaret("c", 1), NoteCaret("a", 1)).blocks)
         assertEquals(note, replace(NoteCaret("gone", 1), NoteCaret("a", 1)).blocks)
     }
+
+    @Test fun `plain text over a selection is pasted by the rules of pasting at the cursor`() {
+        val text = "one\r\n# two\u2028three"
+        val change = NotePaste.replace(note, NoteCaret("a", 2), NoteCaret("c", 3), text, TestIds().newId)
+        assertEquals(listOf("Alone", "two", "threema"), change.blocks.map { it.plainText })
+        assertEquals(
+            listOf(PageBlockType.BULLET, PageBlockType.H1, PageBlockType.BULLET),
+            change.blocks.map { it.type },
+        )
+        assertEquals(NoteCaret(change.blocks[2].id, 5), change.caret)
+        val bold = listOf(NoteBlock("a", PageBlockType.TEXT, runs = listOf(InlineRun("bold", bold = true))))
+        val single = NotePaste.replace(bold, NoteCaret("a", 1), NoteCaret("a", 3), "*x*", TestIds().newId)
+        assertEquals(listOf(InlineRun("b*x*d", bold = true)), single.blocks.single().runs)
+    }
+
+    @Test fun `plain text pasted into code or over a page block`() {
+        val code = listOf(NoteBlock("a", PageBlockType.TEXT, runs = listOf(InlineRun("ab", code = true))))
+        val inCode = NotePaste.replace(code, NoteCaret("a", 1), NoteCaret("a", 1), "1\n- 2", TestIds().newId)
+        assertEquals(listOf(InlineRun("a1\n- 2b", code = true)), inCode.blocks.single().runs)
+        assertEquals(NoteCaret("a", 6), inCode.caret)
+        val overPage = NotePaste.replace(note, NoteCaret("p", 0), NoteCaret("p", 3), "x\ny", TestIds().newId)
+        assertEquals(listOf("Alpha", "x", "y", "Beta", "Gamma"), overPage.blocks.map { it.plainText })
+    }
 }

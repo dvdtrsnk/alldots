@@ -102,7 +102,7 @@ class ItemDetailsViewModel internal constructor(
             viewModelScope,
             eventId = { item?.id ?: itemId },
             changed = { publish() },
-            failed = { failure -> update { it.copy(notice = failure) } },
+            failed = { failure -> update { it.copy(notice = Failed(failure)) } },
         )
     } else {
         null
@@ -114,7 +114,7 @@ class ItemDetailsViewModel internal constructor(
             viewModelScope,
             seriesId = { item?.series?.seriesId?.takeIf { habitsEnabled } },
             changed = { publish() },
-            failed = { failure -> update { it.copy(notice = failure) } },
+            failed = { failure -> update { it.copy(notice = Failed(failure)) } },
             announce = { dependencies.changes.announce() },
         )
     } else {
@@ -127,7 +127,7 @@ class ItemDetailsViewModel internal constructor(
             viewModelScope,
             task = { item },
             changed = { publish() },
-            failed = { failure -> update { it.copy(notice = failure) } },
+            failed = { failure -> update { it.copy(notice = Failed(failure)) } },
         )
     } else {
         null
@@ -156,14 +156,11 @@ class ItemDetailsViewModel internal constructor(
             ItemDetailsAction.LoadChoices, is ItemDetailsAction.SearchProjects -> chooseProjects(action)
             ItemDetailsAction.Delete -> delete(undoable = true) { dependencies.items.delete(it.kind, it.id) }
             ItemDetailsAction.DeleteFollowing -> delete(undoable = false) { dependencies.items.deleteFollowing(it) }
-            is ItemDetailsAction.ApplyScope -> answerScope(action.scope)
-            ItemDetailsAction.CancelScope -> answerScope(null)
+            is ItemDetailsAction.ApplyScope, ItemDetailsAction.CancelScope ->
+                answerScope((action as? ItemDetailsAction.ApplyScope)?.scope)
             is ItemDetailsAction.AnswerAttendance, is ItemDetailsAction.Invite, is ItemDetailsAction.RemoveAttendee,
-            ItemDetailsAction.LoadSubtasks, is ItemDetailsAction.AddSubtask, is ItemDetailsAction.ToggleSubtask,
-            -> {
-                meeting?.handle(action)
-                subtasks?.handle(action)
-            }
+            -> meeting?.handle(action)
+            is ItemDetailsAction.Subtasks -> subtasks?.handle(action)
             is ItemDetailsAction.OpenPerson -> emit(ItemDetailsEffect.ShowPerson(action.personId))
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
@@ -226,7 +223,7 @@ class ItemDetailsViewModel internal constructor(
             when (result) {
                 is RepositoryResult.Failure -> update {
                     if (silent) {
-                        it.copy(notice = it.notice ?: result.kind)
+                        it.copy(notice = it.notice ?: Failed(result.kind))
                     } else {
                         it.copy(phase = ItemDetailsPhase.ERROR, failure = result.kind)
                     }
@@ -312,7 +309,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
-                            update { it.copy(notice = result.kind, saving = pendingWrites > 0) }
+                            update { it.copy(notice = Failed(result.kind), saving = pendingWrites > 0) }
                             load(silent = true)
                         }
                     }
@@ -365,7 +362,7 @@ class ItemDetailsViewModel internal constructor(
                     dependencies.changes.announce()
                     emit(ItemDetailsEffect.Deleted)
                 }
-                is RepositoryResult.Failure -> update { it.copy(notice = result.kind) }
+                is RepositoryResult.Failure -> update { it.copy(notice = Failed(result.kind)) }
             }
         }
     }

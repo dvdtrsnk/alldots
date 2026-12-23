@@ -89,7 +89,7 @@ class NoteEditorViewModel internal constructor(
             is NoteEditorAction.Duplicate -> duplicate(action)
             NoteEditorAction.Undo -> replay(back = true)
             NoteEditorAction.Redo -> replay(back = false)
-            else -> edit(action)
+            is NoteEditorAction.Edit -> edit(action)
         }
     }
 
@@ -102,15 +102,16 @@ class NoteEditorViewModel internal constructor(
         }
     }
 
-    private fun edit(action: NoteEditorAction) {
+    private fun edit(action: NoteEditorAction.Edit) {
         if (!isEditable()) return
         val before = store.blocks
-        val reduction = NoteEditorReducer.reduce(before, action, newId) ?: return
+        val reduction = NoteEditorReducer.reduce(before, action, newId)
         if (reduction.blocks != before) {
             val typedIn = (action as? NoteEditorAction.SetRuns)?.blockId
+            val takeBack = history.checkpoint()
             reduction.typed?.let { history.record(before, it, typedIn) }
             history.record(reduction.typed ?: before, reduction.blocks, typedIn.takeIf { reduction.typed == null })
-            subpages.change(reduction.blocks)
+            subpages.change(reduction.blocks) { takeBack().also { showHistory() } }
             showHistory()
         }
         if (reduction.movesCaret) {
@@ -123,8 +124,9 @@ class NoteEditorViewModel internal constructor(
     /** Takes back or repeats an edit of this editor; the write of it is no change of its own for the undo center. */
     private fun replay(back: Boolean) {
         if (!isEditable()) return
+        val takeBack = history.checkpoint()
         val change = history.replay(back, store.blocks, newId) ?: return
-        subpages.change(change.blocks, isReplay = true)
+        subpages.change(change.blocks, isReplay = true) { takeBack().also { showHistory() } }
         val caret = change.caret?.let { NoteEditorCaret(it.blockId, it.offset) }
         update { it.copy(caret = caret, caretRequest = it.caretRequest + 1) }
         showHistory()

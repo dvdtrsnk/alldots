@@ -40,31 +40,29 @@ internal class NoteHistory(private val pauseMillis: Long, private val elapsedMil
         }
     }
 
+    /** What puts the history back to how it is now, for an edit that could not be carried out after all. */
+    fun checkpoint(): () -> Unit {
+        val done = undoable.toList()
+        val undone = redoable.toList()
+        return {
+            undoable.clear()
+            undoable.addAll(done)
+            redoable.clear()
+            redoable.addAll(undone)
+        }
+    }
+
     /** The newest edit taken back ([back]) or repeated on [current]; `null` when there is none. */
     fun replay(back: Boolean, current: List<NoteBlock>, newId: () -> String): NoteChange? {
         val step = (if (back) undoable.removeLastOrNull() else redoable.removeLastOrNull()) ?: return null
         val (from, to) = if (back) step.after to step.before else step.before to step.after
-        val result = if (current == from) to else merged(from, to, current, newId)
+        val result = changedOver(from, to, current, newId)
         if (back) {
             redoable.addLast(Step(result, current, null))
         } else {
             undoable.addLast(Step(current, result, null))
         }
         return NoteChange(result, caretAfter(current, result))
-    }
-
-    private fun merged(
-        from: List<NoteBlock>,
-        to: List<NoteBlock>,
-        current: List<NoteBlock>,
-        newId: () -> String,
-    ): List<NoteBlock> {
-        val markdown = NoteMerge.merge(
-            base = NoteDocument.markdown(from),
-            local = NoteDocument.markdown(to),
-            remote = NoteDocument.markdown(current),
-        )
-        return NoteMerge.adopt(current, NoteDocument.parse(markdown, newId)).blocks
     }
 
     /** The cursor behind what differs between [before] and [after], in the nearest block that takes one. */
@@ -79,6 +77,22 @@ internal class NoteHistory(private val pauseMillis: Long, private val elapsedMil
         val old = before.firstOrNull { it.id == target.id }?.plainText.takeIf { it != text }.orEmpty()
         return NoteCaret(target.id, text.length - old.commonSuffixWith(text).length)
     }
+}
+
+/** [current] with the change that made [to] of [from]; what came to it from elsewhere since [from] is kept. */
+internal fun changedOver(
+    from: List<NoteBlock>,
+    to: List<NoteBlock>,
+    current: List<NoteBlock>,
+    newId: () -> String,
+): List<NoteBlock> {
+    if (current == from) return to
+    val markdown = NoteMerge.merge(
+        base = NoteDocument.markdown(from),
+        local = NoteDocument.markdown(to),
+        remote = NoteDocument.markdown(current),
+    )
+    return NoteMerge.adopt(current, NoteDocument.parse(markdown, newId)).blocks
 }
 
 private const val NOTE_HISTORY_LIMIT = 200

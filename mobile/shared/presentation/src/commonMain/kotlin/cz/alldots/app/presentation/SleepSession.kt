@@ -41,9 +41,13 @@ internal class SleepSession(
     val useCases: SleepUseCases,
     private val publishState: (SleepState) -> Unit,
 ) {
-    private var job: Job? = null
+    private var loading: Job? = null
+    private var writing: Job? = null
     private var rereading: Job? = null
     private var rereadWaits = false
+
+    /** Whether a change was made elsewhere during the load, which may have read what was before it. */
+    private var changedWhileLoading = false
     var overview: SleepOverview? = null
     private var phase = SleepPhase.LOADING
     private var loadFailure: FailureKind? = null
@@ -75,16 +79,18 @@ internal class SleepSession(
     private var saveFailure: FailureKind? = null
 
     fun load() {
-        job?.cancel()
+        loading?.cancel()
+        writing?.cancel()
         rereading?.cancel()
         rereadWaits = false
+        changedWhileLoading = false
         waiting.clear()
         pendingSkippedTriggers = null
         phase = SleepPhase.LOADING
         loadFailure = null
         saving = false
         publish()
-        job = scope.launch {
+        loading = scope.launch {
             val result = attempt { useCases.load(nightDay) }
             ensureActive()
             when (result) {
@@ -95,16 +101,19 @@ internal class SleepSession(
                 }
             }
             publish()
+            loading = null
+            if (changedWhileLoading) reread()
         }
     }
 
     /**
-     * Reads the overview again after a change made elsewhere, in place. While a write runs it waits its turn, a write
-     * that begins meanwhile stops it and reads after itself, and a read that fails leaves what is shown. A night's draft the person did
-     * not touch follows the night.
+     * Reads the overview again after a change made elsewhere, in place. While a load or a write runs it waits its turn, a
+     * write that begins meanwhile stops it and reads after itself, and a read that fails leaves what is shown. A night's
+     * draft the person did not touch follows the night.
      */
     fun reread() {
-        if (overview == null) return
+        changedWhileLoading = loading?.isActive == true
+        if (changedWhileLoading || overview == null) return
         if (saving) {
             if (!rereadWaits) {
                 rereadWaits = true
@@ -167,13 +176,17 @@ internal class SleepSession(
             return
         }
         // A read that began before the write could answer after it with what was before.
-        val missed = rereading?.isActive == true
+        val isLoading = loading?.isActive == true
+        val missed = isLoading || rereading?.isActive == true
+        loading?.cancel()
         rereading?.cancel()
+        // What was loaded before stays on screen, and is read again after the write.
+        if (isLoading) phase = SleepPhase.READY
         saving = true
         saveFailed = false
         saveFailure = null
         publish()
-        job = scope.launch {
+        writing = scope.launch {
             val result = attempt(block)
             ensureActive()
             when (result) {
@@ -187,7 +200,7 @@ internal class SleepSession(
                     saveFailure = result.kind
                     saving = false
                     publish()
-                    // Only a write that succeeds reads for the one it stopped.
+                    // A write that succeeds has read the overview again; after a failed one the read it stopped is due.
                     if (missed) afterWrite { reread() }
                 }
             }

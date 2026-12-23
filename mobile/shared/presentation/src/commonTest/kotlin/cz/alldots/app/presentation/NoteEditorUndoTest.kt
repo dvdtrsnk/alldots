@@ -187,4 +187,20 @@ class NoteEditorUndoTest : NoteEditorTest() {
         assertEquals("rename p1 Renamed", pages.calls.last { it.startsWith("rename") })
         vm.close()
     }
+
+    @Test fun `a title given back before the rename to another was answered is written too`() = runTest(dispatcher) {
+        val vm = noteViewModel().also { runCurrent() }
+        val original = vm.state.value.title
+        vm.onAction(NoteEditorAction.SetTitle("Renamed"))
+        vm.onAction(NoteEditorAction.SetTitle(original))
+        vm.onAction(NoteEditorAction.SetTitle(original))
+        runCurrent()
+
+        assertEquals(
+            listOf("rename p1 Renamed", "rename p1 $original"),
+            pages.calls.filter { it.startsWith("rename") },
+        )
+        assertEquals(original, vm.state.value.title)
+        vm.close()
+    }
 }

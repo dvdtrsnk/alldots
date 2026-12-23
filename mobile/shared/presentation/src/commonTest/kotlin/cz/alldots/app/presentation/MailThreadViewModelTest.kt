@@ -6,6 +6,7 @@ import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailLink
 import cz.alldots.app.domain.MailLinkKind
 import cz.alldots.app.domain.MailNamedRef
+import cz.alldots.app.domain.MailOutcome
 import cz.alldots.app.domain.MailSentDraft
 import cz.alldots.app.domain.MailThreadTask
 import cz.alldots.app.domain.RepositoryResult
@@ -324,7 +325,8 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         vm.onAction(MailThreadAction.Move(MailThreadMove.TRASH))
         runCurrent()
         assertEquals(listOf("archive:t1", "trash:t1"), mail.moved)
-        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close, MailThreadEffect.Close), effects)
+        // The screen is told to close once.
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close), effects)
         assertFalse(vm.state.value.acting)
         vm.close()
     }
@@ -570,5 +572,25 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertTrue(vm.isClosed)
         assertEquals(1, mail.thread.cancellations)
+    }
+
+    @Test fun `a thread found gone while it is put away closes the screen once`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val mail = ScriptedMailRepository(
+            thread = MailCall(mailContent(mailDetail()), mailFailure(FailureKind.NOT_FOUND)),
+            moves = MailCall(answersLate(gate, RepositoryResult.Content(MailOutcome.Done(Unit)))),
+        )
+        val vm = viewModel(mail)
+        val effects = collectEffects(vm)
+        runCurrent()
+        vm.onAction(MailThreadAction.Move(MailThreadMove.ARCHIVE))
+        runCurrent()
+        vm.onAction(MailThreadAction.Reload)
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf<MailThreadEffect>(MailThreadEffect.Close), effects)
+        vm.close()
     }
 }

@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailDraftFile
+import cz.alldots.app.domain.MailWrite
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.io.encoding.Base64
@@ -41,52 +42,55 @@ internal class MailComposeAttachFlow(
         host.scope.launch {
             for ((row, file) in added) {
                 // A file taken off again while an earlier one was uploaded is not sent.
-                if (file == null || host.state.attachments.none { it.id == row.id }) continue
-                val result = session.attach(fields, file)
+                if (file == null || !isShown(row.id)) continue
+                val result = session.attach(fields, file, wanted = { isShown(row.id) })
                 ensureActive()
-                finished(row.id, result)
+                finished(row, result)
             }
         }
     }
 
+    /** Takes the file off the message, one being uploaded once it is there; it shows again when the draft keeps it. */
     fun remove(id: String) {
-        val row = host.state.attachments.firstOrNull { it.id == id }
+        val row = host.state.attachments.firstOrNull { it.id == id } ?: return
         host.update { it.copy(attachments = it.attachments.filterNot { file -> file.id == id }) }
-        detach(id, row)
-    }
-
-    /** Takes the file out of the draft, if it is in it; [row] shows again when that fails. */
-    private fun detach(id: String, row: MailComposeAttachment?) {
         val fileItemId = stored.remove(id) ?: return
         host.scope.launch {
             val result = session.detach(fileItemId)
             ensureActive()
-            if (result is MailWrite.Failed) {
-                stored[id] = fileItemId
-                val back = row?.copy(failure = result.failure, refusal = result.refusal)
-                host.update { it.copy(attachments = it.attachments + listOfNotNull(back)) }
-            }
+            if (result is MailWrite.Failed) showAgain(row, fileItemId, result)
         }
     }
 
-    private fun finished(id: String, result: MailWrite<String?>) {
-        val shown = host.state.attachments.any { it.id == id }
-        if (result is MailWrite.Done) {
-            result.value?.let { stored[id] = it }
-            if (!shown) detach(id, row = null)
+    private fun showAgain(row: MailComposeAttachment, fileItemId: String, failed: MailWrite.Failed) {
+        stored[row.id] = fileItemId
+        val back = row.copy(
+            phase = MailComposeAttachmentPhase.READY,
+            failure = failed.failure,
+            refusal = failed.refusal,
+        )
+        host.update { it.copy(attachments = it.attachments + back) }
+    }
+
+    private fun finished(row: MailComposeAttachment, result: MailWrite<MailAttachedFile>) {
+        val attached = (result as? MailWrite.Done)?.value
+        val fileItemId = attached?.fileItemId
+        if (fileItemId != null && attached.notTakenOff != null) {
+            return showAgain(row, fileItemId, attached.notTakenOff)
         }
+        if (fileItemId != null) stored[row.id] = fileItemId
         val failed = result as? MailWrite.Failed
+        val phase = if (failed == null) MailComposeAttachmentPhase.READY else MailComposeAttachmentPhase.FAILED
         host.update { state ->
-            state.copy(
-                attachments = state.attachments.map {
-                    if (it.id != id) return@map it
-                    val phase =
-                        if (failed == null) MailComposeAttachmentPhase.READY else MailComposeAttachmentPhase.FAILED
-                    it.copy(phase = phase, failure = failed?.failure, refusal = failed?.refusal)
-                },
-            )
+            val files = state.attachments.map {
+                if (it.id != row.id) return@map it
+                it.copy(phase = phase, failure = failed?.failure, refusal = failed?.refusal)
+            }
+            state.copy(attachments = files)
         }
     }
+
+    private fun isShown(id: String) = host.state.attachments.any { it.id == id }
 
     private fun nextId(): String {
         attached += 1

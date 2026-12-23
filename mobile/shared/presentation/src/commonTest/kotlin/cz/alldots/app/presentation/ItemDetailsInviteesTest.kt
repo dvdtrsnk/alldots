@@ -188,14 +188,14 @@ class ItemDetailsInviteesTest : MainDispatcherTest() {
         vm.onAction(ItemDetailsAction.RemoveAttendee("petr@example.test", onlyOccurrence = false))
         assertEquals(emptyList(), vm.addresses())
         runCurrent()
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertEquals(listOf("petr@example.test"), vm.addresses())
 
         fake.onChangeInvitees = { error("boom") }
         vm.onAction(ItemDetailsAction.DismissNotice)
         vm.onAction(ItemDetailsAction.Invite(listOf(EVA), onlyOccurrence = false, mailboxId = null))
         runCurrent()
-        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(listOf("petr@example.test"), vm.addresses())
         vm.close()
     }

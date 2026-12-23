@@ -8,8 +8,10 @@ import cz.alldots.app.domain.MailDraftFields
 import cz.alldots.app.domain.MailDraftMode
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -32,6 +34,9 @@ class MailComposeViewModel internal constructor(
     private var loadJob: Job? = null
     private var suggestJob: Job? = null
     private var saves = 0
+
+    /** Whether the screen was told to close, which it is once. */
+    private var hasLeft = false
     private val session = MailDraftSession(drafts)
     private val attaching = MailComposeAttachFlow(
         FlowHost(viewModelScope, { state.value }, { update(it) }, { emit(it) }),
@@ -126,8 +131,9 @@ class MailComposeViewModel internal constructor(
         val fields = current.fields(subject, body)
         if (fields == null || !current.canSend()) return
         update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
+        val removals = session.failedRemovals
         viewModelScope.launch {
-            val sent = session.send(fields)
+            val sent = session.send(fields, removals)
             ensureActive()
             update { it.afterSend(sent) }
         }
@@ -146,7 +152,7 @@ class MailComposeViewModel internal constructor(
             val saved = session.save(fields, keep = true)
             ensureActive()
             if (save == saves) update { it.afterSave(saved) }
-            if (action.close && saved is MailWrite.Done) emit(MailComposeEffect.Close)
+            if (action.close && saved is MailWrite.Done) leaving { true }
         }
     }
 
@@ -156,18 +162,19 @@ class MailComposeViewModel internal constructor(
      */
     private fun cancel() {
         val current = state.value
-        if (!session.isTemporary || current.discardFailed || current.sendPhase == MailSendPhase.SENT) {
-            emit(MailComposeEffect.Close)
-        } else {
-            leaving { if (current.sendPhase == MailSendPhase.SENDING) session.discardNow() else session.discard() }
-        }
+        val hasNothing = session.isKept || current.discardFailed || current.sendPhase == MailSendPhase.SENT
+        leaving { hasNothing || session.leave(sending = current.sendPhase == MailSendPhase.SENDING) }
     }
 
     private fun leaving(discard: suspend () -> Boolean) {
         viewModelScope.launch {
             val discarded = discard()
             ensureActive()
-            if (discarded) emit(MailComposeEffect.Close) else update { it.copy(discardFailed = true) }
+            if (!discarded) update { it.copy(discardFailed = true) }
+            if (discarded && !hasLeft) {
+                hasLeft = true
+                emit(MailComposeEffect.Close)
+            }
         }
     }
 }

@@ -4,15 +4,16 @@ import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.domain.IsoDate
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.NewTask
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
+import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
 import cz.alldots.app.domain.singleLineTitle
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -30,14 +31,22 @@ data class SubtaskRow(
     val depth: Int = 0,
 )
 
-/** What writes tasks from a sheet: the tasks, the undo of its writes and the signal of a change to the open lists. */
-internal class SheetWork(val tasks: TaskRepository, val changes: ItemChanges, val undo: ItemUndo)
+/**
+ * What writes tasks from a sheet: the tasks, the undo of its writes, the signal of a change to the open lists and the
+ * day it is on the device (`yyyy-MM-dd`).
+ */
+internal class SheetWork(
+    val tasks: TaskRepository,
+    val changes: ItemChanges,
+    val undo: ItemUndo,
+    val today: () -> String,
+)
 
 /**
  * The tasks below the task of a Podrobnosti sheet: the open ones and those closed today, as the task lists hold them.
  * Nothing is read until the first [load]; from then on they are read again whenever something the window shows changed.
- * A tick shows at once and goes back, with the reason sent to [failed], when it is refused; so does a new subtask,
- * which takes the day and the project of its parent. A failed read keeps what is shown. [changed] runs whenever
+ * A tick shows at once and goes back, with the reason sent to [failed] (`null` for a failure nobody expects), when it is
+ * refused; so does a new subtask, which takes the day and the project of its parent. A failed read keeps what is shown. [changed] runs whenever
  * [shown] may have changed.
  */
 internal class ItemSubtasksFlow(
@@ -45,7 +54,7 @@ internal class ItemSubtasksFlow(
     private val scope: CoroutineScope,
     private val task: () -> WorkItem?,
     private val changed: () -> Unit,
-    private val failed: (FailureKind) -> Unit,
+    private val failed: (FailureKind?) -> Unit,
 ) {
     private var below: List<WorkItem> = emptyList()
     private var following: Job? = null
@@ -55,7 +64,7 @@ internal class ItemSubtasksFlow(
     private val written = WrittenTasks()
 
     val shown: List<SubtaskRow>
-        get() = below.sortedWith(ORDER).nestedForDisplay().map { (item, depth) ->
+        get() = inOrder().nestedForDisplay().map { (item, depth) ->
             SubtaskRow(
                 id = item.id,
                 title = item.title,
@@ -65,6 +74,12 @@ internal class ItemSubtasksFlow(
                 depth = depth,
             )
         }
+
+    /** [below] in the order of the task lists. */
+    private fun inOrder(): List<WorkItem> {
+        val today = IsoDate.parse(dependencies.today()) ?: return below
+        return below.sortedWith(TaskSections.order(today))
+    }
 
     fun load() {
         read()
@@ -78,12 +93,11 @@ internal class ItemSubtasksFlow(
         if (following != null) read()
     }
 
-    fun handle(action: ItemDetailsAction) {
+    fun handle(action: ItemDetailsAction.Subtasks) {
         when (action) {
             ItemDetailsAction.LoadSubtasks -> load()
             is ItemDetailsAction.AddSubtask -> add(action.title)
             is ItemDetailsAction.ToggleSubtask -> toggle(action.taskId)
-            else -> Unit
         }
     }
 
@@ -92,9 +106,9 @@ internal class ItemSubtasksFlow(
         reading?.cancel()
         reading = scope.launch {
             val parent = task() ?: return@launch
-            val result = guarded { dependencies.tasks.tasks(TaskScope.ALL) }
+            val result = answer { dependencies.tasks.tasks(TaskScope.ALL) }
             ensureActive()
-            if (result !is RepositoryResult.Content || pendingWrites > 0) return@launch
+            if (result !is Answer.Done || pendingWrites > 0) return@launch
             below = result.value.map(written::notOlderThan).below(parent)
             changed()
         }
@@ -113,12 +127,12 @@ internal class ItemSubtasksFlow(
                 dependencies.undo.items.update(named, change)
             },
             refused = { show(before) },
-        ) { answer ->
-            written.record(id, named.version, answer)
+        ) { saved ->
+            written.record(id, named.version, saved)
             // A tick that waits for this one keeps showing itself, on the version this one left.
             val latest = below.named(id)?.takeIf { pendingWrites > 0 }
-            show(latest?.copy(version = answer.version) ?: answer)
-            dependencies.undo.edited(before, answer, change)
+            show(latest?.copy(version = saved.version) ?: saved)
+            dependencies.undo.edited(before, saved, change)
         }
     }
 
@@ -157,43 +171,21 @@ internal class ItemSubtasksFlow(
         scope.launch {
             // One after the other: each names the version the one before it left.
             writes.withLock {
-                val result = guarded(call)
+                val result = answer(call)
                 ensureActive()
                 pendingWrites -= 1
                 when (result) {
-                    is RepositoryResult.Content -> done(result.value)
-                    is RepositoryResult.Failure -> {
+                    is Answer.Done -> done(result.value)
+                    is Answer.Rejected -> {
                         refused()
                         failed(result.kind)
                         // What was refused is most often an old version, so the subtasks are read as they are now.
                         read()
                     }
                 }
-                if (result is RepositoryResult.Content) dependencies.changes.announce()
+                if (result is Answer.Done) dependencies.changes.announce()
             }
         }
-    }
-
-    private suspend fun <T> guarded(call: suspend () -> RepositoryResult<T>): RepositoryResult<T> = try {
-        call()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        RepositoryResult.Failure(FailureKind.UNAVAILABLE)
-    }
-
-    private companion object {
-        const val NO_DAY = "9999-99-99"
-
-        /** The order of the lists: by day, by the place the person gave the task, then by time and title. */
-        val ORDER = compareBy<WorkItem>(
-            { it.effectiveDate ?: it.schedule.date ?: NO_DAY },
-            { it.manualOrder == null },
-            { it.manualOrder },
-            { it.schedule.timeFrom == null },
-            { it.schedule.timeFrom },
-            { it.title.lowercase() },
-        )
     }
 }
 

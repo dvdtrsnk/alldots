@@ -325,6 +325,40 @@ class CollectionTableTest : MainDispatcherTest() {
         assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
         vm.close()
     }
+
+    @Test fun `what went through before the collection was read anew can be undone`() = runTest(dispatcher) {
+        val changes = listOf<Pair<CollectionAction, UndoKind>>(
+            edit("p1", "p2") to UndoKind.EDIT_ITEM,
+            CollectionAction.Table.Delete(listOf("p1", "p2")) to UndoKind.DELETE_ITEM,
+        )
+        val kinds = mutableListOf<UndoKind>()
+        backgroundScope.launch { work.undo.recorded.collect { kinds += it } }
+        val bare = projectItem("p2", "Beta", "inProgress")
+        for ((change, kind) in changes) {
+            kinds.clear()
+            val vm = open(alpha, bare)
+            var written = 0
+            fake.updateAnswer = {
+                written += 1
+                if (written > 1) awaitCancellation()
+                RepositoryResult.Content(alpha.copy(version = "v2"))
+            }
+            fake.unitAnswer = {
+                written += 1
+                if (written > 1) awaitCancellation()
+                RepositoryResult.Content(Unit)
+            }
+            vm.onAction(change)
+            runCurrent()
+            assertEquals(emptyList(), kinds)
+
+            vm.onAction(CollectionAction.Retry)
+            runCurrent()
+
+            assertEquals(listOf(kind), kinds)
+            vm.close()
+        }
+    }
 }
 
 /** The table over the projects, whose rows are a tree in sections. */
@@ -382,4 +416,21 @@ class CollectionTableOfProjectsTest : ProjectSectionsTestBase() {
         assertTrue("delete:p4" in fake.calls)
         vm.close()
     }
+
+    @Test fun `a change that waits for a write is dropped with it when the collection is read anew`() =
+        runTest(dispatcher) {
+            val vm = open()
+            fake.updateAnswer = { awaitCancellation() }
+            vm.onAction(CollectionAction.MoveToSection("p4", "", "a"))
+            runCurrent()
+            vm.onAction(CollectionAction.Table.SetText(listOf("p4"), "name", "Renamed"))
+            runCurrent()
+
+            vm.onAction(CollectionAction.Retry)
+            runCurrent()
+
+            assertEquals(1, fake.updates.size)
+            assertNull(vm.state.value.writeFailure)
+            vm.close()
+        }
 }

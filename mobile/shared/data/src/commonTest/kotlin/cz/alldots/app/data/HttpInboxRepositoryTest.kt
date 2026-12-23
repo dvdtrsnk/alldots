@@ -338,7 +338,9 @@ class HttpInboxRepositoryTest {
     fun whatAConfirmationWroteIsReadFromTheCardItself() = runTest {
         val results = """[{"itemId":"x","databaseKey":"files","label":"Side","role":"secondary"},
             {"itemId":"t9","databaseKey":"tasks","label":"Send the invoice","role":"primary"}]"""
-        val answers = mutableListOf("""{"results":$results}""", """{"status":"proposed"}""", """{"results":"soon"}""")
+        val malformed = listOf("\"soon\"", "[1]", """[{"itemId":{}}]""")
+        val answers = mutableListOf("""{"results":$results}""", """{"status":"proposed"}""", """{"results":null}""")
+        answers += malformed.map { """{"results":$it}""" }
         val (repository, recorder, card) = loaded { request ->
             if (request.url.encodedPath == "/api/items/$CARD") {
                 json("""{"id":"$CARD","properties":${answers.removeFirst()},"version":"$NEWER"}""")
@@ -352,8 +354,10 @@ class HttpInboxRepositoryTest {
         assertEquals("Send the invoice", written?.label)
         assertEquals("tasks", written?.databaseKey)
         assertEquals("t9", written?.itemId)
-        assertNull((repository.outcome(card.id) as RepositoryResult.Content).value)
-        assertNull((repository.outcome(card.id) as RepositoryResult.Content).value)
+        repeat(2) { assertEquals(RepositoryResult.Content(null), repository.outcome(card.id)) }
+        for (results in malformed) {
+            assertEquals(RepositoryResult.Failure(FailureKind.INVALID_DATA), repository.outcome(card.id), results)
+        }
     }
 
     @Test

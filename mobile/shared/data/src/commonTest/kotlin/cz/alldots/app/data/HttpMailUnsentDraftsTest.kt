@@ -3,7 +3,11 @@ package cz.alldots.app.data
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.RepositoryResult
+import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,7 +24,9 @@ private fun draft(id: String, updatedAt: String) =
     """{"id":"$id","mailboxId":"m1","from":"me@x.cz","mode":"new","version":"1","updatedAt":"$updatedAt"}"""
 
 class HttpMailUnsentDraftsTest {
-    private fun server(copy: Pair<HttpStatusCode, String>) = MailTestServer { request ->
+    private fun server(copy: Pair<HttpStatusCode, String>) = MailTestServer { answers(it, copy) }
+
+    private fun answers(request: HttpRequestData, copy: Pair<HttpStatusCode, String>? = null) =
         when (request.url.encodedPath) {
             "/api/databases" -> ok(DATABASES)
             "/api/databases/db-f/query" -> ok(items("f1", "f2"))
@@ -30,7 +36,6 @@ class HttpMailUnsentDraftsTest {
             "/api/mail/drafts/copy" -> copy
             else -> null
         }
-    }
 
     @Test
     fun theDraftsOfEveryDraftsFolderAreReadOnceNewestFirstWithoutCopies() = runTest {
@@ -61,6 +66,58 @@ class HttpMailUnsentDraftsTest {
                 server.requests.drop(before).map { it.url.encodedPath }.filter { "/drafts/" in it },
             )
         }
+    }
+
+    private fun drafts(server: MailTestServer) =
+        server.requests.count { it.url.encodedPath == "/api/mail/drafts/d1" }
+
+    @Test
+    fun aFileTakenOffWhileTheListIsReadIsNotForgotten() = runTest {
+        val reading = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val server = MailTestServer { request ->
+            if (request.url.encodedPath == "/api/mail/drafts/d2") {
+                reading.complete(Unit)
+                gate.await()
+            }
+            answers(request)
+        }
+        val repository = HttpMailDraftRepository(server.api())
+        val list = async { repository.unsent() }
+        reading.await()
+        repository.detach("d1", "f9")
+        gate.complete(Unit)
+        list.await()
+
+        val before = drafts(server)
+        repository.unsent()
+        assertEquals(before + 1, drafts(server))
+        repository.unsent()
+        assertEquals(before + 1, drafts(server))
+    }
+
+    @Test
+    fun aFileTakenOffByACallerThatIsGoneIsNotForgotten() = runTest {
+        val detaching = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        val server = MailTestServer { request ->
+            if ("/attachments/" in request.url.encodedPath) {
+                detaching.complete(Unit)
+                gate.await()
+            }
+            answers(request)
+        }
+        val repository = HttpMailDraftRepository(server.api())
+        repository.unsent()
+        val caller = launch { repository.detach("d1", "f9") }
+        detaching.await()
+        caller.cancel()
+        gate.complete(Unit)
+        caller.join()
+
+        val before = drafts(server)
+        repository.unsent()
+        assertEquals(before + 1, drafts(server))
     }
 
     @Test

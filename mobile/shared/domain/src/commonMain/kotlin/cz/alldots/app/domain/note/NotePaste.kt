@@ -9,6 +9,24 @@ import cz.alldots.app.domain.PageBlockType
  */
 object NotePaste {
 
+    /**
+     * [text] pasted in place of [start]..[end], for an editor whose selection can span blocks: the stretch is taken out
+     * and [text] pasted where it was. Pasted into code, its lines stay lines of the code.
+     */
+    fun replace(
+        blocks: List<NoteBlock>,
+        start: NoteCaret,
+        end: NoteCaret,
+        text: String,
+        newId: () -> String,
+    ): NoteChange {
+        val code = blocks.firstOrNull { it.id == start.blockId }?.takeIf { it.isCode }
+        val inserted = code?.let { NotePastedText.read(text, it, keepsFormats = false) }.orEmpty()
+        val cut = NoteRanges.replace(blocks, start, end, inserted, newId)
+        val caret = cut.caret?.takeIf { code == null } ?: return cut
+        return paste(cut.blocks, caret, NotePastedText.lines(text).joinToString("\n"), newId)
+    }
+
     fun paste(blocks: List<NoteBlock>, caret: NoteCaret, text: String, newId: () -> String): NoteChange {
         val index = blocks.indexOfFirst { it.id == caret.blockId }
         val block = blocks.getOrNull(index)?.takeIf { it.type != PageBlockType.PAGE }
@@ -43,7 +61,7 @@ object NotePaste {
     }
 
     /** One pasted line as a block: its Markdown prefix decides the type, otherwise [inherited]. */
-    private fun lineBlock(line: String, inherited: PageBlockType, indent: Int, newId: () -> String): NoteBlock {
+    internal fun lineBlock(line: String, inherited: PageBlockType, indent: Int, newId: () -> String): NoteBlock {
         val plain = NoteBlock(newId(), PageBlockType.TEXT, indent, runs = plainRuns(line))
         val prefixed = NoteTyping.applyPrefix(listOf(plain), plain.id)?.blocks?.single()
         return prefixed ?: plain.copy(type = inherited)

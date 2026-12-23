@@ -54,7 +54,8 @@ internal class SempThreadLoader(
 
     /** Takes a conversation just read as the newest state of the thread, and asks again if a reply is awaited. */
     suspend fun adopt(conversation: SempConversation) {
-        val approvals = reader.approvals(conversation.messages, store.data.approvals)
+        val known = store.data.approvals
+        val read = reader.approvals(conversation.messages, known)
         currentCoroutineContext().ensureActive()
         store.change {
             copy(
@@ -65,7 +66,8 @@ internal class SempThreadLoader(
                 tickRunning = conversation.thread.activeRunId != null,
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
-                approvals = approvals,
+                // A decision that moved on during the read is newer than what the read found.
+                approvals = read.mapValues { (id, item) -> approvals[id]?.takeIf { it != known[id] } ?: item },
             )
         }
         ensurePolling()

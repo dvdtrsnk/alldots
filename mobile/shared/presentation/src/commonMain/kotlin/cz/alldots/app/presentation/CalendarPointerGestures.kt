@@ -9,13 +9,11 @@ import cz.alldots.app.domain.ScheduleEditing
 import cz.alldots.app.domain.isEditable
 import cz.alldots.app.domain.map
 
-/** A handle dragged by a finger on its day, or an item or its edge by a pointer anywhere. */
-internal fun CalendarGestureViewModel.edgeOrPointerDrag(action: CalendarAction.Gesture) {
+internal fun CalendarGestureViewModel.edgeOrPointerDrag(action: CalendarAction.Gesture.EdgeOrPointerDrag) {
     when (action) {
         is CalendarAction.Gesture.DragToDay -> dragToDay(action)
         is CalendarAction.Gesture.DragEdge -> dragEdge(action)
         is CalendarAction.Gesture.DragResize -> dragResize(action)
-        else -> Unit
     }
 }
 

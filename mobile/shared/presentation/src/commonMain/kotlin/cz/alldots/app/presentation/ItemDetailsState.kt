@@ -17,8 +17,8 @@ enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
 /**
  * The Podrobnosti sheet of a task or an event. Times are `HH:mm` and days `yyyy-MM-dd`; a missing [timeFrom] is an
  * item that lasts all day ([allDay] is only for events: a task without a time has none). [lengthMinutes] is derived
- * from start and end. Fields the other kind does not have stay at their empty value. [notice] is a failed write; the
- * sheet shows what the server holds again.
+ * from start and end. Fields the other kind does not have stay at their empty value. [notice] is a failed write, with
+ * no kind when nobody expected the failure; the sheet shows what the server holds again.
  *
  * [repeatRule] of an event is the rule of its series and [seriesEnd] the series' last day. A change of the title,
  * the place or the time of an occurrence of a repeating event waits for the answer to [askingScope]: whether it is
@@ -75,7 +75,7 @@ data class ItemDetailsState(
     val projectChoices: List<ProjectRef> = emptyList(),
     val projectSearch: String = "",
     val personChoices: List<EntityRef> = emptyList(),
-    val notice: FailureKind? = null,
+    val notice: Failed? = null,
     val attendance: ItemAttendance? = null,
     /** An occurrence of a repeating event: deleting it asks whether the later occurrences go too. */
     val repeating: Boolean = false,

@@ -32,13 +32,14 @@ class WorkViewModelFactory(
     calendarChanges: CalendarChanges = CalendarChanges(),
     undo: UndoCenter = UndoCenter(),
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
+    today: () -> String = ::deviceToday,
 ) {
     private val tasksDependencies =
         TasksDependencies(tasks, items, catalog, changes, details.habits, undo, enabledAppModules)
     private val detailsDependencies =
         ItemDetailsDependencies(
             catalog,
-            SheetWork(tasks, changes, ItemUndo(items, undo)),
+            SheetWork(tasks, changes, ItemUndo(items, undo), today),
             details,
             merge(serverChanges, changes.elsewhere),
             calendarChanges,

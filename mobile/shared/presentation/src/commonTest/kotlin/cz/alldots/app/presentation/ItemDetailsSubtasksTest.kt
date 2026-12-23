@@ -103,7 +103,7 @@ class ItemDetailsSubtasksTest : MainDispatcherTest() {
         assertTrue(vm.state.value.subtasks.first { it.id == "b" }.done)
         runCurrent()
         assertFalse(vm.state.value.subtasks.first { it.id == "b" }.done)
-        assertEquals(FailureKind.REJECTED, vm.state.value.notice)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         vm.close()
     }
 
@@ -144,5 +144,37 @@ class ItemDetailsSubtasksTest : MainDispatcherTest() {
         runCurrent()
         assertFalse(event.state.value.canHaveSubtasks)
         event.close()
+    }
+
+    @Test fun `subtasks stand in the order of the task lists on the day it is`() = runTest(dispatcher) {
+        fun on(id: String, date: String, order: Double?, status: TaskStatus = TaskStatus.NOT_DONE) =
+            below(id, "p").let {
+                val planned = it.schedule.copy(date = date)
+                it.copy(schedule = planned, effectiveDate = null, manualOrder = order, status = status)
+            }
+        stored.clear()
+        // A task done today stands on today, whatever day it was planned for, so the order given by hand decides.
+        stored += listOf(on("done", "2026-10-01", 2.0, TaskStatus.DONE), on("open", WORK_TODAY, 1.0))
+        val vm = open()
+
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+
+        assertEquals(listOf("open", "done"), vm.shown().map { it.first })
+        vm.close()
+    }
+
+    @Test fun `a write that fails in a way nobody expects does not blame the server`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+        fake.onUpdate = { _, _ -> error("broken") }
+
+        vm.onAction(ItemDetailsAction.ToggleSubtask("a"))
+        runCurrent()
+
+        assertFalse(vm.state.value.subtasks.first { it.id == "a" }.done)
+        assertEquals(Failed(null), vm.state.value.notice)
+        vm.close()
     }
 }

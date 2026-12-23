@@ -4,7 +4,11 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
 import cz.alldots.app.domain.MailSentDraft
+import cz.alldots.app.domain.MailWrite
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
+import cz.alldots.app.domain.mailWrite
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
@@ -24,6 +28,10 @@ internal class MailSempDraftFlow(
     /** Whether the draft came with [MailThreadAction.ShowDraft], so that a load of the thread without one keeps it. */
     private var isGiven = false
 
+    /** How often the draft was replaced or written here: what was read before the last time is older than it. */
+    private var changes = 0
+    private var givenJob: Job? = null
+
     fun onAction(action: MailThreadAction.Drafting) = when (action) {
         is MailThreadAction.ShowDraft -> showGiven(action.draftId)
         is MailThreadAction.SendDraft -> send(action.body)
@@ -35,8 +43,10 @@ internal class MailSempDraftFlow(
      * that could not be read is the draft that is shown already, over which the person may be typing.
      */
     suspend fun read(emailId: String): MailDraft? {
+        val before = changes
         val answer = mailAttempt { drafts.read(emailId) }
         return when {
+            before != changes -> draft
             answer is RepositoryResult.Content -> answer.value.takeIf { it.isOfferable() }
             answer.isGone() -> null
             else -> draft
@@ -46,6 +56,7 @@ internal class MailSempDraftFlow(
     /** Takes the draft a load of the thread found and answers the one to show. */
     fun show(loaded: MailDraft?): MailDraft? {
         if (loaded == draft) return loaded
+        changes += 1
         if (loaded != null || !isGiven) {
             draft = loaded
             isGiven = false
@@ -54,10 +65,15 @@ internal class MailSempDraftFlow(
     }
 
     private fun showGiven(draftId: String) {
-        host.scope.launch {
+        if (host.state.sendPhase == MailSendPhase.SENDING) return
+        givenJob?.cancel()
+        givenJob = host.scope.launch {
+            val before = changes
             val answer = mailAttempt { drafts.read(draftId) }
             ensureActive()
-            if (host.state.sendPhase == MailSendPhase.SENDING) return@launch
+            // A load of the thread, which reads its drafts too, brought another version of it meanwhile.
+            if (before != changes && draft?.id == draftId) return@launch
+            changes += 1
             val given = (answer as? RepositoryResult.Content)?.value
             if (given != null && given.isOfferable() && given.threadId == threadId) {
                 draft = given
@@ -117,7 +133,12 @@ internal class MailSempDraftFlow(
         val current = draft
         if (current == null || host.state.sendPhase == MailSendPhase.SENDING) return
         host.update { it.copy(sendPhase = MailSendPhase.SENDING, sendFailure = null, sendRefusal = null) }
-        host.scope.launch { write(current) }
+        givenJob?.cancel()
+        changes += 1
+        host.scope.launch {
+            write(current)
+            changes += 1
+        }
     }
 
     private fun failed(write: MailWrite.Failed) = host.update {

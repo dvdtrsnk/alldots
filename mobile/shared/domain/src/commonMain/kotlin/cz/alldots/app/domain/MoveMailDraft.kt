@@ -1,23 +1,14 @@
-package cz.alldots.app.presentation
-
-import cz.alldots.app.domain.MailDraft
-import cz.alldots.app.domain.MailDraftAttachment
-import cz.alldots.app.domain.MailDraftFields
-import cz.alldots.app.domain.MailDraftMode
-import cz.alldots.app.domain.MailDraftRepository
-import cz.alldots.app.domain.MailOutcome
-import cz.alldots.app.domain.MailPrefill
-import cz.alldots.app.domain.RepositoryResult
+package cz.alldots.app.domain
 
 /** A draft made again in another mailbox; [files] are its Files items by those of the draft before. */
-internal data class MailMovedDraft(val draft: MailDraft, val files: Map<String, String>)
+data class MailMovedDraft(val draft: MailDraft, val files: Map<String, String>)
 
 /**
  * The server keeps a draft in the mailbox it was made in, so for another sender it is made again there, with the same
  * files. The old draft goes only once the new one has everything; a new one that could not be finished goes itself.
  */
-internal class MailDraftMove(private val drafts: MailDraftRepository) {
-    suspend fun move(old: MailDraft, fields: MailDraftFields): MailWrite<MailMovedDraft> =
+class MoveMailDraft(private val drafts: MailDraftRepository) {
+    suspend operator fun invoke(old: MailDraft, fields: MailDraftFields): MailWrite<MailMovedDraft> =
         mailWrite { remake(old, fields) }.then { made ->
             val moved = written(made, old, fields).then { withFiles(it, old.attachments) }
             // The message is safe in the other draft; one the server would not delete stays in the drafts.
@@ -69,9 +60,4 @@ internal class MailDraftMove(private val drafts: MailDraftRepository) {
 
     private suspend fun detach(moved: MailMovedDraft, fileItemId: String): MailWrite<MailMovedDraft> =
         mailWrite { drafts.detach(moved.draft.id, fileItemId) }.then { MailWrite.Done(moved.copy(draft = it)) }
-}
-
-private inline fun <A, B> MailWrite<A>.then(next: (A) -> MailWrite<B>): MailWrite<B> = when (this) {
-    is MailWrite.Done -> next(value)
-    is MailWrite.Failed -> this
 }

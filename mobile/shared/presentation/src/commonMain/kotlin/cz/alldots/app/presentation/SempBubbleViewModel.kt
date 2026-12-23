@@ -48,10 +48,11 @@ private const val TOAST_MILLIS = 2_600L
  */
 class SempBubbleViewModel internal constructor(
     private val session: SempSession,
-    private val count: CountSempApprovals,
+    count: CountSempApprovals,
     private val threads: ListSempThreads,
     approvalChanges: Flow<Unit> = emptyFlow(),
 ) : ScreenViewModel<SempBubbleState, SempBubbleAction, SempBubbleEffect>(SempBubbleState()) {
+    private val counts = SempApprovalCounts(count)
     private var toastJob: Job? = null
 
     init {
@@ -70,9 +71,9 @@ class SempBubbleViewModel internal constructor(
 
     private fun refresh() {
         viewModelScope.launch {
-            val result = guarded { count() }
+            val read = counts.read()
             currentCoroutineContext().ensureActive()
-            (result as? RepositoryResult.Content)?.let { content -> update { it.copy(badge = content.value) } }
+            counts.take(read)?.let { waiting -> update { it.copy(badge = waiting) } }
         }
     }
 

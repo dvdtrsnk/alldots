@@ -15,6 +15,7 @@ import cz.alldots.app.domain.MailPasswordProvider
 import cz.alldots.app.domain.MailboxRepository
 import cz.alldots.app.domain.OAuthProvider
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow

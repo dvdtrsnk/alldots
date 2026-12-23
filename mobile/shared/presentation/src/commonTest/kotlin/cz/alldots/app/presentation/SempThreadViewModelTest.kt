@@ -395,6 +395,27 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a read of the chat that began before a decision does not take it back`() = runTest(dispatcher) {
+        val pending = SempStepApproval("pending", "not_approved", null)
+        val steps = listOf(sempStep(SempStepStatus.WAIT, approvalId = "ap1", approval = pending))
+        val approvals = FakeSempApprovalRepository()
+        val chat = chatWith(sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, steps = steps))
+        val vm = thread(chat, approvals = approvals)
+        runCurrent()
+        val read = CompletableDeferred<Unit>()
+        approvals.holdNextGet = read
+        vm.onAction(SempThreadAction.Refresh)
+        runCurrent()
+
+        vm.onAction(SempThreadAction.Decide("ap1", approve = true))
+        runCurrent()
+        read.complete(Unit)
+        runCurrent()
+
+        assertEquals(SempDecisionState.QUEUED, vm.state.value.entries.last().approvals.single().decision)
+        vm.close()
+    }
+
     @Test fun `a decision that did not reach the server leaves the request pending with the failure`() =
         runTest(dispatcher) {
             val pending = SempStepApproval("pending", "not_approved", null)

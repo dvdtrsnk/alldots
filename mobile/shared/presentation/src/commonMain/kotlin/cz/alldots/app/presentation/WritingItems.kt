@@ -10,6 +10,9 @@ import kotlinx.coroutines.Job
 internal class WritingItems {
     private val jobs = mutableMapOf<String, Job>()
 
+    /** The changes that wait for a write to end. */
+    private val waiting = mutableSetOf<Job>()
+
     /** Whether the write of [id] is still running. */
     fun isWriting(id: String): Boolean = jobs[id]?.isActive == true
 
@@ -23,7 +26,15 @@ internal class WritingItems {
         jobs[id] = job
     }
 
+    /** Remembers [job] as a change that waits for the writes before it, so [cancel] drops it with them. */
+    fun waits(job: Job) {
+        waiting += job
+        job.invokeOnCompletion { waiting -= job }
+    }
+
     fun cancel() {
+        // Those that wait go first, or the end of the write they wait for would start them.
+        waiting.toList().forEach { it.cancel() }
         jobs.values.forEach { it.cancel() }
         jobs.clear()
     }

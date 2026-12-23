@@ -2,6 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailRepository
+import cz.alldots.app.domain.MailWrite
+import cz.alldots.app.domain.mailWrite
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive

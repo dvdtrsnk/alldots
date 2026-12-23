@@ -2,9 +2,10 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.note.NoteBlock
-import cz.alldots.app.domain.note.NoteDocument
 import cz.alldots.app.domain.note.NotePageRepository
 import cz.alldots.app.domain.note.NoteStructure
+import cz.alldots.app.domain.note.RestoreSubpages
+import cz.alldots.app.domain.then
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -21,6 +22,10 @@ internal class NoteSubpageFlow(
     private val undo: NoteUndo? = null,
 ) {
     private var job: Job? = null
+    private val restore = RestoreSubpages(pages)
+
+    /** The title the last rename not answered yet asks for. */
+    private var askedTitle: String? = null
 
     fun makeSubpage(blockId: String) {
         val index = store.blocks.indexOfFirst { it.id == blockId }
@@ -72,29 +77,34 @@ internal class NoteSubpageFlow(
      * Shows [next], an undone, repeated or pasted change. A subpage in it that the page does not hold any more, as its
      * block was deleted and written since, comes out of the trash: the server takes no page that names a trashed one.
      * While that write waits on the device, the server holds the subpage still, and its block goes back as it was.
+     * When that fails, the whole change is taken back and [refused] is called.
      */
-    fun change(next: List<NoteBlock>, isReplay: Boolean = false) {
-        val added = next.mapNotNull { it.pageId }.toSet() - store.blocks.mapNotNull { it.pageId }.toSet()
+    fun change(next: List<NoteBlock>, isReplay: Boolean = false, refused: () -> Unit = {}) {
+        val before = store.blocks
+        val added = next.mapNotNull { it.pageId }.toSet() - before.mapNotNull { it.pageId }.toSet()
         // A note kept as text and a page not made yet have no subpages of their own.
         val isOwn = added.isNotEmpty() && store.itemId != null
         val trashed = if (isOwn) added - store.heldPageIds else emptySet()
         // The very list goes on unless it has to change: the history tells typing that goes on by it.
         if (trashed.isEmpty()) return store.change(next, isReplay)
-        store.change(next.filter { it.pageId == null || it.pageId !in trashed }, isReplay)
+        val without = next.filter { it.pageId == null || it.pageId !in trashed }
+        store.change(without, isReplay)
         working {
-            val itemId = store.persisted() ?: return@working
-            val onServer = when (val read = answer { pages.read(itemId) }) {
-                is Answer.Rejected -> return@working fail(read)
-                is Answer.Done -> NoteDocument.pageIds(read.value.onServer)
+            if (restored(trashed)) {
+                place(trashed, next)
+            } else {
+                store.change(changedOver(without, before, store.blocks, newId), isReplay)
+                refused()
             }
-            val restorable = trashed - onServer
-            if (restorable.isNotEmpty()) {
-                val restored = answer { pages.restoreSubpages(restorable.toList()) }
-                if (restored is Answer.Rejected) return@working fail(restored)
-                if (!store.refresh(inPlace = true)) return@working
-            }
-            place(trashed, next)
         }
+    }
+
+    /** Takes the subpages [pageIds] out of the trash; `false` when that failed, which is then told. */
+    private suspend fun restored(pageIds: Set<String>): Boolean {
+        val itemId = store.persisted() ?: return false
+        val answered = answer { pages.read(itemId).then { now -> restore(pageIds, now) } }
+        if (answered is Answer.Rejected) fail(answered)
+        return answered is Answer.Done && (!answered.value || store.refresh(inPlace = true))
     }
 
     fun open(blockId: String) {
@@ -110,10 +120,13 @@ internal class NoteSubpageFlow(
      */
     fun rename(title: String) {
         val itemId = store.itemId ?: return
-        if (!host.state.titleEditable || title == host.state.title) return
+        if (!host.state.titleEditable || title == (askedTitle ?: host.state.title)) return
+        askedTitle = title
         store.otherWrites.launch {
             val before = host.state.path.lastOrNull()?.title ?: host.state.title
-            when (val renamed = answer { pages.rename(itemId, title) }) {
+            val renamed = answer { pages.rename(itemId, title) }
+            if (askedTitle == title) askedTitle = null
+            when (renamed) {
                 is Answer.Rejected ->
                     host.update { it.copy(problem = NoteEditorProblem.FAILED, problemFailure = renamed.kind) }
                 is Answer.Done -> {

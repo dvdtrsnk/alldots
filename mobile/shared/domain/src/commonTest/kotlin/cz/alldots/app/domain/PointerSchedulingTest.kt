@@ -55,6 +55,20 @@ class PointerSchedulingTest {
         assertEquals(shortest, stretched(ScheduleEdge.START, day.plusDays(9)))
     }
 
+    @Test fun `an edge moved by days leaves a midnight before an end that is earlier in the day`() {
+        fun night(from: String, to: String, last: CalendarDay = nextDay) =
+            CalendarSchedule(day, last, ClockTime.parse(from), ClockTime.parse(to))
+        fun stretched(schedule: CalendarSchedule, edge: ScheduleEdge, to: CalendarDay) =
+            PointerScheduling.stretch(CalendarEntryKind.EVENT, schedule, edge, to, null)
+        for (over in listOf(night("22:00", "01:30"), night("22:00", "22:00"))) {
+            assertEquals(over, stretched(over, ScheduleEdge.END, day))
+            assertEquals(over, stretched(over, ScheduleEdge.START, nextDay))
+            assertEquals(over.copy(endDate = day.plusDays(3)), stretched(over, ScheduleEdge.END, day.plusDays(3)))
+        }
+        val byDay = night("10:00", "12:00")
+        assertEquals(timed("10:00", "12:00"), stretched(byDay, ScheduleEdge.END, day))
+    }
+
     @Test fun `an edge of a task stays on its day`() {
         val task = timed("10:00", null)
         val end = PointerScheduling.stretch(CalendarEntryKind.TASK, task, ScheduleEdge.END, nextDay, 11 * 60)

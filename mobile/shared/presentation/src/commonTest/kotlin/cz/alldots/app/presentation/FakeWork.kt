@@ -249,6 +249,7 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
         calendarChanges,
         undo,
         enabledAppModules,
+        today = { WORK_TODAY },
     )
 }
 

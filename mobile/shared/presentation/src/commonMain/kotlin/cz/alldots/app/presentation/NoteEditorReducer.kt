@@ -4,6 +4,7 @@ import cz.alldots.app.domain.InlineRun
 import cz.alldots.app.domain.note.NoteBlock
 import cz.alldots.app.domain.note.NoteCaret
 import cz.alldots.app.domain.note.NoteChange
+import cz.alldots.app.domain.note.NoteInlineMarks
 import cz.alldots.app.domain.note.NoteLinks
 import cz.alldots.app.domain.note.NoteMerge
 import cz.alldots.app.domain.note.NotePaste
@@ -18,8 +19,8 @@ import cz.alldots.app.domain.note.NoteWords
 /**
  * What an editing action does to the blocks: the blocks after it, whether the cursor moves (and where; `null` ends
  * editing) and a format waiting for the next typed text. [typed] is the note as it was typed, before its Markdown
- * prefix made [blocks] of it: undo takes back the two one after the other. The document rules are the domain's; this
- * only routes.
+ * prefix or marks made [blocks] of it: undo takes back the two one after the other. The document rules are the
+ * domain's; this only routes.
  */
 internal data class NoteReduction(
     val blocks: List<NoteBlock>,
@@ -31,18 +32,20 @@ internal data class NoteReduction(
 
 internal object NoteEditorReducer {
 
-    /** What [action], which may be several edits in one, does to [blocks]; `null` for one that edits no blocks. */
-    fun reduce(blocks: List<NoteBlock>, action: NoteEditorAction, newId: () -> String): NoteReduction? {
-        if (action !is NoteEditorAction.Batch) {
-            return typing(blocks, action, newId) ?: structure(blocks, action, newId)
+    /** What [action], which may be several edits in one, does to [blocks]. */
+    fun reduce(blocks: List<NoteBlock>, action: NoteEditorAction.Edit, newId: () -> String): NoteReduction =
+        when (action) {
+            is NoteEditorAction.Batch ->
+                action.actions.filterIsInstance<NoteEditorAction.Edit>().fold(NoteReduction(blocks)) { done, next ->
+                    val step = reduce(done.blocks, next, newId)
+                    if (step.movesCaret) step.copy(typed = null) else done.copy(blocks = step.blocks)
+                }
+            is NoteEditorAction.Typing -> typing(blocks, action, newId)
+            is NoteEditorAction.Structure -> structure(blocks, action)
+            is NoteEditorAction.Arrangement -> arrangement(blocks, action, newId)
         }
-        return action.actions.fold(NoteReduction(blocks)) { done, next ->
-            val step = reduce(done.blocks, next, newId) ?: return@fold done
-            if (step.movesCaret) step.copy(typed = null) else done.copy(blocks = step.blocks)
-        }
-    }
 
-    fun typing(blocks: List<NoteBlock>, action: NoteEditorAction, newId: () -> String): NoteReduction? =
+    private fun typing(blocks: List<NoteBlock>, action: NoteEditorAction.Typing, newId: () -> String): NoteReduction =
         when (action) {
             is NoteEditorAction.SetRuns -> setRuns(blocks, action)
             is NoteEditorAction.Enter ->
@@ -51,8 +54,7 @@ internal object NoteEditorReducer {
             is NoteEditorAction.BackspaceAtStart -> NoteTyping.backspaceAtStart(blocks, action.blockId, newId).moved()
             is NoteEditorAction.DeleteAtEnd -> NoteTyping.deleteAtEnd(blocks, action.blockId).moved()
             is NoteEditorAction.CommandEnter -> NoteReduction(NoteTyping.commandEnter(blocks, action.blockId))
-            is NoteEditorAction.Paste ->
-                NotePaste.paste(blocks, NoteCaret(action.blockId, action.offset), action.text, newId).moved()
+            is NoteEditorAction.Paste -> paste(blocks, action, newId).moved()
             is NoteEditorAction.ToggleMark -> toggleMark(blocks, action)
             is NoteEditorAction.SetLink -> setLink(blocks, action)
             is NoteEditorAction.ClearFormat -> restyle(blocks, action.blockId) {
@@ -64,10 +66,9 @@ internal object NoteEditorReducer {
             is NoteEditorAction.SetHighlight -> restyle(blocks, action.blockId) {
                 NoteRunStyles.highlight(it, action.start, action.end, action.color?.toDomain())
             }
-            else -> null
         }
 
-    fun structure(blocks: List<NoteBlock>, action: NoteEditorAction, newId: () -> String): NoteReduction? =
+    private fun structure(blocks: List<NoteBlock>, action: NoteEditorAction.Structure): NoteReduction =
         when (action) {
             // A block becomes a page only through the subpage operation.
             is NoteEditorAction.SetType if action.type == NoteEditorBlockType.PAGE -> NoteReduction(blocks)
@@ -80,11 +81,13 @@ internal object NoteEditorReducer {
             is NoteEditorAction.ShiftIndent ->
                 NoteReduction(NoteStructure.shiftIndent(blocks, action.blockIds.toSet(), action.delta))
             is NoteEditorAction.ToggleDone -> NoteReduction(NoteStructure.toggleDone(blocks, action.blockId))
-            else -> arrangement(blocks, action, newId)
         }
 
-    /** The actions that add, move and remove blocks. */
-    private fun arrangement(blocks: List<NoteBlock>, action: NoteEditorAction, newId: () -> String): NoteReduction? =
+    private fun arrangement(
+        blocks: List<NoteBlock>,
+        action: NoteEditorAction.Arrangement,
+        newId: () -> String,
+    ): NoteReduction =
         when (action) {
             is NoteEditorAction.Move ->
                 NoteReduction(
@@ -102,12 +105,20 @@ internal object NoteEditorReducer {
                 newId,
             ).moved()
             NoteEditorAction.TapBelow -> NoteStructure.tapBelow(blocks, newId).moved()
-            else -> null
         }
 
     private fun NoteChange.moved() = NoteReduction(blocks, movesCaret = true, caret = caret)
 
-    /** The typed text; a Markdown prefix at the start of a text block then turns it into its type. */
+    private fun paste(blocks: List<NoteBlock>, action: NoteEditorAction.Paste, newId: () -> String): NoteChange {
+        val start = NoteCaret(action.blockId, action.offset)
+        val end = action.end?.toDomain() ?: return NotePaste.paste(blocks, start, action.text, newId)
+        return NotePaste.replace(blocks, start, end, action.text, newId)
+    }
+
+    /**
+     * The typed text; a Markdown prefix at the start of a text block then turns it into its type, and a closing mark
+     * formats the stretch it ends.
+     */
     private fun setRuns(blocks: List<NoteBlock>, action: NoteEditorAction.SetRuns): NoteReduction {
         val runs = action.runs.map { it.toDomain() }
         val from = action.from?.map { it.toDomain() }
@@ -115,7 +126,10 @@ internal object NoteEditorReducer {
         val merged = if (from == null) runs else NoteMerge.runs(from, runs, now)
         val typed = NoteStructure.setRuns(blocks, action.blockId, merged)
         val prefixed = if (action.appliesPrefix) NoteTyping.applyPrefix(typed, action.blockId) else null
-        return prefixed?.moved()?.copy(typed = typed) ?: NoteReduction(typed)
+        // The cursor counts in the text as it was typed, not in one a change from elsewhere was merged into.
+        val closing = action.closesMarkAt?.takeIf { merged == runs }
+        val marked = prefixed ?: closing?.let { NoteInlineMarks.close(typed, NoteCaret(action.blockId, it)) }
+        return marked?.moved()?.copy(typed = typed) ?: NoteReduction(typed)
     }
 
     /** The runs of [blockId] changed by [change]. */

@@ -68,11 +68,14 @@ sealed interface CalendarAction {
             val overEventId: String?,
         ) : Gesture
 
+        /** A handle dragged by a finger on its day, or an item or its edge by a pointer anywhere. */
+        sealed interface EdgeOrPointerDrag : Gesture
+
         /**
          * The item is dragged to [day] with a pointer: it starts at [rawStart], or keeps its times without one, and
          * lasts as long as it did, past midnight and over days too.
          */
-        data class DragToDay(val itemId: String, val day: String, val rawStart: Int?) : Gesture
+        data class DragToDay(val itemId: String, val day: String, val rawStart: Int?) : EdgeOrPointerDrag
 
         /**
          * An edge is dragged with a pointer to [rawMinutes] of [day], past midnight too; without [rawMinutes] by whole
@@ -83,10 +86,11 @@ sealed interface CalendarAction {
             val edge: CalendarEdge,
             val day: String,
             val rawMinutes: Int?,
-        ) : Gesture
+        ) : EdgeOrPointerDrag
 
         /** A handle is dragged to [rawMinutes]. */
-        data class DragResize(val itemId: String, val edge: CalendarEdge, val rawMinutes: Int) : Gesture
+        data class DragResize(val itemId: String, val edge: CalendarEdge, val rawMinutes: Int) :
+            EdgeOrPointerDrag
 
         /**
          * The finger lifted: [commit] writes the move, otherwise it is dropped. A move of a repeating event first asks
