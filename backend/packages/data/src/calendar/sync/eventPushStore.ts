@@ -42,6 +42,8 @@ const RESTORED_DAY_PUSH_CODE = "restoredDay";
 /** `SERIES_CHANGED_PUSH_CODE` for the restore of a day. */
 export const RESTORED_DAY_REFUSED_PUSH_CODE = "restoredDayRefused";
 
+const RESTORED_DAY_PUSH_CODES = [RESTORED_DAY_PUSH_CODE, RESTORED_DAY_REFUSED_PUSH_CODE] as const;
+
 /** The codes of a push of one day that the provider refused, whose attempts count for one version of the series. */
 const REFUSED_DAY_PUSH_CODES = [SERIES_CHANGED_PUSH_CODE, RESTORED_DAY_REFUSED_PUSH_CODE] as const;
 
@@ -50,27 +52,38 @@ const SERIES_WAITING_PUSH_CODES = [...REFUSED_DAY_PUSH_CODES, RESTORED_DAY_PUSH_
 
 /**
  * Records a local change for the provider: a new row, or the next revision of an existing one, `pending` with no
- * attempts. Runs in the Event write's transaction, which holds the Event's row lock. `restoresDay`: the write restored
- * an occurrence of a series from the trash. Returns the new revision.
+ * attempts. Runs in the Event write's transaction, which holds the Event's row lock. `dayAct`: the write restored an
+ * occurrence of a series from the trash, or cancelled one. The cancellation of a restore that still waits is a push of
+ * a day the series may lack, as a refused one is. Returns the new revision.
  */
 export async function recordEventPushIntent(
   client: Queryable,
   eventItemId: string,
   operation: CalendarEventPushOperation,
-  { restoresDay = false }: { restoresDay?: boolean } = {},
+  dayAct: "restored" | "cancelled" | null = null,
 ): Promise<number> {
   const { rows } = await client.query<{ desired_revision: string }>(
     `INSERT INTO calendar_event_push_state (event_item_id, operation, last_error_code)
-     VALUES ($1, $2, CASE WHEN $3 THEN $4 END)
+     VALUES ($1, $2, CASE WHEN $3 = 'restored' THEN $4 END)
      ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
        operation = EXCLUDED.operation, desired_revision = calendar_event_push_state.desired_revision + 1,
        last_error_code = CASE
-         WHEN $3 THEN $4
+         WHEN $3 = 'restored' THEN $4
+         WHEN $3 = 'cancelled' AND calendar_event_push_state.status = 'pending'
+              AND calendar_event_push_state.last_error_code = ANY($6::text[]) THEN $7
          WHEN calendar_event_push_state.status = 'pending' AND calendar_event_push_state.last_error_code = ANY($5::text[])
            THEN calendar_event_push_state.last_error_code END,
        status = 'pending', attempts = 0, updated_at = now()
      RETURNING desired_revision`,
-    [eventItemId, operation, restoresDay, RESTORED_DAY_PUSH_CODE, SERIES_WAITING_PUSH_CODES],
+    [
+      eventItemId,
+      operation,
+      dayAct,
+      RESTORED_DAY_PUSH_CODE,
+      SERIES_WAITING_PUSH_CODES,
+      RESTORED_DAY_PUSH_CODES,
+      SERIES_CHANGED_PUSH_CODE,
+    ],
   );
   const revision = rows[0]?.desired_revision;
   if (revision === undefined) throw new Error("The calendar event push upsert returned no row");
@@ -218,7 +231,7 @@ export async function recordEventPushRefusal(
       eventItemId,
       desiredRevision,
       REFUSED_DAY_PUSH_CODES,
-      [RESTORED_DAY_PUSH_CODE, RESTORED_DAY_REFUSED_PUSH_CODE],
+      RESTORED_DAY_PUSH_CODES,
       RESTORED_DAY_REFUSED_PUSH_CODE,
       SERIES_CHANGED_PUSH_CODE,
     ],

@@ -1371,6 +1371,33 @@ describe("the page of an occurrence of a synced series", () => {
       expect(await overwrittenNotifications()).toMatchObject([{ source_id: pageId }]);
     });
 
+    it.each([
+      { state: "before its first push", refuse: async () => undefined },
+      {
+        state: "after a refusal",
+        refuse: async (pageId: string, fake: FakeCalendarProvider) => {
+          expect(await refusedPush(pageId, fake)).toEqual(WAITS);
+        },
+      },
+    ])("sends nothing for a restore cancelled again $state, as the series still lacks the day", async ({ refuse }) => {
+      const fake = provider();
+      const { accountId, pageId } = await seriesAndPage(fake);
+      await trash(pageId);
+      await runPush(pageId, fake);
+      await runPass(accountId, fake);
+      const sent = writeCount(fake);
+      await restore(pageId);
+      await refuse(pageId, fake);
+      await trash(pageId);
+
+      expect(await runPush(pageId, fake)).toEqual({ kind: "nothing" });
+
+      expect(writeCount(fake)).toBe(sent);
+      expect(await pushState(pageId)).toMatchObject({ status: "sent" });
+      expect(fake.event("family", "weekly").fields.exceptionDates).toEqual(["2026-12-04T08:00"]);
+      expect(await overwrittenNotifications()).toEqual([]);
+    });
+
     it("does not count the provider's failures before the first refusal", async () => {
       const fake = provider();
       const { pageId } = await seriesAndPage(fake);

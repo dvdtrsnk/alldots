@@ -101,8 +101,9 @@ async function recordEventPush(
   } else {
     operation = context.remoteCalendarItemId === target.calendarItemId ? "update" : "move";
   }
-  const restoresDay = restored && event.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined;
-  await recordEventPushIntent(client, event.id, operation, { restoresDay });
+  const act = trashed ? "cancelled" : restored ? "restored" : null;
+  const isDay = event.properties[EVENT_SERIES_ID_PROPERTY_KEY] !== undefined;
+  await recordEventPushIntent(client, event.id, operation, isDay ? act : null);
   await enqueueCalendarEventPush(client, event.id);
 }
 
