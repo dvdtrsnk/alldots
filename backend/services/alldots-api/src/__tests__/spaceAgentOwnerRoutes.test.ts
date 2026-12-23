@@ -795,6 +795,8 @@ describe("an agent's trash of an event and delete of its calendar edge", () => {
     "holds nothing of the event while its refusal of $operation waits for a change of the membership",
     async ({ operation }) => {
       const eventId = await attachOwn(space.editor);
+      const input = await inputOf(space.id, operation, eventId);
+      const run = await startRun(space.id, projectItemId);
       const change = await admin.connect();
       try {
         await change.query("BEGIN");
@@ -802,7 +804,10 @@ describe("an agent's trash of an event and delete of its calendar edge", () => {
           space.id,
           space.editor.userId,
         ]);
-        const asking = ask(space.id, projectItemId, operation, eventId);
+        const refused = expect(agentInvoke(space.id, run, operation, input)).rejects.toMatchObject({
+          status: 403,
+          code: "calendar_binding_read_only",
+        });
         try {
           await waitForBackendBlockedBy(admin, await backendPid(change));
           const free = await admin.query("SELECT 1 FROM items WHERE id = $1 FOR UPDATE SKIP LOCKED", [eventId]);
@@ -811,10 +816,11 @@ describe("an agent's trash of an event and delete of its calendar edge", () => {
           await change.query("ROLLBACK");
         }
 
-        expect((await asking).error).toMatchObject({ status: 403, code: "calendar_binding_read_only" });
+        await refused;
       } finally {
         change.release();
       }
+      await runInTenant(space.id, () => finishAgentRun(pool, run.id, "done", "Asked"));
     },
   );
 
