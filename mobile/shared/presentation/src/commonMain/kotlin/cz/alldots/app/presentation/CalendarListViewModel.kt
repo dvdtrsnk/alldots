@@ -120,9 +120,10 @@ class CalendarListViewModel internal constructor(
         run { edits.edit(calendar, action.toEdit(calendar)) }
     }
 
+    /** Reads the list. A write under way does it itself once it is answered; reading now would cancel it. */
     private fun load() {
+        if (isWriting) return
         job?.cancel()
-        isWriting = false
         if (infos.isEmpty()) update { it.copy(phase = CalendarListPhase.LOADING, failure = null) }
         job = viewModelScope.launch {
             val result = guarded { repository.calendars() }
@@ -147,10 +148,7 @@ class CalendarListViewModel internal constructor(
         if (job?.isActive != true) load()
     }
 
-    /**
-     * The space is gone: its calendars leave the list at once, and the list is read again without them. A write under
-     * way goes on and reads the list itself once it is answered; reading now would cancel it.
-     */
+    /** The space is gone: its calendars leave the list at once, and the list is read again without them. */
     private fun dropSpace(spaceId: String) {
         val owner = Tenant.Space(spaceId)
         if (infos.none { it.tenant == owner }) return
@@ -162,7 +160,7 @@ class CalendarListViewModel internal constructor(
                 detailId = it.detailId?.takeIf { id -> infos.withId(writes.idOf(id)) != null },
             )
         }
-        if (!isWriting) load()
+        load()
     }
 
     private fun show(calendars: List<CalendarInfo>, known: List<InternetAccount>?) {

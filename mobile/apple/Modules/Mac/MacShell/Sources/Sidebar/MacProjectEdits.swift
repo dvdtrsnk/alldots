@@ -126,11 +126,26 @@ private extension MacProjectEdits {
     }
 
     /// The first state that `matches`; nil when it did not come in time, which the person is told, or the edit ended.
-    /// Silence is no failure: once the change `isSent` it may still go through, and before that nothing was changed.
+    /// Silence is no failure: once the change `isSent` it may still go through, so it is waited for after the person
+    /// was told, since letting go of the model would cancel it; before that nothing was changed.
     func reached(
         of model: any ItemScreenModel,
         over window: NSWindow?,
         isSent: Bool = false,
+        where matches: @escaping @MainActor @Sendable (ItemState) -> Bool
+    ) async -> ItemState? {
+        let state = await next(of: model, within: patience, where: matches)
+        guard state == nil, !Task.isCancelled else { return state }
+        await tellUnanswered(isSent: isSent, over: window)
+        guard isSent, !Task.isCancelled else { return nil }
+        return await next(of: model, where: matches)
+    }
+
+    /// The first state of `model` that `matches`, the one it has now included; nil when `time` ran out before it or the
+    /// edit ended.
+    func next(
+        of model: any ItemScreenModel,
+        within time: Duration? = nil,
         where matches: @escaping @MainActor @Sendable (ItemState) -> Bool
     ) async -> ItemState? {
         if matches(model.state) { return model.state }
@@ -138,17 +153,17 @@ private extension MacProjectEdits {
             for await state in model.states() where matches(state) { return state }
             return nil
         }
-        let timer = Task { [patience] in
-            try? await Task.sleep(for: patience)
-            reading.cancel()
+        let timer = time.map { time in
+            Task {
+                try? await Task.sleep(for: time)
+                reading.cancel()
+            }
         }
-        defer { timer.cancel() }
+        defer { timer?.cancel() }
         let state = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
         guard state == nil, !Task.isCancelled else { return state }
         // It may have come as the time ran out.
-        if matches(model.state) { return model.state }
-        await tellUnanswered(isSent: isSent, over: window)
-        return nil
+        return matches(model.state) ? model.state : nil
     }
 }
 

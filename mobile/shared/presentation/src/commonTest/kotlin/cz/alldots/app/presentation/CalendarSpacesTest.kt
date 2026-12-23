@@ -522,6 +522,24 @@ class CalendarSpacesTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `asking for the list again while a calendar is added still opens the new one`() = runTest(dispatcher) {
+        val vm = listModel()
+        val gate = CompletableDeferred<Unit>()
+        catalog.writeGate = gate
+        vm.onAction(CalendarListAction.Add("Job"))
+        runCurrent()
+
+        vm.onAction(CalendarListAction.Retry)
+        runCurrent()
+        assertTrue(vm.state.value.busy)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals("new-cal", vm.state.value.detailId)
+        assertFalse(vm.state.value.busy)
+        vm.close()
+    }
+
     @Test fun `a space lost while the list is read after a change does not come back with that read`() =
         runTest(dispatcher) {
             val vm = listModel()

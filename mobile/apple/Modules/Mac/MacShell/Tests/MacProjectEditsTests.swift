@@ -11,6 +11,8 @@ final class MacProjectEditsTests: XCTestCase {
     private let failure = ItemWriteFailure(propertyKey: nil, kind: .rejected)
     private var alerts: [MacAlert] = []
     private var isConfirming = true
+    /// The model of an edit, which only the edit keeps.
+    private weak var written: ScriptedItemScreenModel?
 
     // MARK: - Writes
     func testRenamingAndPinningWriteTheProjectAndTellNothing() async throws {
@@ -112,6 +114,27 @@ final class MacProjectEditsTests: XCTestCase {
             try await wait { alerts.last?.message == message }
             try await wait { model.actions == [.deletion(.request), last] }
         }
+    }
+
+    func testASlowWriteKeepsItsModelAndTellsWhenItFailsLate() async throws {
+        let models = ScriptedScreenModelFactory()
+        models.item = { [self] _, _ in
+            let model = ScriptedItemScreenModel(state: ItemState(phase: .content, saving: true))
+            written = model
+            return model
+        }
+        let edits = MacProjectEdits(models: models, patience: .milliseconds(20)) { [self] alert, _ in
+            alerts.append(alert)
+            return true
+        }
+        edits.rename("p", to: "New")
+        try await wait { alerts.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertNotNil(written, "Letting go of the model would cancel the write")
+        written?.publish(ItemState(phase: .content, writeFailure: failure))
+        try await wait { alerts.count == 2 }
+        XCTAssertEqual(alerts.last?.message, FailureKind?.some(.rejected).macMessage)
+        try await wait { written == nil }
     }
 
     func testTheEndOfTheSessionStopsTheEditsAndTellsNothing() async throws {

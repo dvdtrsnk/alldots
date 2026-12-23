@@ -62,6 +62,20 @@ class NoteRangesTest {
         assertEquals(listOf("Al", "Sub", "pha", "Beta", "Gamma"), behind.blocks.map { it.plainText })
     }
 
+    @Test fun `a stretch dropped further along the caption of a page it takes away stays where it was`() {
+        val sub = block("", "Su", PageBlockType.PAGE, pageId = "sub")
+        fun move(from: NoteCaret, vararg taken: NoteBlock): NoteChange {
+            val stretch = NoteStretch(from, NoteCaret("p", 2))
+            return NoteRanges.move(note, stretch, NoteCaret("p", 3), taken.toList(), TestIds().newId)
+        }
+
+        val fromAbove = move(NoteCaret("a", 2), block("", "pha"), sub)
+        assertEquals(listOf("Alpha", "Su"), fromAbove.blocks.take(2).map { it.plainText })
+        assertEquals(listOf("sub"), fromAbove.blocks.mapNotNull { it.pageId })
+        val inCaption = move(NoteCaret("p", 0), sub)
+        assertEquals(listOf("sub"), inCaption.blocks.mapNotNull { it.pageId })
+    }
+
     @Test fun `typing over a selection keeps the formatting around it`() {
         val bold = NoteBlock("a", PageBlockType.TEXT, runs = listOf(InlineRun("one "), InlineRun("two", bold = true)))
         val change = replace(NoteCaret("a", 1), NoteCaret("a", 5), block("x", "!"), blocks = listOf(bold))

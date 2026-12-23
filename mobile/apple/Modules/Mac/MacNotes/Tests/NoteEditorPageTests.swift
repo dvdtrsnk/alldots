@@ -250,3 +250,52 @@ final class NoteEditorPageTests: XCTestCase {
         }
     }
 }
+
+// MARK: - New subpages of a page read anew
+extension NoteEditorPageTests {
+
+    func testWhatIsTypedIsTheTitleWhenThePageReadAnewShowsBeforeTheSubpageOpens() {
+        let old = NoteEditorBlock(id: "p", type: .page, pageId: "old")
+        let model = model([old, line])
+        let note = NoteEditorFixture(model: model)
+        publish(model, to: note) { $0.working = true }
+        note.editor.typedAhead = NoteTypedAhead(blockId: "a", pageIds: ["old"])
+        note.type("Trip")
+        publish(model, to: note) {
+            $0.working = false
+            // The page also got a line from another device, so the place of the subpage tells nothing.
+            $0.blocks = [
+                NoteEditorBlock(id: "n0", type: .page, pageId: "old"), NoteEditorBlock(id: "n1", type: .text),
+                NoteEditorBlock(id: "n2", type: .page, pageId: "new")
+            ]
+        }
+        note.editor.handle(.openPage(pageId: "new", title: "", focusTitle: true))
+        XCTAssertEqual(NoteTitleStart.typed.removeValue(forKey: "new"), "Trip")
+    }
+
+    func testWhatWasTypedGoesIntoTheLineOfAPageReadAnewWithoutTheSubpage() async throws {
+        let old = NoteEditorBlock(id: "p", type: .page, pageId: "old")
+        let model = model([old, line])
+        let note = NoteEditorFixture(model: model)
+        publish(model, to: note) { $0.working = true }
+        note.editor.typedAhead = NoteTypedAhead(blockId: "a", pageIds: ["old"])
+        note.type("Trip")
+        // The page is read anew first, and the making ends after it.
+        publish(model, to: note) {
+            $0.blocks = [
+                NoteEditorBlock(id: "n0", type: .page, pageId: "old"), NoteEditorBlock(id: "n1", type: .text)
+            ]
+        }
+        publish(model, to: note) {
+            $0.working = false
+            $0.problem = .reloaded
+        }
+        XCTAssertNil(note.editor.typedAhead)
+        let start = NoteEditorCaret(blockId: "n1", offset: 0)
+        let typed = NoteEditorAction.typing(.replaceRange(
+            start: start, end: start, blocks: [NoteFragment.block(.text, [NoteEditorRun("Trip")])]
+        ))
+        for _ in 0..<100 where model.actions.last != typed { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.actions.last, typed)
+    }
+}

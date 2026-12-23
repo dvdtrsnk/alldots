@@ -73,7 +73,7 @@ let project = Project(
             ],
             // The icon is the iPhone app's.
             resources: ["Resources/**", "../App/Resources/AppIcon.icon"],
-            scripts: [AlldotsProject.kotlinFrameworkScript(.embed)],
+            scripts: [AlldotsProject.kotlinFrameworkScript(.embed), AlldotsProject.localNetworkingInDebugScript],
             dependencies: [
                 .project(target: "CoreKit", path: "../../Modules/Core/CoreKit"),
                 .project(target: "Dependencies", path: "../../Modules/Core/Dependencies"),

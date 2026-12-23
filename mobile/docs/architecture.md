@@ -867,8 +867,9 @@ the app on its stored choice.
 The UI tests pass the first two sets to the app they launch (`launchSignedIn()` and `launchSignedOut()` in
 `apple/Projects/App/UITests/AppLaunch.swift`), reading the server's values from their own environment, which
 `check-changed.mjs` and `verify` fill from the test server (`ui-test-server.mjs`, [verify.md](verify.md)). The
-Debug build's Info.plist allows plain HTTP to the local network (`NSAllowsLocalNetworking`), which a build phase
-of the app target adds to the built plist; the Release plist is the one `Project.swift` declares.
+Info.plist of a Debug build of either app allows plain HTTP to the local network (`NSAllowsLocalNetworking`), which a
+build phase of the app target (`AlldotsProject.localNetworkingInDebugScript`) adds to the built plist; the Release plist
+is the one `Project.swift` declares.
 
 ## iOS and macOS
 

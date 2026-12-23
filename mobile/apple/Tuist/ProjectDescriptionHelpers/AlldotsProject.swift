@@ -118,6 +118,24 @@ extension AlldotsProject {
     public static let kotlinFrameworkScriptSettings: SettingsDictionary = ["ENABLE_USER_SCRIPT_SANDBOXING": "NO"]
 }
 
+// MARK: - Local networking
+extension AlldotsProject {
+    /// A phase of an app target. The one Info.plist is shared by both configurations, so the Debug build gets the
+    /// exception for plain HTTP to this machine's loopback, which a test server or a preview backend on it needs, from a
+    /// phase that edits the built plist; a Release build keeps the plist its `Project.swift` declares.
+    public static let localNetworkingInDebugScript: TargetScript = .post(
+        script: """
+        [ "$CONFIGURATION" = "Debug" ] || exit 0
+        plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+        /usr/libexec/PlistBuddy -c "Delete :NSAppTransportSecurity" "$plist" 2>/dev/null || true
+        /usr/libexec/PlistBuddy -c "Add :NSAppTransportSecurity:NSAllowsLocalNetworking bool true" "$plist"
+        """,
+        name: "Allow local networking in Debug",
+        inputPaths: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"],
+        basedOnDependencyAnalysis: false
+    )
+}
+
 // MARK: - Private
 extension AlldotsProject {
     private static func projectSettings(mobileRoot: String, loadsKotlinFramework: Bool) -> Settings {

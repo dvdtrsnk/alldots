@@ -135,18 +135,23 @@ extension NoteEditor {
     func makeSubpage(_ blockId: String) {
         guard !state.working else { return }
         let isEmpty = state.blocks.first { $0.id == blockId }?.length == 0
+        let pageIds = Set(state.blocks.compactMap(\.pageId))
         send(.blocks(.makeSubpage(blockId: blockId)))
-        typedAhead = isEmpty && store.currentState.working ? NoteTypedAhead(blockId: blockId) : nil
+        let isMaking = isEmpty && store.currentState.working
+        typedAhead = isMaking ? NoteTypedAhead(blockId: blockId, pageIds: pageIds) : nil
     }
 
     /// The making ended. What was typed for the title goes into the line when no subpage came of it; the title of a
     /// subpage takes it in `handle(_:)`, which can come after this state.
     func returnTypedAhead(in state: NoteEditorState) {
         guard let typed = typedAhead, !state.working else { return }
-        let type = state.blocks.first { $0.id == typed.blockId }?.type
-        guard type != .page else { return }
+        let pages = state.blocks.filter { $0.type == .page }
+        let isMade = pages.contains { block in
+            block.id == typed.blockId || block.pageId.map { !typed.pageIds.contains($0) } == true
+        }
+        guard !isMade else { return }
         typedAhead = nil
-        guard type != nil, !typed.text.isEmpty else { return }
+        guard state.blocks.contains(where: { $0.id == typed.blockId }), !typed.text.isEmpty else { return }
         let start = NoteEditorCaret(blockId: typed.blockId, offset: 0)
         let line = NoteFragment.block(.text, [NoteEditorRun(typed.text)])
         // The state that tells it is only being taken now.

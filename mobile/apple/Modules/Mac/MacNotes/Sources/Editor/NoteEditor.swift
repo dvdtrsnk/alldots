@@ -189,15 +189,22 @@ extension NoteEditor {
         }
     }
 
-    /// Finds the closed toggles and the selected blocks among `blocks`: by their ids, or by their place and text when
-    /// the page was read anew, as after a line was made a subpage. A selection whose blocks are gone ends.
+    /// Finds the closed toggles, the selected blocks and the line a subpage is being made of among `blocks`: by their
+    /// ids, or by their place and text when the page was read anew, as after a line was made a subpage. A selection
+    /// whose blocks are gone ends.
     private func keepPlaces(in blocks: [NoteEditorBlock]) {
         let old = shownBlocks
         shownBlocks = blocks
         let ids = Set(blocks.map(\.id))
         let isSelected = blockSelection.map { ids.isSuperset(of: [$0.anchor, $0.head]) } ?? true
-        guard !isSelected || !folded.isSubset(of: ids) else { return }
+        let isMakingFound = typedAhead.map { ids.contains($0.blockId) } ?? true
+        guard !isSelected || !isMakingFound || !folded.isSubset(of: ids) else { return }
         let renamed = NoteBlockMatch.renamed(from: old, to: blocks)
+        // A block the note already had is another line, not this one with a new id.
+        if !isMakingFound, let line = typedAhead.flatMap({ renamed[$0.blockId] }),
+           !old.contains(where: { $0.id == line }) {
+            typedAhead?.blockId = line
+        }
         folded = Set(folded.compactMap { renamed[$0] })
         if let selection = blockSelection {
             let anchor = renamed[selection.anchor]
