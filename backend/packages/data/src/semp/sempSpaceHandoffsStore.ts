@@ -77,17 +77,17 @@ export async function insertSpaceHandoff(
   return requireSingleRow(rows, "semp_space_handoffs row").id;
 }
 
-/** `false` when the hand-off is no longer `starting`: its run was already reported, or its thread is gone. */
+/** Leaves a hand-off that is no longer `starting` as it is: its run was already reported, or its thread is gone. */
 export async function markSpaceHandoffRunning(
   client: PoolClient,
   handoffId: string,
   agentRunId: string,
-): Promise<boolean> {
+): Promise<void> {
   const { rowCount } = await client.query(
     "UPDATE semp_space_handoffs SET state = 'running', agent_run_id = $2 WHERE id = $1 AND state = 'starting'",
     [handoffId, agentRunId],
   );
-  return rowCount === 1;
+  if (rowCount === 0) logger.info({ handoffId, agentRunId }, "A space hand-off ended before its run was stored");
 }
 
 /** Removes the record of a hand-off that started no run. */
@@ -111,6 +111,21 @@ export async function getSpaceHandoffOfThread(
   return rows[0] ? mapRow(rows[0]) : null;
 }
 
+/** Whether the turn of the thread's latest reply handed work to a space; a hand-off is made while its reply runs. */
+export async function latestReplyHandedOff(
+  client: PoolClient,
+  threadId: string,
+  replyMessageId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ handed_off: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM semp_space_handoffs h JOIN semp_messages m ON m.thread_id = h.thread_id
+        WHERE h.thread_id = $1 AND m.id = $2 AND h.created_at >= m.created_at) AS handed_off`,
+    [threadId, replyMessageId],
+  );
+  return requireSingleRow(rows, "reading the hand-offs of a Semp reply").handed_off;
+}
+
 /** Newest first. */
 export async function listSpaceHandoffsOfThread(
   client: Pool | PoolClient,
@@ -126,8 +141,8 @@ export async function listSpaceHandoffsOfThread(
 }
 
 /**
- * The thread to report an open hand-off of `spaceTenantId` to, locked; `null` when there is none. A deletion of the
- * thread takes the thread before its hand-offs, so a report does the same.
+ * The thread to report an open hand-off of `spaceTenantId` to, locked; `null` when there is none. The lock is the one
+ * every message insert takes, so two reports of a hand-off run one after the other.
  */
 export async function lockThreadOfOpenSpaceHandoff(
   client: PoolClient,

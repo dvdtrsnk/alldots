@@ -34,7 +34,7 @@ import {
   type SpaceHandoffState,
 } from "./sempSpaceHandoffsStore.js";
 
-export const SPACE_HANDOFF_TASK_MAX_LENGTH = 4000;
+const SPACE_HANDOFF_TASK_MAX_LENGTH = 4000;
 
 const SPACE_HANDOFF_LIST_LIMIT = 10;
 
@@ -149,8 +149,8 @@ function startRunInSpace(
   handoffId: string,
   { spaceId, projectItemId, task }: SpaceAgentRunStartArgs,
 ): Promise<string | null> {
-  // An ownership transfer locks every membership of the space in user id order, while this transaction holds the
-  // owner's before the others, so the two can deadlock.
+  // An ownership transfer locks the memberships of the old and the new owner in user id order, while this transaction
+  // holds the owner's before the others, so the two can deadlock.
   return retryingTransientConflicts(() =>
     inOwnedSpace(pool, spaceId, userId, async (client) => {
       const project = await findProjectVisibleToPerson(client, projectItemId);
@@ -176,21 +176,21 @@ function startRunInSpace(
 }
 
 /**
- * After a start that threw: a lost connection can hide a commit, so the record goes only when the space holds no run of
- * it. A failure here is logged, because the start's own error is the one to report.
+ * After a start that threw: a lost connection can hide a commit, so the run of the hand-off is returned when the space
+ * holds one, and the record is removed when it holds none. `null` also when that could not be read; the start's own
+ * error is the one to report, so a failure here is logged.
  */
-async function dropUnstartedHandoff(pool: Pool, userId: string, handoffId: string, spaceId: string): Promise<void> {
+async function recoverStart(pool: Pool, userId: string, handoffId: string, spaceId: string): Promise<string | null> {
   try {
-    const started = await inOwnedSpace(
-      pool,
-      spaceId,
-      userId,
-      async (client) => (await getAgentRunsOfHandoffs(client, [handoffId])).size > 0,
-    );
-    if (started === false) await withTransaction(pool, (client) => deleteStartingSpaceHandoff(client, handoffId));
+    const runs = await inOwnedSpace(pool, spaceId, userId, (client) => getAgentRunsOfHandoffs(client, [handoffId]));
+    if (runs === null) return null;
+    const run = runs.get(handoffId);
+    if (run) return run.id;
+    await withTransaction(pool, (client) => deleteStartingSpaceHandoff(client, handoffId));
   } catch (error) {
-    logger.error({ handoffId, errorName: errorName(error) }, "Could not remove a space hand-off that did not start");
+    logger.error({ handoffId, errorName: errorName(error) }, "Could not settle a space hand-off whose start failed");
   }
+  return null;
 }
 
 /**
@@ -218,8 +218,8 @@ export function createSpaceAgentRunStartTool(pool: Pool): SpaceHandoffTool {
     try {
       agentRunId = await startRunInSpace(pool, userId, handoffId, parsed.data);
     } catch (error) {
-      await dropUnstartedHandoff(pool, userId, handoffId, spaceId);
-      throw error;
+      agentRunId = await recoverStart(pool, userId, handoffId, spaceId);
+      if (agentRunId === null) throw error;
     }
     if (agentRunId === null) {
       await withTransaction(pool, (client) => deleteStartingSpaceHandoff(client, handoffId));

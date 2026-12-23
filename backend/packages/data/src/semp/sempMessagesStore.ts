@@ -14,6 +14,7 @@ import { sempMessageSearchVectorSql } from "./sempMessageSearch.js";
 import type { SempReplySummary } from "./sempReplySummary.js";
 import type { AgentRunErrorCode } from "../agentRuns/agentRunErrorCodes.js";
 import { parseSempReplyErrorCode, type SempReplyErrorParams } from "./sempReplyErrors.js";
+import { latestReplyHandedOff } from "./sempSpaceHandoffsStore.js";
 
 // A fixed SQL fragment; no caller input is interpolated.
 const MESSAGE_TOKEN = `jsonb_build_object('id', id, 'role', role, 'text', text, 'status', status,
@@ -295,8 +296,9 @@ interface LockedReply {
 
 /**
  * Takes the thread's row lock (which every message insert takes), then the message's, and reads whether it is the
- * latest message (`created_at`, `id`); that cannot change until the transaction ends. Not visible in the tenant
- * scope is `NotFoundError`, as for a missing id.
+ * latest message (`created_at`, `id`); that cannot change until the transaction ends. The message that reports a
+ * hand-off does not count, because it arrives whenever the space's run ends and answers no turn. Not visible in the
+ * tenant scope is `NotFoundError`, as for a missing id.
  *
  * A reply queues a turn, so an item thread first passes `guardInboxThreadSend`, which locks the Inbox source and
  * proposal cards and refuses a decided proposal with `ProposalLockedError`. It runs before the thread lock, the
@@ -314,6 +316,7 @@ async function lockSempReply(client: PoolClient, threadId: string, messageId: st
     `SELECT m.role, m.status, m.reply_to_message_id, m.attempt, m.steps, m.changes, m.agent_run_id, m.event_from_id,
             m.event_to_id,
             m.id = (SELECT l.id FROM semp_messages l WHERE l.thread_id = m.thread_id
+                       AND (l.system_key IS NULL OR l.system_key NOT LIKE 'handoff.outcome.%')
                      ORDER BY l.created_at DESC, l.id DESC LIMIT 1) AS is_latest
        FROM semp_messages m WHERE m.thread_id = $1 AND m.id = $2 FOR UPDATE OF m`,
     [threadId, messageId],
@@ -413,7 +416,7 @@ async function sempReplyWroteOrAsked(
  * failing check raises `SempRegenerateRefusedError`:
  *
  * 1. `regenerate_not_latest`: not the latest message, not a `done` assistant reply, or no run range to hide.
- * 2. `regenerate_after_writes`: the turn wrote or asked to (`sempReplyWroteOrAsked`).
+ * 2. `regenerate_after_writes`: the turn wrote or asked to (`sempReplyWroteOrAsked`), or handed work to a space.
  * 3. `regenerate_after_compaction`: a later `compaction` event already folded the reply into a checkpoint.
  *
  * The new turn is enqueued in the same transaction. `replacedBy` is part of `getSempMessageToken`, so a live
@@ -438,7 +441,13 @@ export async function regenerateSempReply(
   const { agent_run_id: runId, event_from_id: fromId, event_to_id: toId } = message;
   if (status !== "done" || runId === null || fromId === null || toId === null) throw refuse("regenerate_not_latest");
   if (
-    await sempReplyWroteOrAsked(client, { ...message, agent_run_id: runId, event_from_id: fromId, event_to_id: toId })
+    (await sempReplyWroteOrAsked(client, {
+      ...message,
+      agent_run_id: runId,
+      event_from_id: fromId,
+      event_to_id: toId,
+    })) ||
+    (await latestReplyHandedOff(client, threadId, messageId))
   ) {
     throw refuse("regenerate_after_writes");
   }

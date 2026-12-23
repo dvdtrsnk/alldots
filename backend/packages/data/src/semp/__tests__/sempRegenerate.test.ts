@@ -17,9 +17,12 @@ import {
   claimSempMessage,
   finishSempMessageTurn,
   getSempMessageToken,
+  insertHandoffOutcomeSystemMessage,
   regenerateSempReply,
+  retrySempReply,
   startSempMessageTurn,
 } from "../sempMessagesStore.js";
+import { insertSpaceHandoff } from "../sempSpaceHandoffsStore.js";
 import {
   assistantEvent,
   createFixtureItem,
@@ -96,6 +99,29 @@ async function playAnswer(text: string, reuse: { threadId?: string; runId?: stri
   return turn;
 }
 
+function handOff(threadId: string): Promise<string> {
+  return runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, (client) =>
+      insertSpaceHandoff(client, { threadId, spaceTenantId: randomUUID(), projectItemId: randomUUID() }),
+    ),
+  );
+}
+
+function reportHandoff(threadId: string, agentRunId: string): Promise<void> {
+  return runInTenant(setup.tenant, () =>
+    withTransaction(setup.runtime, (client) =>
+      insertHandoffOutcomeSystemMessage(client, threadId, "done", {
+        spaceId: randomUUID(),
+        spaceName: "Household",
+        projectItemId: randomUUID(),
+        projectName: "Garden",
+        agentRunId,
+        result: "Watered",
+      }),
+    ),
+  );
+}
+
 async function playQueued(
   threadId: string,
   messageId: string,
@@ -146,6 +172,22 @@ describe("regenerating a Semp reply (issue gh-1930)", () => {
   afterAll(async () => {
     await setup?.runtime.end();
     await setup?.admin.end();
+  });
+
+  it("keeps the retry of a failed reply when a hand-off is reported after it", async () => {
+    const turn = await playTurn(setup, answerOf("half an answer"));
+    await finishPlayedTurn(setup, turn, "error");
+    await reportHandoff(turn.threadId, randomUUID());
+
+    const retried = await runInTenant(setup.tenant, () =>
+      withTransaction(setup.runtime, (client) => retrySempReply(client, turn.threadId, turn.messageId)),
+    );
+
+    expect((await readThread(turn.threadId)).at(-1)).toMatchObject({
+      id: retried.messageId,
+      status: "queued",
+      attempt: 2,
+    });
   });
 
   describe("the replacement", () => {
@@ -342,6 +384,17 @@ describe("regenerating a Semp reply (issue gh-1930)", () => {
       await finishPlayedTurn(setup, turn, "done");
 
       await expectRefused(turn.threadId, turn.messageId, "regenerate_after_writes");
+    });
+
+    it("refuses a reply whose turn handed work to a space, but not a later one that handed over nothing", async () => {
+      const turn = await playAnswer("handed over");
+      await handOff(turn.threadId);
+
+      await expectRefused(turn.threadId, turn.messageId, "regenerate_after_writes");
+
+      const later = await playAnswer("something else", { threadId: turn.threadId, runId: turn.runId });
+      await reportHandoff(turn.threadId, randomUUID());
+      expect((await regenerate(later.threadId, later.messageId)).messageId).toEqual(expect.any(String));
     });
 
     it("refuses a reply stored without its list of changes, because it is not known to have made none", async () => {

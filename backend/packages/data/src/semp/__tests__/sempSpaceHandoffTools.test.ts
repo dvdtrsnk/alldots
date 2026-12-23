@@ -24,6 +24,7 @@ import { createSpace } from "../../tenancy/createSpace.js";
 import { setMembershipRole } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
 import { transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
+import { setAppModulesForTest } from "../../testSupport/appModuleFixtures.js";
 import { holdTransaction } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
@@ -209,6 +210,14 @@ async function messagesOf(threadId: string): Promise<{ role: string; system_key:
   return rows;
 }
 
+/** The hand-off messages of every tenant. */
+async function outcomeCount(): Promise<number> {
+  const { rows } = await admin.query<{ n: number }>(
+    "SELECT count(*)::int AS n FROM semp_messages WHERE system_key LIKE 'handoff.%'",
+  );
+  return rows[0]?.n ?? 0;
+}
+
 const finish = (agentRunId: string, result: string | null) =>
   inTenant(spaceId, () => finishAgentRun(pool, agentRunId, "done", result));
 
@@ -257,6 +266,32 @@ describe("space.project.list", () => {
     });
     expect(answer.result).not.toContain(trashed);
     expect(answer.result).not.toContain(foreignProject);
+  });
+
+  it("leaves out the system project of an app module the space has switched off, which start refuses", async () => {
+    // Raw SQL: no space is seeded with an app module's system project.
+    const own = await admin.query(
+      "UPDATE databases SET owner_project_item_id = $2 WHERE tenant_id = $1 AND owner_module_id = 'transcripts'",
+      [spaceId, project],
+    );
+    expect(own.rowCount).toBe(1);
+    const chat = await chatRunOf(owner);
+    const listed = async () => (await call(createSpaceProjectListTool, owner.tenantId, chat.runId, {})).result;
+    try {
+      await setAppModulesForTest(pool, spaceId, { transcripts: false });
+      expect(await listed()).not.toContain(project);
+      expect(await start(chat)).toEqual(REFUSED);
+      expect(await runsOfSpaces()).toEqual([]);
+
+      await setAppModulesForTest(pool, spaceId, { transcripts: true });
+      expect(await listed()).toContain(project);
+      await started(chat);
+    } finally {
+      await admin.query(
+        "UPDATE databases SET owner_project_item_id = NULL WHERE tenant_id = $1 AND owner_module_id = 'transcripts'",
+        [spaceId],
+      );
+    }
   });
 });
 
@@ -368,6 +403,67 @@ describe("space.agentRun.start", () => {
         owner.userId,
       ]);
     }
+  });
+});
+
+describe("a start whose transaction in the space fails", () => {
+  /** The pool with a connection that fails the first statement starting with `text`, before or after it ran. */
+  function poolFailingAt(text: string, when: "before" | "after"): Pool {
+    let armed = true;
+    const failing = (client: PoolClient): PoolClient =>
+      new Proxy(client, {
+        get(target, prop) {
+          if (prop === "query") {
+            return async (sql: string, params?: unknown[]) => {
+              if (sql.startsWith("INSERT INTO agent_runs")) insertedRun = true;
+              const fails = armed && sql.startsWith(text) && insertedRun;
+              if (fails) armed = false;
+              if (fails && when === "before") throw new Error("connection lost");
+              const result = await target.query(sql, params);
+              if (fails) throw new Error("connection lost");
+              return result;
+            };
+          }
+          const value: unknown = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    let insertedRun = false;
+    return new Proxy(pool, {
+      get(target, prop) {
+        if (prop === "connect") return async () => failing(await target.connect());
+        const value: unknown = Reflect.get(target, prop, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }
+
+  const startOn = (failingPool: Pool, chat: Chat) =>
+    inTenant(owner.tenantId, () =>
+      createSpaceAgentRunStartTool(failingPool)(chat.runId, { spaceId, projectItemId: project, task: "Plan the week" }),
+    );
+
+  it("fails and leaves no record, run or job when nothing was committed", async () => {
+    const chat = await chatRunOf(owner);
+
+    await expect(startOn(poolFailingAt("INSERT INTO agent_runs", "before"), chat)).rejects.toThrow("connection lost");
+
+    expect(await handoffs()).toEqual([]);
+    expect(await runsOfSpaces()).toEqual([]);
+    expect(await jobs()).toEqual([]);
+  });
+
+  it("answers the hand-off when the commit went through but its answer was lost", async () => {
+    const chat = await chatRunOf(owner);
+
+    const answer = await startOn(poolFailingAt("COMMIT", "after"), chat);
+
+    const [run] = await runsOfSpaces();
+    expect(parsed(answer)).toEqual({ handoffId: run?.handoff_id });
+    expect(await runsOfSpaces()).toHaveLength(1);
+    expect(await handoffs()).toEqual([
+      expect.objectContaining({ id: run?.handoff_id, agent_run_id: run?.id, state: "running" }),
+    ]);
   });
 });
 
@@ -497,22 +593,23 @@ describe("the report of an ended run", () => {
     ]);
   });
 
-  it("writes nothing while the run is running or for a hand-off whose thread was deleted", async () => {
+  it("writes nothing while the run is running", async () => {
     const chat = await chatRunOf(owner);
     const handoffId = await started(chat);
     await report(handoffId);
     expect(await messagesOf(chat.threadId)).toEqual([]);
+  });
 
+  it("writes nothing anywhere for a hand-off whose thread was deleted", async () => {
+    const chat = await chatRunOf(owner);
+    const handoffId = await started(chat);
     await admin.query("DELETE FROM semp_threads WHERE id = $1", [chat.threadId]);
     await finish(await runIdOf(handoffId), "Watered");
+    const before = await outcomeCount();
+
     await report(handoffId);
 
-    expect(await handoffs()).toEqual([]);
-    const { rows } = await admin.query(
-      "SELECT 1 FROM semp_messages WHERE system_key LIKE 'handoff.%' AND thread_id = $1",
-      [chat.threadId],
-    );
-    expect(rows).toEqual([]);
+    expect(await outcomeCount()).toBe(before);
   });
 
   it("queues no report for a run without a hand-off", async () => {
@@ -535,7 +632,9 @@ describe("a person who no longer owns the space", () => {
       await report(handoffId);
 
       expect(await messagesOf(chat.threadId)).toEqual([]);
-      const { rows } = await admin.query("SELECT 1 FROM semp_messages WHERE tenant_id = $1", [editor.tenantId]);
+      const { rows } = await admin.query<{ id: string }>("SELECT id FROM semp_messages WHERE tenant_id = $1", [
+        editor.tenantId,
+      ]);
       expect(rows).toEqual([]);
       expect(await handoffs()).toEqual([expect.objectContaining({ state: "running", finished: false })]);
 

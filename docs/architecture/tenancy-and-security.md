@@ -126,7 +126,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - An operation that writes in two tenants, as the attach of an Event and the hand-off of a task do, uses transactions in
   the person's personal tenant and in the space, each in its own scope, never one transaction over both.
 - A hand-off starts from the personal tenant: the record there, the run in the space, the run's id on the record. The
-  space's id comes from the model, so the space is entered only as its active owner (`runInSpace`, `ownerOnly`), with the
+  space's id is an argument the model gave, so the space is entered only as its active owner (`runInSpace`, `ownerOnly`), with the
   membership held `FOR SHARE` in the transaction that writes the run. The report goes the other way: its job runs in the
   space, takes the person from `actor_user_id` of the space's run, never from its payload, and reaches their personal
   tenant with `inPersonalTenantOf`.
@@ -394,6 +394,8 @@ Only these sources may supply a tenant identity:
 - the authenticated session;
 - a space named by the request path, once the session user's active membership in it has been read (see
   [Requests in a space](#requests-in-a-space));
+- a space named by the arguments of a `space.*` tool of a Semp chat, once the active `owner` membership of the run's
+  actor in it has been read;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
@@ -401,8 +403,8 @@ Only these sources may supply a tenant identity:
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
-field or model output is a claim by the caller and is never trusted, and so is a path segment other than the
-space id of a space-scoped path. Code never picks "the" user or
+field or model output is a claim by the caller and is never trusted, except the space of a hand-off above, and so is a
+path segment other than the space id of a space-scoped path. Code never picks "the" user or
 tenant by earliest, first or `LIMIT 1`.
 
 ### Requests in a space
