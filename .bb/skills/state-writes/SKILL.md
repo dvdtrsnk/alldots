@@ -179,9 +179,9 @@ another's.
   verified internal caller, an MCP run credential, a router function). Never
   from a request body, query string, path segment, caller-settable header, job
   payload field or model output, and never derived from a row you happened to read.
-  The two exceptions are in that list: the space id of a space-scoped path and the
-  space a Semp chat's `space.*` tool names, each entered only after the person's
-  membership in it has been read.
+  The two exceptions are in that list: the space id of a space-scoped path, once the
+  session user's active membership has been read, and the space a Semp chat's
+  `space.*` tool names, once the run actor's active `owner` membership has been read.
 - Run the write inside `runInTenant(tenantId, fn)` or, for work that belongs to
   no tenant, `runAsSystem(reason, fn)` (`backend/packages/shared/src/tenantScope.ts`).
   Wrap the entry point itself: every handler branch, a `start()` that installs
