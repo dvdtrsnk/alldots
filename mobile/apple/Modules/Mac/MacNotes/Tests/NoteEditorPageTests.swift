@@ -96,6 +96,19 @@ final class NoteEditorPageTests: XCTestCase {
         XCTAssertEqual(model.actions.last, typed)
     }
 
+    func testWhatWasTypedForASubpageWhoseLineIsGoneIsForgotten() {
+        let model = model([line, NoteEditorBlock(id: "b", type: .text)])
+        let note = NoteEditorFixture(model: model)
+        publish(model, to: note) { $0.working = true }
+        note.editor.typedAhead = NoteTypedAhead(blockId: "a")
+        note.type("Trip")
+        publish(model, to: note) {
+            $0.working = false
+            $0.blocks.removeFirst()
+        }
+        XCTAssertNil(note.editor.typedAhead)
+    }
+
     func testANoteThatMakesNoSubpageWaitsForNoTitle() {
         let model = model([line])
         let note = NoteEditorFixture(model: model)

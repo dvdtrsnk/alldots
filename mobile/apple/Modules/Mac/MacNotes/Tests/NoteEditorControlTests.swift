@@ -31,6 +31,23 @@ final class NoteEditorControlTests: XCTestCase {
         }
     }
 
+    func testCodeOfTheSlashMenuTakesAnEmptyLineAndLeavesTheTextAroundIt() {
+        let cases: [(text: String, caret: Int, lines: [String])] = [
+            ("Hello", 0, ["text: y", "text: Hello"]),
+            ("word more", 5, ["text: word ", "text: y", "text: more"])
+        ]
+        for (text, caret, lines) in cases {
+            let note = NoteEditorFixture(text)
+            note.select((0, caret), (0, caret))
+            note.type("/")
+            note.editor.slashMenu.pick(.code)
+            note.type("y")
+            XCTAssertEqual(note.lines, lines, "“\(text)” at \(caret)")
+            let code = note.editor.state.blocks.first { $0.text == "y" }
+            XCTAssertEqual(code?.runs.map(\.code), [true])
+        }
+    }
+
     func testTheSlashMenuFindsEntriesByNameWithoutAccentsAndByTheirOtherNames() {
         let kinds = { (query: String, offersSubpages: Bool) in
             NoteSlashMenu.sections(matching: query, offersSubpages: offersSubpages).flatMap(\.entries)

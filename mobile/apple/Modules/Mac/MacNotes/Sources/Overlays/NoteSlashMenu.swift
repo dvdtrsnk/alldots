@@ -187,22 +187,27 @@ final class NoteSlashMenu: ObservableObject {
         case .kind(let kind):
             let change = NoteEditorAction.blocks(.setType(blockIds: [id], type: kind.type, toggle: kind.toggle))
             editor.send(typed > 0 ? [removal, change] : [change])
-        case .code:
-            if block.length > typed {
-                let lines = [NoteFragment.block(.text, []), NoteFragment.block(.text, [])]
-                editor.send(.typing(.replaceRange(start: opening.start, end: end, blocks: lines)))
-            } else if typed > 0 {
-                editor.send(removal)
-            }
-            if let caret = editor.selectedCarets?.start,
-               let line = editor.rows.rows.first(where: { $0.block.id == caret.blockId })?.block {
-                editor.startCode(line)
-            }
+        case .code: startCode(between: opening.start, and: end, in: block)
         case .duplicate:
             if typed > 0 { editor.send(removal) }
             editor.duplicate(editor.chosenBlockIds)
         case .delete: editor.delete(editor.chosenBlockIds)
         }
+    }
+
+    /// Makes the place of what was typed for the menu an empty line of code; the text before it and after it in the
+    /// block stays in lines of its own.
+    private func startCode(between start: NoteEditorCaret, and end: NoteEditorCaret, in block: NoteEditorBlock) {
+        let isFollowed = end.offset < block.length
+        let count = 1 + (start.offset > 0 ? 1 : 0) + (isFollowed ? 1 : 0)
+        let lines = Array(repeating: NoteFragment.block(.text, []), count: count)
+        editor.send(.typing(.replaceRange(start: start, end: end, blocks: count > 1 ? lines : [])))
+        guard let caret = editor.selectedCarets?.start, let last = editor.rows.index(of: caret.blockId) else { return }
+        // The caret is in front of the text that followed, one line under the new one.
+        let index = isFollowed ? last - 1 : last
+        guard index >= 0 else { return }
+        editor.select(NSRange(location: editor.rows.textRange(index).upperBound, length: 0))
+        editor.startCode(editor.rows.rows[index].block)
     }
 }
 

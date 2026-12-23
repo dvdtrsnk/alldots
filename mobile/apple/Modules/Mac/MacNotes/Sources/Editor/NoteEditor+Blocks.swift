@@ -139,12 +139,14 @@ extension NoteEditor {
         typedAhead = isEmpty && store.currentState.working ? NoteTypedAhead(blockId: blockId) : nil
     }
 
-    /// No subpage came of the line, which is still there: what was typed for its title goes into the line.
+    /// The making ended. What was typed for the title goes into the line when no subpage came of it; the title of a
+    /// subpage takes it in `handle(_:)`, which can come after this state.
     func returnTypedAhead(in state: NoteEditorState) {
-        guard let typed = typedAhead, !state.working,
-              state.blocks.contains(where: { $0.id == typed.blockId && $0.type != .page }) else { return }
+        guard let typed = typedAhead, !state.working else { return }
+        let type = state.blocks.first { $0.id == typed.blockId }?.type
+        guard type != .page else { return }
         typedAhead = nil
-        guard !typed.text.isEmpty else { return }
+        guard type != nil, !typed.text.isEmpty else { return }
         let start = NoteEditorCaret(blockId: typed.blockId, offset: 0)
         let line = NoteFragment.block(.text, [NoteEditorRun(typed.text)])
         // The state that tells it is only being taken now.
