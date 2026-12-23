@@ -486,7 +486,11 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
     });
     const mcpServer = await chokePoint.createItem({
       databaseId: moduleDatabaseId("mcpServers"),
-      properties: { name: "Space server", active: true },
+      properties: {
+        name: "Space server",
+        active: true,
+        connectionConfig: { transport: "http", url: "https://mcp.example.test/mcp" },
+      },
     });
     const registration = await upsertMcpToolRegistration(pool, {
       mcpServerItemId: mcpServer.id,
