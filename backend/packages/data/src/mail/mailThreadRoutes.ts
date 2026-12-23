@@ -1,4 +1,4 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { lockItemForObservedMailFlags, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
@@ -34,19 +34,31 @@ import {
   parseMailThreadChangesCursor,
   readMailThreadChangePoint,
 } from "./mailThreadChanges.js";
+import {
+  listMailThreadIdsOfSpaceProject,
+  readMailThreadSpaceProjects,
+  type MailThreadSpaceProject,
+} from "./mailThreadSpaceLinksStore.js";
 import type { CustomRouteResult, RouteParams, RouteUrl } from "../customRoute.js";
 import { requestUrl } from "../customRoute.js";
 
-type MailThreadViewFilters = Pick<
-  NonNullable<Parameters<typeof listMailThreads>[3]>,
-  "box" | "folderId" | "mailboxId" | "projectId" | "includeSubprojects" | "personId" | "unread"
->;
+type MailThreadListFilters = NonNullable<Parameters<typeof listMailThreads>[3]>;
+
+interface MailThreadView {
+  filters: Pick<
+    MailThreadListFilters,
+    "box" | "folderId" | "mailboxId" | "projectId" | "includeSubprojects" | "personId" | "unread"
+  >;
+  /** Only the threads linked to this project of a space. */
+  spaceProject: MailThreadSpaceProject | null;
+}
 
 /**
  * The filters naming one list view: the list's and the delta's query parameters. `includeSubprojects` (`true` unless
- * `false`) widens `projectId` to the live projects below it.
+ * `false`) widens `projectId` to the live projects below it. `spaceId` and `spaceProjectId` name one project of a space,
+ * without the ones below it: both or neither, and never together with `projectId`.
  */
-function parseMailThreadViewFilters(url: URL): MailThreadViewFilters {
+function parseMailThreadView(url: URL): MailThreadView {
   const box = url.searchParams.get("box") ?? "inbox";
   if (box !== "inbox" && box !== "flagged" && box !== "sempDrafts")
     throw new ValidationError("Invalid box", { field: "box" });
@@ -58,7 +70,7 @@ function parseMailThreadViewFilters(url: URL): MailThreadViewFilters {
   const rawUnread = url.searchParams.get("unread");
   if (rawUnread !== null && rawUnread !== "true" && rawUnread !== "false")
     throw new ValidationError("Invalid unread", { field: "unread" });
-  return {
+  const filters = {
     box,
     folderId: uuidParam("folderId"),
     mailboxId: uuidParam("mailboxId"),
@@ -66,7 +78,33 @@ function parseMailThreadViewFilters(url: URL): MailThreadViewFilters {
     includeSubprojects: parseIncludeSubprojectsParam(url.searchParams),
     personId: uuidParam("personId"),
     unread: rawUnread === "true",
-  };
+  } as const;
+  return { filters, spaceProject: parseSpaceProject(uuidParam, filters.projectId) };
+}
+
+function parseSpaceProject(
+  uuidParam: (field: string) => string | null,
+  projectId: string | null,
+): MailThreadSpaceProject | null {
+  const spaceId = uuidParam("spaceId");
+  const spaceProjectId = uuidParam("spaceProjectId");
+  if (spaceId === null && spaceProjectId === null) return null;
+  if (spaceId === null || spaceProjectId === null)
+    throw new ValidationError("'spaceId' and 'spaceProjectId' go together", {
+      field: spaceId === null ? "spaceId" : "spaceProjectId",
+    });
+  if (projectId !== null)
+    throw new ValidationError("'projectId' cannot be combined with a project of a space", { field: "projectId" });
+  return { spaceId, projectId: spaceProjectId };
+}
+
+/** The list's rows with their link to a project of a space the user owns. Leaves the shared list query without it. */
+async function withSpaceProjects<Row extends { threadId: string }>(client: PoolClient, rows: readonly Row[]) {
+  const spaceProjects = await readMailThreadSpaceProjects(
+    client,
+    rows.map((row) => row.threadId),
+  );
+  return rows.map((row) => ({ ...row, spaceProject: spaceProjects.get(row.threadId) ?? null }));
 }
 
 /**
@@ -83,7 +121,7 @@ export function createMailThreadListRouteHandler(pool: Pool) {
     if (limit < 1 || limit > 200) throw new ValidationError("Invalid limit", { field: "limit" });
     const rawCursor = url.searchParams.get("cursor");
     const cursor = rawCursor === null ? null : parseMailThreadListCursor(rawCursor);
-    const filters = parseMailThreadViewFilters(url);
+    const { filters, spaceProject } = parseMailThreadView(url);
     const q = (url.searchParams.get("q") ?? "").trim();
     if (q.length > 1000) throw new ValidationError("Invalid q", { field: "q" });
     const search = q ? parseMailSearchQuery(q, true) : undefined;
@@ -92,7 +130,9 @@ export function createMailThreadListRouteHandler(pool: Pool) {
       pool,
       async (client) => {
         const point = await readMailThreadChangePoint(client);
-        return { rows: await listMailThreads(client, limit, cursor, { ...filters, search }), point };
+        const amongThreadIds = spaceProject && (await listMailThreadIdsOfSpaceProject(client, spaceProject));
+        const rows = await listMailThreads(client, limit, cursor, { ...filters, search, amongThreadIds });
+        return { rows: await withSpaceProjects(client, rows), point };
       },
       { isolation: "repeatable_read" },
     );
@@ -124,7 +164,7 @@ export function createMailThreadChangesRouteHandler(pool: Pool) {
     if (rawSince === null) throw new ValidationError("Missing since", { field: "since" });
     const since = parseMailThreadChangesCursor(rawSince);
     if (url.searchParams.has("q")) throw new ValidationError("Search results have no changes", { field: "q" });
-    const filters = parseMailThreadViewFilters(url);
+    const { filters, spaceProject } = parseMailThreadView(url);
     const body = await withTransaction(
       pool,
       async (client) => {
@@ -134,10 +174,15 @@ export function createMailThreadChangesRouteHandler(pool: Pool) {
         if (mailThreadChangesCursorIsStale(since, point)) return reset;
         const changed = await listMailThreadsChangedSince(client, since.seq, MAIL_THREAD_CHANGES_LIMIT);
         if (changed === null) return reset;
+        const linked = spaceProject && new Set(await listMailThreadIdsOfSpaceProject(client, spaceProject));
+        const amongThreadIds = linked ? changed.filter((threadId) => linked.has(threadId)) : changed;
         const threads =
-          changed.length === 0
+          amongThreadIds.length === 0
             ? []
-            : await listMailThreads(client, changed.length, null, { ...filters, changedThreadIds: changed });
+            : await withSpaceProjects(
+                client,
+                await listMailThreads(client, amongThreadIds.length, null, { ...filters, amongThreadIds }),
+              );
         const shown = new Set(threads.map((thread) => thread.threadId));
         return { cursor, threads, removed: changed.filter((threadId) => !shown.has(threadId)), reset: false };
       },
@@ -155,9 +200,15 @@ export function createMailThreadDetailRouteHandler(pool: Pool) {
     const raw = requestUrl(ctx.req).searchParams.get("allowRemoteImages");
     if (raw !== null && raw !== "true" && raw !== "false")
       throw new ValidationError("Invalid allowRemoteImages", { field: "allowRemoteImages" });
-    const body = await withTransaction(pool, (client) => getMailThreadDetail(client, threadId.data, raw === "true"), {
-      isolation: "repeatable_read",
-    });
+    const body = await withTransaction(
+      pool,
+      async (client) => {
+        const detail = await getMailThreadDetail(client, threadId.data, raw === "true");
+        const spaceProjects = await readMailThreadSpaceProjects(client, [detail.threadId]);
+        return { ...detail, spaceProject: spaceProjects.get(detail.threadId) ?? null };
+      },
+      { isolation: "repeatable_read" },
+    );
     return { status: 200, body };
   };
 }

@@ -2535,6 +2535,29 @@ CREATE INDEX mail_thread_changes_tenant_seq_idx ON public.mail_thread_changes US
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_thread_changes TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- mail_thread_space_links
+-- ----------------------------------------------------------------------------------------------------
+
+-- The project of a space a mail thread belongs to, set by the owner of the space. `space_tenant_id` and
+-- `project_item_id` name rows of the space and have no key: the space is another tenant.
+CREATE TABLE public.mail_thread_space_links (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    thread_id uuid NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    project_item_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+COMMENT ON TABLE public.mail_thread_space_links IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.mail_thread_space_links
+    ADD CONSTRAINT mail_thread_space_links_pkey PRIMARY KEY (tenant_id, thread_id);
+
+CREATE INDEX mail_thread_space_links_project_idx ON public.mail_thread_space_links USING btree (tenant_id, space_tenant_id, project_item_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.mail_thread_space_links TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
 -- mail_threads
 -- ----------------------------------------------------------------------------------------------------
 
@@ -4327,6 +4350,12 @@ ALTER TABLE ONLY public.mail_thread_change_counters
 ALTER TABLE ONLY public.mail_thread_changes
     ADD CONSTRAINT mail_thread_changes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.mail_thread_space_links
+    ADD CONSTRAINT mail_thread_space_links_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.mail_thread_space_links
+    ADD CONSTRAINT mail_thread_space_links_thread_id_fkey FOREIGN KEY (tenant_id, thread_id) REFERENCES public.mail_threads(tenant_id, id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.mail_threads
     ADD CONSTRAINT mail_threads_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5135,6 +5164,12 @@ ALTER TABLE public.mail_thread_changes ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.mail_thread_changes AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.mail_thread_changes USING (true) WITH CHECK (true);
+
+ALTER TABLE public.mail_thread_space_links ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.mail_thread_space_links AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.mail_thread_space_links USING (true) WITH CHECK (true);
 
 ALTER TABLE public.mail_threads ENABLE ROW LEVEL SECURITY;
 

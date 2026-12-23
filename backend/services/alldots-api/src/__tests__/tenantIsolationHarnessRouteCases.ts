@@ -201,6 +201,29 @@ async function mergeProposalState(proposalId: string): Promise<string | undefine
   return rows[0]?.state;
 }
 
+/** What is stored for the threads of the tenant, read as the superuser. */
+async function threadSpaceLinks(tenantId: string): Promise<{ threadId: string; projectId: string }[]> {
+  const { rows } = await adminPool.query<{ threadId: string; projectId: string }>(
+    `SELECT thread_id AS "threadId", project_item_id AS "projectId"
+       FROM mail_thread_space_links WHERE tenant_id = $1 ORDER BY thread_id`,
+    [tenantId],
+  );
+  return rows;
+}
+
+const isolatedThreadOf = (tenant: TenantFixture): Promise<string> =>
+  seedMailThread(tenant, `<${randomUUID()}@example.test>`, `link-${randomUUID()}`, `thread-${randomUUID()}`);
+
+/** A space of the member with one live project. */
+async function spaceWithProject(member: Member): Promise<{ spaceId: string; projectId: string }> {
+  const spaceId = readString(await sendOk(member, POST("/api/spaces", { name: "Link probe" })), "space", "id");
+  const projectId = await runInTenant(spaceId, async () => {
+    const databaseId = await databaseIdFor(spaceId, "projects");
+    return (await createChokePoint(pool).createItem({ databaseId, properties: { name: "Link probe" } })).id;
+  });
+  return { spaceId, projectId };
+}
+
 export const ROUTE_CASES: Record<string, RouteCase> = {
   "project guidance read": async () => {
     const own = await sendOk(b.member, GET(`/api/projects/${b.projectItemId}/agent-guidance`));
@@ -1281,6 +1304,80 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       before: false,
       result: { moved: 1 },
     }),
+  // The space and its project are named by the body, so the refusals of each are cases beside the foreign thread.
+  "mail thread space project set": async () => {
+    const [own, foreign] = [await isolatedThreadOf(b), await isolatedThreadOf(a)];
+    const spaceOfB = await spaceWithProject(b.member);
+    const linkOf = (threadId: string | undefined, body: Record<string, unknown> = spaceOfB): Request =>
+      PUT(`/api/mail/threads/${threadId}/space-project`, body);
+    const [linksOfA, linksOfB] = [await threadSpaceLinks(a.tenantId), await threadSpaceLinks(b.tenantId)];
+
+    // B is no member of A's space, which answers like an unknown one.
+    const spaceOfA = await spaceWithProject(a.member);
+    const stranger = await expectForeignLikeRandom(b.member, [spaceOfA.spaceId], ([spaceId]) =>
+      linkOf(own, { spaceId, projectId: spaceOfA.projectId }),
+    );
+    expect(stranger.status).toBe(404);
+    for (const role of ["editor", "viewer"] as const) {
+      const owner = await newSpaceMember();
+      const shared = await spaceWithProject(owner);
+      await sendOk(owner, POST(`/api/spaces/${shared.spaceId}/invitations`, { email: b.member.email, role }));
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",
+        [shared.spaceId, b.member.email],
+      );
+      await sendOk(b.member, POST(`/api/space-invitations/${rows[0]?.id}/accept`));
+      const member = await send(b.member, linkOf(own, shared));
+      expect(member.status, `${role}: ${member.text}`).toBe(403);
+      expect(readString(member.text, "error", "code")).toBe("space_owner_required");
+      await sendOk(b.member, POST(`/api/spaces/${shared.spaceId}/leave`));
+    }
+    // A project of A's space answers like an unknown one, as do a trashed project and one of another space of B.
+    const foreignProject = await expectForeignLikeRandom(b.member, [spaceOfA.projectId], ([projectId]) =>
+      linkOf(own, { spaceId: spaceOfB.spaceId, projectId }),
+    );
+    expect(foreignProject.status).toBe(400);
+    const { spaceId } = spaceOfB;
+    const trashed = await runInTenant(spaceId, async () => {
+      const databaseId = await databaseIdFor(spaceId, "projects");
+      const chokePoint = createChokePoint(pool);
+      const project = await chokePoint.createItem({ databaseId, properties: { name: "Trashed" } });
+      expect(await chokePoint.softDeleteItem(databaseId, project.id)).not.toBeNull();
+      return project.id;
+    });
+    const elsewhere = (await spaceWithProject(b.member)).projectId;
+    for (const projectId of [trashed, elsewhere]) {
+      const refused = await send(b.member, linkOf(own, { spaceId, projectId }));
+      expect(refused.status, refused.text).toBe(400);
+      expect(readString(refused.text, "error", "details", "field")).toBe("projectId");
+    }
+    await expectForeign404(b.member, [foreign], ([id]) => linkOf(id));
+    expect(await threadSpaceLinks(a.tenantId)).toEqual(linksOfA);
+    expect(await threadSpaceLinks(b.tenantId)).toEqual(linksOfB);
+
+    const answer = await expectExcludesA(b.member, linkOf(own), [own]);
+    expect(JSON.parse(answer.text)).toEqual({ threadId: own, spaceProject: spaceOfB });
+    expect(await threadSpaceLinks(b.tenantId)).toContainEqual({ threadId: own, projectId: spaceOfB.projectId });
+    expect((await send(b.member, inSpaceForm(spaceId, linkOf(own)))).status).toBe(404);
+  },
+  "mail thread space project clear": async () => {
+    const [own, foreign] = [await isolatedThreadOf(b), await isolatedThreadOf(a)];
+    const [spaceOfB, spaceOfA] = [await spaceWithProject(b.member), await spaceWithProject(a.member)];
+    await sendOk(b.member, PUT(`/api/mail/threads/${own}/space-project`, spaceOfB));
+    await sendOk(a.member, PUT(`/api/mail/threads/${foreign}/space-project`, spaceOfA));
+    const linksOfA = await threadSpaceLinks(a.tenantId);
+    expect(linksOfA).toContainEqual({ threadId: foreign, projectId: spaceOfA.projectId });
+    const unlinkOf = (threadId: string | undefined): Request => DELETE(`/api/mail/threads/${threadId}/space-project`);
+
+    await expectForeign404(b.member, [foreign], ([id]) => unlinkOf(id));
+    expect(await threadSpaceLinks(a.tenantId)).toEqual(linksOfA);
+    expect((await send(b.member, inSpaceForm(spaceOfB.spaceId, unlinkOf(own)))).status).toBe(404);
+    expect(await threadSpaceLinks(b.tenantId)).toContainEqual({ threadId: own, projectId: spaceOfB.projectId });
+
+    const answer = await expectExcludesA(b.member, unlinkOf(own), [own]);
+    expect(JSON.parse(answer.text)).toEqual({ threadId: own, spaceProject: null });
+    expect((await threadSpaceLinks(b.tenantId)).map((row) => row.threadId)).not.toContain(own);
+  },
   // The grant has no writer by design: both tenants' projects get `emailSendAutonomous` by SQL, as
   // the server operator would set it.
   "mail autonomous send projects": async () => {

@@ -74,6 +74,7 @@ const TENANT_TABLES = [
   "mail_thread_aliases",
   "mail_thread_change_counters",
   "mail_thread_changes",
+  "mail_thread_space_links",
   "mail_message_meta",
   "mail_attachments",
   "mail_message_content_cache",

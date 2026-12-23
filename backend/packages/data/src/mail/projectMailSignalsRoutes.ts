@@ -112,8 +112,8 @@ function previewDraft(body: unknown): MailSignalSet | null {
 
 /**
  * The open threads (no project, no project link) the project's signals match, the newest `MAIL_SIGNAL_PREVIEW_LIMIT`
- * as thread list rows, with the count of all of them and of the matching threads that already have a project. An
- * optional `{ draft: { domains, addresses, keywords } }` is matched instead of the saved signals, so a setup can be
+ * as thread list rows without `spaceProject`, with the count of all of them and of the matching threads that already
+ * have a project. An optional `{ draft: { domains, addresses, keywords } }` is matched instead of the saved signals, so a setup can be
  * previewed before it is saved; the people's addresses count either way. Reads one snapshot and writes nothing. Counted
  * per user by the throttle (`mailSignalPreview`); a refusal is 429 `rate_limited`.
  */

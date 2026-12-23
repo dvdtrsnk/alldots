@@ -15,6 +15,10 @@ export {
   createMailThreadRestoreRouteHandler,
   createMailThreadTrashRouteHandler,
 } from "./mailThreadRoutes.js";
+export {
+  createMailThreadSpaceProjectClearRouteHandler,
+  createMailThreadSpaceProjectSetRouteHandler,
+} from "./mailThreadSpaceProjectRoutes.js";
 export { createMailThreadTaskCreateRouteHandler } from "./mailThreadTaskRouteHandlers.js";
 export { threadCompanyLinkResolver, threadProjectLinkResolver } from "./threadLinkRules.js";
 export { threadProjectSignalsLinkResolver } from "./projectMailSignals.js";
@@ -358,6 +362,22 @@ export const manifest: ModuleManifest = {
       method: "POST",
       path: "/api/mail/threads/:threadId/restore",
       handlerExport: "createMailThreadRestoreRouteHandler",
+      justification: "transactional-semantics",
+    },
+    {
+      name: "mailThreadSpaceProjectSet",
+      method: "PUT",
+      path: "/api/mail/threads/:threadId/space-project",
+      handlerExport: "createMailThreadSpaceProjectSetRouteHandler",
+      // Personal only: checks the project in the named space as its owner, then writes a row of the module's own table
+      // under the mail thread guard with the membership held.
+      justification: "transactional-semantics",
+    },
+    {
+      name: "mailThreadSpaceProjectClear",
+      method: "DELETE",
+      path: "/api/mail/threads/:threadId/space-project",
+      handlerExport: "createMailThreadSpaceProjectClearRouteHandler",
       justification: "transactional-semantics",
     },
     {
