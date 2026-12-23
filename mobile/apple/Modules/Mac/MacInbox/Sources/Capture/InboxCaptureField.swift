@@ -57,6 +57,7 @@ struct InboxCaptureField: View {
             // The person may write somewhere else by now.
             if !(NSApp.keyWindow?.firstResponder is any NSTextInputClient) { isWriting = true }
         }
+        .onDisappear { onWriting(false) }
     }
 }
 
@@ -247,6 +248,8 @@ private extension InboxCaptureField {
         guard canSend, !isLocked else { return }
         holdsCaret = true
         draft.submit(with: capture.currentState.attachment)
+        // The shared layer is sending by the time this returns, and the failure of the capture before is gone, so
+        // nothing can be typed in between.
         capture.send(
             .submit(text: draft.text, day: IsoDay.string(from: .now), time: ClockTime.string(from: .now)),
             keepingWhile: \.sending

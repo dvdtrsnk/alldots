@@ -71,7 +71,12 @@ final class InboxCaptureDraft: ObservableObject {
     /// Whether the text is the one of a capture on its way, and nothing is typed into it: until the capture went
     /// through and the text is gone, or until it was refused and the text is there to be sent again.
     func isLocked(by state: InboxCaptureState) -> Bool {
-        state.sending || isSubmitted && state.failure == nil
+        state.sending || wentThrough(in: state)
+    }
+
+    /// Whether the capture went through and `captured()` was not told yet.
+    func wentThrough(in state: InboxCaptureState) -> Bool {
+        isSubmitted && !state.sending && state.failure == nil
     }
 
     /// Reads `file` and attaches it to `capture`, also when the page closes meanwhile. The file given last counts,

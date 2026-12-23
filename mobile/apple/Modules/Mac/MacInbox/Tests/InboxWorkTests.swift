@@ -82,6 +82,25 @@ final class InboxWorkTests: XCTestCase {
         XCTAssertEqual(makeDesk().writing.sourceDrafts, [:], "It is left once")
     }
 
+    func testACaptureThatOutlastsItsPageKeepsItsTextUntilItsOutcome() async throws {
+        for (failure, rest) in [(Failed(kind: .unavailable), "Buy milk"), (nil, "")] {
+            let desk = makeDesk()
+            let capture = try XCTUnwrap(captures.last)
+            desk.writing.draft.text = "Buy milk"
+            desk.writing.draft.submit(with: nil)
+            capture.publish(InboxCaptureState(sending: true))
+            work.close(desk)
+            try await Task.sleep(for: .seconds(1.5))
+            XCTAssertEqual(desk.writing.draft.text, "Buy milk")
+            XCTAssertTrue(work.hasWork)
+            capture.publish(InboxCaptureState(failure: failure))
+            try await eventually { failure == nil ? !self.work.hasWork : !desk.isSaving }
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(desk.writing.draft.text, rest)
+            XCTAssertEqual(work.takeLeft() === desk.writing, failure != nil)
+        }
+    }
+
     func testAPageThatClosesStaysUntilItsDecisionIsMade() async throws {
         weak var closed: InboxDesk?
         do {

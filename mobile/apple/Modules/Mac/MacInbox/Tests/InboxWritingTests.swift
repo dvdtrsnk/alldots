@@ -187,6 +187,7 @@ final class InboxWritingTests: XCTestCase {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         var isCapturing = false
+        let writing = makeAnswering()
         let field = InboxCaptureField(
             capture: writing.capture, draft: writing.draft, style: .box, onWriting: { isCapturing = $0 }
         )
@@ -202,7 +203,7 @@ final class InboxWritingTests: XCTestCase {
             let count = capture.actions.count
             writing.draft.sendRequests += 1
             try await eventually { self.capture.actions.count == count + 1 }
-            capture.publish(InboxCaptureState(sending: true))
+            XCTAssertTrue(writing.draft.isLocked(by: writing.capture.currentState), "Also after a refusal")
             try await eventually { !text.isEnabled }
             XCTAssertTrue(isCapturing, "What is typed now is no command of the list")
             XCTAssertEqual(writing.draft.text, "Buy milk")
@@ -211,6 +212,13 @@ final class InboxWritingTests: XCTestCase {
             try await eventually { text.isEnabled && window.firstResponder is NSTextView && isCapturing }
             XCTAssertEqual(writing.draft.text, end.failure == nil ? "" : "Buy milk")
         }
+
+        // The list goes while its capture is on its way, as in a narrow window.
+        writing.draft.text = "Call"
+        writing.draft.sendRequests += 1
+        try await eventually { !text.isEnabled && isCapturing }
+        window.contentView = NSView()
+        try await eventually { !isCapturing }
     }
 }
 
@@ -244,7 +252,8 @@ private final class ChangingCaptureModel: ScreenModel {
         switch action {
         case .editText(let itemId, _), .changeTime(let itemId, _), .deleteItem(let itemId):
             scripted.publish(InboxCaptureState(changing: [itemId]))
-        case .loadTypes, .pickType, .attach, .removeAttachment, .submit, .dismissFailure, .changeType, .attachToItem,
+        case .submit: scripted.publish(InboxCaptureState(sending: true))
+        case .loadTypes, .pickType, .attach, .removeAttachment, .dismissFailure, .changeType, .attachToItem,
              .removeItemAttachment: break
         }
     }

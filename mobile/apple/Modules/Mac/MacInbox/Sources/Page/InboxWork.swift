@@ -48,8 +48,8 @@ final class InboxWork {
             try? await Task.sleep(for: Self.handover)
             while desk.isSaving, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
             guard !Task.isCancelled else { return }
-            // Nobody observes the page any more, so the end of a capture under way is noticed here.
-            if writing.draft.isLocked(by: writing.capture.currentState) { writing.draft.captured() }
+            // Nobody observes the page any more, so the end of the capture this waited for is noticed here.
+            if writing.draft.wentThrough(in: writing.capture.currentState) { writing.draft.captured() }
             // What was refused meanwhile is left too, unless the next page has it already.
             if !writing.isEmpty || writing.hasNews, !isKept(writing, beside: desk) { left.append(writing) }
             desks[id] = nil
