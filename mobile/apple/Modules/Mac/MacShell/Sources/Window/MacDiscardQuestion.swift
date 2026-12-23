@@ -9,7 +9,8 @@ struct MacDiscardQuestion: NSViewRepresentable {
 
     // MARK: - Dependencies
     let isAsked: Bool
-    /// Takes the person's answer, true when the draft may go; not called when the question ended without one.
+    /// Takes the person's answer, true when the draft may go. It is false when the window goes away with the question,
+    /// so that nobody waits for it; not called when `isAsked` ended the question.
     let answered: @MainActor (Bool) -> Void
 
     // MARK: - NSViewRepresentable
@@ -20,7 +21,13 @@ struct MacDiscardQuestion: NSViewRepresentable {
         view.isAsked = isAsked
     }
 
-    static func dismantleNSView(_ view: QuestionView, coordinator: ()) { view.isAsked = false }
+    static func dismantleNSView(_ view: QuestionView, coordinator: ()) {
+        guard view.isAsked else { return }
+        view.isAsked = false
+        // The model is not to change while the views are being updated.
+        let answered = view.answered
+        Task { answered(false) }
+    }
 
     // MARK: - QuestionView
     final class QuestionView: NSView {

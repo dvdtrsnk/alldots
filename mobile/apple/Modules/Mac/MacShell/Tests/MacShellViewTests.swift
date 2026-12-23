@@ -98,6 +98,10 @@ final class MacShellViewTests: XCTestCase {
             model.endCreate()
             try await wait { window.attachedSheet != nil }
             let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }.filter { $0.action != nil }
+            XCTAssertEqual(
+                buttons.map(\.keyEquivalent).sorted(), ["", "\u{1b}"], "Escape keeps the draft and Return does nothing"
+            )
+            XCTAssertEqual(buttons.first { $0.keyEquivalent.isEmpty }?.hasDestructiveAction, true)
             try XCTUnwrap(buttons.first { $0.hasDestructiveAction != isKept }).performClick(nil)
             try await wait { !model.isDiscarding && window.attachedSheet == nil }
             XCTAssertEqual(model.creating != nil, isKept)
@@ -111,6 +115,18 @@ final class MacShellViewTests: XCTestCase {
         model.endCreate(creation)
         try await wait { window.attachedSheet == nil }
         XCTAssertNil(model.creating)
+    }
+
+    func testAQuestionThatGoesWithItsViewIsAnsweredWithNo() async throws {
+        let model = try await show()
+        model.create(.project())
+        model.creating?.holdsDraft(true)
+        let asked = Task { await model.letDraftGo() }
+        try await wait { window.attachedSheet != nil }
+        window.contentViewController = nil
+        let goes = await asked.value
+        XCTAssertFalse(goes)
+        try await wait { !model.isDiscarding && window.attachedSheet == nil }
     }
 
     func testAWindowEndsItsChoiceOfAParentHoweverItClosesAndLosesItToAnotherWindow() async throws {
