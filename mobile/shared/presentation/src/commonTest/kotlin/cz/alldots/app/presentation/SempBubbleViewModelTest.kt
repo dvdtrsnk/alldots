@@ -6,6 +6,7 @@ import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadsPage
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -204,6 +205,26 @@ class SempBubbleViewModelTest : MainDispatcherTest() {
 
         assertEquals(1, vm.state.value.badge)
         assertEquals(setOf(FAMILY.id), spaces.asked)
+        vm.close()
+    }
+
+    @Test fun `a count that began before a space was lost does not replace the newer one`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        spaces.approvalsOf(FAMILY.id).pending += sempApproval("s1")
+        val vm = sempFactory(spaces = spaces).bubbleViewModel()
+        runCurrent()
+        val earlier = CompletableDeferred<Unit>()
+        spaces.gate = earlier
+        vm.onAction(SempBubbleAction.Refresh)
+        runCurrent()
+
+        spaces.gate = null
+        spaces.lose(FAMILY.id)
+        runCurrent()
+        earlier.complete(Unit)
+        runCurrent()
+
+        assertEquals(1, vm.state.value.badge)
         vm.close()
     }
 }

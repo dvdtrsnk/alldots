@@ -135,6 +135,20 @@ final class NotificationNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testATappedRequestOfASpaceMakesTheApprovalsWithThatRequestAndSpace() async throws {
+        let models = SignedInModels()
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+
+        scene.navigation.open(.approval(id: "a1", spaceId: "s1"), chat: scene.sempChat)
+
+        try await eventually { !models.sempApprovals.isEmpty }
+        XCTAssertEqual(models.sempApprovals, [["a1", "s1"]])
+        window.close()
+    }
+
+    @MainActor
     func testARequestOfSempOpensOverThePageAnOpenChatShowsOnce() {
         let context = NavigationContext()
         let chat = SempChatPresenter()

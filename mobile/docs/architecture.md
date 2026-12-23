@@ -899,9 +899,10 @@ offline state
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).
 
-Two writes that move an event out of the personal tenant go out last: sharing it into a space and accepting its merge
-(`AuthenticatedApi.send` with `goesLast`, `OfflineLayer.sendLast`). They first replay the queue, even during a backoff
-or while the process counts itself offline, and write the kept note texts of the personal tenant, and they are sent only
+Writes whose answer has to be the server's own go out last (`AuthenticatedApi.send` with `goesLast`,
+`OfflineLayer.sendLast`): sharing an event into a space, accepting its merge, disconnecting a tool server of a space,
+and a decision made in the approvals of Semp or in a conversation. They first replay the queue, even during a backoff or
+while the process counts itself offline, and write the kept note texts of the personal tenant, and they are sent only
 when the queue as stored is empty and no such text waits, with every id the device made replaced by the server's. When
 that takes longer than 10 seconds in all, or the server cannot be reached, they fail as `UNAVAILABLE`, and when the
 server refuses a queued write meanwhile as `REJECTED`, both without having been sent; a refused note text does not hold
@@ -1016,8 +1017,9 @@ The approval requests of Semp are one list over the personal tenant and every ac
 each. The list is newest first with one cursor per tenant; a space that fails is left out and named
 (`SempApprovalsState.unavailableSpaces`), a personal failure fails the list. The number on the bubble and in the chats
 list is the sum over the tenants, without a space whose count failed. `SempApprovalFlow` decides a request and polls it
-in its own tenant, always at the server: a decision is not queued and the polls do not read kept answers, so without a
-connection the request says the decision failed. `SempApprovalsEffect.OpenRun` names the space of its run. When the
+in its own tenant, always at the server: a decision goes out last (above), after the changes that wait on the device,
+and is not queued itself, and the polls do not read kept answers. When those changes cannot go out or the server cannot
+be reached, the request says the decision failed. `SempApprovalsEffect.OpenRun` names the space of its run. When the
 person loses a space (`HomeSDK.lostSpaces`) its requests leave the approvals and the chats list at once and their
 decisions are not followed any more; the chats list is read again, and the approvals and the bubble count again. The
 cards inside a conversation and in the Inbox are the personal tenant's.

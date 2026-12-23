@@ -332,19 +332,11 @@ class FakeSempSpaces(vararg spaces: Space) {
     /** While set, the list is not answered. */
     var gate: CompletableDeferred<Unit>? = null
 
-    /** What the server has when the list the device keeps is behind it. */
-    var onServer: RepositoryResult<List<Space>>? = null
-
     suspend fun list(): RepositoryResult<List<Space>> {
         reads += 1
         val listed = answer
         gate?.await()
         return listed
-    }
-
-    @Suppress("UNUSED_PARAMETER") // The space asked for; the server answers the whole list.
-    suspend fun refresh(spaceId: String) {
-        onServer?.let { answer = it }
     }
 
     fun approvalsOf(spaceId: String): FakeSempApprovalRepository =
@@ -562,7 +554,7 @@ fun sempFactory(
     chats,
     status,
     runs,
-    SempApprovalTenants(approvals, spaces::list, spaces::refresh, spaces::approvalsOf),
+    SempApprovalTenants(approvals, spaces::list, refreshSpace = {}, spaces::approvalsOf),
     agent,
     session,
     enabledAppModules,

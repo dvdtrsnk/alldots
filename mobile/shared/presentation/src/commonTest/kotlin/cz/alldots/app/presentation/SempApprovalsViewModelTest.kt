@@ -363,6 +363,30 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a count a decision began before a space was lost does not replace the newer one`() =
+        runTest(dispatcher) {
+            val spaces = FakeSempSpaces(FAMILY)
+            spaces.approvalsOf(FAMILY.id).pending += inFamily("s1")
+            val personal = FakeSempApprovalRepository()
+            personal.decideAnswer = RepositoryResult.Content(sempApproval(status = SempApprovalStatus.REJECTED))
+            val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
+            runCurrent()
+            assertEquals(2, vm.state.value.pendingCount)
+            val earlier = CompletableDeferred<Unit>()
+            spaces.gate = earlier
+            vm.onAction(SempApprovalsAction.Decide("ap1", approve = false))
+            runCurrent()
+
+            spaces.gate = null
+            spaces.lose(FAMILY.id)
+            runCurrent()
+            earlier.complete(Unit)
+            runCurrent()
+
+            assertEquals(1, vm.state.value.pendingCount)
+            vm.close()
+        }
+
     @Test fun `a space lost while the list or more of it is read does not come back with the answer`() =
         runTest(dispatcher) {
             val spaces = FakeSempSpaces(FAMILY)

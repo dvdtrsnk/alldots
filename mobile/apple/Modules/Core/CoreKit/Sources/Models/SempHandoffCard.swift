@@ -1,5 +1,3 @@
-import Foundation
-
 /// Whether the work Semp handed off was finished or failed.
 public enum SempHandoffState: Equatable, Sendable {
 

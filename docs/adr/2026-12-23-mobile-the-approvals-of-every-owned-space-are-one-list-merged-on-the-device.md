@@ -19,9 +19,10 @@ bring a request that belongs above one the person already sees.
 
 ## Decision
 
-- **The tenants are the personal one and the spaces the person owns.** `SempApprovalTenants` (`shared/domain`) reads
-  the person's spaces at every read of the list or the count and asks only those with the role owner. A space where the
-  person is an editor or a viewer is never asked, because the server would refuse it.
+- **The tenants are the personal one and the spaces the person owns.** `SempApprovalTenants` (`shared/domain`) reads the
+  person's spaces when the list is opened and counted, and before a further page that some space has a part in, and asks
+  only those with the role owner. A space where the person is an editor or a viewer is never asked, because the server
+  would refuse it.
 - **One cursor per tenant, and a page ends where the order is not known.** `ListSempApprovals` merges by the time of the
   request (of the decision, for the decided ones). `SempApprovalsCursor` holds for each tenant the requests read and not
   listed yet and the cursor of its next page. A page stops as soon as some tenant has another page and nothing read is
@@ -44,9 +45,10 @@ bring a request that belongs above one the person already sees.
 
 ## Consequences
 
-- Each read of the list and of the count reads the space list and asks each owned space once. The request a notification
-  names reads the space list too, from the server when the kept one does not name the space as owned. A decision and the
-  reads that follow it do not.
+- Opening the list and counting read the space list and ask each owned space. A further page asks only the tenants with
+  nothing read left to list, and reads the space list only when some space still has a part in the list. The request a
+  notification names reads the space list too, from the server when the kept one does not name the space as owned. A
+  decision and the reads that follow it do not.
 - The space list is one the device keeps. After the person handed the ownership of a space over, the requests kept of it
   can still be listed until that list is read again, and the server refuses to decide them.
 - A page can hold fewer requests than the server's page size, even one request, when a tenant's page ran out early.

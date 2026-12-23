@@ -4,7 +4,6 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempConversation
-import cz.alldots.app.domain.SempMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -42,6 +41,11 @@ internal class SempThreadLoader(
     private var pollJob: Job? = null
     private var olderJob: Job? = null
 
+    private var spacesJob: Job? = null
+
+    /** Whether the spaces are read again when the read under way ends. */
+    private var spacesDue = false
+
     /** Every space the person lost while the chat is open, in order. */
     private val losses = mutableListOf<String>()
 
@@ -51,10 +55,26 @@ internal class SempThreadLoader(
         store.change { copy(spaces = spaces + (spaceId to false)) }
     }
 
-    /** What the reader answers of the spaces, without one that was lost while it was asking. */
-    private suspend fun spaces(messages: List<SempMessage>, again: Boolean): Map<String, Boolean> {
-        val before = losses.size
-        return reader.spaces(messages, store.data.spaces, again) - losses.drop(before)
+    /**
+     * Fills in whether the person has the spaces of the hand-offs shown, beside the messages, which do not wait for it.
+     * One read runs at a time, and one asked for meanwhile follows it. A space lost while it was read stays lost.
+     */
+    private fun readSpaces(again: Boolean) {
+        if (spacesJob?.isActive == true) {
+            spacesDue = true
+            return
+        }
+        spacesJob = store.scope.launch {
+            var anew = again
+            do {
+                spacesDue = false
+                val before = losses.size
+                val answered = reader.spaces(store.data.older + store.data.newest, store.data.spaces, anew)
+                currentCoroutineContext().ensureActive()
+                store.change { copy(spaces = spaces + (answered - losses.drop(before))) }
+                anew = true
+            } while (spacesDue)
+        }
     }
 
     fun stopPolling() {
@@ -73,7 +93,6 @@ internal class SempThreadLoader(
      */
     suspend fun adopt(conversation: SempConversation, spacesAgain: Boolean = false) {
         val approvals = reader.approvals(conversation.messages, store.data.approvals)
-        val answered = spaces(store.data.older + conversation.messages, spacesAgain)
         currentCoroutineContext().ensureActive()
         store.change {
             copy(
@@ -85,9 +104,9 @@ internal class SempThreadLoader(
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
                 approvals = approvals,
-                spaces = spaces + answered,
             )
         }
+        readSpaces(spacesAgain)
         ensurePolling()
     }
 
@@ -121,8 +140,6 @@ internal class SempThreadLoader(
         store.change { copy(loadingOlder = true) }
         olderJob = store.scope.launch {
             val result = guarded { olderMessages(threadId, cursor) }
-            val rows = (result as? RepositoryResult.Content)?.value?.rows.orEmpty()
-            val answered = spaces(rows, again = false)
             currentCoroutineContext().ensureActive()
             store.change {
                 when (result) {
@@ -130,11 +147,11 @@ internal class SempThreadLoader(
                         older = older + result.value.rows,
                         olderCursor = result.value.nextCursor,
                         loadingOlder = false,
-                        spaces = spaces + answered,
                     )
                     else -> copy(loadingOlder = false)
                 }
             }
+            readSpaces(again = false)
         }
     }
 }

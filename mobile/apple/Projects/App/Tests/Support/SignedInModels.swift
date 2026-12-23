@@ -58,6 +58,8 @@ final class SignedInModels: ScreenModelFactory {
     var scriptedLostSpaces: ScriptedLostSpaces?
     /// The ids of the spaces whose factory was asked for, in order.
     private(set) var spaceIds: [String] = []
+    /// The request and its space each approvals screen of Semp was made with, in order.
+    private(set) var sempApprovals: [[String?]] = []
     /// The screen models of the person's own data that were made, by kind, in order: a screen of a space makes none.
     private(set) var ownContentModels: [String] = []
 
@@ -227,7 +229,8 @@ final class SignedInModels: ScreenModelFactory {
     }
 
     func makeSempApprovals(approvalId: String?, spaceId: String?) -> any SempApprovalsScreenModel {
-        real.makeSempApprovals(approvalId: approvalId, spaceId: spaceId)
+        sempApprovals.append([approvalId, spaceId])
+        return real.makeSempApprovals(approvalId: approvalId, spaceId: spaceId)
     }
 
     func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel {

@@ -126,10 +126,10 @@ class SempApprovalsViewModel internal constructor(
         loadJob?.cancel()
         moreJob?.cancel()
         update { it.copy(phase = SempApprovalsPhase.LOADING, failure = null, loadingMore = false) }
+        recount()
         loadJob = viewModelScope.launch {
             val opened = opening?.let { async { guarded { reads.find(it.approvalId, it.spaceId) } } }
             val page = guarded { reads.list(state.value.tab == SempApprovalsTab.PENDING, null) }
-            val pending = guarded { reads.count() }
             val first = (opened?.await() as? RepositoryResult.Content)?.value
             currentCoroutineContext().ensureActive()
             when (page) {
@@ -140,7 +140,6 @@ class SempApprovalsViewModel internal constructor(
                         it.copy(
                             phase = SempApprovalsPhase.READY,
                             items = (listOfNotNull(first) + page.value.rows).toItems(),
-                            pendingCount = (pending as? RepositoryResult.Content)?.value ?: it.pendingCount,
                             hasMore = cursor != null,
                             unavailableSpaces = unavailable.map { space -> space.name },
                         )
@@ -189,14 +188,17 @@ class SempApprovalsViewModel internal constructor(
         val continues = moreJob?.isActive == true || state.value.items.isEmpty()
         moreJob?.cancel()
         if (continues) loadMore()
-        countJob?.cancel()
-        countJob = viewModelScope.launch { recount() }
+        recount()
     }
 
-    private suspend fun recount() {
-        val pending = guarded { reads.count() }
-        currentCoroutineContext().ensureActive()
-        (pending as? RepositoryResult.Content)?.let { result -> update { it.copy(pendingCount = result.value) } }
+    /** Reads the number of waiting requests; a count under way is older and is not shown any more. */
+    private fun recount() {
+        countJob?.cancel()
+        countJob = viewModelScope.launch {
+            val pending = guarded { reads.count() }
+            currentCoroutineContext().ensureActive()
+            (pending as? RepositoryResult.Content)?.let { result -> update { it.copy(pendingCount = result.value) } }
+        }
     }
 
     private fun decide(approvalId: String, approve: Boolean) {
