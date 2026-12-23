@@ -3068,22 +3068,6 @@
         }
       }
     },
-    "project.content" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Obsah"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Content"
-          }
-        }
-      }
-    },
     "project.deadline.none" : {
       "localizations" : {
         "cs" : {
