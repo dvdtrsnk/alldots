@@ -1,7 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.core.FailureKind
-import cz.alldots.app.domain.InboxAnswers
 import cz.alldots.app.domain.InboxOutcome
 import cz.alldots.app.domain.InboxSpaceConfirmation
 import kotlinx.coroutines.ensureActive
@@ -19,18 +17,16 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
     fun settle() {
         val gone = model.unanswered.filterKeys { model.card(it) == null }
         model.unanswered.keys.removeAll(gone.keys)
-        for ((cardId, sent) in gone) {
-            context.host.scope.launch {
-                val answer = model.lock.withLock {
-                    answer { context.deps.spaces.confirm(sent.card, InboxAnswers(), sent.destination.target()) }
-                }
-                context.host.scope.ensureActive()
-                when (answer) {
-                    is Answer.Rejected -> if (answer.kind.leavesOpen()) model.unanswered[cardId] = sent
-                    is Answer.Done ->
-                        (answer.value as? InboxSpaceConfirmation.Confirmed)?.let { settled(cardId, it.outcome) }
-                }
-            }
+        for (sent in gone.values) context.host.scope.launch { model.lock.withLock { ask(sent) } }
+    }
+
+    private suspend fun ask(sent: InboxUnanswered) {
+        val answer = answer { context.deps.spaces.confirm(sent.card, sent.answers, sent.destination.target()) }
+        context.host.scope.ensureActive()
+        when (val said = (answer as? Answer.Done)?.value) {
+            is InboxSpaceConfirmation.Confirmed -> settled(sent.card.id, said.outcome)
+            is InboxSpaceConfirmation.Unanswered -> model.unanswered[sent.card.id] = sent
+            is InboxSpaceConfirmation.Refused, null -> Unit
         }
     }
 
@@ -42,10 +38,4 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
             told.copy(result = outcome?.toResult(model.spaces))
         }
     }
-}
-
-/** Whether a decision that failed with this kind may still have been carried out: no answer that can be read came. */
-internal fun FailureKind?.leavesOpen(): Boolean = when (this) {
-    null, FailureKind.UNAVAILABLE, FailureKind.INVALID_DATA -> true
-    FailureKind.UNAUTHORIZED, FailureKind.NOT_FOUND, FailureKind.REJECTED -> false
 }

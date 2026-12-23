@@ -12,20 +12,14 @@ import cz.alldots.app.domain.InboxSpaceReopening
 import cz.alldots.app.domain.RepositoryResult
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 
 private const val CONFIRM = "POST /api/proposals/c1/confirm"
 private const val REOPEN = "POST /api/proposals/c1/reopen"
@@ -153,28 +147,25 @@ class HttpInboxSpaceRepositoryTest {
     }
 
     @Test fun `a decision goes on when the screen that made it is gone`() = runTest {
+        val arrived = CompletableDeferred<Unit>()
         val answered = CompletableDeferred<Unit>()
         val recorder = Recorder { request ->
             if (request.url.encodedPath == "/api/spaces") {
                 json(OWNER_OF_A)
             } else {
+                arrived.complete(Unit)
                 answered.await()
                 json(error("space_owner_required"), HttpStatusCode.Forbidden)
             }
         }
         val screen = launch { confirm(recorder) }
-        recorder.awaitRequests(1)
+        arrived.await()
 
         screen.cancel()
         answered.complete(Unit)
         screen.join()
 
         assertEquals(listOf(CONFIRM, SPACES), recorder.sent(), "The answer was read and acted on")
-    }
-
-    /** Waits until [count] requests went out; the mock engine answers on a dispatcher of its own. */
-    private suspend fun Recorder.awaitRequests(count: Int) = withContext(Dispatchers.Default) {
-        withTimeout(5.seconds) { while (requests.size < count) delay(5.milliseconds) }
     }
 
     @Test fun `an undo names the items that stay in the space`() = runTest {

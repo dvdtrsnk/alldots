@@ -15,13 +15,12 @@ internal class InboxDestinationFlow(private val context: InboxFlowContext) {
     private var spacesJob: Job? = null
     private var projectsJob: Job? = null
 
-    fun handle(action: InboxAction) {
+    fun handle(action: InboxDestinationAction) {
         when (action) {
             is InboxAction.OpenDestinations -> open(action.cardId)
             is InboxAction.PickSpace -> if (action.spaceId == null) choose(null) else pickSpace(action.spaceId)
             is InboxAction.PickProject -> pickProject(action.projectId)
             InboxAction.CloseDestinations -> close()
-            else -> Unit
         }
     }
 

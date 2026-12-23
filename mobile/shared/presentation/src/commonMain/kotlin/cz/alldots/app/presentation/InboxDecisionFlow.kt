@@ -10,13 +10,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The decisions on the top card: approve it, discard it, and ask Semp to compute a card again or to return it to its
- * own proposal. A decision waits for the writes before it and then goes to the server on
- * the card they left; the card leaves the stack only when the server has taken the decision. An approval into a space
- * goes out only while the card still has the destination it was approved with, and why the server refused it is said on
- * the card, which stays. When its answer does not arrive the server may still have carried it out, so the next approval
- * of that card waits for the server's answer too, a personal one included, and [InboxSettleFlow] asks again once the
- * card left the stack.
+ * The decisions on the top card: approve it or discard it. A decision waits for the writes before it and then goes to
+ * the server on the card they left; the card leaves the stack only when the decision was taken. An approval into a
+ * space goes out only while the card still has the destination it was approved with, and why the server refused it is
+ * said on the card, which stays. When its answer does not arrive the server may still have carried it out, so the next
+ * approval of that card asks the server first, a personal one included, and [InboxSettleFlow] asks again once the card
+ * left the stack. A personal approval the server does not answer either is then taken like any other, on the device
+ * when there is no connection: a server that had already confirmed the card answers it as it is.
  */
 internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     private val model = context.model
@@ -25,8 +25,6 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         when (action) {
             InboxAction.Approve -> decide(approve = true)
             InboxAction.Reject -> decide(approve = false)
-            is InboxAction.Recompute -> recompute(action.cardId)
-            is InboxAction.Reset -> reset(action.cardId)
             InboxAction.OpenResult -> openResult()
             InboxAction.DismissResult -> context.render { it.copy(result = null) }
             InboxAction.DismissProblem ->
@@ -48,58 +46,76 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         context.host.scope.launch {
             model.lock.withLock {
                 val card = model.card(top.id)
-                val answer = if (card == null) null else answer { send(card, approve) }
-                context.host.scope.ensureActive()
-                when (answer) {
-                    null -> context.render { it.copy(busy = false) }
-                    is Answer.Rejected -> context.failed(InboxProblem.DECISION, answer.kind)
-                    is Answer.Done -> decided(top.id, approve, answer.value)
-                }
+                if (card == null) context.ended() else take(card, approve)
             }
+        }
+    }
+
+    /** Takes the decision within the personal tenant, which a device without a connection keeps for later. */
+    private suspend fun take(card: InboxCard, approve: Boolean) {
+        val answer = answer { send(card, approve) }
+        context.host.scope.ensureActive()
+        when (answer) {
+            is Answer.Rejected -> context.failed(InboxProblem.DECISION, answer.kind)
+            is Answer.Done -> decided(card.id, approve, answer.value)
         }
     }
 
     /** Approves the card [cardId] into [destination], or into the personal tenant without one, at the server. */
     private fun confirm(cardId: String, destination: InboxDestination?) {
-        model.confirming = cardId
+        val attempt = InboxConfirming(cardId, destination)
+        model.confirming = attempt
         model.picking = null
         context.start()
-        context.host.scope.launch {
-            model.lock.withLock {
-                val card = model.card(cardId)
-                val answer = when {
-                    card == null || model.confirming != cardId -> null
-                    model.destinations[cardId] != destination ->
-                        Answer.Done(InboxSpaceConfirmation.Refused(InboxSpaceRefusal.NOT_FOUND))
-                    else -> answer { context.deps.spaces.confirm(card, model.answersOf(cardId), destination?.target()) }
-                }
-                context.host.scope.ensureActive()
-                model.confirming = null
-                when (answer) {
-                    null -> context.render { it.copy(busy = false) }
-                    is Answer.Rejected -> {
-                        if (card != null && destination != null && answer.kind.leavesOpen()) {
-                            model.unanswered[cardId] = InboxUnanswered(card, destination)
-                        }
-                        context.failed(InboxProblem.DECISION, answer.kind)
-                    }
-                    is Answer.Done -> confirmed(cardId, answer.value, inSpace = destination != null)
+        context.host.scope.launch { model.lock.withLock { if (model.confirming === attempt) submit(attempt) } }
+    }
+
+    private suspend fun submit(attempt: InboxConfirming) {
+        val card = model.card(attempt.cardId)
+        val lost = if (card == null) null else lostDestination(card, attempt)
+        if (card == null || lost != null) {
+            model.confirming = null
+            lost?.let { model.refusals[attempt.cardId] = it }
+            context.ended()
+            return
+        }
+        val answers = model.answersOf(card.id)
+        val answer = answer { context.deps.spaces.confirm(card, answers, attempt.destination?.target()) }
+        context.host.scope.ensureActive()
+        model.confirming = null
+        when (answer) {
+            is Answer.Rejected -> context.failed(InboxProblem.DECISION, answer.kind)
+            is Answer.Done -> when (val confirmation = answer.value) {
+                is InboxSpaceConfirmation.Confirmed -> decided(
+                    card.id,
+                    approved = true,
+                    InboxDecided(confirmation.outcome),
+                    inSpace = attempt.destination != null,
+                )
+                is InboxSpaceConfirmation.Refused -> refused(card.id, confirmation.refusal)
+                is InboxSpaceConfirmation.Unanswered -> if (attempt.destination == null) {
+                    take(card, approve = true)
+                } else {
+                    model.unanswered[card.id] = InboxUnanswered(card, answers, attempt.destination)
+                    context.failed(InboxProblem.DECISION, confirmation.kind)
                 }
             }
         }
     }
 
-    private fun confirmed(cardId: String, confirmation: InboxSpaceConfirmation, inSpace: Boolean) =
-        when (confirmation) {
-            is InboxSpaceConfirmation.Confirmed ->
-                decided(cardId, approved = true, InboxDecided(confirmation.outcome), inSpace)
-            is InboxSpaceConfirmation.Refused -> {
-                model.unanswered.remove(cardId)
-                model.refusals[cardId] = confirmation.refusal
-                context.render { it.copy(busy = false) }
-                context.reload()
-            }
-        }
+    /** Why [card] is not sent where it was approved to go: its destination was taken back meanwhile. */
+    private fun lostDestination(card: InboxCard, attempt: InboxConfirming): InboxSpaceRefusal? = when {
+        model.destinations[card.id] == attempt.destination -> null
+        card.space == null -> InboxSpaceRefusal.NOT_FOR_SPACE
+        else -> InboxSpaceRefusal.NOT_FOUND
+    }
+
+    private fun refused(cardId: String, refusal: InboxSpaceRefusal) {
+        model.unanswered.remove(cardId)
+        model.refusals[cardId] = refusal
+        context.ended()
+        context.reload()
+    }
 
     private suspend fun send(card: InboxCard, approve: Boolean) = if (approve) {
         context.deps.decide.approve(card, model.answersOf(card.id))
@@ -110,7 +126,7 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     private fun decided(cardId: String, approved: Boolean, decided: InboxDecided, inSpace: Boolean = false) {
         if (!decided.removed) {
             // A capture was given its type: it stays, and Semp now computes its proposal.
-            context.render { it.copy(busy = false) }
+            context.ended()
             context.reload()
             return
         }
@@ -118,37 +134,7 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         model.decisions.addLast(InboxDecision(cardId, approved, inSpace || decided.outcome?.spaceId != null))
         if (approved) model.handled += 1 else model.dropped += 1
         val shown = decided.outcome?.takeIf { approved }
-        context.render { it.copy(busy = false, result = shown?.toResult(model.spaces)) }
-    }
-
-    private fun recompute(cardId: String) {
-        val card = model.editable(cardId) ?: return
-        context.host.scope.launch {
-            val answer = model.lock.withLock { answer { context.deps.repository.recompute(card) } }
-            context.host.scope.ensureActive()
-            when (answer) {
-                is Answer.Rejected -> context.changeFailed(cardId, InboxProblem.RECOMPUTE, answer.kind)
-                is Answer.Done -> context.reload()
-            }
-        }
-    }
-
-    private fun reset(cardId: String) {
-        val card = model.editable(cardId) ?: return
-        context.host.scope.launch {
-            model.lock.withLock {
-                val current = model.card(cardId) ?: card
-                val answer = answer { context.deps.repository.reset(current) }
-                context.host.scope.ensureActive()
-                when (answer) {
-                    is Answer.Rejected -> context.changeFailed(cardId, InboxProblem.EDIT, answer.kind)
-                    is Answer.Done -> {
-                        model.replace(answer.value)
-                        context.render()
-                    }
-                }
-            }
-        }
+        context.ended { it.copy(result = shown?.toResult(model.spaces)) }
     }
 
     private fun openResult() {

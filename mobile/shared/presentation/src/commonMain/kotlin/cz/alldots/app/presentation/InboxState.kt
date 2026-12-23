@@ -114,7 +114,7 @@ data class InboxDestinationState(
 /**
  * One card of the stack. [destination] is `null` for a card that cannot go into a space and for a person who owns none.
  * [refusal] says why the last confirmation of the card into a space was refused, until the person chooses a destination
- * or confirms again. [confirming] is `true` while a confirmation into a space waits for the server; the card cannot be
+ * or confirms again. [confirming] is `true` while its approval waits for the server's own answer; the card cannot be
  * changed then.
  */
 data class InboxCardState(

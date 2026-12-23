@@ -20,11 +20,13 @@ internal class InboxUndoFlow(private val context: InboxFlowContext) {
         context.start()
         context.render { it.copy(result = null) }
         context.host.scope.launch {
-            val answer = model.lock.withLock { answer { reopen(last) } }
-            context.host.scope.ensureActive()
-            when (answer) {
-                is Answer.Rejected -> context.failed(InboxProblem.UNDO, answer.kind)
-                is Answer.Done -> reopened(last, answer.value)
+            model.lock.withLock {
+                val answer = answer { reopen(last) }
+                context.host.scope.ensureActive()
+                when (answer) {
+                    is Answer.Rejected -> context.failed(InboxProblem.UNDO, answer.kind)
+                    is Answer.Done -> reopened(last, answer.value)
+                }
             }
         }
     }
@@ -37,14 +39,14 @@ internal class InboxUndoFlow(private val context: InboxFlowContext) {
         }
 
     private fun reopened(decision: InboxDecision, reopening: InboxSpaceReopening) = when (reopening) {
-        is InboxSpaceReopening.ItemChanged -> context.render {
-            it.copy(busy = false, problem = InboxProblem.UNDO, changedItem = reopening.label)
+        is InboxSpaceReopening.ItemChanged -> context.ended {
+            it.copy(problem = InboxProblem.UNDO, changedItem = reopening.label)
         }
         is InboxSpaceReopening.Reopened -> {
             if (model.decisions.remove(decision)) {
                 if (decision.approved) model.handled -= 1 else model.dropped -= 1
             }
-            context.render { it.copy(busy = false, kept = reopening.kept) }
+            context.ended { it.copy(kept = reopening.kept) }
             context.reload()
         }
     }

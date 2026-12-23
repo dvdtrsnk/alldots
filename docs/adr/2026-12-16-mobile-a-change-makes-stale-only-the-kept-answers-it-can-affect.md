@@ -46,8 +46,8 @@ to what the change can affect, and a connect reads what changed while the socket
 - **Sharing.** Every window of the process that names the same directory shares one layer
   (`OfflineLayer.shared(directory)`): one store, one freshness and one offline state, the store taking one lock for
   each call. The layer's background work runs in a scope of its own for as long as the process.
-- **Two kinds of change signal.** A *write* is a request a window announces that succeeded, one that goes last and was
-  sent, whatever came back, a queued write that reached the server or was dropped, and the saving of a page's text. A *change on the server* is the sync socket
+- **Two kinds of change signal.** A *write* is a request a window announces that succeeded, a queued write that
+  reached the server or was dropped, and the saving of a page's text. A *change on the server* is the sync socket
   connecting, every text frame it receives, and an answer that ends the offline state. A write makes every kept answer
   stale; so does a change on the server, unless it names what it changed (below).
 - **A change that names what it changed.** An `item` frame names its database and its item, a `doc` frame the item of

@@ -1172,22 +1172,27 @@ A person who owns a space can confirm an Inbox card into one of its open project
 says of the card: `null` when it may not go, else the values that would stay behind, which the card shows by the labels
 of its own editor or of the schema. A card that may go shows its destination (`InboxCardState.destination`,
 `InboxDestinationFlow` in `shared/presentation`) once the owned spaces are read and there is at least one: the personal
-tenant, or the chosen space and project, which hide the card's own project field. The choice lives in the open Inbox and
-is stored nowhere. A card that Semp computes again keeps it until the new proposal is there, and it goes back to
-personal when the card may not go any more or the person does not own the space any more.
+tenant, or the chosen space and project, which hide the card's own project field unless that field is what makes the
+card invalid. The choice lives in the open Inbox and is stored nowhere. A card that Semp computes again keeps it until
+the new proposal is there, and it goes back to personal when the card may not go any more or the person does not own the
+space any more.
 
 The confirmation into a space (`InboxSpaceDecisions`, `HttpInboxSpaceRepository` in `shared/data`) is not queued: it and
 the undo of it go out last (above), so offline both fail, and the card stays on top of the stack, busy, until the server
 answered. A personal confirmation without a credential and a rejection are queued writes. A refusal the server gave a
 reason for (`InboxSpaceRefusal`) is shown on the card, which keeps its destination, and a `403` or `404` makes the app
-read the person's spaces again (`SpaceMembership.refusedNaming`). A confirmation whose answer was lost may have been
-carried out: once the server lists the card no more the app sends it again, which the server answers with what it made,
-and until then a personal approval of that card waits for the server's answer as well. Both decisions go on when the
-Inbox is closed meanwhile. The notice after it names the space and opens the created item there (`InboxEffect.OpenItem`
-with the space). The undo names the items that stay in a space the person does not own any more, and the item whose
-change by a member refuses it. The server refuses an edit of a captured item whose card is confirmed into a space (`409
-inbox_card_in_space`): the Journal shows it as `InboxItemRefusal`, and so does the list of the refused changes when the
-edit was queued. Only the Apple app offers the destination.
+read the person's spaces again (`SpaceMembership.refusedNaming`). A confirmation that got no readable answer may have
+been carried out (`InboxSpaceConfirmation.Unanswered`), which the app remembers while that Inbox is open: once the
+server lists the card no more it sends the confirmation again, which the server answers with what it made. A personal
+approval of that card asks the server first as well, and is queued like any other when that gets no answer either; a
+server that had confirmed the card into the space keeps it there. A decision that was handed to `shared/data` goes on
+when the Inbox is closed, and one that still waits for an earlier change of the card is dropped
+(`docs/adr/2026-12-23-mobile-an-inbox-decision-about-a-space-outlives-its-screen.md`). The notice after a confirmation
+names the space and opens the created item there (`InboxEffect.OpenItem` with the space). The undo names the items that
+stay in a space the person does not own any more, and the item whose change by a member refuses it. The server refuses
+an edit of a captured item whose card is confirmed into a space (`409 inbox_card_in_space`): the Journal shows it as
+`InboxItemRefusal`, and so does the list of the refused changes when the edit was queued. Only the Apple app offers the
+destination.
 
 The same directory holds the Inbox attachments the person opened, for the system preview: `FileInboxAttachmentFiles`
 (`shared/data`, behind the `InboxAttachmentFiles` port) downloads a server attachment with `GET /api/blobs/:id` once,

@@ -47,28 +47,25 @@ internal class InboxFlowContext(
         it.copy(busy = true, problem = null, problemFailure = null, changedItem = null, kept = emptyList())
     }
 
+    /** A decision ended: the Inbox is free again unless an approval still waits for the server. */
+    fun ended(change: (InboxState) -> InboxState = { it }) =
+        render { change(it.copy(busy = model.confirming != null)) }
+
     /**
      * A write failed: say so, and read the stack again, because the card may not be what the screen shows. The Inbox
-     * stays busy with a confirmation into a space that still waits.
+     * stays busy with an approval that still waits for the server.
      */
     fun failed(problem: InboxProblem, kind: FailureKind?) {
-        render {
-            it.copy(
-                problem = problem,
-                problemFailure = kind,
-                changedItem = null,
-                busy = model.confirming != null,
-            )
-        }
+        ended { it.copy(problem = problem, problemFailure = kind, changedItem = null) }
         reload()
     }
 
     /**
-     * A change of the card [cardId] failed, so the card is not what the person approved: a confirmation of it into a
-     * space that waits behind the change is not sent.
+     * A change of the card [cardId] failed, so the card is not what the person approved: an approval of it that waits
+     * behind the change is given up. Called while the change still holds [InboxModel.lock], before that approval runs.
      */
     fun changeFailed(cardId: String, problem: InboxProblem, kind: FailureKind?) {
-        if (model.confirming == cardId) model.confirming = null
+        if (model.confirming?.cardId == cardId) model.confirming = null
         failed(problem, kind)
     }
 }
