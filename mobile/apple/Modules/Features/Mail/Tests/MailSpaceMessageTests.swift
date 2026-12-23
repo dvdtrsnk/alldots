@@ -46,7 +46,7 @@ final class MailSpaceMessageTests: XCTestCase {
                 "\(unnamed) \u{00B7} Family", item
             ),
             (
-                MailSpaceProjectView(project: project, phase: .unavailable, spaceName: "Family"),
+                MailSpaceProjectView(project: project, phase: .unavailable, usable: false, spaceName: "Family"),
                 "\(unavailable) \u{00B7} Family", nil
             )
         ]
@@ -54,6 +54,14 @@ final class MailSpaceMessageTests: XCTestCase {
             XCTAssertEqual(view.title, title)
             XCTAssertEqual(view.item, item)
         }
+    }
+
+    func testVoiceOverReadsALinkAndOneItsSpaceDoesNotHaveAnyMore() {
+        let project = MailSpaceProjectRef(spaceId: "s1", projectId: "p1")
+        let ready = MailSpaceProjectView(project: project, phase: .ready, projectName: "House", spaceName: "Family")
+        XCTAssertTrue(ready.accessibilityText.contains("House \u{00B7} Family"))
+        let gone = MailSpaceProjectView(project: project, phase: .unavailable, usable: false, spaceName: "Family")
+        XCTAssertEqual(gone.accessibilityText, String(localized: "mail.space.linked.unavailable", bundle: .module))
     }
 
     // MARK: - List

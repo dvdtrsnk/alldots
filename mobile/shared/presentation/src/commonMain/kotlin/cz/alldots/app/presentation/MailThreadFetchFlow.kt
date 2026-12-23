@@ -10,7 +10,7 @@ import kotlinx.coroutines.launch
  * The bodies a thread fetches from the mail provider and the attachments it saves into Files and copies into the space
  * it is linked to. Each message, each save and each copy keeps its own state in [fetches], which the thread lays over
  * what the server sent ([messageItems]), so none holds up another. [detail] and [expanded] read the thread the screen
- * shows; [copyAnswered] runs once the server carried out or refused a copy.
+ * shows; [copyAnswered] runs once the server made a copy, with `null`, or refused it, with the failure.
  */
 internal class MailThreadFetchFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
@@ -18,7 +18,7 @@ internal class MailThreadFetchFlow(
     private val sharing: MailSpaceSharing,
     private val detail: () -> MailThreadDetail?,
     private val expanded: () -> Set<String>,
-    private val copyAnswered: () -> Unit,
+    private val copyAnswered: (MailSpaceFailure?) -> Unit,
 ) {
     var fetches = MailThreadFetches()
         private set
@@ -58,11 +58,12 @@ internal class MailThreadFetchFlow(
 
     /**
      * Copies the attachment [attachmentId] of the shown message [emailId] into the project of a space the thread is
-     * linked to, unless it is being copied there already.
+     * linked to, unless it is being copied there already or the space does not have that project any more.
      */
     fun copyAttachment(emailId: String, attachmentId: String) {
         val project = detail()?.spaceProject
-        if (project == null || !isShown(emailId, attachmentId)) return
+        val usable = host.state.space.link?.usable == true
+        if (project == null || !usable || !isShown(emailId, attachmentId)) return
         val key = MailAttachmentCopyKey(attachmentId, project)
         if (fetches.copies[key]?.phase == MailAttachmentSavePhase.SAVING) return
         change { it.copy(copies = it.copies + (key to MailAttachmentCopy(MailAttachmentSavePhase.SAVING))) }
@@ -78,7 +79,7 @@ internal class MailThreadFetchFlow(
                     MailAttachmentCopy(MailAttachmentSavePhase.FAILED, failure = result.failure)
             }
             change { it.copy(copies = it.copies + (key to copy)) }
-            if (result.wasAnswered) copyAnswered()
+            if (result.wasAnswered) copyAnswered((result as? MailSpaceWrite.Failed)?.failure)
         }
     }
 

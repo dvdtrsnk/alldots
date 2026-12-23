@@ -708,6 +708,7 @@
         "mail.space.item.open",
         "mail.space.link",
         "mail.space.linked",
+        "mail.space.linked.unavailable",
         "mail.space.open",
         "mail.space.picker.empty",
         "mail.space.picker.failed",

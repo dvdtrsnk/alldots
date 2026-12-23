@@ -126,7 +126,8 @@ extension XCTestCase {
         picker: SharedSDK.MailSpacePicker? = nil,
         creatingTask: Bool = false,
         taskForm: SharedSDK.MailSpaceTaskForm? = nil,
-        madeTask: SharedSDK.MailSpaceMadeTask? = nil
+        madeTask: SharedSDK.MailSpaceMadeTask? = nil,
+        failure: SharedSDK.MailSpaceFailure? = nil
     ) -> SharedSDK.MailThreadSpaceState {
         SharedSDK.MailThreadSpaceState(
             spaces: spaces,
@@ -135,7 +136,8 @@ extension XCTestCase {
             picker: picker,
             creatingTask: creatingTask,
             taskForm: taskForm,
-            madeTask: madeTask
+            madeTask: madeTask,
+            failure: failure
         )
     }
 

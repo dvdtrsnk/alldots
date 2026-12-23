@@ -21,7 +21,13 @@ data class MailSpaceProjectView(
     val phase: MailSpaceProjectPhase = MailSpaceProjectPhase.LOADING,
     val projectName: String? = null,
     val spaceName: String? = null,
-)
+) {
+    /**
+     * Whether the project can be opened and get a task or a copy. One its space does not have can only be replaced or
+     * unlinked.
+     */
+    val usable: Boolean get() = phase != MailSpaceProjectPhase.UNAVAILABLE
+}
 
 /**
  * Why a write that names a space did not go through: a reason the person can read ([refusal], or [unavailable] for an
@@ -45,7 +51,10 @@ data class MailSpacePicker(
     val failure: MailSpaceFailure? = null,
 )
 
-/** The sheet that makes a task in the space; it starts with [suggestedName], the subject of the thread. */
+/**
+ * The sheet that makes a task in the space; it starts with [suggestedName], the subject of the thread. It stays open
+ * without a link while it has a [failure] to show.
+ */
 data class MailSpaceTaskForm(val suggestedName: String, val failure: MailSpaceFailure? = null)
 
 enum class MailSpaceItemKind { PROJECT, TASK, FILE }
@@ -60,7 +69,8 @@ data class MailSpaceMadeTask(val item: MailSpaceItem, val name: String, val spac
  * The thread's side of the spaces the person owns. [spaces] are those spaces, empty for a person who owns none, who
  * is offered nothing. [link] is the project the thread is linked to. [writingLink] and [creatingTask] are `true` while
  * the link is written and while a task is made, also after their sheet was closed. [picker] and [taskForm] are the
- * open sheets.
+ * open sheets. [failure] says next to [MailThreadState.actionFailed] why a write whose sheet is closed, or that has
+ * none, did not go through.
  */
 data class MailThreadSpaceState(
     val spaces: List<ShareSpace> = emptyList(),
@@ -70,6 +80,7 @@ data class MailThreadSpaceState(
     val creatingTask: Boolean = false,
     val taskForm: MailSpaceTaskForm? = null,
     val madeTask: MailSpaceMadeTask? = null,
+    val failure: MailSpaceFailure? = null,
 )
 
 /**

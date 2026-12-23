@@ -70,8 +70,14 @@ internal class FakeSpaceCatalogs(
 ) {
     val asked = mutableListOf<String>()
 
+    /** What answers the open projects of a space in the place of [open]. */
+    var openStep: (suspend (String) -> RepositoryResult<List<ProjectRef>>)? = null
+
     fun of(spaceId: String) = object : CatalogRepository {
-        override suspend fun projects() = open.also { asked += "projects:$spaceId" }
+        override suspend fun projects(): RepositoryResult<List<ProjectRef>> {
+            asked += "projects:$spaceId"
+            return openStep?.invoke(spaceId) ?: open
+        }
 
         override suspend fun projectTree() = tree.also { asked += "tree:$spaceId" }
 

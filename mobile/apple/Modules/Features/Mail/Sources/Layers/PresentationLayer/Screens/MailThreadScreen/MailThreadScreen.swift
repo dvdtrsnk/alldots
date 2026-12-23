@@ -30,7 +30,7 @@ struct MailThreadScreen: View {
                 Text("mail.failure.title", bundle: .module),
                 isPresented: actionFailed,
                 actions: { dismissButton },
-                message: { Text(MailRefusal.actionMessage(for: viewModel.state.actionRefusal)) }
+                message: { Text(verbatim: failureMessage) }
             )
             .sheet(isPresented: sheet(viewModel.state.space.picker != nil, close: .closePicker)) {
                 MailSpacePickerSheet(state: viewModel.state.space) { viewModel.send(.space($0)) }
@@ -145,7 +145,12 @@ private extension MailThreadScreen {
     }
 
     /// Whether the attachments can be copied into a space: the thread is linked to a project the space still has.
-    var copiesToSpace: Bool { viewModel.state.space.link?.item != nil }
+    var copiesToSpace: Bool { viewModel.state.space.link?.usable == true }
+
+    /// Why what the person did failed: the reason of a write into a space, else the one of the thread's own action.
+    var failureMessage: String {
+        viewModel.state.space.failure?.message ?? MailRefusal.actionMessage(for: viewModel.state.actionRefusal)
+    }
 
     /// A sheet the shared state holds open while `isOpen`; closing it by hand sends `close`.
     func sheet(_ isOpen: Bool, close: MailThreadSpaceAction) -> Binding<Bool> {

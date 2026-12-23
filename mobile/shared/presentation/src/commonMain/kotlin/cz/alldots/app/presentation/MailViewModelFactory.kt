@@ -58,7 +58,7 @@ class MailViewModelFactory(
     )
 
     fun threadViewModel(threadId: String): MailThreadViewModel =
-        MailThreadViewModel(threadId, mail, drafts, content, sharing, lostSpaces, mailUndo)
+        MailThreadViewModel(threadId, mail, drafts, content, sharing, lostSpaces, changes, mailUndo)
 
     fun composeViewModel(start: MailComposeStart): MailComposeViewModel =
         MailComposeViewModel(start, drafts, mailboxes)

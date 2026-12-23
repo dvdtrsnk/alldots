@@ -22,22 +22,26 @@ public enum MailSpaceProjectPhase: Equatable, Sendable {
     case error
 }
 
-/// A linked project as a screen names it; a name is `nil` until it is read and while it cannot be.
+/// A linked project as a screen names it; a name is `nil` until it is read and while it cannot be. `usable` says
+/// whether it can be opened and get a task or a copy.
 public struct MailSpaceProjectView: Equatable, Sendable {
 
     public let project: MailSpaceProjectRef
     public let phase: MailSpaceProjectPhase
+    public let usable: Bool
     public let projectName: String?
     public let spaceName: String?
 
     public init(
         project: MailSpaceProjectRef,
         phase: MailSpaceProjectPhase = .loading,
+        usable: Bool = true,
         projectName: String? = nil,
         spaceName: String? = nil
     ) {
         self.project = project
         self.phase = phase
+        self.usable = usable
         self.projectName = projectName
         self.spaceName = spaceName
     }
@@ -93,7 +97,8 @@ public struct MailSpacePicker: Equatable, Sendable {
     }
 }
 
-/// The sheet that makes a task in the space; it starts with `suggestedName`, the subject of the thread.
+/// The sheet that makes a task in the space; it starts with `suggestedName`, the subject of the thread. It stays open
+/// without a link while it has a `failure` to show.
 public struct MailSpaceTaskForm: Equatable, Sendable {
 
     public let suggestedName: String
@@ -143,7 +148,8 @@ public struct MailSpaceMadeTask: Equatable, Sendable {
 /// The thread's side of the spaces the person owns. `spaces` are those spaces, empty for a person who owns none, who is
 /// offered nothing. `link` is the project the thread is linked to. `writingLink` and `creatingTask` are true while the
 /// link is written and while a task is made, also after their sheet was closed. `picker` and `taskForm` are the open
-/// sheets.
+/// sheets. `failure` says next to `MailThreadState.actionFailed` why a write whose sheet is closed, or that has none,
+/// did not go through.
 public struct MailThreadSpaceState: Equatable, Sendable {
 
     public var spaces: [ShareSpace]
@@ -153,6 +159,7 @@ public struct MailThreadSpaceState: Equatable, Sendable {
     public var creatingTask: Bool
     public var taskForm: MailSpaceTaskForm?
     public var madeTask: MailSpaceMadeTask?
+    public var failure: MailSpaceFailure?
 
     public init(
         spaces: [ShareSpace] = [],
@@ -161,7 +168,8 @@ public struct MailThreadSpaceState: Equatable, Sendable {
         picker: MailSpacePicker? = nil,
         creatingTask: Bool = false,
         taskForm: MailSpaceTaskForm? = nil,
-        madeTask: MailSpaceMadeTask? = nil
+        madeTask: MailSpaceMadeTask? = nil,
+        failure: MailSpaceFailure? = nil
     ) {
         self.spaces = spaces
         self.link = link
@@ -170,6 +178,7 @@ public struct MailThreadSpaceState: Equatable, Sendable {
         self.creatingTask = creatingTask
         self.taskForm = taskForm
         self.madeTask = madeTask
+        self.failure = failure
     }
 }
 

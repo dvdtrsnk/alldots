@@ -64,16 +64,17 @@ class SyncMailThreadList(
     /**
      * Brings [shown] (the list of the view of [query], or `null` for none) up to date and keeps the result. With a
      * changes cursor it asks for the changes since then and merges them; without one, or when the server answers a
-     * reset, it reads the first page. The threads linked to a project of a space are always read from the first page:
-     * the server's changes do not tell of links that came or went with the person's ownership of the space.
+     * reset, it reads the first page. The threads linked to a project of a space are always read page by page, as many
+     * as are shown: the server's changes do not tell of links that came or went with the person's ownership of the
+     * space.
      */
     suspend fun refresh(query: MailThreadQuery, shown: MailThreadList?): RepositoryResult<MailThreadList> {
         val view = query.view()
-        val since = shown?.changesCursor.takeIf { view.spaceProject == null }
-        val refreshed = if (shown == null || since == null) {
-            firstPage(view)
-        } else {
-            when (val answer = changes.threadChanges(view, since)) {
+        val since = shown?.changesCursor
+        val refreshed = when {
+            view.spaceProject != null -> pages(view, shown?.threads?.size ?: 0)
+            shown == null || since == null -> firstPage(view)
+            else -> when (val answer = changes.threadChanges(view, since)) {
                 is RepositoryResult.Failure -> answer
                 is RepositoryResult.Content ->
                     if (answer.value.reset) firstPage(view) else RepositoryResult.Content(shown.merged(answer.value))
@@ -84,16 +85,17 @@ class SyncMailThreadList(
     }
 
     /** The page [page] read with [list]'s next cursor, appended, and kept. */
-    suspend fun appended(query: MailThreadQuery, list: MailThreadList, page: MailThreadPage): MailThreadList {
-        val known = list.threads.mapTo(HashSet()) { it.threadId }
-        val threads = list.threads + page.threads.filter { it.threadId !in known }
-        val next = list.copy(
-            threads = threads,
-            nextCursor = page.nextCursor,
-            windowEnd = page.nextCursor?.let { threads.lastOrNull()?.key },
-        )
-        cache.write(query.view(), next)
-        return next
+    suspend fun appended(query: MailThreadQuery, list: MailThreadList, page: MailThreadPage): MailThreadList =
+        list.with(page).also { cache.write(query.view(), it) }
+
+    /** The first pages of [view], until they hold [count] rows or the list ends. */
+    private suspend fun pages(view: MailThreadQuery, count: Int): RepositoryResult<MailThreadList> {
+        var read = firstPage(view)
+        while (true) {
+            val list = (read as? RepositoryResult.Content)?.value
+            if (list?.nextCursor == null || list.threads.size >= count) return read
+            read = mail.threads(view.copy(cursor = list.nextCursor)).map(list::with)
+        }
     }
 
     private suspend fun firstPage(view: MailThreadQuery): RepositoryResult<MailThreadList> =
@@ -108,6 +110,17 @@ class SyncMailThreadList(
                 ),
             )
         }
+}
+
+/** The list with the next [page] behind its rows. */
+private fun MailThreadList.with(page: MailThreadPage): MailThreadList {
+    val known = threads.mapTo(HashSet()) { it.threadId }
+    val rows = threads + page.threads.filter { it.threadId !in known }
+    return copy(
+        threads = rows,
+        nextCursor = page.nextCursor,
+        windowEnd = page.nextCursor?.let { rows.lastOrNull()?.key },
+    )
 }
 
 /**

@@ -76,8 +76,8 @@ data class MailSempDraft(val id: String, val body: String, val recipients: List<
  * toolbar offers to restore it. [sentFrom] names the mailbox a reply was sent from, until the screen is left.
  * [actionFailed] says a flag, move, task, reload or a write of [space] whose sheet is closed did not go through.
  * [sendRefusal] and [actionRefusal] name the reason the server gave for refusing the send or the flag or move, next to
- * [sendFailure] and [actionFailed]. [space] is the thread's link to a project of a space with what the person does
- * through it.
+ * [sendFailure] and [actionFailed]; [MailThreadSpaceState.failure] does for a write of [space]. [space] is the thread's
+ * link to a project of a space with what the person does through it.
  */
 data class MailThreadState(
     val phase: MailThreadPhase = MailThreadPhase.LOADING,

@@ -96,7 +96,7 @@ private extension MailSpaceTaskSheet {
     }
 
     var canCreate: Bool {
-        !state.creatingTask && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !state.creatingTask && state.link != nil && !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func create() {

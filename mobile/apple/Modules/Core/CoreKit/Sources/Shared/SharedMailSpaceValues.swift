@@ -26,6 +26,7 @@ extension CoreKit.MailSpaceProjectView {
         self.init(
             project: CoreKit.MailSpaceProjectRef(view.project),
             phase: phase,
+            usable: view.usable,
             projectName: view.projectName,
             spaceName: view.spaceName
         )
@@ -119,7 +120,8 @@ extension CoreKit.MailThreadSpaceState {
                     name: $0.name,
                     spaceName: $0.spaceName
                 )
-            }
+            },
+            failure: state.failure.map(CoreKit.MailSpaceFailure.init)
         )
     }
 }

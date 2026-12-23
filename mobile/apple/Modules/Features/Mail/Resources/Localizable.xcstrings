@@ -2557,6 +2557,22 @@
         }
       }
     },
+    "mail.space.linked.unavailable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navázáno na projekt, který už v prostoru není dostupný"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Linked to a project that is no longer available in the space"
+          }
+        }
+      }
+    },
     "mail.space.open" : {
       "localizations" : {
         "cs" : {
@@ -2610,7 +2626,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pošta zůstává jen vaše: členové prostoru nevidí vlákno ani vazbu."
+            "value" : "Pošta zůstává jen tvoje: členové prostoru nevidí vlákno ani vazbu."
           }
         },
         "en" : {
@@ -2626,7 +2642,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vyberte prostor"
+            "value" : "Vyber prostor"
           }
         },
         "en" : {
@@ -2722,7 +2738,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tohle už není dostupné, nebo už nejste členem prostoru."
+            "value" : "Tohle už není dostupné, nebo už nejsi členem prostoru."
           }
         },
         "en" : {

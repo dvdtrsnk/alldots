@@ -1,6 +1,7 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSpaceSharing
@@ -13,7 +14,7 @@ internal sealed interface MailSpaceWrite<out T> {
     data class Failed(val failure: MailSpaceFailure) : MailSpaceWrite<Nothing>
 }
 
-/** Whether the server carried the write out or refused it, so the thread may not be what the screen shows. */
+/** Whether the server carried the write out or gave a [MailSpaceRefusal], so the link may not be the one shown. */
 internal val MailSpaceWrite<*>.wasAnswered: Boolean
     get() = this is MailSpaceWrite.Done || (this as? MailSpaceWrite.Failed)?.failure?.refusal != null
 

@@ -41,9 +41,15 @@ extension MailSpaceProjectView {
         [project, spaceName].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
 
+    /// The link as VoiceOver reads it.
+    var accessibilityText: String {
+        guard usable else { return String(localized: "mail.space.linked.unavailable", bundle: .module) }
+        return String(format: String(localized: "mail.space.linked", bundle: .module), locale: .current, title)
+    }
+
     /// The linked project as something of its space the app can open; `nil` once the space does not have it.
     var item: MailSpaceItem? {
-        guard phase != .unavailable else { return nil }
+        guard usable else { return nil }
         return MailSpaceItem(kind: .project, spaceId: project.spaceId, itemId: project.projectId)
     }
 }

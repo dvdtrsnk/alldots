@@ -30,8 +30,11 @@ import kotlinx.coroutines.launch
  * attachment save keeps its own state, so one slow provider fetch holds up nothing else.
  *
  * A person who owns a space can link the thread to a project there and make a task or copy an attachment into it
- * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after
- * each of these that the server carried out or refused. A space the person lost ([lostSpaces]) takes the link with it.
+ * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after each of these
+ * that the server carried out or gave a [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: the
+ * server decides from its own link where a task or a copy goes, so until that read answers neither is sent
+ * ([throughLink]). A space the person lost ([lostSpaces]) takes the link with it, and [changes] of what the device keeps
+ * read the owned spaces and the names of the link again.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread: each way it changes is a function.
 class MailThreadViewModel internal constructor(
@@ -41,12 +44,16 @@ class MailThreadViewModel internal constructor(
     content: MailContentRepository,
     sharing: MailSpaceSharing,
     lostSpaces: Flow<String> = emptyFlow(),
+    changes: Flow<Unit> = emptyFlow(),
     private val undo: MailUndo? = null,
 ) : ScreenViewModel<MailThreadState, MailThreadAction, MailThreadEffect>(MailThreadState()) {
     private var loadJob: Job? = null
     private var expanded: Set<String>? = null
     private var detail: MailThreadDetail? = null
     private var draft: MailDraft? = null
+
+    /** A write of the link failed and the thread was not read since, so the server may have another link. */
+    private var linkUnsure = false
     private val host =
         FlowHost<MailThreadState, MailThreadEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val space = MailThreadSpaceFlow(
@@ -55,14 +62,20 @@ class MailThreadViewModel internal constructor(
         sharing,
         link = { detail?.spaceProject },
         linked = ::linked,
-        reread = { load(showWait = false) },
+        reread = { unsure ->
+            linkUnsure = linkUnsure || unsure
+            reread()
+        },
     )
-    private val fetching = MailThreadFetchFlow(host, content, sharing, { detail }, { expanded.orEmpty() }) {
-        load(showWait = false)
+    private val fetching = MailThreadFetchFlow(host, content, sharing, { detail }, { expanded.orEmpty() }) { failure ->
+        // The row of the copy leaves with the link the refusal is about, so the thread says why.
+        failure?.let(space::failed)
+        reread()
     }
 
     init {
         viewModelScope.launch { lostSpaces.collect(::dropSpace) }
+        reloadOnChanges(changes, space::refresh)
         load(showWait = true)
     }
 
@@ -75,22 +88,41 @@ class MailThreadViewModel internal constructor(
             is MailThreadAction.ToggleMessage -> toggleMessage(action.emailId)
             is MailThreadAction.LoadBody -> fetching.fetchBody(action.emailId)
             is MailThreadAction.SaveAttachment -> fetching.saveAttachment(action.emailId, action.attachmentId)
-            is MailThreadAction.CopyAttachment -> fetching.copyAttachment(action.emailId, action.attachmentId)
-            is MailThreadAction.Space -> space.handle(action.action)
+            is MailThreadAction.CopyAttachment ->
+                throughLink { fetching.copyAttachment(action.emailId, action.attachmentId) }
+            is MailThreadAction.Space -> when (action.action) {
+                MailThreadSpaceAction.OpenTaskForm, is MailThreadSpaceAction.CreateTask ->
+                    throughLink { space.handle(action.action) }
+                MailThreadSpaceAction.OpenPicker, is MailThreadSpaceAction.ChooseSpace, is MailThreadSpaceAction.Link,
+                MailThreadSpaceAction.ClosePicker, MailThreadSpaceAction.Unlink, MailThreadSpaceAction.CloseTaskForm,
+                -> space.handle(action.action)
+            }
             MailThreadAction.ToggleFlag -> toggleFlag()
             is MailThreadAction.Move -> move(action.to)
             is MailThreadAction.SendDraft -> sendDraft(action.body)
             is MailThreadAction.EditDraft -> editDraft(action.body)
             MailThreadAction.AddTask -> addTask()
             is MailThreadAction.Open -> open(action.target)
-            MailThreadAction.DismissFailure -> update { it.copy(actionFailed = false, actionRefusal = null) }
+            MailThreadAction.DismissFailure ->
+                update { it.copy(actionFailed = false, actionRefusal = null, space = it.space.copy(failure = null)) }
         }
     }
 
-    private fun load(showWait: Boolean) {
+    /** Reads the thread again after a write of its space, which said itself what failed: this read stays silent. */
+    private fun reread() = load(showWait = false, silent = true)
+
+    /**
+     * Reads the thread, with [showWait] from an empty screen, then runs [then] once it is shown. A failure of a [silent]
+     * read leaves the shown thread without a notice.
+     */
+    private fun load(showWait: Boolean, silent: Boolean = false, then: () -> Unit = {}) {
         loadJob?.cancel()
         update {
-            if (showWait) MailThreadState(sentFrom = it.sentFrom, space = it.space) else it.copy(refreshing = true)
+            if (showWait) {
+                MailThreadState(sentFrom = it.sentFrom, space = it.space.copy(failure = null))
+            } else {
+                it.copy(refreshing = true)
+            }
         }
         space.loadSpaces()
         loadJob = viewModelScope.launch {
@@ -102,15 +134,17 @@ class MailThreadViewModel internal constructor(
                         ?.let { drafts.readSempDraft(it.emailId) }
                     ensureActive()
                     show(result.value, sempDraft)
+                    then()
                 }
-                is RepositoryResult.Failure -> update { it.failedLoad(result.kind) }
-                null -> update { it.failedLoad(null) }
+                is RepositoryResult.Failure -> update { it.failedLoad(result.kind, silent) }
+                null -> update { it.failedLoad(null, silent) }
             }
         }
     }
 
     private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?) {
         detail = loaded
+        linkUnsure = false
         draft = sempDraft
         val open = expanded ?: loaded.defaultExpanded()
         expanded = open
@@ -124,9 +158,23 @@ class MailThreadViewModel internal constructor(
     /** The server wrote [link] as the thread's link, which is shown at once and read again with the thread. */
     private fun linked(link: MailSpaceProject?) {
         detail = detail?.copy(spaceProject = link)
+        linkUnsure = false
         space.show(link)
         fetching.linkChanged()
-        load(showWait = false)
+        reread()
+    }
+
+    /**
+     * Runs [action], which goes to the project the server has for the thread, once the shown link is that one: not while
+     * a link is written, and after one that failed only when a read of the thread answers the link that is shown.
+     */
+    private fun throughLink(action: () -> Unit) {
+        val shown = detail?.spaceProject
+        when {
+            state.value.space.writingLink -> Unit
+            linkUnsure -> load(showWait = false) { if (detail?.spaceProject == shown) action() }
+            else -> action()
+        }
     }
 
     /** Takes the lost space [spaceId] off the screen; a read on its way may still answer with its link. */
@@ -297,10 +345,10 @@ private suspend fun MailDraftRepository.saveBody(current: MailDraft, body: Strin
         mailWrite { update(current.id, current.version, current.fields(body)) }
     }
 
-/** A failed first load is an error; a failed refresh leaves the thread that is shown as it was. */
-private fun MailThreadState.failedLoad(kind: FailureKind?): MailThreadState =
+/** A failed first load is an error; a failed refresh leaves the thread as it was, with a notice unless [silent]. */
+private fun MailThreadState.failedLoad(kind: FailureKind?, silent: Boolean): MailThreadState =
     if (phase == MailThreadPhase.CONTENT) {
-        copy(refreshing = false, actionFailed = true, actionRefusal = null)
+        if (silent) copy(refreshing = false) else copy(refreshing = false, actionFailed = true, actionRefusal = null)
     } else {
         copy(phase = MailThreadPhase.ERROR, failure = kind)
     }

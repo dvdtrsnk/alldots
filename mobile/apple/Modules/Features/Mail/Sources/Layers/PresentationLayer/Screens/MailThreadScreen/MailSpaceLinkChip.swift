@@ -17,7 +17,7 @@ struct MailSpaceLinkChip: View {
             Menu { choices(link) } label: { label(link.title, symbol: symbol(link)) }
                 .buttonStyle(.plain)
                 .disabled(state.writingLink)
-                .accessibilityLabel(Text(verbatim: accessibilityText(link)))
+                .accessibilityLabel(Text(verbatim: link.accessibilityText))
                 .accessibilityIdentifier(MailIdentifiers.spaceLink)
         } else if !state.spaces.isEmpty {
             Button { send(.space(.openPicker)) } label: {
@@ -68,10 +68,6 @@ private extension MailSpaceLinkChip {
 
     func symbol(_ link: MailSpaceProjectView) -> String {
         link.phase == .unavailable ? "exclamationmark.triangle" : "person.2"
-    }
-
-    func accessibilityText(_ link: MailSpaceProjectView) -> String {
-        String(format: String(localized: "mail.space.linked", bundle: .module), locale: .current, link.title)
     }
 }
 

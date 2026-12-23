@@ -26,7 +26,7 @@ extension PreviewMail {
 
     static let linkedToAnUnavailableProject = MailThreadSpaceState(
         spaces: spaces,
-        link: MailSpaceProjectView(project: link.project, phase: .unavailable, spaceName: "Rodina")
+        link: MailSpaceProjectView(project: link.project, phase: .unavailable, usable: false, spaceName: "Rodina")
     )
 
     static let linking = MailThreadSpaceState(

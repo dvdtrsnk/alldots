@@ -56,6 +56,7 @@ private const val DETAIL = """{"threadId":"$THREAD","subject":"Re: Nabídka","la
     "flagged":true,"mailboxes":[{"id":"m1","name":"Gmail","provider":"gmail"}],
     "senderPerson":{"id":"p1","name":"Petr","relationship":"Klient"},
     "project":{"id":"pr1","name":"Web"},"company":{"id":"c1","name":"Novák Web"},
+    "spaceProject":{"spaceId":"s1","projectId":"sp1"},
     "links":{"company":{"valueKind":"inherited","sources":[{"kind":"item","itemId":"p1","title":"Petr Novák"}]},
       "project":{"valueKind":"inheritedBroken","sources":[],"brokenBy":"agent"}},
     "messages":[
@@ -346,6 +347,7 @@ class HttpMailRepositoryTest {
         assertEquals(listOf("Petr Novák"), detail.companyLink?.sourceTitles)
         assertEquals(MailLinkKind.BROKEN, detail.projectLink?.kind)
         assertEquals(MailLinkBreaker.AGENT, detail.projectLink?.brokenBy)
+        assertEquals(MailSpaceProject("s1", "sp1"), detail.spaceProject)
         assertEquals(listOf("inbox", "drafts"), detail.messages.map { it.folderPurpose })
         val first = detail.messages.first()
         assertEquals("Ahoj", first.bodyText)
@@ -362,6 +364,16 @@ class HttpMailRepositoryTest {
         assertNull(task.projectName)
         assertEquals(listOf("Petr"), task.peopleNames)
         assertNull(task.projectLink)
+    }
+
+    @Test
+    fun aThreadThatIsNotLinkedToASpaceHasNoSpaceProject() = runTest {
+        val link = """"spaceProject":{"spaceId":"s1","projectId":"sp1"}"""
+        val server = server { HttpStatusCode.OK to DETAIL.replace(link, """"spaceProject":null""") }
+
+        val detail = assertIs<RepositoryResult.Content<MailThreadDetail>>(server.mail().thread(THREAD)).value
+
+        assertNull(detail.spaceProject)
     }
 
     @Test

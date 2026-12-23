@@ -17,8 +17,9 @@ private const val TASK_NAME_MAX_LENGTH = 500
 
 /**
  * The link of a thread to a project of a space the person owns, and the task they make there. [link] reads the link
- * of the shown thread, [linked] runs with its new link once the server wrote it, and [reread] reads the thread and the
- * owned spaces again. A failure is state of the sheet it was asked from, or of the thread when that sheet is closed.
+ * of the shown thread and [linked] runs with its new link once the server wrote it. [reread] reads the thread and the
+ * owned spaces again, with `true` after the write of a link failed, which the server may have carried out all the same.
+ * A failure is state of the sheet it was asked from, or of the thread when that sheet is closed.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread's link: each way it changes is a function.
 internal class MailThreadSpaceFlow(
@@ -27,7 +28,7 @@ internal class MailThreadSpaceFlow(
     private val sharing: MailSpaceSharing,
     private val link: () -> MailSpaceProject?,
     private val linked: (MailSpaceProject?) -> Unit,
-    private val reread: () -> Unit,
+    private val reread: (linkUnsure: Boolean) -> Unit,
 ) {
     private var spacesJob: Job? = null
     private var namesJob: Job? = null
@@ -54,7 +55,9 @@ internal class MailThreadSpaceFlow(
     }
 
     /** Reads the spaces the person owns again; a list that cannot be read keeps the one that is shown. */
-    fun loadSpaces() {
+    fun loadSpaces() = loadSpaces { }
+
+    private fun loadSpaces(then: () -> Unit) {
         spacesJob?.cancel()
         spacesJob = host.scope.launch {
             val result = mailAttempt { sharing.ownedSpaces() }
@@ -62,8 +65,21 @@ internal class MailThreadSpaceFlow(
             if (result is RepositoryResult.Content) {
                 val owned = result.value.map { ShareSpace(it.id, it.name) }
                 change { it.copy(spaces = owned) }
+                then()
             }
         }
+    }
+
+    /**
+     * Reads what the device keeps of the spaces again: the owned ones, the names of the link and the projects of an open
+     * choice. The thread is read again when the person stopped owning the space it is linked to.
+     */
+    fun refresh() {
+        val project = link()
+        val owned = host.state.space.spaces.any { it.id == project?.spaceId }
+        loadSpaces { if (owned && host.state.space.spaces.none { it.id == project?.spaceId }) reread(false) }
+        if (project != null) show(project)
+        host.state.space.picker?.spaceId?.let(::readProjects)
     }
 
     /** Shows [project] as the link of the thread and reads its names, keeping the shown ones until they are read. */
@@ -72,7 +88,10 @@ internal class MailThreadSpaceFlow(
         val shown = project?.toRef()?.let { ref ->
             host.state.space.link?.takeIf { it.project == ref } ?: MailSpaceProjectView(ref)
         }
-        change { it.copy(link = shown, taskForm = it.taskForm.takeIf { shown != null }) }
+        change { space ->
+            val keepsForm = shown != null || space.creatingTask || space.taskForm?.failure != null
+            space.copy(link = shown, taskForm = space.taskForm.takeIf { keepsForm })
+        }
         if (shown == null) return
         namesJob = host.scope.launch {
             val named = shown.named(sharing)
@@ -105,8 +124,13 @@ internal class MailThreadSpaceFlow(
     private fun chooseSpace(spaceId: String) {
         val space = host.state.space
         if (space.picker == null || space.spaces.none { it.id == spaceId }) return
-        projectsJob?.cancel()
         change { it.copy(picker = MailSpacePicker(spaceId, projectsPhase = ChoicesPhase.LOADING)) }
+        readProjects(spaceId)
+    }
+
+    /** Reads the open projects of [spaceId] into the open choice, which keeps the ones it has when that fails. */
+    private fun readProjects(spaceId: String) {
+        projectsJob?.cancel()
         projectsJob = host.scope.launch {
             val result = mailAttempt { sharing.projects(spaceId) }
             ensureActive()
@@ -115,6 +139,7 @@ internal class MailThreadSpaceFlow(
                     picker.spaceId != spaceId -> picker
                     result is RepositoryResult.Content ->
                         picker.copy(projects = result.value, projectsPhase = ChoicesPhase.READY)
+                    picker.projectsPhase == ChoicesPhase.READY -> picker
                     else -> picker.copy(projectsPhase = ChoicesPhase.ERROR)
                 }
             }
@@ -152,18 +177,18 @@ internal class MailThreadSpaceFlow(
                 }
                 is MailSpaceWrite.Failed -> {
                     if (host.state.space.picker == null) {
-                        failed()
+                        failed(result.failure)
                     } else {
                         changePicker { it.copy(failure = result.failure) }
                     }
-                    if (result.wasAnswered) reread()
+                    reread(true)
                 }
             }
         }
     }
 
     private fun openTaskForm() {
-        if (link() == null) return
+        if (host.state.space.link?.usable != true) return
         change { it.copy(taskForm = MailSpaceTaskForm(host.state.subject.trim().take(TASK_NAME_MAX_LENGTH))) }
     }
 
@@ -182,15 +207,15 @@ internal class MailThreadSpaceFlow(
                 is MailSpaceWrite.Done -> {
                     submission = null
                     made(name, result.value)
-                    reread()
+                    reread(false)
                 }
                 is MailSpaceWrite.Failed -> {
                     if (host.state.space.taskForm == null) {
-                        failed()
+                        failed(result.failure)
                     } else {
                         change { it.copy(taskForm = it.taskForm?.copy(failure = result.failure)) }
                     }
-                    if (result.wasAnswered) reread()
+                    if (result.wasAnswered) reread(false)
                 }
             }
         }
@@ -205,7 +230,9 @@ internal class MailThreadSpaceFlow(
     }
 
     /** A write whose sheet is closed, or that has none, failed. */
-    private fun failed() = host.update { it.copy(actionFailed = true, actionRefusal = null) }
+    fun failed(failure: MailSpaceFailure) = host.update {
+        it.copy(actionFailed = true, actionRefusal = null, space = it.space.copy(failure = failure))
+    }
 
     private fun change(transform: (MailThreadSpaceState) -> MailThreadSpaceState) =
         host.update { it.copy(space = transform(it.space)) }

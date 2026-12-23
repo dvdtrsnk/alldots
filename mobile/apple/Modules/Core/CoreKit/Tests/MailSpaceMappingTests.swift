@@ -23,6 +23,7 @@ final class MailSpaceMappingTests: XCTestCase {
                 CoreKit.MailSpaceProjectView(
                     project: CoreKit.MailSpaceProjectRef(spaceId: "s1", projectId: "p1"),
                     phase: swift,
+                    usable: swift != .unavailable,
                     projectName: "House",
                     spaceName: "Family"
                 )
@@ -80,6 +81,15 @@ final class MailSpaceMappingTests: XCTestCase {
                 name: "Offer",
                 spaceName: "Family"
             )
+        )
+    }
+
+    @MainActor
+    func testAWriteWithoutASheetMapsWhyItFailed() {
+        let space = threadSpace(failure: failure(.projectUnavailable))
+        XCTAssertEqual(
+            SharedMailThreadScreenModel.state(threadState(.content, space: space)).space.failure,
+            CoreKit.MailSpaceFailure(kind: .rejected, refusal: .projectUnavailable)
         )
     }
 

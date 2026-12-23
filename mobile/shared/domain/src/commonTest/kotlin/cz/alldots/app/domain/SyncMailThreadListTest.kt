@@ -93,6 +93,25 @@ class SyncMailThreadListTest {
         assertEquals(mapOf(linked to expected), cache.kept.toMap())
     }
 
+    @Test
+    fun theLinkedThreadsAreReadAgainAsFarAsTheyAreShown() = runTest {
+        val linked = MailThreadQuery(spaceProject = MailSpaceProject("s1", "p1"))
+        val failure = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        val first = RepositoryResult.Content(MailThreadPage(listOf(T1), "n1", "k2"))
+        val second = RepositoryResult.Content(MailThreadPage(listOf(T1, T2), "n2", "k3"))
+        val expected = MailThreadList(listOf(T1, T2), nextCursor = "n2", changesCursor = "k2", windowEnd = T2.key)
+        for ((next, answer) in listOf(second to RepositoryResult.Content(expected), failure to failure)) {
+            val server = ScriptedThreadLists(pages = listOf(first, next))
+            val cache = MemoryThreadLists()
+
+            val refreshed = SyncMailThreadList(server, server, cache).refresh(linked, complete(T1, T2))
+
+            assertEquals(answer, refreshed)
+            assertEquals(listOf("page:null", "page:n1"), server.asked)
+            assertEquals(next == failure, cache.kept.isEmpty())
+        }
+    }
+
     private fun complete(vararg threads: MailThreadSummary, cursor: String = "k1") =
         MailThreadList(threads.toList(), nextCursor = null, changesCursor = cursor, windowEnd = null)
 

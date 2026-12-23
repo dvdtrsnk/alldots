@@ -32,7 +32,7 @@ struct MailSpaceTaskSection: View {
 // MARK: - Subviews
 private extension MailSpaceTaskSection {
 
-    var offersTask: Bool { state.link?.item != nil }
+    var offersTask: Bool { state.link?.usable == true }
 
     func row(_ task: MailSpaceMadeTask) -> some View {
         Button { send(.open(.inSpace(task.item))) } label: {
@@ -63,7 +63,7 @@ private extension MailSpaceTaskSection {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(state.creatingTask)
+        .disabled(state.creatingTask || state.writingLink)
         .accessibilityIdentifier(MailIdentifiers.spaceTaskAdd)
     }
 
