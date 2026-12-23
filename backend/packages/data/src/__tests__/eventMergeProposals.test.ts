@@ -1,16 +1,20 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
-import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
+import { insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
+import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
 import { dismissMergeProposal, listMergeProposals } from "../calendar/eventMergeProposals.js";
+import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
+import { getEventRemoteState } from "../calendar/sync/calendarSyncStore.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -32,8 +36,8 @@ import {
   runQueuedMergeProposalJobs,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
-import { holdTransaction } from "../testSupport/heldTransaction.js";
-import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
+import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
+import { countBackendsWaitingForLock, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -42,6 +46,7 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 
 const DAY = "2026-12-10";
 const MERGE_NOTIFICATION = "calendar_merge_proposed";
+const ORGANIZER = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
 
 interface Person {
   userId: string;
@@ -201,6 +206,26 @@ async function boundRemoteIds(person: Person): Promise<string[]> {
     .parse(rows)
     .map((row) => row.remote_id);
 }
+
+const spaceItemRow = z.object({ deleted: z.boolean(), properties: z.record(z.string(), z.unknown()) });
+
+async function spaceItem(eventId: string) {
+  const { rows } = await admin.query("SELECT deleted_at IS NOT NULL AS deleted, properties FROM items WHERE id = $1", [
+    eventId,
+  ]);
+  return spaceItemRow.parse(rows[0]);
+}
+
+/** A second calendar of the person's account at the provider. */
+const addCalendar = (person: Person, remoteId: string) =>
+  person.fake.addCalendar({
+    remoteId,
+    url: `/cal/${remoteId}/`,
+    name: remoteId,
+    color: null,
+    readOnly: false,
+    ctag: null,
+  });
 
 const runPairing = (world: World, payload: { eventId: string } | { userId: string }) =>
   runInTenant(world.space, () => handleCalendarSpaceEventPairingTask(pool, payload));
@@ -446,6 +471,131 @@ describe("proposing a merge at the pairing job", () => {
 
     expect(await proposalsOf(world.b)).toEqual([expect.objectContaining({ space_event_id: eventId, state: "open" })]);
   });
+});
+
+describe("a look-alike in a calendar through which its member follows the space event already", () => {
+  const LUNCH_UID = { icalUid: "lunch@provider.example" };
+  const A_SOURCE = { who: "a", role: "sourceOfTruth", state: "active" };
+  const B_OBSERVER = { who: "b", role: "observer", state: "active" };
+
+  async function expectNotProposed(person: Person): Promise<void> {
+    expect(await personalEventId(person, "again")).toEqual(expect.any(String));
+    expect(await proposalsOf(person)).toEqual([]);
+    expect(await mergeNotificationsOf(person)).toEqual([]);
+  }
+
+  /** `a` attached `lunch` and `b` follows it by its UID through `work`. */
+  async function followedWorld() {
+    const world = await newWorld();
+    const eventId = await attach(world);
+    world.b.fake.putEvent("work", meeting("lunch-b", {}, LUNCH_UID));
+    await pass(world.b);
+    expect(await bindingsOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVER]);
+    return { world, eventId };
+  }
+
+  it.each([
+    { what: "source of truth", who: "a" as const },
+    { what: "observer", who: "b" as const },
+  ])("is not proposed to the $what at the sync, and its deletion ends no binding", async ({ who }) => {
+    const { world, eventId } = await followedWorld();
+    const person = world[who];
+    person.fake.putEvent("work", meeting("again"));
+    await pass(person);
+    await expectNotProposed(person);
+
+    person.fake.deleteEvent("work", "again");
+    await pass(person);
+
+    expect(await bindingsOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVER]);
+    expect((await spaceItem(eventId)).properties.cancelled).toBeUndefined();
+  });
+
+  it("is not proposed by the pairing job", async () => {
+    const world = await newWorld();
+    world.b.fake.putEvent("work", meeting("lunch-b", {}, LUNCH_UID));
+    world.b.fake.putEvent("work", meeting("again"));
+    await pass(world.b);
+    const eventId = await attach(world);
+
+    await runPairing(world, { eventId });
+    await runPairing(world, { userId: world.b.userId });
+
+    expect(await bindingsOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVER]);
+    await expectNotProposed(world.b);
+  });
+
+  it("leaves the deletion of the original to cancel the event and end every binding", async () => {
+    const { world, eventId } = await followedWorld();
+    world.a.fake.putEvent("work", meeting("again"));
+    await pass(world.a);
+
+    world.a.fake.deleteEvent("work", "lunch");
+    await pass(world.a);
+
+    expect((await spaceItem(eventId)).properties.cancelled).toBe(true);
+    expect((await bindingsOf(world, eventId)).map(({ state }) => state)).toEqual(["ended", "ended"]);
+  });
+
+  it("is proposed when it is in another calendar, and once accepted its deletion ends only its own binding", async () => {
+    const { world, eventId } = await followedWorld();
+    addCalendar(world.a, "home");
+    world.a.fake.putEvent("home", meeting("again"));
+    await pass(world.a);
+    const [proposal] = await proposalsOf(world.a);
+    expect(await acceptMergeProposal(pool, world.a.userId, proposal?.id ?? "")).toEqual({
+      spaceId: world.space,
+      eventId,
+    });
+    const own = { who: "a", role: "observer", state: "active" };
+    expect(await bindingsOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVER, own]);
+
+    world.a.fake.deleteEvent("home", "again");
+    await pass(world.a);
+
+    expect((await spaceItem(eventId)).properties.cancelled).toBeUndefined();
+    expect(await bindingsOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVER, { ...own, state: "ended" }]);
+  });
+
+  const invited = { organizer: ORGANIZER, attendees: [ORGANIZER], selfStatus: "accepted" };
+  it.each([
+    { role: "observer", copy: {}, become: async () => undefined },
+    { role: "attendee", copy: invited, become: async () => undefined },
+    {
+      role: "sourceOfTruth",
+      copy: {},
+      become: (world: World) => runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId)),
+    },
+  ])(
+    "cannot be accepted once the member follows the event as its $role, and is not listed",
+    async ({ role, copy, become }) => {
+      const world = await newWorld();
+      const eventId = await attach(world);
+      world.b.fake.putEvent("work", meeting("again"));
+      await pass(world.b);
+      const [proposal] = await proposalsOf(world.b);
+      const personalId = await personalEventId(world.b, "again");
+      expect(await listMergeProposals(pool, world.b.userId, personalId)).toHaveLength(1);
+      world.b.fake.putEvent("work", meeting("lunch-b", {}, { ...LUNCH_UID, ...copy }));
+      await pass(world.b);
+      await become(world);
+      const before = await bindingsOf(world, eventId);
+      expect(before[1]).toEqual({ who: "b", role, state: "active" });
+
+      await expect(acceptMergeProposal(pool, world.b.userId, proposal?.id ?? "")).rejects.toMatchObject({
+        status: 409,
+        code: "event_not_mergeable",
+        details: { reason: "notPairable" },
+      });
+
+      expect(await listMergeProposals(pool, world.b.userId, personalId)).toEqual([]);
+      expect(await bindingsOf(world, eventId)).toEqual(before);
+      expect(await boundRemoteIds(world.b)).toEqual(["lunch-b"]);
+      expect(await proposalsOf(world.b)).toEqual([proposal]);
+      expect((await mergeNotificationsOf(world.b)).map((row) => row.resolved)).toEqual([false]);
+      expect(await personalEventId(world.b, "again")).toBe(personalId);
+    },
+  );
 });
 
 describe("listing, accepting and dismissing a proposal", () => {
@@ -757,6 +907,144 @@ describe("listing, accepting and dismissing a proposal", () => {
     }
     await held.done;
     await accepting;
+  });
+
+  it("answers 409 when another pairing binds the calendar after this one planned, and pairs nothing", async () => {
+    const { world, eventId, proposal } = await worldWithProposal();
+    const calendarItemId = await inTenant(world.b.tenantId, async (client) => {
+      const state = await getEventRemoteState(client, proposal.event_item_id);
+      if (state === null) throw new Error("no remote state");
+      return state.calendarItemId;
+    });
+    const other = await holdTransaction(
+      (fn) => runInTenant(world.b.tenantId, fn),
+      pool,
+      (client) =>
+        insertActiveSpaceEventBinding(client, {
+          spaceId: world.space,
+          eventId,
+          userId: world.b.userId,
+          role: "observer",
+          calendarItemId,
+          writable: true,
+          privateDetails: false,
+        }),
+    );
+
+    const accepting = outcomeOf(acceptMergeProposal(pool, world.b.userId, proposal.id));
+    try {
+      await waitForBackendBlockedBy(admin, other.pid);
+    } finally {
+      other.release();
+    }
+    await other.done;
+
+    expect(await accepting).toMatchObject({ code: "event_not_mergeable", details: { reason: "notPairable" } });
+    expect(await proposalsOf(world.b)).toEqual([proposal]);
+    expect(await boundRemoteIds(world.b)).toEqual([]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+  });
+
+  describe("when the space event ends while the accept waits to pair", () => {
+    const COPIES = [
+      { what: "an observer's copy", role: "observer", extra: {}, readOnly: false },
+      {
+        what: "an attendee's invitation",
+        role: "attendee",
+        extra: { organizer: ORGANIZER, attendees: [ORGANIZER], selfStatus: "accepted" },
+        readOnly: false,
+      },
+      { what: "a copy in a read-only calendar", role: "observer", extra: {}, readOnly: true },
+    ];
+
+    const trashAs = (world: World, eventId: string, userId: string) =>
+      runInSpace(world.space, { userId, role: "editor" }, async () => {
+        const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
+        await createChokePoint(pool).softDeleteItem(events?.id ?? "", eventId, userId, { writerKind: "user" });
+      });
+
+    const ENDINGS = [
+      {
+        ending: "cancelled by its source's sync",
+        end: async (world: World) => {
+          world.a.fake.deleteEvent("work", "lunch");
+          await syncPass(world.a);
+        },
+      },
+      {
+        ending: "trashed and its push settled",
+        end: async (world: World, eventId: string) => {
+          await trashAs(world, eventId, world.a.userId);
+          await runInTenant(world.space, () =>
+            handleCalendarBoundEventPushTask(pool, { eventItemId: eventId }, { adapters: world.a.fake.registry() }),
+          );
+        },
+      },
+    ];
+
+    async function acceptDuring(world: World, proposalId: string, end: () => Promise<void>) {
+      const held = await holdCalendars(world.b);
+      const accepting = outcomeOf(acceptMergeProposal(pool, world.b.userId, proposalId));
+      try {
+        await waitForBackendBlockedBy(admin, held.pid);
+        await end();
+      } finally {
+        held.release();
+      }
+      await held.done;
+      return accepting;
+    }
+
+    /** The binding of the accept ended, and the next pass, which nothing at the provider prompts, brings the copy back. */
+    async function expectBack(world: World, eventId: string, role: string) {
+      expect((await bindingsOf(world, eventId)).filter(({ who }) => who === "b")).toEqual([
+        { who: "b", role, state: "ended" },
+      ]);
+      for (let passes = 0; passes < 2; passes += 1) {
+        await pass(world.b);
+        expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+        expect(await boundRemoteIds(world.b)).toEqual([]);
+      }
+      expect(world.b.fake.writes).toEqual([]);
+    }
+
+    it.each(COPIES.flatMap((copy) => ENDINGS.map((ending) => ({ ...copy, ...ending }))))(
+      "accepts $what and then ends its binding when the event is $ending",
+      async ({ role, extra, readOnly, end }) => {
+        const world = await newWorld();
+        const eventId = await attach(world);
+        world.b.fake.updateCalendar("work", { readOnly });
+        world.b.fake.putEvent("work", meeting("forwarded", {}, extra));
+        await pass(world.b);
+        const [proposal] = await proposalsOf(world.b);
+
+        const accepted = await acceptDuring(world, proposal?.id ?? "", () => end(world, eventId));
+
+        expect(accepted).toBe("committed");
+        await expectBack(world, eventId, role);
+      },
+    );
+
+    it("ends the binding to an event that never had a source and was trashed", async () => {
+      const world = await newWorld();
+      const event = await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, async () => {
+        const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
+        return createChokePoint(pool).createItem({
+          databaseId: events?.id ?? "",
+          properties: { name: "Lunch", date: DAY, timeFrom: "12:00", timeTo: "13:00" },
+        });
+      });
+      // Only a sync or an attach writes a UID.
+      await setSpaceEvent(event.id, { icalUid: "never-attached@provider.example" });
+      world.b.fake.putEvent("work", meeting("forwarded"));
+      await pass(world.b);
+      const [proposal] = await proposalsOf(world.b);
+
+      const accepted = await acceptDuring(world, proposal?.id ?? "", () => trashAs(world, event.id, world.a.userId));
+
+      expect(accepted).toBe("committed");
+      await expectBack(world, event.id, "observer");
+    });
   });
 
   it("fails an accept in a tenant without calendar databases as an unexpected error and keeps the proposal", async () => {

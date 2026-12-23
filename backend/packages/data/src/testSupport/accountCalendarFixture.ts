@@ -5,6 +5,7 @@ import { runInTenant } from "@alldots/shared";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
+import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { storeCredential } from "../credentials/externalCredentialsStore.js";
@@ -35,44 +36,67 @@ export function remoteEvent(
   };
 }
 
-/** One sync pass of the account, as the worker runs it, against the fake provider. */
+/** One sync pass of the account, as the worker runs it, against the fake provider; `batches` sets how it applies. */
 export async function runAccountSyncPass(
   pool: Pool,
   tenantId: string,
   accountItemId: string,
   fake: FakeCalendarProvider,
+  batches: { batchEvents?: number; afterBatch?: (batch: number) => Promise<void> } = {},
 ): Promise<void> {
   const result = await runInTenant(tenantId, () =>
-    handleCalendarAccountSyncTask(pool, { accountItemId }, { adapters: fake.registry() }),
+    handleCalendarAccountSyncTask(pool, { accountItemId }, { adapters: fake.registry(), ...batches }),
   );
   if (result?.kind !== "applied") throw new Error(`The sync pass did not apply: ${result?.kind ?? "no result"}`);
 }
 
-const mergeProposalJobRow = z.object({
+const queuedJobRow = z.object({
   id: z.string(),
   max_attempts: z.number(),
   payload: z.object({ tenantId: z.uuid(), payload: z.record(z.string(), z.unknown()) }),
 });
 
-/** The `calendarMergeProposals` jobs the tenant has queued, oldest first. */
-export async function queuedMergeProposalJobs(adminPool: Pool, tenantId: string) {
+/** The jobs of a task the tenant has queued, oldest first. */
+async function queuedJobs(adminPool: Pool, taskName: string, tenantId: string) {
   const { rows } = await adminPool.query(
     `SELECT jobs.id::text AS id, jobs.max_attempts, jobs.payload FROM graphile_worker._private_jobs jobs
        JOIN graphile_worker._private_tasks tasks ON tasks.id = jobs.task_id
       WHERE tasks.identifier = $1 AND jobs.payload->>'tenantId' = $2 ORDER BY jobs.id`,
-    [CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, tenantId],
+    [taskName, tenantId],
   );
-  return z.array(mergeProposalJobRow).parse(rows);
+  return z.array(queuedJobRow).parse(rows);
 }
 
-/** Runs the tenant's queued `calendarMergeProposals` jobs as the worker runs them; each leaves the queue. */
-export async function runQueuedMergeProposalJobs(adminPool: Pool, pool: Pool, tenantId: string): Promise<void> {
-  for (const job of await queuedMergeProposalJobs(adminPool, tenantId)) {
-    await runInTenant(tenantId, () => handleCalendarMergeProposalsTask(pool, job.payload.payload));
+/** Runs the tenant's queued jobs of a task as the worker runs them; each leaves the queue. Answers how many ran. */
+async function runQueuedJobs(
+  adminPool: Pool,
+  taskName: string,
+  tenantId: string,
+  handle: (payload: unknown) => Promise<void>,
+): Promise<number> {
+  const jobs = await queuedJobs(adminPool, taskName, tenantId);
+  for (const job of jobs) {
+    await runInTenant(tenantId, () => handle(job.payload.payload));
     const removed = await adminPool.query("DELETE FROM graphile_worker._private_jobs WHERE id = $1", [job.id]);
     requireAffectedRows(removed, "queued job removal");
   }
+  return jobs.length;
 }
+
+/** The `calendarMergeProposals` jobs the tenant has queued, oldest first. */
+export const queuedMergeProposalJobs = (adminPool: Pool, tenantId: string) =>
+  queuedJobs(adminPool, CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, tenantId);
+
+export const runQueuedMergeProposalJobs = (adminPool: Pool, pool: Pool, tenantId: string): Promise<number> =>
+  runQueuedJobs(adminPool, CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, tenantId, (payload) =>
+    handleCalendarMergeProposalsTask(pool, payload),
+  );
+
+/** The `calendarSpaceEventPairing` jobs of the space. */
+export const runQueuedPairingJobs = (adminPool: Pool, pool: Pool, spaceId: string): Promise<number> =>
+  runQueuedJobs(adminPool, CORE_TASK_NAMES.CALENDAR_SPACE_EVENT_PAIRING, spaceId, (payload) =>
+    handleCalendarSpaceEventPairingTask(pool, payload),
+  );
 
 /**
  * Creates an internet account in the user's personal tenant, turns its Calendars on and runs the first sync pass, so
