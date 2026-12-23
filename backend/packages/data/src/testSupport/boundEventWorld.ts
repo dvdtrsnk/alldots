@@ -254,6 +254,7 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
 
   return {
     pass,
+    attach,
     inTenant,
     as,
 

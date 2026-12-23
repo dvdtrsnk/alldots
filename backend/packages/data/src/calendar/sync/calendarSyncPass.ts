@@ -6,7 +6,7 @@ import { getItemById } from "../../chokePoint/itemsStore.js";
 import type { ValidationError } from "../../errors.js";
 import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
 import type { ItemRow } from "../../types.js";
-import type { CalendarChanges, RemoteCalendar, RemoteEvent } from "./adapter.js";
+import type { CalendarChanges, RemoteCalendar, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import type { PairableEvent } from "./boundEventPairing.js";
 import type { BoundChange } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
@@ -18,6 +18,13 @@ export interface FetchedCalendar {
   changes: CalendarChanges;
   /** Whether the calendar is stored without a cursor, so that the next pass fetches it in full again. */
   refetch: boolean;
+  /**
+   * The series of the deleted exceptions for which `changes` do not tell it, by the exception's remote id, as the
+   * provider has it around the exception's days; `null` when it has none or one that cannot be read. It is not listed,
+   * or a day lies outside the window, whose excluded days alone `changes` name. For an exception of a bound series whose
+   * binding a new one takes over, it is the new one.
+   */
+  exceptionSeries?: ReadonlyMap<string, RemoteEventFields | null>;
 }
 
 /** What the pass read before fetching; the apply goes ahead only while the tracked calendars still match it. */
@@ -50,7 +57,9 @@ export interface PassTarget extends FetchedCalendar {
 }
 
 export type EventOperation =
-  { kind: "delete"; target: PassTarget; remoteId: string } | { kind: "upsert"; target: PassTarget; event: RemoteEvent };
+  /** `isReset`: the remote event was an exception of a series that has the occurrence itself again. */
+  | { kind: "delete"; target: PassTarget; remoteId: string; isReset: boolean }
+  | { kind: "upsert"; target: PassTarget; event: RemoteEvent };
 
 /** A change of a space Event bound to a remote event of `target`'s calendar. */
 export interface BoundOperation {

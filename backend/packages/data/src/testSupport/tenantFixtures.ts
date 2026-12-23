@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { runInTenant } from "@alldots/shared";
+import { runAsSystem, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import type { UserRow } from "../auth/types.js";
 import { createPool, withTransaction, type CreatePoolOptions } from "../db/pool.js";
+import { transitionTenantStatus } from "../tenancy/tenantsStore.js";
 
 /**
  * Harness for multi-tenant tests.
@@ -87,6 +88,14 @@ export async function createTestTenant(
     throw new Error("createTestTenant: INSERT INTO tenants returned no row");
   }
   return row.id;
+}
+
+/** Suspends an active tenant, or makes a suspended one active again. */
+export async function setTestTenantStatus(pool: Pool, tenantId: string, to: "active" | "suspended"): Promise<void> {
+  const from = to === "active" ? "suspended" : "active";
+  await runAsSystem("test", () =>
+    withTransaction(pool, (client) => transitionTenantStatus(client, tenantId, [from], to)),
+  );
 }
 
 /**

@@ -331,8 +331,9 @@ function spaceEventContent(
   if (planned.timeZone !== null) properties[EVENT_TIME_ZONE_PROPERTY_KEY] = planned.timeZone;
   if (spaceMasterId !== null) {
     properties[EVENT_SERIES_ID_PROPERTY_KEY] = spaceMasterId;
-    const recurrenceId = item.properties.recurrenceId;
-    if (recurrenceId !== undefined && recurrenceId !== null) properties.recurrenceId = recurrenceId;
+    // An occurrence item that names only its day has its original start in what the provider was sent.
+    const recurrenceId = text(item.properties.recurrenceId) ?? text(snapshotFields(baseSnapshot).recurrenceId);
+    if (recurrenceId !== null) properties.recurrenceId = recurrenceId;
   }
   const sequence = baseSnapshot.sequence ?? item.properties.icalSequence;
   properties.icalUid = icalUidOf(planned);

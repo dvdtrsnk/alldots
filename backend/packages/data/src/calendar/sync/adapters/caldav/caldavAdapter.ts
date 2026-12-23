@@ -128,11 +128,18 @@ function knownResources(known: readonly RemoteEventRef[]): Map<string, KnownReso
 }
 
 /**
+ * The cursor after a pass in which a listed resource was not answered, with which the next pass lists the resources again:
+ * no sync-token, and an empty ctag, which counts as none. The sync stores the calendar's own ctag in place of `null`.
+ */
+const COMPARE_AGAIN: CalendarSyncCursor = { syncToken: null, ctag: "" };
+
+/**
  * The changes of a calendar whose server has no sync-token, by its ETags: every resource is listed with its ETag, only
  * a new resource or one whose ETag differs from the stored Events' is fetched, and a stored Event whose resource is no
  * longer listed, or was read and no longer holds it, is deleted. A listed resource that was not answered or cannot be
- * read deletes nothing, and its Events keep their ETag. Like a resource that holds no Event (a task), which is never
- * stored, it is fetched again by every pass that compares the ETags.
+ * read deletes nothing, and its Events keep their ETag. Like a resource that holds no Event (a task, a cancelled
+ * Event), which is never stored, it is fetched again by every pass that compares the ETags. A resource the server did
+ * not answer makes the next pass compare them.
  */
 async function reconcileByEtags(
   session: CalDavSession,
@@ -155,11 +162,12 @@ async function reconcileByEtags(
       previous.etags.has(resource.etag);
     if (!unchanged) changed.push(resource.href);
   }
-  const answers = await fetchResources(session, url, changed);
-  const upserts = eventsOf(parseResources(answers));
+  const { resources: answers, unread } = await fetchResources(session, url, changed);
+  const resources = parseResources(answers);
+  const upserts = eventsOf(resources);
   const upserted = new Set(upserts.map((event) => event.remoteId));
   const read = new Set([
-    ...upserts.flatMap((event) => (event.href === null ? [] : [resourceKey(new URL(event.href))])),
+    ...resources.map((resource) => resourceKey(new URL(resource.href))),
     ...answers.filter((resource) => holdsNoEvent(resource.text)).map((resource) => resourceKey(resource.href)),
   ]);
   const deletions = new Set<string>();
@@ -167,7 +175,7 @@ async function reconcileByEtags(
     if (listedKeys.has(key) && !read.has(key)) continue;
     for (const remoteId of resource.remoteIds) if (!upserted.has(remoteId)) deletions.add(remoteId);
   }
-  return { full: false, upserts, deletions: [...deletions], nextSyncState: version };
+  return { full: false, upserts, deletions: [...deletions], nextSyncState: unread > 0 ? COMPARE_AGAIN : version };
 }
 
 /** A server with a sync-token lists the window's Events by a calendar-query; one without one is compared by ETags. */
@@ -181,14 +189,21 @@ async function fullFetch(
   const version = await collectionVersion(session, url);
   if (version.syncToken === null) return reconcileByEtags(session, url, known, version);
   const hrefs = await listEventHrefs(session, url, window);
-  const resources = parseResources(await fetchResources(session, url, hrefs));
-  return { full: true, upserts: eventsOf(resources), deletions: [], nextSyncState: version };
+  const { resources, unread } = await fetchResources(session, url, hrefs);
+  return {
+    full: true,
+    upserts: eventsOf(parseResources(resources)),
+    deletions: [],
+    nextSyncState: unread > 0 ? COMPARE_AGAIN : version,
+  };
 }
 
 /**
  * Incremental when the delta names every Event it touches: sync-collection gives addresses only, so a deleted
- * resource, or a changed series whose overrides may have gone, is re-read by a full fetch instead. A server without a
- * sync-token is skipped while its ctag stays the same, and otherwise compared by its resources' ETags.
+ * resource, or a changed series whose overrides may have gone, is re-read by a full fetch instead. A resource that was
+ * read and holds only what is cancelled deletes its stored Events. The token stays when a changed resource was not
+ * answered, so the next pass gets that change again. A server without a sync-token is skipped while its ctag stays the
+ * same, and otherwise compared by its resources' ETags.
  */
 async function fetchChanges(
   session: CalDavSession,
@@ -200,22 +215,33 @@ async function fetchChanges(
   if (cursor?.syncToken) {
     const delta = await syncChanges(session, url, cursor.syncToken);
     if (delta.kind === "changes" && delta.deleted === 0) {
-      const resources = parseResources(await fetchResources(session, url, delta.changed));
-      if (!resources.some((resource) => resource.recurring)) {
+      const { resources: answers, unread } = await fetchResources(session, url, delta.changed);
+      const resources = parseResources(answers);
+      if (!resources.some((resource) => resource.recurring && resource.events.length > 0)) {
+        const stored = knownResources(options.known);
+        const cancelled = resources.filter((resource) => resource.events.length === 0);
         return {
           full: false,
           upserts: eventsOf(resources),
-          deletions: [],
-          nextSyncState: { syncToken: delta.syncToken, ctag: calendar.ctag },
+          deletions: cancelled.flatMap(({ href }) => stored.get(resourceKey(new URL(href)))?.remoteIds ?? []),
+          nextSyncState: { syncToken: unread > 0 ? cursor.syncToken : delta.syncToken, ctag: calendar.ctag },
         };
       }
     }
     return fullFetch(session, url, options.window, options.known);
   }
-  if (cursor !== null && cursor.ctag !== null && cursor.ctag === calendar.ctag) {
+  if (cursor?.ctag && cursor.ctag === calendar.ctag) {
     return { full: false, upserts: [], deletions: [], nextSyncState: { syncToken: null, ctag: calendar.ctag } };
   }
   return fullFetch(session, url, options.window, options.known);
+}
+
+/** The resource at `href`; `null` when the server no longer has it, or has all of it cancelled. */
+async function fetchLiveResource(session: CalDavSession, href: URL): Promise<CalendarResourceText | null> {
+  const resource = await fetchResource(session, href);
+  if (resource === null) return null;
+  const parsed = parseCalendarResource(resource.text, { href: resource.href.href, etag: resource.etag });
+  return parsed !== null && parsed.events.length === 0 ? null : resource;
 }
 
 function edited<T>(edit: () => T): T {
@@ -303,7 +329,7 @@ export function createCalDavAdapter(
           const outcome = await createResource(s, href, serializeNewResource(uid, fields));
           if (outcome.kind === "written") return answerOf(uid, href, outcome.etag);
           if (!createKey) throw new CalendarSyncEventConflictError();
-          // The resource of an earlier attempt: these fields are written onto it.
+          // The resource of an earlier attempt: these fields are written onto it, also when it is cancelled there.
           const existing = await fetchResource(s, href);
           if (existing === null) throw new CalendarSyncEventConflictError();
           const { text, remoteId } = edited(() => updateResource(existing.text, fields));
@@ -312,7 +338,7 @@ export function createCalDavAdapter(
           return answerOf(remoteId, href, replaced.etag);
         }
         const href = eventHref(ref);
-        const current = await fetchResource(s, href);
+        const current = await fetchLiveResource(s, href);
         if (current === null || (ref.etag !== null && current.etag !== ref.etag)) {
           throw new CalendarSyncEventConflictError();
         }
@@ -336,7 +362,7 @@ export function createCalDavAdapter(
     respondToInvitation: (_calendar, ref, { response, attendeeEmails, occurrence }, signal) =>
       session(signal, async (s) => {
         const href = eventHref(ref);
-        const current = await fetchResource(s, href);
+        const current = await fetchLiveResource(s, href);
         if (current === null) return "gone";
         const addresses = new Set(attendeeEmails.map((email) => email.toLowerCase()));
         const recurrenceId = occurrence?.recurrenceId ?? null;
@@ -355,7 +381,7 @@ export function createCalDavAdapter(
           throw new CalendarSyncWriteUnsupportedError("Only the organizer changes the attendees of a CalDAV Event");
         }
         const href = eventHref(ref);
-        const current = await fetchResource(s, href);
+        const current = await fetchLiveResource(s, href);
         if (current === null) return "gone";
         const recurrenceId = occurrence?.recurrenceId ?? null;
         const text = edited(() => changeAttendeeList(current.text, { add, remove, organizer, recurrenceId }));
@@ -375,7 +401,7 @@ export function createCalDavAdapter(
           return;
         }
         // An override lives in its series' resource: the occurrence is cancelled there, not the resource deleted.
-        const current = await fetchResource(s, href);
+        const current = await fetchLiveResource(s, href);
         if (current === null) return;
         if (ref.etag !== null && current.etag !== ref.etag) throw new CalendarSyncEventConflictError();
         const text = edited(() => removeOccurrence(current.text, occurrence[1]));

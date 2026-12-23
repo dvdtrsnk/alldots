@@ -206,7 +206,7 @@ const lunch = (remoteId: string, extra = {}) =>
     { icalUid: UID, ...extra },
   );
 
-const weekly = (remoteId: string) =>
+const weekly = (remoteId: string, exceptionDates: string[] | null = null) =>
   remoteEvent(
     remoteId,
     {
@@ -216,6 +216,7 @@ const weekly = (remoteId: string) =>
       timeTo: "09:30",
       timeZone: "Europe/Prague",
       recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      exceptionDates,
     },
     { icalUid: WEEKLY_UID },
   );
@@ -542,6 +543,25 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await personalEventCount(world.b, "Weekly")).toBe(0);
     expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
     expect(await pushesOf(world.b)).toBe(0);
+  });
+
+  it.each([
+    { what: "", asUser: false },
+    { what: " for a member who joins", asUser: true },
+  ])("pairs a series whose exception the source's provider set back$what", async ({ asUser }) => {
+    const world = await newWorld({
+      aEvents: [weekly("weekly"), exception("weekly-1", "weekly", "2026-12-09T09:00", "2026-12-09")],
+    });
+    world.b.fake.putEvent("work", weekly("weekly-b"));
+    await pass(world.b);
+    const masterId = await attach(world, "weekly");
+    world.a.fake.deleteEvent("work", "weekly-1");
+    await pass(world.a);
+
+    await runPairing(world, asUser ? { userId: world.b.userId } : { eventId: masterId });
+
+    expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
+    expect(await personalEventCount(world.b, "Weekly")).toBe(0);
   });
 
   it("leaves a series personal when one of its exceptions has no occurrence in the space series", async () => {
@@ -1302,6 +1322,7 @@ describe("the private details of an attach", () => {
     world.b.fake.putEvent("work", moved("weekly-b-2", "weekly-b", "2026-12-16"));
     await pass(world.b);
     world.a.fake.deleteEvent("work", "weekly-1");
+    world.a.fake.putEvent("work", weekly("weekly", ["2026-12-09T09:00"]));
     await pass(world.a);
     const exceptions = async () => {
       const { rows } = await admin.query(

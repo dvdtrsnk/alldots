@@ -95,9 +95,11 @@ async function bind(remoteId: string, fields: Partial<Parameters<typeof remoteEv
 
 const exceptionRemoteId = (seriesRemoteId: string): string => `${seriesRemoteId}-${EXCEPTION_DAY}`;
 
+const SERIES_FIELDS = { date: "2026-12-09", recurrenceRule: "FREQ=DAILY;COUNT=5" };
+
 /** Binds a daily series with one occurrence the provider changed; returns the ids of the series and the occurrence. */
 async function bindSeries(remoteId: string): Promise<{ seriesId: string; exceptionId: string }> {
-  const seriesId = await bind(remoteId, { date: SERIES_DAYS[0], recurrenceRule: "FREQ=DAILY;COUNT=5" });
+  const seriesId = await bind(remoteId, SERIES_FIELDS);
   fake.putEvent(
     "work",
     remoteEvent(
@@ -253,6 +255,8 @@ describe("a space Event its provider cancelled", () => {
     expect(await remindedDays(other, "Series")).toEqual(SERIES_DAYS);
 
     fake.deleteEvent("work", exceptionRemoteId("Series"));
+    const exceptionDates = [`${EXCEPTION_DAY}T12:00`];
+    fake.putEvent("work", remoteEvent("Series", { name: "Series", ...TIMES, ...SERIES_FIELDS, exceptionDates }));
     await pass();
 
     const kept = SERIES_DAYS.filter((day) => day !== EXCEPTION_DAY);

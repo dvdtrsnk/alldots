@@ -572,7 +572,10 @@ decides what is pushed is always their own, read in their personal tenant.
 - Deploy-time per-tenant work (provisioning and keeping tenant data current) uses
   `forEachMaintainedTenant` (`tenancy/provisionTenant.ts`). It visits `provisioning`, `active` and
   `suspended` tenants, never `deleting` ones.
-- Queued tenant jobs of a non-active tenant complete as no-ops.
+- Queued tenant jobs of a non-active tenant complete as no-ops. That is the status of the job's own tenant: a job that
+  goes on in another user's personal tenant to use their account reads that tenant's status itself first
+  (`hasActivePersonalTenant`, `tenancy/userTenants.ts`). The bound event push then leaves its change waiting and the
+  bound event reply gives its answer up, both without a provider call.
 
 ### Queue lanes and job keys
 

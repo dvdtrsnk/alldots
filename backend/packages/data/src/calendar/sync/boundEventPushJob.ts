@@ -31,7 +31,7 @@ import { writeNotification } from "../../notifications/notify.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
-import { inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
+import { hasActivePersonalTenant, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import type { ItemRow } from "../../types.js";
 import {
   endSpaceEventBindingsById,
@@ -61,8 +61,10 @@ import {
 import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
 import {
   claimBoundEventPush,
+  MEMBER_SUSPENDED_PUSH_CODE,
   recordBoundEventPushAttemptFailure,
   recordBoundEventPushOutcome,
+  recordBoundEventPushSuspended,
   releaseBoundEventPush,
   type BoundEventPushOutcome,
 } from "./boundEventPushStore.js";
@@ -78,6 +80,7 @@ import {
   deleteBoundEventRemoteStates,
   deleteBoundEventRemoteStatesOfSeries,
   getBoundEventRemoteStateOfSpaceEvent,
+  listBoundEventRemoteStates,
   resolveCalendarSyncIds,
   updateBoundEventRemoteState,
   type BoundRemoteEvent,
@@ -87,6 +90,7 @@ import { changedEventFields, mergeBoundEventFields, type EventMerge, type Remote
 import {
   baseFieldsOf,
   endpointOf,
+  isExceptionReset,
   localEventFields,
   MAX_EVENT_PUSH_ATTEMPTS,
   participantsOf,
@@ -147,7 +151,9 @@ type MemberResult =
   | { kind: "deleted" }
   | { kind: "conflict" }
   | { kind: "merge"; plan: Extract<Executable, { kind: "update" }>; remote: RemoteEvent; merge: EventMerge }
-  | { kind: "remoteGone"; plan: Extract<Executable, { kind: "update" }> };
+  | { kind: "remoteGone"; plan: Extract<Executable, { kind: "update" }>; isReset: boolean }
+  /** The remote event is gone and the binding has another one with its UID by now. */
+  | { kind: "replaced" };
 
 /** The revision the job claimed. */
 interface ClaimedPush {
@@ -179,7 +185,8 @@ function isSeriesItem(item: ItemRow): boolean {
  * Runs in the space's scope, as a queue job of the space. A provider or unexpected failure is counted and rethrown so
  * the queue retries it, until `MAX_EVENT_PUSH_ATTEMPTS` make it `failed`; a write the provider cannot represent and a
  * merge the Event rules refuse are `failed` at once; a refused credential or grant also records the account's status
- * and Semp problem and waits.
+ * and Semp problem and waits. While the member's personal tenant is not active the push waits too, with nothing sent
+ * and nothing recorded for the account.
  */
 export async function handleCalendarBoundEventPushTask(
   pool: Pool,
@@ -256,6 +263,13 @@ async function runPush(
   if (target === null) {
     logger.info({ eventItemId }, "Calendar bound event push dropped: its binding is not the Event's source of truth");
     return settle(claimed, "sent", null, { kind: "nothing" });
+  }
+  if (!(await hasActivePersonalTenant(claimed.pool, target.userId))) {
+    logger.info({ eventItemId }, "Calendar bound event push waits: the tenant of its source's member is not active");
+    const current = await withTransaction(claimed.pool, (client) =>
+      recordBoundEventPushSuspended(client, eventItemId, claimed.revision),
+    );
+    return current ? { kind: "waiting", code: MEMBER_SUSPENDED_PUSH_CODE } : { kind: "superseded" };
   }
   const signal = AbortSignal.timeout(timeoutMs);
   const context: PushContext = {
@@ -376,7 +390,9 @@ async function executeInMemberTenant(
     case "deleted":
       return settle(context, "sent", null, { kind: "sent", operation: "delete" });
     case "remoteGone":
-      return takeRemoteDeletion(context, first.plan);
+      return takeRemoteDeletion(context, first);
+    case "replaced":
+      return retryReplaced(context);
     case "merge":
       return takeRemoteVersion(context, first);
   }
@@ -515,12 +531,30 @@ async function deleteRemote(
       }
     }
   }
-  await storeInMemberTenant(context, plan, (client) =>
-    seriesRemoteIdOf(state) === null
-      ? deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId)
-      : deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]),
-  );
-  return { kind: "deleted" };
+  const current = await storeInMemberTenant(context, plan, async (client) => {
+    if (seriesRemoteIdOf(state) === null) {
+      await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
+    } else {
+      await deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]);
+    }
+    return getBoundEventRemoteStateOfSpaceEvent(client, context.spaceId, context.eventItemId, state.calendarItemId);
+  });
+  // A sync pass gave the Event the remote event that replaced the deleted one meanwhile, which has to go as well.
+  return current === null ? { kind: "deleted" } : { kind: "replaced" };
+}
+
+/**
+ * Stores the version of `state` the provider holds. Nothing is stored for an exception a pass left behind under another
+ * series since the push read it (`isLeftBehind`): the provider deleted it after that version.
+ */
+async function storeVersion(
+  client: PoolClient,
+  state: BoundRemoteEvent,
+  version: Parameters<typeof updateBoundEventRemoteState>[1],
+): Promise<void> {
+  const [current] = await listBoundEventRemoteStates(client, [state.calendarItemId], [state.remoteId]);
+  if (current === undefined || seriesRemoteIdOf(current) !== seriesRemoteIdOf(state)) return;
+  await updateBoundEventRemoteState(client, version);
 }
 
 async function updateRemote(
@@ -534,7 +568,8 @@ async function updateRemote(
   // Without a stored ETag the write is not conditional, so the provider's version is read first.
   if (nothingToSend || state.etag === null) {
     const remote = await readRemoteVersion(context, plan, adapter);
-    if (remote === null || !isStoredVersion(remote, state)) return answerOf(plan, remote);
+    if (remote === null) return remoteGoneOf(context, plan, adapter);
+    if (!isStoredVersion(remote, state)) return mergeOf(plan, remote);
     if (nothingToSend) return { kind: "sent" };
   }
   let ref;
@@ -542,10 +577,11 @@ async function updateRemote(
     ref = await adapter.putEvent(endpoint.remote, { ref: refOf(state), fields, base }, context.signal);
   } catch (error) {
     if (!(error instanceof CalendarSyncEventConflictError)) throw error;
-    return answerOf(plan, await readRemoteVersion(context, plan, adapter));
+    const remote = await readRemoteVersion(context, plan, adapter);
+    return remote === null ? remoteGoneOf(context, plan, adapter) : mergeOf(plan, remote);
   }
   await storeInMemberTenant(context, plan, (client) =>
-    updateBoundEventRemoteState(client, {
+    storeVersion(client, state, {
       calendarItemId: state.calendarItemId,
       remoteId: ref.remoteId,
       href: ref.href ?? state.href,
@@ -573,9 +609,32 @@ function isStoredVersion(remote: RemoteEvent, state: BoundRemoteEvent): boolean 
   return remote.etag === null ? isDeepStrictEqual(snapshotOf(remote), state.baseSnapshot) : remote.etag === state.etag;
 }
 
+/**
+ * What the deletion of the remote event means: nothing for the space Event when a sync pass gave the binding the event
+ * that replaced it, the occurrence back as its series has it for an exception the provider reset.
+ */
+async function remoteGoneOf(
+  context: PushContext,
+  plan: Extract<Executable, { kind: "update" }>,
+  adapter: CalendarSyncAdapter,
+): Promise<MemberResult> {
+  const { calendarItemId, remoteId, baseSnapshot } = plan.state;
+  const { current, series } = await withTransaction(context.pool, async (client) => {
+    const { spaceId, eventItemId } = context;
+    const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
+    // A pass that gave the binding another series meanwhile left the exception to this push, under that series.
+    const seriesRemoteId = seriesRemoteIdOf(state ?? plan.state);
+    const states =
+      seriesRemoteId === null ? [] : await listBoundEventRemoteStates(client, [calendarItemId], [seriesRemoteId]);
+    return { current: state, series: states[0] };
+  });
+  if (current !== null && current.remoteId !== remoteId) return { kind: "replaced" };
+  const isReset = await isExceptionReset(context, adapter, plan.endpoint, { baseSnapshot }, series);
+  return { kind: "remoteGone", plan, isReset };
+}
+
 /** The provider's version merged against the base; the provider wins what changed on both sides. */
-function answerOf(plan: Extract<Executable, { kind: "update" }>, remote: RemoteEvent | null): MemberResult {
-  if (remote === null) return { kind: "remoteGone", plan };
+function mergeOf(plan: Extract<Executable, { kind: "update" }>, remote: RemoteEvent): MemberResult {
   const merge = mergeBoundEventFields(snapshotFields(plan.state.baseSnapshot), plan.fields, remote.fields);
   return { kind: "merge", plan, remote, merge };
 }
@@ -595,28 +654,44 @@ function liveOf(context: PushContext, state: BoundRemoteEvent): LiveBoundEvent {
   };
 }
 
+/** The change waits on and is queued again, for the remote event the binding has now. */
+async function retryReplaced({ pool, eventItemId }: PushContext): Promise<CalendarEventPushResult> {
+  await withTransaction(pool, (client) => enqueueCalendarBoundEventPush(client, eventItemId));
+  return { kind: "superseded" };
+}
+
 /**
  * The provider deleted the Event while a change was waiting: its deletion wins, as the calendar sync applies it. The
- * member is told when that lost their change.
+ * member is told when that lost their change. An exception set back to its series keeps a change the member made since
+ * the push read it for that change's own push.
  */
 async function takeRemoteDeletion(
   context: PushContext,
-  plan: Extract<Executable, { kind: "update" }>,
+  { plan, isReset }: Extract<MemberResult, { kind: "remoteGone" }>,
 ): Promise<CalendarEventPushResult> {
   const { state } = plan;
   const changed = changedEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), plan.fields);
   // The zone alone is the space's, which an event without one is sent with, and no change of the member's.
   const overwritten = changed.some((key) => key !== "timeZone") ? changed : [];
-  const applied = await applyBoundChangeInSpace(context.pool, { kind: "cancel", live: liveOf(context, state) });
+  const applied = await applyBoundChangeInSpace(
+    context.pool,
+    { kind: "cancel", live: liveOf(context, state), isReset },
+    { mergeOfRevision: context.revision },
+  );
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
+  if (applied.kind === "pendingPush") return { kind: "superseded" };
+  const reset = applied.kind === "applied" ? applied.reset : undefined;
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
       await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
-      if (overwritten.length > 0) {
+      if (overwritten.length > 0 && reset !== "earlier") {
         await notifyOverwritten(client, context, plan, plan.fields.name, `deleted:${state.etag ?? ""}`);
       }
     }),
   );
+  // The occurrence set back to its series has no push state to settle.
+  if (reset === "done") return { kind: "merged", overwritten };
+  if (reset === "earlier") return settle(context, "sent", null, { kind: "nothing" });
   return settle(context, "sent", null, { kind: "merged", overwritten });
 }
 
@@ -647,7 +722,7 @@ async function takeRemoteVersion(
   const needsPush = changedEventFields(remote.fields, merge.fields).length > 0;
   const outcome = await inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
     await storeInMemberTenant(context, plan, async (client) => {
-      await updateBoundEventRemoteState(client, {
+      await storeVersion(client, state, {
         calendarItemId: state.calendarItemId,
         remoteId: remote.remoteId,
         href: remote.href,
@@ -676,7 +751,7 @@ async function takeRemoteVersion(
       return "conflict" as const;
     }
     await storeInMemberTenant(context, plan, (client) =>
-      updateBoundEventRemoteState(client, {
+      storeVersion(client, state, {
         calendarItemId: state.calendarItemId,
         remoteId: ref.remoteId,
         href: ref.href ?? remote.href,

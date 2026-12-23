@@ -2,7 +2,7 @@
 // redirect, principal and calendar-home discovery, calendar listing, a calendar's members by PROPFIND, sync-collection
 // (switchable), calendar-query, calendar-multiget and conditional PUT and DELETE. It answers only what the adapter asks,
 // in the XML real servers send. `behaveLikePurelymail()` switches it to the quirks of Purelymail's server.
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, STATUS_CODES, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 
 export interface FakeCalDavCalendar {
   displayName: string | null;
@@ -62,6 +62,8 @@ export class FakeCalDavServer {
   readonly requests: FakeCalDavRequest[] = [];
   /** Paths answered with a redirect to the given location instead. */
   readonly redirects = new Map<string, string>();
+  /** Paths answered with 200 and a page that is no multistatus, as by a proxy in front of the server. */
+  readonly plainPages = new Set<string>();
   syncCollectionSupported = true;
   /** `false`: no `getctag`, answered as a property the collection does not have. */
   ctagSupported = true;
@@ -74,6 +76,11 @@ export class FakeCalDavServer {
   eventFilterNeedsTimeRange = false;
   /** Resource names a calendar-multiget answers nothing about, as a server that leaves a requested href out. */
   readonly unansweredResources = new Set<string>();
+  /**
+   * The status a resource is answered with, by its name, as a member of every PROPFIND and REPORT that names it and by
+   * GET; its stored text is unchanged.
+   */
+  readonly resourceStatuses = new Map<string, number>();
   /** Answers the next PUT or DELETE with 412, as a server whose resource changed after the client read it. */
   refuseNextWrite = false;
   /** Delay before each request is answered, standing in for one network round trip. */
@@ -171,6 +178,13 @@ export class FakeCalDavServer {
     stored.tokenEpoch += 1;
   }
 
+  /** A member of a multistatus: the resource's own status when one is set, `props`, or 404 without them. */
+  private member(href: string, file: string, props: string | null): string {
+    const status = this.resourceStatuses.get(file) ?? (props === null ? 404 : null);
+    if (status !== null) return statusResponse(href, `${status} ${STATUS_CODES[status] ?? ""}`);
+    return okResponse(href, props ?? "");
+  }
+
   private takeRefusal(): boolean {
     const refuse = this.refuseNextWrite;
     this.refuseNextWrite = false;
@@ -220,6 +234,7 @@ export class FakeCalDavServer {
     }
     if (!this.authorized(req)) return this.send(res, 401, "", { "WWW-Authenticate": 'Basic realm="fake"' });
 
+    if (this.plainPages.has(path)) return this.send(res, 200, "<html><body>Sign in</body></html>");
     if (method === "PROPFIND") return this.propfind(res, path, req.headers.depth);
     if (method === "REPORT") return this.report(res, path, report, body);
     if (method === "GET") return this.get(res, path);
@@ -310,7 +325,7 @@ export class FakeCalDavServer {
     if (depth === "1") {
       for (const [file, resource] of located.stored.resources) {
         responses.push(
-          okResponse(`${path}${file}`, `<d:resourcetype/><d:getetag>${xmlEscape(resource.etag)}</d:getetag>`),
+          this.member(`${path}${file}`, file, `<d:resourcetype/><d:getetag>${xmlEscape(resource.etag)}</d:getetag>`),
         );
       }
     }
@@ -350,9 +365,11 @@ export class FakeCalDavServer {
       const touched = new Set(stored.changes.filter((change) => change.version > since).map((change) => change.file));
       const responses = [...touched].map((file) => {
         const resource = stored.resources.get(file);
-        return resource === undefined
-          ? statusResponse(resourceHref(file), "404 Not Found")
-          : okResponse(resourceHref(file), `<d:getetag>${xmlEscape(resource.etag)}</d:getetag>`);
+        return this.member(
+          resourceHref(file),
+          file,
+          resource === undefined ? null : `<d:getetag>${xmlEscape(resource.etag)}</d:getetag>`,
+        );
       });
       return this.send(
         res,
@@ -368,7 +385,7 @@ export class FakeCalDavServer {
       const responses = [...stored.resources]
         .filter(([, resource]) => !eventFilter || resource.text.includes("BEGIN:VEVENT"))
         .map(([file, resource]) =>
-          okResponse(resourceHref(file), `<d:getetag>${xmlEscape(resource.etag)}</d:getetag>`),
+          this.member(resourceHref(file), file, `<d:getetag>${xmlEscape(resource.etag)}</d:getetag>`),
         );
       return this.send(res, 207, multistatus(responses));
     }
@@ -377,12 +394,13 @@ export class FakeCalDavServer {
         const file = decodeURIComponent(href).split("/").pop() ?? "";
         if (this.unansweredResources.has(file)) return [];
         const resource = stored.resources.get(file);
-        return resource === undefined
-          ? statusResponse(href, "404 Not Found")
-          : okResponse(
-              href,
-              `<d:getetag>${xmlEscape(resource.etag)}</d:getetag><c:calendar-data>${xmlEscape(resource.text)}</c:calendar-data>`,
-            );
+        return this.member(
+          href,
+          file,
+          resource === undefined
+            ? null
+            : `<d:getetag>${xmlEscape(resource.etag)}</d:getetag><c:calendar-data>${xmlEscape(resource.text)}</c:calendar-data>`,
+        );
       });
       return this.send(res, 207, multistatus(responses));
     }
@@ -392,6 +410,8 @@ export class FakeCalDavServer {
   private get(res: ServerResponse, path: string): void {
     const located = this.locate(path);
     const resource = located?.file ? located.stored.resources.get(located.file) : undefined;
+    const status = located?.file ? this.resourceStatuses.get(located.file) : undefined;
+    if (status !== undefined) return this.send(res, status, "");
     if (resource === undefined) return this.send(res, 404, "");
     res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8", ETag: resource.etag });
     res.end(resource.text);
