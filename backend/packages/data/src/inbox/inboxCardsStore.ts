@@ -388,6 +388,10 @@ async function ownerModuleIdOf(context: PageContext, envelope: CardEnvelope): Pr
   return null;
 }
 
+/**
+ * Planned from the stored envelope. The fields that a confirmation hides (`normalizeEnvelopeForWrite`) change no
+ * `omitted`: they are the times of an all-day date, which always cross.
+ */
 async function spaceFitOf(context: PageContext, card: ItemRow, envelope: CardEnvelope): Promise<InboxCard["space"]> {
   if (!envelope || "unknownKind" in envelope || envelope.entityKind !== "database") return null;
   const target = await context.databases.id(envelope.target);

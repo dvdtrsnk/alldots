@@ -476,8 +476,9 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   both write the personal tenant only. `POST /api/mail/threads/:threadId/space-tasks` and `POST
   /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` are personal only too: they read the thread's link
   in the personal tenant and write the linked space, entered as its owner. `POST /api/proposals/:id/confirm` and
-  `POST /api/proposals/:id/reopen` are personal only as well and may write a space the user owns: the confirmation the one
-  its body names, the reopen the one the card was confirmed into. The content listeners are the page
+  `POST /api/proposals/:id/reopen` are personal only as well and may write a space the user owns: the first confirmation
+  the one its body names, a repeated confirmation of an unfinished attempt and the reopen the one stored on the card. The
+  content listeners are the page
   Markdown read (`read`), replace and insert (`write`), `POST /api/files`, `POST /api/blobs` and `POST /api/recordings`
   (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`), the approval request
   and run paths above and the four MCP tool routes of the project's AGENT page (`owner`). Every other path in the space

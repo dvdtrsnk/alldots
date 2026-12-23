@@ -14,9 +14,12 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
 
 ### Tenancy
 
-- Calendars, Events and invitations are private to their tenant: no cross-tenant reads, writes or calendar sharing.
-  The one operation that crosses tenants is attaching an Event of an account calendar to a space (*Calendar bindings*
-  below), which creates a new Event in the space and removes the personal one; nothing is shared between the two.
+- Calendars, Events and invitations are private to their tenant: no query reads or writes two tenants, and no calendar is
+  shared. Two operations of a person make an Event of a space from personal data, each tenant in transactions of its own.
+  Attaching an Event of an account calendar to a space (*Calendar bindings* below) creates a new Event there and removes
+  the personal one. Confirming an Inbox card into a space (*Confirming a card into a space* in
+  `domain-mail-and-inbox.md`) creates the card's Events, Tasks, People and Companies there, and reopening the card trashes
+  them. Nothing is shared between the two tenants.
 - Meetings arrive by email invitation (iMIP, `calendar/invitationIngestAction.ts`), except for an internet account
   with Calendars on, whose invitations come from its synced calendars (`calendar/sync/syncedInvitations.ts`) and whose
   e-mails the iMIP ingest skips; external calendars arrive by ICS subscription (`calendar/subscribedEventsImport.ts`), read-only, and through internet accounts, synced both ways.
