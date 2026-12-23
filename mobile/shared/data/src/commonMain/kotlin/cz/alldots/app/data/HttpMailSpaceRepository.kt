@@ -11,6 +11,7 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -21,6 +22,7 @@ private const val PROJECT_FIELD = "projectId"
 private val SPACE_REFUSALS = mapOf(
     SPACE_OWNER_REQUIRED_CODE to MailSpaceRefusal.NOT_OWNER,
     "mail_thread_not_linked" to MailSpaceRefusal.NOT_LINKED,
+    "mail_thread_link_changed" to MailSpaceRefusal.LINK_CHANGED,
     "space_project_unavailable" to MailSpaceRefusal.PROJECT_UNAVAILABLE,
 )
 
@@ -37,10 +39,7 @@ class HttpMailSpaceRepository(private val api: AuthenticatedApi) : MailSpaceRepo
         threadId: String,
         project: MailSpaceProject,
     ): RepositoryResult<MailSpaceOutcome<Unit>> {
-        val body = buildJsonObject {
-            put("spaceId", project.spaceId)
-            put("projectId", project.projectId)
-        }
+        val body = buildJsonObject { putTarget(project) }
         return api.send(HttpMethod.Put, linkPath(threadId), body = body.toString(), goesLast = true)
             .naming(project)
             .orRefusal { ignoreBody().map { MailSpaceOutcome.Done(it) } }
@@ -56,6 +55,7 @@ class HttpMailSpaceRepository(private val api: AuthenticatedApi) : MailSpaceRepo
         task: MailSpaceTask,
     ): RepositoryResult<MailSpaceOutcome<MailSpaceItemRef>> {
         val body = buildJsonObject {
+            putTarget(project)
             put("name", task.name)
             task.day?.let { put("date", it) }
         }
@@ -79,6 +79,7 @@ class HttpMailSpaceRepository(private val api: AuthenticatedApi) : MailSpaceRepo
             HttpMethod.Post,
             "/api/mail/messages/${emailId.encodeURLPathPart()}/attachments/" +
                 "${attachmentId.encodeURLPathPart()}/copy-to-space",
+            body = buildJsonObject { putTarget(project) }.toString(),
             requestTimeoutMillis = PROVIDER_TIMEOUT_MILLIS,
             goesLast = true,
         ).naming(project).orRefusal {
@@ -97,6 +98,12 @@ class HttpMailSpaceRepository(private val api: AuthenticatedApi) : MailSpaceRepo
         if (this is ApiResponse.Failure) api.spaces.refusedNaming(this, project.spaceId)
         return this
     }
+}
+
+/** Names [project] in a request: the link to write, or the one the server must still have for a task or a copy. */
+private fun JsonObjectBuilder.putTarget(project: MailSpaceProject) {
+    put("spaceId", project.spaceId)
+    put(PROJECT_FIELD, project.projectId)
 }
 
 private fun linkPath(threadId: String) = "/api/mail/threads/${threadId.encodeURLPathPart()}/space-project"

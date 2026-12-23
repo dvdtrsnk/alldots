@@ -2733,6 +2733,22 @@
         }
       }
     },
+    "mail.space.refusal.linkChanged" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Navázání vlákna se změnilo. Zkontroluj projekt a zkus to znovu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The link of the thread was changed. Check the project and try again."
+          }
+        }
+      }
+    },
     "mail.space.refusal.notFound" : {
       "localizations" : {
         "cs" : {

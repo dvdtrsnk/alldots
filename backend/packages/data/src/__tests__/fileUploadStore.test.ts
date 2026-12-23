@@ -18,6 +18,7 @@ import { ingestUploadedBlob, ingestUploadedFile } from "../blobs/fileUploadStore
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { logger } from "../blobs/logger.js";
 import { deleteBlobIfUnreferenced } from "../blobs/blobsStore.js";
+import { failingStatement, losingAnswerOfCommitAfter } from "../testSupport/lostConnection.js";
 
 /**
  * In-memory stand-in for `LocalFsBlobStorageWriter`: records every `writeStream`/`delete` call and can
@@ -1294,6 +1295,49 @@ describe("ingestUploadedFile (issue #670)", () => {
     const contentHash = createHash("sha256").update("hello world").digest("hex");
     const { rows } = await pool.query("SELECT id FROM blobs WHERE content_hash = $1", [contentHash]);
     expect(rows).toHaveLength(0);
+  });
+
+  describe("a connection lost while the rows are written", () => {
+    const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7]);
+    const uploadOn = (on: Pool, storage: FakeBlobStorageWriter, filesId: string) =>
+      uploadBytes(storage, filesId, PNG, "image/png", "photo.png", on);
+    const uploadBlobOn = (on: Pool, storage: FakeBlobStorageWriter) =>
+      ingestUploadedBlob(on, { mimeType: "image/png", source: Readable.from([PNG]), maxBytes: 1024, storage });
+
+    const uploads = [
+      ["a file", uploadOn],
+      ["a blob", uploadBlobOn],
+    ] as const;
+
+    it.each(uploads)("removes the bytes of %s when it breaks before the COMMIT", async (_name, send) => {
+      const storage = new FakeBlobStorageWriter();
+      await expect(send(failingStatement(pool, "INSERT INTO blobs"), storage, await filesDatabaseId())).rejects.toThrow(
+        "The statement failed",
+      );
+      expect(storage.deleteCalls).toHaveLength(1);
+      expect(storage.bytesByKey.size).toBe(0);
+    });
+
+    it.each(uploads)(
+      "keeps the bytes of %s when the answer to the COMMIT is lost, and a second upload is matched to the row and opens",
+      async (_name, send) => {
+        const filesId = await filesDatabaseId();
+        const storage = new FakeBlobStorageWriter();
+
+        await expect(send(losingAnswerOfCommitAfter(pool, "INSERT INTO blobs"), storage, filesId)).rejects.toThrow(
+          "The connection was lost",
+        );
+
+        const { rows } = await pool.query<{ id: string; storage_key: string }>("SELECT id, storage_key FROM blobs");
+        expect(rows).toHaveLength(1);
+        const [stored] = rows;
+        expect(storage.bytesByKey.get(stored!.storage_key)).toEqual(PNG);
+
+        const second = await send(pool, storage, filesId);
+        expect(second).toMatchObject({ created: false, blob: { id: stored!.id, storageKey: stored!.storage_key } });
+        expect(storage.bytesByKey.get(stored!.storage_key)).toEqual(PNG);
+      },
+    );
   });
 
   it("deletes the duplicate's bytes after commit, exactly once, keeping the first key's bytes", async () => {

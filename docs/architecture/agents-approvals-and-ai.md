@@ -496,8 +496,11 @@ The project set on a mail thread never takes part in a send decision.
 - Reopening a confirmed card (`undoConfirmedProposal.ts`) reverses only what confirm recorded: created items
   soft-deleted, patched values restored, recorded edges reversed (`writtenRelations`, `removedRelations` written by
   `writeRecordedEdge`), derived blocks removed, stored MCP credentials deleted, queued follow-ups cancelled. Every
-  touched item must still have its recorded `version`, else 409 `version_conflict`. Files moved from an attachment
-  stay and are named. No time limit. Any new confirm step defines its recorded data and reversal.
+  touched item must still have its recorded `version`, else 409 `version_conflict`. A created company first loses its
+  relation to every project the card did not create (`releaseProjectsOfCreatedCompanies`, shared with the reopen from a
+  space): a project has one company, one in the trash too, and the next confirmation has to find it free. A company
+  restored later comes back without that project. Files moved from an attachment stay and are named. No time limit. Any
+  new confirm step defines its recorded data and reversal.
 - Reopening a card confirmed into a space trashes its items there under the same version check before the card opens in
   the personal tenant. Items of a space the user does not own any more stay and are named (`spaceNotOwned`).
 - A confirmation into a space that the space refuses returns its card from `confirmed` to `proposed` by itself

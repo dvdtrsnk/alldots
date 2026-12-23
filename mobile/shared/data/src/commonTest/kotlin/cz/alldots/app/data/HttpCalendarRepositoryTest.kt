@@ -16,6 +16,7 @@ import cz.alldots.app.domain.NewCalendarItem
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TraceOutcome
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -26,7 +27,10 @@ import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -85,21 +89,26 @@ private const val CALENDARS =
         """"color":"#34C759","hidden":true,"kind":"subscription"}},{"id":"cal-x","version":"3",""" +
         """"properties":{"color":"#000000"}}]}"""
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HttpCalendarRepositoryTest {
     private val requests = mutableListOf<HttpRequestData>()
     private val bodies = mutableListOf<String>()
     private val changes = CalendarChanges()
 
-    private fun repository(
+    /** The engine answers on the test's scheduler, so the parallel reads of a window are recorded one after another. */
+    private fun TestScope.repository(
         handler: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ): HttpCalendarRepository {
         val storage = InMemorySessionStorage().apply { save(StoredSession(SERVER, "tok")) }
-        val engine = MockEngine { request ->
-            requests += request
-            bodies += request.body.toByteArray().decodeToString()
-            handler(request)
+        val config = MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                requests += request
+                bodies += request.body.toByteArray().decodeToString()
+                handler(request)
+            }
         }
-        return HttpCalendarRepository(AuthenticatedApi(ApiClient(engine), storage) {}, changes)
+        return HttpCalendarRepository(AuthenticatedApi(ApiClient(MockEngine(config)), storage) {}, changes)
     }
 
     private fun MockRequestHandleScope.json(body: String, status: HttpStatusCode = HttpStatusCode.OK) =

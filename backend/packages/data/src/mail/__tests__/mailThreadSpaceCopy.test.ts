@@ -24,7 +24,7 @@ import { deleteSpace } from "../../tenancy/spaceDeletion.js";
 import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
 import { holdTransaction, outcomeOf } from "../../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../../testSupport/lockWaits.js";
-import { losingAnswerOfCommit } from "../../testSupport/lostConnection.js";
+import { losingAnswerOfCommit, losingAnswerOfCommitAfter } from "../../testSupport/lostConnection.js";
 import {
   createMoveFixtureIngest,
   createMoveFixtureMailbox,
@@ -52,6 +52,7 @@ import { AttachmentCapExceededError, MAX_ATTACHMENT_BYTES } from "../providerTyp
 const SPACE_NAME = "Shared";
 const SUBJECT = "Confidential offer from the client";
 const FILENAME = "report.pdf";
+const LINK_CHANGED = { status: 409, code: "mail_thread_link_changed" };
 const PDF = Buffer.from(`%PDF-1.4 ${"report ".repeat(200)}`);
 /** A cutoff every trashed row is older than. */
 const EVERYTHING_EXPIRED = new Date("2999-01-01T00:00:00Z");
@@ -195,8 +196,18 @@ async function linkedThread(held: Stored = "stored", bytes: Buffer = PDF): Promi
   return thread;
 }
 
+interface Target {
+  spaceId: string;
+  projectId: string;
+}
+
+/** What `linkedThread` links a thread to, and so what a person is shown who has not seen the link move. */
+const gardenTarget = (): Target => ({ spaceId, projectId: garden });
+
 interface TaskRequest {
-  body?: unknown;
+  /** What the person was shown; sent next to `body`. */
+  shown?: Target;
+  body?: Record<string, unknown>;
   key?: string;
   member?: Member;
   /** The pool the handler runs on. */
@@ -205,12 +216,12 @@ interface TaskRequest {
 
 const makeTask = (
   threadId: string,
-  { body = { name: "Order soil" }, key, member = owner, on = pool }: TaskRequest = {},
+  { shown = gardenTarget(), body = { name: "Order soil" }, key, member = owner, on = pool }: TaskRequest = {},
 ) =>
   runInTenant(member.tenantId, () =>
     createMailThreadSpaceTaskRouteHandler(on)({
       params: { threadId },
-      body,
+      body: { ...shown, ...body },
       identity: { user: { id: member.userId } },
       req: { headers: key === undefined ? {} : { "idempotency-key": key } },
     }),
@@ -258,15 +269,24 @@ const dependencies = (): MailContentRouteDependencies => ({
   },
 });
 
-async function copy(emailId: string, options: { attachmentId?: string; member?: Member } = {}) {
-  const { member = owner } = options;
+interface CopyRequest {
+  attachmentId?: string;
+  member?: Member;
+  shown?: Target;
+  body?: Record<string, unknown>;
+  on?: Pool;
+}
+
+async function copy(emailId: string, options: CopyRequest = {}) {
+  const { member = owner, shown = gardenTarget(), body = {}, on = pool } = options;
   const attachmentId = options.attachmentId ?? (await attachmentOf(emailId)).id;
   return runInTenant(member.tenantId, () =>
     createMailAttachmentCopyToSpaceRouteHandler(
-      pool,
+      on,
       dependencies(),
     )({
       params: { emailId, attachmentId },
+      body: { ...shown, ...body },
       identity: { user: { id: member.userId } },
     }),
   );
@@ -443,20 +463,30 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await itemsOf(spaceId, "tasks")).toHaveLength(4);
     });
 
-    it("answers a repeated key with the first task after a link to another project of the space, and makes a task in another space", async () => {
+    it("refuses a repeated key after the link moved, for the old target and for another project of the space, and makes a task in another space", async () => {
       const { threadId } = await linkedThread();
       const first = await makeTask(threadId, { key: "key-1" });
 
+      const toKitchen = { spaceId, projectId: kitchen };
       await link(threadId, kitchen);
-      expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
-      expect(await projectsOf("tasks", first.body.taskId, "project")).toEqual([garden]);
+      await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject(LINK_CHANGED);
+      await expect(makeTask(threadId, { key: "key-1", shown: toKitchen })).rejects.toMatchObject({
+        status: 400,
+        code: "validation_failed",
+      });
+      expect((await itemsOf(spaceId, "tasks")).map((task) => task.id)).toEqual([first.body.taskId]);
 
       const otherSpace = await newSpace(owner);
-      await link(threadId, await newProject(otherSpace, "Elsewhere"), otherSpace);
-      const elsewhere = await makeTask(threadId, { key: "key-1" });
+      const elsewhereTarget = { spaceId: otherSpace, projectId: await newProject(otherSpace, "Elsewhere") };
+      await link(threadId, elsewhereTarget.projectId, otherSpace);
+      const elsewhere = await makeTask(threadId, { key: "key-1", shown: elsewhereTarget });
       expect(elsewhere.body.spaceId).toBe(otherSpace);
       expect((await itemsOf(otherSpace, "tasks")).map((task) => task.id)).toEqual([elsewhere.body.taskId]);
       expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
+
+      // Back at the first target, the key still answers the first task.
+      await link(threadId, garden);
+      expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
     });
 
     it("answers one task to the same key sent twice at once", async () => {
@@ -482,6 +512,19 @@ describe("what the owner makes in the linked space from a mail thread", () => {
         body: { spaceId, taskId: tasks[0]?.id },
       });
       expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
+
+      // The stored answer is not looked up for a link that moved.
+      await link(threadId, kitchen);
+      await expect(makeTask(threadId, { key: "key-1" })).rejects.toMatchObject(LINK_CHANGED);
+      expect(await itemsOf(spaceId, "tasks")).toHaveLength(1);
+    });
+
+    it("is made for ids written in upper case", async () => {
+      const { threadId } = await linkedThread();
+      const shown = { spaceId: spaceId.toUpperCase(), projectId: garden.toUpperCase() };
+      const first = await makeTask(threadId, { shown, key: "key-1" });
+      expect(await projectsOf("tasks", first.body.taskId, "project")).toEqual([garden]);
+      expect(await makeTask(threadId, { key: "key-1" })).toEqual(first);
     });
 
     it("is made for the id of a thread that was merged into the linked one", async () => {
@@ -493,13 +536,15 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(await projectsOf("tasks", taskId, "project")).toEqual([garden]);
     });
 
-    it.each([
-      ["no body", null, "body"],
+    it.each<[string, Record<string, unknown>, string]>([
       ["no name", { date: "2026-12-24" }, "name"],
       ["a blank name", { name: "   " }, "name"],
       ["a name over the bound", { name: "x".repeat(501) }, "name"],
       ["a day that is no date", { name: "Order soil", date: "2026-13-01" }, "date"],
-      ["a project", { name: "Order soil", projectId: randomUUID() }, "body"],
+      ["no space", { name: "Order soil", spaceId: undefined }, "spaceId"],
+      ["no project", { name: "Order soil", projectId: undefined }, "projectId"],
+      ["a project that is no id", { name: "Order soil", projectId: "garden" }, "projectId"],
+      ["an unknown field", { name: "Order soil", description: "x" }, "body"],
     ])("is refused for %s", async (_name, body, field) => {
       const { threadId } = await linkedThread();
       const before = await written();
@@ -577,9 +622,42 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       const [first, second] = [await linkedThread(), await newThread("remote")];
       await link(second.threadId, kitchen);
       const { fileItemId } = (await copy(first.emailId)).body;
-      expect((await copy(second.emailId)).body.fileItemId).toBe(fileItemId);
+      expect((await copy(second.emailId, { shown: { spaceId, projectId: kitchen } })).body.fileItemId).toBe(fileItemId);
       expect(await projectsOf("files", fileItemId, "projects")).toEqual([garden, kitchen].sort());
     });
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ["no space", { spaceId: undefined }, "spaceId"],
+      ["no project", { projectId: undefined }, "projectId"],
+      ["an unknown field", { name: "x" }, "body"],
+    ])("is refused for %s", async (_name, body, field) => {
+      const { emailId } = await linkedThread("remote");
+      const before = await written();
+      await expect(copy(emailId, { body })).rejects.toMatchObject({
+        status: 400,
+        code: "validation_failed",
+        details: { field },
+      });
+      expect(await written()).toEqual(before);
+      expect(fetches).toEqual([]);
+    });
+
+    it.each<Stored>(["stored", "remote"])(
+      "%s: keeps the bytes of a copy whose answer was lost, and a repeat answers the item that opens",
+      async (held) => {
+        const { emailId } = await linkedThread(held);
+        const lossy = losingAnswerOfCommitAfter(pool, "INSERT INTO blobs");
+
+        await expect(copy(emailId, { on: lossy })).rejects.toThrow("The connection was lost");
+
+        const [item, ...others] = await itemsOf(spaceId, "files");
+        expect(others).toEqual([]);
+        expect((await downloadAs(owner, "owner", item!.id)).bytes.equals(PDF)).toBe(true);
+        expect((await copy(emailId)).body.fileItemId).toBe(item!.id);
+        expect((await uploadPdf(spaceId)).item.id).toBe(item!.id);
+        expect((await downloadAs(owner, "owner", item!.id)).bytes.equals(PDF)).toBe(true);
+      },
+    );
 
     it("answers an existing Files item of the space under the name it has", async () => {
       const uploaded = await uploadPdf(spaceId);
@@ -783,14 +861,17 @@ describe("what the owner makes in the linked space from a mail thread", () => {
         client.query("SELECT id FROM items WHERE id = $1 FOR UPDATE", [fileItemId]),
       );
       try {
-        await expect(copy(second.emailId)).rejects.toMatchObject({ status: 409, code: "upload_attach_conflict" });
+        await expect(copy(second.emailId, { shown: { spaceId, projectId: kitchen } })).rejects.toMatchObject({
+          status: 409,
+          code: "upload_attach_conflict",
+        });
       } finally {
         change.release();
         await change.done;
       }
       expect(await written()).toEqual(before);
 
-      expect((await copy(second.emailId)).body.fileItemId).toBe(fileItemId);
+      expect((await copy(second.emailId, { shown: { spaceId, projectId: kitchen } })).body.fileItemId).toBe(fileItemId);
     });
   });
 
@@ -807,6 +888,40 @@ describe("what the owner makes in the linked space from a mail thread", () => {
         arrange: ({ threadId }) =>
           asOwner(() => createMailThreadSpaceProjectClearRouteHandler(pool)({ params: { threadId } })),
         refusal: { status: 409, code: "mail_thread_not_linked" },
+      },
+      {
+        name: "a thread linked to another project of the space meanwhile",
+        arrange: ({ threadId }) => link(threadId, kitchen),
+        refusal: LINK_CHANGED,
+      },
+      {
+        name: "a thread linked to another space meanwhile",
+        arrange: async ({ threadId }) => {
+          const otherSpace = await newSpace(owner);
+          await link(threadId, await newProject(otherSpace, "Elsewhere"), otherSpace);
+        },
+        refusal: LINK_CHANGED,
+      },
+      {
+        name: "a thread linked to another project of a space the user does not own any more",
+        arrange: async ({ threadId }) => {
+          await link(threadId, kitchen);
+          await transfer(owner, await newSpaceMember("editor"));
+        },
+        refusal: LINK_CHANGED,
+      },
+      {
+        name: "a thread merged into an older one that is linked to another project",
+        arrange: async ({ threadId }) => {
+          const survivor = await newThread();
+          await link(survivor.threadId, kitchen);
+          // The survivor of a merge keeps the older thread's link.
+          await admin.query("UPDATE mail_threads SET created_at = created_at - interval '1 day' WHERE id = $1", [
+            survivor.threadId,
+          ]);
+          await asOwner(() => withTransaction(pool, (client) => reassignThread(client, threadId, survivor.threadId)));
+        },
+        refusal: LINK_CHANGED,
       },
       ...(["editor", "viewer"] as const).map((role) => ({
         name: `an owner who became an ${role}`,
@@ -854,13 +969,14 @@ describe("what the owner makes in the linked space from a mail thread", () => {
     it.each(cases)("$name", async ({ arrange, refusal }) => {
       const thread = await linkedThread("remote");
       await arrange(thread);
-      const before = await written();
+      const everyTenant = (await admin.query<{ id: string }>("SELECT id FROM tenants")).rows.map((row) => row.id);
+      const before = await written(everyTenant);
 
       await expect(makeTask(thread.threadId, { key: "key-1" })).rejects.toMatchObject(refusal);
       await expect(copy(thread.emailId)).rejects.toMatchObject(refusal);
 
-      expect(await written()).toEqual(before);
-      // The space refuses before the provider is asked.
+      expect(await written(everyTenant)).toEqual(before);
+      // Refused before the provider is asked.
       expect(fetches).toEqual([]);
     });
 

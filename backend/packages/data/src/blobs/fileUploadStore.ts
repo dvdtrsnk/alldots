@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
-import { markManagedTransactionRollbackOnly, runAfterCommit, withTransaction } from "../db/pool.js";
+import {
+  isCommitOutcomeUnknown,
+  markManagedTransactionRollbackOnly,
+  runAfterCommit,
+  withTransaction,
+} from "../db/pool.js";
 import { safeStorageFilename } from "../mail/attachments.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
@@ -29,6 +34,26 @@ async function readHead(storage: BlobStorageWriter, storageKey: string, byteSize
     chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
   }
   return Buffer.concat(chunks);
+}
+
+/**
+ * Best effort, for an upload that failed with `error` after its bytes were written. They stay when the `COMMIT` has no
+ * known outcome: the committed row may name them, and later uploads of the same bytes are matched to it.
+ */
+async function deleteBytesOfFailedUpload(
+  storage: BlobStorageWriter,
+  storageKey: string,
+  error: unknown,
+): Promise<void> {
+  if (isCommitOutcomeUnknown(error)) return;
+  try {
+    await storage.delete(storageKey);
+  } catch (deleteErr) {
+    logger.error(
+      { errCode: deleteErr instanceof Error && "code" in deleteErr ? String(deleteErr.code) : undefined },
+      "Failed to delete upload bytes after a failed transaction",
+    );
+  }
 }
 
 export interface IngestUploadedFileInput {
@@ -61,8 +86,8 @@ export interface IngestUploadedFileResult {
  * before checking for an existing Files item, so a concurrent filing waits and then sees the committed item.
  *
  * Bytes must be written before the transaction because the hash only exists afterwards. On rollback they are garbage
- * and deleted from the `catch`; on a dedup hit they are deleted after commit, because a failed delete inside the
- * transaction would abort otherwise-good database work.
+ * and deleted from the `catch`, except after a `COMMIT` without a known outcome; on a dedup hit they are deleted after
+ * commit, because a failed delete inside the transaction would abort otherwise-good database work.
  */
 export async function ingestUploadedFile(
   pool: Pool,
@@ -150,15 +175,7 @@ export async function ingestUploadedFileWithTransaction<T>(
       }
     });
   } catch (err) {
-    // Nothing committed references these bytes.
-    try {
-      await input.storage.delete(storageKey);
-    } catch (deleteErr) {
-      logger.error(
-        { errCode: deleteErr instanceof Error && "code" in deleteErr ? String(deleteErr.code) : undefined },
-        "Failed to delete upload bytes after a failed transaction",
-      );
-    }
+    await deleteBytesOfFailedUpload(input.storage, storageKey, err);
     throw err;
   }
 }
@@ -237,14 +254,7 @@ export async function ingestUploadedBlob(
       return { blob, created: false };
     });
   } catch (err) {
-    try {
-      await input.storage.delete(storageKey);
-    } catch (deleteErr) {
-      logger.error(
-        { errCode: deleteErr instanceof Error && "code" in deleteErr ? String(deleteErr.code) : undefined },
-        "Failed to delete upload bytes after a failed transaction",
-      );
-    }
+    await deleteBytesOfFailedUpload(input.storage, storageKey, err);
     throw err;
   }
 }

@@ -3,10 +3,14 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { buffer } from "node:stream/consumers";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInTenant, type AiGatewayCompletionInput } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { getBlob } from "../blobs/blobsStore.js";
+import { ingestUploadedFile } from "../blobs/fileUploadStore.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -39,6 +43,7 @@ import {
   IMAP_FIXTURE_ACCOUNT,
   plainMessage,
 } from "../testSupport/imapMailboxFixture.js";
+import { failingStatement, losingAnswerOfCommitAfter } from "../testSupport/lostConnection.js";
 import { recordingStorage } from "../testSupport/mailAttachmentFixtures.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -212,9 +217,14 @@ function readContent(dependencies: MailContentRouteDependencies, emailId: string
   });
 }
 
-function saveAttachment(dependencies: MailContentRouteDependencies, emailId: string, attachmentId: string) {
+function saveAttachment(
+  dependencies: MailContentRouteDependencies,
+  emailId: string,
+  attachmentId: string,
+  on: Pool = runtime,
+) {
   return createMailAttachmentSaveRouteHandler(
-    runtime,
+    on,
     dependencies,
   )({
     params: { emailId, attachmentId },
@@ -789,6 +799,59 @@ describe("message content and attachments on demand", () => {
         ]);
       },
     );
+
+    tenantIt("keeps the bytes of a save whose answer was lost, and a repeat answers the file that opens", async () => {
+      const account = await indexedImapMessage();
+      const { asked, throttle } = countingThrottle();
+      const dependencies = { mailContent: account.providers, throttle };
+      const attachment = await attachmentOf(account.emailId);
+      const lossy = losingAnswerOfCommitAfter(runtime, "INSERT INTO blobs");
+
+      await expect(saveAttachment(dependencies, account.emailId, attachment.id, lossy)).rejects.toThrow(
+        "The connection was lost",
+      );
+
+      const { blob_id: blobId } = await attachmentOf(account.emailId);
+      if (blobId === null) throw new Error("The save was not committed");
+      const storage = new LocalFsBlobStorageWriter(storageRoot);
+      const opens = async () => {
+        const blob = await withTransaction(runtime, (client) => getBlob(client, blobId));
+        if (!blob) throw new Error("The attachment's blob is gone");
+        return (await buffer(storage.readStream(blob.storageKey))).equals(PDF);
+      };
+      expect(await opens()).toBe(true);
+      const { fileItemId } = (await saveAttachment(dependencies, account.emailId, attachment.id)).body;
+      expect(asked).toHaveLength(1);
+
+      const uploaded = await ingestUploadedFile(runtime, {
+        filesDatabaseId: (await withTransaction(runtime, resolveMailModuleIds)).filesDatabaseId,
+        filename: "again.pdf",
+        contentType: "application/pdf",
+        source: Readable.from([PDF]),
+        storageKeyPrefix: "files",
+        maxBytes: PDF.length,
+        storage,
+      });
+      expect(uploaded).toMatchObject({ created: false, item: { id: fileItemId }, blob: { id: blobId } });
+      expect(await opens()).toBe(true);
+    });
+
+    tenantIt("removes the bytes of a save whose transaction fails before its COMMIT", async () => {
+      const account = await indexedImapMessage();
+      const attachment = await attachmentOf(account.emailId);
+
+      await expect(
+        saveAttachment(
+          { mailContent: account.providers, throttle: countingThrottle().throttle },
+          account.emailId,
+          attachment.id,
+          failingStatement(runtime, "INSERT INTO blobs"),
+        ),
+      ).rejects.toThrow("The statement failed");
+
+      expect((await attachmentOf(account.emailId)).blob_id).toBeNull();
+      expect(await storedFiles()).toEqual([]);
+    });
 
     tenantIt("hands back no session with a download left running when the storage write fails early", async () => {
       const account = await indexedImapMessage();

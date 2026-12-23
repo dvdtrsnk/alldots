@@ -28,6 +28,8 @@ private const val NONE = """{"spaces":[]}"""
 private fun refused(code: String, details: String = "{}") =
     """{"error":{"code":"$code","message":"No","details":$details}}"""
 
+private const val TARGET = """"spaceId":"$SPACE_A","projectId":"$PROJECT_ID""""
+
 private typealias SpaceWrite = suspend (HttpMailSpaceRepository) -> RepositoryResult<MailSpaceOutcome<*>>
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -59,16 +61,16 @@ class HttpMailSpaceRepositoryTest {
 
         assertEquals(listOf("PUT $LINK", "DELETE $LINK"), recorder.sent())
         assertEquals(
-            Json.parseToJsonElement("""{"spaceId":"$SPACE_A","projectId":"$PROJECT_ID"}"""),
+            Json.parseToJsonElement("{$TARGET}"),
             recorder.bodyJson(),
         )
         assertEquals("", recorder.bodies[1].decodeToString())
     }
 
-    @Test fun `a task carries its name its day and the key of its submission and answers where it is`() = runTest {
+    @Test fun `a task names its target name day and the key of its submission and answers where it is`() = runTest {
         val cases = listOf(
-            task to """{"name":"Call Petr","date":"2026-12-24"}""",
-            task.copy(day = null) to """{"name":"Call Petr"}""",
+            task to """{$TARGET,"name":"Call Petr","date":"2026-12-24"}""",
+            task.copy(day = null) to """{$TARGET,"name":"Call Petr"}""",
         )
         for ((sent, body) in cases) {
             val recorder = server("""{"spaceId":"$SPACE_A","taskId":"k1"}""", HttpStatusCode.Created)
@@ -82,14 +84,14 @@ class HttpMailSpaceRepositoryTest {
         }
     }
 
-    @Test fun `a copy of an attachment has no body and answers the file of the space`() = runTest {
+    @Test fun `a copy of an attachment names its target and answers the file of the space`() = runTest {
         val recorder = server("""{"spaceId":"$SPACE_A","fileItemId":"f1"}""")
 
         val answer = copy(HttpMailSpaceRepository(recorder.api))
 
         assertEquals(RepositoryResult.Content(MailSpaceOutcome.Done(MailSpaceItemRef(SPACE_A, "f1"))), answer)
         assertEquals(listOf("POST $COPY"), recorder.sent())
-        assertEquals("", recorder.bodies.single().decodeToString())
+        assertEquals(Json.parseToJsonElement("{$TARGET}"), recorder.bodyJson())
     }
 
     @Test fun `each refusal keeps the reason the person can read`() = runTest {
@@ -97,6 +99,7 @@ class HttpMailSpaceRepositoryTest {
             Triple(HttpStatusCode.NotFound, refused("not_found"), MailSpaceRefusal.NOT_FOUND),
             Triple(HttpStatusCode.Forbidden, refused("space_owner_required"), MailSpaceRefusal.NOT_OWNER),
             Triple(HttpStatusCode.Conflict, refused("mail_thread_not_linked"), MailSpaceRefusal.NOT_LINKED),
+            Triple(HttpStatusCode.Conflict, refused("mail_thread_link_changed"), MailSpaceRefusal.LINK_CHANGED),
             Triple(HttpStatusCode.Conflict, refused("space_project_unavailable"), MailSpaceRefusal.PROJECT_UNAVAILABLE),
             Triple(
                 HttpStatusCode.BadRequest,

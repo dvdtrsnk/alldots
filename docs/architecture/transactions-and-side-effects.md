@@ -84,7 +84,9 @@ concurrent writers are ordered. What may be written, and by whom, is in
   the body returns. A flush takes its locks last, after every lock of the body. The mail thread change stamp is the
   one flush (`mail/mailThreadChanges.ts`, see `domain-mail-and-inbox.md`, Thread list changes).
 - Blob bytes are deleted after commit, best-effort, for the storage keys the committed transaction
-  returned; a failure leaves unreachable bytes but never undoes the commit.
+  returned; a failure leaves unreachable bytes but never undoes the commit. Bytes written before a transaction are
+  deleted when it fails, except when the error came from the `COMMIT` itself (`isCommitOutcomeUnknown`, `db/pool.ts`):
+  the transaction may be committed and its rows name them, so they stay, unreachable if it was not.
 
 ### Guards and idempotency
 

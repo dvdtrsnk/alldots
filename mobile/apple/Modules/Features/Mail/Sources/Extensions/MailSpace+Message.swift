@@ -11,6 +11,7 @@ extension MailSpaceRefusal {
         case .notOwner: String(localized: "mail.space.refusal.notOwner", bundle: .module)
         case .projectUnavailable: String(localized: "mail.space.refusal.projectUnavailable", bundle: .module)
         case .notLinked: String(localized: "mail.space.refusal.notLinked", bundle: .module)
+        case .linkChanged: String(localized: "mail.space.refusal.linkChanged", bundle: .module)
         }
     }
 }

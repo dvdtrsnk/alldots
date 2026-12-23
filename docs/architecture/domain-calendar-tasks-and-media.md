@@ -1721,7 +1721,8 @@ never locked by an Event trash (it must not wait for an open transcription match
   choke point if absent, so bytes that only a hidden item holds get an item of their own while the app module is off
   and reuse the first item again once it is on. The Inbox step that files an attachment (`fileFromAttachment`, and the
   recording card confirm that uses it) looks the item up the same way. Duplicate bytes are cleaned after commit; a
-  failed transaction deletes only its own new bytes.
+  failed transaction deletes only its own new bytes, and keeps them when its `COMMIT` has no known outcome
+  (`isCommitOutcomeUnknown`): the committed row may name them, and later uploads of the same bytes are matched to it.
 - Attach (`blobs/uploadAttachTarget.ts`, `attachUploadedFileWithClient`), still under the blob lock: target row
   `FOR UPDATE NOWAIT`, then the Files row `NOWAIT`, then a recheck that the Files item's `file.blobId` is the ingested
   blob. 55P03, a trashed Files item or a mismatch answer `409 upload_attach_conflict`; every attach failure marks the
