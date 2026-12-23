@@ -1,3 +1,4 @@
+import { deriveEventTimeProperties } from "../calendar/eventTime.js";
 import { TIMELINE_VISIBILITIES } from "../calendar/timelineVisibilityKeys.js";
 import { COMPANIES_MODULE_ID, EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ProposalEnvelope, ProposalPageSection, ProposalStep } from "./proposalEnvelope.js";
@@ -106,9 +107,13 @@ export const SPACE_CONFIRM_DATABASES: ReadonlyMap<string, SpaceDatabaseFields> =
   ],
 ]);
 
+export interface SpaceCreateStep extends ProposalStep {
+  databaseKey: string;
+}
+
 export interface SpaceConfirmPlan {
   /** `create` steps only, with relations among themselves; `withProject` adds the chosen project. */
-  steps: ProposalStep[];
+  steps: SpaceCreateStep[];
   pageSections: ProposalPageSection[] | null;
   /** The keys of the values that stay behind, each once. */
   omitted: string[];
@@ -183,15 +188,13 @@ function crossingRelations(
 export function planSpaceConfirmation(card: SpaceConfirmCard): SpaceConfirmPlan | null {
   if (card.kind !== "inbox" || card.envelope.entityKind !== "database") return null;
   const steps = stepsOf(card);
-  const created = new Map<ProposalStep, SpaceDatabaseFields>();
+  const created = new Map<ProposalStep, { databaseKey: string; fields: SpaceDatabaseFields }>();
   for (const step of steps) {
     if (step.op === "link") continue;
-    const fields =
-      step.op === "create" && step.databaseKey !== undefined
-        ? SPACE_CONFIRM_DATABASES.get(step.databaseKey)
-        : undefined;
+    if (step.op !== "create" || step.databaseKey === undefined) return null;
+    const fields = SPACE_CONFIRM_DATABASES.get(step.databaseKey);
     if (fields === undefined) return null;
-    created.set(step, fields);
+    created.set(step, { databaseKey: step.databaseKey, fields });
   }
   if (![...created.keys()].some((step) => step.role === "primary")) return null;
   if ([...created.keys()].filter((step) => step.databaseKey === COMPANIES_MODULE_ID).length > 1) return null;
@@ -199,23 +202,69 @@ export function planSpaceConfirmation(card: SpaceConfirmCard): SpaceConfirmPlan 
   const omitted = new Set<string>();
   const omit = (key: string) => void omitted.add(key);
   const createdRefs = new Set([...created.keys()].map((step) => step.ref));
-  const crossing: ProposalStep[] = [];
+  const crossing: SpaceCreateStep[] = [];
   for (const step of steps) {
-    const fields = created.get(step);
-    if (fields === undefined) {
+    const target = created.get(step);
+    if (target === undefined) {
       for (const [key, targets] of Object.entries(effectiveStepRelations(step))) if (targets.length > 0) omit(key);
       continue;
     }
     crossing.push({
       ref: step.ref,
       op: "create",
-      databaseKey: step.databaseKey,
+      databaseKey: target.databaseKey,
       role: step.role,
-      properties: crossingProperties(fields, step.properties ?? {}, omit),
-      relations: crossingRelations(fields, step, createdRefs, omit),
+      properties: crossingProperties(target.fields, step.properties ?? {}, omit),
+      relations: crossingRelations(target.fields, step, createdRefs, omit),
     });
   }
   return { steps: crossing, pageSections: card.envelope.pageSections ?? null, omitted: [...omitted] };
+}
+
+/** An item the confirmation creates in the space, with the values of the card that the space's members read of it. */
+export interface SpaceCreatedItem {
+  databaseKey: string;
+  primary: boolean;
+  values: Record<string, unknown>;
+}
+
+function isEmptyOrFalse(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    value === "" ||
+    value === false ||
+    (Array.isArray(value) && value.length === 0)
+  );
+}
+
+/** The step's values, a time in an event's `date` as its `timeFrom`; an end the write would add is not the card's. */
+function ownValues(step: SpaceCreateStep, zone: string | undefined): Record<string, unknown> {
+  const properties = step.properties ?? {};
+  if (step.databaseKey !== EVENTS_MODULE_ID) return properties;
+  const { date, timeFrom } = deriveEventTimeProperties(null, properties, zone);
+  return { ...properties, date, timeFrom };
+}
+
+/**
+ * The items the plan creates, the primary first. `personalKeys` has the personal properties of each database by its key,
+ * whose values become the owner's own. `zone` is the person's; without one an event's `date` may not be an instant.
+ */
+export function createdItemsOf(
+  plan: SpaceConfirmPlan,
+  personalKeys: ReadonlyMap<string, ReadonlySet<string>>,
+  zone?: string,
+): SpaceCreatedItem[] {
+  const items = plan.steps.map((step) => ({
+    databaseKey: step.databaseKey,
+    primary: step.role === "primary",
+    values: Object.fromEntries(
+      Object.entries(ownValues(step, zone)).filter(
+        ([key, value]) => !isEmptyOrFalse(value) && !personalKeys.get(step.databaseKey)?.has(key),
+      ),
+    ),
+  }));
+  return items.sort((a, b) => Number(b.primary) - Number(a.primary));
 }
 
 /** The relation that links the item of a plan's step to its project. */
