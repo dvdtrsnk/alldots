@@ -99,6 +99,7 @@ public final class MacEditing: ObservableObject {
     public init(work: MacPageWork = .shared) { work.follow(self) }
 }
 
+// MARK: - Saving
 extension View {
 
     /// Runs `save` before the app quits and before the person signs out, while this view is on screen. The view stays

@@ -25,7 +25,8 @@ final class TypingBeforeTheEndTests: XCTestCase {
 
     func testATypedCellIsSavedOnce() async throws {
         var saved: [String] = []
-        try await type("New", in: InlineTextEditor(label: "Name", text: "Old", save: { saved.append($0) }, end: { _ in }))
+        let editor = InlineTextEditor(label: "Name", text: "Old", save: { saved.append($0) }, end: { _ in })
+        try await type("New", in: editor)
         let ends = await MacPageWork.shared.finish()
         XCTAssertTrue(ends)
         _ = await MacPageWork.shared.finish()
@@ -41,7 +42,8 @@ final class TypingBeforeTheEndTests: XCTestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(200))
         let field = try XCTUnwrap(field(in: window.contentView))
-        window.makeFirstResponder(field)
+        // A cell takes the focus by itself, and giving it again would end its editing.
+        if field.currentEditor() == nil { window.makeFirstResponder(field) }
         try await Task.sleep(for: .milliseconds(100))
         let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
         editor.selectAll(nil)
