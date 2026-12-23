@@ -24,6 +24,7 @@
   },
   "apple": {
     "systemModules": ["AVFoundation", "AlarmKit", "AppIntents", "AuthenticationServices", "BackgroundTasks", "Combine", "CoreGraphics", "CoreHaptics", "CoreImage", "Foundation", "ImageIO", "MediaPlayer", "MessageUI", "Network", "Observation", "PDFKit", "PhotosUI", "QuickLook", "Security", "SwiftUI", "Synchronization", "UniformTypeIdentifiers", "UserNotifications", "VideoToolbox", "VisionKit", "XCTest"],
+    "macSystemModules": ["AppKit", "Charts", "CoreText", "EventKit", "QuickLookThumbnailing", "QuickLookUI", "Quartz", "ServiceManagement", "WebKit"],
     "externalModules": ["FactoryKit", "NavigatorUI"],
     "kotlinFrameworkTarget": "CoreKit",
     "targets": {
@@ -68,14 +69,20 @@
       "SleepFeature": { "project": "Modules/Features/Sleep", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SleepFeatureTests": { "project": "Modules/Features/Sleep", "sources": "Tests", "allowed": ["SleepFeature", "CoreKit"] },
       "SempFeature": { "project": "Modules/Features/Semp", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
-      "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] }
+      "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] },
+      "MacKit": { "project": "Modules/Mac/MacKit", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"], "mac": true },
+      "MacKitTests": { "project": "Modules/Mac/MacKit", "sources": "Tests", "allowed": ["MacKit", "CoreKit"], "mac": true },
+      "MacNotes": { "project": "Modules/Mac/MacNotes", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacNotesTests": { "project": "Modules/Mac/MacNotes", "sources": "Tests", "allowed": ["MacNotes", "CoreKit", "MacKit"], "mac": true },
+      "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true }
     }
   },
   "viewModels": {
     "module": ":shared:presentation",
     "baseClass": "ScreenViewModel",
     "leaseType": "SharedViewModelLease",
-    "appleOnly": ["LoginViewModel", "ServerEnvironmentViewModel", "PasswordResetViewModel", "SessionViewModel", "TasksViewModel", "ItemDetailsViewModel", "InviteePickerViewModel", "OverviewViewModel", "SearchViewModel", "CollectionViewModel", "ItemViewModel", "JournalViewModel", "SleepViewModel", "SempThreadViewModel", "SempChatsViewModel", "SempStatusViewModel", "SempRunViewModel", "SempApprovalsViewModel", "SempProjectAgentViewModel", "SempBubbleViewModel", "CalendarViewModel", "CalendarListViewModel", "InvitationsViewModel", "NewCalendarItemViewModel", "ProfileViewModel", "DevicesViewModel", "NotificationSettingsViewModel", "AppModulesSettingsViewModel", "AiUsageViewModel", "TrashViewModel", "InboxViewModel", "MailThreadsViewModel", "MailThreadViewModel", "MailComposeViewModel", "MailFoldersViewModel", "InternetAccountsViewModel", "InternetAccountViewModel", "HabitsViewModel", "RecordingsViewModel", "RecorderViewModel", "TranscriptViewModel", "MeetingViewModel", "InboxCaptureViewModel", "CalendarAgendaViewModel", "NoteEditorViewModel", "ProjectMailSignalsViewModel", "SyncStatusViewModel", "WakeSettingsViewModel", "AppBlockingSettingsViewModel", "WakeGuardViewModel", "DebugAlarmViewModel"],
+    "appleOnly": ["LoginViewModel", "ServerEnvironmentViewModel", "PasswordResetViewModel", "SessionViewModel", "TasksViewModel", "ItemDetailsViewModel", "InviteePickerViewModel", "OverviewViewModel", "SearchViewModel", "CollectionViewModel", "ItemViewModel", "JournalViewModel", "SleepViewModel", "SempThreadViewModel", "SempChatsViewModel", "SempStatusViewModel", "SempRunViewModel", "SempApprovalsViewModel", "SempProjectAgentViewModel", "SempBubbleViewModel", "CalendarViewModel", "CalendarListViewModel", "InvitationsViewModel", "NewCalendarItemViewModel", "ProfileViewModel", "DevicesViewModel", "NotificationSettingsViewModel", "AppModulesSettingsViewModel", "AiUsageViewModel", "TrashViewModel", "InboxViewModel", "MailThreadsViewModel", "MailThreadViewModel", "MailComposeViewModel", "MailFoldersViewModel", "MailDraftsViewModel", "InternetAccountsViewModel", "InternetAccountViewModel", "HabitsViewModel", "RecordingsViewModel", "RecorderViewModel", "TranscriptViewModel", "MeetingViewModel", "InboxCaptureViewModel", "CalendarAgendaViewModel", "NoteEditorViewModel", "ProjectMailSignalsViewModel", "SyncStatusViewModel", "WakeSettingsViewModel", "AppBlockingSettingsViewModel", "WakeGuardViewModel", "DebugAlarmViewModel"],
     "androidOnly": ["HomeViewModel", "DetailViewModel", "SettingsViewModel"]
   },
   "navigation": {
@@ -93,6 +100,33 @@
         "preview.fallback.title",
         "preview.fallback.message",
         "preview.fallback.done",
+        "debug.trigger.cancelAll",
+        "debug.trigger.code",
+        "debug.trigger.empty",
+        "debug.trigger.failed",
+        "debug.trigger.failure.inThePast",
+        "debug.trigger.failure.notAllowed",
+        "debug.trigger.failure.shortcutMissing",
+        "debug.trigger.footer",
+        "debug.trigger.in10s",
+        "debug.trigger.in1m",
+        "debug.trigger.in5m",
+        "debug.trigger.list",
+        "debug.trigger.new",
+        "debug.trigger.notification.line",
+        "debug.trigger.notification.title",
+        "debug.trigger.permission",
+        "debug.trigger.permission.allowed",
+        "debug.trigger.permission.denied",
+        "debug.trigger.permission.denied.footer",
+        "debug.trigger.permission.request",
+        "debug.trigger.permission.undecided",
+        "debug.trigger.schedule",
+        "debug.trigger.shortcut.add",
+        "debug.trigger.shortcut.footer",
+        "debug.trigger.shortcut.name",
+        "debug.trigger.time",
+        "debug.trigger.title",
         "alarm.scan",
         "undo.addTask",
         "undo.deleteTask",
@@ -1216,7 +1250,8 @@
     {
       "android": ":android:core:ui",
       "apple": "DesignSystem",
-      "keys": ["state.loading", "state.retry"]
+      "keys": ["state.retry"],
+      "appleOnly": ["state.loading"]
     },
     {
       "android": null,
@@ -2502,6 +2537,9 @@
         "newItem.repeatEnd.never",
         "newItem.repeatEnd.onDate"
       ]
-    }
+    },
+    { "android": null, "apple": "MacKit", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacNotes", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true }
   ]
 }
