@@ -27,6 +27,9 @@ import kotlinx.coroutines.withContext
  * screen. Sending the draft saves the text first when the person changed it; an agent only proposes a send, so this
  * is always the person's own send.
  *
+ * A flag shows as set before the server answers, so its one request ends also after [close], and what the server took is
+ * recorded for undo. Everything else ends with the screen.
+ *
  * A message the server holds only as an index entry has no body until it is fetched from the mail provider. The screen
  * fetches it when the message is open: the newest message, which the thread opens with, as soon as the thread is shown,
  * any other when the person opens it. A failed fetch is state of that message and is asked for again with

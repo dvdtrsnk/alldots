@@ -21,6 +21,9 @@ private const val PREVIEW_LENGTH = 200
  * The messages the person or Semp began and did not send, of every mailbox. The thread lists do not show them: a draft
  * belongs to a thread there only once the mail provider has it. The list is read again once the writes of this window
  * and those the server reports ([changes]) have been quiet for a moment.
+ *
+ * A discarded draft leaves the list before the server answers, so its one request ends also after [close]. Everything
+ * else ends with the screen.
  */
 @OptIn(FlowPreview::class)
 class MailDraftsViewModel internal constructor(

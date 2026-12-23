@@ -40,12 +40,13 @@ final class InboxCaptureDraft: ObservableObject {
         notice = nil
     }
 
-    /// The capture went through: what is left of its text goes, and what was typed since, also in the middle, stays.
+    /// The capture went through: its text goes, and what was typed into it or after it since stays. A text that
+    /// replaced it meanwhile is a new one and stays whole.
     func captured() {
         let start = zip(text, submitted).prefix { $0 == $1 }.count
         let end = zip(text.reversed(), submitted.reversed()).prefix { $0 == $1 }.count
-        let kept = min(end, min(text.count, submitted.count) - start)
-        text = String(text.dropFirst(start).dropLast(kept))
+        let shorter = min(text.count, submitted.count)
+        if start + end >= shorter { text = String(text.dropFirst(start).dropLast(shorter - start)) }
         submitted = ""
         notice = .captured
     }

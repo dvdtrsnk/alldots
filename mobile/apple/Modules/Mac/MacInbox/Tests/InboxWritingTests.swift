@@ -74,6 +74,10 @@ final class InboxWritingTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(120))
         XCTAssertEqual(capture.actions, [])
         XCTAssertEqual(writing.draft.waitingFile, file)
+        let later = CaptureFile(filename: "b.pdf", mimeType: "application/pdf", base64: "YQ==", source: .files)
+        writing.draft.attach(later, to: writing.capture)
+        XCTAssertEqual(capture.actions, [], "Nor does one that comes after the refusal")
+        XCTAssertEqual(writing.draft.waitingFile, later)
         // The capture went through at last.
         capture.publish(InboxCaptureState())
         writing.draft.attachWaiting(to: writing.capture)
@@ -133,7 +137,8 @@ final class InboxWritingTests: XCTestCase {
     func testACaptureThatWentThroughLeavesWhatWasTypedSince() {
         for (typed, rest) in [
             ("Buy milk", ""), ("Buy milk and eggs", " and eggs"), ("Call", "Call"),
-            ("Buy oat milk", "oat "), ("Buy", ""), ("Buy milk milk", " milk"), ("", "")
+            ("Buy oat milk", "oat "), ("Buy", ""), ("Buy milk milk", " milk"), ("", ""),
+            ("Bread", "Bread"), ("Buy silk", "Buy silk")
         ] {
             let draft = InboxCaptureDraft()
             draft.text = "Buy milk"

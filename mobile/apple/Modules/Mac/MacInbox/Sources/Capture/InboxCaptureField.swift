@@ -303,13 +303,15 @@ extension CaptureFileProblem {
 // MARK: - Sending
 extension InboxCaptureDraft {
 
-    /// Attaches `file` to what is being written. The end of a capture on its way clears the attachment, so the file
-    /// waits for it.
+    /// Attaches `file` to what is being written, in place of a file that is there. It waits for the end of a capture on
+    /// its way, which clears the attachment, and behind the file of a refused one, which is sent again.
     func attach(_ file: CaptureFile, to capture: InboxCaptureStore) {
-        guard capture.currentState.sending else { return capture.attach(file) }
+        let state = capture.currentState
+        let isRefused = state.failure != nil && state.attachment != nil
+        guard state.sending || isRefused else { return capture.attach(file) }
         let isWaiting = waitingFile != nil
         waitingFile = file
-        if !isWaiting { attachWaitingOnceSent(to: capture) }
+        if state.sending, !isWaiting { attachWaitingOnceSent(to: capture) }
     }
 
     /// Attaches the file that waits, unless a capture on its way or one that was refused has its own.
