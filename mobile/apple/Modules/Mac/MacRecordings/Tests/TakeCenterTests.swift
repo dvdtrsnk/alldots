@@ -161,7 +161,7 @@ final class TakeCenterTests: XCTestCase {
         recorder.publish(RecorderState(phase: .failed, problem: .uploadFailed))
         let leaving = Task { await center.finish() }
         await until { self.recorder.actions.last == .retry }
-        try? await Task.sleep(for: .milliseconds(20))
+        try? await Task.sleep(for: .milliseconds(400))
         await publish(RecorderState(phase: .uploading, busy: true), to: center)
         recorder.publish(RecorderState())
         recorder.emit(.uploaded)

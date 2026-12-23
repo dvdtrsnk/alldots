@@ -116,20 +116,20 @@ extension TakeCenter: MacWorkKeeping {
     }
 
     // MARK: - Private
-    /// Whether the recording is still being made or sent.
-    private var isBusy: Bool {
-        switch question?.kind {
-        case .recording, .sending: true
-        case .unsent, nil: false
-        }
-    }
-
     private var question: TakeQuestion? { take.flatMap { TakeQuestion($0.store.currentState) } }
 
-    /// Waits until the recording is on the server or failed; a slow connection asks again after `patience`. The
-    /// recorder gets a moment to take up what it was told, so that the failure before a retry does not end the wait.
+    /// Waits until the recording is on the server or failed; a slow connection asks again after `patience`. The failure
+    /// from before a retry does not end the wait: only one that comes after the recorder went on does.
     private func sent() async {
         let end = ContinuousClock.now + patience
-        repeat { try? await Task.sleep(for: .milliseconds(100)) } while ContinuousClock.now < end && isBusy
+        var wentOn = false
+        while ContinuousClock.now < end, let question {
+            switch question.kind {
+            case .recording, .sending: wentOn = true
+            case .unsent where wentOn: return
+            case .unsent: break
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 }

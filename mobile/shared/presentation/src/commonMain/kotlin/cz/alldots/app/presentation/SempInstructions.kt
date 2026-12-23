@@ -42,7 +42,7 @@ internal class SempInstructions {
         val before = document?.guidance
         val changes = changes()
         document = newer
-        if (before == null || changes.isEmpty()) return false
+        if (before == null) return false
         val merged = changes.mapValues { (section, mine) ->
             merge(mine, before.text(section), newer.guidance.text(section))
         }

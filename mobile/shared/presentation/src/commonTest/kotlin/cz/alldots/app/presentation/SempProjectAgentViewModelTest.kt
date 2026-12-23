@@ -323,6 +323,29 @@ class SempProjectAgentViewModelTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `a text put back to what the server had is not saved over newer instructions`() = runTest(dispatcher) {
+        val fake = FakeSempProjectAgentRepository()
+        fake.saveAnswer = sempFailure()
+        val vm = agent(fake)
+        runCurrent()
+        for (text in listOf("Mine", "Help")) {
+            vm.onAction(SempProjectAgentAction.SaveSection(SempSection.PURPOSE, text))
+            runCurrent()
+        }
+        assertTrue(vm.state.value.hasUnsavedInstructions)
+
+        fake.saveAnswer = null
+        fake.guidanceAnswer = RepositoryResult.Content(SempGuidanceDocument(SempGuidance("Theirs", "", "", ""), "v5"))
+        vm.onAction(SempProjectAgentAction.Retry)
+        runCurrent()
+        vm.onAction(SempProjectAgentAction.RetrySave)
+        runCurrent()
+        assertEquals("Theirs", vm.state.value.sections.purpose)
+        assertFalse(vm.state.value.hasUnsavedInstructions)
+        assertEquals(2, fake.saves.size)
+        vm.close()
+    }
+
     @Test fun `unsaved words are refused in the part that newer instructions changed too`() = runTest(dispatcher) {
         val newer = SempGuidanceDocument(SempGuidance("Theirs", "- read", "", "Czech"), "v5")
         val conflict = RepositoryResult.Content(SempGuidanceSave.Conflict(newer))
