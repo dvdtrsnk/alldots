@@ -80,6 +80,12 @@ private val SPACE_ROUTES = listOf(
     Triple(HttpMethod.Get, "/api/events/e1/bindings", null),
     Triple(HttpMethod.Get, "/api/calendar/write-through", null),
     Triple(HttpMethod.Put, "/api/calendar/write-through", """{"writeThrough":true}"""),
+    Triple(HttpMethod.Get, "/api/projects/p1/agent-guidance", null),
+    Triple(HttpMethod.Post, "/api/projects/p1/heartbeats", """{"name":"A"}"""),
+    Triple(HttpMethod.Post, "/api/heartbeats/h1/trigger", null),
+    Triple(HttpMethod.Post, "/api/agent-guidance-drift/f1/resolve", """{"choice":"dismiss"}"""),
+    Triple(HttpMethod.Get, "/api/agent-runs/r1", null),
+    Triple(HttpMethod.Get, "/api/mcp-servers", null),
 )
 
 private val PERSONAL_ONLY = listOf(

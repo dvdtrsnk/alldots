@@ -5,39 +5,58 @@ import cz.alldots.app.domain.EditSempProjectAgent
 import cz.alldots.app.domain.ListSempProjectRuns
 import cz.alldots.app.domain.LoadSempProjectAgent
 import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.SempDriftChoice
-import cz.alldots.app.domain.SempDriftFinding
-import cz.alldots.app.domain.SempGuidance
-import cz.alldots.app.domain.SempGuidanceDocument
-import cz.alldots.app.domain.SempGuidanceSave
+import cz.alldots.app.domain.SempProjectTaskRepository
+import cz.alldots.app.domain.SempSpaceAgentRepository
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-/** What the page of a project's agent reads and writes. */
+/** What the page of a project's agent reads and writes; [space] only for the project of a space. */
 internal class SempProjectAgentCases(
     val load: LoadSempProjectAgent,
     val edit: EditSempProjectAgent,
+    val tasks: SempProjectTaskRepository,
     val runs: ListSempProjectRuns,
+    val space: SempSpaceAgentRepository?,
 )
 
 /**
  * The agent of one project: its instructions (saved as the person leaves a part, against the version they were read
  * at), what Semp does that the instructions do not agree with, the tools it may use, its automatic tasks and its
  * latest runs. A switch is shown at once and put back when the server refuses it.
+ *
+ * In a shared space ([access]) the page follows the member's role: a viewer only reads, an owner and an editor edit
+ * the instructions and the automatic tasks, and the tools, the tool servers and the databases are the owner's. The role
+ * is read before anything else, and what is the owner's is requested only for the owner. When the server refuses such a
+ * request, the owner's sections leave the page and the role is read from the server; they return when it says so.
  */
 class SempProjectAgentViewModel internal constructor(
     private val projectId: String,
     private val cases: SempProjectAgentCases,
-) : ScreenViewModel<SempProjectAgentState, SempProjectAgentAction, SempProjectAgentEffect>(SempProjectAgentState()) {
+    private val access: SpaceAccess? = null,
+) : ScreenViewModel<SempProjectAgentState, SempProjectAgentAction, SempProjectAgentEffect>(
+    SempProjectAgentState().allowedBy(access),
+) {
     private var loadJob: Job? = null
-    private var saveJob: Job? = null
-    private var document: SempGuidanceDocument? = null
-    private var unsaved: SempGuidance? = null
-    private var finding: SempDriftFinding? = null
+    private var managedJob: Job? = null
+
+    /** The owner's sections were asked for and the person has been the owner ever since. */
+    private var managedAsked = false
+
+    private val host = FlowHost(viewModelScope, { state.value }, ::update, ::emit)
+    private val writes = WriteCount()
+    private val instructions = SempAgentGuidanceFlow(projectId, cases.edit, host, writes) { mayEdit }
+    private val tasks = SempAgentTasksFlow(projectId, cases.tasks, host, writes) { mayEdit }
+    private val tools = SempAgentToolsFlow(projectId, cases, host, writes) { mayManage }
+
+    private val mayEdit get() = access == null || !access.readOnly.value
+    private val mayManage get() = access == null || access.owner.value
+
+    override val lifelong: (SempProjectAgentState) -> SempProjectAgentState
+        get() = { it.allowedBy(access) }
 
     init {
+        followRole(access, ::roleChanged)
         load()
     }
 
@@ -45,11 +64,10 @@ class SempProjectAgentViewModel internal constructor(
         if (isClosed) return
         when (action) {
             SempProjectAgentAction.Retry -> load()
-            is SempProjectAgentAction.SaveSection -> save(action.section, action.text)
-            SempProjectAgentAction.RetrySave -> startSaving()
-            is SempProjectAgentAction.ResolveDrift -> resolve(action.answer)
-            is SempProjectAgentAction.SetTool -> setTool(action.registrationId, action.granted)
-            is SempProjectAgentAction.SetTask -> setTask(action.taskId, action.enabled)
+            is SempProjectAgentAction.SaveSection -> instructions.save(action.section, action.text)
+            is SempProjectAgentAction.Edit -> if (state.value.canEdit) edit(action)
+            SempProjectAgentAction.CloseTaskForm -> tasks.close()
+            is SempProjectAgentAction.Manage -> if (state.value.canManage) tools.onAction(action)
             is SempProjectAgentAction.OpenTask ->
                 state.value.tasks.firstOrNull { it.id == action.taskId }?.threadId
                     ?.let { emit(SempProjectAgentEffect.OpenThread(it)) }
@@ -60,141 +78,83 @@ class SempProjectAgentViewModel internal constructor(
         }
     }
 
+    private fun edit(action: SempProjectAgentAction.Edit) {
+        when (action) {
+            is SempProjectAgentAction.SaveSection -> instructions.save(action.section, action.text)
+            SempProjectAgentAction.RetrySave -> instructions.retry()
+            is SempProjectAgentAction.ResolveDrift -> instructions.resolve(action.answer)
+            is SempProjectAgentAction.SetTask -> tasks.setEnabled(action.taskId, action.enabled)
+            is SempProjectAgentAction.RunTask -> tasks.run(action.taskId)
+            is SempProjectAgentAction.OpenTaskForm -> tasks.open(action.taskId)
+            is SempProjectAgentAction.SaveTaskForm -> tasks.save(action.name, action.task, action.rule)
+        }
+    }
+
     private fun load() {
         loadJob?.cancel()
+        managedJob?.cancel()
         update { SempProjectAgentState() }
         loadJob = viewModelScope.launch {
+            access?.refresh()
+            val before = instructions.document
             val guidance = guarded { cases.load.guidance(projectId) }
             val name = guarded { cases.load.projectName(projectId) }
-            val drift = guarded { cases.load.drift(projectId) }
-            val grants = guarded { cases.load.grants(projectId) }
-            val tasks = guarded { cases.load.tasks(projectId) }
             val runs = guarded { cases.runs(projectId) }
-            currentCoroutineContext().ensureActive()
+            managedAsked = mayManage
+            val (drift, listed, managed) = writes.settled {
+                Triple(
+                    guarded { cases.load.drift(projectId) },
+                    guarded { cases.tasks.tasks(projectId) },
+                    if (managedAsked) tools.read() else null,
+                )
+            }
             if (guidance !is RepositoryResult.Content) {
                 val kind = (guidance as? RepositoryResult.Failure)?.kind
                 update { it.copy(phase = SempAgentPhase.ERROR, failure = kind) }
                 return@launch
             }
-            document = guidance.value
-            finding = (drift as? RepositoryResult.Content)?.value?.findings?.firstOrNull()
-            val optional = listOf(drift, grants, tasks, runs)
+            val findings = (drift as? RepositoryResult.Content)?.value?.findings
+            instructions.loaded(guidance.value, before, findings?.firstOrNull())
+            val optional = listOf(drift, listed, runs)
             update {
-                it.copy(
+                instructions.shownIn(it).copy(
                     phase = SempAgentPhase.READY,
                     projectName = (name as? RepositoryResult.Content)?.value,
-                    sections = guidance.value.guidance.toSections(),
-                    finding = finding?.toFinding(),
-                    servers = (grants as? RepositoryResult.Content)?.value.orEmpty().toServers(),
-                    tasks = (tasks as? RepositoryResult.Content)?.value.orEmpty().map { task -> task.toRow() },
+                    tasks = tasks.rows((listed as? RepositoryResult.Content)?.value.orEmpty()),
                     runs = (runs as? RepositoryResult.Content)?.value.orEmpty().map { run -> run.toRow() },
                     partialFailure = optional.any { result -> result !is RepositoryResult.Content },
                 )
             }
+            // Not what was read for an ownership that ended meanwhile.
+            managed?.takeIf { managedAsked }?.let(::showManaged)
+            // The role may have changed while the parts were read.
+            roleChanged()
         }
     }
 
-    private fun save(section: SempSection, text: String) {
-        val base = unsaved ?: document?.guidance ?: return
-        val changed = base.with(section, text)
-        if (changed == base) return
-        unsaved = changed
-        startSaving()
-    }
-
-    private fun startSaving() {
-        if (unsaved == null || saveJob?.isActive == true) return
-        update { it.copy(saveState = SempSaveState.SAVING) }
-        saveJob = viewModelScope.launch {
-            var pending = unsaved
-            while (pending != null) {
-                val sending: SempGuidance = pending
-                val result = guarded { cases.edit.saveGuidance(projectId, sending, document?.updatedAt) }
-                currentCoroutineContext().ensureActive()
-                pending = if (settle(sending, result)) unsaved else null
-            }
-        }
-    }
-
-    /** Takes the answer of a save; `false` when saving has to stop. */
-    private fun settle(sent: SempGuidance, result: RepositoryResult<SempGuidanceSave>?): Boolean {
-        val content = (result as? RepositoryResult.Content)?.value
-        when (content) {
-            is SempGuidanceSave.Saved -> {
-                document = content.document
-                if (unsaved == sent) unsaved = null
-                update { it.copy(saveState = if (unsaved == null) SempSaveState.SAVED else SempSaveState.SAVING) }
-            }
-            is SempGuidanceSave.Conflict -> {
-                document = content.current
-                unsaved = null
-                update { it.copy(saveState = SempSaveState.CONFLICT, sections = content.current.guidance.toSections()) }
-            }
-            null -> update { it.copy(saveState = SempSaveState.FAILED) }
-        }
-        return content is SempGuidanceSave.Saved && unsaved != null
-    }
-
-    private fun resolve(answer: SempDriftAnswer) {
-        val current = finding ?: return
-        val choice = when (answer) {
-            SempDriftAnswer.ALLOW -> SempDriftChoice.ALLOW
-            SempDriftAnswer.FORBID -> SempDriftChoice.FORBID
-            SempDriftAnswer.DISMISS -> SempDriftChoice.DISMISS
-        }
-        update { it.copy(saveState = SempSaveState.SAVING) }
-        viewModelScope.launch {
-            val result = guarded { cases.edit.resolveDrift(projectId, current, choice, document?.updatedAt) }
-            currentCoroutineContext().ensureActive()
-            val content = (result as? RepositoryResult.Content)?.value
-            if (content == null) {
-                update { it.copy(saveState = SempSaveState.FAILED) }
-                return@launch
-            }
-            val taken = content.document()
-            document = taken
-            if (content is SempGuidanceSave.Saved) finding = null
-            update {
-                it.copy(
-                    saveState = if (content is SempGuidanceSave.Saved) SempSaveState.SAVED else SempSaveState.CONFLICT,
-                    sections = taken.guidance.toSections(),
-                    finding = finding?.toFinding(),
-                )
-            }
-        }
-    }
-
-    private fun setTool(registrationId: String, granted: Boolean) {
-        update { it.copy(servers = it.servers.withTool(registrationId, granted)) }
-        viewModelScope.launch {
-            val result = guarded { cases.edit.setGrant(projectId, registrationId, granted) }
-            currentCoroutineContext().ensureActive()
-            if (result !is RepositoryResult.Content) {
-                update { it.copy(servers = it.servers.withTool(registrationId, !granted), changeFailed = true) }
-            }
-        }
-    }
-
-    private fun setTask(taskId: String, enabled: Boolean) {
+    /** What the owner manages; a part refused because the person stopped being the owner is no failure of the page. */
+    private fun showManaged(managed: SempManagedParts) {
+        if (!mayManage) return
         update {
-            it.copy(tasks = it.tasks.map { task -> if (task.id == taskId) task.copy(enabled = enabled) else task })
-        }
-        viewModelScope.launch {
-            val result = guarded { cases.edit.setTaskEnabled(taskId, enabled) }
-            currentCoroutineContext().ensureActive()
-            if (result !is RepositoryResult.Content) {
-                update {
-                    it.copy(
-                        tasks = it.tasks.map { task -> if (task.id == taskId) task.copy(enabled = !enabled) else task },
-                        changeFailed = true,
-                    )
-                }
-            }
+            it.copy(
+                servers = (managed.servers as? RepositoryResult.Content)?.value.orEmpty(),
+                databases = (managed.databases as? RepositoryResult.Content)?.value.orEmpty(),
+                partialFailure = it.partialFailure || managed.failed,
+            )
         }
     }
-}
 
-private fun SempGuidanceSave.document(): SempGuidanceDocument = when (this) {
-    is SempGuidanceSave.Saved -> document
-    is SempGuidanceSave.Conflict -> current
+    /** Withdraws what the member may not do any more, and reads what they became the owner of. */
+    private fun roleChanged() {
+        update { it }
+        if (!mayManage) {
+            managedAsked = false
+            managedJob?.cancel()
+        }
+        if (!mayManage || managedAsked || state.value.phase != SempAgentPhase.READY) return
+        managedAsked = true
+        managedJob = viewModelScope.launch {
+            showManaged(writes.settled(tools::read))
+        }
+    }
 }

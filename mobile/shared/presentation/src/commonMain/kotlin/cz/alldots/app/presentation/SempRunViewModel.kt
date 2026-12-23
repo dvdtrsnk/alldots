@@ -12,6 +12,7 @@ import cz.alldots.app.domain.SempRunStep
 import cz.alldots.app.domain.SempRunStepKind
 import cz.alldots.app.domain.SempRunStepState
 import cz.alldots.app.domain.SempRunTrigger
+import cz.alldots.app.domain.SpaceAccess
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -36,6 +37,7 @@ data class SempUsageRow(
     val costUsd: Double,
 )
 
+/** A run as the page shows it. [result] is the text a run of a space ended with; [totalCostUsd] is `null` there. */
 data class SempRunView(
     val id: String,
     val title: String,
@@ -48,8 +50,9 @@ data class SempRunView(
     val approvalCount: Int,
     val pendingApprovalCount: Int,
     val errorSummary: String?,
+    val result: String?,
     val canRetry: Boolean,
-    val totalCostUsd: Double,
+    val totalCostUsd: Double?,
     val costIsEstimate: Boolean,
     val usage: List<SempUsageRow>,
 )
@@ -65,7 +68,12 @@ data class SempRunStepRow(
     val durationMs: Long?,
 )
 
+/**
+ * One run. [inSpace] marks a run of a space: its approvals are not opened from here, and a member who is not the owner
+ * sees no steps ([stepsPhase] is [SempStepsPhase.NONE]) and cannot retry it.
+ */
 data class SempRunState(
+    val inSpace: Boolean = false,
     val phase: SempRunPhase = SempRunPhase.LOADING,
     val failure: FailureKind? = null,
     val run: SempRunView? = null,
@@ -97,7 +105,8 @@ private const val MAX_RUNNING_POLLS = 150
 
 /**
  * One run of the agent: how it started and went (as the server wrote it), what it did step by step, and what it cost.
- * A run that is still going is read again until it ends. [messageId] narrows the run to one answer of a chat.
+ * A run that is still going is read again until it ends. [messageId] narrows the run to one answer of a chat. In a
+ * shared space ([access]) every member sees the run with its result, and only the owner its steps and the retry.
  */
 class SempRunViewModel internal constructor(
     private val runId: String,
@@ -105,10 +114,17 @@ class SempRunViewModel internal constructor(
     private val loadRun: LoadSempRun,
     private val loadSteps: LoadSempRunSteps,
     private val retryRun: RetrySempRun,
-) : ScreenViewModel<SempRunState, SempRunAction, SempRunEffect>(SempRunState()) {
+    private val access: SpaceAccess? = null,
+) : ScreenViewModel<SempRunState, SempRunAction, SempRunEffect>(SempRunState().allowedBy(access)) {
     private var loadJob: Job? = null
 
+    private val mayManage get() = access == null || access.owner.value
+
+    override val lifelong: (SempRunState) -> SempRunState
+        get() = { it.allowedBy(access) }
+
     init {
+        followRole(access, ::roleChanged)
         load(initial = true)
     }
 
@@ -118,14 +134,22 @@ class SempRunViewModel internal constructor(
             SempRunAction.Retry -> load(initial = true)
             SempRunAction.RetryRun -> retry()
             SempRunAction.OpenThread -> state.value.run?.threadId?.let { emit(SempRunEffect.OpenThread(it)) }
-            SempRunAction.OpenApprovals -> emit(SempRunEffect.OpenApprovals)
+            SempRunAction.OpenApprovals -> if (access == null) emit(SempRunEffect.OpenApprovals)
         }
+    }
+
+    /** Withdraws the steps from a member who is no owner any more, and reads them for one who became the owner. */
+    private fun roleChanged() {
+        update { it }
+        val stepsMissing = state.value.phase == SempRunPhase.READY && state.value.stepsPhase == SempStepsPhase.NONE
+        if (mayManage && stepsMissing && loadJob?.isActive != true) load(initial = false)
     }
 
     private fun load(initial: Boolean) {
         loadJob?.cancel()
         if (initial) update { SempRunState() }
         loadJob = viewModelScope.launch {
+            access?.refresh()
             var polls = 0
             do {
                 val run = read()
@@ -135,17 +159,26 @@ class SempRunViewModel internal constructor(
         }
     }
 
-    /** Reads the run and its steps once and shows them; answers the run, or `null` when it could not be read. */
+    /**
+     * Reads the run once, with its steps for the person who may see them, and shows them; answers the run, or `null`
+     * when it could not be read.
+     */
     private suspend fun read(): SempRun? {
         val run = guarded { loadRun(runId, messageId) }
         currentCoroutineContext().ensureActive()
         when (run) {
             is RepositoryResult.Content -> update {
-                it.copy(phase = SempRunPhase.READY, failure = null, run = run.value.toView())
+                it.copy(phase = SempRunPhase.READY, failure = null, run = run.value.toView(inSpace = access != null))
             }
             is RepositoryResult.Failure -> update { it.copy(phase = SempRunPhase.ERROR, failure = run.kind) }
             null -> update { it.copy(phase = SempRunPhase.ERROR, failure = null) }
         }
+        if (mayManage) readSteps()
+        return (run as? RepositoryResult.Content)?.value
+    }
+
+    private suspend fun readSteps() {
+        update { if (it.stepsPhase == SempStepsPhase.NONE) it.copy(stepsPhase = SempStepsPhase.LOADING) else it }
         val steps = guarded { loadSteps(runId, messageId) }
         currentCoroutineContext().ensureActive()
         update {
@@ -158,7 +191,6 @@ class SempRunViewModel internal constructor(
                 else -> it.copy(stepsPhase = SempStepsPhase.ERROR)
             }
         }
-        return (run as? RepositoryResult.Content)?.value
     }
 
     private fun retry() {
@@ -173,7 +205,21 @@ class SempRunViewModel internal constructor(
     }
 }
 
-private fun SempRun.toView() = SempRunView(
+/** This state for the member of the space of [access], or for the person's own run without one. */
+private fun SempRunState.allowedBy(access: SpaceAccess?): SempRunState {
+    val inSpace = access != null
+    if (access == null || access.owner.value) return copy(inSpace = inSpace)
+    return copy(
+        inSpace = inSpace,
+        run = run?.copy(canRetry = false),
+        stepsPhase = SempStepsPhase.NONE,
+        steps = emptyList(),
+        historyTruncated = false,
+    )
+}
+
+/** The page of a run; one [inSpace] offers no thread and shows the text it ended with. */
+private fun SempRun.toView(inSpace: Boolean) = SempRunView(
     id = id,
     title = title,
     display = when (status) {
@@ -188,13 +234,14 @@ private fun SempRun.toView() = SempRunView(
         SempRunTrigger.MCP -> SempRunTriggerKind.MCP
         SempRunTrigger.SUPERVISOR -> SempRunTriggerKind.SUPERVISOR
     },
-    threadId = threadId,
+    threadId = threadId.takeUnless { inSpace },
     projectName = projectName,
     startedAt = startedAt,
     durationMs = durationMs,
     approvalCount = approvalCount,
     pendingApprovalCount = pendingApprovalCount,
     errorSummary = errorSummary,
+    result = result.takeIf { inSpace },
     canRetry = trigger == SempRunTrigger.TICK && status == SempRunStatus.ERROR && retriedByRunId == null,
     totalCostUsd = totalCostUsd,
     costIsEstimate = costIsEstimate,

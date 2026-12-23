@@ -64,6 +64,9 @@ class AuthenticatedApi(
     /** The api this one was made from by [inSpace], whose app modules, switches and spaces list it shares. */
     private var root: AuthenticatedApi? = null
 
+    /** The api of the person's own tenant, which this one was made from when it is a space's. */
+    internal val personal: AuthenticatedApi get() = root ?: this
+
     /** The space every request of this api is for, or `null` for the personal tenant. */
     internal var spaceId: String? = null
         private set
@@ -199,8 +202,9 @@ class AuthenticatedApi(
     }
 
     /**
-     * Sends a request and answers what came back. [goesLast] is for a write that moves an item away from the personal
-     * tenant: it goes out only after every change that waits on the device ([OfflineLayer.sendLast]).
+     * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
+     * one that moves an item away from the personal tenant, or deletes something with a credential. It is never queued
+     * and goes out only after every change that waits on the device ([OfflineLayer.sendLast]).
      */
     suspend fun send(
         method: HttpMethod,

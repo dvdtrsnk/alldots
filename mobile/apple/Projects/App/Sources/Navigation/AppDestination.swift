@@ -53,8 +53,12 @@ enum AppDestination: Hashable {
     case mailCompose(MailComposeStart)
     /// The mail signals of a project: which people, domains and keywords mark its threads.
     case projectMailSignals(projectId: String)
-    /// The agent of a project: its instructions, tools, automatic tasks and runs.
-    case sempProjectAgent(projectId: String)
+    /// The agent of a project, on the stack of `tab`: its instructions, tools, automatic tasks and runs; `space` is the
+    /// shared space the project belongs to, nil for a project of the person's own.
+    case sempProjectAgent(projectId: String, tab: AppTab, space: String? = nil)
+    /// One run of an agent of the shared space `space`, on the stack of `tab`. A run of the person's own opens in the
+    /// chat.
+    case sempSpaceRun(runId: String, messageId: String?, tab: AppTab, space: String)
     /// The health of Semp. The profile reaches it from its problems count.
     case sempStatus
     /// The settings of App blocking. The Overview row and the module row of the app modules page reach it.
@@ -82,8 +86,8 @@ extension AppDestination {
         case .profile, .details, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem,
              .mailCompose, .itemSheet: true
         case .pending, .space, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
-             .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempStatus,
-             .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: false
+             .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempSpaceRun,
+             .sempStatus, .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: false
         }
     }
 }
@@ -97,10 +101,11 @@ extension AppDestination {
         case .space(let spaceId, _, _): spaceId
         case .tasks(_, _, let space), .collection(_, _, let space), .collectionItem(_, _, _, let space),
              .itemSheet(_, _, _, let space), .notes(_, _, _, _, let space), .recordings(_, let space),
-             .transcript(_, _, let space): space
+             .transcript(_, _, let space), .sempProjectAgent(_, _, let space): space
+        case .sempSpaceRun(_, _, _, let space): space
         case .details(let target): target.space
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox, .mailList,
-             .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempProjectAgent, .sempStatus,
+             .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempStatus,
              .appBlockingSettings, .habits, .calendarAgenda: nil
         }
     }

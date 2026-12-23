@@ -101,7 +101,7 @@ extension View {
         }
     }
 
-    /// Makes this view an object the Semp bubble can be dropped on, except in a space, which has no Semp.
+    /// Makes this view an object the Semp bubble can be dropped on, except in a space: the bubble is the person's own.
     func sempDropTarget(_ payload: SempTarget) -> some View {
         modifier(SempDropTarget(payload: payload))
     }

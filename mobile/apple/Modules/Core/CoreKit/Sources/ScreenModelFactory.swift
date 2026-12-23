@@ -11,6 +11,9 @@ public protocol ContentScreenModelFactory: AnyObject, Sendable {
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel
+    /// The agent of a project and one run of it; `messageId` narrows the run to one answer of a chat.
+    func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
+    func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel
 }
 
 /// The screen models of one shared space: the ones its content has in common with a person's own data, and the member
@@ -129,9 +132,7 @@ public protocol ScreenModelFactory: ContentScreenModelFactory {
     ) -> any SempThreadScreenModel
     func makeSempChats() -> any SempChatsScreenModel
     func makeSempStatus() -> any SempStatusScreenModel
-    func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel
     func makeSempApprovals() -> any SempApprovalsScreenModel
-    func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel
     func makeSempBubble() -> any SempBubbleScreenModel
 
     // MARK: - Habits

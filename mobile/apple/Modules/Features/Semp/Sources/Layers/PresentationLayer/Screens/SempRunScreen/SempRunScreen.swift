@@ -3,7 +3,8 @@ import DesignSystem
 import SwiftUI
 
 /// One run of the agent: how it started and went, what it did step by step, and what it cost. A run that is still going
-/// is read again by the Kotlin ViewModel until it ends.
+/// is read again by the Kotlin ViewModel until it ends. A run of a space shows its result instead of its cost, and its
+/// steps only to the owner.
 struct SempRunScreen: View {
 
     // MARK: - Dependencies
@@ -56,22 +57,42 @@ private extension SempRunScreen {
                     }
                 }
             }
-            Section { steps } header: { Text("semp.run.progress", bundle: .module) }
-            Section {
-                ForEach(run.usage) { usage in usageRow(usage) }
-                HStack {
-                    Text("semp.run.total", bundle: .module)
-                    Spacer()
-                    Text(SempTime.cost(run.totalCostUsd) + (run.costIsEstimate ? " *" : ""))
+            if let result = run.result {
+                Section {
+                    SempMarkdownText(text: result)
+                        .environment(\.openURL, webLinksOnly)
+                        .accessibilityIdentifier(SempIdentifiers.runResult)
+                } header: {
+                    Text("semp.run.result", bundle: .module)
                 }
-                .font(.subheadline.weight(.semibold))
-            } header: {
-                Text("semp.run.usage", bundle: .module)
-            } footer: {
-                Text(run.costIsEstimate ? "semp.run.usage.estimate" : "semp.run.usage.footer", bundle: .module)
             }
+            if state.stepsPhase != .none {
+                Section { steps } header: { Text("semp.run.progress", bundle: .module) }
+            }
+            if let total = run.totalCostUsd { usage(run, total: total) }
         }
         .groupedListStyle()
+    }
+
+    /// The result is text the agent wrote for every member, so a link in it opens a web page and no other app.
+    var webLinksOnly: OpenURLAction {
+        OpenURLAction { url in url.scheme?.lowercased() == "https" ? .systemAction : .discarded }
+    }
+
+    func usage(_ run: SempRunView, total: Double) -> some View {
+        Section {
+            ForEach(run.usage) { usage in usageRow(usage) }
+            HStack {
+                Text("semp.run.total", bundle: .module)
+                Spacer()
+                Text(SempTime.cost(total) + (run.costIsEstimate ? " *" : ""))
+            }
+            .font(.subheadline.weight(.semibold))
+        } header: {
+            Text("semp.run.usage", bundle: .module)
+        } footer: {
+            Text(run.costIsEstimate ? "semp.run.usage.estimate" : "semp.run.usage.footer", bundle: .module)
+        }
     }
 
     func header(_ run: SempRunView) -> some View {
@@ -104,7 +125,7 @@ private extension SempRunScreen {
             if let duration = run.durationMs {
                 factRow("semp.run.fact.duration", SempTime.duration(milliseconds: duration))
             }
-            approvalsRow(run)
+            if !state.inSpace { approvalsRow(run) }
         }
     }
 
@@ -196,6 +217,7 @@ private extension SempRunScreen {
 
     func triggerText(_ trigger: SempRunTriggerKind) -> String {
         switch trigger {
+        case .user where state.inSpace: String(localized: "semp.run.trigger.member", bundle: .module)
         case .user: String(localized: "semp.run.trigger.user", bundle: .module)
         case .tick: String(localized: "semp.run.trigger.tick", bundle: .module)
         case .mcp: String(localized: "semp.run.trigger.mcp", bundle: .module)

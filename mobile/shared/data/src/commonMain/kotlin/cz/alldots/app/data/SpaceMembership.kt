@@ -54,7 +54,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         while (true) {
             val current = accesses.load()
             current[space]?.let { return it }
-            val created = SpaceAccess { roleIn(space) }
+            val created = SpaceAccess { fromServer -> if (fromServer) serverRoleIn(space) else roleIn(space) }
             if (accesses.compareAndSet(current, current + (space to created))) return created
         }
     }
@@ -64,8 +64,11 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         return listed.firstOrNull { it.id == space }?.role
     }
 
+    private suspend fun serverRoleIn(space: String): SpaceRole? = if (refresh() == null) null else roles[space]
+
     /**
-     * A write of [space] that the server refused as read-only ends what the member may do there; one refused because
+     * A write of [space] that the server refused as read-only ends what the member may do there, and a request refused
+     * because it is the owner's ends what they do as one; a write refused because
      * its event is bound to another member's calendar is counted for the event the answer names, the series master of
      * an occurrence, and ends nothing. A space that was lost has no access any more, and a refusal that arrives late
      * does not make a new one.
@@ -74,6 +77,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         if (space == null || response.status != FORBIDDEN_STATUS) return
         when (response.errorCode()) {
             SPACE_READ_ONLY_CODE -> accesses.load()[space]?.writeRefused()
+            SPACE_OWNER_REQUIRED_CODE -> accesses.load()[space]?.ownerRefused()
             BINDING_READ_ONLY_CODE ->
                 response.detailsText("eventId")?.let { accesses.load()[space]?.bindingRefused(it) }
         }
@@ -82,6 +86,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
     private val lock = Mutex()
     private var known: Set<String> = emptySet()
     private var readsStarted = 0
+
+    /** The member's role in each active space by the list read last. */
+    private var roles: Map<String, SpaceRole> = emptyMap()
 
     /** The ids of the active spaces by the list read last, or `null` before one was read. */
     var active: Set<String>? = null
@@ -102,8 +109,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             val account = accountKey(session)
             val sent = api.offline?.readingSpaces(account)
             val answer = api.readFromServer(SPACES_PATH, requestTimeoutMillis)
-            val listed = (answer.decode<SpacesDto>() as? RepositoryResult.Content)?.value?.spaces
-                ?.map { it.id }?.toSet() ?: return@withLock null
+            val spaces = (answer.decode<SpacesDto>() as? RepositoryResult.Content)?.value?.spaces
+                ?: return@withLock null
+            val listed = spaces.map { it.id }.toSet()
             // No reader asks a space again that the kept list does not name, so nobody would find the loss once more if
             // a caller that goes away stopped the rest.
             withContext(NonCancellable) {
@@ -113,6 +121,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
                 api.offline?.forgetSpaces(account, gone)
                 known = listed
                 active = listed
+                roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
                 gone.forEach {
                     lose(it)
                     mutableLost.emit(it)

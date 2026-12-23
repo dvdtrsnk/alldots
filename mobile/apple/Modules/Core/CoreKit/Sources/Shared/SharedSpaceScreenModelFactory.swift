@@ -61,6 +61,14 @@ extension SharedSpaceScreenModelFactory: SpaceScreenModelFactory {
         SharedMeetingScreenModel(space.meetingViewModel(eventId: eventId))
     }
 
+    public func makeSempProjectAgent(projectId: String) -> any SempProjectAgentScreenModel {
+        SharedSempProjectAgentScreenModel(space.projectAgentViewModel(projectId: projectId))
+    }
+
+    public func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel {
+        SharedSempRunScreenModel(space.runViewModel(runId: runId, messageId: messageId))
+    }
+
     public func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {
         SharedNoteEditorScreenModel(
             space.noteEditor.noteEditorViewModel(source: SharedNoteEditorScreenModel.source(source))

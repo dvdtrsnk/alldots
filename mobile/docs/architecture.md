@@ -974,6 +974,37 @@ writes the space's clock, wherever it was opened from; `ItemDetailsState.timezon
 person's is known to be the same, and the Apple sheet then says "Times are in <zone>" under the schedule of an item with
 a start time.
 
+The page of a project's agent (`SempProjectAgentViewModel`) and the page of a run (`SempRunViewModel`) work over the
+person's own tenant and over a space; `SpaceContentSDK.projectAgentViewModel` and `runViewModel` build them over the
+space's api. In a space the page follows the member's role. `SpaceAccess` tells whether the member writes and whether
+they are the owner, and it is read before anything else of the page. Every member reads the instructions, the automatic
+tasks and the runs. `SempProjectAgentState.canEdit` (the person's own agent, an owner, an editor) adds editing the
+instructions, deciding a finding and the automatic tasks. `canManage` (the person's own agent, an owner) adds the tools,
+and `inSpace` with it the access to the space's databases and the space's tool servers. A route the server keeps for the
+owner (the tool grants, the database grants, the tool servers, a run's steps and its retry) is asked for only while the
+member is known to be the owner. A `403 space_owner_required` ends the ownership at once, so the owner's sections leave
+the page, and reads the role again from the server; when it still says owner, the sections are read again. What a member
+typed outlasts their right to edit: a form that is open stays until they close it, and instructions that were not saved
+stay on the page, marked as not saved, so that both can be copied. A switch of the page changes at once; the writes of
+one switch go out one after another (`SwitchWrites`), and a list read while a write ended is read again (`WriteCount`).
+Saving the instructions and answering a finding both give them a new version, so `SempAgentGuidanceFlow` runs one at a
+time; a part left meanwhile waits. When a write comes back with instructions that hold more than what was sent (the line
+an answer added, or a change of another member), each part that waits to be saved, also the one just refused, is saved
+over them; only a part that they changed too gives way. The page then shows the newer instructions, and `CONFLICT` when
+they came from elsewhere or a typed part gave way. After a write that failed, a part is saved over the version it was
+written over. A finding is answered only while no instructions wait to be saved
+(`SempProjectAgentState.canAnswerFinding`).
+
+An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and
+`interval` (`SempTaskRule`); a rule of another kind keeps the server's label and is not edited. A field the server
+refuses with a `400` is named in the form, which stays open. A task that is off or that an event starts is not run on
+request; a `409 heartbeat_running` shows it as already running. A space's task and run offer no thread, and its run
+shows the text it ended with instead of what it cost. The owner connects one of their own tool servers to the space with
+`POST /api/mcp-servers/<id>/copy-to-space`, which goes to the personal tenant; a `409 mcp_server_not_copyable` is shown
+in the choice, which stays open. In the Apple app the page opens from the settings sheet of a space's project
+(`.sempProjectAgent` with the space) and a run from it on the same stack (`.sempSpaceRun`), so both close with the
+space; a run of the person's own opens in the chat.
+
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads
 the event's `calendar` relation with its `kind` and `readOnly`, `ItemDetailsState.canShare` says it is an account

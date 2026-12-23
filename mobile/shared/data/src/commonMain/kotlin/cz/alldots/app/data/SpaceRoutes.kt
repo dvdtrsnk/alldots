@@ -6,7 +6,9 @@ package cz.alldots.app.data
  * timeline, the agenda, the member's feed link and write-through switch, a calendar's cancellation impact and the
  * duplicate of an item. The task routes (the habit of a series excepted) and the event series routes are served too,
  * and so are the three routes of an event's page: the page itself, its tasks and its transcripts' action items, and
- * the calendar bindings of an event.
+ * the calendar bindings of an event. The agent of a space's project is served outside these families: its instructions,
+ * automatic tasks, runs, tools and databases (`/api/projects`, `/api/heartbeats`, `/api/agent-runs`,
+ * `/api/agent-guidance-drift` and `/api/mcp-servers`), some of them to the owner only.
  */
 internal object SpaceRoutes {
     private val personalOnly =

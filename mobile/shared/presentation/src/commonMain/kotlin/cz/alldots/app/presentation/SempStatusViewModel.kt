@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.domain.EditSempProjectAgent
 import cz.alldots.app.domain.LoadSempStatus
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.RetrySempReply
@@ -11,6 +10,7 @@ import cz.alldots.app.domain.RetrySempRun
 import cz.alldots.app.domain.SempProblem
 import cz.alldots.app.domain.SempProblemAction
 import cz.alldots.app.domain.SempProblemSeverity
+import cz.alldots.app.domain.SempProjectTaskRepository
 import cz.alldots.app.domain.SempStatusReport
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -86,7 +86,7 @@ sealed interface SempStatusEffect {
 internal class SempStatusFixes(
     val retryRun: RetrySempRun,
     val retryReply: RetrySempReply,
-    val agent: EditSempProjectAgent
+    val tasks: SempProjectTaskRepository
 )
 
 /**
@@ -179,7 +179,7 @@ class SempStatusViewModel internal constructor(
     private suspend fun carryOut(action: SempProblemAction): RepositoryResult<Unit> = when (action) {
         is SempProblemAction.RetryRun -> fixes.retryRun(action.runId)
         is SempProblemAction.RetryPrompt -> fixes.retryReply(action.threadId, action.messageId)
-        is SempProblemAction.DisableHeartbeat -> fixes.agent.setTaskEnabled(action.heartbeatId, false)
+        is SempProblemAction.DisableHeartbeat -> fixes.tasks.setTaskEnabled(action.heartbeatId, false)
         is SempProblemAction.OpenChat,
         is SempProblemAction.OpenThread,
         is SempProblemAction.OpenProject,

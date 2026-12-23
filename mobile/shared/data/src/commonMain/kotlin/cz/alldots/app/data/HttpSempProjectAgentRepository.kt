@@ -9,7 +9,6 @@ import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceDocument
 import cz.alldots.app.domain.SempGuidanceSave
 import cz.alldots.app.domain.SempProjectAgentRepository
-import cz.alldots.app.domain.SempProjectTask
 import cz.alldots.app.domain.SempToolGrant
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
@@ -72,28 +71,9 @@ internal data class SempGrantDto(
 @Serializable
 internal data class SempGrantBody(val granted: Boolean)
 
-@Serializable
-internal data class SempTaskListDto(val rows: List<SempTaskDto>)
-
-@Serializable
-internal data class SempTaskDto(
-    val id: String,
-    val name: String,
-    val ruleLabel: String = "",
-    val enabled: Boolean = false,
-    val threadId: String? = null,
-    val lastOccurrence: SempLastOccurrenceDto? = null,
-)
-
-@Serializable
-internal data class SempLastOccurrenceDto(val at: String, val status: String, val errorSummary: String? = null)
-
-@Serializable
-internal data class SempEnabledBody(val enabled: Boolean)
-
 /**
  * A project's agent over the backend: its guidance (`AGENT.md`) and the drift findings against it, the tools it may
- * use, and its automatic tasks. A write that conflicts with a newer guidance is answered with that newer guidance,
+ * use. A write that conflicts with a newer guidance is answered with that newer guidance,
  * which the server does not send in a body this client keeps, so it is read again.
  */
 class HttpSempProjectAgentRepository(private val api: AuthenticatedApi) : SempProjectAgentRepository {
@@ -172,18 +152,6 @@ class HttpSempProjectAgentRepository(private val api: AuthenticatedApi) : SempPr
             body = ApiJson.encodeToString(SempGrantBody(granted)),
         ).ignoreBody()
 
-    override suspend fun tasks(projectId: String): RepositoryResult<List<SempProjectTask>> =
-        api.send(HttpMethod.Get, "/api/projects/$projectId/heartbeats").decode<SempTaskListDto>().map { list ->
-            list.rows.map { it.toDomain() }
-        }
-
-    override suspend fun setTaskEnabled(taskId: String, enabled: Boolean): RepositoryResult<Unit> =
-        api.send(HttpMethod.Patch, "/api/heartbeats/$taskId", body = ApiJson.encodeToString(SempEnabledBody(enabled)))
-            .ignoreBody()
-
-    override suspend fun runTask(taskId: String): RepositoryResult<Unit> =
-        api.send(HttpMethod.Post, "/api/heartbeats/$taskId/trigger").ignoreBody()
-
     private suspend fun savedOrConflict(projectId: String, response: ApiResponse): RepositoryResult<SempGuidanceSave> =
         when {
             response is ApiResponse.Failure && response.status == CONFLICT_STATUS ->
@@ -207,15 +175,3 @@ private fun SempDriftFindingDto.toDomain(): SempDriftFinding? {
     }
     return SempDriftFinding(id, driftKind, claim, severity == "blocking", suggestedAllowedLine, suggestedNotAllowedLine)
 }
-
-private fun SempTaskDto.toDomain() = SempProjectTask(
-    id = id,
-    name = name,
-    ruleLabel = ruleLabel,
-    enabled = enabled,
-    threadId = threadId,
-    lastAt = lastOccurrence?.at,
-    lastFailed = lastOccurrence?.status == "failed",
-    lastWaiting = lastOccurrence?.status == "waiting_approval",
-    lastErrorSummary = lastOccurrence?.errorSummary,
-)

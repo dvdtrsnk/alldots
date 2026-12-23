@@ -47,6 +47,7 @@ extension SharedSempRunScreenModel {
 
     static func state(_ state: SharedSDK.SempRunState) -> SempRunState {
         SempRunState(
+            inSpace: state.inSpace,
             phase: SempPhase(state.phase, failure: state.failure),
             run: state.run.map(SempRunView.init),
             stepsPhase: SempStepsPhase(state.stepsPhase),
@@ -90,8 +91,9 @@ extension SempRunView {
             approvalCount: Int(run.approvalCount),
             pendingApprovalCount: Int(run.pendingApprovalCount),
             errorSummary: run.errorSummary,
+            result: run.result,
             canRetry: run.canRetry,
-            totalCostUsd: run.totalCostUsd,
+            totalCostUsd: run.totalCostUsd?.doubleValue,
             costIsEstimate: run.costIsEstimate,
             usage: run.usage.map {
                 SempUsageRow(

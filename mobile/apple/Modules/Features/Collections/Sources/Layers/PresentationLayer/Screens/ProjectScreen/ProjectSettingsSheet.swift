@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The settings of a project: its status, its deadline (which a long-term project does not have), its tags, chosen
 /// on a sheet of their own, whether it is pinned to the overview, and the entries to its mail signals and to Semp's
-/// settings in the project, which open on the project's stack once the sheet is closed.
+/// settings in the project, which open on the project's stack once the sheet is closed. A space has no mail signals.
 struct ProjectSettingsSheet: View {
 
     // MARK: - Dependencies
@@ -27,10 +27,8 @@ struct ProjectSettingsSheet: View {
                 deadlineSection
                 tagsSection
                 pinnedSection
-                if controls.showsPersonalFeatures {
-                    mailSignalsSection
-                    agentSection
-                }
+                if controls.showsPersonalFeatures { mailSignalsSection }
+                agentSection
             }
             .clearsFloatingControls()
             .sheet(isPresented: $isChoosingTags) {

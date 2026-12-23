@@ -189,6 +189,7 @@ public struct SempUsageRow: Equatable, Identifiable, Sendable {
     }
 }
 
+/// A run as the page shows it. `result` is the text a run of a space ended with; `totalCostUsd` is nil there.
 public struct SempRunView: Equatable, Sendable {
 
     public let id: String
@@ -202,8 +203,9 @@ public struct SempRunView: Equatable, Sendable {
     public let approvalCount: Int
     public let pendingApprovalCount: Int
     public let errorSummary: String?
+    public let result: String?
     public let canRetry: Bool
-    public let totalCostUsd: Double
+    public let totalCostUsd: Double?
     public let costIsEstimate: Bool
     public let usage: [SempUsageRow]
 
@@ -219,8 +221,9 @@ public struct SempRunView: Equatable, Sendable {
         approvalCount: Int,
         pendingApprovalCount: Int,
         errorSummary: String?,
+        result: String? = nil,
         canRetry: Bool,
-        totalCostUsd: Double,
+        totalCostUsd: Double?,
         costIsEstimate: Bool,
         usage: [SempUsageRow]
     ) {
@@ -235,6 +238,7 @@ public struct SempRunView: Equatable, Sendable {
         self.approvalCount = approvalCount
         self.pendingApprovalCount = pendingApprovalCount
         self.errorSummary = errorSummary
+        self.result = result
         self.canRetry = canRetry
         self.totalCostUsd = totalCostUsd
         self.costIsEstimate = costIsEstimate
@@ -272,8 +276,11 @@ public struct SempRunStepRow: Equatable, Identifiable, Sendable {
     }
 }
 
+/// One run. `inSpace` marks a run of a space: its approvals are not opened from here, and a member who is not the
+/// owner sees no steps (`stepsPhase` is `none`) and cannot retry it.
 public struct SempRunState: Equatable, Sendable {
 
+    public var inSpace: Bool
     public var phase: SempPhase
     public var run: SempRunView?
     public var stepsPhase: SempStepsPhase
@@ -283,6 +290,7 @@ public struct SempRunState: Equatable, Sendable {
     public var retryFailed: Bool
 
     public init(
+        inSpace: Bool = false,
         phase: SempPhase,
         run: SempRunView? = nil,
         stepsPhase: SempStepsPhase = .loading,
@@ -291,6 +299,7 @@ public struct SempRunState: Equatable, Sendable {
         retrying: Bool = false,
         retryFailed: Bool = false
     ) {
+        self.inSpace = inSpace
         self.phase = phase
         self.run = run
         self.stepsPhase = stepsPhase
