@@ -139,7 +139,8 @@ The project set on a mail thread never takes part in a send decision.
   `docs/docPageRestore.ts`, page replace/convert projections). The preflight rehearses the operation's refusals; a
   refused call creates no request. A module states what its hooks would refuse of an `item.delete` or a
   `relation.delete` in an approval guard (`registerItemDeleteApprovalGuard`, `registerRelationEdgeDeleteApprovalGuard`),
-  which the projection asks; a replay a guard refuses ends as `conflict`. Grants are checked in the projection at request time and again at replay.
+  which the projection asks; a replay a guard refuses ends as `conflict`. Grants are checked in the projection at
+  request time and again at replay.
 - Projections reserve their inputs without waiting (`NOWAIT`, `tryLockRelationDefinition`); a held lock is
   `ApprovalResourceBusyError` (409 `approval_resource_busy`), which marks the transaction rollback-only and leaves an
   approved request queued for retry. Only genuine `55P03` / false try-lock map to busy.
