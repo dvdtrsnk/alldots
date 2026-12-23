@@ -23,6 +23,23 @@ final class MacMenuTests: XCTestCase {
         XCTAssertNil(MacTextKeys.text(taking: delete, in: window))
     }
 
+    func testTheMenuBarIsRebuiltAtOnceButNotUnderAnOpenMenu() async {
+        let menu = NSMenu()
+        var builds = 0
+        let turn = MacMenuTurn(menu: menu) { builds += 1 }
+        turn.request()
+        XCTAssertEqual(builds, 1)
+        NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: menu)
+        turn.request()
+        turn.request()
+        XCTAssertEqual(builds, 1, "An open menu keeps its items")
+        NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: menu)
+        let next = expectation(description: "the next turn of the run loop")
+        DispatchQueue.main.async { next.fulfill() }
+        await fulfillment(of: [next], timeout: 5)
+        XCTAssertEqual(builds, 2, "Requests made meanwhile are one rebuild")
+    }
+
     func testTheShortcutsAreReadFromTheMenus() {
         let submenu = NSMenu(title: "File")
         submenu.addItem(NSMenuItem(title: "New Tab", action: nil, keyEquivalent: "t"))

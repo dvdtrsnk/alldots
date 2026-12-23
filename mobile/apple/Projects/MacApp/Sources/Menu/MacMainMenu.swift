@@ -18,20 +18,18 @@ final class MacMainMenu: NSObject {
     private var taken: Set<MacShortcut> = []
     private var keys: Any?
     private var shortcuts: MacShortcutsWindow?
+    private lazy var turn = MacMenuTurn(menu: menu) { [weak self] in self?.build() }
 
     // MARK: - Init
     init(windows: MacWindows, composition: MacAppComposition) {
         self.windows = windows
         self.composition = composition
         super.init()
-        // What changed while a menu was open is built once it closes.
-        let closed = NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification, object: menu)
         windows.changes
             .merge(with: composition.preferences.objectWillChange)
             .merge(with: composition.$shell.compactMap { $0 }.map(\.placeChanges).switchToLatest())
-            .merge(with: closed.map { _ in })
             .debounce(for: .milliseconds(30), scheduler: DispatchQueue.main)
-            .sink { [weak self] in MainActor.assumeIsolated { self?.build() } }
+            .sink { [weak self] in MainActor.assumeIsolated { self?.turn.request() } }
             .store(in: &observations)
         build()
         followKeysByPlace()
@@ -67,8 +65,6 @@ private extension MacMainMenu {
     }
 
     func build() {
-        // A menu that is open would lose its items under the pointer.
-        guard menu.highlightedItem == nil else { return }
         let commands = commands
         taken = Set(commands.map(\.command).filter(\.isEnabled).compactMap(\.shortcut))
         var menus = [application, file(commands), edit(commands), view(commands)]
