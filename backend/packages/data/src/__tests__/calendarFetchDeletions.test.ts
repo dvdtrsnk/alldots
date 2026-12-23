@@ -442,6 +442,7 @@ describe.each(KINDS)("an unlisted exception of a %s series", (kind) => {
       await fullPass();
     }
     await expectGone(kind, seriesId, "series");
+    await expectGone(kind, occurrence.id, exception.remoteId);
     expect((await workCursor()).sync_token).not.toBeNull();
   });
 });
