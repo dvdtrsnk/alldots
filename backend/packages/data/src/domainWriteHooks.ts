@@ -41,7 +41,7 @@ import {
 } from "./mail/mailboxServiceHooks.js";
 import { sanitizeMailHtml } from "./mail/htmlSanitize.js";
 import { EMAILS_MODULE_ID, MAILBOXES_MODULE_ID } from "./seed/emailModuleKeys.js";
-import { registerItemReadProjection } from "./chokePoint/hooks.js";
+import { registerItemReadProjection, registerSpaceOwnerOnlyProperties } from "./chokePoint/hooks.js";
 import { registerRelatedRowContributor } from "./chokePoint/relatedContributors.js";
 import { personMailThreadsRelatedRow } from "./mail/threadRelatedCount.js";
 import { threadTaskPeopleEdgeChangedHook } from "./mail/threadTaskPeople.js";
@@ -738,6 +738,9 @@ registerItemReadProjection({
         }
       : item,
 });
+
+// The address of an MCP server often carries the key of the account it connects.
+registerSpaceOwnerOnlyProperties(MCP_SERVERS_MODULE_ID, ["connectionConfig"]);
 
 // The Inbox entries of a Journal day quote the proposals of a disabled app module, and the Files item of a recording
 // holds the checkpoints of its transcription; a reader is told nothing of either while the app module is off.

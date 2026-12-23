@@ -430,7 +430,7 @@ export async function lockItemsHoldingOption(
  * Sets one key of a trashed row's `properties` and advances `updated_at` and `version`, in the caller's transaction.
  * Throws when the row is gone or live. It runs no hook, so only the owner of the key or a system write that no hook
  * judges calls it, for a value that has to change while the row is in the trash: the option removal (a select value),
- * People's derived `lastContact` and an ownership transfer switching off a space's MCP servers.
+ * People's derived `lastContact` and an ownership transfer disconnecting a space's MCP servers.
  */
 export async function setTrashedItemProperty(
   client: Queryable,

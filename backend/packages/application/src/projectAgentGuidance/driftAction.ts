@@ -93,8 +93,8 @@ export interface AgentGuidanceDriftActionInput {
  * 1. Read: snapshots the guidance row (`ownerUserId`/`updatedAt`), its markdown, the owner's locale
  *    and a canonical render of the permission manifest.
  * 2. Gateway call outside any transaction; a failure propagates with no state change.
- * 3. Write: locks the guidance row and requires it to match the snapshot (else `guidance_changed`) and the
- *    re-rendered manifest to equal the captured string byte for byte (else
+ * 3. Write: holds the tenant's owner, locks the guidance row and requires it to match the snapshot
+ *    (else `guidance_changed`) and the re-rendered manifest to equal the captured string byte for byte (else
  *    `guidance_context_changed`), with no writes on either refusal; only then persists findings and
  *    notifies. Output computed against state that changed mid-call is discarded.
  */
@@ -141,6 +141,7 @@ export function createAgentGuidanceDriftAction<Tx>(
     const seenAt = clock();
 
     await transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
+      await references.holdOwner(tx);
       const current = await guidance.loadForUpdate(tx, projectItemId);
       if (!current) throw new GuidanceMissingError(projectItemId);
       if (current.ownerUserId !== snapshot.ownerUserId || current.updatedAt !== snapshot.guidanceUpdatedAt) {
@@ -398,6 +399,7 @@ async function runBehaviorPass<Tx>(deps: AgentGuidanceDriftActionDeps<Tx>, proje
     }
   }
   await deps.transactions.withTransaction({ isolation: "repeatable_read" }, async (tx) => {
+    await deps.references.holdOwner(tx);
     const current = await deps.guidance.loadForUpdate(tx, projectItemId);
     if (!current) throw new GuidanceMissingError(projectItemId);
     if (current.ownerUserId !== snapshot.guidance.ownerUserId || current.updatedAt !== snapshot.guidance.updatedAt)

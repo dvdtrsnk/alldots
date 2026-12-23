@@ -195,6 +195,7 @@ empties the write registries.
 | ------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `registerAutomationBatchReader`                         | `chokePoint/hooks.ts`               | exactly one reader; a different second one throws; unregistered use fails                                             |
 | `registerItemReadProjection`                            | `chokePoint/hooks.ts`               | synchronous per-item read projection                                                                                  |
+| `registerSpaceOwnerOnlyProperties`                      | `chokePoint/hooks.ts`               | the property keys of a module's databases whose value a space tells its active owner alone                            |
 | `registerRelatedRowContributor(databaseKey, fn)`        | `chokePoint/relatedContributors.ts` | contributed row replaces the generic row of its database, then passes the same grant/archive/order filters; read-only |
 | `registerItemSearchGroup` / `registerThreadSearchGroup` | `search/searchGroupRegistry.ts`     | one definition per group type; same object twice is a no-op, a different one throws; the group decides its actor rule |
 
@@ -539,6 +540,12 @@ decision and its rejected alternatives are in
   targets). Filters and sorts on a personal property compile to the member's own row instead of `items.properties`, so
   a query filtered or sorted by `pinned` or `pinnedOrder` sees the member's pins; a keyset cursor of such a sort
   encodes the projected value. A facet request for a personal property omits it, and a count grouped by one is refused.
+- **What only the owner reads.** A module registers the properties of its databases whose value a space tells its active
+  owner alone (`registerSpaceOwnerOnlyProperties`; only the `connectionConfig` of `mcpServers`). For every other member
+  and for work without a member, an agent's included, the read projection, a related target and the trash list leave the
+  key out, and a filter, a search or a sort finds no value. The role is the one the transaction read and holds
+  (`transactionMemberRole`). A rollup that counts filled values still shows whether a value is set, never the value. The
+  rule does not apply in a personal tenant.
 - `item_origins.capture_time_basis` says how `captured_at` is known: `inboxCapture` (a verified
   capture instant) or `unknown` (`captured_at` is null). Readers check the basis before treating the
   value as a capture instant.

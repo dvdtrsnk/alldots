@@ -146,6 +146,15 @@ export function assertMemberMayWrite(): void {
   if (scopeRole === "viewer" || transactionOwner.getStore()?.memberRole === "viewer") throw spaceReadOnlyError();
 }
 
+/**
+ * The acting member's role as the managed transaction of `client` read and holds it; `null` for work without a member
+ * and for any other client.
+ */
+export function transactionMemberRole(client: Queryable): MembershipRole | null {
+  const owner = transactionOwner.getStore();
+  return owner?.active && owner.client === client ? owner.memberRole : null;
+}
+
 function toError(value: unknown): Error {
   return value instanceof Error ? value : new Error(String(value));
 }

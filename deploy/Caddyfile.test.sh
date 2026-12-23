@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Hermetic behaviour test for the access-log filter in deploy/Caddyfile: neither the query
-# string nor the Referer header of a request may reach the log.
+# Hermetic behaviour test of the log filter in deploy/Caddyfile and deploy/docker/Caddyfile: the query string, the
+# Referer and X-Goog-Channel-Token headers and the token of a calendar feed address reach no line of the log, the error
+# entry of a request whose api does not answer and the entry of a redirect to HTTPS included. Also tests how
+# deploy/Caddyfile serves the association file.
 set -euo pipefail
 
 readonly REPOSITORY_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,15 +29,58 @@ free_port() {
   python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'
 }
 
-{
-  printf '{\n\tadmin off\n}\n'
-  cat "$REPOSITORY_ROOT/deploy/Caddyfile"
-} > "$TEST_ROOT/Caddyfile"
-
 readonly PORT="$(free_port)"
+readonly SECOND_PORT="$(free_port)"
+# Nothing listens on it, so a proxied request is logged as an error too.
+readonly CLOSED_PORT="$(free_port)"
+
+# The Caddyfile $1 without the admin endpoint and with its upstreams on the closed port.
+test_config() {
+  awk '{ print } $0 == "{" && !done { print "\tadmin off"; done = 1 }' "$REPOSITORY_ROOT/$1" |
+    sed -E "s/^([[:space:]]*reverse_proxy 127\.0\.0\.1:)[0-9]+$/\1$CLOSED_PORT/"
+}
+
+test_config deploy/Caddyfile > "$TEST_ROOT/Caddyfile"
+test_config deploy/docker/Caddyfile |
+  sed -e "s|^api\.alldots\.app {|http://127.0.0.1:$PORT {|" \
+    -e "s|^api-dev\.alldots\.app {|http://127.0.0.1:$SECOND_PORT {|" > "$TEST_ROOT/Caddyfile.docker"
+
 readonly SUFFIX="$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 readonly QUERY_SECRET="QUERY-SECRET-$SUFFIX"
 readonly REFERER_SECRET="REFERER-SECRET-$SUFFIX"
+readonly FEED_SECRET="FEED-SECRET-$SUFFIX"
+readonly CHANNEL_SECRET="CHANNEL-SECRET-$SUFFIX"
+
+# A calendar app's poll of a feed and a Google webhook, to the site on port $1.
+request_proxied_secrets() {
+  curl -s -o /dev/null "http://127.0.0.1:$1/api/calendar/feeds/$FEED_SECRET?x=$QUERY_SECRET"
+  curl -s -o /dev/null -X POST -H "X-Goog-Channel-Token: $CHANNEL_SECRET" \
+    "http://127.0.0.1:$1/api/calendar/google/webhook"
+}
+
+assert_no_secret() {
+  local secret
+  for secret in "$QUERY_SECRET" "$REFERER_SECRET" "$FEED_SECRET" "$CHANNEL_SECRET"; do
+    if grep -qF "$secret" "$1"; then
+      echo "FAIL: $secret reached the log" >&2
+      exit 1
+    fi
+  done
+}
+
+# The log $1 holds no secret, and an access and an error entry for both proxied requests of $2 sites.
+assert_log() {
+  local uri
+  assert_no_secret "$1"
+  for uri in /api/calendar/feeds/ /api/calendar/google/webhook; do
+    if [[ "$(grep -F "\"uri\":\"$uri\"" "$1" | grep -c '"logger":"http.log.access')" -ne "$2" ]] ||
+      [[ "$(grep -F "\"uri\":\"$uri\"" "$1" | grep -c '"logger":"http.log.error')" -ne "$2" ]]; then
+      echo "FAIL: expected $2 access and $2 error entries for $uri" >&2
+      cat "$1" >&2
+      exit 1
+    fi
+  done
+}
 
 mkdir -p "$TEST_ROOT/aasa-present" "$TEST_ROOT/aasa-absent"
 readonly AASA_BODY='{"applinks":{"details":[{"appIDs":["TEAMTEST.test.bundle"]}]}}'
@@ -62,6 +107,7 @@ fi
 curl -s -o /dev/null \
   -H "Referer: http://127.0.0.1:$PORT/?page=setup&token=$REFERER_SECRET" \
   "http://127.0.0.1:$PORT/reset-password?token=$QUERY_SECRET"
+request_proxied_secrets "$PORT"
 
 AASA_URL="http://127.0.0.1:$PORT/.well-known/apple-app-site-association"
 AASA_STATUS="$(curl -s -o "$TEST_ROOT/aasa.body" -D "$TEST_ROOT/aasa.headers" -w '%{http_code}' "$AASA_URL")"
@@ -119,11 +165,60 @@ if ! grep -F '"method":"GET"' "$LOG_FILE" | grep -F '"uri":"/reset-password"' \
   exit 1
 fi
 
-for secret in "$QUERY_SECRET" "$REFERER_SECRET"; do
-  if grep -qF "$secret" "$LOG_FILE"; then
-    echo "FAIL: $secret reached the access log" >&2
+assert_log "$LOG_FILE" 1
+
+# The Docker host's file: the same requests to both of its sites.
+readonly DOCKER_LOG_FILE="$TEST_ROOT/caddy-docker.log"
+caddy run --config "$TEST_ROOT/Caddyfile.docker" --adapter caddyfile 2> "$DOCKER_LOG_FILE" &
+CADDY_PID=$!
+ready=0
+for _ in $(seq 1 100); do
+  if curl -s -o /dev/null "http://127.0.0.1:$PORT/" && curl -s -o /dev/null "http://127.0.0.1:$SECOND_PORT/"; then
+    ready=1
+    break
+  fi
+  sleep 0.1
+done
+if [[ "$ready" -ne 1 ]]; then
+  echo "caddy did not answer with deploy/docker/Caddyfile within 10s" >&2
+  cat "$DOCKER_LOG_FILE" >&2
+  exit 1
+fi
+for site_port in "$PORT" "$SECOND_PORT"; do request_proxied_secrets "$site_port"; done
+kill "$CADDY_PID"
+wait "$CADDY_PID" 2>/dev/null || true
+CADDY_PID=""
+assert_log "$DOCKER_LOG_FILE" 2
+
+# Both files with a domain as the site address, as deployed: a feed address opened over http is redirected to https.
+redirect_config() {
+  test_config "$1" | awk -v http="$PORT" -v https="$SECOND_PORT" '
+    { print }
+    $0 == "{" && !done { print "\thttp_port " http "\n\thttps_port " https "\n\tlocal_certs\n\tskip_install_trust"; done = 1 }'
+}
+for file in deploy/Caddyfile deploy/docker/Caddyfile; do
+  redirect_config "$file" > "$TEST_ROOT/Caddyfile.redirect"
+  REDIRECT_LOG_FILE="$TEST_ROOT/caddy-redirect.log"
+  ALLDOTS_DOMAIN="api.alldots.app" ALLDOTS_AASA_DIR="$TEST_ROOT/aasa-absent" XDG_DATA_HOME="$TEST_ROOT/data" \
+    XDG_CONFIG_HOME="$TEST_ROOT/config" caddy run --config "$TEST_ROOT/Caddyfile.redirect" --adapter caddyfile \
+    2> "$REDIRECT_LOG_FILE" &
+  CADDY_PID=$!
+  REDIRECT_STATUS=""
+  for _ in $(seq 1 100); do
+    REDIRECT_STATUS="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: api.alldots.app" \
+      "http://127.0.0.1:$PORT/api/calendar/feeds/$FEED_SECRET?x=$QUERY_SECRET" || true)"
+    if [[ "$REDIRECT_STATUS" != "000" ]]; then break; fi
+    sleep 0.1
+  done
+  kill "$CADDY_PID"
+  wait "$CADDY_PID" 2>/dev/null || true
+  CADDY_PID=""
+  if [[ "$REDIRECT_STATUS" != "308" ]] || ! grep -F '"uri":"/api/calendar/feeds/"' "$REDIRECT_LOG_FILE" | grep -q '"status":308'; then
+    echo "FAIL: $file answered $REDIRECT_STATUS over http, expected a logged 308" >&2
+    cat "$REDIRECT_LOG_FILE" >&2
     exit 1
   fi
+  assert_no_secret "$REDIRECT_LOG_FILE"
 done
 
-echo "PASS: association file is 200 application/json, or 404 without it; access log keeps method, path and status, and holds no query string or Referer"
+echo "PASS: association file is 200 application/json, or 404 without it; the log of both Caddyfiles keeps method, path and status, and holds no query string, Referer, feed token or channel token, the redirect to HTTPS included"

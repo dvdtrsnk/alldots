@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { Pool } from "pg";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall, type FauxResponseStep } from "@earendil-works/pi-ai";
-import { repairInterruptedRuns } from "@alldots/agent-runtime";
+import { DelegationRegistry, repairInterruptedRuns } from "@alldots/agent-runtime";
 import { replayApprovedGenericOperation } from "@alldots/application";
-import { composeProjectAgentGuidanceMarkdown, runInSpace, runInTenant } from "@alldots/shared";
+import { composeProjectAgentGuidanceMarkdown, runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import {
   claimSempMessage,
   copyMcpServerToSpace,
@@ -13,6 +13,7 @@ import {
   createCoreTaskList,
   createItemWithClient,
   createListAgentRunsRouteHandler,
+  createAgentRun,
   createAgentTaskList,
   createChokePoint,
   createHeartbeat,
@@ -24,6 +25,7 @@ import {
   getAgentRun,
   getAgentRunDetail,
   getDatabaseByModuleId,
+  insertAgentRunEvent,
   listAgentRunEvents,
   listMcpToolRegistrationsForServer,
   loadFullModuleRegistry,
@@ -33,6 +35,7 @@ import {
   resolveAgentRunReply,
   setProjectMcpGrantForAgentPage,
   sweepDueHeartbeats,
+  transferSpaceOwnership,
   withTransaction,
 } from "@alldots/data";
 import {
@@ -42,7 +45,7 @@ import {
   resetDatabase,
   storeCredential,
 } from "@alldots/data/testSupport";
-import { backendPid, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
+import { backendPid, holdTableWrites, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
 import {
   allowLoopbackOutboundForTests,
   startHttpContractServer,
@@ -52,7 +55,7 @@ import type { ModuleRegistry } from "@alldots/module-registry";
 import { AGENT_TASK_NAMES, CORE_TASK_NAMES, runOnce } from "@alldots/queue";
 import { createAgentsActionRegistry } from "../actionRegistryComposition.js";
 import { mcpModelToolName } from "../agentSessionComposition.js";
-import { createRunAgentForHeartbeats } from "../agentRunTasks.js";
+import { createAgentRunTask, createRunAgentForHeartbeats } from "../agentRunTasks.js";
 import { createInFlightAgentRuns } from "../inFlightAgentRuns.js";
 import type { GatewayModel } from "../modelComposition.js";
 import { createSempMessageTask } from "../sempMessageTask.js";
@@ -197,10 +200,14 @@ async function pendingRequestOf(run: StoredRun): Promise<string> {
   return request.id;
 }
 
-async function decideAsOwner(approvalRequestId: string, decision: "approved" | "rejected"): Promise<void> {
-  await runInSpace(spaceId, { userId: ownerId, role: "owner", ownerOnly: true }, () =>
+async function decideAsOwner(
+  approvalRequestId: string,
+  decision: "approved" | "rejected",
+  userId: string = ownerId,
+): Promise<void> {
+  await runInSpace(spaceId, { userId, role: "owner", ownerOnly: true }, () =>
     withTransaction(pool, (client) =>
-      decideAndEnqueueApprovalRequest(client, { approvalRequestId, decision, decidedByUserId: ownerId }),
+      decideAndEnqueueApprovalRequest(client, { approvalRequestId, decision, decidedByUserId: userId }),
     ),
   );
 }
@@ -363,43 +370,43 @@ describe("a run of a space project's agent", () => {
   });
 });
 
+interface Continuation {
+  threadId: string;
+  assistantMessageId: string;
+}
+
+/** A finished run of a heartbeat whose rejected request queued the reply that acknowledges it. */
+async function queuedContinuation(): Promise<Continuation> {
+  const heartbeat = await createAgentHeartbeat(await createProject());
+  await fireAsEditor(heartbeat);
+  await work(gatewayFor([fauxAssistantMessage("Asked for approval")]));
+  const run = await onlyRunOf(heartbeat);
+  await runInTenant(spaceId, () =>
+    withTransaction(pool, async (client) => {
+      const request = await createPendingApprovalRequest(client, {
+        agentRunId: run.id,
+        toolName: "unavailable",
+        riskClass: "write",
+        payload: { mcpToolRegistrationId: randomUUID(), mcpServerItemId: randomUUID(), args: {} },
+        resourceSnapshot: { kind: "test", resourceId: "test", sha256: null },
+      });
+      await decideAndEnqueueApprovalRequest(client, {
+        approvalRequestId: request.id,
+        decision: "rejected",
+        decidedByUserId: ownerId,
+      });
+    }),
+  );
+  const { rows } = await admin.query<{ id: string }>(
+    "SELECT id FROM semp_messages WHERE thread_id = $1 AND role = 'assistant' AND status = 'queued'",
+    [run.thread_id],
+  );
+  const assistantMessageId = rows[0]?.id;
+  if (!assistantMessageId) throw new Error("No reply was queued");
+  return { threadId: run.thread_id, assistantMessageId };
+}
+
 describe("the continuation after an approval outcome in a space", () => {
-  interface Continuation {
-    threadId: string;
-    assistantMessageId: string;
-  }
-
-  /** A finished run of a heartbeat whose rejected request queued the reply that acknowledges it. */
-  async function queuedContinuation(): Promise<Continuation> {
-    const heartbeat = await createAgentHeartbeat(await createProject());
-    await fireAsEditor(heartbeat);
-    await work(gatewayFor([fauxAssistantMessage("Asked for approval")]));
-    const run = await onlyRunOf(heartbeat);
-    await runInTenant(spaceId, () =>
-      withTransaction(pool, async (client) => {
-        const request = await createPendingApprovalRequest(client, {
-          agentRunId: run.id,
-          toolName: "unavailable",
-          riskClass: "write",
-          payload: { mcpToolRegistrationId: randomUUID(), mcpServerItemId: randomUUID(), args: {} },
-          resourceSnapshot: { kind: "test", resourceId: "test", sha256: null },
-        });
-        await decideAndEnqueueApprovalRequest(client, {
-          approvalRequestId: request.id,
-          decision: "rejected",
-          decidedByUserId: ownerId,
-        });
-      }),
-    );
-    const { rows } = await admin.query<{ id: string }>(
-      "SELECT id FROM semp_messages WHERE thread_id = $1 AND role = 'assistant' AND status = 'queued'",
-      [run.thread_id],
-    );
-    const assistantMessageId = rows[0]?.id;
-    if (!assistantMessageId) throw new Error("No reply was queued");
-    return { threadId: run.thread_id, assistantMessageId };
-  }
-
   async function replyOf({ assistantMessageId }: Continuation) {
     const { rows } = await admin.query<{ status: string; error_code: string | null; text: string | null }>(
       "SELECT status, error_code, text FROM semp_messages WHERE id = $1",
@@ -651,6 +658,448 @@ describe("what the members read of the run that continues after an approval outc
     expect(await listAsViewer(asked.project)).toMatchObject({
       rows: [{ messageId: null, title: RUN_TASK, displayStatus: "error" }, ASKING_ROW],
     });
+  });
+});
+
+describe("a transfer of the space's ownership while its agent writes", () => {
+  const transfer = (from: string, to: string) =>
+    runAsSystem("spaceAgentRun.test", () =>
+      transferSpaceOwnership(pool, { spaceId, actorUserId: from, newOwnerUserId: to }),
+    );
+
+  interface Signal {
+    promise: Promise<void>;
+    resolve: () => void;
+  }
+
+  function signal(): Signal {
+    let resolve = (): void => undefined;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  afterEach(async () => {
+    // An executed approval queues a continuation, which would answer in the next test.
+    await work(gatewayFor([fauxAssistantMessage("Noted")]));
+    const { rows } = await admin.query<{ user_id: string }>(
+      "SELECT user_id FROM tenant_memberships WHERE tenant_id = $1 AND role = 'owner'",
+      [spaceId],
+    );
+    if (rows[0]?.user_id === editorId) await transfer(editorId, ownerId);
+  });
+
+  interface FailingRun {
+    /** What the run's owner is told of: the source of the problem. */
+    source: () => Promise<string>;
+    problem: { kind: string };
+    /** Ends with the run closed as failed; `beforeClose` runs while the run is still open. */
+    close: (beforeClose?: () => Promise<void>) => Promise<unknown>;
+    runs: () => Promise<Array<{ status: string }>>;
+  }
+
+  const NO_MODEL: GatewayModel = {
+    ...gatewayFor([]),
+    get model(): never {
+      throw new Error("no model");
+    },
+  };
+
+  const nothing = async (): Promise<void> => undefined;
+
+  const failingModel = (beforeClose: () => Promise<void>) =>
+    gatewayFor([
+      async () => {
+        await beforeClose();
+        return MODEL_ERROR;
+      },
+    ]);
+
+  const runById = async (id: string) =>
+    (await admin.query<{ status: string }>("SELECT status FROM agent_runs WHERE id = $1", [id])).rows;
+
+  const openRun = async (): Promise<string> => {
+    const project = await createProject();
+    const run = await runInTenant(spaceId, () =>
+      createAgentRun(pool, { projectItemId: project, triggeredBy: "supervisor", task: "Plan" }),
+    );
+    return run.id;
+  };
+
+  /** Hands a task to the agent of another project, whose session does `turn` and then answers. */
+  const delegate = async (supervisorRunId: string, targetProjectItemId: string, turn: () => Promise<void>) => {
+    const delegations = new DelegationRegistry(pool);
+    try {
+      return await runInTenant(spaceId, () =>
+        delegations.delegate({
+          supervisorRunId,
+          targetProjectItemId,
+          task: "Shop",
+          createAgentSession: () => ({
+            async *messages() {
+              yield { kind: "turn_start" };
+              await turn();
+              yield { kind: "message", text: "Bought" };
+              yield { kind: "turn_end" };
+            },
+          }),
+        }),
+      );
+    } finally {
+      delegations.clear();
+    }
+  };
+
+  async function delegatedRunOf(supervisorRunId: string): Promise<StoredRun> {
+    const { rows } = await admin.query<StoredRun>("SELECT * FROM agent_runs WHERE parent_run_id = $1", [
+      supervisorRunId,
+    ]);
+    const [run] = rows;
+    if (!run || rows.length > 1) throw new Error("Expected one delegated run");
+    return run;
+  }
+
+  /** The open runs of the space, and those of them that no transaction has locked. */
+  async function openRuns(): Promise<{ open: string[]; unlocked: string[] }> {
+    const query = "SELECT id FROM agent_runs WHERE tenant_id = $1 AND status = 'running' ORDER BY id";
+    const { rows: open } = await admin.query<{ id: string }>(query, [spaceId]);
+    const { rows: unlocked } = await admin.query<{ id: string }>(`${query} FOR UPDATE SKIP LOCKED`, [spaceId]);
+    return { open: open.map(({ id }) => id), unlocked: unlocked.map(({ id }) => id) };
+  }
+
+  const failingRuns: Array<{ title: string; prepare: () => Promise<FailingRun> }> = [
+    {
+      title: "the last attempt of a heartbeat run",
+      prepare: async () => {
+        const heartbeat = await createAgentHeartbeat(await createProject());
+        await fireAsEditor(heartbeat, 1);
+        return {
+          source: async () => heartbeat,
+          problem: { kind: "agentHeartbeat" },
+          close: (beforeClose = nothing) => work(failingModel(beforeClose)),
+          runs: () => runsOf(heartbeat),
+        };
+      },
+    },
+    {
+      title: "the run of a continuation and its reply",
+      prepare: async () => {
+        const { threadId, assistantMessageId } = await queuedContinuation();
+        return {
+          source: async () => assistantMessageId,
+          problem: { kind: "reply" },
+          close: (beforeClose = nothing) => work(failingModel(beforeClose)),
+          runs: async () =>
+            (
+              await admin.query<{ status: string }>(
+                "SELECT status FROM agent_runs WHERE thread_id = $1 AND unit = 'session'",
+                [threadId],
+              )
+            ).rows,
+        };
+      },
+    },
+    {
+      title: "a run whose session could not be composed",
+      prepare: async () => {
+        const agentRunId = await openRun();
+        const task = createAgentRunTask(pool, registry, NO_MODEL, createInFlightAgentRuns());
+        return {
+          source: async () => agentRunId,
+          problem: { kind: "agentRun" },
+          close: async (beforeClose = nothing) => {
+            await beforeClose();
+            await expect(runInTenant(spaceId, async () => task({ agentRunId }, { job: { id: "1" } }))).rejects.toThrow(
+              "no model",
+            );
+          },
+          runs: () => runById(agentRunId),
+        };
+      },
+    },
+    {
+      title: "a run the startup repair finds",
+      prepare: async () => {
+        const agentRunId = await openRun();
+        // The repair pairs the call before it closes the run, which locks the run first.
+        await runInTenant(spaceId, () =>
+          insertAgentRunEvent(pool, agentRunId, "tool_use", {
+            kind: "tool_use",
+            toolCallId: "call_1",
+            name: "item.query",
+          }),
+        );
+        return {
+          source: async () => agentRunId,
+          problem: { kind: "agentRun" },
+          close: async (beforeClose = nothing) => {
+            await beforeClose();
+            await repairInterruptedRuns(pool);
+          },
+          runs: () => runById(agentRunId),
+        };
+      },
+    },
+    {
+      title: "a delegated run",
+      prepare: async () => {
+        const supervisorRunId = await openRun();
+        const targetProjectItemId = await createProject();
+        return {
+          source: async () => (await delegatedRunOf(supervisorRunId)).id,
+          problem: { kind: "agentRun" },
+          close: (beforeClose = nothing) =>
+            expect(
+              delegate(supervisorRunId, targetProjectItemId, async () => {
+                await beforeClose();
+                throw new Error("the turn failed");
+              }),
+            ).rejects.toThrow("the turn failed"),
+          runs: async () => [await delegatedRunOf(supervisorRunId)],
+        };
+      },
+    },
+  ];
+
+  it.each(failingRuns)("waits for the close of $title and takes its problem over", async ({ prepare }) => {
+    const { source, problem, close, runs } = await prepare();
+    // The close stops at its notification, with the run already written.
+    const held = await holdTableWrites(admin, "notifications");
+    let closing: Promise<unknown> | undefined;
+    let transferring: Promise<void> | undefined;
+    try {
+      closing = close();
+      const closer = await waitForBackendBlockedBy(admin, held.pid);
+      transferring = transfer(ownerId, editorId);
+      await waitForBackendBlockedBy(admin, closer);
+    } finally {
+      await held.release();
+      await Promise.all([closing, transferring]);
+    }
+
+    expect(await runs()).toEqual([expect.objectContaining({ status: "error" })]);
+    expect(await problemsOfSource(await source())).toEqual([{ user_id: editorId, ...problem }]);
+  });
+
+  it.each(failingRuns)("makes the close of $title wait for it without a lock on a run", async ({ prepare }) => {
+    const { source, problem, close, runs } = await prepare();
+    const [failing, transferWaits] = [signal(), signal()];
+    // The transfer stops at the requests, with the memberships locked and the runs still to come.
+    const held = await holdTableWrites(admin, "approval_requests");
+    let closing: Promise<unknown> | undefined;
+    let transferring: Promise<void> | undefined;
+    try {
+      closing = close(async () => {
+        failing.resolve();
+        await transferWaits.promise;
+      });
+      await failing.promise;
+      transferring = transfer(ownerId, editorId);
+      const transferPid = await waitForBackendBlockedBy(admin, held.pid);
+      transferWaits.resolve();
+      await waitForBackendBlockedBy(admin, transferPid);
+      const { open, unlocked } = await openRuns();
+      expect(open).not.toEqual([]);
+      expect(unlocked).toEqual(open);
+    } finally {
+      transferWaits.resolve();
+      await held.release();
+      await Promise.all([closing, transferring]);
+    }
+
+    expect(await runs()).toEqual([expect.objectContaining({ status: "error" })]);
+    expect(await problemsOfSource(await source())).toEqual([{ user_id: editorId, ...problem }]);
+  });
+
+  it.each(failingRuns)("closes $title although Postgres ends the first try for a deadlock", async ({ prepare }) => {
+    const { source, problem, close, runs } = await prepare();
+    // A sequence keeps its value when the first try is rolled back.
+    await admin.query("CREATE SEQUENCE deadlock_tries");
+    await admin.query(`
+      CREATE FUNCTION end_first_try() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
+      BEGIN
+        IF nextval('public.deadlock_tries') = 1 THEN
+          RAISE EXCEPTION 'deadlock detected' USING ERRCODE = 'deadlock_detected';
+        END IF;
+        RETURN NEW;
+      END $$`);
+    await admin.query(
+      "CREATE TRIGGER end_first_try BEFORE INSERT ON notifications FOR EACH ROW EXECUTE FUNCTION end_first_try()",
+    );
+    let tries: string | undefined;
+    try {
+      await close();
+      const { rows } = await admin.query<{ last_value: string }>("SELECT last_value FROM deadlock_tries");
+      tries = rows[0]?.last_value;
+    } finally {
+      await admin.query("DROP TRIGGER end_first_try ON notifications");
+      await admin.query("DROP FUNCTION end_first_try()");
+      await admin.query("DROP SEQUENCE deadlock_tries");
+    }
+
+    expect(Number(tries)).toBeGreaterThan(1);
+    expect(await runs()).toEqual([expect.objectContaining({ status: "error" })]);
+    expect(await problemsOfSource(await source())).toEqual([{ user_id: ownerId, ...problem }]);
+  });
+
+  it("makes a delegated run wait for it without a lock on the supervisor's run, for the new owner", async () => {
+    const supervisorRunId = await openRun();
+    const targetProjectItemId = await createProject();
+    const held = await holdTableWrites(admin, "approval_requests");
+    let transferring: Promise<void> | undefined;
+    let delegating: ReturnType<typeof delegate> | undefined;
+    try {
+      transferring = transfer(ownerId, editorId);
+      const transferPid = await waitForBackendBlockedBy(admin, held.pid);
+      delegating = delegate(supervisorRunId, targetProjectItemId, nothing);
+      await waitForBackendBlockedBy(admin, transferPid);
+      const { open, unlocked } = await openRuns();
+      expect(open).toContain(supervisorRunId);
+      expect(unlocked).toEqual(open);
+    } finally {
+      await held.release();
+      await Promise.all([transferring, delegating]);
+    }
+
+    expect(await delegating).toEqual({ ok: true, message: "Bought" });
+    expect(await delegatedRunOf(supervisorRunId)).toMatchObject({ actor_user_id: editorId });
+  });
+
+  it("waits for a tick whose reply left a failed tool call and takes its problem over", async () => {
+    const heartbeat = await createAgentHeartbeat(await createProject());
+    await fireAsEditor(heartbeat);
+    // The tick stops at its message, with the run already written.
+    const held = await holdTableWrites(admin, "semp_messages");
+    let working: Promise<void> | undefined;
+    let transferring: Promise<void> | undefined;
+    try {
+      working = work(
+        gatewayFor([toolCall("item_get", { itemId: randomUUID() }), fauxAssistantMessage("Could not read it")]),
+      );
+      const closer = await waitForBackendBlockedBy(admin, held.pid);
+      transferring = transfer(ownerId, editorId);
+      await waitForBackendBlockedBy(admin, closer);
+    } finally {
+      await held.release();
+      await Promise.all([working, transferring]);
+    }
+
+    expect(await onlyRunOf(heartbeat)).toMatchObject({ status: "done", actor_user_id: editorId });
+    expect(await problemsOfSource(heartbeat)).toEqual([{ user_id: editorId, kind: "agentHeartbeat" }]);
+  });
+
+  async function createTask(): Promise<string> {
+    const tasks = await databaseId("tasks");
+    const item = await runInTenant(spaceId, () =>
+      createChokePoint(pool).createItem({ databaseId: tasks, properties: { name: "Old list" } }),
+    );
+    return item.id;
+  }
+
+  async function isTrashed(itemId: string): Promise<boolean> {
+    const { rows } = await admin.query("SELECT 1 FROM items WHERE id = $1 AND deleted_at IS NOT NULL", [itemId]);
+    return rows.length === 1;
+  }
+
+  /** The users the run's requests name, and the ones told since it started that a request of the space waits. */
+  async function approvalsOf(run: StoredRun): Promise<{ requested: string[]; told: string[] }> {
+    const { rows: requested } = await admin.query<{ user_id: string }>(
+      `SELECT payload #>> '{actor,userId}' AS user_id FROM approval_requests
+        WHERE tenant_id = $1 AND agent_run_id = $2`,
+      [spaceId, run.id],
+    );
+    const { rows: told } = await admin.query<{ user_id: string }>(
+      `SELECT user_id FROM notifications
+        WHERE tenant_id = $1 AND kind = 'approval_pending' AND resolved_at IS NULL
+          AND created_at >= (SELECT started_at FROM agent_runs WHERE id = $2)`,
+      [spaceId, run.id],
+    );
+    return { requested: requested.map((row) => row.user_id), told: told.map((row) => row.user_id) };
+  }
+
+  /** The new owner's approval executes the request; before it the item is untouched. */
+  async function expectApprovalTrashes(run: StoredRun, itemId: string): Promise<void> {
+    expect(await isTrashed(itemId)).toBe(false);
+    const requestId = await pendingRequestOf(run);
+    await decideAsOwner(requestId, "approved", editorId);
+    await executeApproved();
+    const { rows } = await admin.query<{ execution_status: string }>(
+      "SELECT execution_status FROM approval_requests WHERE id = $1",
+      [requestId],
+    );
+    expect(rows).toEqual([{ execution_status: "succeeded" }]);
+    expect(await isTrashed(itemId)).toBe(true);
+  }
+
+  it("takes over the request of a destructive call that is being stored, and executes it once approved", async () => {
+    const itemId = await createTask();
+    const heartbeat = await createAgentHeartbeat(await createProject());
+    await fireAsEditor(heartbeat);
+    // The call stops at its request, with the owner already held.
+    const held = await holdTableWrites(admin, "approval_requests");
+    let working: Promise<void> | undefined;
+    let transferring: Promise<void> | undefined;
+    try {
+      working = work(gatewayFor([toolCall("item_delete", { itemId }), fauxAssistantMessage("Asked")]));
+      const callerPid = await waitForBackendBlockedBy(admin, held.pid);
+      transferring = transfer(ownerId, editorId);
+      await waitForBackendBlockedBy(admin, callerPid);
+    } finally {
+      await held.release();
+      await Promise.all([working, transferring]);
+    }
+
+    const run = await onlyRunOf(heartbeat);
+    expect(await approvalsOf(run)).toEqual({ requested: [editorId], told: [editorId] });
+    await expectApprovalTrashes(run, itemId);
+  });
+
+  it("refuses a destructive call that waited for it, and the run's next one asks the new owner", async () => {
+    const itemId = await createTask();
+    const heartbeat = await createAgentHeartbeat(await createProject());
+    await fireAsEditor(heartbeat);
+    // The transfer stops at its last write, with the roles and the runs already changed.
+    const held = await holdTableWrites(admin, "project_mcp_grants");
+    const [calling, transferWaits] = [signal(), signal()];
+    let transferring: Promise<void> | undefined;
+    let working: Promise<void> | undefined;
+    const afterRefusal: unknown[] = [];
+    try {
+      working = work(
+        gatewayFor([
+          async () => {
+            calling.resolve();
+            await transferWaits.promise;
+            return toolCall("item_delete", { itemId });
+          },
+          async (context) => {
+            await transferring;
+            afterRefusal.push(
+              JSON.stringify(context.messages.at(-1)).includes("owner_violation"),
+              await approvalsOf(await onlyRunOf(heartbeat)),
+              await isTrashed(itemId),
+            );
+            return toolCall("item_delete", { itemId });
+          },
+          fauxAssistantMessage("Asked"),
+        ]),
+      );
+      await calling.promise;
+      transferring = transfer(ownerId, editorId);
+      const transferPid = await waitForBackendBlockedBy(admin, held.pid);
+      transferWaits.resolve();
+      await waitForBackendBlockedBy(admin, transferPid);
+    } finally {
+      transferWaits.resolve();
+      await held.release();
+      await Promise.all([transferring, working]);
+    }
+
+    expect(afterRefusal).toEqual([true, { requested: [], told: [] }, false]);
+    const run = await onlyRunOf(heartbeat);
+    expect(await approvalsOf(run)).toEqual({ requested: [editorId], told: [editorId] });
+    await expectApprovalTrashes(run, itemId);
   });
 });
 

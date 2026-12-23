@@ -426,17 +426,20 @@ The project set on a mail thread never takes part in a send decision.
 - Auth failures are classified from HTTP status observed per operation and correlated with the exact rejected
   operation (`mcpHttpFailureObservation.ts`), never from error text; no body, argument or credential is recorded.
 - **Servers of a space.** The servers of a space's agents are items of the space's own `mcpServers` database, their
-  credentials sealed under the space's key. The owner connects one with `POST /api/mcp-servers/:id/copy-to-space`, which
-  copies a server of their personal tenant with its credential into the space, switched on, and queues its tool sync; a
-  live server of the space with the same `connectionConfig` takes the name and credential instead. A `stdio` server and
-  one with an OAuth credential are not copied, and a space stores and spawns no `stdio` server. In a space a create,
-  change, trash, restore or purge of an `mcpServers` item is the active owner's or a system writer's. Everyone else is
-  refused 403 `space_owner_required`. Every agent write is refused the same way, the execution of an approved call
-  included, and an agent's trash is refused before an approval request is stored (`mcp/mcpServerWriteHook.ts`). Members read a server's name and connection through the item
-  routes and never its credential; an address that itself carries a secret is read like any address. A tool granted in a
-  space acts with the owner's account in every run of the project, whoever starts it, editors included.
-  `GET /api/mcp-servers` lists the servers of the personal tenant and, to the owner, of
-  a space. The owner disconnects a server by trashing its item.
+  credentials sealed under the space's key. The owner connects one with `POST /api/mcp-servers/:id/copy-to-space`,
+  which copies a server of their personal tenant with its credential into the space, switched on, and queues its tool
+  sync; a live server of the space with the same `connectionConfig` takes the name and credential instead. A `stdio`
+  server and one with an OAuth credential are not copied, and a space stores and spawns no `stdio` server. A server
+  without an address cannot be switched on (400 `validation_failed`); the copy of a server whose address it had makes
+  a new one. In a space a create, change, trash, restore or purge of an `mcpServers` item is the active owner's or a
+  system writer's. Everyone else is refused 403 `space_owner_required`. Every agent write is refused the same way, the
+  execution of an approved call included, and an agent's trash is refused before an approval request is stored
+  (`mcp/mcpServerWriteHook.ts`). Members read a server's name and connection state through the item routes and never
+  its credential. Its address (`connectionConfig`) can carry a secret, so in a space it is a value for the active
+  owner alone: every other member and an agent read the item without the key, and a filter or sort by it sees no value
+  (*What only the owner reads* in `data-model-and-writes.md`). A tool granted in a space acts with the owner's account
+  in every run of the project, whoever starts it, editors included. `GET /api/mcp-servers` lists the servers of the
+  personal tenant and, to the owner, of a space. The owner disconnects a server by trashing its item.
 
 ## Proposals (Processing proposals cards)
 
@@ -692,24 +695,31 @@ space's scope.
   cost: every `costUsd` and the `usage` of a run are `null` there.
 - **Transfer.** The transaction that changes the two roles also hands the agents to the new owner
   (`handOverSpaceAgents`, `backend/packages/data/src/tenancy/spaceAgentHandover.ts`): the new owner becomes the actor
-  of every run of the previous owner, the recorded actor of every generic operation request of theirs that is pending or
-  approved and not yet executed (its replay compares it with the run), the owner of every instruction row and the user
-  of every active `agents` and `guidance` problem they held. The previous owner's `approval_pending` notifications of
-  pending requests are resolved, the new owner gets one for each, and both badges are refreshed. The transaction also
-  deletes the stored credential of every MCP server of the space and switches the servers off, trashed ones included,
-  switches off every grant of their tools and returns the classifications a person set to unclassified
-  (`disconnectSpaceMcpServers`): the new owner copies their own and grants again. A server keeps its address. A run's
-  creation, an
-  approval request's creation and a new instruction row first hold the space's active memberships `FOR SHARE`
-  (`holdSpaceOwner`), so a concurrent transfer either waits and moves what they wrote or commits before they name the
-  owner. An agent session open across a transfer keeps the previous owner as its actor, so a destructive operation it
-  asks for afterwards is refused `owner_violation`.
+  of every run of the previous owner, the recorded actor of every generic operation request of theirs that is pending
+  or approved and not yet executed (its replay compares it with the run), the owner of every instruction row and the
+  user of every active `agents` and `guidance` problem they held. The previous owner's `approval_pending`
+  notifications of pending requests are resolved, the new owner gets one for each, and both badges are refreshed. The
+  transaction also deletes the stored credential of every MCP server of the space and switches the servers off,
+  trashed ones included, switches off every grant of their tools and returns the classifications a person set to
+  unclassified (`disconnectSpaceMcpServers`): the new owner copies their own and grants again. It clears the address
+  of every one of those servers too, because an address can carry the previous owner's secret. Every writer that names
+  the owner in something a transfer moves first holds the space's active memberships `FOR SHARE` (`holdSpaceOwner`),
+  before it locks a run, a request or a problem: a run's creation, its failed end with the notification, the startup
+  repair, the problems of a failed reply and of a tick thread, a heartbeat's error, a drift finding, an approval
+  request's creation and a new instruction row. A concurrent transfer therefore either waits and moves what they wrote
+  or commits before they name the owner. An agent's destructive generic call holds the owner before it compares its
+  caller with the run's actor. A call that waited for a transfer was made for the previous owner, so it is refused
+  `owner_violation`: it stores no request and no notification, changes nothing and is not repeated for the new owner.
+  The actor is read from the run at every call, so the agent's next call is the new owner's, and its request is theirs
+  to decide.
 - **Tick threads.** A heartbeat run has its tick thread as in a personal tenant, and a space does not serve it: the Semp
   routes are personal only, and the heartbeat list, a run's detail and an approval request answered in a space name no
   thread.
 - **Problems.** A failed run, a reply that left a failed tool call and a failed or interrupted continuation after an
-  approval outcome raise their problem for the tenant's owner, whose `semp_problem` notification is the push. The repair
-  of interrupted replies at startup does the same in every tenant.
+  approval outcome raise their problem for the tenant's owner, whose `semp_problem` notification is the push. The
+  repair of interrupted replies at startup does the same in every tenant. The agent processes repeat the transaction
+  that closes a failed run when Postgres ends it for a deadlock (`retryingTransientConflicts`), so the run does not
+  stay open.
 
 ## Voice and speech
 

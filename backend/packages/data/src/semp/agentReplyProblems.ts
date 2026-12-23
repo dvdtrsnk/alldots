@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import { getTenantOwnerUserId } from "../auth/usersStore.js";
+import { getTenantOwnerUserId, holdSpaceOwner } from "../auth/usersStore.js";
 import { agentReplyProblemKey } from "./agentProblemKeys.js";
 import { raiseProblem, resolveProblem, type RaiseProblemResult } from "./sempProblemsStore.js";
 
@@ -25,6 +25,7 @@ export async function raiseAgentReplyProblem(
 ): Promise<RaiseProblemResult | null> {
   const repliedTo = await getRepliedToMessageId(client, assistantMessageId);
   if (repliedTo === null) return null;
+  await holdSpaceOwner(client);
   const userId = await getTenantOwnerUserId(client);
   if (userId === null) return null;
   return raiseProblem(client, {

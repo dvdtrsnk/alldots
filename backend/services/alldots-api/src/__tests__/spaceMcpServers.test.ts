@@ -90,6 +90,9 @@ const grantList = z.object({
   ),
 });
 const idBody = z.object({ id: z.string() });
+const itemBody = z.object({ id: z.string(), properties: z.record(z.string(), z.unknown()) });
+const pageBody = z.object({ items: z.array(itemBody), nextCursor: z.string().nullable(), totalCount: z.number() });
+const trashBody = z.object({ items: z.array(z.object({ item: itemBody })) });
 const versionBody = z.object({ version: z.string() });
 const restoreBody = z.object({ results: z.array(z.object({ status: z.string() })) });
 
@@ -274,6 +277,52 @@ function grantedTools(spaceId: string, projectItemId: string): Promise<string[]>
       (await getGrantedMcpAgentTools(client, projectItemId)).map((tool) => tool.name),
     ),
   );
+}
+
+/** Asks for a generic operation as one reader does; `answer` is what the reader is told. */
+type Read = (
+  operation: "item.get" | "item.restore" | "database.query" | "view.query",
+  input: Record<string, unknown>,
+) => Promise<unknown>;
+
+/** A signed-in member, over the space's REST paths. */
+function readAs(space: Space, caller: Caller): Read {
+  return async (operation, { itemId, databaseId, viewId, ...body }) => {
+    const paths = {
+      "item.get": `/items/${String(itemId)}`,
+      "item.restore": `/items/${String(itemId)}/restore`,
+      "database.query": `/databases/${String(databaseId)}/query`,
+      "view.query": `/views/${String(viewId)}/query`,
+    };
+    const answer =
+      operation === "item.get"
+        ? await inSpace(space, caller, "GET", paths[operation])
+        : await inSpace(space, caller, "POST", paths[operation], body);
+    expect(answer.status, answer.text).toBe(200);
+    return answer.body;
+  };
+}
+
+/** An agent run of the space, whose actor is the owner, through the gateway its tools call. */
+async function readAsAgent(space: Space): Promise<Read> {
+  const projectItemId = await createProject(space.id);
+  const run = await runInTenant(space.id, () =>
+    createAgentRun(pool, { projectItemId, triggeredBy: "heartbeat", task: "Probe" }),
+  );
+  const gateway = createGenericOperationGateway(
+    pool,
+    await createCollectionMetadataResolver(await loadFullModuleRegistry()),
+  );
+  const actor = { userId: space.owner.userId, runId: run.id, agentProjectItemId: projectItemId };
+  // Raw SQL: the grants the owner gives on the project's page, here on every database.
+  await admin.query(
+    `INSERT INTO agent_database_grants (tenant_id, project_item_id, database_id, access)
+     SELECT $1, $2, id, 'write' FROM databases WHERE tenant_id = $1
+     ON CONFLICT DO NOTHING`,
+    [space.id, projectItemId],
+  );
+  return (operation, input) =>
+    runInTenant(space.id, () => gateway.invoke(operation, actor, new Set(CAPABILITY_IDS), input));
 }
 
 /** A copied, synced server of the space whose one tool the project is granted. */
@@ -608,6 +657,190 @@ describe("the MCP servers of a space", () => {
     expect(rows).toEqual([]);
   });
 
+  describe("the address of a server", () => {
+    const KEY = "owners-key-in-the-address";
+    let connectionConfig: { transport: string; url: string };
+    let serverId: string;
+    let databaseId: string;
+
+    beforeEach(async () => {
+      if (contract.connectionConfig.transport === "stdio") throw new Error("Expected an HTTP contract server");
+      connectionConfig = { transport: "http", url: `${contract.connectionConfig.url}?key=${KEY}` };
+      serverId = await copied(space.owner, await personalServer(space.owner, { connectionConfig }), space.id, 201);
+      databaseId = await databaseIdOf(space.id, "mcpServers");
+      // A second server, so that an order and a cursor exist.
+      const other = { transport: "http", url: "https://other.example/mcp" };
+      await copied(
+        space.owner,
+        await personalServer(space.owner, { name: "Other", connectionConfig: other }),
+        space.id,
+        201,
+      );
+    });
+
+    it.each([
+      { reader: "the owner", told: true, read: async (s: Space) => readAs(s, s.owner) },
+      { reader: "an editor", told: false, read: async (s: Space) => readAs(s, s.editor) },
+      { reader: "a viewer", told: false, read: async (s: Space) => readAs(s, s.viewer) },
+      { reader: "an agent", told: false, read: readAsAgent },
+    ])("is told in an item, a query and a view: $told for $reader", async ({ told, read }) => {
+      const ask = await read(space);
+      const view = await runInTenant(space.id, () =>
+        createChokePoint(pool).createView({ databaseId, name: "By address", type: "table", config: {} }),
+      );
+      const expected = told ? connectionConfig : undefined;
+
+      const item = itemBody.parse(await ask("item.get", { itemId: serverId }));
+      expect(item.properties.name).toBe("Contract server");
+      expect(item.properties.connectionConfig).toEqual(expected);
+      expect(Object.hasOwn(item.properties, "connectionConfig")).toBe(told);
+
+      const sort = [{ property: "connectionConfig", direction: "asc" }];
+      for (const [operation, target] of [
+        ["database.query", { databaseId }],
+        ["view.query", { viewId: view.id }],
+      ] as const) {
+        const query = async (body: Record<string, unknown>) =>
+          pageBody.parse(await ask(operation, { ...target, includeCount: true, ...body }));
+        const page = await query({});
+        expect(page.items.find(({ id }) => id === serverId)?.properties.connectionConfig).toEqual(expected);
+        expect(page.items).toHaveLength(2);
+        expect(page.items.filter(({ properties }) => Object.hasOwn(properties, "connectionConfig"))).toHaveLength(
+          told ? 2 : 0,
+        );
+
+        // Neither a condition on the address nor its absence tells the servers apart.
+        const holds = { property: "connectionConfig", value: KEY };
+        // `totalCount` counts what the filter keeps; the page is what the free text keeps of it.
+        expect((await query({ filter: { type: "contains", ...holds } })).totalCount).toBe(told ? 1 : 0);
+        expect((await query({ filter: { type: "is_not_empty", property: "connectionConfig" } })).totalCount).toBe(
+          told ? 2 : 0,
+        );
+        expect((await query({ filter: { type: "is_empty", property: "connectionConfig" } })).totalCount).toBe(
+          told ? 0 : 2,
+        );
+        // Free text finds an address for nobody.
+        expect((await query({ q: KEY })).items).toEqual([]);
+
+        // The two addresses differ in their order, so only a reader who is told them sees the directions differ.
+        const ids = async (direction: string) =>
+          (await query({ sort: [{ property: "connectionConfig", direction }] })).items.map(({ id }) => id);
+        const [ascending, descending] = [await ids("asc"), await ids("desc")];
+        expect(ascending).toEqual(told ? [...descending].reverse() : descending);
+
+        const sorted = await query({ sort, limit: 1 });
+        const cursor = Buffer.from(sorted.nextCursor ?? "", "base64url").toString("utf8");
+        expect(sorted.nextCursor).not.toBeNull();
+        expect(cursor.includes("http")).toBe(told);
+      }
+    });
+
+    it("is told to the owner alone in the answer of a repeated trash or restore, nor in the trash", async () => {
+      const answers = async (method: string, path: string): Promise<Array<[string, unknown]>> => {
+        const told: Array<[string, unknown]> = [];
+        for (const [name, caller] of [
+          ["owner", space.owner],
+          ["editor", space.editor],
+        ] as const) {
+          const answer = await inSpace(space, caller, method, path);
+          expect(answer.status, answer.text).toBe(200);
+          told.push([name, itemBody.parse(answer.body).properties.connectionConfig]);
+        }
+        return told;
+      };
+      const toOwnerAlone = [
+        ["owner", connectionConfig],
+        ["editor", undefined],
+      ];
+
+      expect(await answers("POST", `/items/${serverId}/restore`)).toEqual(toOwnerAlone);
+      const toAgent = itemBody.parse(await (await readAsAgent(space))("item.restore", { itemId: serverId }));
+      expect(toAgent.id).toBe(serverId);
+      expect(toAgent.properties).not.toHaveProperty("connectionConfig");
+      // The owner's call trashes it, the editor's finds it trashed.
+      expect(await answers("DELETE", `/items/${serverId}`)).toEqual(toOwnerAlone);
+
+      for (const [caller, expected] of [
+        [space.owner, connectionConfig],
+        [space.editor, undefined],
+        [space.viewer, undefined],
+      ] as const) {
+        const { items } = trashBody.parse((await inSpace(space, caller, "GET", "/trash/items")).body);
+        expect(items.map(({ item }) => [item.id, item.properties.connectionConfig])).toEqual([[serverId, expected]]);
+      }
+    });
+
+    it("is not told through a relation of another database", async () => {
+      const chokePoint = createChokePoint(pool);
+      const linkedId = await runInTenant(space.id, async () => {
+        const database = await chokePoint.createDatabase({ name: "Tools" });
+        const { property: relation } = await chokePoint.createRelationProperty({
+          sourceDatabaseId: database.id,
+          key: "server",
+          name: "Server",
+          targetDatabaseId: databaseId,
+        });
+        const item = await chokePoint.createItem({ databaseId: database.id, properties: {} });
+        await chokePoint.createRelation({
+          relationPropertyId: relation.id,
+          callerItemId: item.id,
+          targetItemId: serverId,
+        });
+        return item.id;
+      });
+      const path = `/items/${linkedId}?include=relations&relations.server=name,connectionConfig`;
+
+      const toOwner = await inSpace(space, space.owner, "GET", path);
+      expect(toOwner.text).toContain(KEY);
+      const told: string[] = [];
+      for (const caller of [space.editor, space.viewer]) {
+        const answer = await inSpace(space, caller, "GET", path);
+        expect(answer.status, answer.text).toBe(200);
+        told.push(answer.text);
+      }
+      const askAsAgent = await readAsAgent(space);
+      const relations = { server: ["name", "connectionConfig"] };
+      told.push(JSON.stringify(await askAsAgent("item.get", { itemId: linkedId, include: { relations } })));
+      for (const text of told) {
+        expect(text).toContain("Contract server");
+        expect(text).not.toContain(KEY);
+      }
+    });
+
+    it("still connects the server and stays as it was in a personal tenant", async () => {
+      await runSyncs();
+      expect(await serversOf(space.id)).toContainEqual(
+        expect.objectContaining({ id: serverId, active: true, sync_status: "ok" }),
+      );
+      expect(contract.getObservedCredential()).toBe(TOKEN);
+
+      const [personal] = await serversOf(space.owner.tenantId);
+      const own = await send(space.owner, "GET", `/api/items/${personal?.id}`);
+      expect(itemBody.parse(own.body).properties.connectionConfig).toEqual(connectionConfig);
+    });
+  });
+
+  it("switches no server on that has no address", async () => {
+    const databaseId = await databaseIdOf(space.id, "mcpServers");
+    const refused = await inSpace(space, space.owner, "POST", `/databases/${databaseId}/items`, {
+      properties: { name: "Bare", active: true },
+    });
+    const bare = await inSpace(space, space.owner, "POST", `/databases/${databaseId}/items`, {
+      properties: { name: "Bare" },
+    });
+    const { id } = idBody.parse(bare.body);
+    const switchedOn = await inSpace(space, space.owner, "PATCH", `/items/${id}`, {
+      properties: { active: true },
+      ifVersion: await versionOf(space, id),
+    });
+
+    for (const answer of [refused, switchedOn]) {
+      expect(answer.status, answer.text).toBe(400);
+      expect(answer.text).toContain('"field":"active"');
+    }
+    expect(await serversOf(space.id)).toEqual([expect.objectContaining({ id, name: "Bare" })]);
+  });
+
   it("lets the owner change a server and offers its tools to no run once they trash it", async () => {
     const { serverId, projectId } = await connectedServer(space);
     expect(await grantedTools(space.id, projectId)).toEqual(["search_web"]);
@@ -691,37 +924,55 @@ describe("the MCP servers of a space", () => {
     expect(rows).toEqual([]);
     expect(await grants()).toEqual([]);
     expect(await grantedTools(space.id, projectId)).toEqual([]);
+    // The new owner reads no address, not even of the server they take out of the trash, and switches neither on.
+    expect((await inSpace(space, space.editor, "POST", `/items/${trashedId}/restore`)).status).toBe(200);
+    for (const id of [serverId, trashedId]) {
+      const { properties } = itemBody.parse((await inSpace(space, space.editor, "GET", `/items/${id}`)).body);
+      expect(properties.active).toBe(false);
+      expect(properties.connectionConfig ?? null).toBeNull();
+      const switchedOn = await inSpace(space, space.editor, "PATCH", `/items/${id}`, {
+        properties: { active: true },
+        ifVersion: versionBody.parse((await inSpace(space, space.editor, "GET", `/items/${id}`)).body).version,
+      });
+      expect(switchedOn.status, switchedOn.text).toBe(400);
+    }
+
     const own = await personalServer(space.editor, {
       credential: { credentialType: "bearer_token", plaintext: "successor-token" },
     });
-    expect(await copied(space.editor, own, space.id, 200)).toBe(serverId);
-    expect(await storedCredential(space.id, serverId)).toBe("successor-token");
+    const ownId = await copied(space.editor, own, space.id, 201);
     await runSyncs();
-    // The classification is the sync's to derive again, not the previous owner's.
-    const { rows: registrations } = await admin.query(
+
+    expect(contract.getObservedCredential()).toBe("successor-token");
+    expect(await serversOf(space.id)).toContainEqual(
+      expect.objectContaining({ id: ownId, active: true, sync_status: "ok" }),
+    );
+    // The previous owner's grant and classification do not apply to the new owner's account.
+    const { rows: registrations } = await admin.query<{ id: string; mcp_server_item_id: string }>(
+      "SELECT id, mcp_server_item_id FROM mcp_tool_registrations WHERE tenant_id = $1 AND tool_name = 'search_web'",
+      [space.id],
+    );
+    const ownTool = registrations.find((row) => row.mcp_server_item_id === ownId);
+    if (!ownTool) throw new Error("The sync stored no tool of the new owner's server");
+    const { rows: classifications } = await admin.query<{ classification_source: string }>(
       "SELECT classification_source FROM mcp_tool_registrations WHERE id = $1",
       [registrationId],
     );
-    expect(registrations).toEqual([{ classification_source: "annotation" }]);
-    // The previous owner's grant and classification do not apply to the new owner's account.
+    expect(classifications).toEqual([{ classification_source: "annotation" }]);
     const listed = await inSpace(space, space.editor, "GET", `/projects/${projectId}/mcp-grants`);
-    expect(grantList.parse(listed.body).rows).toEqual([
+    expect(grantList.parse(listed.body).rows).toContainEqual(
       expect.objectContaining({
-        mcpToolRegistrationId: registrationId,
+        mcpToolRegistrationId: ownTool.id,
         granted: false,
         riskClass: "unclassified",
         requiresApproval: true,
       }),
-    ]);
-    expect(await grantedTools(space.id, projectId)).toEqual([]);
-    const regranted = await inSpace(
-      space,
-      space.editor,
-      "PATCH",
-      `/projects/${projectId}/mcp-grants/${registrationId}`,
-      { granted: true },
     );
-    expect(regranted.status, regranted.text).toBe(200);
+    expect(await grantedTools(space.id, projectId)).toEqual([]);
+    const granted = await inSpace(space, space.editor, "PATCH", `/projects/${projectId}/mcp-grants/${ownTool.id}`, {
+      granted: true,
+    });
+    expect(granted.status, granted.text).toBe(200);
     expect(await grantedTools(space.id, projectId)).toEqual(["search_web"]);
     expect((await copy(space.owner, await personalServer(space.owner), space.id)).status).toBe(403);
   });

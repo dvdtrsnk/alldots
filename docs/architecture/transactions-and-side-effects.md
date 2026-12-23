@@ -206,8 +206,9 @@ transactional contract is:
   transaction opened inside a body being retried is not retried on its own. Transactions with an
   explicit isolation level are never retried: their callers handle the conflict (the Inbox tick's
   own retry, the guidance routes' 409). The HTTP adapter runs every handler in this scope, as do the `/mcp` tool
-  calls and the page insert and replace listeners; workers, scripts and direct data-layer calls do not, so a
-  lock-order test still sees the deadlock.
+  calls and the page insert and replace listeners. Other code opts in around its own transaction, as the calendar
+  sync, the closing of a failed run in the agent processes and the startup repair do; a data-layer call that nobody
+  wrapped still shows its caller the deadlock.
 - A transaction body is therefore safe to re-run: it does no external work and keeps no state
   across attempts other than what it returns.
 

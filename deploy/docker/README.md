@@ -22,8 +22,9 @@ client is not served from this host.
   `/srv/alldots/<env>/compose.env`. Installed on the host as
   `/usr/local/lib/alldots/compose.yml`; a deploy never uses a compose file from the uploaded source.
 - `Caddyfile` — the shared reverse proxy: automatic TLS for both domains, HSTS, the request-body
-  limits (16 MB, 2 GB for `POST /api/files`), query strings and `Referer` removed from the access
-  log. Installed as `/etc/caddy/Caddyfile` for the host's `caddy.service`.
+  limits (16 MB, 2 GB for `POST /api/files`), and no secret of a URL or header in the log: query
+  strings, the token of a calendar feed address, `Referer`, `Location` and `X-Goog-Channel-Token` are
+  removed from every line. Installed as `/etc/caddy/Caddyfile` for the host's `caddy.service`.
 - `ship.sh` — deploys a commit or tag from a checkout and checks the result (below).
 - `host/provision.sh` — idempotent host setup, run as root from a checkout.
 - `host/alldots-deploy` — the root deploy helper (`/usr/local/sbin/alldots-deploy`).

@@ -5,6 +5,7 @@ import {
   finishAgentRun,
   finishAgentRunWithErrorNotification,
   getAgentRun,
+  retryingTransientConflicts,
   withTransaction,
 } from "@alldots/data";
 import {
@@ -249,7 +250,9 @@ export class SempConversation {
     entry.busy = true;
     try {
       await runInTenant(tenantId, async () => {
-        const closed = await finishAgentRunWithErrorNotification(this.pool, entry.agentRunId, "cancelled");
+        const closed = await retryingTransientConflicts(() =>
+          finishAgentRunWithErrorNotification(this.pool, entry.agentRunId, "cancelled"),
+        );
         await pushClosedRunStatus(this.pool, entry.agentRunId, closed, "error");
       });
       if (state.entry === entry) state.entry = null;

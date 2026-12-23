@@ -704,6 +704,7 @@ export function clearHooksForTests(): void {
   relationEdgeChangedHooks.clear();
   relationEdgeBeforeLinkBreakHooks.clear();
   itemReadProjections.clear();
+  spaceOwnerOnlyKeys.clear();
   itemPreWriteTransforms.clear();
   itemUpdatePreLockHooks.clear();
   itemDeletePreLockHooks.clear();
@@ -752,4 +753,16 @@ export function registerItemReadProjection(projection: ItemReadProjection): void
 export function projectItemForRead<T extends ItemRow>(item: T, ownerModuleId: string | null): T {
   const projection = ownerModuleId === null ? undefined : itemReadProjections.get(ownerModuleId);
   return projection ? { ...item, ...projection.project(item) } : item;
+}
+
+const spaceOwnerOnlyKeys = new Map<string, readonly string[]>();
+
+/** The properties of the module's database whose value a space tells its active owner alone. */
+export function registerSpaceOwnerOnlyProperties(ownerModuleId: string, keys: readonly string[]): void {
+  spaceOwnerOnlyKeys.set(ownerModuleId, keys);
+}
+
+/** By owning module. */
+export function spaceOwnerOnlyProperties(): ReadonlyMap<string, readonly string[]> {
+  return spaceOwnerOnlyKeys;
 }

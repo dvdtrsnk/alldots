@@ -6,8 +6,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
-import { CAPABILITY_IDS, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
+import { CORE_TASK_NAMES, enqueueJob, runOnce } from "@alldots/queue";
+import { CAPABILITY_IDS, runAsSystem, runInTenant, type AiGatewayClientPort } from "@alldots/shared";
 import {
   createRuntimeRolePool,
   createTestTenant,
@@ -22,7 +22,7 @@ import {
   syncAccountCalendars,
   syncedEventId,
 } from "@alldots/data/testSupport/accountCalendarFixture";
-import { backendPid, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
+import { backendPid, holdTableWrites, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
 import {
   ApprovalRequiredError,
   claimSempMessage,
@@ -31,11 +31,13 @@ import {
   createChainedAgentRun,
   createChokePoint,
   createCollectionMetadataResolver,
+  createActionRegistry,
   createCoreTaskList,
   createHeartbeat,
   createPendingApprovalRequest,
   createSpace,
   createUser,
+  decideAndEnqueueApprovalRequest,
   finishAgentRun,
   finishAgentRunWithErrorNotification,
   finishSempMessageTurn,
@@ -48,7 +50,9 @@ import {
   LocalFsBlobStorageWriter,
   login,
   provisionTenant,
+  raiseAgentReplyProblem,
   startSempMessageTurn,
+  transferSpaceOwnership,
   withTransaction,
   type AgentRunRow,
   type CollectionMetadataResolver,
@@ -863,10 +867,10 @@ describe("a transfer of a space's ownership", () => {
     return send(from, "POST", `/api/spaces/${space.id}/ownership`, { userId: to.userId });
   }
 
-  async function problemOwners(): Promise<Array<{ category: string; user_id: string }>> {
+  async function problemOwners(spaceId = space.id): Promise<Array<{ category: string; user_id: string }>> {
     const { rows } = await admin.query<{ category: string; user_id: string }>(
       "SELECT category, user_id FROM semp_problems WHERE tenant_id = $1 AND resolved_at IS NULL ORDER BY category",
-      [space.id],
+      [spaceId],
     );
     return rows;
   }
@@ -988,30 +992,146 @@ describe("a transfer of a space's ownership", () => {
     expect(rows).toEqual([{ user_id: fresh.editor.userId }]);
   });
 
-  it("runs the instructions' next drift pass for the new owner", async () => {
+  it.each([
+    {
+      title: "the problem of a failed reply",
+      kind: "reply",
+      prepare: async (spaceId: string, projectItemId: string) => {
+        const { requestId, run } = await requestDelete(spaceId, projectItemId);
+        await runInTenant(spaceId, () =>
+          withTransaction(pool, (client) =>
+            decideAndEnqueueApprovalRequest(client, {
+              approvalRequestId: requestId,
+              decision: "rejected",
+              decidedByUserId: run.actorUserId,
+            }),
+          ),
+        );
+        const { rows } = await admin.query<{ id: string }>(
+          "SELECT id FROM semp_messages WHERE thread_id = $1 AND role = 'assistant'",
+          [run.threadId],
+        );
+        const replyId = z.object({ id: z.string() }).parse(rows[0]).id;
+        return async () => {
+          await runInTenant(spaceId, () => withTransaction(pool, (client) => raiseAgentReplyProblem(client, replyId)));
+        };
+      },
+    },
+    {
+      title: "the error of a heartbeat without a run",
+      kind: "agentHeartbeat",
+      prepare: async (spaceId: string, projectItemId: string) => {
+        // No handler is registered for its action, so the fire fails and starts no run.
+        const heartbeat = await runInTenant(spaceId, () =>
+          withTransaction(pool, (client) =>
+            createHeartbeat(client, {
+              projectItemId,
+              name: "Probe",
+              rule: { kind: "interval", minutes: 60 },
+              actionId: "probe.unregistered",
+              actionConfig: {},
+              origin: "user",
+            }),
+          ),
+        );
+        await runInTenant(spaceId, () =>
+          withTransaction(pool, (client) =>
+            enqueueJob(
+              client,
+              CORE_TASK_NAMES.HEARTBEAT_FIRE_CORE,
+              { heartbeatId: heartbeat.id, triggeredByRunId: randomUUID() },
+              { maxAttempts: 1 },
+            ),
+          ),
+        );
+        return () => runOnce({ pgPool: pool, taskList: createCoreTaskList(pool, createActionRegistry()) });
+      },
+    },
+  ])("makes $title that is written during it the new owner's", async ({ kind, prepare }) => {
     const fresh = await newSpace();
+    const write = await prepare(fresh.id, await createProject(fresh.id));
+    // The transfer stops at its last write, with the roles already changed.
+    const held = await holdTableWrites(admin, "project_mcp_grants");
+    let transferring: Promise<Answer> | undefined;
+    let writing: Promise<unknown> | undefined;
+    try {
+      transferring = send(fresh.owner, "POST", `/api/spaces/${fresh.id}/ownership`, { userId: fresh.editor.userId });
+      const transferPid = await waitForBackendBlockedBy(admin, held.pid);
+      writing = write();
+      await waitForBackendBlockedBy(admin, transferPid);
+    } finally {
+      await held.release();
+      await Promise.all([transferring, writing]);
+    }
+
+    expect((await transferring)?.status).toBe(200);
+    const { rows } = await admin.query<{ kind: string; user_id: string }>(
+      "SELECT kind, user_id FROM semp_problems WHERE tenant_id = $1",
+      [fresh.id],
+    );
+    expect(rows).toEqual([{ kind, user_id: fresh.editor.userId }]);
+  });
+
+  const DRIFT_GATEWAY: AiGatewayClientPort = {
+    async complete() {
+      const contradiction = {
+        subject: { operation: "files.read", databaseId: null },
+        claim: "Reads files",
+        guidanceExcerpt: "Read files",
+        manifestFacts: ["files.read is not granted"],
+        severity: "blocking",
+      };
+      return { content: { contradictions: [contradiction] }, usage: { inputTokens: 1, outputTokens: 1 } };
+    },
+  };
+
+  async function saveInstructions(fresh: Space): Promise<string> {
     const projectItemId = await createProject(fresh.id);
     await ok(fresh, fresh.owner, "PUT", `/projects/${projectItemId}/agent-guidance`, {
       sections: { purpose: "Shop", allowed: "Read files", notAllowed: "", generalInstructions: "" },
       expectedUpdatedAt: null,
     });
+    return projectItemId;
+  }
+
+  it("waits for a drift pass that writes its finding and hands the problem to the new owner", async () => {
+    const fresh = await newSpace();
+    const projectItemId = await saveInstructions(fresh);
+    // The pass stops at its finding, with the instructions already locked.
+    const held = await holdTableWrites(admin, "agent_guidance_drift_findings");
+    let passing: Promise<void> | undefined;
+    let transferring: Promise<void> | undefined;
+    try {
+      passing = runInTenant(fresh.id, () =>
+        createAgentGuidanceDriftActionForApi(pool, DRIFT_GATEWAY)({ projectItemId }),
+      );
+      const passPid = await waitForBackendBlockedBy(admin, held.pid);
+      transferring = runAsSystem("spaceAgentOwnerRoutes.test", () =>
+        transferSpaceOwnership(pool, {
+          spaceId: fresh.id,
+          actorUserId: fresh.owner.userId,
+          newOwnerUserId: fresh.editor.userId,
+        }),
+      );
+      await waitForBackendBlockedBy(admin, passPid);
+    } finally {
+      await held.release();
+      // The pass over the agent's behavior follows in its own transaction. One that the transfer
+      // overtakes is refused, and the heartbeat repeats it.
+      await Promise.allSettled([passing]);
+      await transferring;
+    }
+
+    expect(await problemOwners(fresh.id)).toEqual([{ category: "guidance", user_id: fresh.editor.userId }]);
+  });
+
+  it("runs the instructions' next drift pass for the new owner", async () => {
+    const fresh = await newSpace();
+    const projectItemId = await saveInstructions(fresh);
     expect(
       (await send(fresh.owner, "POST", `/api/spaces/${fresh.id}/ownership`, { userId: fresh.editor.userId })).status,
     ).toBe(200);
-    const gateway: AiGatewayClientPort = {
-      async complete() {
-        const contradiction = {
-          subject: { operation: "files.read", databaseId: null },
-          claim: "Reads files",
-          guidanceExcerpt: "Read files",
-          manifestFacts: ["files.read is not granted"],
-          severity: "blocking",
-        };
-        return { content: { contradictions: [contradiction] }, usage: { inputTokens: 1, outputTokens: 1 } };
-      },
-    };
-
-    await runInTenant(fresh.id, () => createAgentGuidanceDriftActionForApi(pool, gateway)({ projectItemId }));
+    await runInTenant(fresh.id, () => createAgentGuidanceDriftActionForApi(pool, DRIFT_GATEWAY)({ projectItemId }));
 
     const { rows } = await admin.query(
       `SELECT g.owner_user_id, n.user_id AS notified, p.user_id AS problem_user

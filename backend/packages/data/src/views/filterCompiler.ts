@@ -29,6 +29,8 @@ export interface FilterProperty {
   sourceDatabaseId?: string;
   /** A personal property of a space: its value is the reading member's row, not `items.properties`. */
   personalSource?: PersonalValueSource;
+  /** The value is withheld from the reader, so every item reads as one without it. */
+  withheld?: boolean;
 }
 
 export type FilterProperties = Map<string, FilterProperty>;
@@ -452,6 +454,7 @@ function valueFields(
   property: FilterProperty,
   params: unknown[],
 ): { textField: string; jsonField: string } {
+  if (property.withheld) return { textField: "NULL::text", jsonField: "NULL::jsonb" };
   if (property.personalSource !== undefined) {
     const jsonField = personalJsonSql(property.personalSource, params);
     return { textField: jsonSqlAsText(jsonField), jsonField: `(${jsonField})` };

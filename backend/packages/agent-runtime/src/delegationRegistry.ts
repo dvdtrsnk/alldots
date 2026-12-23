@@ -7,8 +7,10 @@ import {
   getAgentRun,
   getDatabaseByModuleId,
   getItemById,
+  holdSpaceOwner,
   lockItemById,
   PROJECTS_MODULE_ID,
+  retryingTransientConflicts,
   withTransaction,
 } from "@alldots/data";
 import type { CompactionAdapter } from "./compaction.js";
@@ -87,7 +89,7 @@ function key(supervisorRunId: string, targetProjectItemId: string): string {
 async function failRun(pool: Pool, agentRunId: string, err: unknown): Promise<void> {
   const errorCode = agentRunErrorCodeOf(err);
   try {
-    await withTransaction(pool, (client) => finishAgentRunWithErrorNotification(client, agentRunId, errorCode));
+    await retryingTransientConflicts(() => finishAgentRunWithErrorNotification(pool, agentRunId, errorCode));
     await pushRunStatus(pool, agentRunId, "error");
   } catch (closeErr) {
     // Code and error name only: a Postgres error's detail can carry the row, whose `task` is the user's prompt, and
@@ -188,6 +190,8 @@ export class DelegationRegistry {
       const priorHistory = await reconstruct(this.pool, input.targetProjectItemId, input.supervisorRunId);
 
       const run = await withTransaction(this.pool, async (client) => {
+        // `createAgentRun` names the owner of a space, so the hold precedes the lock on the supervisor's run.
+        await holdSpaceOwner(client);
         const supervisor = await getAgentRun(client, input.supervisorRunId, true);
         const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
         if (!projects) {

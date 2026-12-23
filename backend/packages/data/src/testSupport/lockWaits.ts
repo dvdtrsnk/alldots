@@ -1,3 +1,4 @@
+import type { Pool } from "pg";
 import { vi } from "vitest";
 import type { Queryable } from "../db/pool.js";
 
@@ -60,4 +61,37 @@ export async function waitForBackendBlockedBy(
     },
     { timeout: WAIT_TIMEOUT_MS, interval: POLL_INTERVAL_MS },
   );
+}
+
+/** A transaction that stops every write to one table, and no read, until `release()`. */
+export interface HeldTable {
+  /** What a waiting write is blocked by. */
+  pid: number;
+  release: () => Promise<void>;
+}
+
+/** The names are fixed here because `holdTableWrites` puts one into its statement. */
+type HoldableTable =
+  "agent_guidance_drift_findings" | "approval_requests" | "notifications" | "project_mcp_grants" | "semp_messages";
+
+export async function holdTableWrites(admin: Pool, table: HoldableTable): Promise<HeldTable> {
+  const client = await admin.connect();
+  let held = true;
+  const release = async (): Promise<void> => {
+    if (!held) return;
+    held = false;
+    try {
+      await client.query("ROLLBACK");
+    } finally {
+      client.release();
+    }
+  };
+  try {
+    await client.query("BEGIN");
+    await client.query(`LOCK TABLE ${table} IN SHARE MODE`);
+    return { pid: await backendPid(client), release };
+  } catch (error) {
+    await release();
+    throw error;
+  }
 }
