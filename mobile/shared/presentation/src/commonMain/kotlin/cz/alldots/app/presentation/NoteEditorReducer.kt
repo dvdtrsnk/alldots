@@ -19,10 +19,10 @@ import cz.alldots.app.domain.note.NoteWords
 
 /**
  * What an editing action does to the blocks: the blocks after it, whether the cursor moves (and where; `null` ends
- * editing) and a format waiting for the next typed text: [pendingMark] switches it where the cursor stands, [caretMark] is the one
- * the text typed where the cursor went has. [typed] is the note as it was typed, before its Markdown
- * prefix or marks made [blocks] of it: undo takes back the two one after the other. The document rules are the
- * domain's; this only routes.
+ * editing) and a format waiting for the next typed text: [pendingMark] switches it where the cursor stands,
+ * [caretMark] is the one of the text typed where the cursor went. [typed] is the note as it was typed, before its
+ * Markdown prefix or marks made [blocks] of it: undo takes back the two one after the other. The document rules are
+ * the domain's; this only routes.
  */
 internal data class NoteReduction(
     val blocks: List<NoteBlock>,
