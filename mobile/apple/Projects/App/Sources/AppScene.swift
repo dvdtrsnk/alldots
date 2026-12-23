@@ -83,6 +83,8 @@ struct AppScene: View {
         .serverEnvironmentMenu(models: composition.models, navigation: composition.navigation) {
             composition.preview.refresh(models: composition.models)
         }
+        // Below the wake guard, so an alarm that opens the app shows at once instead of waiting for the animation.
+        .launchCover(over: composition.sempDock)
         .wakeGuard(makeModel: { composition.models.makeWakeGuard() }, navigation: composition.navigation)
         // The document scanner `ScanIntoInboxIntent` asks for, shown by the one active scene that claims it.
         .modifier(ScanPresentation(presenter: .shared))
@@ -106,13 +108,6 @@ private extension AppScene {
         #endif
     }
 
-    /// A tab's label with its outline symbol in every state: the tab bar fills a selected symbol that has a filled
-    /// variant, and `calendar` has none, so one tab would otherwise swap outline for fill and the others not.
-    static func tabLabel(_ title: LocalizedStringKey, symbol: String) -> some View {
-        Label(title, systemImage: symbol)
-            .environment(\.symbolVariants, .none)
-    }
-
     static func tabs(
         _ composition: AppComposition,
         rootNavigator: Navigator,
@@ -128,19 +123,20 @@ private extension AppScene {
                 Tab(value: SceneTab.area(.overview)) {
                     Self.stack(.overview, composition) { OverviewTab.root(composition) }
                 } label: {
-                    Self.tabLabel("tab.overview", symbol: "list.bullet.rectangle")
+                    Label("tab.overview", systemImage: "list.bullet.rectangle.fill")
                 }
                 .accessibilityIdentifier(AppIdentifiers.overviewTab)
                 Tab(value: SceneTab.area(.calendar)) {
                     Self.stack(.calendar, composition) { CalendarTab.root(composition) }
                 } label: {
-                    Self.tabLabel("tab.calendar", symbol: "calendar")
+                    // SF Symbols has no filled `calendar`, so the app brings its own.
+                    Label("tab.calendar", image: "calendar.fill")
                 }
                 .accessibilityIdentifier(AppIdentifiers.calendarTab)
                 Tab(value: SceneTab.area(.journal)) {
                     Self.stack(.journal, composition) { JournalTab.root(composition) }
                 } label: {
-                    Self.tabLabel("tab.journal", symbol: "book")
+                    Label("tab.journal", systemImage: "book.fill")
                 }
                 .accessibilityIdentifier(AppIdentifiers.journalTab)
                 // Semp's button, which the system draws apart from the tabs at the trailing end of an iPhone's tab
