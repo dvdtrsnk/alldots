@@ -41,6 +41,11 @@ export interface IngestUploadedFileInput {
   /** Enforced while streaming. */
   maxBytes: number;
   storage: BlobStorageWriter;
+  /**
+   * Runs first in the transaction, before the blob is locked: for a row lock the caller has to wait for, because an
+   * item update takes its item before its blobs. A refusal rolls back and the streamed bytes are deleted.
+   */
+  beforeBlob?: (client: PoolClient) => Promise<void>;
 }
 
 export interface IngestUploadedFileResult {
@@ -94,6 +99,7 @@ export async function ingestUploadedFileWithTransaction<T>(
     // Type and mime come from the stored bytes, never from the client's `Content-Type` or the filename.
     const detected = detectFileType(await readHead(input.storage, storageKey, byteSize));
     return await withTransaction(pool, async (client) => {
+      await input.beforeBlob?.(client);
       const blob = await findOrCreateBlob(client, {
         mimeType: detected?.mimeType ?? UNKNOWN_CONTENT_MIME,
         byteSize,

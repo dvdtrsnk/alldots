@@ -560,9 +560,8 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
     included, ends the read. The body parts are chosen as the full ingest chooses them
     (`walkBodyStructure`), each read up to 16 MiB (`IMAP_CONTENT_MAX_PART_BYTES`) under a 60 s deadline; a SEARCH has
     30 s. Gmail and Graph refresh the access token as the sync does, the stored refresh token's access logged as the
-    user with purpose `gmail_api_content` or `graph_api_content` (an attachment save too), and read the body with the
-    sync's own full read, so it is chosen and annotated as the full ingest
-    stores it: Gmail `fetchMessage(id, "full")` (`messages.get format=full` by `provider_message_id`), Graph
+    user with purpose `gmail_api_content` or `graph_api_content` (an attachment save or copy too), and read the body
+    with the sync's own full read, so it is chosen and annotated as the full ingest stores it: Gmail `fetchMessage(id, "full")` (`messages.get format=full` by `provider_message_id`), Graph
     `fetchMessageContent` (`GET /me/messages/{id}?$select=body,bodyPreview,hasAttachments`, then the attachment list
     of a message that has attachments, item and reference attachments annotated into the body; no attachment byte is
     fetched). Both: 30 s per request, every JSON response of the Gmail and Graph clients capped at 64 MiB, 404 = no
@@ -596,6 +595,14 @@ byteSize, stored, blobId, fileItemId }` with `blobId`/`fileItemId` `null` until 
     `Emails.attachments` and `Threads.attachments` edges, as the full ingest does (no attachment text is indexed).
     Concurrent saves queue on the guard and the row, so a second save finds what the first wrote; bytes nothing
     references (a duplicate blob, or a save that lost) are deleted after the transaction.
+- `POST /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` (`mail/mailThreadSpaceCopyRoutes.ts`) copies
+  an attachment of a thread linked to a project of a space into that project (*Links to a space project*) and answers
+  `{ spaceId, fileItemId }`, the Files item of the space. A user action; no agent tool calls it. The attachment, the
+  link, the user's ownership of the space and the project are checked before the bytes are looked for. Stored bytes are
+  read from the personal storage. Others are fetched as the save fetches them, with its throttle, cap and failures, into
+  the mail attachment storage, copied from there and removed whether the copy succeeds or not, so the attachment row and
+  the user's Files stay as they were. The bytes then go through the space's own file ingest (see *Uploads and attach* in
+  `domain-calendar-tasks-and-media.md`).
 - Agent reads never fetch a body (`mail.search` asks the providers to search only): `mail.thread.get` gives a
   `remote` message's preview as `bodyText` with a `contentNote` saying its content is not downloaded, and the
   answer-expected gate shows it as a preview marked so; a `cached` message is read like a stored one.
@@ -969,6 +976,22 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   `active`, and is shown again when they own it again; the row stays meanwhile and `DELETE`, which reads no membership,
   removes it. A new owner has no link, because the row is the previous owner's. Archive, trash and restore of the thread
   keep it, a merge keeps one (_Merges and Threads relations_), and it is deleted with its `mail_threads` row.
+- The owner makes a task and copies of attachments in the linked project from the thread
+  (`mail/mailThreadSpaceCopyRoutes.ts`). `POST /api/mail/threads/:threadId/space-tasks` with `{ name, date? }` answers 201
+  `{ spaceId, taskId }`; the copy of an attachment is under *On-demand content and attachments*. Both are personal only
+  and take the space and the project from the stored link, never from the request. What is made is written by the owner,
+  names nothing of the mail, and the personal tenant keeps no reference to it.
+  - Refusals, none of which writes anything: 404 for an unknown thread, message or attachment, 409
+    `mail_thread_not_linked` without a link, 404 for a user who is no active member of the linked space any more, 403
+    `space_owner_required` for one who no longer owns it, 409 `space_project_unavailable` for a project that is trashed,
+    gone or hidden by a disabled app module of the space. A Files item of the same bytes that another request is changing
+    is 409 `upload_attach_conflict`; the copy may be sent again.
+  - The link is read in a transaction of the personal tenant that ends before the space is entered as its active owner,
+    so a link set or removed in between does not change a request that has read it. The transaction that writes in the
+    space holds the project's row, so the project cannot be trashed before it commits.
+  - The task route takes an `Idempotency-Key`. Its answer is stored in the space, in the transaction that writes the task,
+    so a repeat finds it also when the first answer was lost. The key is the space's: a repeat after the thread was linked
+    to another space makes a task there, one after a link to another project of the same space answers the first task.
 - The link and `Threads.project` stand side by side: neither is derived from the other. Triage, project signals, link
   rules, facets, the new-email agent and the mail tools do not read the link.
 
@@ -983,10 +1006,12 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   `Projects.parent` is an edge input of `threadProjectFromCompany`, so a write of a tree edge by any writer queues its
   recompute, and the threads a change of a project names (`affectedItemIds`) are those of the companies of the project
   and of every live project below it.
-- `createThreadTask` (`mail/threadTasks.ts`) is the only writer of a task made from a thread: Tasks item,
-  `Threads.tasks` edge, link `taskProjectFromThread`, and an `on` link of rule key `mailThreadTaskPeople` with
-  the conversation's people (live People linked as sender/recipient, minus the tenant's own addresses).
-  A relink of the people link is refused (`value_link_conflict`).
+- `createThreadTask` (`mail/threadTasks.ts`) is the only writer of a task made from a thread in the thread's own tenant:
+  Tasks item, `Threads.tasks` edge, link `taskProjectFromThread`, and an `on` link of rule key `mailThreadTaskPeople`
+  with the conversation's people (live People linked as sender/recipient, minus the tenant's own addresses).
+  A relink of the people link is refused (`value_link_conflict`). A task made in the project of a space the thread is
+  linked to is written by `mail/mailThreadSpaceCopyRoutes.ts` and has neither the edge nor the links (*Links to a
+  space project*).
 - A nameless task is named by gateway operation `mail_thread_task_name`: snapshot at REPEATABLE READ, model
   call outside, write under the guard with the live messages locked `FOR SHARE`; changed set → 409 `conflict`.
 - `mailSyncThreadTaskPeople` (`mail/threadTaskPeople.ts`) adds people who join later: queued by an edge-created
@@ -1400,6 +1425,9 @@ on-demand content and attachment reads and the provider search.
 - Send claim: sync state row (share) → Emails item → `mail_drafts` row → mail-thread guard.
 - Merge: thread guard → both Threads items (UUID order) → definition reservations (id order) → edges.
 - Link to a space project: mail-thread guard → the user's membership of the space (share) → `mail_thread_space_links` row.
+- Task or attachment copy in the linked space: the user's membership (share) → (task) the idempotency key's advisory lock →
+  the project's row → the space's switch rows (share) → (copy) blob → Files item → its edges. An upload takes the switch
+  rows after the blob; both take them in share mode, and `setAppModules`, which updates them, waits for no blob.
 - Draft writers: Emails item → `mail_drafts` row → Files item.
 - Attachment save: mail-thread guard → `mail_attachments` row → blob → Files item and its edges.
 - Inbox: source item → attachment row; source → blob (→ the switch rows `FOR SHARE`, when the step looks a Files item
