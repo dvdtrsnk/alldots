@@ -28,6 +28,8 @@ final class InboxCaptureDraft: ObservableObject {
 
     // MARK: - Properties
     private var submitted = ""
+    /// The file of the capture that was sent last, until it goes through or the person takes the file off.
+    var submittedFile: InboxCaptureAttachment?
 
     // MARK: - Methods
     /// Whether there is anything to send, with the file `attachment`.
@@ -35,19 +37,31 @@ final class InboxCaptureDraft: ObservableObject {
         attachment == nil && waitingFile == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    func submit() {
+    func submit(with attachment: InboxCaptureAttachment?) {
         submitted = text
+        submittedFile = attachment
         notice = nil
     }
 
     /// The capture went through: its text goes, and what was typed into it or after it since stays. A text that
     /// replaced it meanwhile is a new one and stays whole.
     func captured() {
+        if let sent = text.range(of: submitted) {
+            text.removeSubrange(sent)
+        } else {
+            text = remainder
+        }
+        submitted = ""
+        submittedFile = nil
+        notice = .captured
+    }
+
+    // MARK: - Private
+    /// The text without what is left of the submitted one, when that was changed in one place only.
+    private var remainder: String {
         let start = zip(text, submitted).prefix { $0 == $1 }.count
         let end = zip(text.reversed(), submitted.reversed()).prefix { $0 == $1 }.count
         let shorter = min(text.count, submitted.count)
-        if start + end >= shorter { text = String(text.dropFirst(start).dropLast(shorter - start)) }
-        submitted = ""
-        notice = .captured
+        return start + end >= shorter ? String(text.dropFirst(start).dropLast(shorter - start)) : text
     }
 }

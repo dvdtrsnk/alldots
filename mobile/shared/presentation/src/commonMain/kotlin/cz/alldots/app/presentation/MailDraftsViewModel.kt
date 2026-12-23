@@ -69,8 +69,10 @@ class MailDraftsViewModel internal constructor(
         val shown = state.value.drafts
         update { it.copy(drafts = shown.filterNot { draft -> draft.id == draftId }) }
         viewModelScope.launch {
-            // The draft leaves at once, so it is discarded also when the list is closed right after.
-            val result = withContext(NonCancellable) { mailAttempt { drafts.discard(draftId) } }
+            // The one request the decision about writes shown as done lets go on after the list closed.
+            val result = withContext(NonCancellable) {
+                mailAttempt { drafts.discard(draftId) }
+            }
             ensureActive()
             if (result !is RepositoryResult.Content) update { it.copy(actionFailed = true) }
             load()

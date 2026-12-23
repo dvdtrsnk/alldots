@@ -61,6 +61,7 @@ private extension InboxCaptureField {
             if let attachment = capture.state.attachment {
                 chip(attachment.filename, mimeType: attachment.mimeType, byteSize: attachment.byteSize) {
                     capture.send(.removeAttachment)
+                    draft.submittedFile = nil
                     draft.attachWaiting(to: capture)
                 }
                 .disabled(capture.state.sending)
@@ -231,7 +232,7 @@ private extension InboxCaptureField {
         isWriting = true
         draft.attachWaiting(to: capture)
         guard canSend, !capture.currentState.sending else { return }
-        draft.submit()
+        draft.submit(with: capture.currentState.attachment)
         capture.send(
             .submit(text: draft.text, day: IsoDay.string(from: .now), time: ClockTime.string(from: .now)),
             keepingWhile: \.sending
@@ -307,7 +308,7 @@ extension InboxCaptureDraft {
     /// its way, which clears the attachment, and behind the file of a refused one, which is sent again.
     func attach(_ file: CaptureFile, to capture: InboxCaptureStore) {
         let state = capture.currentState
-        let isRefused = state.failure != nil && state.attachment != nil
+        let isRefused = submittedFile != nil && state.attachment == submittedFile
         guard state.sending || isRefused else { return capture.attach(file) }
         let isWaiting = waitingFile != nil
         waitingFile = file

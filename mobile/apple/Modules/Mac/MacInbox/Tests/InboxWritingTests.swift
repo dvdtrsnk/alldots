@@ -68,6 +68,7 @@ final class InboxWritingTests: XCTestCase {
     func testAFileThatWaitsDoesNotReplaceTheOneOfARefusedCapture() async throws {
         let own = InboxCaptureAttachment(filename: "own.png", mimeType: "image/png", byteSize: 1)
         let file = CaptureFile(filename: "a.pdf", mimeType: "application/pdf", base64: "YQ==", source: .files)
+        writing.draft.submit(with: own)
         capture.publish(InboxCaptureState(attachment: own, sending: true))
         writing.draft.attach(file, to: writing.capture)
         capture.publish(InboxCaptureState(attachment: own, failure: Failed(kind: .unavailable)))
@@ -83,6 +84,16 @@ final class InboxWritingTests: XCTestCase {
         writing.draft.attachWaiting(to: writing.capture)
         XCTAssertEqual(capture.actions.count, 1)
         XCTAssertNil(writing.draft.waitingFile)
+    }
+
+    func testAFileGivenAfterARefusalWithoutOneIsReplacedByTheNext() {
+        let file = CaptureFile(filename: "b.pdf", mimeType: "application/pdf", base64: "YQ==", source: .files)
+        let given = InboxCaptureAttachment(filename: "a.pdf", mimeType: "application/pdf", byteSize: 1)
+        writing.draft.submit(with: nil)
+        capture.publish(InboxCaptureState(attachment: given, failure: Failed(kind: .unavailable)))
+        writing.draft.attach(file, to: writing.capture)
+        XCTAssertNil(writing.draft.waitingFile)
+        XCTAssertEqual(capture.actions.count, 1)
     }
 
     // MARK: - Changing
@@ -138,11 +149,11 @@ final class InboxWritingTests: XCTestCase {
         for (typed, rest) in [
             ("Buy milk", ""), ("Buy milk and eggs", " and eggs"), ("Call", "Call"),
             ("Buy oat milk", "oat "), ("Buy", ""), ("Buy milk milk", " milk"), ("", ""),
-            ("Bread", "Bread"), ("Buy silk", "Buy silk")
+            ("Bread", "Bread"), ("Buy silk", "Buy silk"), ("- Buy milk!", "- !")
         ] {
             let draft = InboxCaptureDraft()
             draft.text = "Buy milk"
-            draft.submit()
+            draft.submit(with: nil)
             draft.text = typed
             draft.captured()
             XCTAssertEqual(draft.text, rest)
