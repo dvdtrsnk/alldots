@@ -1880,6 +1880,32 @@ describe("a push that meets a deletion its account's pass has not seen", () => {
     },
   );
 
+  it.each([{ first: "its own push" }, { first: "the next pass" }])(
+    "is told once by $first as the restore of a day, when the pass that cancelled its series ended before it could",
+    async ({ first }) => {
+      const world = await openWorld();
+      const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly"));
+      const { item } = await worlds.openOccurrence(world, world.b, seriesId, "2026-12-09");
+      await worlds.trash(world, world.b, item.id);
+      await worlds.restore(world, world.b, item.id);
+      world.a.fake.deleteEvent("work", "weekly");
+      endAfterSpaceStep();
+      await expect(worlds.pass(world.a)).rejects.toThrow("The process ended");
+      expect(await propertiesOf(item.id)).toMatchObject({ cancelled: true });
+      expect(await overwrittenNotices(item.id)).toBe(0);
+      const steps = [() => runQueuedPush(world, world.a, item.id), () => worlds.pass(world.a)];
+      if (first === "the next pass") steps.reverse();
+
+      for (const step of steps) {
+        await step();
+        expect(await overwrittenNotices(item.id)).toBe(1);
+      }
+
+      expect(await worlds.pushes(world)).toContainEqual({ event_item_id: item.id, status: "sent" });
+      expect(putsOf(world.a)).toBe(0);
+    },
+  );
+
   it.each([
     { who: "a member who left the space", notices: 0, meantime: (world: BoundWorld) => leave(world, world.a) },
     {

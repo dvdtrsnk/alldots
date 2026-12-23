@@ -36,6 +36,7 @@ import {
   googleReminderSchema,
   googleRemoteEvent,
   googleSchedule,
+  hasSeriesContent,
   isCancelled,
   seriesOf,
   validZone,
@@ -292,7 +293,13 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     if (ref === null && fields.recurrenceId !== null) {
       // A new override changes an instance Google already has: the series' instance at the original start.
       if (!event.seriesRef) throw new Error("An override can only be written to an instance Google already has");
-      ref = await this.instanceAt(calendar, event.seriesRef.remoteId, fields, signal);
+      const instance = await this.instanceAt(calendar, event.seriesRef.remoteId, fields, signal);
+      const master = await this.readEvent(calendar, event.seriesRef.remoteId, signal);
+      // The caller knows no change of the day, so the write would replace one made at Google.
+      if (master === null || !hasSeriesContent(instance, master)) {
+        throw new CalendarSyncEventConflictError("The occurrence was changed at Google since it was last synced");
+      }
+      ref = { remoteId: instance.id, href: null, etag: instance.etag ?? null };
     }
     // An all-day body names days only, so its zone is never read. A timed Event without a zone of its own is written
     // in its Google calendar's zone, as the adapter does not know the tenant's.
@@ -470,7 +477,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     const eventId =
       answer.occurrence === undefined
         ? ref.remoteId
-        : (await this.instanceAt(calendar, ref.remoteId, answer.occurrence, signal)).remoteId;
+        : (await this.instanceAt(calendar, ref.remoteId, answer.occurrence, signal)).id;
     const event = await this.readEvent(calendar, eventId, signal);
     if (event === null || isCancelled(event)) return "gone";
     const emails = new Set(answer.attendeeEmails.map((email) => email.toLowerCase()));
@@ -512,7 +519,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     const eventId =
       change.occurrence === undefined
         ? ref.remoteId
-        : (await this.instanceAt(calendar, ref.remoteId, change.occurrence, signal)).remoteId;
+        : (await this.instanceAt(calendar, ref.remoteId, change.occurrence, signal)).id;
     const read = await this.readEventBody(calendar, eventId, signal);
     if (!read.found) return "gone";
     const event = parseGoogleBody(attendeeListSchema, read.body);
@@ -574,7 +581,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     seriesId: string,
     occurrence: { recurrenceId: string | null; timeZone: string | null },
     signal: AbortSignal,
-  ): Promise<RemoteEventRef> {
+  ): Promise<GoogleEvent> {
     const recurrenceId = occurrence.recurrenceId ?? "";
     const day = recurrenceId.slice(0, 10);
     const series = { zone: occurrence.timeZone, allDay: !recurrenceId.includes("T") };
@@ -596,7 +603,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     if (instance === undefined) {
       throw new CalendarSyncWriteUnsupportedError("The Google series has no occurrence at that start");
     }
-    return { remoteId: instance.id, href: null, etag: instance.etag ?? null };
+    return instance;
   }
 
   /** The calendar's zone and the signed-in user's default reminders, as an events listing reports them. */

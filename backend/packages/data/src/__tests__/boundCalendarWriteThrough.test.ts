@@ -12,7 +12,13 @@ import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js"
 import { splitEventSeries } from "../calendar/eventSeriesFuture.js";
 import { materializeEventOccurrence } from "../calendar/materializeEventOccurrence.js";
 import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
-import type { RemoteEvent } from "../calendar/sync/adapter.js";
+import {
+  CalendarSyncProviderError,
+  type CalendarSyncAdapterRegistry,
+  type RemoteEvent,
+} from "../calendar/sync/adapter.js";
+import { createCalDavAdapter } from "../calendar/sync/adapters/caldav/caldavAdapter.js";
+import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
@@ -21,6 +27,7 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
+import { allowLoopbackOutboundForTests } from "../net/outboundAddressPolicy.js";
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId, getSystemTimezone } from "../systemSettings.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, getCalendarWriteThrough, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
@@ -40,15 +47,24 @@ import {
   syncHttpCalendarAccount,
   useCalendarHttpProviders,
 } from "../testSupport/calendarHttpProviders.js";
+import { boundEventWorlds, exceptionOf, weekly, type BoundWorld } from "../testSupport/boundEventWorld.js";
+import { FakeCalDavServer } from "../testSupport/fakeCalDavServer.js";
+import { GoogleSeriesProvider } from "../testSupport/googleSeriesProvider.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // A bound space Event's changes written through the member's account calendar: who may change the Event, the member's
-// switch, the push and its conflicts, private details, the deletion of the Event, a push repeated after a failure, and
-// what a push leaves alone of the member's event at Microsoft and Google.
+// switch, the push and its conflicts, private details, the deletion of the Event, a push repeated after a failure, what a
+// push leaves alone of the member's event at Microsoft and Google, and one day of a series sent to CalDAV and Google.
 
-const mocks = vi.hoisted(() => ({ failNextOutcome: false }));
+const mocks = vi.hoisted(() => ({
+  failNextOutcome: false,
+  /** The store of a sent day that fails next: the member's tenant or the space. */
+  failNextDayStore: null as "member" | "space" | null,
+  /** Run once by the next push after it read the Event, before it reads the member's tenant. */
+  beforeNextPlan: null as (() => Promise<unknown>) | null,
+}));
 
 vi.mock("../calendar/sync/boundEventPushStore.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/boundEventPushStore.js")>();
@@ -60,6 +76,47 @@ vi.mock("../calendar/sync/boundEventPushStore.js", async (importOriginal) => {
         throw new Error("injected failure between the member's tenant and the space");
       }
       return original.recordBoundEventPushOutcome(...args);
+    },
+  };
+});
+
+vi.mock("../tenancy/userTenants.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tenancy/userTenants.js")>();
+  return {
+    ...original,
+    hasActivePersonalTenant: async (...args: Parameters<typeof original.hasActivePersonalTenant>) => {
+      const act = mocks.beforeNextPlan;
+      mocks.beforeNextPlan = null;
+      await act?.();
+      return original.hasActivePersonalTenant(...args);
+    },
+  };
+});
+
+vi.mock("../calendar/sync/boundEventPushContext.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/boundEventPushContext.js")>();
+  return {
+    ...original,
+    storeInMemberTenant: async (...args: Parameters<typeof original.storeInMemberTenant>) => {
+      if (mocks.failNextDayStore === "member") {
+        mocks.failNextDayStore = null;
+        throw new Error("injected failure before the member's tenant");
+      }
+      return original.storeInMemberTenant(...args);
+    },
+  };
+});
+
+vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
+  return {
+    ...original,
+    writeAsSource: async (...args: Parameters<typeof original.writeAsSource>) => {
+      if (mocks.failNextDayStore === "space") {
+        mocks.failNextDayStore = null;
+        throw new Error("injected failure before the space");
+      }
+      return original.writeAsSource(...args);
     },
   };
 });
@@ -1080,5 +1137,325 @@ describe("the zone of an Event in a space whose zone is not its member's", () =>
       timeFrom: null,
       timeZone: null,
     });
+  });
+});
+
+const DAY = "2026-12-09";
+const OTHER_DAY = "2026-12-16";
+const START = `${DAY}T09:00`;
+
+describe("the push of one day of a series that stopped", () => {
+  let worlds: ReturnType<typeof boundEventWorlds>;
+
+  beforeAll(() => {
+    worlds = boundEventWorlds(admin, pool);
+  });
+
+  /** `a`'s weekly series in a space with one day opened. */
+  async function openedDay(): Promise<{ bound: BoundWorld; seriesId: string; itemId: string }> {
+    const bound = await worlds.newWorld();
+    const seriesId = await worlds.attachRemote(bound, bound.a, weekly("weekly"));
+    const { item } = await worlds.openOccurrence(bound, bound.a, seriesId, DAY);
+    return { bound, seriesId, itemId: item.id };
+  }
+
+  /** The stops of a push, each after the provider's write; `passes` is whether a sync pass runs before the repeat. */
+  const STOPS = [
+    { stop: "before its answer was read", store: null, passes: false },
+    { stop: "before its answer was read, with a pass before the repeat", store: null, passes: true },
+    { stop: "before the member's tenant", store: "member" as const, passes: false },
+    { stop: "before the member's tenant, with a pass before the repeat", store: "member" as const, passes: true },
+    { stop: "before the space", store: "space" as const, passes: false },
+    { stop: "before the space, with a pass before the repeat", store: "space" as const, passes: true },
+  ];
+
+  async function stopPush(bound: BoundWorld, itemId: string, stop: (typeof STOPS)[number]): Promise<void> {
+    if (stop.store === null) {
+      bound.a.fake.beforeNextPutAnswer = () => Promise.reject(new CalendarSyncProviderError("providerUnavailable"));
+    }
+    mocks.failNextDayStore = stop.store;
+    await expect(worlds.push(bound, bound.a, itemId)).rejects.toThrow();
+    expect(mocks.failNextDayStore).toBeNull();
+    if (stop.passes) await worlds.pass(bound.a);
+  }
+
+  /** A repeated push and a full pass leave the space and the provider as they are. */
+  async function expectSettled(bound: BoundWorld, ids: readonly string[], itemId: string): Promise<void> {
+    const stored = () => Promise.all(ids.map((id) => worlds.stored(id)));
+    const [before, events] = [await stored(), bound.a.fake.events("work")];
+    await worlds.forgetCursors(bound.a);
+    await worlds.pass(bound.a);
+    await worlds.push(bound, bound.a, itemId);
+    expect(await stored()).toEqual(before);
+    expect(bound.a.fake.events("work")).toEqual(events);
+    expect((await worlds.pushes(bound)).filter((row) => row.status !== "sent")).toEqual([]);
+  }
+
+  it.each(STOPS)("$stop writes one exception, which the item becomes", async (stop) => {
+    const { bound, seriesId, itemId } = await openedDay();
+    await worlds.edit(bound, bound.a, itemId, { timeFrom: "14:00", timeTo: "14:30" });
+    await stopPush(bound, itemId, stop);
+
+    await worlds.push(bound, bound.a, itemId);
+
+    const exceptions = bound.a.fake.events("work").filter((event) => event.seriesRemoteId === "weekly");
+    expect(exceptions.map(({ fields }) => fields)).toMatchObject([{ timeFrom: "14:00", recurrenceId: START }]);
+    expect((await worlds.occurrencesOf(seriesId)).map((item) => item.id)).toEqual([itemId]);
+    expect((await worlds.stored(itemId)).properties).toMatchObject({
+      timeFrom: "14:00",
+      recurrenceId: START,
+      occurrenceDate: null,
+    });
+    expect((await worlds.boundStates(bound.a)).filter((state) => state.spaceEventId === itemId)).toHaveLength(1);
+    await expectSettled(bound, [seriesId, itemId], itemId);
+  });
+
+  it.each(STOPS)("$stop excludes a cancelled day once", async (stop) => {
+    const { bound, seriesId, itemId } = await openedDay();
+    await worlds.trash(bound, bound.a, itemId);
+    await stopPush(bound, itemId, stop);
+
+    // A first repeat with the version the stop left behind is refused, and a pass brings the new one.
+    if ((await worlds.push(bound, bound.a, itemId))?.kind === "waiting") {
+      await worlds.pass(bound.a);
+      await worlds.push(bound, bound.a, itemId);
+    }
+
+    expect(bound.a.fake.event("work", "weekly").fields.exceptionDates).toEqual([START]);
+    expect((await worlds.stored(seriesId)).properties.exceptionDates).toEqual([START]);
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+    await expectSettled(bound, [seriesId, itemId], itemId);
+    // A later push of the series keeps the day excluded.
+    await worlds.edit(bound, bound.a, seriesId, { place: "Room C" });
+    await worlds.push(bound, bound.a, seriesId);
+    expect(bound.a.fake.event("work", "weekly").fields).toMatchObject({ place: "Room C", exceptionDates: [START] });
+  });
+
+  it("before the member's tenant writes no second item for a day that was trashed since", async () => {
+    const { bound, seriesId, itemId } = await openedDay();
+    await worlds.edit(bound, bound.a, itemId, { timeFrom: "14:00", timeTo: "14:30" });
+    await stopPush(bound, itemId, { stop: "", store: "member", passes: false });
+    await worlds.trash(bound, bound.a, itemId);
+    await worlds.pass(bound.a);
+
+    expect(await worlds.push(bound, bound.a, itemId)).toEqual({ kind: "sent", operation: "delete" });
+
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+    expect(bound.a.fake.events("work").filter((event) => event.seriesRemoteId === "weekly")).toEqual([]);
+    expect((await worlds.boundStates(bound.a)).map((state) => state.remoteId)).toEqual(["weekly"]);
+  });
+
+  it("before the space has its item marked by the repeat that merges a newer version of the exception", async () => {
+    const { bound, itemId } = await openedDay();
+    const { fake } = bound.a;
+    await worlds.edit(bound, bound.a, itemId, { timeFrom: "14:00", timeTo: "14:30" });
+    await stopPush(bound, itemId, { stop: "", store: "space", passes: false });
+    const sent = fake.event("work", `weekly@${START}`);
+    fake.putEvent("work", { ...sent, etag: '"newer"', fields: { ...sent.fields, place: "Room 9" } });
+
+    expect(await worlds.push(bound, bound.a, itemId)).toEqual({ kind: "merged", overwritten: [] });
+
+    expect((await worlds.stored(itemId)).properties).toMatchObject({
+      timeFrom: "14:00",
+      place: "Room 9",
+      recurrenceId: START,
+      occurrenceDate: null,
+    });
+  });
+
+  it("after the provider cancelled its own exception's day sends the restore as a new exception", async () => {
+    const bound = await worlds.newWorld();
+    const { fake } = bound.a;
+    const seriesId = await worlds.attachRemote(bound, bound.a, weekly("weekly"), {
+      others: [exceptionOf("weekly", DAY)],
+    });
+    const [exception] = await worlds.occurrencesOf(seriesId);
+    if (exception === undefined) throw new Error("The series has no exception");
+    await worlds.trash(bound, bound.a, exception.id);
+    await stopPush(bound, exception.id, { stop: "", store: "member", passes: false });
+    // As the providers do, the series excludes the day of the deleted exception.
+    fake.putEvent("work", weekly("weekly", { exceptionDates: [START] }));
+    await worlds.restore(bound, bound.a, exception.id);
+
+    expect(await worlds.push(bound, bound.a, exception.id)).toEqual({ kind: "superseded" });
+    await worlds.push(bound, bound.a, exception.id);
+
+    expect(fake.events("work").filter((event) => event.seriesRemoteId === "weekly")).toHaveLength(1);
+    expect((await worlds.stored(exception.id)).properties).toMatchObject({ timeFrom: "10:00", recurrenceId: START });
+  });
+
+  it("before the space brings a restored day back that the provider's deletion had cancelled", async () => {
+    const bound = await worlds.newWorld();
+    const { fake } = bound.a;
+    const seriesId = await worlds.attachRemote(bound, bound.a, weekly("weekly"), {
+      others: [exceptionOf("weekly", DAY)],
+    });
+    const [exception] = await worlds.occurrencesOf(seriesId);
+    if (exception === undefined) throw new Error("The series has no exception");
+    fake.deleteEvent("work", `weekly-${DAY}`);
+    fake.putEvent("work", weekly("weekly", { exceptionDates: [START] }));
+    await worlds.pass(bound.a);
+    expect((await worlds.stored(exception.id)).properties.cancelled).toBe(true);
+    await worlds.trash(bound, bound.a, exception.id);
+    await worlds.push(bound, bound.a, exception.id);
+    await worlds.restore(bound, bound.a, exception.id);
+    mocks.failNextDayStore = "space";
+    await expect(worlds.push(bound, bound.a, exception.id)).rejects.toThrow("injected failure");
+
+    await worlds.push(bound, bound.a, exception.id);
+
+    expect((await worlds.stored(exception.id)).properties).toMatchObject({ cancelled: null, recurrenceId: START });
+    expect(fake.events("work").filter((event) => event.seriesRemoteId === "weekly")).toHaveLength(1);
+    await expectSettled(bound, [seriesId, exception.id], exception.id);
+  });
+});
+
+it("a push of a series that read it before one of its days was cancelled does not give the day back", async () => {
+  const worlds = boundEventWorlds(admin, pool);
+  const bound = await worlds.newWorld();
+  const { a } = bound;
+  const seriesId = await worlds.attachRemote(bound, a, weekly("weekly"));
+  const { item } = await worlds.openOccurrence(bound, a, seriesId, DAY);
+  await worlds.edit(bound, a, seriesId, { place: "Room C" });
+  await worlds.trash(bound, a, item.id);
+  mocks.beforeNextPlan = async () =>
+    expect(await worlds.push(bound, a, item.id)).toEqual({ kind: "sent", operation: "delete" });
+
+  expect(await worlds.push(bound, a, seriesId)).toEqual({ kind: "superseded" });
+
+  expect(a.fake.event("work", "weekly").fields).toMatchObject({ place: "Room A", exceptionDates: [START] });
+  expect(await worlds.push(bound, a, seriesId)).toEqual({ kind: "sent", operation: "update" });
+  expect(a.fake.event("work", "weekly").fields).toMatchObject({ place: "Room C", exceptionDates: [START] });
+});
+
+const CALDAV_LOGIN = { username: "me@example.test", password: "s3cret" };
+const CALDAV_SERIES = [
+  "BEGIN:VCALENDAR",
+  "VERSION:2.0",
+  "PRODID:-//Example//Calendar//EN",
+  "BEGIN:VEVENT",
+  "UID:weekly-uid",
+  "DTSTAMP:20261101T080000Z",
+  "SUMMARY:Weekly",
+  "DTSTART;TZID=Europe/Prague:20261202T090000",
+  "DTEND;TZID=Europe/Prague:20261202T093000",
+  "RRULE:FREQ=WEEKLY;BYDAY=WE",
+  "LOCATION:Room A",
+  "END:VEVENT",
+  "END:VCALENDAR",
+  "",
+].join("\r\n");
+
+/** An account of the member at a provider's stand-in, and what that holds of the weekly series. */
+interface SeriesAccount {
+  seriesRemoteId: string;
+  accountId: string;
+  /** The adapters the sync and the push use; the production ones when absent. */
+  adapters?: CalendarSyncAdapterRegistry;
+  /** The changed days, as `<original start> -> <start>`, and the excluded ones, as local starts. */
+  held: () => { exceptions: string[]; excluded: string[] };
+  close: () => Promise<void>;
+}
+
+const localStart = (value: string) => value.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)00$/, "$1-$2-$3T$4:$5");
+
+async function calDavAccount(member: Member): Promise<SeriesAccount> {
+  const server = new FakeCalDavServer(CALDAV_LOGIN);
+  const restorePolicy = allowLoopbackOutboundForTests();
+  await server.start();
+  server.addCalendar("work", { displayName: "Work", color: null, privileges: ["all"], components: ["VEVENT"] });
+  server.putResource("work", "weekly.ics", CALDAV_SERIES);
+  const adapters: CalendarSyncAdapterRegistry = {
+    imap: (account) =>
+      createCalDavAdapter({
+        ...account,
+        serverSettings: { username: CALDAV_LOGIN.username, caldavUrl: `${server.origin}/.well-known/caldav` },
+      }),
+  };
+  return {
+    seriesRemoteId: "weekly-uid",
+    accountId: await syncAccountCalendars(pool, member.tenantId, member.userId, { registry: () => adapters }),
+    adapters,
+    held: () => {
+      const text = server.resource("work", "weekly.ics")?.text.replace(/\r\n[ \t]/g, "") ?? "";
+      const valuesOf = (vevent: string, name: string) =>
+        [...vevent.matchAll(new RegExp(`^${name}[^:]*:(.*)$`, "gm"))].flatMap(([, value = ""]) =>
+          value.trim().split(",").map(localStart),
+        );
+      const vevents = [...text.matchAll(/BEGIN:VEVENT(.*?)END:VEVENT/gs)].map(([, vevent = ""]) => vevent);
+      return {
+        exceptions: vevents
+          .filter((vevent) => vevent.includes("RECURRENCE-ID"))
+          .map((vevent) => `${valuesOf(vevent, "RECURRENCE-ID").join()} -> ${valuesOf(vevent, "DTSTART").join()}`),
+        excluded: vevents.flatMap((vevent) => valuesOf(vevent, "EXDATE")),
+      };
+    },
+    close: async () => {
+      restorePolicy();
+      await server.close();
+    },
+  };
+}
+
+async function googleAccount(member: Member): Promise<SeriesAccount> {
+  const google = new GoogleSeriesProvider();
+  useCalendarHttpProviders(pool, google);
+  return {
+    seriesRemoteId: google.seriesId,
+    accountId: await syncHttpCalendarAccount(pool, member.tenantId, "google"),
+    held: () => google.held(),
+    close: async () => useCalendarHttpProviders(pool, null),
+  };
+}
+
+describe.each([
+  { provider: "CalDAV", accountOf: calDavAccount },
+  { provider: "Google", accountOf: googleAccount },
+])("one day of a series in a $provider calendar", ({ accountOf }) => {
+  it("arrives there as an exception when moved, and excluded when cancelled, and a full pass keeps the space", async () => {
+    const worlds = boundEventWorlds(admin, pool);
+    const bound = await worlds.newWorld();
+    const account = await accountOf(bound.a);
+    try {
+      const options = account.adapters === undefined ? {} : { adapters: account.adapters };
+      const pass = () =>
+        runInTenant(bound.a.tenantId, () =>
+          handleCalendarAccountSyncTask(pool, { accountItemId: account.accountId }, options),
+        );
+      const pushOf = (eventItemId: string) =>
+        runInTenant(bound.space, () => handleCalendarBoundEventPushTask(pool, { eventItemId }, options));
+      const { rows } = await admin.query(
+        "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+        [bound.a.tenantId, account.seriesRemoteId],
+      );
+      const seriesId = await worlds.attach(bound, bound.a, idRow.parse(rows[0]).id);
+      const { item: movedDay } = await worlds.openOccurrence(bound, bound.a, seriesId, DAY);
+      const { item: cancelledDay } = await worlds.openOccurrence(bound, bound.a, seriesId, OTHER_DAY);
+      await worlds.edit(bound, bound.a, movedDay.id, { timeFrom: "14:00", timeTo: "14:30" });
+
+      expect(await pushOf(movedDay.id)).toEqual({ kind: "sent", operation: "update" });
+      expect(account.held()).toEqual({ exceptions: [`${START} -> ${DAY}T14:00`], excluded: [] });
+
+      expect(await pass()).toMatchObject({ kind: "applied" });
+      await worlds.trash(bound, bound.a, cancelledDay.id);
+      expect(await pushOf(cancelledDay.id)).toEqual({ kind: "sent", operation: "delete" });
+      const held = { exceptions: [`${START} -> ${DAY}T14:00`], excluded: [`${OTHER_DAY}T09:00`] };
+      expect(account.held()).toEqual(held);
+
+      const stored = () => Promise.all([seriesId, movedDay.id, cancelledDay.id].map((id) => worlds.stored(id)));
+      const before = await stored();
+      expect(before).toMatchObject([
+        { deleted: false, properties: { exceptionDates: [`${OTHER_DAY}T09:00`] } },
+        { deleted: false, properties: { timeFrom: "14:00", recurrenceId: START, occurrenceDate: null } },
+        { deleted: true },
+      ]);
+      await worlds.forgetCursors(bound.a);
+      expect(await pass()).toMatchObject({ kind: "applied" });
+      expect(await stored()).toEqual(before);
+      expect(await worlds.occurrencesOf(seriesId)).toHaveLength(1);
+      expect(account.held()).toEqual(held);
+    } finally {
+      await account.close();
+    }
   });
 });

@@ -326,6 +326,12 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
         ),
       ),
 
+    trash: (world: BoundWorld, person: Person, itemId: string) =>
+      as(world, person, () => chokePoint.softDeleteItem(world.eventsDatabaseId, itemId, person.userId, USER)),
+
+    restore: (world: BoundWorld, person: Person, itemId: string) =>
+      as(world, person, () => chokePoint.restoreItem(world.eventsDatabaseId, itemId, person.userId, USER)),
+
     setOwn: (world: BoundWorld, person: Person, itemId: string, values: Record<string, unknown>) =>
       as(world, person, () => chokePoint.setPersonalValues({ itemId, values }, person.userId, person.userId, USER)),
 

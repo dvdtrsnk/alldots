@@ -210,10 +210,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `timeTo` and `timeZone` takes the new three together, and one where any of them differs keeps all three and its
   `endDate`. A provider holds an item with a remote state, and, while a space series has an active `sourceOfTruth`
   binding, an item with a `recurrenceId` and no `occurrenceDate`: the member's remote state is not the space's to read.
-  Such an item keeps its values whoever changes the series. An update or trash of an occurrence item locks its series'
-  row first (an update and a delete pre-lock hook), the order the follow takes; the hook reads the item again once it
-  holds that lock and also locks the series it then names, since a split may have moved it. The restore and the purge of
-  an occurrence item take what a write of the series locks first and then the series row before the item's
+  Such an item keeps its values whoever changes the series. An item no provider holds also follows its series out: when
+  a provider's change of the rule, the start or the `exceptionDates` leaves the series without its `occurrenceDate`
+  (`isDayGone`), the sync that writes the series, or the push that merges the change, cancels it in the same
+  transaction, in a space as `cancelled` (*The binding's sync*) and in a personal calendar as a trash (**Apply**). An
+  item whose own last day is before today in its zone stays, for it took place, though a change of it that waits is lost
+  too; every item stays while the rule cannot be read. A day that comes back to the series later stays cancelled.
+  An update or trash of an occurrence item locks its series' row first (an update and a delete pre-lock hook), the order
+  the follow takes; the hook reads the item again once it holds that lock and also locks the series it then names, since
+  a split may have moved it. The restore and the purge of an occurrence item take what a write of the series locks first
+  and then the series row before the item's
   (`calendar/cancelledOccurrences.ts`), since both write the series.
 - "This and all future events" of a local series with `recurrence` (not an occurrence item, not a raw-rule series, not
   in an account calendar: `409 conflict`; an unknown or foreign id `404`) is two routes, each one transaction through
@@ -262,7 +268,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   The sync stores provider overrides; materializing an occurrence of a series with a raw rule, of any series in an
   account calendar, or of a space series with an active `sourceOfTruth` binding creates one, copying `timeZone` and
   naming `recurrenceId` (a date-time for a timed series), admitted by the create hook only inside
-  `withKeysCopiedFromSeries`, as the copied `cancelled` and what a split's new series takes over are. A raw-rule date that the rule skips or excludes is `400 validation_failed`.
+  `withKeysCopiedFromSeries`, as the copied `cancelled` and what a split's new series takes over are. Such an item has
+  its `occurrenceDate` as well and is none the provider holds, until a change that makes it differ from its series, or
+  its restore, was written there as an override: the item of a space then loses its `occurrenceDate`, as one of the
+  provider's own. A raw-rule date that the rule skips or excludes is `400 validation_failed`.
 - Editing rules (`syncedRecurrenceTransform`): a `recurrence` edit of an Event with a raw rule clears
   `recurrenceRule` and `exceptionDates` in the same write, so the sync serializes the simple rule; edits that do not
   name `recurrence` keep the raw rule. A user cannot edit the raw rule itself. The reverse: a provider rule written
@@ -732,7 +741,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     binding the change came: a day cancelled in the space that this provider has not been told of stays cancelled. A rule
     changed at an `observer`'s provider is compared with that provider's last one alone, so it takes no day off the list.
     `alertMinutes` is never written (it is the member's personal value in a space), and with `privateDetails`
-    neither are `description` and `url`. A space Event in the trash is not written. An unchanged snapshot writes
+    neither are `description` and `url`. When the provider changed the days of a series, the same transaction then marks
+    `cancelled` each live occurrence item no provider holds whose day the space series, as that change leaves it, no
+    longer has and that is not past (*Event series and occurrences*), through whichever binding that may write the
+    series, an observer's too. A change of such an item that waited for its push is lost, and that push tells it. A
+    waiting restore, whose day the series may lack, goes on, and the source's pass leaves an item for whose day it
+    brings an exception. A space Event in the trash is not written. An unchanged snapshot writes
     nothing, and one whose address alone changed updates only the state. A change an Event rule refuses
     (`ValidationError`) counts in `skippedEvents`, is logged with ids and the refused field, and leaves the stored state
     as it was; the pass goes on.
@@ -745,16 +759,18 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     change of its occurrence, which sets it back to its series or cancels it. The deletion of a series master or single
     Event applies at once. The changes of its items that waited under that binding are then lost, and the member whose
     calendar it is gets one `calendar_change_overwritten` notification per changed item, by the rules the push has for
-    it: none for an item the provider never had, none for a `timeZone` alone, one per version of the provider's event.
-    The space transaction that cancels the items marks these intents (`eventCancelled`) and queues their pushes; the
-    member's transaction that deletes the states writes the notifications. When the pass ends between the two, the
-    queued push, or the next pass before it deletes these states, writes the same notification, which is stored once. A
-    member who left the space is told nothing.
+    it: none for an item without an exception at the provider that equals its series, none for a `timeZone` alone, one
+    per version of the provider's event. The restore of a day of a series is told also when the day differs in nothing.
+    The space transaction that cancels the items marks these intents (`eventCancelled`, or `restoredDayCancelled` for a
+    restore) and queues their pushes; the member's transaction that deletes the states writes the
+    notifications. When the pass ends between the two, the queued push, or the next pass before it deletes these states,
+    writes the same notification, which is stored once. A member who left the space is told nothing.
   - A pass applies the cancellations of exceptions first, then those of series, then the changed series, then the
     exceptions set back to their series, then the new and changed exceptions. So a reset takes the series' new content,
     and a day whose exception the provider replaced ends with the new one. The state of a new
     exception replaces another one the calendar has for the same item, and an exception applied to an item that a pass
-    cancelled or set back before it ended makes it the provider's exception again.
+    cancelled or set back before it ended makes it the provider's exception again. An exception that a stopped push made
+    of an item trashed since is that item's: the pass stores its state, and the push of the trash deletes it.
   - A new exception of a bound series becomes an occurrence item of the space series (`seriesId`, `recurrenceId`, the
     series' `project` edge, every member's own values of the series) created under the key `calendarBoundSync:<calendar
     id>:<remote id>`, with a state of its own. When the day has a live item already, the `sourceOfTruth` writes the
@@ -847,10 +863,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     (`bound_event_push_state`, one row per Event item: `operation` `update` or `delete`, `source_binding_id`, the
     `sourceOfTruth` binding the change was made under, `desired_revision`, `status`, `attempts`, a lease) in the write's
     transaction and queues `calendarBoundEventPush` (key `calendar-bound-event-push:<item id>`). A later change replaces
-    the operation and the binding. With `privateDetails`, a change of only `description` or `url` records nothing: they
-    are the member's private note and never leave the space. A change that no `sourceOfTruth` binding admits, because the
-    Event has none or because a handover committed after the guard's check gave it to a member who does not admit the
-    write, records nothing, except that a trash is recorded with no binding while any binding of the Event is active.
+    the operation and the binding, but not that the change is the restore of an occurrence (`restoredDay`) or waits for
+    a pass (`seriesChanged`, `seriesRead`), which a later change of the item keeps. With `privateDetails`, a change of
+    only `description` or `url` records nothing: they are the member's private note and never leave the space. A change
+    that no `sourceOfTruth` binding admits, because the Event has none or because a handover committed after the guard's
+    check gave it to a member who does not admit the write, records nothing, except that a trash is recorded with no
+    binding while any binding of the Event is active.
   - The job writes only while the intent's binding is the Event's active `sourceOfTruth`. When that binding ended
     (however it did) before the job runs, first or as a retry, the change is dropped: the job opens no account, writes to
     no provider and settles the intent as `sent`, so a member who takes the Event over never gets a change or a deletion
@@ -932,10 +950,40 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     takeover then makes the oldest qualifying `observer` the source. Until one qualifies the Event follows no calendar.
     Nothing is written to a provider for it, so a remote event the trash deleted is not made again. A copy that had been
     merged with another UID is proposed again and not merged on its own.
-  - Not pushed: an occurrence item that has no `bound_event_remote_state` (an override the provider never had, a
-    cancelled occurrence of the series) is stored in the space and sent nowhere; nor are participants and replies. A day
-    on the `exceptionDates` of the series, one the attach or a purge put there included, goes with the next push of the
-    series.
+  - The restore of an occurrence the member's calendar has no exception of by then is sent as a new exception of its
+    series, whether the item differs from it or not and although the series excludes the day: the day stays on the
+    `exceptionDates`. The intent says so (`restoredDay`, `restoredDayRefused` once refused) through failed attempts,
+    waits and further changes of the item. When the provider's exception is still known here but gone there, its state
+    is deleted and the exception is made again. A provider that cannot bring the day back refuses it, and the push is
+    `failed`.
+  - An occurrence item that has no `bound_event_remote_state` is one the provider has no exception of
+    (`boundEventDayPush.ts`). Its push compares it with its series (`boundDayFields`):
+    - A live item that equals what the series gives its day, but for the member's own `alertMinutes` and, with private
+      details, the description and the link, is settled with nothing sent.
+    - One that differs is written as a new exception of the series at the item's original start, with these values from
+      the snapshot of the series. The member's tenant then stores its state, and after that the space clears its
+      `occurrenceDate`. A repeat after a stop makes no second exception: it finds the state, or, when that was not
+      stored yet, a pass brings the exception first and takes it for the same item.
+    - A trashed item becomes an exception date of the series, sent with the fields of the snapshot, so a waiting change
+      of the series keeps its own push. The day is added to the `exceptionDates` of the space series and then to the
+      snapshot, so neither a pass nor a push of the series gives it back.
+      A push that read the series before that is run again.
+    - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
+      change is told as lost with the series' version.
+    - A write the provider refuses because its series, or that day of it, changed there waits as `seriesChanged` for a
+      pass, with the limit and the new count per version of the series a personal day has (*Write-back*). A series
+      without a stored ETag is read first and compared, for its write is not conditional. A change of a day the provider
+      no longer has waits the same way for one pass, which may take the day off here too, and is `failed` when that did
+      not.
+    - The change of an item that names no `occurrenceDate` waits as `seriesChanged` too: a pass may still bring the
+      provider's exception of it. Only an applied pass of the source ends that wait (`seriesRead`), one
+      that began to read the calendars after it and met no pending change of the series; a push that none
+      came before sends nothing, and only the first of them
+      counts as an attempt. When the pass brought no exception,
+      the item was held by a former source's calendar, and is written as a new exception.
+    - Nothing is sent and the push is a `conflict` when another space Event holds the provider's exception of the day.
+  - Not pushed: participants and replies. A day on the `exceptionDates` of the series, one the attach or a purge put
+    there included, goes with the next push of the series.
 
 ### Subscribed events
 
@@ -1158,12 +1206,17 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   follow their series (`seriesId`, `recurrenceId`). A new override of an occurrence that already has a
   live item here without a remote state (an event page made before the provider had one, or an earlier override set back
   to the series) takes over that item: the
-  provider's fields are written onto it and its remote state stored, or, while its push is pending, only its remote
-  state, for the push to merge against. Each Event runs in a savepoint: a `ValidationError` from an Event rule skips
-  that Event. Event writes pass `allowedSystemKeys` for the provider fields and `seriesId` and no `systemOwnerProcess`;
-  calendar writes pass `systemOwnerProcess: "calendar"`. An Event whose push is pending (read under its row lock, after
-  the calendar's share lock) is left as it is and its push re-queued: the push merges the provider's change in. *Final*,
-  under the same checks: the
+  provider's fields are written onto it and its remote state stored, or, while its push is pending, only a remote
+  state without an ETag whose snapshot is what the series gives the day, so that the push reads the exception and
+  merges it with the change. A series whose days the provider changed takes its occurrence items without a
+  remote state with it, in the transaction that writes it, in a batch as in the push that merges the change
+  (`personalSeriesDays.ts`): each whose day it no longer has and that is not past is trashed as `calendarSync`, except
+  one a new override of the pass takes over and one whose restore waits; a waiting change of it, or of a past one, is
+  forgotten with a `calendar_change_overwritten` notification. Each Event runs in a savepoint: a `ValidationError` from
+  an Event rule skips that Event. Event writes pass `allowedSystemKeys` for the provider fields and `seriesId` and no
+  `systemOwnerProcess`; calendar writes pass `systemOwnerProcess: "calendar"`. An Event whose push is pending (read
+  under its row lock, after the calendar's share lock) is left as it is and its push re-queued: the push merges the
+  provider's change in. *Final*, under the same checks: the
   cursors of every calendar but one whose changes the next pass has to see again (*The binding's sync*), where a
   calendar the next pass has to fetch in full (*Adapters*) is stored with neither a sync token nor a ctag, also when it
   holds such a change, the re-queue of the pushes that waited for a new sign-in or grant, or for the series they are a
@@ -1213,10 +1266,17 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   merge is applied here as `calendarSync`, then pushed once more; a second refusal is `conflict`. A provider deletion
   wins over a local change: the Event is trashed, or, as an exception set back to its series, takes the series' content.
   A refused write of one day of a series, a new override or an exception date, means that the series changed at the
-  provider, another day of it sent a moment ago included. The attempt is counted, the push stays `pending` as
+  provider, another day of it sent a moment ago included, or that the day has a change of its own there which no pass
+  has read: Google and Microsoft keep a version per occurrence, so their adapters read it before they make an override
+  and refuse to replace one. The attempt is counted, the push stays `pending` as
   `seriesChanged` and a sync of the account is queued; the version the refusal shows is not stored, so the pass still
   finds what changed. The next applied pass queues the push again, and the write is built from the series as stored
-  then. When the series lacks the day by then (`hasOccurrenceAt`) or is gone, nothing is sent: a cancellation is done,
+  then, or merged with the exception the pass brought. A new override, no restore, that the provider cannot write
+  because its series has no such occurrence waits the same way for one pass, which may take the day off here too; it is
+  `failed` (`unsupported`) only when it is refused again after an applied pass that began to read the calendars after
+  the change first had to wait (`seriesRead`), and otherwise goes on waiting. A pass that met a pending push of the
+  series itself is none, for it left the provider's series to that push.
+  When the series lacks the day by then (`hasOccurrenceAt`) or is gone, nothing is sent: a cancellation is done,
   and a change is settled with the `calendar_change_overwritten` notification. The restore of a day (`restoredDay`,
   `restoredDayRefused` once refused) is sent all the same while there is a series, also when that lacks the day; with the
   series gone it is told and settled as a change is, also when the day differs from its series in nothing. A
@@ -1225,10 +1285,17 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   exception of that day, which it would delete or replace. A newer version stored for the series starts the count of its waiting days again, so any
   number of them gets through; the fifth refusal without one is a `conflict`, and a provider failure since the first
   refusal counts as one of the five. A provider or unexpected failure is retried by the queue and is `failed` after 5
-  attempts; a write the
+  attempts; any other write the
   provider cannot represent is `failed` (`unsupported`) at once; a refused credential or grant keeps the push pending,
   records the account's status and Semp problem as a failed pass does,
-  and waits for a pass that reaches the provider.
+  and waits for a pass that reaches the provider. Limits of the days of a series, in a space as well:
+  - On CalDAV the days of a series share one version, so several changed days of it are sent one per pass.
+  - A push that stops between the provider's write of a new override and the store of its state leaves the override to
+    the next pass. When the day is changed back to its series before that pass, a space sends nothing and the pass
+    brings the written change back to the item. When the item is trashed and the push of the trash runs before that
+    pass, Google may keep the override next to the excluded day, and the pass brings it as a new item. The same holds
+    for a day changed at Google that is trashed here before a pass has read the change.
+  - In a personal calendar an edit made on a past day after its series lost it is sent where the provider takes it.
 - **Change notifications** (`calendarChangeNotifications.ts`), collected over the batches and written in the apply's
   final transaction; a pass that ends early writes none of them. Outside the
   account's initial sync, the Events added, cancelled, or changed in `name`, date, time, `timeZone` or `place` in a

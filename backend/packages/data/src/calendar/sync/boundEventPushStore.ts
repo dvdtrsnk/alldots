@@ -5,7 +5,17 @@
 import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { ACCOUNT_PUSH_ERROR_CODES } from "./eventPushStore.js";
+import {
+  ACCOUNT_PUSH_ERROR_CODES,
+  isRestoredDayCode,
+  REFUSED_DAY_PUSH_CODES,
+  RESTORED_DAY_PUSH_CODE,
+  RESTORED_DAY_PUSH_CODES,
+  RESTORED_DAY_REFUSED_PUSH_CODE,
+  SERIES_CHANGED_PUSH_CODE,
+  SERIES_READ_PUSH_CODE,
+  SERIES_WAITING_PUSH_CODES,
+} from "./eventPushStore.js";
 
 const BOUND_EVENT_PUSH_OPERATIONS = ["update", "delete"] as const;
 export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[number];
@@ -20,38 +30,80 @@ export const MEMBER_SUSPENDED_PUSH_CODE = "memberSuspended";
 export const REMOTE_GONE_PUSH_CODE = "remoteEventGone";
 
 /** The code of a pending change that is lost because the provider's deletion cancelled its Event: the push tells it. */
-export const EVENT_CANCELLED_PUSH_CODE = "eventCancelled";
+const EVENT_CANCELLED_PUSH_CODE = "eventCancelled";
+
+/** `EVENT_CANCELLED_PUSH_CODE` for the restore of a day of a series, which is lost also when the day differs in nothing. */
+const RESTORED_DAY_CANCELLED_PUSH_CODE = "restoredDayCancelled";
+
+const CANCELLED_PUSH_CODES: readonly string[] = [EVENT_CANCELLED_PUSH_CODE, RESTORED_DAY_CANCELLED_PUSH_CODE];
+
+/** Whether the code a pending push carries says that its change is lost with its cancelled Event. */
+export function isCancelledPushCode(code: string | null): boolean {
+  return code !== null && CANCELLED_PUSH_CODES.includes(code);
+}
+
+/** Whether the change of a pending push is the restore of a day of a series, also one lost with its series. */
+export function restoresDay(code: string | null): boolean {
+  return isRestoredDayCode(code) || code === RESTORED_DAY_CANCELLED_PUSH_CODE;
+}
 
 /** The codes of waiting pushes that the member's next applied sync pass queues again. */
-const RESUMED_PUSH_CODES = [...ACCOUNT_PUSH_ERROR_CODES, MEMBER_SUSPENDED_PUSH_CODE, REMOTE_GONE_PUSH_CODE] as const;
+const RESUMED_PUSH_CODES = [
+  ...ACCOUNT_PUSH_ERROR_CODES,
+  ...SERIES_WAITING_PUSH_CODES,
+  MEMBER_SUSPENDED_PUSH_CODE,
+  REMOTE_GONE_PUSH_CODE,
+] as const;
 
 /**
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
  * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding the write is admitted under, `null` for a trash
  * that no source admits; it replaces the binding of an earlier change. Runs in the transaction of the Event's write, or
  * in that of a sync which leaves a waiting change to its push. That one sets `keepAttempts`: what waits is the same
- * change, so the failed attempts of a push that still waits count on, however many passes meet it. Returns the new
- * revision.
+ * change, so the failed attempts of a push that still waits count on, however many passes meet it. `restoresDay`: the
+ * write restored an occurrence of a series from the trash; while it waits, the push of a later change of that day is one
+ * of the restore too, and a push that waits for its series keeps waiting for it, for another binding's calendar from the
+ * start. Returns the new revision.
  */
 export async function recordBoundEventPushIntent(
   client: Queryable,
   eventItemId: string,
   operation: BoundEventPushOperation,
   sourceBindingId: string | null,
-  { keepAttempts = false }: { keepAttempts?: boolean } = {},
+  { keepAttempts = false, restoresDay = false }: { keepAttempts?: boolean; restoresDay?: boolean } = {},
 ): Promise<number> {
   const { rows } = await client.query<{ desired_revision: string }>(
-    `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id) VALUES ($1, $2, $3)
+    `INSERT INTO bound_event_push_state (event_item_id, operation, source_binding_id, last_error_code)
+     VALUES ($1, $2, $3, CASE WHEN $5 THEN $6 END)
      ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET
        operation = EXCLUDED.operation, source_binding_id = EXCLUDED.source_binding_id,
        desired_revision = bound_event_push_state.desired_revision + 1,
        attempts = CASE WHEN $4 AND bound_event_push_state.status = 'pending'
                        THEN bound_event_push_state.attempts ELSE 0 END,
-       last_error_code = CASE WHEN $4 AND bound_event_push_state.status = 'pending'
-                              THEN bound_event_push_state.last_error_code END,
-       status = 'pending', updated_at = now()
+       last_error_code = CASE
+         WHEN $5 THEN $6
+         WHEN bound_event_push_state.status = 'pending' AND bound_event_push_state.last_error_code = $8
+              AND bound_event_push_state.source_binding_id IS DISTINCT FROM EXCLUDED.source_binding_id THEN $9
+         WHEN bound_event_push_state.status = 'pending'
+              AND ($4 OR bound_event_push_state.last_error_code = ANY($7::text[]))
+           THEN bound_event_push_state.last_error_code END,
+       updated_at = CASE
+         WHEN bound_event_push_state.status = 'pending' AND bound_event_push_state.last_error_code = $9
+              AND bound_event_push_state.source_binding_id IS NOT DISTINCT FROM EXCLUDED.source_binding_id
+           THEN bound_event_push_state.updated_at ELSE now() END,
+       status = 'pending'
      RETURNING desired_revision`,
-    [eventItemId, operation, sourceBindingId, keepAttempts],
+    [
+      eventItemId,
+      operation,
+      sourceBindingId,
+      keepAttempts,
+      restoresDay,
+      RESTORED_DAY_PUSH_CODE,
+      SERIES_WAITING_PUSH_CODES,
+      SERIES_READ_PUSH_CODE,
+      SERIES_CHANGED_PUSH_CODE,
+    ],
   );
   const revision = rows[0]?.desired_revision;
   if (revision === undefined) throw new Error("The bound event push upsert returned no row");
@@ -64,16 +116,23 @@ export interface PendingBoundEventPush {
   /** The binding the change was made under. */
   sourceBindingId: string | null;
   desiredRevision: number;
+  /** Whether it is the restore of a day of a series, which the series may leave out. */
+  restoresDay: boolean;
 }
 
 const eventItemIdRow = z.object({ event_item_id: z.uuid() });
 
-const cancelledPushRow = eventItemIdRow.extend({ calendar_item_id: z.uuid(), private_details: z.boolean() });
+const cancelledPushRow = eventItemIdRow.extend({
+  last_error_code: z.string(),
+  calendar_item_id: z.uuid(),
+  private_details: z.boolean(),
+});
 
 const pendingPushRow = z.object({
   operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
   source_binding_id: z.uuid().nullable(),
   desired_revision: z.coerce.number().int(),
+  last_error_code: z.string().nullable(),
 });
 
 /**
@@ -85,7 +144,7 @@ export async function getPendingBoundEventPush(
   eventItemId: string,
 ): Promise<PendingBoundEventPush | null> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT operation, source_binding_id, desired_revision FROM bound_event_push_state
+    `SELECT operation, source_binding_id, desired_revision, last_error_code FROM bound_event_push_state
       WHERE event_item_id = $1 AND status = 'pending'`,
     [eventItemId],
   );
@@ -95,6 +154,7 @@ export async function getPendingBoundEventPush(
     operation: row.operation,
     sourceBindingId: row.source_binding_id,
     desiredRevision: row.desired_revision,
+    restoresDay: isRestoredDayCode(row.last_error_code),
   };
 }
 
@@ -160,6 +220,29 @@ export async function listAccountWaitingBoundEventPushes(
   return rows.map((raw) => eventItemIdRow.parse(raw).event_item_id);
 }
 
+/**
+ * Notes on those of the waiting pushes that wait for their series that a sync pass of its source was applied; returns
+ * how many do. The pass read the calendars from `readSince` on, so a push that has waited for less waits for the next.
+ * So does a day whose series has a change that waits: the pass left the provider's series to the push of that change.
+ */
+export async function markSeriesRead(
+  client: Queryable,
+  eventItemIds: readonly string[],
+  readSince: string,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_push_state p SET last_error_code = $2, updated_at = now()
+      WHERE p.event_item_id = ANY($1::uuid[]) AND p.status = 'pending' AND p.last_error_code = $3
+        AND p.updated_at < $4::timestamptz
+        AND NOT EXISTS (
+          SELECT 1 FROM items i
+            JOIN bound_event_push_state s ON s.tenant_id = i.tenant_id AND s.event_item_id::text = i.properties->>$5
+           WHERE i.tenant_id = p.tenant_id AND i.id = p.event_item_id AND s.status = 'pending')`,
+    [eventItemIds, SERIES_READ_PUSH_CODE, SERIES_CHANGED_PUSH_CODE, readSince, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return result.rowCount ?? 0;
+}
+
 /** Forgets what the provider still needed of the Event; returns the rows deleted, none when it had no change yet. */
 export async function deleteBoundEventPush(client: Queryable, eventItemId: string): Promise<number> {
   const result = await client.query("DELETE FROM bound_event_push_state WHERE event_item_id = $1", [eventItemId]);
@@ -168,7 +251,12 @@ export async function deleteBoundEventPush(client: Queryable, eventItemId: strin
 
 export type BoundEventPushClaim =
   /** `sourceBindingId` is the binding the claimed revision was recorded under. */
-  | { kind: "claimed"; desiredRevision: number; sourceBindingId: string | null; lastErrorCode: string | null }
+  | {
+      kind: "claimed";
+      desiredRevision: number;
+      sourceBindingId: string | null;
+      lastErrorCode: string | null;
+    }
   /** Another push job of the Event holds the lease until `until`. */
   | { kind: "leased"; until: Date }
   /** No pending push. */
@@ -250,7 +338,7 @@ export async function recordBoundEventPushOutcome(
 
 /**
  * Counts a failed attempt of `desiredRevision`, which stays `pending`; returns the attempts so far, or `null` when a
- * newer change was recorded meanwhile.
+ * newer change was recorded meanwhile. The push of a day that waits for its series keeps the code that says so.
  */
 export async function recordBoundEventPushAttemptFailure(
   client: Queryable,
@@ -259,17 +347,60 @@ export async function recordBoundEventPushAttemptFailure(
   errorCode: string,
 ): Promise<number | null> {
   const result = await client.query<{ attempts: number }>(
-    `UPDATE bound_event_push_state SET attempts = attempts + 1, last_error_code = $3, updated_at = now()
+    `UPDATE bound_event_push_state
+        SET attempts = attempts + 1, updated_at = CASE WHEN last_error_code = $5 THEN updated_at ELSE now() END,
+            last_error_code = CASE WHEN last_error_code = ANY($4::text[]) THEN last_error_code ELSE $3 END
       WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'
       RETURNING attempts`,
-    [eventItemId, desiredRevision, errorCode],
+    [eventItemId, desiredRevision, errorCode, SERIES_WAITING_PUSH_CODES, SERIES_CHANGED_PUSH_CODE],
   );
   return (result.rowCount ?? 0) === 0 ? null : (result.rows[0]?.attempts ?? null);
 }
 
 /**
+ * Counts an attempt of `desiredRevision`, a write of one day of a series that the provider refused because the series
+ * changed there. It stays `pending` with a code that says so; returns the attempts since the first refusal, or `null`
+ * when a newer change was recorded meanwhile.
+ */
+export async function recordBoundEventPushRefusal(
+  client: Queryable,
+  eventItemId: string,
+  desiredRevision: number,
+): Promise<number | null> {
+  const result = await client.query<{ attempts: number }>(
+    `UPDATE bound_event_push_state
+        SET attempts = CASE WHEN last_error_code = ANY($3::text[]) THEN attempts + 1 ELSE 1 END,
+            updated_at = CASE WHEN last_error_code = $6 THEN updated_at ELSE now() END,
+            last_error_code = CASE WHEN last_error_code = ANY($4::text[]) THEN $5 ELSE $6 END
+      WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'
+      RETURNING attempts`,
+    [
+      eventItemId,
+      desiredRevision,
+      REFUSED_DAY_PUSH_CODES,
+      RESTORED_DAY_PUSH_CODES,
+      RESTORED_DAY_REFUSED_PUSH_CODE,
+      SERIES_CHANGED_PUSH_CODE,
+    ],
+  );
+  return (result.rowCount ?? 0) === 0 ? null : (result.rows[0]?.attempts ?? null);
+}
+
+/** Starts the count of the refused writes of the days of `seriesEventId` again, for a newer version of it is known. */
+export async function restartBoundSeriesDayAttempts(client: Queryable, seriesEventId: string): Promise<void> {
+  await client.query(
+    `UPDATE bound_event_push_state p SET attempts = 0
+       FROM items i
+      WHERE i.tenant_id = p.tenant_id AND i.id = p.event_item_id AND i.properties->>$2 = $1
+        AND p.status = 'pending' AND p.last_error_code = ANY($3::text[])`,
+    [seriesEventId, EVENT_SERIES_ID_PROPERTY_KEY, REFUSED_DAY_PUSH_CODES],
+  );
+}
+
+/**
  * Leaves `desiredRevision` `pending` until the member's next applied sync pass, with no attempt counted; `false`
- * (nothing written) when a newer change was recorded meanwhile.
+ * (nothing written) when a newer change was recorded meanwhile. The push of a day that waits for its series keeps the
+ * code that says so, which the pass resumes too.
  */
 export async function recordBoundEventPushWait(
   client: Queryable,
@@ -278,47 +409,60 @@ export async function recordBoundEventPushWait(
   code: typeof MEMBER_SUSPENDED_PUSH_CODE | typeof REMOTE_GONE_PUSH_CODE,
 ): Promise<boolean> {
   const result = await client.query(
-    `UPDATE bound_event_push_state SET last_error_code = $3, updated_at = now()
+    `UPDATE bound_event_push_state
+        SET last_error_code = CASE WHEN last_error_code = ANY($4::text[]) THEN last_error_code ELSE $3 END,
+            updated_at = CASE WHEN last_error_code = $5 THEN updated_at ELSE now() END
       WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'`,
-    [eventItemId, desiredRevision, code],
+    [eventItemId, desiredRevision, code, SERIES_WAITING_PUSH_CODES, SERIES_CHANGED_PUSH_CODE],
   );
   return (result.rowCount ?? 0) > 0;
 }
 
 /**
  * Leaves the Event's pending change, made under the binding, to the push that tells that it is lost, as a new revision,
- * so that a push that runs now does not end it. `false` without such a change. The caller holds the Event's row.
+ * so that a push that runs now does not end it. `null` without such a change. The caller holds the Event's row.
  */
 export async function recordBoundEventPushCancelled(
   client: Queryable,
   eventItemId: string,
   sourceBindingId: string,
-): Promise<boolean> {
-  const result = await client.query(
+): Promise<{ restoresDay: boolean } | null> {
+  const { rows, rowCount } = await client.query<{ last_error_code: string }>(
     `UPDATE bound_event_push_state
-        SET desired_revision = desired_revision + 1, last_error_code = $3, updated_at = now()
-      WHERE event_item_id = $1 AND source_binding_id = $2 AND operation = 'update' AND status = 'pending'`,
-    [eventItemId, sourceBindingId, EVENT_CANCELLED_PUSH_CODE],
+        SET desired_revision = desired_revision + 1, updated_at = now(),
+            last_error_code = CASE WHEN last_error_code = ANY($4::text[]) THEN $5 ELSE $3 END
+      WHERE event_item_id = $1 AND source_binding_id = $2 AND operation = 'update' AND status = 'pending'
+      RETURNING last_error_code`,
+    [
+      eventItemId,
+      sourceBindingId,
+      EVENT_CANCELLED_PUSH_CODE,
+      [...RESTORED_DAY_PUSH_CODES, RESTORED_DAY_CANCELLED_PUSH_CODE],
+      RESTORED_DAY_CANCELLED_PUSH_CODE,
+    ],
   );
-  return (result.rowCount ?? 0) > 0;
+  const row = rows[0];
+  return rowCount === 0 || row === undefined ? null : { restoresDay: restoresDay(row.last_error_code) };
 }
 
 /**
- * The Events among `eventItemIds` whose lost change, made under a binding of the member, waits to be told, each with the
- * calendar it was for.
+ * The Events among `eventItemIds`, and the occurrence items of the series among them, whose lost change, made under a
+ * binding of the member, waits to be told, each with the calendar it was for.
  */
 export async function listCancelledBoundEventPushes(
   client: Queryable,
   userId: string,
   eventItemIds: readonly string[],
-): Promise<{ eventItemId: string; calendarItemId: string; privateDetails: boolean }[]> {
+): Promise<{ eventItemId: string; calendarItemId: string; privateDetails: boolean; restoresDay: boolean }[]> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT p.event_item_id, b.calendar_item_id, b.private_details
+    `SELECT p.event_item_id, p.last_error_code, b.calendar_item_id, b.private_details
        FROM bound_event_push_state p
        JOIN space_event_bindings b ON b.tenant_id = p.tenant_id AND b.id = p.source_binding_id
-      WHERE p.event_item_id = ANY($1::uuid[]) AND p.status = 'pending' AND p.last_error_code = $2 AND b.user_id = $3
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+      WHERE (p.event_item_id = ANY($1::uuid[]) OR i.properties->>$4 = ANY($1::text[]))
+        AND p.status = 'pending' AND p.last_error_code = ANY($2::text[]) AND b.user_id = $3
       ORDER BY p.event_item_id`,
-    [eventItemIds, EVENT_CANCELLED_PUSH_CODE, userId],
+    [eventItemIds, CANCELLED_PUSH_CODES, userId, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   return rows.map((raw) => {
     const row = cancelledPushRow.parse(raw);
@@ -326,6 +470,7 @@ export async function listCancelledBoundEventPushes(
       eventItemId: row.event_item_id,
       calendarItemId: row.calendar_item_id,
       privateDetails: row.private_details,
+      restoresDay: restoresDay(row.last_error_code),
     };
   });
 }

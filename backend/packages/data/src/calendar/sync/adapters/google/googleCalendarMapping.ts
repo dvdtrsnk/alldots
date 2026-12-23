@@ -1,5 +1,6 @@
 // Google Calendar v3 resources as the calendar sync's payload, and Event fields as a Google event body. Google times
 // are instants with the zone they were entered in (or days for an all-day Event); Events store wall clock in a zone.
+import { isDeepStrictEqual } from "node:util";
 import { DateTime, IANAZone } from "luxon";
 import { z } from "zod";
 import { formatLocalStart } from "../../../syncedEventFields.js";
@@ -252,6 +253,42 @@ export function googleRemoteEvent(
     selfStatus: (event.attendees ?? []).find((attendee) => attendee.self === true)?.responseStatus ?? null,
     guestsCanInviteOthers: event.guestsCanInviteOthers ?? null,
   };
+}
+
+/** How long a timed event takes, whatever the clocks do meanwhile; `null` for any other. */
+function elapsedMs({ start, end }: GoogleEvent, zone: string | null): number | null {
+  if (zone === null || start?.dateTime === undefined || end?.dateTime === undefined) return null;
+  const [from, to] = [instantIn(start.dateTime, zone), instantIn(end.dateTime, zone)];
+  return from === null || to === null ? null : to.toMillis() - from.toMillis();
+}
+
+/** Whether an instance of `master` still has the series' content on its own day, in everything a write of it sends. */
+export function hasSeriesContent(instance: GoogleEvent, master: GoogleEvent): boolean {
+  const { originalStartTime } = instance;
+  const context = { zone: validZone(master.start?.timeZone), defaultReminders: [] };
+  const schedule = googleSchedule(master, context);
+  if (originalStartTime === undefined || instance.start === undefined || schedule === null) return false;
+  const series = seriesOf(schedule);
+  if (googleLocalStart(instance.start, series) !== googleLocalStart(originalStartTime, series)) return false;
+  // Read in the series' zone, whichever Google gives the instance in.
+  const start = context.zone === null ? instance.start : { ...instance.start, timeZone: context.zone };
+  const own = googleSchedule({ ...instance, start }, context);
+  if (own === null || (own.timeFrom === null) !== (schedule.timeFrom === null)) return false;
+  // Across a clock change either the end's wall clock or the length can differ, though nobody changed the instance.
+  const length = elapsedMs(instance, context.zone);
+  const isSameLength = length !== null && length === elapsedMs(master, context.zone);
+  const contentOf = (event: GoogleEvent, { date, endDate, timeTo }: Schedule) => ({
+    name: event.summary ?? null,
+    place: event.location ?? null,
+    description: event.description ?? null,
+    url: event.source?.url ?? null,
+    usesDefaultAlert: event.reminders?.useDefault !== false,
+    alertMinutes: firstPopupMinutes(event.reminders?.overrides),
+    end: isSameLength
+      ? null
+      : { timeTo, days: DateTime.fromISO(endDate ?? date).diff(DateTime.fromISO(date), "days").days },
+  });
+  return isDeepStrictEqual(contentOf(instance, own), contentOf(master, schedule));
 }
 
 function icalDay(date: string): string {
