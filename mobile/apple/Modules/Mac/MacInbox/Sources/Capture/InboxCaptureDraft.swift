@@ -22,7 +22,8 @@ final class InboxCaptureDraft: ObservableObject {
     @Published var focusRequests = 0
     /// A request to send what is written, from the menu bar.
     @Published var sendRequests = 0
-    /// A file that came while a capture was on its way and belongs to the next one.
+    /// A file that came while a capture was on its way and belongs to the next one. A refused capture keeps its own
+    /// file until it goes through or the person takes that file off.
     @Published var waitingFile: CaptureFile?
 
     // MARK: - Properties
@@ -39,9 +40,12 @@ final class InboxCaptureDraft: ObservableObject {
         notice = nil
     }
 
-    /// The capture went through: its text goes, and what was typed since stays.
+    /// The capture went through: what is left of its text goes, and what was typed since, also in the middle, stays.
     func captured() {
-        text = text.hasPrefix(submitted) ? String(text.dropFirst(submitted.count)) : text
+        let start = zip(text, submitted).prefix { $0 == $1 }.count
+        let end = zip(text.reversed(), submitted.reversed()).prefix { $0 == $1 }.count
+        let kept = min(end, min(text.count, submitted.count) - start)
+        text = String(text.dropFirst(start).dropLast(kept))
         submitted = ""
         notice = .captured
     }

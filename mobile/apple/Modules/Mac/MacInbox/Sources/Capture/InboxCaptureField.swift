@@ -58,7 +58,16 @@ private extension InboxCaptureField {
     var field: some View {
         VStack(alignment: .leading, spacing: MacMetrics.Spacing.small) {
             text
-            if let attachment = capture.state.attachment { chip(attachment) }
+            if let attachment = capture.state.attachment {
+                chip(attachment.filename, mimeType: attachment.mimeType, byteSize: attachment.byteSize) {
+                    capture.send(.removeAttachment)
+                    draft.attachWaiting(to: capture)
+                }
+                .disabled(capture.state.sending)
+            }
+            if let file = draft.waitingFile {
+                chip(file.filename, mimeType: file.mimeType, byteSize: file.byteSize) { draft.waitingFile = nil }
+            }
             HStack(spacing: 2) {
                 typeMenu
                 attachMenu
@@ -163,15 +172,19 @@ private extension InboxCaptureField {
         }
     }
 
-    func chip(_ attachment: InboxCaptureAttachment) -> some View {
+    func chip(
+        _ filename: String,
+        mimeType: String,
+        byteSize: Int,
+        remove: @escaping () -> Void
+    ) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: attachment.mimeType.hasPrefix("image/") ? "photo" : "doc").foregroundStyle(.secondary)
-            Text(verbatim: attachment.filename).lineLimit(1).truncationMode(.middle).help(attachment.filename)
-            Text(Int64(attachment.byteSize), format: .byteCount(style: .file)).foregroundStyle(.secondary).fixedSize()
-            Button { capture.send(.removeAttachment) } label: { Image(systemName: "xmark.circle.fill") }
+            Image(systemName: mimeType.hasPrefix("image/") ? "photo" : "doc").foregroundStyle(.secondary)
+            Text(verbatim: filename).lineLimit(1).truncationMode(.middle).help(filename)
+            Text(Int64(byteSize), format: .byteCount(style: .file)).foregroundStyle(.secondary).fixedSize()
+            Button(action: remove) { Image(systemName: "xmark.circle.fill") }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .disabled(capture.state.sending)
                 .macHelp(Text("inbox.capture.remove", bundle: .module))
                 .accessibilityIdentifier(MacInboxIdentifiers.captureRemove)
         }
@@ -223,6 +236,7 @@ private extension InboxCaptureField {
             .submit(text: draft.text, day: IsoDay.string(from: .now), time: ClockTime.string(from: .now)),
             keepingWhile: \.sending
         )
+        if draft.waitingFile != nil { draft.attachWaitingOnceSent(to: capture) }
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
@@ -292,28 +306,35 @@ extension InboxCaptureDraft {
     /// Attaches `file` to what is being written. The end of a capture on its way clears the attachment, so the file
     /// waits for it.
     func attach(_ file: CaptureFile, to capture: InboxCaptureStore) {
+        guard capture.currentState.sending else { return capture.attach(file) }
         let isWaiting = waitingFile != nil
         waitingFile = file
-        guard capture.currentState.sending else { return attachWaiting(to: capture) }
-        guard !isWaiting else { return }
+        if !isWaiting { attachWaitingOnceSent(to: capture) }
+    }
+
+    /// Attaches the file that waits, unless a capture on its way or one that was refused has its own.
+    func attachWaiting(to capture: InboxCaptureStore) {
+        guard let file = waitingFile, !capture.currentState.sending, capture.currentState.attachment == nil else {
+            return
+        }
+        waitingFile = nil
+        capture.attach(file)
+    }
+
+    func attachWaitingOnceSent(to capture: InboxCaptureStore) {
         Task {
             await capture.wait(while: \.sending)
             attachWaiting(to: capture)
         }
     }
-
-    /// Attaches the file that waits for the end of a capture, once that ended.
-    func attachWaiting(to capture: InboxCaptureStore) {
-        guard let file = waitingFile, !capture.currentState.sending else { return }
-        waitingFile = nil
-        capture.send(
-            .attach(filename: file.filename, mimeType: file.mimeType, base64: file.base64, source: file.source)
-        )
-    }
 }
 
-// MARK: - Waiting
+// MARK: - Store
 extension InboxCaptureStore {
+
+    func attach(_ file: CaptureFile) {
+        send(.attach(filename: file.filename, mimeType: file.mimeType, base64: file.base64, source: file.source))
+    }
 
     /// Returns once `isBusy` ended or the task was cancelled. It asks the model, because nobody updates `state` once
     /// the page is gone.

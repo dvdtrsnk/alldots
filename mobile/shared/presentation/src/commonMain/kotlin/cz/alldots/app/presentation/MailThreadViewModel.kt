@@ -152,13 +152,14 @@ class MailThreadViewModel internal constructor(
         update { it.copy(flagged = !flagged) }
         viewModelScope.launch {
             // The flag shows at once, so it is written also when the thread is closed right after.
-            val result = withContext(NonCancellable) { mailWrite { mail.setFlagged(threadId, flagged = !flagged) } }
+            val result = withContext(NonCancellable) {
+                val result = mailWrite { mail.setFlagged(threadId, flagged = !flagged) }
+                if (result is MailWrite.Done) undo?.flagged(listOf(threadId), flagged = !flagged)
+                result
+            }
             ensureActive()
             when (result) {
-                is MailWrite.Done -> {
-                    update { it.copy(flagged = result.value) }
-                    undo?.flagged(listOf(threadId), flagged = !flagged)
-                }
+                is MailWrite.Done -> update { it.copy(flagged = result.value) }
                 is MailWrite.Failed -> update {
                     it.copy(flagged = flagged, actionFailed = true, actionRefusal = result.refusal)
                 }

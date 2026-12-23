@@ -19,6 +19,13 @@ final class CaptureFileTests: XCTestCase {
         ))
     }
 
+    func testAFileKnowsItsSize() {
+        for size in 0...4 {
+            let text = Data(repeating: 1, count: size).base64EncodedString()
+            XCTAssertEqual(CaptureFile(filename: "", mimeType: "", base64: text, source: .files).byteSize, size)
+        }
+    }
+
     func testAFileTheServerWouldRefuseIsNotAttached() async throws {
         let url = try write(Data("text".utf8), named: "poznámka.txt")
         await assertProblem(.unsupported, reading: url)

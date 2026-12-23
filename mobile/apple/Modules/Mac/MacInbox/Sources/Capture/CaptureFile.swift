@@ -23,6 +23,9 @@ struct CaptureFile: Equatable, Sendable {
     let base64: String
     let source: InboxCaptureSource
 
+    /// The size of the file itself, whose every three bytes are four characters of the text.
+    var byteSize: Int { base64.utf8.count / 4 * 3 - base64.utf8.suffix(2).count { $0 == UInt8(ascii: "=") } }
+
     // MARK: - Types
     /// The files an Inbox item takes, and pictures of any type, which are attached as one the server keeps.
     static let acceptedTypes: [UTType] = InboxAttachmentTypes.mimeTypes.compactMap { UTType(mimeType: $0) } + [.image]

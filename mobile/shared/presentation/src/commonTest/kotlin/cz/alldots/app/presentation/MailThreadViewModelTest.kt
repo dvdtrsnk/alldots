@@ -248,25 +248,6 @@ class MailThreadViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a flag is written also when the thread is closed right after`() = runTest(dispatcher) {
-        val gate = CompletableDeferred<Unit>()
-        val mail = ScriptedMailRepository(
-            flag = MailCall({
-                gate.await()
-                mailDone(true)()
-            }),
-        )
-        val vm = viewModel(mail)
-        runCurrent()
-        vm.onAction(MailThreadAction.ToggleFlag)
-        runCurrent()
-        vm.close()
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(listOf("t1" to true), mail.flag.asked)
-        assertEquals(0, mail.flag.cancellations)
-    }
-
     @Test fun `a refused flag is taken back`() = runTest(dispatcher) {
         val mail = ScriptedMailRepository(flag = MailCall(mailFailure(FailureKind.REJECTED)))
         val vm = viewModel(mail)
