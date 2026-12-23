@@ -24,12 +24,17 @@ extension InvitationItem {
 
     /// The day and the time, `pá 23. 10. · 19:00–22:00`.
     var when: String? {
-        InvitationDates.when(
+        if allDay {
+            return InvitationDates.allDay(
+                firstDay: firstDay,
+                lastDay: lastDay,
+                allDayText: String(localized: "invitations.allDay", table: "Sheets", bundle: .module)
+            )
+        }
+        return InvitationDates.when(
             startsAt: startsAt,
             endsAt: endsAt,
-            timeZone: timeZone,
-            allDay: allDay,
-            allDayText: String(localized: "invitations.allDay", table: "Sheets", bundle: .module)
+            timeZone: timeZone
         )
     }
 

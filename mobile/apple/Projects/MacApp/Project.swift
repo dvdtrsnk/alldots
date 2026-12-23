@@ -81,6 +81,8 @@ let project = Project(
                 .project(target: "MacKit", path: "../../Modules/Mac/MacKit"),
                 .project(target: "MacShell", path: "../../Modules/Mac/MacShell"),
                 .project(target: "MacNotes", path: "../../Modules/Mac/MacNotes"),
+                .project(target: "MacJournal", path: "../../Modules/Mac/MacJournal"),
+                .project(target: "MacCalendar", path: "../../Modules/Mac/MacCalendar"),
                 .project(target: "MacMail", path: "../../Modules/Mac/MacMail"),
                 .project(target: "MacInbox", path: "../../Modules/Mac/MacInbox"),
                 .project(target: "MacSettings", path: "../../Modules/Mac/MacSettings"),

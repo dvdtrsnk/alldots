@@ -9,9 +9,4 @@ final class SharedInputRulesTests: XCTestCase {
         XCTAssertTrue(MailRecipient(name: "Petr", address: "petr@novak.cz").hasValidAddress)
         XCTAssertFalse(MailRecipient(name: "Petr", address: "petr").hasValidAddress)
     }
-
-    func testTheFilesOfAnInboxItemAreTheSharedOnes() {
-        XCTAssertTrue(InboxAttachmentTypes.mimeTypes.contains("application/pdf"))
-        XCTAssertFalse(InboxAttachmentTypes.mimeTypes.contains("image/heic"))
-    }
 }

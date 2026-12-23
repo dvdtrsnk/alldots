@@ -94,6 +94,12 @@ class ItemDetailsViewModel internal constructor(
     private val writes = Mutex()
     private var pendingWrites = 0
 
+    /** Grows with every write as it begins and as it is stored; an item read across that is older than the sheet's. */
+    private var revision = 0
+
+    /** Whether anything the sheet sent is still on its way. */
+    private val saving: Boolean get() = pendingWrites > 0 || meeting?.saving == true
+
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: ItemChange? = null
     private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
@@ -209,6 +215,7 @@ class ItemDetailsViewModel internal constructor(
     private fun load(silent: Boolean) {
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = ItemDetailsPhase.LOADING, failure = null) }
+        val asOf = revision
         loadJob = viewModelScope.launch {
             val result = try {
                 // The item's own id, once a write stored an occurrence of a series under one.
@@ -219,7 +226,7 @@ class ItemDetailsViewModel internal constructor(
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             ensureActive()
-            if (silent && pendingWrites > 0) return@launch
+            if (asOf != revision || silent && pendingWrites > 0) return@launch
             when (result) {
                 is RepositoryResult.Failure -> update {
                     if (silent) {
@@ -239,15 +246,19 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
-    /** Reads the item again after a change elsewhere; an answer that comes back while the sheet writes is dropped. */
+    /**
+     * Reads the item again after a change elsewhere; an answer the sheet wrote past meanwhile is dropped, and only the
+     * attendance, which no write of the item brings, is read again.
+     */
     private fun reread() {
         if (pendingWrites > 0) return
         loadJob?.cancel()
+        val asOf = revision
         loadJob = viewModelScope.launch {
             val result = guardedLoad()
             ensureActive()
-            if (pendingWrites > 0) return@launch
             when {
+                asOf != revision -> meeting?.load()
                 result is RepositoryResult.Content -> {
                     item = result.value
                     publish()
@@ -273,6 +284,7 @@ class ItemDetailsViewModel internal constructor(
     ) {
         item = current.applied(change)
         pendingWrites += 1
+        revision += 1
         publish(asking = asking)
         val shown = current.calendarEdit(change, following)
         shown?.let { dependencies.calendar.edited(CalendarItemEditStep.Made(it)) }
@@ -309,7 +321,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
-                            update { it.copy(notice = Failed(result.kind), saving = pendingWrites > 0) }
+                            update { it.copy(notice = Failed(result.kind), saving = saving) }
                             load(silent = true)
                         }
                     }
@@ -335,6 +347,7 @@ class ItemDetailsViewModel internal constructor(
      */
     private fun accept(written: WorkItem) {
         val latest = item
+        revision += 1
         item = if (pendingWrites == 0 || latest == null) {
             written
         } else {
@@ -347,6 +360,9 @@ class ItemDetailsViewModel internal constructor(
 
     private fun delete(undoable: Boolean, operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
         val current = item ?: return
+        pendingWrites += 1
+        revision += 1
+        update { it.copy(saving = true) }
         viewModelScope.launch {
             val result = try {
                 operation(current)
@@ -356,13 +372,19 @@ class ItemDetailsViewModel internal constructor(
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             ensureActive()
+            pendingWrites -= 1
+            update { it.copy(saving = saving) }
             when (result) {
                 is RepositoryResult.Content -> {
                     if (undoable) dependencies.undo.deleted(current)
                     dependencies.changes.announce()
                     emit(ItemDetailsEffect.Deleted)
                 }
-                is RepositoryResult.Failure -> update { it.copy(notice = Failed(result.kind)) }
+                is RepositoryResult.Failure -> {
+                    update { it.copy(notice = Failed(result.kind)) }
+                    // A write refused while the deletion was on its way left the reading to it.
+                    if (pendingWrites == 0) load(silent = true)
+                }
             }
         }
     }
@@ -420,7 +442,7 @@ class ItemDetailsViewModel internal constructor(
                 parent = current.parent,
                 canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
                 subtasks = subtasks?.shown.orEmpty(),
-                saving = pendingWrites > 0,
+                saving = saving,
             )
         }
     }

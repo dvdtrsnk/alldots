@@ -43,7 +43,9 @@ public enum InvitationReply: Equatable, Sendable {
     case acknowledge
 }
 
-/// One invitation. `startsAt` and `endsAt` are ISO instants, `timeZone` the zone to show them in.
+/// One invitation. `startsAt` and `endsAt` are ISO instants, `timeZone` the zone to show them in. An all-day one takes
+/// place from `firstDay` to `lastDay` (`YYYY-MM-DD`, the same for a single day) in every zone; both are `nil` for a
+/// timed one.
 public struct InvitationItem: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -56,6 +58,8 @@ public struct InvitationItem: Equatable, Sendable, Identifiable {
     public let allDay: Bool
     public let place: String?
     public let organizerName: String?
+    public let firstDay: String?
+    public let lastDay: String?
 
     public init(
         id: String,
@@ -67,7 +71,9 @@ public struct InvitationItem: Equatable, Sendable, Identifiable {
         timeZone: String? = nil,
         allDay: Bool = false,
         place: String? = nil,
-        organizerName: String? = nil
+        organizerName: String? = nil,
+        firstDay: String? = nil,
+        lastDay: String? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -79,6 +85,8 @@ public struct InvitationItem: Equatable, Sendable, Identifiable {
         self.allDay = allDay
         self.place = place
         self.organizerName = organizerName
+        self.firstDay = firstDay
+        self.lastDay = lastDay
     }
 }
 
