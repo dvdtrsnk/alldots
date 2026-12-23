@@ -190,7 +190,7 @@ final class InboxReadingTests: XCTestCase {
         }
         disk.result = .failure(.unreadable)
         try await eventually { closed == nil }
-        XCTAssertFalse(work.hasWork)
+        XCTAssertTrue(work.hasWork, "Quitting asks, as nobody was told")
         let next = InboxDesk(models: models, work: work)
         XCTAssertEqual(next.writing.fileProblem, .unreadable)
         XCTAssertFalse(next.writing.isChanging("i"))
@@ -214,6 +214,11 @@ final class InboxReadingTests: XCTestCase {
         let mayQuit = await quitting.value
         XCTAssertFalse(mayQuit)
         XCTAssertEqual(questions, 1)
+
+        let asksAgain = await work.finish()
+        XCTAssertFalse(asksAgain, "Also when nothing is under way any more")
+        desk.writing.fileProblem = nil
+        XCTAssertFalse(work.hasWork)
     }
 
     func testAFileReadAfterItsSessionEndedIsNotAttached() async throws {

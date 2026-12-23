@@ -52,6 +52,9 @@ final class InboxWriting: ObservableObject {
     /// Whether a change of a captured item did not go through, which the person has not read yet.
     var isChangeRefused: Bool { changeFailure != nil || fileProblem != nil }
 
+    /// Whether quitting would lose something: what is not sent, or a refused change the person does not know of.
+    var isLostByQuitting: Bool { !isEmpty || isChangeRefused }
+
     /// Whether a capture or a change of a captured item is on its way. A file that is read for an item is a change.
     var isSending: Bool {
         capture.currentState.sending || !capture.currentState.changing.isEmpty || !changes.isEmpty

@@ -58,6 +58,12 @@ final class InboxWork {
     }
 
     // MARK: - Private
+    /// Whether something waits for the person: a text or a file that is not sent, or a change that was refused.
+    private var isLeftOrRefused: Bool {
+        left.contains(where: \.isLostByQuitting)
+            || desks.values.contains { $0.isEditRefused || $0.writing.isLostByQuitting }
+    }
+
     private func isKept(_ writing: InboxWriting, beside desk: InboxDesk) -> Bool {
         left.contains { $0 === writing } || desks.values.contains { $0 !== desk && $0.writing === writing }
     }
@@ -84,7 +90,7 @@ final class InboxWork {
 extension InboxWork: MacWorkKeeping {
 
     var hasWork: Bool {
-        left.contains { !$0.isEmpty } || desks.values.contains { $0.hasUnsaved || !$0.writing.isEmpty }
+        isLeftOrRefused || desks.values.contains(where: \.hasUnsaved)
     }
 
     func finish() async -> Bool {
@@ -93,11 +99,8 @@ extension InboxWork: MacWorkKeeping {
         for desk in unsaved { await settle(desk) }
         // A capture that ended just now may not have been told to its page, or to the end of a closed one.
         (left + desks.values.map(\.writing)).forEach { $0.followCapture() }
-        let isSaved = unsaved.allSatisfy {
-            !$0.isSaving && !$0.isEditRefused && !$0.writing.isChangeRefused
-        }
-        let isSent = left.allSatisfy(\.isEmpty) && desks.values.allSatisfy(\.writing.isEmpty)
-        return isSaved && isSent || confirmsLoss()
+        let isSaved = unsaved.allSatisfy { !$0.isSaving }
+        return isSaved && !isLeftOrRefused || confirmsLoss()
     }
 
     func sessionEnded() {
