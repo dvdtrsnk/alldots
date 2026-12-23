@@ -90,6 +90,29 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertNil(model.creating)
     }
 
+    func testTheQuestionAboutADraftIsAnsweredByItsButtonsAndClosesWhenNothingAsksAnyLonger() async throws {
+        let model = try await show()
+        for isKept in [true, false] {
+            model.create(.project())
+            model.creating?.holdsDraft(true)
+            model.endCreate()
+            try await wait { window.attachedSheet != nil }
+            let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }.filter { $0.action != nil }
+            try XCTUnwrap(buttons.first { $0.hasDestructiveAction != isKept }).performClick(nil)
+            try await wait { !model.isDiscarding && window.attachedSheet == nil }
+            XCTAssertEqual(model.creating != nil, isKept)
+        }
+        model.create(.project())
+        let creation = try XCTUnwrap(model.creating)
+        creation.holdsDraft(true)
+        model.endCreate()
+        try await wait { window.attachedSheet != nil }
+        // The panel finished by itself, as when what it was saving is saved.
+        model.endCreate(creation)
+        try await wait { window.attachedSheet == nil }
+        XCTAssertNil(model.creating)
+    }
+
     func testAWindowEndsItsChoiceOfAParentHoweverItClosesAndLosesItToAnotherWindow() async throws {
         let projects = ScriptedCollectionScreenModel(state: CollectionState())
         let model = try await show { $0.collection = { _ in projects } }
@@ -132,12 +155,7 @@ final class MacShellViewTests: XCTestCase {
     }
 
     private var probe: MacDraftProbe.ProbeView? {
-        var views = window.contentView.map { [$0] } ?? []
-        while let view = views.popLast() {
-            if let probe = view as? MacDraftProbe.ProbeView { return probe }
-            views += view.subviews
-        }
-        return nil
+        views(in: window).lazy.compactMap { $0 as? MacDraftProbe.ProbeView }.first
     }
 
     private func key(_ code: UInt16) throws -> NSEvent {
@@ -185,11 +203,16 @@ final class MacShellViewTests: XCTestCase {
     }
 
     private var fields: [NSTextField] {
-        var views = window.contentView.map { [$0] } ?? []
-        var found: [NSTextField] = []
-        while let view = views.popLast() {
-            if let field = view as? NSTextField, field.isEditable { found.append(field) }
-            views += view.subviews
+        views(in: window).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+    }
+
+    /// Every view of the window, the last ones of each view first.
+    private func views(in window: NSWindow?) -> [NSView] {
+        var waiting = window?.contentView.map { [$0] } ?? []
+        var found: [NSView] = []
+        while let view = waiting.popLast() {
+            found.append(view)
+            waiting += view.subviews
         }
         return found
     }
