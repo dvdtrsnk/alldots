@@ -84,28 +84,16 @@ final class MacNotifications {
 
     func signedIn(as user: SessionUser) {
         isSignedIn = true
-        let account = "\(user.serverUrl)|\(user.email.lowercased())"
-        let isAnother = defaults.string(forKey: Self.ownerKey).map { $0 != account } ?? false
-        defaults.set(account, forKey: Self.ownerKey)
-        guard isAnother else { return }
-        // The run in progress belongs to the person before; what they left goes before anything is planned.
-        let ended = stop()
-        running = Task {
-            await ended?.value
-            await removeEverything()
-            running = nil
-            reconcile()
-        }
+        let isAnother = defaults.string(forKey: Self.ownerKey).map { $0 != user.account } ?? false
+        defaults.set(user.account, forKey: Self.ownerKey)
+        if isAnother { forgetPerson() }
     }
 
     /// Nobody is signed in: the reminders, the shown notifications and the number go, and so does the device's copy of
     /// the person's preferences.
     func signedOut() async {
         isSignedIn = false
-        let ended = stop()
-        await ended?.value
-        await removeEverything()
-        defaults.removeObject(forKey: Self.ownerKey)
+        await forgetPerson().value
     }
 
     /// Asks for the permission to notify when the person has not been asked, so the reminders that are on by default
@@ -145,6 +133,23 @@ private extension MacNotifications {
         defer { running = nil }
         running?.cancel()
         return running
+    }
+
+    /// Removes what the person before left, once the run in progress, which is theirs, ended. It counts as a run
+    /// itself, so nothing is planned meanwhile; whoever is signed in at its end gets their plan.
+    @discardableResult
+    func forgetPerson() -> Task<Void, Never> {
+        let ended = stop()
+        let removal = Task {
+            await ended?.value
+            await removeEverything()
+            // Another person came or left meanwhile, and their removal waits for this one.
+            guard !Task.isCancelled else { return }
+            running = nil
+            if isSignedIn { reconcile() } else { defaults.removeObject(forKey: Self.ownerKey) }
+        }
+        running = removal
+        return removal
     }
 
     func removeEverything() async {

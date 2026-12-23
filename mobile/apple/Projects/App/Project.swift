@@ -152,10 +152,10 @@ let project = Project(
         // modules.
         .target(
             name: "\(app)UITests",
-            destinations: [.iPhone, .iPad],
+            destinations: AlldotsProject.Platform.iOS.destinations,
             product: .uiTests,
             bundleId: "\(ProjectConfiguration.appleBundleId).\(app)UITests",
-            deploymentTargets: .iOS(ProjectConfiguration.iosMinimum),
+            deploymentTargets: AlldotsProject.Platform.iOS.deploymentTargets,
             // The bundle carries the app's version and build, which the About sheet shows.
             infoPlist: .extendingDefault(with: [
                 "CFBundleShortVersionString": "$(MARKETING_VERSION)",

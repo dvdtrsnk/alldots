@@ -11,12 +11,12 @@ final class MacMainMenu: NSObject {
 
     // MARK: - Properties
     let menu = NSMenu()
-    private let windows: MacWindows
-    private let composition: MacAppComposition
+    let windows: MacWindows
+    let composition: MacAppComposition
     private var observations: Set<AnyCancellable> = []
     /// The keys the commands of the page took.
-    private var taken: Set<MacShortcut> = []
-    private var keys: Any?
+    private(set) var taken: Set<MacShortcut> = []
+    var keys: Any?
     private var shortcuts: MacShortcutsWindow?
     private lazy var turn = MacMenuTurn(menu: menu) { [weak self] in self?.build() }
 
@@ -248,6 +248,14 @@ private extension MacMainMenu {
 
     func canStep(_ steps: Int) -> Bool { window?.canStepPeek(steps) ?? false }
 
+    /// What the context menu of a tab offers, for the tab in front.
+    var tabCommands: NSMenuItem {
+        let title = String(localized: "menu.window.tab")
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.submenu = MacTabCommand.menu(window?.activeTabCommands ?? [], title: title)
+        return item
+    }
+
     var windowMenu: NSMenu {
         submenu(String(localized: "menu.window"), [
             standard("menu.window.minimize", #selector(NSWindow.performMiniaturize(_:)), MacShortcut("m")),
@@ -255,6 +263,7 @@ private extension MacMainMenu {
             .separator(),
             tab("menu.window.nextTab", MacShortcut("]", [.command, .shift])) { $0.selectTab(steps: 1) },
             tab("menu.window.previousTab", MacShortcut("[", [.command, .shift])) { $0.selectTab(steps: -1) },
+            tabCommands,
             .separator(),
             standard("menu.window.front", #selector(NSApplication.arrangeInFront(_:)))
         ])
@@ -326,63 +335,6 @@ private extension MacMainMenu {
         let window = shortcuts ?? MacShortcutsWindow()
         shortcuts = window
         window.show(menu)
-    }
-}
-
-// MARK: - Keys by place
-private extension MacMainMenu {
-
-    /// The shortcuts whose characters a Czech or another national keyboard has elsewhere or only with Shift, by the
-    /// place of the key: the digits, the brackets, the backslash, plus and minus. ⌃Tab is read here because a menu
-    /// item shows only one of the two ways to the next tab.
-    func followKeysByPlace() {
-        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            MainActor.assumeIsolated { self?.takes(event) ?? false } ? nil : event
-        }
-    }
-
-    func takes(_ event: NSEvent) -> Bool {
-        guard let model = windows.keyModel, !model.isCovered else { return false }
-        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        if event.keyCode == 48, flags == .control || flags == [.control, .shift] {
-            model.selectTab(steps: flags.contains(.shift) ? -1 : 1)
-            return true
-        }
-        guard flags == .command || flags == [.command, .shift], let key = Self.places[event.keyCode],
-              !taken.contains(MacShortcut(key, flags))
-        else { return false }
-        return flags == .command ? press(key, model) : pressShifted(key, model)
-    }
-
-    static var places: [UInt16: String] {
-        [
-            18: "1", 19: "2", 20: "3", 21: "4", 23: "5", 22: "6", 26: "7", 28: "8", 25: "9", 29: "0", 33: "[",
-            30: "]", 42: "\\", 24: "+", 27: "-"
-        ]
-    }
-
-    func press(_ key: String, _ model: MacWindowModel) -> Bool {
-        let preferences = composition.preferences
-        switch key {
-        case "[": model.goBack()
-        case "]": model.goForward()
-        case "\\": preferences.isSidebarHidden.toggle()
-        case "+": preferences.zoomIn()
-        case "-": preferences.zoomOut()
-        case "0": preferences.zoomReset()
-        default: Int(key).map(model.selectTab(number:))
-        }
-        return true
-    }
-
-    func pressShifted(_ key: String, _ model: MacWindowModel) -> Bool {
-        switch key {
-        case "[": model.selectTab(steps: -1)
-        case "]": model.selectTab(steps: 1)
-        case "+": composition.preferences.zoomIn()
-        default: return false
-        }
-        return true
     }
 }
 

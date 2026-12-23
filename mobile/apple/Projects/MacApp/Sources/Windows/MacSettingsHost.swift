@@ -38,7 +38,7 @@ struct MacSettingsHost: View {
 
 /// The shell of the Settings window: a page of the settings opens in it, every other page in a main window.
 @MainActor
-final class MacSettingsNavigation: MacNavigating {
+final class MacSettingsNavigation {
 
     // MARK: - Dependencies
     private weak var windows: MacWindows?
@@ -47,8 +47,11 @@ final class MacSettingsNavigation: MacNavigating {
     init(windows: MacWindows) {
         self.windows = windows
     }
+}
 
-    // MARK: - MacNavigating
+// MARK: - Protocol conformance
+extension MacSettingsNavigation: MacNavigating {
+
     func open(_ destination: MacDestination, _ disposition: MacDisposition) {
         if case .settings(let page) = destination {
             windows?.openSettings(page)
@@ -58,7 +61,7 @@ final class MacSettingsNavigation: MacNavigating {
     }
 
     func showSemp(_ place: MacSempPlace?, about objects: [SempTarget]) {
-        windows?.show(.semp(place ?? .latest), .current)
+        windows?.inFront { $0.showSemp(place, about: objects) }
     }
 
     func goBack() {}

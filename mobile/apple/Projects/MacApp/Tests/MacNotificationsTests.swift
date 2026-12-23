@@ -64,6 +64,29 @@ final class MacNotificationsTests: XCTestCase {
         try await eventually { Set(self.center.held.keys) == ["reminder.new"] }
         XCTAssertEqual(service.forgotten, 1)
     }
+
+    func testThePersonWhoComesWhileTheOneBeforeIsRemovedKeepsTheirReminders() async throws {
+        notifications.signedIn(as: Self.user("a@b.cz"))
+        service.planned = [Self.reminder("one", at: 2_000)]
+        let leaving = Task { await notifications.signedOut() }
+        await Task.yield()
+        notifications.signedIn(as: Self.user("a@b.cz"))
+        notifications.reconcile()
+        await leaving.value
+        try await eventually { Set(self.center.held.keys) == ["reminder.one"] }
+        XCTAssertEqual(defaults.string(forKey: "cz.alldots.notifications.owner"), "https://s.example|a@b.cz")
+    }
+
+    func testNothingIsPlannedOnceTheLastOfSeveralPeopleSignedOut() async throws {
+        service.planned = [Self.reminder("one", at: 2_000)]
+        for person in ["a@b.cz", "b@b.cz", "c@b.cz"] { notifications.signedIn(as: Self.user(person)) }
+        await notifications.signedOut()
+        let reads = service.reads
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(center.held, [:])
+        XCTAssertEqual(service.reads, reads)
+        XCTAssertNil(defaults.string(forKey: "cz.alldots.notifications.owner"))
+    }
 }
 
 // MARK: - Values

@@ -50,12 +50,78 @@ final class MacWindowsTests: XCTestCase {
         XCTAssertFalse(work.hasWork)
     }
 
+    func testTheWindowsComeBackAfterARelaunchAndGoWithThePerson() async throws {
+        let (first, _) = try await open()
+        first.active?.open(.habits)
+        first.open(MacWindowModel(shell: nil, destination: .trash))
+        first.terminate()
+        NSApp.windows.filter { $0.delegate === first }.forEach { $0.close() }
+        XCTAssertEqual(storedPages, [[.start, .habits], [.trash]])
+
+        let session = ScriptedSessionScreenModel(state: session.state)
+        let composition = composition(session)
+        let second = MacWindows(composition: composition, defaults: defaults)
+        composition.start()
+        try await eventually { composition.shell != nil }
+        second.openStored()
+        XCTAssertEqual(NSApp.windows.filter { $0.delegate === second }.count, 2)
+        defaults.removeObject(forKey: Self.key)
+        second.terminate()
+        XCTAssertEqual(storedPages, [[.start, .habits], [.trash]])
+        session.publish(.signedOut)
+        try await eventually { self.defaults.data(forKey: Self.key) == nil }
+        NSApp.windows.filter { $0.delegate === second }.forEach { $0.close() }
+    }
+
+    func testAnotherRoleOfTheSamePersonKeepsTheirTabsAndAnotherPersonDoesNot() async throws {
+        let (windows, window) = try await open()
+        let model = try XCTUnwrap(windows.active)
+        session.publish(.signedIn(member("A@b.cz")))
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(windows.active === model)
+        session.publish(.signedIn(member("b@b.cz")))
+        try await eventually { windows.active.map { $0 !== model } ?? false }
+        window.close()
+    }
+
+    func testSempAskedFromTheSettingsTakesTheObjectsAlong() async throws {
+        let (windows, window) = try await open()
+        let model = try XCTUnwrap(windows.active)
+        MacSettingsNavigation(windows: windows).showSemp(.new, about: [SempTarget(kind: .task, title: "Call")])
+        XCTAssertTrue(model.isSempOpen)
+        XCTAssertEqual(model.sempObjects.take().map(\.title), ["Call"])
+        window.close()
+    }
+
+    // MARK: - Helpers
+    private static let key = "macWindows"
+
+    private func member(_ email: String) -> SessionUser {
+        SessionUser(email: email, role: "member", serverUrl: "https://alldots.example.cz")
+    }
+
+    /// The pages of the stored windows, each with the history of its first tab.
+    private var storedPages: [[MacDestination]] {
+        MacWindowSnapshot.windows(from: defaults.data(forKey: Self.key) ?? Data())
+            .map { $0.tabs[0].pages.map(\.destination) }
+            .sorted { $0.count > $1.count }
+    }
+
     /// A window of someone who is signed in.
     private func open() async throws -> (MacWindows, NSWindow) {
+        let composition = composition(session)
+        let windows = MacWindows(composition: composition, defaults: defaults)
+        composition.start()
+        windows.open()
+        try await eventually { windows.active != nil }
+        return (windows, try XCTUnwrap(NSApp.windows.first { $0.delegate === windows }))
+    }
+
+    private func composition(_ session: ScriptedSessionScreenModel) -> MacAppComposition {
         let models = ScriptedScreenModelFactory()
-        models.session = { [session] in session }
+        models.session = { session }
         let service = ServiceDouble()
-        let composition = MacAppComposition(
+        return MacAppComposition(
             models: models,
             notifications: MacNotifications(
                 service: service, preferences: service, center: CenterDouble(), defaults: defaults
@@ -63,11 +129,6 @@ final class MacWindowsTests: XCTestCase {
             defaults: defaults,
             openWork: work
         )
-        let windows = MacWindows(composition: composition, defaults: defaults)
-        composition.start()
-        windows.open()
-        try await eventually { windows.active != nil }
-        return (windows, try XCTUnwrap(NSApp.windows.first { $0.delegate === windows }))
     }
 
     private func eventually(_ condition: () -> Bool) async throws {

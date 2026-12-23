@@ -342,7 +342,7 @@ private extension MacWindows {
     }
 }
 
-// MARK: - Open work
+// MARK: - Protocol conformance
 extension MacWindows: MacWorkKeeping {
 
     var hasWork: Bool { mains.contains { $0.content.model?.losesDraft == true } }

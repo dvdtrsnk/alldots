@@ -10,7 +10,7 @@ final class MacEntitlementsTests: XCTestCase {
         "com.apple.security.app-sandbox",
         "com.apple.security.network.client",
         "com.apple.security.device.audio-input",
-        "com.apple.security.files.user-selected.read-write"
+        "com.apple.security.files.user-selected.read-only"
     ]
 
     func testTheSandboxIsOnWithEveryCapabilityTheAppUses() throws {

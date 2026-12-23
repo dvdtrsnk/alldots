@@ -138,7 +138,7 @@ private extension MacAppComposition {
 
     /// Makes the shell of `user`; a session that moved to another person drops the one before with what it kept.
     func enter(_ user: SessionUser) {
-        guard person != user else { return }
+        guard person?.account != user.account else { return }
         if shell != nil {
             openWork.sessionEnded()
             shell?.forgetPerson()

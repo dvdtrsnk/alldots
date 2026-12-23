@@ -14,6 +14,7 @@ final class MacAppearance: NSObject {
     }
 
     // MARK: - Observation
+    // The key is one of the defaults, which has no key path the block-based observation could take.
     // swiftlint:disable:next block_based_kvo
     override nonisolated func observeValue(
         forKeyPath keyPath: String?,
