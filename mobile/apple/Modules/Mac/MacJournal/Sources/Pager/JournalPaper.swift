@@ -20,8 +20,7 @@ final class JournalPaper {
 
     /// The page of `slot` is another one, at its top.
     func reset(_ slot: Int) {
-        guard scrolls[slot].offset != 0 || scrolls[slot].grainOffset != 0 else { return }
+        guard scrolls[slot].offset != 0 else { return }
         scrolls[slot].offset = 0
-        scrolls[slot].grainOffset = 0
     }
 }
