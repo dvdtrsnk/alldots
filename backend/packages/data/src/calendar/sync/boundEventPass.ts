@@ -26,6 +26,8 @@ import {
 import { listAccountWaitingBoundEventPushes } from "./boundEventPushStore.js";
 import {
   applyBoundChangeInSpace,
+  isLeftBehind,
+  leftBehindSnapshot,
   mergeBaseSnapshot,
   resumeExceptionPush,
   seriesRemoteIdOf,
@@ -47,6 +49,7 @@ import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import {
   deleteBoundEventRemoteStates,
   deleteBoundEventRemoteStatesOfSeries,
+  deleteOtherBoundStatesOfSpaceEvent,
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
   updateBoundEventRemoteState,
@@ -174,6 +177,7 @@ function deletedMasterFor(
   match: SpaceEventMatch | undefined,
 ): LiveBoundEvent | null {
   const uid = uidOf(event);
+  // In the order of the provider's deletions, as `readExceptionSeries` finds the series an exception is read in.
   for (const { target: other, change } of pass.boundOperations) {
     if (change.kind !== "cancel" || other.calendarItemId !== target.calendarItemId) continue;
     const { row } = change.live;
@@ -249,13 +253,11 @@ async function replaceMaster(
     for (const override of overrides) {
       if (override.fields.recurrenceId !== null) byDay.set(dayOfStart(override.fields.recurrenceId), override);
     }
-    // An exception's state that names another tenant has no item: it goes with the deleted series it is an exception of.
-    const exceptions = states.filter(
-      (row) => seriesRemoteIdOf(row) === remoteId && row.spaceTenantId === deleted.spaceTenantId,
-    );
-    for (const row of exceptions) {
+    for (const row of states.filter((state) => seriesRemoteIdOf(state) === remoteId)) {
       const start = snapshotFields(row.baseSnapshot).recurrenceId;
       const override = typeof start === "string" ? byDay.get(dayOfStart(start)) : undefined;
+      // A state that names another tenant was not stored with its item, which the override's creation looks for.
+      if (override !== undefined && row.spaceTenantId !== deleted.spaceTenantId) continue;
       if (typeof start === "string" && override !== undefined) {
         byDay.delete(dayOfStart(start));
         const live = { row: takenOver(row, override), binding };
@@ -263,7 +265,7 @@ async function replaceMaster(
         changes.push({ kind: "update", live, event: override });
         continue;
       }
-      const left = { ...row, baseSnapshot: { ...row.baseSnapshot, seriesRemoteId: event.remoteId } };
+      const left = { ...row, baseSnapshot: leftBehindSnapshot(row, event.remoteId) };
       // Without a read of its own, every day of the exception lies in the window, whose excluded days `event` names.
       const read = target.exceptionSeries?.get(row.remoteId);
       const series = read === undefined ? event.fields : read;
@@ -360,16 +362,20 @@ async function pairOne(
 
 /** A bound remote event whose binding ended comes back from its stored snapshot when the provider sent nothing newer. */
 export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
+  if (isLeftBehind(row)) return [];
   const { awaitsMerge: _mark, ...stored } = row.baseSnapshot;
   const snapshot = baseSnapshotSchema.safeParse(stored);
   return snapshot.success ? [{ ...snapshot.data, remoteId: row.remoteId, href: row.href, etag: row.etag }] : [];
 }
 
-/** Exceptions are cancelled before their series and created or changed after it. */
+/**
+ * Exceptions are cancelled before their series. They are set back, created and changed after it, one that is set back
+ * before a new one of its day.
+ */
 export function boundOrder(change: BoundChange): number {
   const exception = seriesRemoteIdOf(change.live.row) !== null;
-  if (change.kind === "cancel") return exception ? 0 : 1;
-  return exception || change.kind === "create" ? 3 : 2;
+  if (change.kind === "cancel") return exception ? (change.isReset ? 3 : 0) : 1;
+  return exception || change.kind === "create" ? 4 : 2;
 }
 
 /** Makes the remote event a personal Event in a later batch of this pass, unless one handles it already. */
@@ -463,7 +469,10 @@ export async function applyBoundOperation(
 ): Promise<PassEnd | null> {
   const { row } = change.live;
   if (pass.releasedSeries.has(seriesKey(target.calendarItemId, seriesOf(change)))) return null;
-  const sameSnapshot = change.kind === "update" && isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
+  // An exception taken over and not applied yet has no ETag: its item may hold what a pass made of a former deletion.
+  const isTakenOver = seriesRemoteIdOf(row) !== null && row.etag === null;
+  const sameSnapshot =
+    change.kind === "update" && !isTakenOver && isDeepStrictEqual(row.baseSnapshot, snapshotOf(change.event));
   if (sameSnapshot && row.href === change.event.href && row.etag === change.event.etag) return null;
   const outcome: BoundSpaceOutcome | null = sameSnapshot
     ? { kind: "applied", spaceEventId: row.spaceEventId }
@@ -504,6 +513,7 @@ export async function applyBoundOperation(
         spaceTenantId: change.live.binding.spaceId,
         spaceEventId: outcome.spaceEventId,
       };
+      await deleteOtherBoundStatesOfSpaceEvent(client, state);
       await insertBoundEventRemoteState(client, state);
       pass.knownBoundStates.add(boundStateKey(state));
     } else {

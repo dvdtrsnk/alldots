@@ -540,9 +540,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   the account's sync guard the states of the new event and its overrides replace those of the old series, an override
   taking the state of the old exception of the same day, with the old snapshot's fields as their base. The pass applies
   the new event and overrides as changes of the bound ones in place of the deletion, so the Event is not cancelled, and
-  an exception the new series lacks as a deleted one. The lookup runs once, before the batches, so it misses an Event
-  that is attached, or a
-  space the member joins, during the pass; the job `calendarMergeProposals` looks the UIDs of the Events a batch created
+  an exception the new series lacks as a deleted one. The state of such an exception stays under the new series, marked
+  `leftBehind`, until a pass or a push has applied the deletion: every fetch step adds the marked ones to its
+  deletions, as a provider need not tell a deletion again. The lookup runs once, before the batches, so it misses an
+  Event that is attached, or a space the member joins, during the pass; the job `calendarMergeProposals` looks the UIDs of the Events a batch created
   up again (*Merge proposals*).
 - **Pairing a copy that existed before** (`calendar/sync/spaceEventPairingJob.ts`). The sync sees only remote events that
   changed, so a member's personal Event of the same provider event, which existed before the Event was attached or
@@ -701,6 +702,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     keeps its cursor, so the next pass fetches the change again and applies it when the push ended without merging it.
     An observer's change is described above. A deletion applies at once, except that an exception set back to its series
     waits the same way for the push of a change of its occurrence.
+  - A pass cancels exceptions before their series and applies its other changes after it: first the exceptions set back
+    to their series, then the new and changed ones, so a day whose exception the provider replaced ends with the new
+    one. The state of a new exception replaces another one the calendar has for the same item, and an exception applied
+    to an item that a pass cancelled or set back before it ended makes it the provider's exception again.
   - A new exception of a bound series becomes an occurrence item of the space series (`seriesId`, `recurrenceId`, the
     series' `project` edge, every member's own values of the series) created under the key `calendarBoundSync:<calendar
     id>:<remote id>`, with a state of its own. When the day has a live item already, the `sourceOfTruth` writes the
@@ -830,9 +835,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     calendars*); otherwise the space Event is cancelled and, for a series master or a single Event, every binding of it
     ends. An exception set back to its series takes the series' content instead, unless its occurrence was changed again
     since the job read it. When a pass gave the binding another remote event meanwhile (*Pairing at the sync*), the job
-    is queued again and writes to that one. The member's notification can be lost when the job fails between the space
-    write and the member's transaction;
-    the retry does not repeat it.
+    is queued again and writes to that one, or deletes it when the Event is in the trash. A version the push wrote to an
+    exception that a pass left behind under a new series meanwhile is not stored. The member's notification can be lost
+    when the job fails between the space write and the member's transaction; the retry does not repeat it.
   - A refused credential or a missing grant leaves the intent `pending` with that error, and no retry can help before
     the member signs in again. Every applied pass of the account queues these intents again (`resumeWaitingBoundPushes`)
     for the Events, trashed ones included, whose active `sourceOfTruth` binding is the member's in a calendar of the
@@ -1067,8 +1072,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `remoteName`/`remoteColor`/`readOnly`, one no longer listed loses its remote state and the cleanup is queued. The
   deletions are the ones the fetch step decided, after a full fetch by its reads (*Adapters*), and the pass claims the
   account (`calendar_account_sync_state.apply_pass_id`). *Batches* of at most 25 Event operations (deletions, then
-  masters, then overrides): each checks that the account is live with Calendars on (else skipped) and still claimed by
-  this pass (else superseded: a newer pass applies its own fetch), takes its calendars' share locks, re-reads its
+  masters, then exceptions set back to their series, then overrides): each checks that the account is live with
+  Calendars on (else skipped) and still claimed by this pass (else superseded: a newer pass applies its own fetch),
+  takes its calendars' share locks, re-reads its
   Events' remote state, locks the rows of their series (an attach and a pairing hold them too, so they finish first or
   see what the batch wrote; all lock a series before its exceptions, and a batch that still deadlocks, with a pairing of
   copies in several

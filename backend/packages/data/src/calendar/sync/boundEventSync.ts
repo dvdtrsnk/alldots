@@ -200,16 +200,22 @@ export type BoundChange =
  * deleted exceptions whose occurrence the provider's series has again.
  */
 export function boundCancellations(
+  rows: readonly BoundRemoteEvent[],
   liveById: ReadonlyMap<string, LiveBoundEvent>,
   deletions: readonly string[],
   resets: ReadonlySet<string>,
 ): BoundChange[] {
   const deleted = new Set(deletions);
+  const byId = new Map(rows.map((row) => [row.remoteId, row]));
   return deletions.flatMap((remoteId): BoundChange[] => {
-    const live = liveById.get(remoteId);
-    if (live === undefined) return [];
-    const seriesRemoteId = seriesRemoteIdOf(live.row);
+    const row = byId.get(remoteId);
+    if (row === undefined) return [];
+    const seriesRemoteId = seriesRemoteIdOf(row);
     if (seriesRemoteId !== null && deleted.has(seriesRemoteId)) return [];
+    // An exception whose creation in the space was not stored with its state is known by its live series alone.
+    const binding = (liveById.get(remoteId) ?? liveById.get(seriesRemoteId ?? remoteId))?.binding;
+    if (binding === undefined) return [];
+    const live = { row, binding };
     return [{ kind: "cancel", live, isReset: resets.has(remoteId) }];
   });
 }
@@ -456,12 +462,7 @@ async function isLeftUnmerged(
   binding: BoundBinding,
   { id, properties }: ItemRow,
 ): Promise<boolean> {
-  return (
-    text(properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) !== null &&
-    text(properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY]) === null &&
-    properties[EVENT_CANCELLED_PROPERTY_KEY] !== true &&
-    (await isBoundEventPushSent(client, id, binding.bindingId))
-  );
+  return isProviderException(properties) && (await isBoundEventPushSent(client, id, binding.bindingId));
 }
 
 /**
@@ -635,6 +636,8 @@ async function resetException(
   if (await leavesToPush(client, source, item.id, { isSource: true, mergeOfRevision })) return { kind: "pendingPush" };
   const kept = [...PERSONAL_FIELD_KEYS, "travelMinutes", ...(source.privateDetails ? PRIVATE_DETAIL_KEYS : [])];
   const patch = resetPatch(item.properties, series.properties, dayOfStart(start), kept);
+  // A pass that cancelled the day and ended before it deleted the state: the provider's series has the day by now.
+  if (item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   await deleteBoundEventPush(client, item.id);
   return { ...applied, reset: "done" };
@@ -732,6 +735,19 @@ function awaitsMerge(row: BoundRemoteEvent): boolean {
   return row.baseSnapshot.awaitsMerge === true;
 }
 
+/** The snapshot of an exception whose series another one replaced in its binding, for `isLeftBehind`. */
+export function leftBehindSnapshot(row: BoundRemoteEvent, seriesRemoteId: string): Record<string, unknown> {
+  return { ...row.baseSnapshot, seriesRemoteId, leftBehind: true };
+}
+
+/**
+ * Whether the provider deleted the exception with its former series. Its state is kept under the series that replaced
+ * that one until a pass or a push applied the deletion, which no later fetch need tell again.
+ */
+export function isLeftBehind(row: BoundRemoteEvent): boolean {
+  return row.baseSnapshot.leftBehind === true;
+}
+
 /**
  * Whether the provider's change is left to the push of a member's change that waits, which this queues again; the
  * caller holds the Event's row. A push that brings the version it merged (`mergeOfRevision`) is held up only by a
@@ -777,10 +793,12 @@ async function writeInSpace(
   const isSource = current.role === "sourceOfTruth";
   const applied = { kind: "applied", spaceEventId: row.spaceEventId } as const;
   if (change.kind === "cancel") {
-    if (!isSource) return applied;
-    const reset = change.isReset ? await resetException(client, events, change, current, options) : null;
+    const spaceEventId = isSource ? await deletedExceptionItemId(client, events.id, change.live) : null;
+    if (spaceEventId === null) return applied;
+    const deletion = { ...change, live: { ...change.live, row: { ...row, spaceEventId } } };
+    const reset = change.isReset ? await resetException(client, events, deletion, current, options) : null;
     if (reset !== null) return reset;
-    await cancelEvent(client, events.id, change);
+    await cancelEvent(client, events.id, deletion);
     return applied;
   }
   const mayWrite =
@@ -803,9 +821,56 @@ async function writeInSpace(
     await enqueueCalendarBoundEventPush(client, item.id);
     return { kind: "pendingPush" };
   }
-  const patch = spacePatch({ ...change, live }, item.properties);
+  const patch =
+    isSource && seriesRemoteIdOf(row) !== null && isGivenUp(item.properties)
+      ? await retakePatch(client, events.id, { ...change, live }, item.properties)
+      : spacePatch({ ...change, live }, item.properties);
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   return applied;
+}
+
+/** Whether a pass made the item of an exception a cancelled one, or a plain occurrence of its series. */
+function isGivenUp(properties: Record<string, unknown>): boolean {
+  return (
+    properties[EVENT_CANCELLED_PROPERTY_KEY] === true || text(properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) === null
+  );
+}
+
+/**
+ * What makes the item the source's exception again after a pass cancelled it or set it back to its series and ended
+ * before it deleted the exception's state.
+ */
+async function retakePatch(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  { live, event }: Extract<BoundChange, { kind: "update" }>,
+  current: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const series = await liveItem(client, eventsDatabaseId, live.binding.masterEventId);
+  const fields = inSeriesZone(event.fields, series?.properties ?? {});
+  return exceptionPatch(fields, current, live.binding.privateDetails);
+}
+
+/**
+ * The item of a deleted exception. A state that names the series' own item is of an exception whose pass ended before
+ * it stored the state: its item is the one the space holds as the provider's for the day, `null` when it has none.
+ */
+async function deletedExceptionItemId(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  { row, binding }: LiveBoundEvent,
+): Promise<string | null> {
+  if (row.spaceEventId !== binding.masterEventId) return row.spaceEventId;
+  const start = recurrenceIdOf(row);
+  const itemId =
+    start === null ? null : await findOccurrenceItemId(client, eventsDatabaseId, binding.masterEventId, start);
+  const item = itemId === null ? null : await liveItem(client, eventsDatabaseId, itemId);
+  return item !== null && isProviderException(item.properties) ? item.id : null;
+}
+
+/** Whether the item is an exception of the source's provider: it names a start, no day of its own, and is live. */
+function isProviderException(properties: Record<string, unknown>): boolean {
+  return !isGivenUp(properties) && text(properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY]) === null;
 }
 
 /**

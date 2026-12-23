@@ -43,7 +43,7 @@ import {
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { findSpaceEventsByUid, pairableEvents, takesPlaceOf, uidOf } from "./boundEventPairing.js";
-import { seriesRemoteIdOf } from "./boundEventSync.js";
+import { isLeftBehind, seriesRemoteIdOf } from "./boundEventSync.js";
 import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { parseCalendarChanges, parseRemoteCalendars, parseRemoteEvent } from "./calendarSyncSchemas.js";
@@ -169,13 +169,14 @@ export async function handleCalendarAccountSyncTask(
       const stored = cursors.get(calendar.remoteId);
       const cursor = stored ? { syncToken: stored.syncToken, ctag: stored.ctag } : null;
       const known = stored ? (prologue.known.get(stored.calendarItemId) ?? []) : [];
-      const changes = parseCalendarChanges(
+      const answer = parseCalendarChanges(
         await adapter.fetchChanges(calendar, cursor, { window: prologue.window, signal, known }),
       );
       if (stored === undefined) {
-        fetched.push({ calendar, changes, refetch: false });
+        fetched.push({ calendar, changes: answer, refetch: false });
         continue;
       }
+      const changes = await withLeftBehindDeletions(pool, stored.calendarItemId, answer);
       const fetch: CalendarFetch = {
         pool,
         adapter,
@@ -259,6 +260,17 @@ interface CalendarFetch {
   window: CalendarSyncWindow;
   tenantTimeZone: string;
   signal: AbortSignal;
+}
+
+/** The changes with the deletions an earlier pass left to be applied (`isLeftBehind`), which the provider told once. */
+async function withLeftBehindDeletions(
+  pool: Pool,
+  calendarItemId: string,
+  changes: CalendarChanges,
+): Promise<CalendarChanges> {
+  const states = await withTransaction(pool, (client) => listBoundEventRemoteStates(client, [calendarItemId]));
+  const left = states.filter(isLeftBehind).map((state) => state.remoteId);
+  return left.length === 0 ? changes : { ...changes, deletions: [...new Set([...changes.deletions, ...left])] };
 }
 
 /** A stored Event the fetch did not list; `eventItemId` is the personal Event or the space Event it applies to. */
@@ -352,9 +364,11 @@ async function readExceptionSeries(
     userId: await getTenantUserId(client),
   }));
   const refs = new Map<string, RemoteEventRef>([...personal, ...bound].map((state) => [state.remoteId, state]));
-  const deletedMasters = bound.filter((row) => deleted.has(row.remoteId) && seriesRemoteIdOf(row) === null);
+  const masters = new Map(bound.filter((row) => seriesRemoteIdOf(row) === null).map((row) => [row.remoteId, row]));
+  const deletedMasters = [...deleted].flatMap((remoteId) => masters.get(remoteId) ?? []);
+  const seriesIds = new Set(bound.map(seriesRemoteIdOf));
   const replacing = new Map<string, string>();
-  if (deletedMasters.length > 0 && userId !== null) {
+  if (userId !== null && deletedMasters.some((row) => seriesIds.has(row.remoteId))) {
     const added = pairableEvents(null, upserts, new Set(known.map((ref) => ref.remoteId)));
     const uids = new Set(added.flatMap(({ event }) => uidOf(event) ?? []));
     const matches = await findSpaceEventsByUid(

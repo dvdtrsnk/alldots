@@ -397,10 +397,18 @@ async function preparePass(
       }
     }
     const resets = await listResetExceptions(client, target, [...storedEvents, ...boundRows], deleted);
-    changes.push(...boundCancellations(liveById, deletions, resets));
+    const cancellations = boundCancellations(boundRows, liveById, deletions, resets);
+    changes.push(...cancellations);
     boundOperations.push(...changes.map((change) => ({ target, change })));
     pairable.push(...pairableEvents(target, personalUpserts, storedIds));
-    const personalDeletions = deletions.filter((remoteId) => !liveById.has(remoteId));
+    const cancelled = new Set(cancellations.map((change) => change.live.row.remoteId));
+    const personalDeletions = deletions.filter((remoteId) => !liveById.has(remoteId) && !cancelled.has(remoteId));
+    const deletionOf = (remoteId: string): EventOperation => ({
+      kind: "delete",
+      target,
+      remoteId,
+      isReset: resets.has(remoteId),
+    });
     // An override of a series this pass deletes is skipped.
     itemIds.set(
       target.calendarItemId,
@@ -410,12 +418,12 @@ async function preparePass(
           .map((event) => [event.remoteId, event.eventItemId]),
       ),
     );
-    for (const remoteId of personalDeletions) {
-      operations.push({ kind: "delete", target, remoteId, isReset: resets.has(remoteId) });
-    }
+    operations.push(...personalDeletions.filter((remoteId) => !resets.has(remoteId)).map(deletionOf));
     for (const event of personalUpserts) {
       if (event.seriesRemoteId === null) operations.push({ kind: "upsert", target, event });
     }
+    // An exception is set back to the series as this pass leaves it, and before a new exception of its day.
+    operations.push(...personalDeletions.filter((remoteId) => resets.has(remoteId)).map(deletionOf));
     for (const event of personalUpserts) {
       if (event.seriesRemoteId !== null) operations.push({ kind: "upsert", target, event });
     }

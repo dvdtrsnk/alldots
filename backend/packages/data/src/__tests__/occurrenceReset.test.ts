@@ -225,6 +225,18 @@ describe.each<Kind>(["personal", "space"])("an exception of a %s series the prov
     expect(await stage.shownOn(DAY)).toEqual(["10:00"]);
   });
 
+  it("is set back to a day its series gets in the same pass", async () => {
+    const ended = weekly("weekly", { recurrenceRule: "FREQ=WEEKLY;BYDAY=WE;UNTIL=20261203T000000Z" });
+    const stage = await stageOf(kind, DAY, ended);
+    dropException(stage);
+    stage.world.a.fake.putEvent("work", weekly("weekly"));
+    await worlds.pass(stage.world.a);
+
+    const item = await onlyOccurrence(stage.seriesId);
+    expect(item).toMatchObject({ id: stage.exceptionId, properties: plainOn(DAY) });
+    expect(await stage.shownOn(DAY)).toEqual(["09:00"]);
+  });
+
   it("is cancelled when the series names its original start as an exception date", async () => {
     const stage = await stageOf(kind);
     dropException(stage, DAY, true);

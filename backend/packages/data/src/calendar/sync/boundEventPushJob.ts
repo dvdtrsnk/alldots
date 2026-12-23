@@ -531,12 +531,30 @@ async function deleteRemote(
       }
     }
   }
-  await storeInMemberTenant(context, plan, (client) =>
-    seriesRemoteIdOf(state) === null
-      ? deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId)
-      : deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]),
-  );
-  return { kind: "deleted" };
+  const current = await storeInMemberTenant(context, plan, async (client) => {
+    if (seriesRemoteIdOf(state) === null) {
+      await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
+    } else {
+      await deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]);
+    }
+    return getBoundEventRemoteStateOfSpaceEvent(client, context.spaceId, context.eventItemId, state.calendarItemId);
+  });
+  // A sync pass gave the Event the remote event that replaced the deleted one meanwhile, which has to go as well.
+  return current === null ? { kind: "deleted" } : { kind: "replaced" };
+}
+
+/**
+ * Stores the version of `state` the provider holds. Nothing is stored for an exception a pass left behind under another
+ * series since the push read it (`isLeftBehind`): the provider deleted it after that version.
+ */
+async function storeVersion(
+  client: PoolClient,
+  state: BoundRemoteEvent,
+  version: Parameters<typeof updateBoundEventRemoteState>[1],
+): Promise<void> {
+  const [current] = await listBoundEventRemoteStates(client, [state.calendarItemId], [state.remoteId]);
+  if (current === undefined || seriesRemoteIdOf(current) !== seriesRemoteIdOf(state)) return;
+  await updateBoundEventRemoteState(client, version);
 }
 
 async function updateRemote(
@@ -563,7 +581,7 @@ async function updateRemote(
     return remote === null ? remoteGoneOf(context, plan, adapter) : mergeOf(plan, remote);
   }
   await storeInMemberTenant(context, plan, (client) =>
-    updateBoundEventRemoteState(client, {
+    storeVersion(client, state, {
       calendarItemId: state.calendarItemId,
       remoteId: ref.remoteId,
       href: ref.href ?? state.href,
@@ -704,7 +722,7 @@ async function takeRemoteVersion(
   const needsPush = changedEventFields(remote.fields, merge.fields).length > 0;
   const outcome = await inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
     await storeInMemberTenant(context, plan, async (client) => {
-      await updateBoundEventRemoteState(client, {
+      await storeVersion(client, state, {
         calendarItemId: state.calendarItemId,
         remoteId: remote.remoteId,
         href: remote.href,
@@ -733,7 +751,7 @@ async function takeRemoteVersion(
       return "conflict" as const;
     }
     await storeInMemberTenant(context, plan, (client) =>
-      updateBoundEventRemoteState(client, {
+      storeVersion(client, state, {
         calendarItemId: state.calendarItemId,
         remoteId: ref.remoteId,
         href: ref.href ?? remote.href,
