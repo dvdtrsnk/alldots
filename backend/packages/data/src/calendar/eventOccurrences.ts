@@ -254,10 +254,10 @@ function isTaken(plan: SeriesPlan, occurrence: PlannedOccurrence, items: Occurre
  * - A rule date without an item gives a virtual entry (`overridden: false`, `readOnly: true`, id
  *   `<seriesId>@<date>`); a trashed item cancels its date.
  * - A series with `recurrence` is expanded by the fixed rule, one with a raw `recurrenceRule` by
- *   `expandRecurringSeries` without its `exceptionDates`; an occurrence item stands in for the date its
- *   `occurrenceDate` or the day of its `recurrenceId` names, whatever start it names there: no series starts twice a
- *   day. A raw rule outside the supported subset, or a zone that cannot be read, shows the series row once, where it
- *   lies, as a real entry.
+ *   `expandRecurringSeries`, both without the occurrences `exceptionDates` names: the first by day, the second by the
+ *   exact start. An occurrence item stands in for the date its `occurrenceDate` or the day of its `recurrenceId`
+ *   names, whatever start it names there: no series starts twice a day. A raw rule outside the supported subset, or a
+ *   zone that cannot be read, shows the series row once, where it lies, as a real entry.
  * - Rule dates and `occurrenceDate` are days in the series' `timeZone` (the tenant's when it has none); every
  *   entry's days and times are the tenant's wall clock.
  * - A live occurrence item is an entry when its own days overlap the range, whichever rule date it stands for; its

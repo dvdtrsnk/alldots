@@ -9,8 +9,15 @@ import {
   computeNextOccurrenceDateFromRule,
   NEXT_OCCURRENCE_DATE_PROPERTY_KEY,
 } from "./nextOccurrenceDate.js";
+import { EVENT_EXCEPTION_DATES_PROPERTY_KEY } from "./syncedEventKeys.js";
 
-const INPUT_KEYS = ["date", "endDate", EVENT_RECURRENCE_PROPERTY_KEY, EVENT_RECURRENCE_END_PROPERTY_KEY] as const;
+const INPUT_KEYS = [
+  "date",
+  "endDate",
+  EVENT_RECURRENCE_PROPERTY_KEY,
+  EVENT_RECURRENCE_END_PROPERTY_KEY,
+  EVENT_EXCEPTION_DATES_PROPERTY_KEY,
+] as const;
 
 function hasInput(stored: unknown, patch: Record<string, unknown>): boolean {
   return stored === null || INPUT_KEYS.some((key) => Object.hasOwn(patch, key));

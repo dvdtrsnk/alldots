@@ -336,12 +336,12 @@ export async function seedTenDatabasesInTransaction(
     { key: EVENT_TIME_ZONE_PROPERTY_KEY, name: "Time zone", type: "text", owner: "system" },
     // Raw RRULE of a series, instead of `recurrence`.
     { key: EVENT_RECURRENCE_RULE_PROPERTY_KEY, name: "Recurrence rule", type: "text", owner: "system" },
-    // Starts the raw rule excludes: days or `YYYY-MM-DDTHH:MM` in the Event's zone.
+    // Starts the series excludes: days or `YYYY-MM-DDTHH:MM` in the Event's zone.
     { key: EVENT_EXCEPTION_DATES_PROPERTY_KEY, name: "Exception dates", type: "json", owner: "system" },
     // On an override (an occurrence item of a synced series): the original start it replaces, as above.
     { key: EVENT_RECURRENCE_ID_PROPERTY_KEY, name: "Recurrence ID", type: "text", owner: "system" },
-    // Set when the provider deleted or cancelled an Event bound to an account calendar; written only by the calendar
-    // sync (`calendar/syncedEventFields.ts`).
+    // Set by the calendar sync when the provider deleted or cancelled an Event bound to an account calendar, and copied
+    // onto an occurrence item its series gets later (`calendar/syncedEventFields.ts`).
     {
       key: EVENT_CANCELLED_PROPERTY_KEY,
       name: "Cancelled",

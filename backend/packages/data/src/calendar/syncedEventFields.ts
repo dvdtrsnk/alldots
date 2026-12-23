@@ -1,7 +1,8 @@
 // The provider fields of a synced Event: its own zone, a raw RRULE with its exceptions, and the original start an
 // override replaces. The calendar sync and the calendar binding write them; the calendar module derives writes of its own:
 // it clears the raw rule when the user edits `recurrence`, copies the zone of a series onto an occurrence item it
-// materializes and onto the new series of a split, and the original start onto an override.
+// materializes and onto the new series of a split, the original start onto an override, and the exception days a split
+// takes along onto its new series. `cancelled` is written by the calendar sync and copied onto a materialized occurrence.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DateTime, IANAZone } from "luxon";
 import { instantToWallClock, wallClockToInstant } from "../calendarTime.js";
@@ -45,8 +46,15 @@ export const SYNCED_EVENT_PROPERTY_KEYS = [
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
 ] as const;
 
-/** The keys an override materialized by the calendar module carries besides `seriesId` and `occurrenceDate`. */
-export const OVERRIDE_PROPERTY_KEYS = [EVENT_TIME_ZONE_PROPERTY_KEY, EVENT_RECURRENCE_ID_PROPERTY_KEY] as const;
+/** The provider keys an occurrence item takes from its series when the calendar module materializes it. */
+export const OCCURRENCE_COPIED_KEYS = [
+  EVENT_TIME_ZONE_PROPERTY_KEY,
+  EVENT_RECURRENCE_ID_PROPERTY_KEY,
+  EVENT_CANCELLED_PROPERTY_KEY,
+] as const;
+
+/** The provider keys the new series of a split takes from the old one. */
+export const SPLIT_COPIED_KEYS = [EVENT_TIME_ZONE_PROPERTY_KEY, EVENT_EXCEPTION_DATES_PROPERTY_KEY] as const;
 
 const MAX_RULE_LENGTH = 2000;
 const MAX_EXCEPTION_DATES = 1000;
@@ -170,14 +178,15 @@ function assertRowShape(properties: Record<string, unknown>): void {
   }
 }
 
-const overrideScope = new AsyncLocalStorage<true>();
+const copiedKeysScope = new AsyncLocalStorage<readonly string[]>();
 
-/**
- * Runs `fn` as the calendar module's create of an occurrence item or of a split's new series, which may copy
- * `OVERRIDE_PROPERTY_KEYS` from the series.
- */
-export function withOverrideMaterialization<T>(fn: () => Promise<T>): Promise<T> {
-  return overrideScope.run(true, fn);
+/** Runs `fn` as the calendar module's create of an Event that may take the provider keys `keys` from its series. */
+export function withKeysCopiedFromSeries<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T> {
+  return copiedKeysScope.run(keys, fn);
+}
+
+function isCopiedFromSeries(key: string): boolean {
+  return copiedKeysScope.getStore()?.includes(key) === true;
 }
 
 function isProviderFieldWriter(writer: WriterIdentity): boolean {
@@ -187,7 +196,7 @@ function isProviderFieldWriter(writer: WriterIdentity): boolean {
   );
 }
 
-/** `cancelled` is the calendar sync's alone; the calendar binding's writes never carry it. */
+/** The calendar sync marks an Event `cancelled`; the calendar binding's writes never carry it. */
 function assertCancelledWriter(values: Record<string, unknown>, writer: WriterIdentity): void {
   if (
     Object.hasOwn(values, EVENT_CANCELLED_PROPERTY_KEY) &&
@@ -214,17 +223,16 @@ function namedKeys(values: Record<string, unknown>): (typeof SYNCED_EVENT_PROPER
 }
 
 /**
- * Only the calendar sync and the calendar binding name the provider fields on a create, except the zone and original
- * start copied in `withOverrideMaterialization`. Values are judged for every writer.
+ * Only the calendar sync and the calendar binding name the provider fields on a create, and only the calendar sync
+ * `cancelled`, except the keys copied in `withKeysCopiedFromSeries`. Values are judged for every writer.
  */
 export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, properties, writer }) => {
   if (!isEventsDatabase(database)) return;
-  assertCancelledWriter(properties, writer);
+  if (!isCopiedFromSeries(EVENT_CANCELLED_PROPERTY_KEY)) assertCancelledWriter(properties, writer);
   const keys = namedKeys(properties).filter((key) => properties[key] !== null);
   if (keys.length === 0) return;
   if (!isProviderFieldWriter(writer)) {
-    const materializing = overrideScope.getStore() === true;
-    const refused = keys.find((key) => !materializing || !(OVERRIDE_PROPERTY_KEYS as readonly string[]).includes(key));
+    const refused = keys.find((key) => !isCopiedFromSeries(key));
     if (refused !== undefined) throw ownerViolation(refused);
   }
   for (const key of keys) assertValue(key, properties[key]);
