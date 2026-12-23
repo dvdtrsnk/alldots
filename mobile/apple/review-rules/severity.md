@@ -10,8 +10,8 @@
   lease or closes it twice; an effect lost or delivered twice; a feature owning
   navigation state; cancellation shown as an error; a task that keeps working
   after its screen is gone; code of a core
-  module (CoreKit, DesignSystem, Dependencies) that compiles for one of iOS and
-  macOS only; a
+  module (CoreKit, DesignSystem, Dependencies), or a `Projects/App` file that the Mac
+  app compiles too, that compiles for one of iOS and macOS only; a
   `review-rules/` rule or task weakened or dropped without the Task asking for
   it, a scope pattern that drops or cannot match the files it intends, or a
   platform left with no task.

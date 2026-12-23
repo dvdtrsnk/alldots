@@ -163,8 +163,9 @@ one:
 - Swift XCTest bundles (`CoreKitTests`, `<Name>FeatureTests` such as
   `JournalFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
   hosted in the app and run by the `Alldots` scheme on a reserved iOS simulator; those
-  of the Mac app (`Modules/Mac/*`, `AlldotsMacTests`) and of the core modules run on
-  the Mac with `mobile/scripts/mac-tests`. `CoreKitTests` drive the real Kotlin ViewModels and check
+  of the Mac app (`Modules/Mac/*`, `AlldotsMacTests`) run on the Mac with
+  `mobile/scripts/mac-tests`, as `CoreKitTests` and `DesignSystemTests` also do;
+  `NoteEditorTests` run only on the simulator. `CoreKitTests` drive the real Kotlin ViewModels and check
   every mapping branch of the bridges with Kotlin values; the feature tests
   use `ScriptedScreenModel`; `AlldotsTests` show the real `AppScene` in a
   window and drive its NavigatorUI stacks.

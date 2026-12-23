@@ -6,7 +6,8 @@
   `#if os(macOS)` branch in an iPhone module is one too, because the module does
   not build for the Mac. The files of `Projects/App` that
   `Projects/MacApp/Project.swift` lists in its `sources` build for both, so a platform
-  check there is no finding.
+  check there is legitimate where the platforms really differ; one used where the same
+  code would work on both is item 2 of `tasks/architecture.md`.
   (`docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`)
 - In the Mac app a page keeps its screen model in MacKit's `ScreenStore`, created in
   `@StateObject(wrappedValue:)` and followed with `.observing`; it opens other pages

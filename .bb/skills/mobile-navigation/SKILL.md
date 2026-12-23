@@ -15,6 +15,11 @@ or a `NavController`/`NavHostController` in any Gradle module but `:android:app`
 and in any ViewModel file there, and a NavigatorUI import in any Apple target
 but the app and its tests (`AlldotsTests`) and in any `*ViewModel.swift`.
 
+On Apple the router and NavigatorUI rules below are the iPhone and iPad app's. The
+Mac app has no router protocols and no NavigatorUI: its pages open other pages with
+the environment's `MacNavigator`, and each window owns its own navigation
+(`apple-swiftui` §0, and "The Mac app" in `mobile/docs/architecture.md`).
+
 ## 1. The chain of one navigation
 
 1. The user acts; the screen sends an action to the shared ViewModel.
@@ -219,7 +224,7 @@ the OAuth callback `alldots://oauth`, which the browser sign-in's own session
 catches, and the universal link
 `https://alldots.app/?page=password-reset#token=<token>` (Associated Domains
 `applinks:alldots.app` in the iOS entitlements and in the macOS Release
-entitlements `Alldots-Release.entitlements`; the macOS Debug build, signed ad
+entitlements `Projects/MacApp/Entitlements/AlldotsMac-Release.entitlements`; the macOS Debug build, signed ad
 hoc without a profile, claims no domain). `PasswordResetLinks`, a
 modifier of `AppScene`, reads `onOpenURL` and `onContinueUserActivity`
 (`NSUserActivityTypeBrowsingWeb`) through the strict `PasswordResetLink`

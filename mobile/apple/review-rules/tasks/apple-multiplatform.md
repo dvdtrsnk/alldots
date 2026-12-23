@@ -5,7 +5,8 @@ either of them. A platform conditional
 used where shared code would do is item 2 of `tasks/architecture.md`, not a
 finding of this task.
 
-1. In a core module, an API that exists on only one of iOS and macOS — a UIKit or AppKit type,
+1. In a core module, or in a `Projects/App` file that `Projects/MacApp/Project.swift`
+   compiles too, an API that exists on only one of iOS and macOS — a UIKit or AppKit type,
    an iOS-only modifier such as `navigationBarTitleDisplayMode`, a
    platform-only `ToolbarItemPlacement` — used outside a `#if os(…)` branch or
    an availability check, so the target no longer compiles for the other
@@ -25,11 +26,11 @@ finding of this task.
 4. A setting, Info.plist key or entitlement meant for one platform that the
    change applies to the other: an entitlement of one app in the file of the
    other, a file of `Projects/App` that the Mac app compiles too (the `sources`
-   of `Projects/MacApp/Project.swift`) and that no longer works there, or the runpath or embed location of
+   of `Projects/MacApp/Project.swift`) and that still compiles but no longer works there, or the runpath or embed location of
    `SharedSDK.framework` assumed to be the iOS one (`Frameworks/`, while a
    macOS bundle uses `Contents/Frameworks/`) — medium.
 5. State that windows share although each window must have its own — medium; high
-   when one window's navigation reaches another window. A scene of the iPad app
+   when one window's screens or navigation reach another window. A scene of the iPad app
    has its own `AppComposition`. The windows of the Mac app share one
    `MacAppComposition` and its screen model factory on purpose; their navigation
    (`MacWindowModel`) is their own.
@@ -37,7 +38,7 @@ finding of this task.
    exists for the same purpose — medium. In the Mac app AppKit
    needs a reason SwiftUI does not serve well, not a permission. Where SwiftUI has no API for the
    behavior, a UIKit type is allowed in one small file of its own, wrapped in
-   `#if os(iOS)` with the macOS path in SwiftUI, reached through `import
+   `#if os(iOS)`, and in a core module with the macOS path in SwiftUI, reached through `import
    SwiftUI` (never `import UIKit`), and with its doc comment naming what SwiftUI
    lacks; `mobile/docs/architecture.md` lists every such file. Today they are
    the calendar's `CalendarDragSource.swift` (a drag whose preview changes while
