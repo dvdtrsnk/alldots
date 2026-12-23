@@ -979,9 +979,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   deletions are the ones the fetch step decided, after a full fetch by its reads (*Adapters*), and the pass claims the
   account (`calendar_account_sync_state.apply_pass_id`). *Batches* of at most 25 Event operations (deletions, then
   masters, then overrides): each checks that the account is live with Calendars on (else skipped) and still claimed by
-  this pass (else superseded: a newer pass applies its own fetch), takes its calendars' share locks, re-reads its Events' remote state,
-  locks the rows of their series (an attach and a pairing hold them too, so they finish first or see what the batch
-  wrote; all lock a series before its exceptions, and a batch that still deadlocks, with a pairing of copies in several
+  this pass (else superseded: a newer pass applies its own fetch), takes its calendars' share locks, re-reads its
+  Events' remote state, locks the rows of their series (an attach and a pairing hold them too, so they finish first or
+  see what the batch wrote; all lock a series before its exceptions, and a batch that still deadlocks, with a pairing of
+  copies in several
   calendars, is run again, `retryingTransientConflicts`) and then reads the bound states of its remote ids and of the
   series its overrides name (a bound state that is new to the pass, because an attach, a pairing job or an accepted
   merge moved it since the prepare step, ends the pass as superseded before the batch writes anything; the next pass
