@@ -32,7 +32,7 @@ import { FakeCalendarProvider, remoteEvent, syncAccountCalendars } from "../test
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
-import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { createRuntimeRolePool, getTestPool, resetDatabase, setTestTenantStatus } from "../testSupport/testDb.js";
 
 // A member's sync pass whose bound events change under it: a binding that ends while the pass runs or before one that
 // stops early, an event that becomes bound between the pass's steps, a push that waited for the account, a member's
@@ -543,6 +543,40 @@ describe("a pass of a member whose bindings ended", () => {
     expect(await personalNames(a)).toEqual([]);
   });
 
+  it.each([
+    { what: "has another one", replaced: true },
+    { what: "has none", replaced: false },
+  ])("drops an exception the space never got when a series that $what takes over", async ({ replaced }) => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const uid = { icalUid: "dropped-weekly@provider.example" };
+    const seriesId = await worlds.attachRemote(world, a, weekly("first", {}, uid));
+    a.fake.deleteEvent("work", "first");
+    a.fake.putEvent("work", weekly("second", {}, uid));
+    a.fake.putEvent("work", exceptionOf("second", "2026-12-09", {}, uid));
+    HOOKS.at("beforeSpaceStep", () => Promise.reject(new Error("the worker stopped")));
+    await expect(worlds.pass(a)).rejects.toThrow("the worker stopped");
+    expect((await worlds.boundStates(a)).map((state) => state.remoteId)).toEqual(["second", "second-2026-12-09"]);
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+    a.fake.deleteEvent("work", "second");
+    a.fake.deleteEvent("work", "second-2026-12-09");
+    a.fake.putEvent("work", weekly("third", {}, uid));
+    if (replaced)
+      a.fake.putEvent("work", exceptionOf("third", "2026-12-09", { timeFrom: "11:00", timeTo: "12:00" }, uid));
+    await worlds.pass(a);
+    await worlds.pass(a);
+
+    const occurrences = await worlds.occurrencesOf(seriesId);
+    expect(occurrences.map((item) => item.properties.timeFrom)).toEqual(replaced ? ["11:00"] : []);
+    expect(await worlds.boundStates(a)).toEqual([
+      { calendar: "work", remoteId: "third", spaceEventId: seriesId },
+      ...occurrences.map(({ id }) => ({ calendar: "work", remoteId: "third-2026-12-09", spaceEventId: id })),
+    ]);
+    expect((await worlds.stored(seriesId)).properties.cancelled ?? null).toBeNull();
+    expect(await personalNames(a)).toEqual([]);
+  });
+
   it("follows only the new Event of a series attached elsewhere before a pass took back its exception", async () => {
     const world = await worlds.newWorld();
     const { a } = world;
@@ -890,6 +924,33 @@ describe("a push that waited for the member's account", () => {
       expect(await queuedPushes(world)).toEqual([]);
     },
   );
+
+  it("reaches no provider while the source member is suspended, and runs after the first applied pass", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const edited = await worlds.attachRemote(world, a, timed("edited", "Edited"));
+    const trashed = await worlds.attachRemote(world, a, timed("trashed", "Trashed"));
+    await worlds.writeThrough(world, a, true);
+    await setTestTenantStatus(pool, a.tenantId, "suspended");
+    await worlds.edit(world, b, edited, TWO);
+    await trash(world, b, trashed);
+    const before = { writes: a.fake.writes.length, lists: a.fake.listCalls, state: await accountState(a) };
+
+    for (const eventId of [edited, trashed]) {
+      expect(await runQueuedPush(world, a, eventId)).toEqual({ kind: "waiting", code: "memberSuspended" });
+    }
+    expect({ writes: a.fake.writes.length, lists: a.fake.listCalls, state: await accountState(a) }).toEqual(before);
+    expect(await queuedPushes(world)).toEqual([]);
+    expect((await worlds.pushes(world)).map((push) => push.status)).toEqual(["pending", "pending"]);
+
+    await setTestTenantStatus(pool, a.tenantId, "active");
+    await worlds.pass(a);
+    expect(await queuedPushes(world)).toEqual([edited, trashed].sort());
+    expect(await runQueuedPush(world, a, edited)).toEqual({ kind: "sent", operation: "update" });
+    expect(await runQueuedPush(world, a, trashed)).toEqual({ kind: "sent", operation: "delete" });
+    expect(a.fake.event("work", "edited").fields).toMatchObject(TWO);
+    expect(a.fake.events("work").map((event) => event.remoteId)).toEqual(["edited", "unrelated"]);
+  });
 
   it("is queued with the exception of a series whose master is bound", async () => {
     const world = await worlds.newWorld();
@@ -1248,6 +1309,28 @@ describe("a member's change that waits for its push", () => {
     expect(await overwrittenNotices(id)).toBe(1);
     await worlds.pass(a);
     expect(await queuedPushes(world)).toEqual([]);
+  });
+
+  it("stays on an occurrence whose exception was set back by a pass that ended before it forgot the state", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"), {
+      others: [exceptionOf("weekly", "2026-12-09")],
+    });
+    const [exception] = await worlds.occurrencesOf(seriesId);
+    if (exception === undefined) throw new Error("The series has no exception");
+    a.fake.deleteEvent("work", "weekly-2026-12-09");
+    HOOKS.at("afterSpaceStep", () => Promise.reject(new Error("The process ended")));
+    await expect(worlds.pass(a)).rejects.toThrow("The process ended");
+    expect(await propertiesOf(exception.id)).toMatchObject({ occurrenceDate: "2026-12-09", timeFrom: "09:00" });
+    await worlds.edit(world, a, exception.id, { place: "Room B" });
+
+    expect(await runQueuedPush(world, a, exception.id)).toEqual({ kind: "nothing" });
+
+    expect(await propertiesOf(exception.id)).toMatchObject({ occurrenceDate: "2026-12-09", place: "Room B" });
+    expect(await overwrittenNotices(exception.id)).toBe(0);
+    expect((await worlds.pushes(world)).map((push) => push.status)).toEqual(["sent"]);
+    expect((await worlds.boundStates(a)).map((state) => state.remoteId)).toEqual(["weekly"]);
   });
 
   it("is sent once also when the provider answers the write of an exception without an ETag", async () => {

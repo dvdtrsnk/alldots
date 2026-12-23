@@ -12,6 +12,7 @@ import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { lookupPersonIdsByEmails, normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import type { ItemRow } from "../types.js";
+import { originalStartOf } from "./cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { isEventSeriesRow, readSyncedEventSeries } from "./eventSeries.js";
 import { readEventParticipants } from "./eventParticipantsRouteHandlers.js";
@@ -142,7 +143,8 @@ async function resolveTarget(client: PoolClient, ids: CalendarSyncIds, rawId: st
   if (seriesItemId === null) {
     return { event, seriesItemId: event.id, recurrenceId: null, recurring: isEventSeriesRow(event.properties) };
   }
-  const recurrenceId = textOf(event.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+  const series = await getItemById(client, ids.eventsDatabaseId, seriesItemId);
+  const recurrenceId = originalStartOf(event.properties, series?.properties ?? {});
   if (recurrenceId === null) throw notFound;
   return { event, seriesItemId, recurrenceId, recurring: true };
 }

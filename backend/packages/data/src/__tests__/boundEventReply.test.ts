@@ -24,13 +24,20 @@ import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { getItemById } from "../chokePoint/itemsStore.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
-import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import {
+  createRuntimeRolePool,
+  createTestTenant,
+  getTestPool,
+  resetDatabase,
+  setTestTenantStatus,
+} from "../testSupport/testDb.js";
 
 // An attendee member's `response` on a space Event goes to their own account's provider, for a series and for one
 // occurrence; a member without an attendee binding, and a system writer's write, send nothing.
@@ -258,7 +265,10 @@ describe("an attendee member's response", () => {
     expect(await storedResponse(world, world.b, eventId)).toBe("declined");
   });
 
-  it("answers one occurrence by its recurrenceId and the series' zone", async () => {
+  it.each([
+    { what: "one occurrence", isReset: false },
+    { what: "one occurrence that the source's provider set back to its series", isReset: true },
+  ])("answers $what by its original start and the series' zone", async ({ isReset }) => {
     const world = await newWorld([weekly("weekly"), exception("weekly-1", "weekly")]);
     const masterId = await attach(world, "weekly");
     const { rows } = await admin.query(
@@ -273,6 +283,15 @@ describe("an attendee member's response", () => {
       { who: "a", role: "sourceOfTruth" },
       { who: "b", role: "attendee" },
     ]);
+    if (isReset) {
+      world.a.fake.deleteEvent("work", "weekly-1");
+      await pass(world.a);
+      const item = await inTenant(world.space, (client) =>
+        getItemById(client, world.spaceEventsDatabaseId, occurrenceId),
+      );
+      expect(item?.properties).toMatchObject({ occurrenceDate: "2026-12-09", timeFrom: "09:00" });
+      expect(item?.properties.recurrenceId ?? null).toBeNull();
+    }
 
     await writeAs(world, world.b, occurrenceId, "tentative");
 
@@ -340,6 +359,28 @@ describe("an attendee member's response", () => {
 
     expect(await runReply(world, world.b, eventId)).toEqual({ kind: "nothing" });
     expect(world.b.fake.responses).toEqual([]);
+  });
+
+  it("is given up while the member's account is suspended, and the next one after the reactivation is sent", async () => {
+    const { world, eventId } = await pairedLunch(true);
+    await writeAs(world, world.b, eventId, "declined");
+    const status = await calendarStatus(world.b);
+    const writes = world.b.fake.writes.length;
+
+    await setTestTenantStatus(pool, world.b.tenantId, "suspended");
+    world.b.fake.failNextWrite = new CalendarSyncReauthorizationRequiredError();
+    expect(await runReply(world, world.b, eventId)).toEqual({ kind: "failed", reason: "memberSuspended" });
+    // The refusal still waits for a call: none reached the provider.
+    expect(world.b.fake.failNextWrite).not.toBeNull();
+    expect(world.b.fake.writes).toHaveLength(writes);
+    expect(await calendarStatus(world.b)).toEqual(status);
+    expect(await storedResponse(world, world.b, eventId)).toBe("declined");
+
+    world.b.fake.failNextWrite = null;
+    await setTestTenantStatus(pool, world.b.tenantId, "active");
+    await writeAs(world, world.b, eventId, "tentative");
+    expect(await runReply(world, world.b, eventId)).toEqual({ kind: "answered" });
+    expect(world.b.fake.responses).toMatchObject([{ remoteId: "lunch-b", response: "tentative" }]);
   });
 
   describe("when the provider does not take it", () => {

@@ -101,7 +101,7 @@ export async function isInAccountCalendar(client: PoolClient, calendarId: string
  * `date` is a day of the series in its own zone and none its `exceptionDates` name. A raw rule is expanded there; one
  * outside the supported subset has no occurrence to materialize. `null` when the Event is no series.
  */
-async function occursOn(
+export async function occursOn(
   client: PoolClient,
   properties: Record<string, unknown>,
   date: string,

@@ -5,7 +5,11 @@ import { runInTenant } from "@alldots/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createUser } from "../auth/usersStore.js";
-import { CalendarSyncWriteUnsupportedError, type RemoteEvent } from "../calendar/sync/adapter.js";
+import {
+  CalendarSyncWriteUnsupportedError,
+  type RemoteEvent,
+  type RemoteEventFields,
+} from "../calendar/sync/adapter.js";
 import { notifyCalendarChanges } from "../calendar/sync/calendarChangeNotifications.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
@@ -286,6 +290,35 @@ describe("notifications about others' changes in synced calendars", () => {
     expect((await notifications()).map((row) => [row.kind, row.body, row.source_id])).toEqual([
       ["calendar_event_cancelled", "Peter cancelled Lunch, Tue", lunch.event_item_id],
       ["calendar_event_changed", "Peter changed Dinner, Fri 20:00", (await syncedEvent("dinner")).event_item_id],
+    ]);
+  });
+
+  it("notifies an exception set back to its series only when that moved it", async () => {
+    const fake = provider();
+    const series = remoteFields({
+      name: "Gym",
+      date: "2026-11-24",
+      timeFrom: "07:00",
+      timeTo: "08:00",
+      recurrenceRule: "FREQ=WEEKLY",
+    });
+    const exception = (day: string, fields: Partial<RemoteEventFields>) =>
+      remoteEvent(`gym-${day}`, {
+        seriesRemoteId: "gym",
+        fields: { ...series, date: day, recurrenceRule: null, recurrenceId: `${day}T07:00`, ...fields },
+      });
+    fake.putEvent("family", remoteEvent("gym", { fields: series }));
+    fake.putEvent("family", exception("2026-12-01", { timeFrom: "18:00", timeTo: "19:00" }));
+    fake.putEvent("family", exception("2026-12-08", { description: "Bring a mat" }));
+    const accountId = await syncedAccount(fake);
+    const moved = await syncedEvent("gym-2026-12-01");
+
+    fake.deleteEvent("family", "gym-2026-12-01");
+    fake.deleteEvent("family", "gym-2026-12-08");
+    await runPass(accountId, fake);
+
+    expect((await notifications()).map((row) => [row.kind, row.body, row.source_id])).toEqual([
+      ["calendar_event_changed", "Peter changed Gym, Tue 07:00", moved.event_item_id],
     ]);
   });
 

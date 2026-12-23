@@ -33,7 +33,8 @@ type SeriesZone = string | null;
 /** One calendar object resource as the sync reads it. */
 export interface ParsedResource {
   uid: string;
-  /** The series or single Event first, then the overrides. */
+  href: string;
+  /** The series or single Event first, then the overrides; empty when the series, or all there is, is cancelled. */
   events: RemoteEvent[];
   /** A series, or overrides of one: a change to it can drop an override the sync cannot name. */
   recurring: boolean;
@@ -171,12 +172,34 @@ function readTimes(component: ICAL.Component, zone: SeriesZone): Times | null {
   return { ...times, endDate: endDay, timeTo: endTime };
 }
 
-function readExceptionDates(component: ICAL.Component, zone: SeriesZone): string[] | null {
+/** The starts the component's `EXDATE`s name, as local starts in `zone`. */
+function exdateStarts(component: ICAL.Component, zone: SeriesZone): Set<string> {
   const excluded = new Set<string>();
   for (const property of component.getAllProperties("exdate")) {
     for (const value of property.getValues()) {
       if (value instanceof ICAL.Time) excluded.add(occurrenceStart(value, property, zone));
     }
+  }
+  return excluded;
+}
+
+/** Whether the VEVENT stays in its resource as cancelled, so that the calendar has no such Event. */
+function isCancelled(component: ICAL.Component): boolean {
+  return textOf(component, "status")?.trim().toUpperCase() === "CANCELLED";
+}
+
+/** The start an override replaces, as a local start in `zone`. */
+function replacedStart(override: ICAL.Component, zone: SeriesZone): string | null {
+  const value = firstTime(override, "recurrence-id");
+  return value === null ? null : occurrenceStart(value.time, value.property, zone);
+}
+
+/** The starts a series leaves out: its `EXDATE`s and the occurrences whose override is cancelled. */
+function readExceptionDates(series: ICAL.Component, parts: ResourceParts): string[] | null {
+  const excluded = exdateStarts(series, parts.zone);
+  for (const override of parts.cancelledOverrides) {
+    const start = replacedStart(override, parts.zone);
+    if (start !== null) excluded.add(start);
   }
   return excluded.size === 0 ? null : [...excluded].sort();
 }
@@ -240,17 +263,17 @@ function withinBounds(fields: RemoteEventFields): boolean {
   );
 }
 
-function readFields(component: ICAL.Component, zone: SeriesZone): RemoteEventFields | null {
-  const times = readTimes(component, zone);
+function readFields(component: ICAL.Component, parts: ResourceParts): RemoteEventFields | null {
+  const times = readTimes(component, parts.zone);
   if (times === null) return null;
-  const recurrence = firstTime(component, "recurrence-id");
+  const recurrenceId = replacedStart(component, parts.zone);
   const rule = component.getFirstProperty("rrule");
   const fields: RemoteEventFields = {
     name: textOf(component, "summary"),
     ...times,
-    recurrenceRule: recurrence === null && rule !== null ? ruleText(rule) : null,
-    exceptionDates: recurrence === null ? readExceptionDates(component, zone) : null,
-    recurrenceId: recurrence === null ? null : occurrenceStart(recurrence.time, recurrence.property, zone),
+    recurrenceRule: recurrenceId === null && rule !== null ? ruleText(rule) : null,
+    exceptionDates: recurrenceId === null ? readExceptionDates(component, parts) : null,
+    recurrenceId,
     place: textOf(component, "location"),
     description: textOf(component, "description"),
     url: textOf(component, "url"),
@@ -274,7 +297,9 @@ interface ResourceParts {
   root: ICAL.Component;
   uid: string;
   master: ICAL.Component | null;
+  /** The overrides that are Events; a cancelled one only takes its occurrence out of the series. */
   overrides: ICAL.Component[];
+  cancelledOverrides: ICAL.Component[];
   zone: SeriesZone;
 }
 
@@ -288,7 +313,20 @@ function resourceParts(root: ICAL.Component): ResourceParts | null {
   const anchor = master ?? overrides[0];
   const start = anchor === undefined ? null : firstTime(anchor, "dtstart");
   const zone = start === null ? null : seriesZoneOf(start.time, start.property);
-  return { root, uid, master, overrides, zone };
+  return {
+    root,
+    uid,
+    master,
+    overrides: overrides.filter((override) => !isCancelled(override)),
+    cancelledOverrides: overrides.filter(isCancelled),
+    zone,
+  };
+}
+
+/** The VEVENTs that are Events of the calendar, the series or single Event first; none when it is cancelled. */
+function liveComponents(parts: ResourceParts): ICAL.Component[] {
+  if (parts.master === null) return parts.overrides;
+  return isCancelled(parts.master) ? [] : [parts.master, ...parts.overrides];
 }
 
 function remoteEvent(
@@ -296,7 +334,7 @@ function remoteEvent(
   parts: ResourceParts,
   address: { href: string; etag: string | null },
 ): RemoteEvent | null {
-  const fields = readFields(component, parts.zone);
+  const fields = readFields(component, parts);
   if (fields === null) return null;
   const organizerProperty = component.getFirstProperty("organizer");
   const organizer = organizerProperty === null ? null : participant(organizerProperty, false);
@@ -325,7 +363,8 @@ function sequenceOf(component: ICAL.Component): number | null {
 
 /**
  * The VEVENTs of one resource; `null` when the text is no iCalendar object, has no VEVENT with a UID, or any of them
- * cannot be read (a resource is synced whole or not at all). A resource without a VEVENT (a task) is `null` too.
+ * cannot be read (a resource is synced whole or not at all). A resource without a VEVENT (a task) is `null` too. A
+ * cancelled series or single Event is none of the calendar's, and neither are its overrides: it reads as no `events`.
  */
 export function parseCalendarResource(
   text: string,
@@ -336,15 +375,17 @@ export function parseCalendarResource(
   try {
     const parts = resourceParts(root);
     if (parts === null) return null;
-    const components = parts.master === null ? parts.overrides : [parts.master, ...parts.overrides];
     const events: RemoteEvent[] = [];
-    for (const component of components) {
+    for (const component of liveComponents(parts)) {
       const event = remoteEvent(component, parts, address);
       if (event === null) return null;
       events.push(event);
     }
-    const recurring = parts.overrides.length > 0 || (parts.master?.hasProperty("rrule") ?? false);
-    return { uid: parts.uid, events, recurring };
+    const recurring =
+      parts.overrides.length > 0 ||
+      parts.cancelledOverrides.length > 0 ||
+      (parts.master?.hasProperty("rrule") ?? false);
+    return { uid: parts.uid, href: address.href, events, recurring };
   } catch {
     // ical.js hydrates values on access and throws a plain Error for one it cannot read.
     return null;
@@ -599,16 +640,27 @@ function writeTimes(component: ICAL.Component, fields: RemoteEventFields): void 
   }
 }
 
-function writeRecurrence(component: ICAL.Component, fields: RemoteEventFields): void {
+/** The zone of the occurrence starts of an Event with `fields`. */
+function startsZone(fields: RemoteEventFields): SeriesZone {
+  return fields.timeFrom === null ? null : fields.timeZone;
+}
+
+/** `cancelledByOverride`: the exception dates that need no `EXDATE`, as a cancelled override stands for them. */
+function writeRecurrence(
+  component: ICAL.Component,
+  fields: RemoteEventFields,
+  cancelledByOverride: ReadonlySet<string> = new Set(),
+): void {
   component.removeAllProperties("rrule");
   component.removeAllProperties("exdate");
   component.removeAllProperties("recurrence-id");
-  const zone = fields.timeFrom === null ? null : fields.timeZone;
+  const zone = startsZone(fields);
   if (fields.recurrenceRule !== null) {
     component.addPropertyWithValue("rrule", ICAL.Recur.fromString(fields.recurrenceRule));
   }
-  if (fields.exceptionDates !== null && fields.exceptionDates.length > 0) {
-    component.addProperty(timeProperty("exdate", fields.exceptionDates.map(localStartValue), zone));
+  const excluded = (fields.exceptionDates ?? []).filter((start) => !cancelledByOverride.has(start));
+  if (excluded.length > 0) {
+    component.addProperty(timeProperty("exdate", excluded.map(localStartValue), zone));
   }
   if (fields.recurrenceId !== null) {
     component.addProperty(timeProperty("recurrence-id", [localStartValue(fields.recurrenceId)], zone));
@@ -646,10 +698,32 @@ function differs(
   return current === null || keys.some((key) => JSON.stringify(current[key]) !== JSON.stringify(fields[key]));
 }
 
+/**
+ * Settles the series' cancelled overrides with the `fields` about to be written onto it. One whose start the exception
+ * dates name stays as it is, and its start is returned unless the series has an `EXDATE` for it as well. Any other is
+ * removed: its occurrence is back, or the series starts at another time, where an `EXDATE` takes its place.
+ */
+function settleCancelledOverrides(
+  parts: ResourceParts,
+  series: ICAL.Component,
+  fields: RemoteEventFields,
+): ReadonlySet<string> {
+  const zone = startsZone(fields);
+  const excluded = new Set(fields.exceptionDates ?? []);
+  const exdates = exdateStarts(series, zone);
+  const cancelledByOverride = new Set<string>();
+  for (const override of parts.cancelledOverrides) {
+    const start = replacedStart(override, zone);
+    if (start === null || !excluded.has(start)) parts.root.removeSubcomponent(override);
+    else if (!exdates.has(start)) cancelledByOverride.add(start);
+  }
+  return cancelledByOverride;
+}
+
 /** Rewrites the properties of the fields that differ from what `component` holds now. */
 function writeFields(root: ICAL.Component, component: ICAL.Component, fields: RemoteEventFields): void {
   const parts = resourceParts(root);
-  const current = parts === null ? null : readFields(component, parts.zone);
+  const current = parts === null ? null : readFields(component, parts);
   const changed = (keys: readonly (keyof RemoteEventFields)[]): boolean => differs(current, fields, keys);
   const timesChanged = changed(TIME_KEYS);
   if (changed(["name"])) setText(component, "summary", fields.name);
@@ -658,7 +732,10 @@ function writeFields(root: ICAL.Component, component: ICAL.Component, fields: Re
   if (changed(["url"])) setText(component, "url", fields.url);
   if (timesChanged) writeTimes(component, fields);
   // The zone of the occurrence starts follows the Event's times.
-  if (timesChanged || changed(RECURRENCE_KEYS)) writeRecurrence(component, fields);
+  if (timesChanged || changed(RECURRENCE_KEYS)) {
+    const isSeries = parts !== null && parts.master === component;
+    writeRecurrence(component, fields, isSeries ? settleCancelledOverrides(parts, component, fields) : undefined);
+  }
   if (changed(["alertMinutes"])) writeAlert(component, fields.alertMinutes);
   if (fields.timeFrom !== null) ensureVtimezone(root, fields.timeZone, Number(fields.date.slice(0, 4)));
   component.updatePropertyWithValue("dtstamp", ICAL.Time.now().convertToZone(ICAL.Timezone.utcTimezone));
@@ -711,15 +788,13 @@ function editableParts(text: string): ResourceParts {
 }
 
 function overrideFor(parts: ResourceParts, recurrenceId: string): ICAL.Component | undefined {
-  return parts.overrides.find((override) => {
-    const value = firstTime(override, "recurrence-id");
-    return value !== null && occurrenceStart(value.time, value.property, parts.zone) === recurrenceId;
-  });
+  return parts.overrides.find((override) => replacedStart(override, parts.zone) === recurrenceId);
 }
 
 /**
  * The resource with the series (`fields.recurrenceId` null) or the override of that occurrence set to `fields`; an
- * override the resource does not have yet is added. Returns the text and the remote id of the Event written.
+ * override the resource does not have yet is added, and what is written is no longer cancelled. Returns the text and
+ * the remote id of the Event written.
  */
 export function updateResource(text: string, fields: RemoteEventFields): { text: string; remoteId: string } {
   const parts = editableParts(text);
@@ -728,13 +803,16 @@ export function updateResource(text: string, fields: RemoteEventFields): { text:
     component = parts.master ?? undefined;
     if (component === undefined) throw new CalendarResourceUnreadableError();
   } else {
-    component = overrideFor(parts, fields.recurrenceId);
+    component =
+      overrideFor(parts, fields.recurrenceId) ??
+      parts.cancelledOverrides.find((override) => replacedStart(override, parts.zone) === fields.recurrenceId);
     if (component === undefined) {
       component = new ICAL.Component("vevent");
       component.addPropertyWithValue("uid", parts.uid);
       parts.root.addSubcomponent(component);
     }
   }
+  if (isCancelled(component)) component.removeAllProperties("status");
   writeFields(parts.root, component, fields);
   return {
     text: parts.root.toString(),
@@ -745,13 +823,13 @@ export function updateResource(text: string, fields: RemoteEventFields): { text:
 /**
  * The override of the occurrence `recurrenceId`, added when the resource has none: a copy of the master without its
  * rule, extra dates and exclusions, starting at the occurrence and keeping the master's duration. An occurrence the
- * master excludes (cancelled) throws `CalendarSyncWriteUnsupportedError`.
+ * series leaves out (`readExceptionDates`) throws `CalendarSyncWriteUnsupportedError`.
  */
 function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.Component {
   const existing = overrideFor(parts, recurrenceId);
   if (existing !== undefined) return existing;
   const { master } = parts;
-  const series = master === null ? null : readFields(master, parts.zone);
+  const series = master === null ? null : readFields(master, parts);
   if (master === null || series === null) throw new CalendarResourceUnreadableError();
   if ((series.exceptionDates ?? []).includes(recurrenceId)) {
     throw new CalendarSyncWriteUnsupportedError("The CalDAV series excludes the occurrence");
@@ -786,9 +864,9 @@ function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.C
 
 /**
  * The resource with the `PARTSTAT` of every `ATTENDEE` with one of `addresses` (lower-case) set to `partstat` and
- * their `RSVP` request dropped: in the series and each override, or with `recurrenceId` only in that occurrence's
- * override (added from the master when missing, see `occurrenceComponent`); everything else stays as it was. `null`
- * when no attendee there has one of the addresses.
+ * their `RSVP` request dropped: in the series and each override not cancelled, or with `recurrenceId` only in that
+ * occurrence's override (added from the master when missing, see `occurrenceComponent`); everything else stays as it
+ * was. `null` when no attendee there has one of the addresses.
  */
 export function setAttendeeParticipation(
   text: string,
@@ -797,12 +875,7 @@ export function setAttendeeParticipation(
   recurrenceId: string | null = null,
 ): string | null {
   const parts = editableParts(text);
-  const components =
-    recurrenceId !== null
-      ? [occurrenceComponent(parts, recurrenceId)]
-      : parts.master === null
-        ? parts.overrides
-        : [parts.master, ...parts.overrides];
+  const components = recurrenceId !== null ? [occurrenceComponent(parts, recurrenceId)] : liveComponents(parts);
   let found = false;
   for (const component of components) {
     for (const attendee of component.getAllProperties("attendee")) {
@@ -818,8 +891,8 @@ export function setAttendeeParticipation(
 
 /**
  * The resource with `add` invited and `remove` removed, in the occurrence `recurrenceId`'s override (added when
- * missing) or else in the master and every override. An address already invited is not added again; a component
- * without `ORGANIZER` gets `organizer` before its first attendee. `null` when nothing changed.
+ * missing) or else in the master and every override not cancelled. An address already invited is not added again; a
+ * component without `ORGANIZER` gets `organizer` before its first attendee. `null` when nothing changed.
  */
 export function changeAttendeeList(
   text: string,
@@ -832,11 +905,7 @@ export function changeAttendeeList(
 ): string | null {
   const parts = editableParts(text);
   const components =
-    change.recurrenceId !== null
-      ? [occurrenceComponent(parts, change.recurrenceId)]
-      : parts.master === null
-        ? parts.overrides
-        : [parts.master, ...parts.overrides];
+    change.recurrenceId !== null ? [occurrenceComponent(parts, change.recurrenceId)] : liveComponents(parts);
   const removed = new Set(change.remove.map((email) => email.toLowerCase()));
   let changed = false;
   for (const component of components) {
@@ -877,7 +946,7 @@ export function removeOccurrence(text: string, recurrenceId: string): string {
   const override = overrideFor(parts, recurrenceId);
   if (override !== undefined) parts.root.removeSubcomponent(override);
   if (parts.master !== null) {
-    const current = readFields(parts.master, parts.zone);
+    const current = readFields(parts.master, parts);
     if (current === null) throw new CalendarResourceUnreadableError();
     const excluded = new Set(current.exceptionDates ?? []);
     excluded.add(recurrenceId);

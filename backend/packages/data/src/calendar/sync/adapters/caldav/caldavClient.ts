@@ -1,10 +1,11 @@
 // The CalDAV requests of the sync, through `tsdav`'s request builders and its multistatus parser. Every call passes the
 // session's fetch, and every answer is validated here before the adapter reads it.
 import {
-  calendarMultiGet,
-  calendarQuery,
   createObject,
+  DAVNamespace,
+  davRequest,
   deleteObject,
+  getDAVAttribute,
   propfind,
   syncCollection,
   updateObject,
@@ -40,6 +41,11 @@ export function invalidResponse(message = "The CalDAV server's answer is invalid
   return new CalendarSyncProviderError("invalidResponse", message);
 }
 
+/** The statuses that say a resource is gone; any other failure leaves open what became of it. */
+function saysGone(status: number): boolean {
+  return status === 404 || status === 410;
+}
+
 /** The error for an HTTP status the request could not succeed with. */
 function statusFailure(status: number): Error {
   if (status === 401) return new CalendarSyncReauthorizationRequiredError("The CalDAV server refused the login");
@@ -58,11 +64,15 @@ function parseResponses(value: unknown): DavResponse[] {
   return parsed.data.map((response) => (response.href === "" ? { ...response, href: undefined } : response));
 }
 
-/** The members of a multistatus answer; a request that failed as a whole is turned into its status's error. */
+/**
+ * The members of a multistatus answer. A request that failed as a whole is turned into its status's error, and an
+ * answer that is no multistatus is refused: it would read as a collection without members.
+ */
 function members(responses: DavResponse[]): DavResponse[] {
   const [first] = responses;
-  if (responses.length === 1 && first !== undefined && first.href === undefined && !first.ok) {
-    throw statusFailure(first.status);
+  if (responses.length === 1 && first !== undefined && first.href === undefined) {
+    if (!first.ok) throw statusFailure(first.status);
+    if (!multistatusSchema.safeParse(first.raw).success) throw invalidResponse();
   }
   return responses.filter((response) => response.href !== undefined);
 }
@@ -227,6 +237,31 @@ export async function collectionVersion(session: CalDavSession, calendar: URL): 
   return { syncToken: davText(response.props?.syncToken), ctag: davText(response.props?.getctag) };
 }
 
+/**
+ * A calendaring REPORT (RFC 4791) on the collection, answered with one entry per member, one the server failed on
+ * included: `tsdav`'s own `calendarQuery` and `calendarMultiGet` fail as a whole when a single member did.
+ */
+async function calendarReport(
+  session: CalDavSession,
+  calendar: URL,
+  report: "calendar-query" | "calendar-multiget",
+  content: Record<string, unknown>,
+): Promise<DavResponse[]> {
+  const _attributes = getDAVAttribute([DAVNamespace.CALDAV, DAVNamespace.DAV]);
+  return parseResponses(
+    await davRequest({
+      url: calendar.href,
+      init: {
+        method: "REPORT",
+        headers: { depth: "1" },
+        namespace: "c",
+        body: { [report]: { _attributes, ...content } },
+      },
+      fetch: session.fetch,
+    }),
+  );
+}
+
 /** A `YYYY-MM-DD` day as the UTC start of a time-range bound. */
 function rangeBound(day: string, shiftDays: number): string {
   const date = new Date(`${day}T00:00:00Z`);
@@ -236,39 +271,36 @@ function rangeBound(day: string, shiftDays: number): string {
 
 /**
  * The Event resources overlapping `window` (a series when any occurrence does), by a calendar-query for their ETags.
- * The window is widened by a day each side, since its days are in the tenant's zone.
+ * The window is widened by a day each side, since its days are in the tenant's zone. A member the server failed on is
+ * among them.
  */
 export async function listEventHrefs(
   session: CalDavSession,
   calendar: URL,
   window: { start: string; end: string },
 ): Promise<URL[]> {
-  const responses = parseResponses(
-    await calendarQuery({
-      url: calendar.href,
-      props: { "d:getetag": {} },
-      filters: {
+  const responses = await calendarReport(session, calendar, "calendar-query", {
+    "d:prop": { "d:getetag": {} },
+    filter: {
+      "comp-filter": {
+        _attributes: { name: "VCALENDAR" },
         "comp-filter": {
-          _attributes: { name: "VCALENDAR" },
-          "comp-filter": {
-            _attributes: { name: "VEVENT" },
-            "time-range": { _attributes: { start: rangeBound(window.start, -1), end: rangeBound(window.end, 2) } },
-          },
+          _attributes: { name: "VEVENT" },
+          "time-range": { _attributes: { start: rangeBound(window.start, -1), end: rangeBound(window.end, 2) } },
         },
       },
-      depth: "1",
-      fetch: session.fetch,
-    }),
-  );
+    },
+  });
   const base = baseOf(session, calendar);
   return members(responses)
-    .filter((response) => response.ok && response.href !== undefined)
+    .filter((response) => !saysGone(response.status))
     .map((response) => resolve(session, response.href ?? "", base))
     .filter((url) => !sameCollection(url, calendar));
 }
 
 export interface ListedResource {
   href: URL;
+  /** `null` for a resource the server gave no ETag of, or failed on. */
   etag: string | null;
 }
 
@@ -292,7 +324,7 @@ export async function listResourceEtags(session: CalDavSession, calendar: URL): 
     const href = resolve(session, response.href, base);
     // A truncated listing would read as every resource it left out deleted.
     if (response.status === 507) throw invalidResponse("The CalDAV server truncated the calendar's listing");
-    if (!response.ok || sameCollection(href, calendar)) continue;
+    if (saysGone(response.status) || sameCollection(href, calendar)) continue;
     if (elementNames(response.props?.resourcetype).includes("collection")) continue;
     const etag = davText(response.props?.getetag);
     listed.push({ href, etag: etag !== null && etag.length <= MAX_HREF_LENGTH ? etag : null });
@@ -306,39 +338,42 @@ export interface CalendarResourceText {
   text: string;
 }
 
+export interface FetchedResources {
+  resources: CalendarResourceText[];
+  /** How many of the requested resources the server neither answered with their text nor as gone. */
+  unread: number;
+}
+
 /** The resources at `hrefs`, by calendar-multiget in batches; a resource gone meanwhile is left out. */
 export async function fetchResources(
   session: CalDavSession,
   calendar: URL,
   hrefs: readonly URL[],
-): Promise<CalendarResourceText[]> {
+): Promise<FetchedResources> {
   const resources: CalendarResourceText[] = [];
+  let gone = 0;
   for (let index = 0; index < hrefs.length; index += MULTIGET_BATCH) {
     const batch = hrefs.slice(index, index + MULTIGET_BATCH);
-    const responses = parseResponses(
-      await calendarMultiGet({
-        url: calendar.href,
-        props: { "d:getetag": {}, "c:calendar-data": {} },
-        objectUrls: batch.map((href) => href.pathname),
-        depth: "1",
-        fetch: session.fetch,
-      }),
-    );
+    const responses = await calendarReport(session, calendar, "calendar-multiget", {
+      "d:prop": { "d:getetag": {}, "c:calendar-data": {} },
+      "d:href": batch.map((href) => href.pathname),
+    });
     const base = baseOf(session, calendar);
     for (const response of members(responses)) {
+      if (saysGone(response.status)) gone += 1;
       if (!response.ok || response.href === undefined) continue;
       const text = davText(response.props?.calendarData);
       if (text === null) continue;
       resources.push({ href: resolve(session, response.href, base), etag: davText(response.props?.getetag), text });
     }
   }
-  return resources;
+  return { resources, unread: hrefs.length - resources.length - gone };
 }
 
 /** One resource by a plain GET; `null` when the server no longer has it (404, 410). */
 export async function fetchResource(session: CalDavSession, href: URL): Promise<CalendarResourceText | null> {
   const response = await session.fetch(href.href, { method: "GET", headers: { Accept: ICALENDAR_TYPE } });
-  if (response.status === 404 || response.status === 410) {
+  if (saysGone(response.status)) {
     await response.body?.cancel();
     return null;
   }
@@ -350,6 +385,7 @@ export async function fetchResource(session: CalDavSession, href: URL): Promise<
 }
 
 export type SyncDelta =
+  /** `changed` holds a member the server failed on as well: only its text can tell what changed. */
   | { kind: "changes"; syncToken: string; changed: URL[]; deleted: number }
   /** The token is no longer valid, or the server has no sync-collection: a full fetch follows. */
   | { kind: "restart" };
@@ -388,10 +424,10 @@ export async function syncChanges(session: CalDavSession, calendar: URL, syncTok
         if (response.status === 507) truncated = true;
         continue;
       }
-      if (response.status === 404) {
+      if (saysGone(response.status)) {
         deleted += 1;
         changed.delete(url.href);
-      } else if (response.ok) {
+      } else {
         changed.set(url.href, url);
       }
     }
@@ -405,7 +441,7 @@ export type WriteOutcome = { kind: "written"; etag: string | null } | { kind: "c
 
 function writeOutcome(response: Response): WriteOutcome {
   if (response.status === 412) return { kind: "conflict" };
-  if (response.status === 404 || response.status === 410) return { kind: "gone" };
+  if (saysGone(response.status)) return { kind: "gone" };
   if (!response.ok) throw statusFailure(response.status);
   const etag = response.headers.get("etag");
   return { kind: "written", etag: etag !== null && etag.length <= MAX_HREF_LENGTH ? etag : null };

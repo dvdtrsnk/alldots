@@ -21,6 +21,7 @@ export {
   getTenantZeroId,
   inTenantZero,
   setTenantAiBudget,
+  setTestTenantStatus,
   tenantForNextTestUser,
   tenantZeroSessionOptions,
   withTenantTransaction,

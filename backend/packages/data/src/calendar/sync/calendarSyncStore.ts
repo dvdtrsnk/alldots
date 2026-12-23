@@ -893,6 +893,12 @@ export async function getEventPushState(
   };
 }
 
+/** Forgets what the provider still needed of the Event; returns the rows deleted, none when it had no change yet. */
+export async function deleteEventPushState(client: Queryable, eventItemId: string): Promise<number> {
+  const result = await client.query("DELETE FROM calendar_event_push_state WHERE event_item_id = $1", [eventItemId]);
+  return result.rowCount ?? 0;
+}
+
 export type EventPushClaim =
   | { kind: "claimed"; desiredRevision: number }
   /** Another push job of the Event holds the lease until `until`. */

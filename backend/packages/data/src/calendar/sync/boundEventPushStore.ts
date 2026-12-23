@@ -10,6 +10,12 @@ import { ACCOUNT_PUSH_ERROR_CODES } from "./calendarSyncStore.js";
 const BOUND_EVENT_PUSH_OPERATIONS = ["update", "delete"] as const;
 export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[number];
 
+/** The code of a pending push that waits for the personal tenant of the source's member to be active again. */
+export const MEMBER_SUSPENDED_PUSH_CODE = "memberSuspended";
+
+/** The codes of waiting pushes that the member's next applied sync pass queues again. */
+const RESUMED_PUSH_CODES = [...ACCOUNT_PUSH_ERROR_CODES, MEMBER_SUSPENDED_PUSH_CODE] as const;
+
 /**
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
  * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding the write is admitted under, `null` for a trash
@@ -112,8 +118,8 @@ export async function isBoundEventPushSent(
 }
 
 /**
- * The Events of the space in scope whose pending push last failed with an account error (`ACCOUNT_PUSH_ERROR_CODES`)
- * and is the member's to resume, in id order: the Event, or the series of an occurrence item, has its active
+ * The Events of the space in scope whose pending push waits for its member's account (`RESUMED_PUSH_CODES`) and is the
+ * member's to resume, in id order: the Event, or the series of an occurrence item, has its active
  * `sourceOfTruth` binding in one of the member's `calendarItemIds`. The waiting trash of an Event that has lost its
  * source is every bound member's to resume: its push reaches no provider any more, but it ends the bindings that keep
  * the meeting out of their own calendars.
@@ -138,9 +144,15 @@ export async function listAccountWaitingBoundEventPushes(
                                                 WHERE s.tenant_id = b.tenant_id AND s.event_id = b.event_id
                                                   AND s.state = 'active' AND s.role = 'sourceOfTruth')))
       ORDER BY p.event_item_id`,
-    [spaceId, userId, calendarItemIds, ACCOUNT_PUSH_ERROR_CODES, EVENT_SERIES_ID_PROPERTY_KEY],
+    [spaceId, userId, calendarItemIds, RESUMED_PUSH_CODES, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   return rows.map((raw) => eventItemIdRow.parse(raw).event_item_id);
+}
+
+/** Forgets what the provider still needed of the Event; returns the rows deleted, none when it had no change yet. */
+export async function deleteBoundEventPush(client: Queryable, eventItemId: string): Promise<number> {
+  const result = await client.query("DELETE FROM bound_event_push_state WHERE event_item_id = $1", [eventItemId]);
+  return result.rowCount ?? 0;
 }
 
 export type BoundEventPushClaim =
@@ -237,4 +249,21 @@ export async function recordBoundEventPushAttemptFailure(
     [eventItemId, desiredRevision, errorCode],
   );
   return (result.rowCount ?? 0) === 0 ? null : (result.rows[0]?.attempts ?? null);
+}
+
+/**
+ * Leaves `desiredRevision` `pending` until the member's next applied sync pass, with no attempt counted; `false`
+ * (nothing written) when a newer change was recorded meanwhile.
+ */
+export async function recordBoundEventPushSuspended(
+  client: Queryable,
+  eventItemId: string,
+  desiredRevision: number,
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE bound_event_push_state SET last_error_code = $3, updated_at = now()
+      WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'`,
+    [eventItemId, desiredRevision, MEMBER_SUSPENDED_PUSH_CODE],
+  );
+  return (result.rowCount ?? 0) > 0;
 }

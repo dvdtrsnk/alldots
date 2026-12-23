@@ -547,6 +547,107 @@ describe("Google Calendar adapter", () => {
   });
 
   it.each([
+    { what: "in", movedTo: "2026-11-25" },
+    { what: "after", movedTo: "2029-01-10" },
+  ])("a cancelled exception moved to a day $what the window cancels its day", async ({ movedTo }) => {
+    firstPassRoutes(google);
+    const accountId = await createGoogleAccount(GRANT);
+    await runPass(accountId);
+    const before = await itemByRemoteId("standup_20261125T140000Z");
+    // Raw SQL: stands for an exception that was moved in an earlier pass.
+    await inTenant((client) =>
+      client.query(
+        `UPDATE event_remote_state SET base_snapshot = jsonb_set(base_snapshot, '{fields,date}', to_jsonb($1::text))
+          WHERE remote_id = 'standup_20261125T140000Z'`,
+        [movedTo],
+      ),
+    );
+    const cancelled = {
+      kind: "calendar#event",
+      id: "standup_20261125T140000Z",
+      status: "cancelled",
+      recurringEventId: "standup",
+      originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+    };
+    google
+      .reset()
+      .on("GET", "/users/me/calendarList", () => ({ status: 200, body: fixture("calendarList") }))
+      .on("GET", `/calendars/${PRIMARY}/events`, () => ({
+        status: 200,
+        body: { timeZone: "Europe/Prague", nextSyncToken: "next", items: [cancelled] },
+      }))
+      .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
+      .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({
+        status: 200,
+        body: { id: PRIMARY, timeZone: "Europe/Prague" },
+      }))
+      // Google filters the instances by the time they are at, a cancelled one by its last.
+      .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, ({ query }) => {
+        const isListed = (query.get("timeMin") ?? "") <= movedTo && movedTo < (query.get("timeMax") ?? "");
+        return { status: 200, body: { timeZone: "Europe/Prague", items: isListed ? [cancelled] : [] } };
+      })
+      .on("GET", `/calendars/${HOLIDAYS}/events`, () => ({ status: 200, body: fixture("holidaysIncrementalEmpty") }));
+    expect((await runPass(accountId))?.kind).toBe("applied");
+
+    expect((await syncedItems()).find((item) => item.id === before.id)).toMatchObject({ deleted: true });
+  });
+
+  it.each(["an incremental", "a full"])(
+    "an instance Google set back to its series has the series' content after %s fetch, on the same item",
+    async (fetch) => {
+      firstPassRoutes(google);
+      const accountId = await createGoogleAccount(GRANT);
+      await runPass(accountId);
+      const instanceId = "standup_20261125T140000Z";
+      const before = await itemByRemoteId(instanceId);
+      expect(before.properties).toMatchObject({ name: "Standup (late)", timeFrom: "10:00" });
+
+      // Google keeps the instance, at its original start and with the series' content.
+      const instance = {
+        ...z.record(z.string(), z.unknown()).parse(standupMaster()),
+        id: instanceId,
+        etag: '"3527071234590000"',
+        recurrence: undefined,
+        recurringEventId: "standup",
+        originalStartTime: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        start: { dateTime: "2026-11-25T09:00:00-05:00", timeZone: "America/New_York" },
+        end: { dateTime: "2026-11-25T09:30:00-05:00", timeZone: "America/New_York" },
+      };
+      const isFull = fetch === "a full";
+      if (isFull) await inTenant((client) => client.query("UPDATE calendar_remote_state SET sync_token = NULL"));
+      google
+        .reset()
+        .on("GET", "/users/me/calendarList", () => ({ status: 200, body: fixture("calendarList") }))
+        .on("GET", `/calendars/${PRIMARY}/events`, () => ({
+          status: 200,
+          body: {
+            timeZone: "Europe/Prague",
+            nextSyncToken: "next",
+            items: isFull ? [standupMaster(), instance] : [instance],
+          },
+        }))
+        .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
+        .on("GET", `/calendars/${PRIMARY}/events/dentist`, () => ({ status: 404 }))
+        .on("GET", `/calendars/${PRIMARY}/events/standup/instances`, () => ({
+          status: 200,
+          body: fixture("standupInstances"),
+        }))
+        .on("GET", `/calendars/${HOLIDAYS}/events`, () => ({ status: 200, body: fixture("holidaysIncrementalEmpty") }));
+      expect((await runPass(accountId))?.kind).toBe("applied");
+
+      const after = await itemByRemoteId(instanceId);
+      expect(after).toMatchObject({ id: before.id, deleted: false });
+      expect(after.properties).toMatchObject({
+        name: "Standup",
+        date: "2026-11-25",
+        timeFrom: "09:00",
+        timeTo: "09:30",
+        timeZone: "America/New_York",
+      });
+    },
+  );
+
+  it.each([
     {
       name: "a missing calendar scope",
       reply: { status: 403, body: fixture("insufficientScope") },

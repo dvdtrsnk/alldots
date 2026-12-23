@@ -13,6 +13,7 @@ import { withTransaction } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import type { RemoteEvent } from "./adapter.js";
+import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 
 /** A UID to look up, with the starts its remote series overrides, which pair with the series' occurrence items. */
 export interface UidLookup {
@@ -31,7 +32,7 @@ export interface SpaceEventMatch {
 const uidRow = z.object({ id: z.uuid(), uid: z.string() });
 const occurrenceRow = z.object({ id: z.uuid(), recurrence_id: z.string() });
 
-/** The live occurrence items of the series, by `recurrenceId`; `recurrenceIds` limits them to those starts. */
+/** The live occurrence items of the series that have a `recurrenceId`, by it; `recurrenceIds` limits them to those starts. */
 export async function listSeriesOccurrences(
   client: PoolClient,
   eventsDatabaseId: string,
@@ -42,6 +43,7 @@ export async function listSeriesOccurrences(
     `SELECT DISTINCT ON (properties->>'recurrenceId') id, properties->>'recurrenceId' AS recurrence_id
        FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
+        AND properties->>'recurrenceId' IS NOT NULL
         AND ($4::text[] IS NULL OR properties->>'recurrenceId' = ANY($4::text[]))
       ORDER BY properties->>'recurrenceId', id`,
     [eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId, recurrenceIds],
@@ -137,6 +139,16 @@ export function isOlderSequence(event: RemoteEvent, snapshot: Record<string, unk
 
 export function uidOf(event: RemoteEvent): string | null {
   return typeof event.icalUid === "string" && event.icalUid.trim() !== "" ? event.icalUid : null;
+}
+
+/**
+ * Whether an event with this UID takes the place of the bound master or single Event `row` that is deleted in the same
+ * calendar: it has its UID, or `match`, the space Event with the UID, is the one `row` is bound to.
+ */
+export function takesPlaceOf(row: BoundRemoteEvent, uid: string | null, match: SpaceEventMatch | undefined): boolean {
+  return (
+    (row.spaceTenantId === match?.spaceId && row.spaceEventId === match.eventId) || row.baseSnapshot.icalUid === uid
+  );
 }
 
 /** A remote event no state holds that may be a copy of a space Event: it carries a UID, with the overrides it has. */

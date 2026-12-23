@@ -22,10 +22,11 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
-import { exceptionDatesWith, occurrenceDayOf } from "../cancelledOccurrences.js";
+import { exceptionDatesWith, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
 import { logger } from "../logger.js";
+import { hasOccurrenceAt } from "../occurrenceReset.js";
 import {
   clearsRecurrenceReplacedByProviderRule,
   readExceptionDates,
@@ -57,11 +58,14 @@ import {
   failureRecordOf,
   openCalendarSyncAdapter,
   readCalendarSyncAccount,
+  exceptionDaysOf,
+  readSeriesOnDays,
   recordCalendarAccountFailure,
   requireListedCalendar,
   syncWindow,
   type CalendarSyncAccountContext,
 } from "./calendarAccountSyncJob.js";
+import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
 import { REMOTE_EVENT_FIELD_KEYS, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 import {
@@ -73,6 +77,7 @@ import {
   getEventAccountCalendar,
   getEventPushState,
   getEventRemoteState,
+  listEventRemoteStatesByRemoteIds,
   recordEventPushAttemptFailure,
   recordEventPushOutcome,
   releaseEventPush,
@@ -395,10 +400,21 @@ async function planPush(client: PoolClient, ids: CalendarSyncIds, item: ItemRow,
       };
     }
     const series = await seriesOf(client, ids, seriesId);
-    if (series === null || fields.recurrenceId === null) return { kind: "failed", code: "seriesNotSynced" };
+    const recurrenceId = series === null ? null : originalStartOf(item.properties, series.item.properties);
+    if (series === null || recurrenceId === null) return { kind: "failed", code: "seriesNotSynced" };
     if (series.series.stored.calendarItemId !== targetEndpoint.calendarItemId)
       return { kind: "failed", code: "moveUnsupported" };
-    return { kind: "create", endpoint: targetEndpoint, fields, icalUid: null, series: series.series };
+    return {
+      kind: "create",
+      endpoint: targetEndpoint,
+      fields: { ...fields, recurrenceId },
+      icalUid: null,
+      series: series.series,
+    };
+  }
+  // An occurrence item that names only its day has its original start in what the provider was sent.
+  if (seriesId !== null && fields.recurrenceId === null) {
+    fields.recurrenceId = textOf(snapshotFields(stored.baseSnapshot).recurrenceId);
   }
   if (stored.calendarItemId === targetEndpoint.calendarItemId) {
     return { kind: "update", endpoint: targetEndpoint, stored, fields };
@@ -729,6 +745,24 @@ async function storePushed(
 }
 
 /**
+ * Whether the provider set the exception it no longer has back to its series: the series there, read around the
+ * exception's days, still has the occurrence. `series` is the stored state of the series, if there is one.
+ */
+export async function isExceptionReset(
+  { pool, signal }: { pool: Pool; signal: AbortSignal },
+  adapter: CalendarSyncAdapter,
+  endpoint: Endpoint,
+  exception: { baseSnapshot: Record<string, unknown> },
+  series: { remoteId: string; href: string | null; etag: string | null } | undefined,
+): Promise<boolean> {
+  const base = snapshotFields(exception.baseSnapshot);
+  const start = textOf(base.recurrenceId);
+  if (start === null || series === undefined) return false;
+  const fields = await readSeriesOnDays(adapter, endpoint, refOf(series), exceptionDaysOf(base), signal);
+  return fields !== null && (await withTransaction(pool, (client) => hasOccurrenceAt(client, { ...fields }, start)));
+}
+
+/**
  * The provider's version of the Event a push changes; `null` when it was deleted. Fails while the account does not list
  * the calendar, which the next sync pass handles.
  */
@@ -755,17 +789,35 @@ async function mergeWithRemote(
   const accountItemId = endpoint.account.accountItemId;
 
   if (remote === null) {
-    // Deleted at the provider, which wins over the local change: the Event goes here too.
+    // Deleted at the provider, which wins over the local change: the Event goes here too, or an exception set back to
+    // its series takes the series' content.
     const lost = changedEventFields(baseFieldsOf(base), local);
+    const seriesRemoteId = seriesRemoteIdOf(stored);
+    const series =
+      seriesRemoteId === null
+        ? undefined
+        : await withTransaction(context.pool, async (client) =>
+            (await listEventRemoteStatesByRemoteIds(client, endpoint.calendarItemId, [seriesRemoteId])).get(
+              seriesRemoteId,
+            ),
+          );
+    const isReset = await isExceptionReset(context, adapter, endpoint, stored, series);
     const current = await storeResult(context, accountItemId, async (client, isCurrent) => {
       if (!isCurrent) return null;
-      await itemDeleteWithClient(client, context.ids.eventsDatabaseId, context.eventItemId, {
-        queueAffinity: createActionQueueAffinity(),
-        writer: CALENDAR_SYNC_WRITER,
-      });
-      await deleteEventRemoteStates(client, [context.eventItemId]);
+      const queueAffinity = createActionQueueAffinity();
+      const { eventsDatabaseId } = context.ids;
+      const reset = isReset
+        ? await resetPersonalOccurrence(client, eventsDatabaseId, context.eventItemId, queueAffinity)
+        : null;
+      if (reset === null) {
+        await itemDeleteWithClient(client, eventsDatabaseId, context.eventItemId, {
+          queueAffinity,
+          writer: CALENDAR_SYNC_WRITER,
+        });
+        await deleteEventRemoteStates(client, [context.eventItemId]);
+      }
       if (lost.length > 0) await notifyOverwritten(client, context, endpoint, local.name, `deleted:${stored.etag}`);
-      return "sent";
+      return reset === null ? "sent" : null;
     });
     return current ? { kind: "merged", overwritten: lost } : { kind: "superseded" };
   }
