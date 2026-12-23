@@ -14,6 +14,13 @@ data class MailSpaceProject(val spaceId: String, val projectId: String)
  */
 data class MailSpaceTask(val name: String, val day: String?, val submissionKey: String)
 
+/** The longest name the server takes for a task made from a thread. */
+private const val TASK_NAME_MAX_LENGTH = 500
+
+/** [text] as the name of a [MailSpaceTask]: trimmed and as long as the server takes, or `null` when it is blank. */
+fun mailSpaceTaskName(text: String): String? =
+    text.trim().take(TASK_NAME_MAX_LENGTH).trimEnd().ifEmpty { null }
+
 /**
  * How a write that names a space from the mail ended: [Done] with its answer, [Refused] for a reason the person can
  * read, or [Unavailable] when the server could not reach the provider's copy of an attachment.

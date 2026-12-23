@@ -128,7 +128,8 @@ final class MailComposeAccountMappingTests: XCTestCase {
             box: .sempDrafts,
             mailboxId: "m",
             folderId: "f",
-            includeSubprojects: true
+            includeSubprojects: true,
+            spaceProject: nil
         )
         XCTAssertEqual(
             SharedMailFoldersScreenModel.effect(SharedSDK.MailFoldersEffectOpenList(start: start, title: "Klienti")),
@@ -148,7 +149,8 @@ final class MailComposeAccountMappingTests: XCTestCase {
             box: .inbox,
             mailboxId: nil,
             folderId: nil,
-            includeSubprojects: false
+            includeSubprojects: false,
+            spaceProject: nil
         )
         XCTAssertFalse(CoreKit.MailListStart(own).includeSubprojects)
         XCTAssertFalse(CoreKit.MailListStart(own).shared.includeSubprojects)

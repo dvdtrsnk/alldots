@@ -37,13 +37,16 @@ internal fun MailSpaceProject.toRef() = MailSpaceProjectRef(spaceId, projectId)
 
 internal fun MailSpaceProjectRef.toDomain() = MailSpaceProject(spaceId, projectId)
 
-/** [this] with its names read; a name that cannot be read now stays the one that was shown. */
+/** [this] with its names read; what cannot be read now stays as it was shown. */
 internal suspend fun MailSpaceProjectView.named(sharing: MailSpaceSharing): MailSpaceProjectView {
     val answer = mailAttempt { RepositoryResult.Content(sharing.names(project.toDomain())) }
     val names = (answer as? RepositoryResult.Content)?.value
     val read = names?.project as? RepositoryResult.Content
     val phase = when {
-        read == null -> if (phase == MailSpaceProjectPhase.READY) phase else MailSpaceProjectPhase.ERROR
+        read == null -> when (phase) {
+            MailSpaceProjectPhase.READY, MailSpaceProjectPhase.UNAVAILABLE -> phase
+            MailSpaceProjectPhase.LOADING, MailSpaceProjectPhase.ERROR -> MailSpaceProjectPhase.ERROR
+        }
         read.value == null -> MailSpaceProjectPhase.UNAVAILABLE
         else -> MailSpaceProjectPhase.READY
     }

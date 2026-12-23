@@ -1153,10 +1153,10 @@ A person who owns a space can link threads of their own mail to its projects
 linked project from the membership list and the space's own project list, which the offline set keeps like every read of
 a space; the open thread reads them again when the device learns something new. A thread shows the link as
 `MailThreadState.space` (`MailThreadSpaceFlow`, `shared/presentation`): `UNAVAILABLE` for a project its space does not
-have any more, which can only be changed or removed, and nothing at all once the space is lost. The link, its removal,
-the task and the copy of an attachment are personal requests that name a space (`HttpMailSpaceRepository`,
-`shared/data`); they go out last (above), and a `403` or `404` that names the space makes the app read the person's
-spaces again (`SpaceMembership.refusedNaming`). After each one the server carried out or gave a `MailSpaceRefusal` the
+have any more, which can only be changed or removed, and nothing at all once the space is lost. The link, the
+task and the copy of an attachment are personal requests that name a space (`HttpMailSpaceRepository`, `shared/data`),
+and a `403` or `404` to one of them that names the space makes the app read the person's spaces again
+(`SpaceMembership.refusedNaming`); the removal of the link names no space. All four go out last (above). After each one the server carried out or gave a `MailSpaceRefusal` the
 thread is read again, and after every link or removal that failed: its answer may have been lost, and the server takes
 the space of a task or a copy from its own link, so neither is sent until a read of the thread confirmed the link that
 is shown. A task keeps its `Idempotency-Key` until it is made or its name, day or project changes, so a retry after a

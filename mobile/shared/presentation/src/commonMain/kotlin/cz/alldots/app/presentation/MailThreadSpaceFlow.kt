@@ -6,14 +6,12 @@ import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailSpaceTask
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.mailSpaceTaskName
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
-
-/** The longest name the server takes for a task made from a thread. */
-private const val TASK_NAME_MAX_LENGTH = 500
 
 /**
  * The link of a thread to a project of a space the person owns, and the task they make there. [link] reads the link
@@ -49,13 +47,20 @@ internal class MailThreadSpaceFlow(
             MailThreadSpaceAction.ClosePicker -> change { it.copy(picker = null) }
             MailThreadSpaceAction.Unlink -> unlink()
             MailThreadSpaceAction.OpenTaskForm -> openTaskForm()
-            is MailThreadSpaceAction.CreateTask -> createTask(action.name.trim(), action.day)
+            is MailThreadSpaceAction.CreateTask -> createTask(action.name, action.day)
             MailThreadSpaceAction.CloseTaskForm -> change { it.copy(taskForm = null) }
         }
     }
 
     /** Reads the spaces the person owns again; a list that cannot be read keeps the one that is shown. */
     fun loadSpaces() = loadSpaces { }
+
+    /** [loadSpaces], which reads the thread again when the person stopped owning the space it is linked to. */
+    private fun followSpaces() {
+        val linked = link()?.spaceId
+        val owned = host.state.space.spaces.any { it.id == linked }
+        loadSpaces { if (owned && host.state.space.spaces.none { it.id == linked }) reread(false) }
+    }
 
     private fun loadSpaces(then: () -> Unit) {
         spacesJob?.cancel()
@@ -72,35 +77,36 @@ internal class MailThreadSpaceFlow(
 
     /**
      * Reads what the device keeps of the spaces again: the owned ones, the names of the link and the projects of an open
-     * choice. The thread is read again when the person stopped owning the space it is linked to.
+     * choice.
      */
     fun refresh() {
-        val project = link()
-        val owned = host.state.space.spaces.any { it.id == project?.spaceId }
-        loadSpaces { if (owned && host.state.space.spaces.none { it.id == project?.spaceId }) reread(false) }
-        if (project != null) show(project)
+        followSpaces()
+        link()?.let(::show)
         host.state.space.picker?.spaceId?.let(::readProjects)
     }
 
-    /** Shows [project] as the link of the thread and reads its names, keeping the shown ones until they are read. */
+    /**
+     * Shows [project] as the link of the thread and reads its names, keeping the shown ones until they are read. A form
+     * of a task leaves with a link that cannot take the task, unless it is being made or says why it was not.
+     */
     fun show(project: MailSpaceProject?) {
         namesJob?.cancel()
         val shown = project?.toRef()?.let { ref ->
             host.state.space.link?.takeIf { it.project == ref } ?: MailSpaceProjectView(ref)
         }
-        change { space ->
-            val keepsForm = shown != null || space.creatingTask || space.taskForm?.failure != null
-            space.copy(link = shown, taskForm = space.taskForm.takeIf { keepsForm })
-        }
+        change { it.linkedTo(shown) }
         if (shown == null) return
         namesJob = host.scope.launch {
             val named = shown.named(sharing)
             ensureActive()
-            change { it.copy(link = named) }
+            change { it.linkedTo(named) }
         }
     }
 
-    /** Ends everything that shows the space [spaceId], which the person lost. */
+    /**
+     * Ends everything that shows the space [spaceId], which the person lost. A read of the spaces on its way may still
+     * answer with it, so it starts again.
+     */
     fun drop(spaceId: String) {
         change {
             it.copy(
@@ -109,12 +115,13 @@ internal class MailThreadSpaceFlow(
                 madeTask = it.madeTask?.takeIf { made -> made.item.spaceId != spaceId },
             )
         }
+        if (spacesJob?.isActive == true) followSpaces()
     }
 
     private fun openPicker() {
         val space = host.state.space
         if (space.spaces.isEmpty()) return
-        loadSpaces()
+        followSpaces()
         change { it.copy(picker = MailSpacePicker()) }
         val start = space.link?.project?.spaceId?.takeIf { id -> space.spaces.any { it.id == id } }
             ?: space.spaces.singleOrNull()?.id
@@ -189,12 +196,13 @@ internal class MailThreadSpaceFlow(
 
     private fun openTaskForm() {
         if (host.state.space.link?.usable != true) return
-        change { it.copy(taskForm = MailSpaceTaskForm(host.state.subject.trim().take(TASK_NAME_MAX_LENGTH))) }
+        change { it.copy(taskForm = MailSpaceTaskForm(mailSpaceTaskName(host.state.subject).orEmpty())) }
     }
 
-    private fun createTask(name: String, day: String?) {
+    private fun createTask(text: String, day: String?) {
         val project = link()
-        if (project == null || name.isEmpty() || taskJob?.isActive == true) return
+        val name = mailSpaceTaskName(text)
+        if (project == null || name == null || taskJob?.isActive == true) return
         val sent = submission?.takeIf { it.project == project && it.name == name && it.day == day }
             ?: Submission(project, name, day, newKey())
         submission = sent
@@ -239,6 +247,11 @@ internal class MailThreadSpaceFlow(
 
     private fun changePicker(transform: (MailSpacePicker) -> MailSpacePicker) =
         change { it.copy(picker = it.picker?.let(transform)) }
+}
+
+private fun MailThreadSpaceState.linkedTo(project: MailSpaceProjectView?): MailThreadSpaceState {
+    val keepsForm = project?.usable == true || creatingTask || taskForm?.failure != null
+    return copy(link = project, taskForm = taskForm.takeIf { keepsForm })
 }
 
 @OptIn(ExperimentalUuidApi::class)

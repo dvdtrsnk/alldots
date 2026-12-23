@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.MailRefusal
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
@@ -32,7 +33,7 @@ import kotlinx.coroutines.launch
  * A person who owns a space can link the thread to a project there and make a task or copy an attachment into it
  * ([MailThreadSpaceFlow], [MailThreadFetchFlow]). The thread and the owned spaces are read again after each of these
  * that the server carried out or gave a [cz.alldots.app.core.MailSpaceRefusal], and after every link that failed: the
- * server decides from its own link where a task or a copy goes, so until that read answers neither is sent
+ * server decides from its own link where a task or a copy goes, so until a read answers neither is sent
  * ([throughLink]). A space the person lost ([lostSpaces]) takes the link with it, and [changes] of what the device keeps
  * read the owned spaces and the names of the link again.
  */
@@ -54,6 +55,12 @@ class MailThreadViewModel internal constructor(
 
     /** A write of the link failed and the thread was not read since, so the server may have another link. */
     private var linkUnsure = false
+
+    /** What the person asked for while the link was unsure, for the next read of the thread to run ([throughLink]). */
+    private var waiting = emptyList<Waiting>()
+
+    private class Waiting(val link: MailSpaceProject?, val forTask: Boolean, val run: () -> Unit)
+
     private val host =
         FlowHost<MailThreadState, MailThreadEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val space = MailThreadSpaceFlow(
@@ -88,23 +95,19 @@ class MailThreadViewModel internal constructor(
             is MailThreadAction.ToggleMessage -> toggleMessage(action.emailId)
             is MailThreadAction.LoadBody -> fetching.fetchBody(action.emailId)
             is MailThreadAction.SaveAttachment -> fetching.saveAttachment(action.emailId, action.attachmentId)
-            is MailThreadAction.CopyAttachment ->
-                throughLink { fetching.copyAttachment(action.emailId, action.attachmentId) }
-            is MailThreadAction.Space -> when (action.action) {
-                MailThreadSpaceAction.OpenTaskForm, is MailThreadSpaceAction.CreateTask ->
-                    throughLink { space.handle(action.action) }
-                MailThreadSpaceAction.OpenPicker, is MailThreadSpaceAction.ChooseSpace, is MailThreadSpaceAction.Link,
-                MailThreadSpaceAction.ClosePicker, MailThreadSpaceAction.Unlink, MailThreadSpaceAction.CloseTaskForm,
-                -> space.handle(action.action)
-            }
+            is MailThreadAction.CopyAttachment -> throughLink(
+                Waiting(detail?.spaceProject, forTask = false) {
+                    fetching.copyAttachment(action.emailId, action.attachmentId)
+                },
+            )
+            is MailThreadAction.Space -> handle(action.action)
             MailThreadAction.ToggleFlag -> toggleFlag()
             is MailThreadAction.Move -> move(action.to)
             is MailThreadAction.SendDraft -> sendDraft(action.body)
             is MailThreadAction.EditDraft -> editDraft(action.body)
             MailThreadAction.AddTask -> addTask()
             is MailThreadAction.Open -> open(action.target)
-            MailThreadAction.DismissFailure ->
-                update { it.copy(actionFailed = false, actionRefusal = null, space = it.space.copy(failure = null)) }
+            MailThreadAction.DismissFailure -> update { it.withFailure(failed = false) }
         }
     }
 
@@ -112,10 +115,10 @@ class MailThreadViewModel internal constructor(
     private fun reread() = load(showWait = false, silent = true)
 
     /**
-     * Reads the thread, with [showWait] from an empty screen, then runs [then] once it is shown. A failure of a [silent]
-     * read leaves the shown thread without a notice.
+     * Reads the thread, with [showWait] from an empty screen. A failure of a [silent] read leaves the shown thread
+     * without a notice, unless something was [waiting] for it.
      */
-    private fun load(showWait: Boolean, silent: Boolean = false, then: () -> Unit = {}) {
+    private fun load(showWait: Boolean, silent: Boolean = false) {
         loadJob?.cancel()
         update {
             if (showWait) {
@@ -134,12 +137,18 @@ class MailThreadViewModel internal constructor(
                         ?.let { drafts.readSempDraft(it.emailId) }
                     ensureActive()
                     show(result.value, sempDraft)
-                    then()
+                    runWaiting()
                 }
-                is RepositoryResult.Failure -> update { it.failedLoad(result.kind, silent) }
-                null -> update { it.failedLoad(null, silent) }
+                is RepositoryResult.Failure -> failLoad(result.kind, silent)
+                null -> failLoad(null, silent)
             }
         }
+    }
+
+    private fun failLoad(kind: FailureKind?, silent: Boolean) {
+        val quiet = silent && waiting.isEmpty()
+        waiting = emptyList()
+        update { it.failedLoad(kind, quiet) }
     }
 
     private fun show(loaded: MailThreadDetail, sempDraft: MailDraft?) {
@@ -164,17 +173,41 @@ class MailThreadViewModel internal constructor(
         reread()
     }
 
+    /** Writing a link or closing the form of a task takes back what still [waiting] was asked for through it. */
+    private fun handle(action: MailThreadSpaceAction) {
+        when (action) {
+            MailThreadSpaceAction.OpenTaskForm, is MailThreadSpaceAction.CreateTask ->
+                return throughLink(Waiting(detail?.spaceProject, forTask = true) { space.handle(action) })
+            is MailThreadSpaceAction.Link, MailThreadSpaceAction.Unlink -> waiting = emptyList()
+            MailThreadSpaceAction.CloseTaskForm -> waiting = waiting.filterNot { it.forTask }
+            MailThreadSpaceAction.OpenPicker, is MailThreadSpaceAction.ChooseSpace,
+            MailThreadSpaceAction.ClosePicker,
+            -> Unit
+        }
+        space.handle(action)
+    }
+
     /**
-     * Runs [action], which goes to the project the server has for the thread, once the shown link is that one: not while
-     * a link is written, and after one that failed only when a read of the thread answers the link that is shown.
+     * Runs [asked], a task or a copy, which goes to the project the server has for the thread, once the shown link is
+     * that one: not while a link is written, and after one that failed only when a read of the thread answers the link
+     * that is shown ([runWaiting]). Of what is asked for the task only the last one waits.
      */
-    private fun throughLink(action: () -> Unit) {
-        val shown = detail?.spaceProject
+    private fun throughLink(asked: Waiting) {
         when {
             state.value.space.writingLink -> Unit
-            linkUnsure -> load(showWait = false) { if (detail?.spaceProject == shown) action() }
-            else -> action()
+            linkUnsure -> {
+                waiting = waiting.filterNot { it.forTask && asked.forTask } + asked
+                load(showWait = false)
+            }
+            else -> asked.run()
         }
+    }
+
+    /** Runs what waited for the read that just answered, as far as the link is still the one it was asked for. */
+    private fun runWaiting() {
+        val due = waiting.filter { it.link == detail?.spaceProject }
+        waiting = emptyList()
+        due.forEach { it.run() }
     }
 
     /** Takes the lost space [spaceId] off the screen; a read on its way may still answer with its link. */
@@ -218,7 +251,7 @@ class MailThreadViewModel internal constructor(
                     undo?.flagged(threadId, flagged = !flagged)
                 }
                 is MailWrite.Failed -> update {
-                    it.copy(flagged = flagged, actionFailed = true, actionRefusal = result.refusal)
+                    it.copy(flagged = flagged).withFailure(failed = true, result.refusal)
                 }
             }
         }
@@ -237,11 +270,8 @@ class MailThreadViewModel internal constructor(
             }
             ensureActive()
             update {
-                it.copy(
-                    acting = false,
-                    actionFailed = result is MailWrite.Failed,
-                    actionRefusal = (result as? MailWrite.Failed)?.refusal,
-                )
+                it.copy(acting = false)
+                    .withFailure(result is MailWrite.Failed, (result as? MailWrite.Failed)?.refusal)
             }
             if (result is MailWrite.Done) {
                 when (to) {
@@ -261,11 +291,7 @@ class MailThreadViewModel internal constructor(
             val result = mailAttempt { mail.createTask(threadId) }
             ensureActive()
             update {
-                it.copy(
-                    creatingTask = false,
-                    actionFailed = result !is RepositoryResult.Content,
-                    actionRefusal = null,
-                )
+                it.copy(creatingTask = false).withFailure(result !is RepositoryResult.Content)
             }
             if (result is RepositoryResult.Content) load(showWait = false)
         }
@@ -345,10 +371,14 @@ private suspend fun MailDraftRepository.saveBody(current: MailDraft, body: Strin
         mailWrite { update(current.id, current.version, current.fields(body)) }
     }
 
+/** Sets or clears the notice of the thread; the reason of an earlier write of its space leaves with it. */
+private fun MailThreadState.withFailure(failed: Boolean, refusal: MailRefusal? = null): MailThreadState =
+    copy(actionFailed = failed, actionRefusal = refusal, space = space.copy(failure = null))
+
 /** A failed first load is an error; a failed refresh leaves the thread as it was, with a notice unless [silent]. */
 private fun MailThreadState.failedLoad(kind: FailureKind?, silent: Boolean): MailThreadState =
     if (phase == MailThreadPhase.CONTENT) {
-        if (silent) copy(refreshing = false) else copy(refreshing = false, actionFailed = true, actionRefusal = null)
+        copy(refreshing = false).let { if (silent) it else it.withFailure(failed = true) }
     } else {
         copy(phase = MailThreadPhase.ERROR, failure = kind)
     }
