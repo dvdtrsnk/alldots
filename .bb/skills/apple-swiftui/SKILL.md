@@ -74,9 +74,9 @@ Mac app is native, not Mac Catalyst, because Kotlin/Native has no Catalyst targe
 - No `import UIKit` anywhere and no `import AppKit` outside the Mac app
   (`apple.macSystemModules` of the policy); use SwiftUI and Foundation. Why:
   every type in a core module must compile for both. `ARCH-APPLE`
-  allows only the system modules listed in `apple.systemModules` of
-  `mobile/scripts/architecture-policy.json` (`Combine`, `Foundation`,
-  `SwiftUI`, `Synchronization`, `XCTest`), so either import fails it.
+  allows only the system modules that `mobile/scripts/architecture-policy.json`
+  lists in `apple.systemModules`, and in the Mac app those of
+  `apple.macSystemModules` too, so either import fails it.
 - A screen pushed on a tab's stack lists the trailing items of its navigation bar with
   `.trailingBarItems([BarItem])` from DesignSystem on its root `body`, never with `.toolbar`: the items are in the
   bar from the first frame of the push on iOS and a toolbar on macOS (the ADR

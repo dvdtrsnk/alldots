@@ -1,5 +1,4 @@
 import AppKit
-import MacKit
 import SwiftUI
 
 /// Shows one page of a place and keeps the others it showed mounted behind it, each in a hosting view of its own that

@@ -1,5 +1,3 @@
-import Foundation
-
 /// An area that keeps something the person began in windows of its own, which the shell does not know: the editors of
 /// messages, a recording.
 @MainActor

@@ -1,5 +1,4 @@
 import Combine
-import CoreKit
 
 /// The colors of the projects this run of the app has seen, so that a project has its own color wherever it is named:
 /// on its tab, in the path above a page, in the search. Whoever reads projects tells them here, and whoever shows one
