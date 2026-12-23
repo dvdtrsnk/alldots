@@ -94,7 +94,7 @@ interface LockedSeries {
   definition: EventSeriesDefinition;
   /** `undefined` when the series has no live calendar edge. */
   calendarId: string | undefined;
-  /** The first day the series shows (`firstShownDay`); `null` when it shows none. */
+  /** The first day of the series (`firstDayOf`); `null` when it has none. */
   firstDay: string | null;
 }
 
@@ -122,9 +122,9 @@ function notFound(seriesId: string): NotFoundError {
 
 /**
  * The first rule day on or after the series' `date` that its `exceptionDates` do not name, or that they name and a live
- * occurrence item stands in for. Its `recurrenceEnd` is not judged.
+ * occurrence item stands in for. Its `recurrenceEnd` and its cancelled days, of which it shows none, are not judged.
  */
-async function firstShownDay(
+async function firstDayOf(
   client: PoolClient,
   eventsDatabaseId: string,
   seriesId: string,
@@ -162,7 +162,7 @@ async function lockLocalSeries(client: PoolClient, seriesId: string): Promise<Lo
     ?.counterpartId;
   if (calendarId !== undefined && (await isInAccountCalendar(client, calendarId))) throw conflict();
   if ((await readActiveBinding(client, series.id)) !== null) throw conflict();
-  const firstDay = await firstShownDay(client, events.id, series.id, definition);
+  const firstDay = await firstDayOf(client, events.id, series.id, definition);
   return { events, series, definition, calendarId, firstDay };
 }
 
@@ -212,7 +212,7 @@ async function endBefore(client: PoolClient, locked: LockedSeries, from: string,
 }
 
 /**
- * Deletes the occurrences of a series from `from` on. A `from` on or before the first day the series shows trashes the
+ * Deletes the occurrences of a series from `from` on. A `from` on or before the series' first day trashes the
  * series row as a delete of it does; otherwise the series ends the day before `from` and its live occurrence items
  * for `from` and later are trashed. A repeated call changes nothing, including one for a series already trashed.
  */
@@ -314,7 +314,7 @@ function movedOriginalStart(occurrence: OccurrenceRow, delta: number): string | 
 }
 
 /**
- * Prepares an edit of a series from `from` on. A `from` on or before the first day the series shows with no move (`to`
+ * Prepares an edit of a series from `from` on. A `from` on or before the series' first day with no move (`to`
  * absent or `from`) splits nothing and returns the series row. Otherwise a new series copies the series' user fields,
  * zone and edges as an occurrence materialization does, and in a space each member's own values, starts on `to`, and
  * has the rule, `recurrenceEnd` and the exception dates from `from` on moved by `to - from` days, the days of trashed

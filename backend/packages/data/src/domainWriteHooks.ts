@@ -108,7 +108,11 @@ import { recipePhotoWriteHook } from "./recipes/recipePhotoHook.js";
 import { recipeSourceUrlWriteHook } from "./recipes/recipeSourceUrlHook.js";
 import { mailMessageFlagsItemUpdateHook } from "./mail/mailMessageFlagSyncStore.js";
 import { mailItemPurgeHook } from "./mail/mailPurgeHook.js";
-import { cancelledOccurrencePurgeHook, cancelledOccurrencePurgePreLockHook } from "./calendar/cancelledOccurrences.js";
+import {
+  cancelledOccurrencePurgeHook,
+  cancelledOccurrencePurgePreLockHook,
+  cancelledOccurrenceRestorePreLockHook,
+} from "./calendar/cancelledOccurrences.js";
 import {
   mailThreadChangeEdgeChangedHook,
   mailThreadChangeItemDeleteHook,
@@ -400,6 +404,8 @@ const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHoo
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
   // See the update hook of the same name.
   [EVENTS_MODULE_ID, boundEventRestorePreLockHook],
+  // Lock order: a series' row before its occurrence item's, as the trash and the purge of the occurrence take them.
+  [EVENTS_MODULE_ID, cancelledOccurrenceRestorePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemRestorePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemRestorePreLockHook],
 ];

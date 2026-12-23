@@ -164,7 +164,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   generic item routes. It is not sent to an account calendar's provider.
 - The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, compared by day in
   the series' zone, so a day with a time names its occurrence whatever time the series has. Such a series has the list
-  from its provider, an attach, a split or the purge of a cancelled occurrence.
+  from its provider, the push of a cancelled occurrence, an attach, a split or the purge of a cancelled occurrence.
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only
   `calendar/materializeEventOccurrence.ts` and the series split (`calendar/eventSeriesFuture.ts`) write them, except
   that the calendar sync and the calendar binding write the `seriesId` of a provider's exception, and the sync clears
@@ -201,7 +201,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   binding, an item with a `recurrenceId` and no `occurrenceDate`: the member's remote state is not the space's to read.
   Such an item keeps its values whoever changes the series. An update or trash of an occurrence item locks its series'
   row first (an update and a delete pre-lock hook), the order the follow takes; the hook reads the item again once it
-  holds that lock and also locks the series it then names, since a split may have moved it.
+  holds that lock and also locks the series it then names, since a split may have moved it. The restore and the purge of
+  an occurrence item take what a write of the series locks first and then the series row before the item's
+  (`calendar/cancelledOccurrences.ts`), since both write the series.
 - "This and all future events" of a local series with `recurrence` (not an occurrence item, not a raw-rule series, not
   in an account calendar: `409 conflict`; an unknown or foreign id `404`) is two routes, each one transaction through
   the choke point that locks the series row before any of its occurrence items. The series' first day is its first
@@ -416,7 +418,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   plus `space_tenant_id` and `space_event_id`; a tenant table). A state whose `space_tenant_id` is the member's own
   tenant names no space Event: it is of an exception whose series is bound anew while the exception's own change has not
   been applied (`bindEventRemoteStates`, `pairOne`), and the next pass takes it for a new exception of the series. In
-  the same transaction, which locks a series before its exceptions as a sync pass does, the personal Event is deleted
+  the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a series
+  before its exceptions, as a sync pass does, the personal Event is deleted
   and purged at once, exceptions before their series and all of them trashed before the first is purged, so the trash
   holds nothing to restore and no purge puts a day on the series that goes too. The page goes with the
   item, so between the delete and the purge of each item its page is checked again (`removePersonalItems`), with the
@@ -541,7 +544,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
     space, entered as the member, records the invitation's answer; the personal tenant pairs. The plan lists the
     member's `event_remote_state` rows of live account calendars whose `base_snapshot.icalUid` is the Event's `icalUid`
-    (series masters and single Events). The pairing transaction locks the calendars, then the
+    (series masters and single Events). The pairing transaction takes the tenant's trash purge lock, as
+    a purge does before any row, then locks the calendars, then the
     membership `FOR SHARE` (it writes nothing when the member has left), then the Events, every series before the
     exceptions, and reads the plan again: a plan that changed fails the job, which the queue retries. Then, as the
     sync's pairing does, it writes the binding (`attendee` when the account is an attendee of an event someone else
@@ -665,7 +669,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     names one; a missing zone is written only when the provider changed the zone. A personal Event keeps its merge per
     field. When the provider changed the `exceptionDates`, the rule or the schedule of a series, its list is merged by day
     with the one the Event holds (`mergeExceptionDates` against the stored snapshot, *Write-back*), through whichever
-    binding the change came: a day cancelled in the space that this provider has not been told of stays cancelled.
+    binding the change came: a day cancelled in the space that this provider has not been told of stays cancelled. A rule
+    changed at an `observer`'s provider is compared with that provider's last one alone, so it takes no day off the list.
     `alertMinutes` is never written (it is the member's personal value in a space), and with `privateDetails`
     neither are `description` and `url`. A space Event in the trash is not written. An unchanged snapshot writes
     nothing, and one whose address alone changed updates only the state. A change an Event rule refuses
@@ -1024,7 +1029,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   whose `base_snapshot` (fields, series, organizer, attendees, and the iCalendar UID, `SEQUENCE` and the account's own
   answer where the provider reports them) equals the fetched one writes nothing, and only its remote state when its href
   or etag changed; otherwise the fields the provider changed since the snapshot are written and other fields keep local
-  edits. Overrides follow their series (`seriesId`, `recurrenceId`). A new override of an occurrence that already has a
+  edits. The `exceptionDates` of a series are merged by day with the ones it holds, as in *Write-back*: a day whose
+  cancellation the provider refused is on them once its item was purged. Overrides follow their series (`seriesId`, `recurrenceId`).
+  A new override of an occurrence that already has a
   live item here without a remote state (an event page made before the provider had one) takes over that item: the
   provider's fields are written onto it and its remote state stored, or, while its push is pending, only its remote
   state, for the push to merge against. Each Event runs in a savepoint: a `ValidationError` from an Event rule skips
@@ -1061,9 +1068,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   an Event the provider has already only the changed ones (*Partial writes*), a
   timed Event without a zone in the tenant's, a `recurrence` rule as its RRULE; a new override as a change of its
   series' occurrence (`seriesRef`); a cancelled occurrence the provider never had as an override as an exception date
-  of its series, at the time the series starts then. After a push the sent fields are the new `base_snapshot`, so the next fetch of them is no change; a
-  create stores the UID the provider answered in it. A
-  move to another calendar of the account is the adapter's `moveEvent` (Google) and then the changes, otherwise a
+  of its series, at the time the series starts then, and once the provider has it on the list the series holds by then.
+  After a push the sent fields are the new `base_snapshot`, so the next fetch of them is no change; a create stores the
+  UID the provider answered in it. A move to another calendar of the account is the adapter's `moveEvent` (Google) and
+  then the changes, otherwise a
   delete and a create with the Event's remote id as UID; across accounts a delete and a create; a series or an
   override is not moved (`failed`, `moveUnsupported`). A refused conditional write reads the provider's version
   (`getEvent`) and merges per field against the base: the local value where the provider left it, the provider's

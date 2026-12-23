@@ -40,6 +40,7 @@ import {
   type BoundChange,
 } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
+import { withMergedExceptionDates } from "./eventMerge.js";
 import {
   NOTIFIED_EVENT_FIELD_KEYS,
   notifyCalendarChanges,
@@ -698,15 +699,21 @@ async function applyEvent(
   try {
     return await withSavepoint(client, async (): Promise<EventOutcome> => {
       if (existing) {
-        const patch = providerChanges(event.fields, snapshotFields(existing.baseSnapshot), seriesItemId !== null);
-        const notified = notify ? NOTIFIED_EVENT_FIELD_KEYS.filter((key) => Object.hasOwn(patch, key)) : [];
-        const replacesRule = Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY);
+        const base = snapshotFields(existing.baseSnapshot);
+        const changes = providerChanges(event.fields, base, seriesItemId !== null);
         const before =
-          notified.length > 0 || replacesRule
+          Object.keys(changes).length > 0
             ? await getItemById(client, ids.eventsDatabaseId, existing.eventItemId)
             : null;
+        const patch =
+          before === null || seriesItemId !== null
+            ? changes
+            : withMergedExceptionDates(changes, before.properties, { base, fields: event.fields, isObserver: false });
+        const notified = notify ? NOTIFIED_EVENT_FIELD_KEYS.filter((key) => Object.hasOwn(patch, key)) : [];
         const news = notified.some((key) => !isDeepStrictEqual(before?.properties[key] ?? null, patch[key]));
-        if (replacesRule) Object.assign(patch, clearsRecurrenceReplacedByProviderRule(before?.properties));
+        if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) {
+          Object.assign(patch, clearsRecurrenceReplacedByProviderRule(before?.properties));
+        }
         if (Object.keys(patch).length > 0) {
           await updateItemWithClient(
             client,

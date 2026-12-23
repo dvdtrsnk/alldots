@@ -30,7 +30,7 @@ import {
   lockItemForShare,
   lockTrashedItemBefore,
 } from "../chokePoint/itemsStore.js";
-import { itemDeleteWithClient, purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
+import { itemDeleteWithClient, lockTrashPurge, purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationIfAbsentWithClient } from "../chokePoint/relationOps.js";
@@ -795,7 +795,8 @@ function unchanged(planned: PlannedEvent, current: ItemRow | null, snapshot: Rec
 /**
  * The personal transaction: the Events and the cancelled days must still be as the plan read them, the Events in its
  * calendar and without linked content, their remote states move to the space Events they bind, and the personal Events
- * are removed for good (`removePersonalItems`). The account calendar is locked before the Events, the order an Event write takes them in, and a series before its
+ * are removed for good (`removePersonalItems`). The trash purge is locked before any row, the order a purge takes them
+ * in, the account calendar before the Events, the order an Event write takes them in, and a series before its
  * exceptions, the order a sync pass takes them in; the binding is held `FOR SHARE` last and must still be the member's
  * active source, so the move never follows an undo. Answers the space Events whose personal Event had an edit still
  * waiting for its push, and the series when the provider does not have a cancelled day yet.
@@ -808,6 +809,7 @@ async function moveToSpace(
 ): Promise<string[]> {
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) throw new NotFoundError("Not found");
+  await lockTrashPurge(client);
   await lockItemForShare(client, ids.calendarsDatabaseId, plan.calendarItemId);
   for (const { planned: event } of writes) {
     const current = await lockItemById(client, ids.eventsDatabaseId, event.item.id);

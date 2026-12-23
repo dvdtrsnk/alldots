@@ -191,7 +191,8 @@ export async function materializeEventOccurrence(
   if (cancelled) properties[EVENT_CANCELLED_PROPERTY_KEY] = true;
   let created: ItemRow;
   if (synced || timeZone !== null || cancelled) {
-    // The copied keys have no owner process, so the write names none; the create hook admits them only in this scope.
+    // The keys do not share one owner process, so the write names none; the create hook admits the copied ones only in
+    // this scope.
     created = await withKeysCopiedFromSeries(OCCURRENCE_COPIED_KEYS, () =>
       create({ ...options, allowedSystemKeys: [...OCCURRENCE_PROPERTY_KEYS, ...OCCURRENCE_COPIED_KEYS] }),
     );

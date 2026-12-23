@@ -2,7 +2,13 @@
 // not name; the purge of that item hands the day over to them.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
-import { runItemUpdatePreLockHooks, type ItemPurgeHook, type ItemPurgePreLockHook } from "../chokePoint/hooks.js";
+import {
+  runItemUpdatePreLockHooks,
+  type ItemPurgeHook,
+  type ItemPurgePreLockHook,
+  type ItemRestorePreLockHook,
+  type ItemTrashPreLockHookContext,
+} from "../chokePoint/hooks.js";
 import { getItemById, lockItemById } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
@@ -65,7 +71,7 @@ export function exceptionDatesWith(properties: Record<string, unknown>, days: re
     (start) => !namesStart(stored, start),
   );
   if (missing.length === 0) return stored;
-  // An entry of such a day at another start excludes nothing.
+  // An entry of such a day at another start is no occurrence of a raw rule or of the provider's: this one replaces it.
   const missingDays = new Set(missing.map(dayOfStart));
   return [...stored.filter((entry) => !missingDays.has(dayOfStart(entry))), ...missing].sort();
 }
@@ -81,7 +87,7 @@ export function namesStart(exceptionDates: readonly LocalStart[], start: LocalSt
  * `seriesOccurrenceDeletePreLockHook` takes them. A trashed item keeps its series: only live ones move to the new series
  * of a split.
  */
-export const cancelledOccurrencePurgePreLockHook: ItemPurgePreLockHook = async ({ client, database, itemId }) => {
+async function lockSeriesOfTrashedItem({ client, database, itemId }: ItemTrashPreLockHookContext): Promise<void> {
   if (!isEventsDatabase(database)) return;
   const seriesId = (await getItemById(client, database.id, itemId))?.properties[EVENT_SERIES_ID_PROPERTY_KEY];
   if (typeof seriesId !== "string") return;
@@ -92,12 +98,17 @@ export const cancelledOccurrencePurgePreLockHook: ItemPurgePreLockHook = async (
     patch: { [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: null },
   });
   await lockItemById(client, database.id, seriesId);
-};
+}
+
+export const cancelledOccurrencePurgePreLockHook: ItemPurgePreLockHook = lockSeriesOfTrashedItem;
+
+/** The restore writes the series' `nextOccurrenceDate`. */
+export const cancelledOccurrenceRestorePreLockHook: ItemRestorePreLockHook = lockSeriesOfTrashedItem;
 
 /**
  * The purge of the item a cancelled day was kept by: a live series keeps the day on its `exceptionDates` from then on.
- * Written as the calendar binding, which records no push: the cancellation had its own. A day another item of the series
- * stands for is left to that item. A trashed series, or one removed for good, gets nothing.
+ * Written as the calendar binding, which records no push: the cancellation had its own. A day a live item of the
+ * series stands for is left to that item. A trashed series, or one removed for good, gets nothing.
  */
 export const cancelledOccurrencePurgeHook: ItemPurgeHook = async ({ client, database, item }) => {
   if (!isEventsDatabase(database)) return;
