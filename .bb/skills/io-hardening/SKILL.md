@@ -36,8 +36,9 @@ add one soon add the other.
   sources"): the space id of a space-scoped path, after the session user's active
   membership; the space a Semp chat's `space.*` tool names, after the run actor's active
   `owner` membership; and a space named in the body of a personal route or stored in a row
-  of the user's own personal tenant, after the session user's active `owner` membership,
-  read again in the space's transaction.
+  of the user's own personal tenant, after that user's active membership with the role the
+  operation requires (`owner` for the copy of an MCP server, `owner` or `editor` for the
+  attach of an Event), read again in the space's transaction.
 - **A foreign resource id answers exactly like a random id.** Same status, body
   and headers. Resolve the resource inside the tenant before any conditional
   branch (ETag/304, cache headers, early returns), so no branch distinguishes

@@ -183,8 +183,9 @@ another's.
   session user's active membership has been read; the space a Semp chat's
   `space.*` tool names, once the run actor's active `owner` membership has been read;
   and a space named in the body of a personal route or stored in a row of the user's own
-  personal tenant, once the session user's active `owner` membership has been read, and
-  again in the space's transaction.
+  personal tenant, once that user's active membership with the role the operation requires
+  (`owner` for the copy of an MCP server, `owner` or `editor` for the attach of an Event)
+  has been read, and again in the space's transaction.
 - Run the write inside `runInTenant(tenantId, fn)` or, for work that belongs to
   no tenant, `runAsSystem(reason, fn)` (`backend/packages/shared/src/tenantScope.ts`).
   Wrap the entry point itself: every handler branch, a `start()` that installs

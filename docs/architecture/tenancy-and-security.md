@@ -396,9 +396,12 @@ Only these sources may supply a tenant identity:
   [Requests in a space](#requests-in-a-space));
 - a space named by the arguments of a `space.*` tool of a Semp chat, once the active `owner` membership of the run's
   actor in it has been read;
-- a space named by the body of a personal route (`POST /api/mcp-servers/:id/copy-to-space`), or stored in a row of the
-  user's own personal tenant, once the session user's active `owner` membership in it has been read, and read again in
-  the space's transaction (`runInSpace`, `ownerOnly`);
+- a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
+  active membership in it with the role the operation requires has been read; the scope that then opens for them
+  (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
+  (`POST /api/mcp-servers/:id/copy-to-space`) requires the `owner` (`ownerOnly`), the attach of an Event
+  (`POST /api/events/:id/attach-to-space`) an `owner` or `editor`, and the sync of a calendar binding and the merge
+  proposals act with the role the member has;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
