@@ -333,13 +333,17 @@ class SempChatsViewModel internal constructor(
 
 /**
  * The requests to show of [this] page, with the note of a decision the server refused, which [shown] have. Those of
- * [shown] being [decided] stay, because the page lists only what waits and how the decision ends is still to be told.
+ * [shown] being [decided] stay, because the page lists only what waits and how the decision ends is still to be told,
+ * and so do those of a space that could not be read.
  */
 private fun SempApprovalList.waiting(shown: List<SempApprovalItem>, decided: Set<String>): List<SempApprovalItem> {
     val before = shown.associateBy { it.id }
     val read = rows.map { row -> row.toItem().readAfter(before[row.id]) }
     val followed = shown.filter { it.id in decided }.map { item -> read.firstOrNull { it.id == item.id } ?: item }
-    val others = read.filter { row -> followed.none { it.id == row.id } }.take(SHOWN_APPROVALS - followed.size)
+    val unread = shown.filter { isUnread(it.spaceId) }
+    val others = (read + unread).filter { row -> followed.none { it.id == row.id } }
+        .sortedByDescending { it.requestedAt }
+        .take(SHOWN_APPROVALS - followed.size)
     return (followed + others).sortedByDescending { it.requestedAt }
 }
 

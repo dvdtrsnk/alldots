@@ -1,11 +1,11 @@
 package cz.alldots.app.sdk
 
-import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.AudioRecorder
 import cz.alldots.app.data.AuthenticatedApi
 import cz.alldots.app.data.RecordingsData
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.presentation.MeetingViewModel
+import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
 import cz.alldots.app.presentation.RecordingsViewModelFactory
@@ -13,7 +13,7 @@ import cz.alldots.app.presentation.TranscriptViewModel
 
 /**
  * The recordings list, the recorder, the transcript and the page of an event; [HomeSDK.recordings] hands it out.
- * [recorder] and [player] are the device's microphone and speaker.
+ * [recorder] is the device's microphone and [seats] share its speaker.
  */
 class RecordingsSDK internal constructor(private val factory: RecordingsViewModelFactory) {
 
@@ -34,7 +34,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
             api: AuthenticatedApi,
             details: ItemRepository,
             recorder: AudioRecorder,
-            player: AudioPlayer,
+            seats: PlayerSeats,
         ): RecordingsSDK {
             val data = RecordingsData(api, details)
             return RecordingsSDK(
@@ -44,7 +44,7 @@ class RecordingsSDK internal constructor(private val factory: RecordingsViewMode
                     data.meetings,
                     details,
                     recorder,
-                    player,
+                    seats,
                     api.changes.events,
                     api.enabledAppModules,
                     api.switchedOffAppModules,

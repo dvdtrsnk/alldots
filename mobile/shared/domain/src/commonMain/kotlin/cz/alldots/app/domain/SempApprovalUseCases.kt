@@ -49,13 +49,19 @@ internal data class SempApprovalsRest(val held: List<SempApproval>, val next: St
 
 /**
  * A page of the requests of every tenant, newest first. [next] continues it, `null` when nothing is left.
- * [unavailableSpaces] are the spaces whose requests could not be read; they are not in the list.
+ * [unavailableSpaces] are the spaces whose requests could not be read; they are not in the list. [readSpaces] are the
+ * ones whose requests were, `null` when it could not be read which spaces the person owns.
  */
 data class SempApprovalList(
     val rows: List<SempApproval>,
     val next: SempApprovalsCursor?,
     val unavailableSpaces: List<SempApprovalSpace> = emptyList(),
-)
+    val readSpaces: Set<String>? = emptySet(),
+) {
+    /** Whether the requests of the space [spaceId] could not be read, so what was read of them before still holds. */
+    fun isUnread(spaceId: String?): Boolean =
+        spaceId != null && (readSpaces == null || unavailableSpaces.any { it.id == spaceId })
+}
 
 /**
  * The requests that wait for the person's decision, or those that were decided, of all their [tenants] in one list,
@@ -92,7 +98,8 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
                     }
                 }
                 val unavailable = spaces.filter { it.second is RepositoryResult.Failure }.map { it.first.named() }
-                merged(rests, unavailable)
+                val spacesRead = if (listed is RepositoryResult.Content) rests.keys.filterNotNull().toSet() else null
+                merged(rests).copy(unavailableSpaces = unavailable, readSpaces = spacesRead)
             }
         }
 
@@ -113,7 +120,7 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
         return RepositoryResult.Content(rest)
     }
 
-    private fun merged(read: Map<String?, SempApprovalsRest>, unavailable: List<SempApprovalSpace>): SempApprovalList {
+    private fun merged(read: Map<String?, SempApprovalsRest>): SempApprovalList {
         val rests = read.toMutableMap()
         val rows = mutableListOf<SempApproval>()
         while (rests.values.none { it.isDry }) {
@@ -123,7 +130,7 @@ class ListSempApprovals(private val tenants: SempApprovalTenants) {
             rests[tenant] = rest.copy(held = rest.held.drop(1))
         }
         val left = rests.filterValues { it.held.isNotEmpty() || it.next != null }
-        return SempApprovalList(rows, left.takeIf { it.isNotEmpty() }?.let(::SempApprovalsCursor), unavailable)
+        return SempApprovalList(rows, left.takeIf { it.isNotEmpty() }?.let(::SempApprovalsCursor))
     }
 
     private companion object {

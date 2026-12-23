@@ -588,4 +588,80 @@ class SempApprovalsViewModelTest : MainDispatcherTest() {
         assertEquals(listOf("ap1"), vm.state.value.items.map { it.id })
         vm.close()
     }
+
+    private fun spacePage(next: String?, vararg minutes: Int) = RepositoryResult.Content(
+        SempApprovalsPage(minutes.map { inFamily("s$it", at = "2026-12-22T10:$it:00Z") }, next),
+    )
+
+    private fun ids(vm: SempApprovalsViewModel) = vm.state.value.items.map { it.id }
+
+    @Test fun `a space that answers again after more was read is paged from the refreshed page`() =
+        runTest(dispatcher) {
+            val spaces = FakeSempSpaces(FAMILY)
+            val inSpace = spaces.approvalsOf(FAMILY.id)
+            inSpace.listAnswer = sempFailure(FailureKind.UNAVAILABLE)
+            val personal = FakeSempApprovalRepository()
+            personal.listAnswer = page("c1", 50, 40)
+            val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
+            runCurrent()
+            personal.listAnswer = page(null, 30)
+            vm.onAction(SempApprovalsAction.LoadMore)
+            runCurrent()
+            assertEquals(listOf("a50", "a40", "a30"), ids(vm))
+            assertEquals(listOf("Rodina"), vm.state.value.unavailableSpaces)
+
+            personal.listAnswer = page("c1", 50, 40)
+            inSpace.listAnswer = spacePage("n1", 45)
+            vm.onAction(SempApprovalsAction.Refresh)
+            runCurrent()
+            assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+            assertTrue(vm.state.value.hasMore)
+
+            personal.listAnswer = page(null, 30)
+            inSpace.listAnswer = spacePage(null, 35)
+            repeat(2) {
+                vm.onAction(SempApprovalsAction.LoadMore)
+                runCurrent()
+            }
+            assertEquals(listOf("a50", "s45", "a40", "s35", "a30"), ids(vm))
+            assertFalse(vm.state.value.hasMore)
+            vm.close()
+        }
+
+    @Test fun `more requests keep the order when a space was not read by the refresh before`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val inSpace = spaces.approvalsOf(FAMILY.id)
+        inSpace.listAnswer = spacePage(null, 15)
+        val personal = FakeSempApprovalRepository()
+        personal.listAnswer = page(null, 20, 10)
+        val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
+        runCurrent()
+
+        inSpace.listAnswer = sempFailure(FailureKind.UNAVAILABLE)
+        personal.listAnswer = page("c5", 50, 40)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+        personal.listAnswer = page(null, 30, 20, 10)
+        vm.onAction(SempApprovalsAction.LoadMore)
+        runCurrent()
+
+        assertEquals(listOf("a50", "a40", "a30", "a20", "s15", "a10"), ids(vm))
+        vm.close()
+    }
+
+    @Test fun `the requests of the spaces stay when the spaces cannot be read again`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        spaces.approvalsOf(FAMILY.id).listAnswer = spacePage(null, 15)
+        val personal = FakeSempApprovalRepository()
+        personal.listAnswer = page(null, 20, 10)
+        val vm = sempFactory(approvals = personal, spaces = spaces).approvalsViewModel(null, null)
+        runCurrent()
+
+        spaces.answer = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+        vm.onAction(SempApprovalsAction.Refresh)
+        runCurrent()
+
+        assertEquals(listOf("a20", "s15", "a10"), ids(vm))
+        vm.close()
+    }
 }

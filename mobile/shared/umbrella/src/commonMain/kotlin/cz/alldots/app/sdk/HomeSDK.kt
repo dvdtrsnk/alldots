@@ -81,6 +81,7 @@ import cz.alldots.app.presentation.ItemViewModel
 import cz.alldots.app.presentation.LoginViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
+import cz.alldots.app.presentation.PlayerSeats
 import cz.alldots.app.presentation.SearchViewModel
 import cz.alldots.app.presentation.SessionViewModel
 import cz.alldots.app.presentation.SettingsViewModel
@@ -141,7 +142,7 @@ class HomeSDK(
     device: DeviceInfo =
         DeviceInfo(AppPlatform.IOS, "00000000-0000-4000-8000-000000000000", "Device", "iphone", "0", "0"),
     private val recorder: AudioRecorder = UnavailableAudioRecorder(),
-    private val player: AudioPlayer = UnavailableAudioPlayer(),
+    player: AudioPlayer = UnavailableAudioPlayer(),
     pushSubscriptions: PushSubscriptionStorage = InMemoryPushSubscriptionStorage(),
     cacheDirectory: String? = null,
     dataDirectory: String? = null,
@@ -214,6 +215,9 @@ class HomeSDK(
      */
     val lostSpaces: Flow<String> get() = auth.api.lostSpaces
 
+    /** The one speaker of the device, which the transcripts of every tenant take turns on. */
+    private val playerSeats = PlayerSeats(player)
+
     private val spaceContents = AtomicReference<Map<String, Pair<Int, SpaceContentSDK>>>(emptyMap())
 
     /**
@@ -238,7 +242,7 @@ class HomeSDK(
                 lostSpaces,
                 calendarChanges,
                 recorder,
-                player,
+                playerSeats,
                 spaceZones,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
@@ -411,7 +415,7 @@ class HomeSDK(
     val appBlocking: AppBlockingSDK = AppBlockingSDK(auth.api)
 
     /** The recordings, the recorder, the transcript and the page of an event. */
-    val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, player)
+    val recordings: RecordingsSDK = RecordingsSDK.create(auth.api, work.details, recorder, playerSeats)
 }
 
 /** The screens of the generic collection engine; [HomeSDK.collections] hands it out. */

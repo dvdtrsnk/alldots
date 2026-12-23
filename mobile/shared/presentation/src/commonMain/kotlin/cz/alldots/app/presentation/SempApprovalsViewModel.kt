@@ -106,6 +106,9 @@ class SempApprovalsViewModel internal constructor(
     private var cursor: SempApprovalsCursor? = null
     private var countJob: Job? = null
     private var unavailable: List<SempApprovalSpace> = emptyList()
+
+    /** The spaces the shown list goes on with at [cursor], or has read to their end. */
+    private var listedSpaces: Set<String> = emptySet()
     private val decisions = SempDecisions(viewModelScope)
 
     /** When each shown request took its place in the list, which orders it; not on [SempApprovalItem]. */
@@ -161,6 +164,7 @@ class SempApprovalsViewModel internal constructor(
                 is RepositoryResult.Content -> {
                     cursor = page.value.next
                     unavailable = page.value.unavailableSpaces
+                    listedSpaces = page.value.readSpaces.orEmpty()
                     update {
                         it.copy(
                             phase = SempApprovalsPhase.READY,
@@ -217,9 +221,9 @@ class SempApprovalsViewModel internal constructor(
 
     /**
      * Puts [page], the newest requests, over the older pages and over what was decided here. The older pages follow it
-     * only when it reaches a request shown already; otherwise there may be requests in between, and the list goes on
-     * from [page]. The request the queue opened with stays the first, as [opened] when it was read again, and what is
-     * shown of a space that could not be read this time stays.
+     * only when it reaches a request shown already and brings no space they were read without; otherwise there may be
+     * requests in between, and the list goes on from [page]. The request the queue opened with stays the first, as
+     * [opened] when it was read again, and what is shown of a space that could not be read this time stays.
      */
     private fun adoptNewest(page: SempApprovalList, opened: SempApproval?) {
         val shown = state.value.items.associateBy { it.id }
@@ -228,25 +232,33 @@ class SempApprovalsViewModel internal constructor(
         val ids = rows.map { it.id }.toSet()
         val listed = page.rows.filter { it.id != firstId }
         val oldest = page.rows.lastOrNull()?.listedAt
-        val followsOn = page.next != null && listed.any { it.id in shown }
+        val isWhole = page.readSpaces.orEmpty().all { it in listedSpaces }
+        val followsOn = page.next != null && isWhole && listed.any { it.id in shown }
         val waits = state.value.tab == SempApprovalsTab.PENDING
-        val unread = page.unavailableSpaces.map { it.id }
         fun SempApprovalItem.isOlder() = followsOn && oldest != null && place() <= oldest
         val kept = state.value.items.filter { item ->
             val decidedHere = waits && item.decision != SempDecisionState.PENDING
-            item.id !in ids && (item.isOlder() || decidedHere || item.id == firstId || item.spaceId in unread)
+            item.id !in ids && (item.isOlder() || decidedHere || item.id == firstId || page.isUnread(item.spaceId))
         }
         // What is kept without the older pages was decided here, and the list goes on where [page] ends.
-        if (kept.none { it.id != firstId && it.isOlder() }) cursor = page.next
+        if (kept.none { it.id != firstId && it.isOlder() }) {
+            cursor = page.next
+            listedSpaces = page.readSpaces.orEmpty()
+        }
         unavailable = page.unavailableSpaces
-        val (first, others) = (rows + kept).partition { it.id == firstId }
         update {
             it.copy(
-                items = first + others.sortedByDescending { item -> item.place() },
+                items = (rows + kept).inOrder(),
                 hasMore = cursor != null,
                 unavailableSpaces = unavailable.map { space -> space.name },
             )
         }
+    }
+
+    /** The request the queue opened with, and below it the others, newest first. */
+    private fun List<SempApprovalItem>.inOrder(): List<SempApprovalItem> {
+        val (first, others) = partition { it.id == opening?.approvalId }
+        return first + others.sortedByDescending { it.place() }
     }
 
     private fun SempApprovalItem.place(): String = listedAt[id] ?: requestedAt
@@ -270,9 +282,10 @@ class SempApprovalsViewModel internal constructor(
             if (result is RepositoryResult.Content) {
                 cursor = result.value.next
                 unavailable = (unavailable + result.value.unavailableSpaces).distinct()
+                listedSpaces -= result.value.unavailableSpaces.map { it.id }.toSet()
                 update {
                     it.copy(
-                        items = (it.items + result.value.rows.toItems()).distinctBy { item -> item.id },
+                        items = (it.items + result.value.rows.toItems()).distinctBy { item -> item.id }.inOrder(),
                         hasMore = cursor != null,
                         unavailableSpaces = unavailable.map { space -> space.name },
                     )

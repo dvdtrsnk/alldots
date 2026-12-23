@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.TaskSectionKind
 import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
@@ -277,5 +278,33 @@ class TasksSpacesTest : MainDispatcherTest() {
         val read = spaceTasks().today()
 
         assertEquals(Tenant.Space(FAMILY.id), (read.first().tasks as RepositoryResult.Content).value.single().tenant)
+    }
+
+    @Test fun `a drag in the personal list writes no task of a space and is undone`() = runTest(dispatcher) {
+        val section = TaskSectionKind.TODAY
+        val moves = listOf(
+            TasksAction.MoveTask("a", section, afterTaskId = "b", beforeTaskId = null, ontoTaskId = null),
+            TasksAction.MoveTasks(listOf("a"), section, afterTaskId = "b", beforeTaskId = null, ontoTaskId = null),
+        )
+        (moves + TasksAction.Batch(moves.take(1))).forEach { move ->
+            fake.updates.clear()
+            fake.onTasks = {
+                RepositoryResult.Content(listOf(aTask("a").copy(manualOrder = 1.0), aTask("b").copy(manualOrder = 2.0)))
+            }
+            family.today = RepositoryResult.Content(listOf(spaceTask("f1").copy(title = "Z", manualOrder = 2.0)))
+            val recorded = mutableListOf<UndoKind>()
+            val collecting = launch { fake.undo.recorded.collect { recorded += it } }
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(move)
+            runCurrent()
+
+            assertEquals(setOf("a"), fake.updates.map { it.first.id }.toSet(), "$move")
+            assertTrue(family.updates.isEmpty(), "$move")
+            assertEquals(1, recorded.size, "$move")
+            collecting.cancel()
+            vm.close()
+        }
     }
 }

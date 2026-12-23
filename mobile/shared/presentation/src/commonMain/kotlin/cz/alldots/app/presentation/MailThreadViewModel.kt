@@ -251,7 +251,9 @@ class MailThreadViewModel internal constructor(
             space.show(null)
             fetching.linkChanged()
         }
-        if (linked || loadJob?.isActive == true) load(showWait = state.value.phase != MailThreadPhase.CONTENT)
+        val isFirst = state.value.phase != MailThreadPhase.CONTENT
+        // The person did not ask for this read: what came to a thread they have open meanwhile stays unread.
+        if (linked || loadJob?.isActive == true) load(showWait = isFirst, marksRead = isFirst)
     }
 
     private fun open(target: MailThreadTarget) {

@@ -353,4 +353,25 @@ class SempChatsViewModelTest : MainDispatcherTest() {
         assertEquals(0, inSpace.getCalls)
         vm.close()
     }
+
+    @Test fun `a request of a space that cannot be read when the requests change stays shown`() = runTest(dispatcher) {
+        val spaces = FakeSempSpaces(FAMILY)
+        val inSpace = spaces.approvalsOf(FAMILY.id)
+        inSpace.pending += sempApproval("s1").copy(requestedAt = "2026-10-22T08:00:00.000Z")
+        val changes = MutableSharedFlow<Unit>()
+        val vm = sempFactory(spaces = spaces, approvalChanges = changes).chatsViewModel()
+        runCurrent()
+
+        inSpace.listAnswer = sempFailure(FailureKind.UNAVAILABLE)
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf("s1", "ap1"), vm.state.value.approvals.map { it.id })
+
+        inSpace.pending.clear()
+        inSpace.listAnswer = null
+        changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf("ap1"), vm.state.value.approvals.map { it.id })
+        vm.close()
+    }
 }

@@ -47,12 +47,13 @@ private object NoEvents : ItemRepository {
 class SpaceRecordingsScreensTest : MainDispatcherTest() {
     private val recorder = LoggedRecorder()
     private val player = LoggedPlayer()
+    private val seats = PlayerSeats(player)
     private val uploads = UploadingRecordings(listOf({ RepositoryResult.Content(Unit) }))
     private val transcripts = ScriptedTranscript()
 
     private fun factory(access: SpaceAccess) =
         SpaceRecordingsViewModelFactory(
-            uploads, transcripts, NoMeetings, NoEvents, recorder, player, MutableSharedFlow(), access,
+            uploads, transcripts, NoMeetings, NoEvents, recorder, seats, MutableSharedFlow(), access,
         )
 
     private fun TestScope.transcript(access: SpaceAccess): TranscriptViewModel {
@@ -158,4 +159,28 @@ class SpaceRecordingsScreensTest : MainDispatcherTest() {
             assertEquals(listOf<Pair<String, String?>>("take.m4a" to "page-ev-1"), uploads.sent)
             editor.close()
         }
+
+    @Test fun `a transcript of a space and a personal one take turns on the one speaker`() = runTest(dispatcher) {
+        val own = RecordingsViewModelFactory(uploads, transcripts, NoMeetings, NoEvents, recorder, seats)
+            .transcriptViewModel("tr-2")
+        runCurrent()
+        own.onAction(TranscriptAction.Player.TogglePlay)
+        player.log.clear()
+
+        val inSpace = transcript(accessOf(SpaceRole.VIEWER))
+        assertEquals(emptyList(), player.log)
+        assertTrue(own.state.value.player.playing)
+
+        inSpace.onAction(TranscriptAction.Player.TogglePlay)
+        assertTrue(inSpace.state.value.player.playing)
+        assertFalse(own.state.value.player.playing)
+
+        player.log.clear()
+        own.close()
+        runCurrent()
+        assertEquals(emptyList(), player.log)
+        inSpace.close()
+        runCurrent()
+        assertEquals(listOf("release"), player.log)
+    }
 }

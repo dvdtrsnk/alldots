@@ -3,16 +3,21 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.PlaybackSource
 import cz.alldots.app.core.PlayerListener
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
 
 /**
  * Lets several transcripts that are open at once share the one [device] player. Each gets a player of its own
  * ([seat]); the one that plays or was loaded last holds the device. Playing another one stops the holder, which is
- * told that its playback ended, and goes on from where the other one was left.
+ * told that its playback ended, and goes on from where the other one was left. The transcripts of the person and of
+ * every shared space take their seats from one instance, because they play on one device.
  */
-internal class PlayerSeats(private val device: AudioPlayer) {
+@OptIn(ExperimentalObjCRefinement::class)
+@HiddenFromObjC
+class PlayerSeats(private val device: AudioPlayer) {
     private var holder: Seat? = null
 
-    fun seat(): AudioPlayer = Seat()
+    internal fun seat(): AudioPlayer = Seat()
 
     private inner class Seat : AudioPlayer, PlayerListener {
         private var source: PlaybackSource? = null

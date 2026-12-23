@@ -36,7 +36,8 @@ else in it stays in force.
 4. **After a stale write** the editor shows the page read again, with what was typed since that write merged into it.
 5. **A refusal** other than `404`, `409` and `412` keeps the text on the device and the write answers
    `PageWrite.Refused` with the reason. The editor edits its next change from that text, and writes even a change that
-   only takes the refused one back.
+   only takes the refused one back. A text a space refuses because the member is a viewer leaves the page instead
+   ([[2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page]]).
 6. **Freshness.** A page a write answered for stays fresh, unless a change of it was announced since the write went out:
    that change may have followed it.
 7. **Live rereads.** A note editor reads an announced change after its own waiting write, not only when none waits.

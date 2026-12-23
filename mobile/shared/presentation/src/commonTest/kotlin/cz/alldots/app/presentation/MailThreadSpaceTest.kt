@@ -626,6 +626,21 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
         vm.close()
     }
 
+    @Test fun `a thread read again because its space was lost does not count as read`() = runTest(dispatcher) {
+        val unread = mailDetail(unread = true)
+        val mail = mailOf(linked, unread, unread)
+        val vm = open(mail = mail)
+        val marks = mail.read.count
+
+        lostSpaces.emit("s1")
+        runCurrent()
+
+        assertNull(vm.space.link)
+        assertEquals(2, mail.thread.count)
+        assertEquals(marks, mail.read.count)
+        vm.close()
+    }
+
     @Test fun `a read on its way when the space is lost does not bring the link back`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         val stale = RepositoryResult.Content(linked)
