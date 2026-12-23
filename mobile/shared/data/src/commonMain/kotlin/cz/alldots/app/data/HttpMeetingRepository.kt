@@ -91,16 +91,17 @@ internal class HttpMeetingRepository(
 
     /**
      * Puts the task just made into the event. Without an answer the server may have taken it, so the event is asked. A
-     * task the event refused or does not tell of is deleted again, or adding it once more would leave two of them.
+     * task the event refused or does not hold is deleted again, or adding it once more would leave two of them; one the
+     * event could not be asked about may be in it and stays.
      */
     private suspend fun host(eventId: String, taskId: String): RepositoryResult<Unit> {
         val put = api.send(HttpMethod.Put, "/api/tasks/$taskId/host-events/$eventId")
         val hosted = put.ignoreBody()
         if (hosted is RepositoryResult.Content) return hosted
-        val found = if (put.isRefused()) null else (tasks(eventId) as? RepositoryResult.Content)?.value
-        val isHosted = found.orEmpty().any { it.id == taskId }
-        if (!isHosted) writes.delete(taskId)
-        return if (isHosted) RepositoryResult.Content(Unit) else hosted
+        val held = if (put.isRefused()) emptyList() else (tasks(eventId) as? RepositoryResult.Content)?.value
+        val isHosted = held?.any { it.id == taskId }
+        if (isHosted == false) writes.delete(taskId)
+        return if (isHosted == true) RepositoryResult.Content(Unit) else hosted
     }
 
     override suspend fun setDone(taskId: String, done: Boolean): RepositoryResult<Unit> =

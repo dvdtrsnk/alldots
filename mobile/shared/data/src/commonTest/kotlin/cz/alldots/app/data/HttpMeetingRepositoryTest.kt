@@ -161,17 +161,18 @@ class HttpMeetingRepositoryTest {
         assertEquals("/api/tasks/new/host-events/e1", host.url.encodedPath)
     }
 
-    /** The calls after the task was made, when the server answers the hosting with [answer] and lists [hosted]. */
+    /** The calls after the task was made, when the server answers the hosting with [answer] and lists [hosted], or no list. */
     private suspend fun afterHosting(
         answer: HttpStatusCode,
-        hosted: String,
+        hosted: String?,
     ): Pair<RepositoryResult<Unit>, List<String>> {
         val failing = Recorder { request ->
             when (request.url.encodedPath) {
                 "/api/databases" -> json("""{"databases":[{"id":"$MEETING_TASKS_DB","key":"tasks","name":"Tasks"}]}""")
                 "/api/databases/$MEETING_TASKS_DB/items" -> json(CREATED, HttpStatusCode.Created)
                 "/api/tasks/new/host-events/e1" -> json("{}", answer)
-                "/api/events/e1/tasks" -> json("""{"tasks":[$hosted]}""")
+                "/api/events/e1/tasks" ->
+                    if (hosted == null) json("{}", HttpStatusCode.BadGateway) else json("""{"tasks":[$hosted]}""")
                 else -> json("{}")
             }
         }
@@ -199,6 +200,10 @@ class HttpMeetingRepositoryTest {
         assertEquals(
             RepositoryResult.Failure(FailureKind.UNAVAILABLE) to asked + "DELETE /api/items/new",
             afterHosting(HttpStatusCode.BadGateway, hosted = ""),
+        )
+        assertEquals(
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to asked,
+            afterHosting(HttpStatusCode.BadGateway, hosted = null),
         )
         assertEquals(
             RepositoryResult.Content(Unit) to asked,
