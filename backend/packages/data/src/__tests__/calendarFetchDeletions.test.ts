@@ -414,10 +414,10 @@ describe.each(KINDS)("a full fetch that does not list a %s Event", (kind) => {
   }, 240_000);
 });
 
-describe.each(KINDS)("an unlisted exception of a %s series that is gone", (kind) => {
+describe.each(KINDS)("an unlisted exception of a %s series", (kind) => {
   it.each<[string, Error | null]>([
-    ["waits for the next pass when the read of its series fails", new CalendarSyncProviderError("invalidResponse")],
-    ["goes when its series is gone too", null],
+    ["is not read and stays when the read of its series fails", new CalendarSyncProviderError("invalidResponse")],
+    ["is read after its series and goes when both are gone", null],
   ])("%s", async (_case, failure) => {
     const day = inDays(14);
     const series = weekly("series", { date: inDays(7), recurrenceRule: "FREQ=WEEKLY" });
@@ -432,14 +432,14 @@ describe.each(KINDS)("an unlisted exception of a %s series that is gone", (kind)
 
     expect(await fullPass()).toMatchObject({ kind: "applied" });
 
-    expect([...provider.reads].sort()).toEqual(["series", exception.remoteId]);
+    expect(provider.reads).toEqual(failure === null ? ["series", exception.remoteId] : ["series"]);
     const stored = await worlds.stored(occurrence.id);
     const isGone = stored.deleted || stored.properties.cancelled === true;
     expect(isGone).toBe(failure === null);
     if (failure !== null) {
       await expectStays(kind, seriesId, "series");
       provider.answers.clear();
-      await pass();
+      await fullPass();
     }
     await expectGone(kind, seriesId, "series");
     expect((await workCursor()).sync_token).not.toBeNull();

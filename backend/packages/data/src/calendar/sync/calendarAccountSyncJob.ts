@@ -270,33 +270,42 @@ interface UnlistedEvent {
  * grant, a rate limit and the pass's deadline are thrown, and so is a calendar the account lost since it was listed,
  * whose every Event a provider answers as gone.
  *
- * An exception that is gone waits while its series was left unread or its read failed: the series may have moved to
- * another calendar of the member, which cancels none of its exceptions.
+ * An exception is read after its unlisted series and is left when that read failed: it is answered as gone also when its
+ * series moved to another calendar of the member, which cancels none of its exceptions.
  *
  * `refetch` has the next pass fetch the calendar in full again: when Events were left and one of those read was gone,
- * since more of them may be, and when an exception waits or the provider was unavailable for a read, since no later
- * change names that Event.
+ * since more of them may be, and when the provider was unavailable for a read, since no later change names that Event.
+ * A read that failed for another reason, such as an Event the adapter cannot read, is repeated only after the next full
+ * fetch: it would fail again in every pass.
  */
 async function resolveUnlistedEvents(fetch: FullFetch): Promise<FetchedCalendar> {
   const { adapter, accountItemId, calendarItemId, calendar, changes, window, signal } = fetch;
   const unlisted = await listUnlistedEvents(fetch);
   const picked: UnlistedEvent[] = [];
   while (picked.length < MAX_UNLISTED_EVENT_READS && unlisted.length > 0) {
-    picked.push(...unlisted.splice(randomInt(unlisted.length), 1));
+    const index = randomInt(unlisted.length);
+    const seriesRemoteId = unlisted[index]?.seriesRemoteId ?? null;
+    const seriesIndex = unlisted.findIndex((event) => event.ref.remoteId === seriesRemoteId);
+    picked.push(...unlisted.splice(seriesIndex === -1 ? index : seriesIndex, 1));
   }
-  const unresolved = new Set(unlisted.map((event) => event.ref.remoteId));
+  const failed = new Set<string>();
   const answered: RemoteEvent[] = [];
-  const gone: UnlistedEvent[] = [];
+  const deletions: string[] = [];
+  let someLeft = unlisted.length > 0;
   let providerFailed = false;
   for (const event of picked) {
+    if (event.seriesRemoteId !== null && failed.has(event.seriesRemoteId)) {
+      someLeft = true;
+      continue;
+    }
     try {
       const remote = await adapter.getEvent(calendar, event.ref, { window, signal });
-      if (remote === null) gone.push(event);
+      if (remote === null) deletions.push(event.ref.remoteId);
       else answered.push(parseRemoteEvent(remote));
     } catch (error) {
       const { status, code } = failureRecordOf(error, signal);
       if (status !== "error" || code === "rateLimited" || signal.aborted) throw error;
-      unresolved.add(event.ref.remoteId);
+      failed.add(event.ref.remoteId);
       if (code === "providerUnavailable" || code === "timeout") providerFailed = true;
       logger.warn(
         { accountItemId, calendarItemId, eventItemId: event.eventItemId, code },
@@ -304,10 +313,7 @@ async function resolveUnlistedEvents(fetch: FullFetch): Promise<FetchedCalendar>
       );
     }
   }
-  if (gone.length > 0) await requireListedCalendar(adapter, calendar, signal);
-  const deletions = gone
-    .filter(({ seriesRemoteId }) => seriesRemoteId === null || !unresolved.has(seriesRemoteId))
-    .map((event) => event.ref.remoteId);
+  if (deletions.length > 0) await requireListedCalendar(adapter, calendar, signal);
   return {
     calendar,
     changes: {
@@ -315,7 +321,7 @@ async function resolveUnlistedEvents(fetch: FullFetch): Promise<FetchedCalendar>
       upserts: [...changes.upserts, ...answered],
       deletions: [...changes.deletions, ...deletions],
     },
-    refetch: providerFailed || deletions.length < gone.length || (unlisted.length > 0 && gone.length > 0),
+    refetch: providerFailed || (someLeft && deletions.length > 0),
   };
 }
 
