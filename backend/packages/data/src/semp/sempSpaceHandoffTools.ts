@@ -11,12 +11,13 @@ import {
   type AgentRunErrorCode,
   type AgentRunRow,
 } from "../agentRuns/agentRunsStore.js";
+import { listAppModuleSatelliteIds } from "../appModules/closedAppModuleDatabases.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getAllItemsInDatabase, lockItemTrashEpoch } from "../chokePoint/itemsStore.js";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { CORE_AGENT_RUN_ACTION_ID, resolveAgentRunLane } from "../scheduler/actions.js";
-import { findLiveProject } from "../scheduler/heartbeatRunScope.js";
+import { findProjectVisibleToPerson } from "../scheduler/heartbeatRunScope.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
@@ -105,8 +106,13 @@ function projectNameOf(project: ItemRow | null): string | null {
 async function listOpenProjects(client: PoolClient): Promise<{ id: string; name: string | null }[]> {
   const database = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
   if (!database) throw new Error("The space has no projects database");
-  return (await getAllItemsInDatabase(client, database.id))
-    .filter((project) => project.deletedAt === null)
+  const live = (await getAllItemsInDatabase(client, database.id)).filter((project) => project.deletedAt === null);
+  const hidden = await listAppModuleSatelliteIds(
+    client,
+    live.map((project) => project.id),
+  );
+  return live
+    .filter((project) => !hidden.has(project.id))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
     .map((project) => ({ id: project.id, name: projectNameOf(project) }));
 }
@@ -147,7 +153,7 @@ function startRunInSpace(
   // owner's before the others, so the two can deadlock.
   return retryingTransientConflicts(() =>
     inOwnedSpace(pool, spaceId, userId, async (client) => {
-      const project = await findLiveProject(client, projectItemId);
+      const project = await findProjectVisibleToPerson(client, projectItemId);
       if (!project || (await lockItemTrashEpoch(client, project.databaseId, project.id)) !== null) return null;
       const run = await createAgentRun(client, {
         projectItemId: project.id,
@@ -238,7 +244,7 @@ interface SpaceHandoffEntry {
   handoffId: string;
   spaceId: string;
   projectItemId: string;
-  /** `null` when the project has no name or is trashed. */
+  /** `null` when the project has no name or is not visible in the space. */
   projectName: string | null;
   state: SpaceHandoffState;
   createdAt: string;
@@ -280,7 +286,7 @@ async function readInTheirSpaces(
         ofSpace.map((handoff) => handoff.id),
       );
       for (const handoff of ofSpace) {
-        const project = await findLiveProject(client, handoff.projectItemId);
+        const project = await findProjectVisibleToPerson(client, handoff.projectItemId);
         entries.set(handoff.id, entryOf(handoff, runs.get(handoff.id), projectNameOf(project)));
       }
     });

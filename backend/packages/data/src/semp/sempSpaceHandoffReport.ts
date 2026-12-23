@@ -5,7 +5,7 @@ import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
 import { getAgentRunsOfHandoffs, type AgentRunRow } from "../agentRuns/agentRunsStore.js";
 import { withTransaction } from "../db/pool.js";
-import { findLiveProject } from "../scheduler/heartbeatRunScope.js";
+import { findProjectVisibleToPerson } from "../scheduler/heartbeatRunScope.js";
 import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { insertHandoffOutcomeSystemMessage, type HandoffOutcomeParams } from "./sempMessagesStore.js";
@@ -35,7 +35,7 @@ async function readFinishedHandoff(
 ): Promise<FinishedHandoff | null> {
   const run = (await getAgentRunsOfHandoffs(client, [handoffId])).get(handoffId);
   if (!run || run.status === "running" || run.projectItemId === null) return null;
-  const project = await findLiveProject(client, run.projectItemId);
+  const project = await findProjectVisibleToPerson(client, run.projectItemId);
   return {
     run,
     params: {

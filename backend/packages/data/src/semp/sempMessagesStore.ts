@@ -204,7 +204,7 @@ export interface HandoffOutcomeParams {
   spaceId: string;
   spaceName: string | null;
   projectItemId: string;
-  /** `null` when the project has no name or is trashed. */
+  /** `null` when the project has no name or is not visible in the space. */
   projectName: string | null;
   agentRunId: string;
   /** With the outcome `done`. */
