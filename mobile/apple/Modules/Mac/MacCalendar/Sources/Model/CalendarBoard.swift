@@ -52,6 +52,8 @@ final class CalendarBoard: ObservableObject {
     /// Where the selected item, the draft or the listed day lies in the grid; nil while it is out of sight.
     @Published var anchor: CGRect?
     @Published var hourHeight: CGFloat
+    /// Whether the all-day row over the hours was given more room for its items.
+    @Published var isAllDayRowExpanded = false
     /// The repeating event whose removal waits to be told which occurrences it is for.
     @Published var deleting: CalendarItem?
 
@@ -77,7 +79,7 @@ final class CalendarBoard: ObservableObject {
     private var lastSelected: (item: CalendarItem, ids: Set<String>)?
     /// An item that is to be shown on its day once the day is read.
     var wanted: CalendarWanted?
-    var lastToggle: (id: String, time: TimeInterval)?
+    var lastToggle: (id: String, time: Date)?
     var scout: CalendarScout?
     private var refreshAhead: Task<Void, Never>?
     /// A move of the days while something is dragged, told to the shared calendar once it is let go.
@@ -106,6 +108,7 @@ final class CalendarBoard: ObservableObject {
         if let makeAhead {
             scout = CalendarScout(make: makeAhead) { [weak self] in self?.takeAhead($0) }
         }
+        if let id = place.selectedItemId, place.day != nil { wanted = CalendarWanted(kind: nil, id: id, day: day) }
         following = store.$state.sink { [weak self] in self?.take($0) }
         desk.follow(self)
     }
@@ -232,12 +235,14 @@ extension CalendarBoard {
         closeAll()
         if mode != self.mode {
             self.mode = mode
+            isAllDayRowExpanded = false
             defaults.set(mode.rawValue, forKey: Keys.mode)
         }
         self.day = target
         leaveOtherDays()
         tellDay()
         readAhead()
+        reopenRefused()
     }
 
     /// One step of the view: a day, a week, a month or a year.
@@ -250,6 +255,7 @@ extension CalendarBoard {
         case .month: month?.go(toMonth: day.firstOfMonth.adding(months: steps), animated: true)
         case .year: move(to: day.adding(months: steps * 12))
         }
+        reopenRefused()
     }
 
     func goToday(animated: Bool = true) { reveal(today, animated: animated, atPresent: true) }
@@ -275,8 +281,7 @@ extension CalendarBoard {
         self.day = day
         leaveOtherDays()
         tellDay()
-        if hasNewMonth, mode != .year { readAhead() }
-        if mode == .year { readAhead() }
+        if hasNewMonth || mode == .year { readAhead() }
     }
 
     /// Beside a single day stand the details of what is on it: an item of another day is let go of, and one that goes
@@ -307,11 +312,18 @@ extension CalendarBoard {
         send(.navigation(.show(zoom: zoom, day: day.key)))
     }
 
+    /// Closes what stands beside the grid; a new item with a title is created, as with a click beside its form.
     func closeAll() {
         isOpen = false
+        handOver()
         if draft != nil { draft = nil }
-        isDraftOpen = false
         listedDay = nil
+    }
+
+    /// The list of a day closed.
+    func endList() {
+        listedDay = nil
+        reopenRefused()
     }
 }
 
@@ -331,7 +343,7 @@ extension CalendarBoard {
         let selection = Selection(key: wanted.id, id: wanted.id, day: wanted.day)
         guard let item = days[wanted.day]?.items.first(where: selection.matches) else {
             // On a calendar that is hidden it has no place in the grid.
-            open(.item(kind: wanted.kind, id: wanted.id), .peek)
+            if let kind = wanted.kind { open(.item(kind: kind, id: wanted.id), .peek) }
             return
         }
         self.selection = Selection(key: item.key, id: item.id, day: wanted.day)
@@ -350,7 +362,8 @@ private extension CalendarState {
 /// An item to show, by its id and its day.
 struct CalendarWanted {
 
-    let kind: ItemKind
+    /// nil when who asked did not say; an item without a place in the grid cannot be opened then.
+    let kind: ItemKind?
     let id: String
     let day: CalDay
 }

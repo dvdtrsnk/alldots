@@ -74,7 +74,7 @@ private extension CalendarEditorView {
                     .disabled(!canEdit)
                     if let attendance = state.attendance {
                         Divider()
-                        CalendarAttendanceView(attendance: attendance, send: editor.send)
+                        CalendarAttendanceView(attendance: attendance, editor: editor)
                     }
                     Divider()
                     notes.disabled(!canEdit)
@@ -205,7 +205,7 @@ private extension CalendarEditorView {
                 .onSubmit { editor.commit(.url) }
                 .disabled(!canEdit)
                 .accessibilityIdentifier(MacCalendarIdentifiers.editorUrl)
-            if let url = URL(string: editor.text(.url)), url.scheme?.hasPrefix("http") == true {
+            if let url = URL(string: editor.text(.url)), url.isOpenable {
                 Link(destination: url) { Image(systemName: "arrow.up.right.square") }
                     .macHelp(Text("calendar.editor.openLink", bundle: .module))
             }

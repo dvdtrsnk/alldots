@@ -46,7 +46,9 @@ private struct CaptureFilePickersModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .photosPicker(isPresented: shown(.photo), selection: $photo, matching: .images)
-            .fileImporter(isPresented: shown(.file), allowedContentTypes: [.item]) { result in pickFile(result) }
+            .fileImporter(isPresented: shown(.file), allowedContentTypes: CaptureFile.acceptedTypes) { result in
+                pickFile(result)
+            }
             .documentScanner(isPresented: shown(.scan), onFinish: { pages in
                 if !onScan(pages) { onUnreadable() }
             }, onFail: onUnreadable)

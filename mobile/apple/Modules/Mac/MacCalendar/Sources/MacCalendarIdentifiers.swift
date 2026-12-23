@@ -26,6 +26,9 @@ enum MacCalendarIdentifiers {
     static let side = "calendar.side"
     static let fact = "calendar.fact"
     static let listDay = "calendar.list.day"
+    static let allDayArrow = "calendar.allDay.arrow"
+
+    static func night(_ night: String) -> String { "calendar.night.\(night)" }
 
     static func item(_ id: String) -> String { "calendar.item.\(id)" }
     static func day(_ key: String) -> String { "calendar.day.\(key)" }

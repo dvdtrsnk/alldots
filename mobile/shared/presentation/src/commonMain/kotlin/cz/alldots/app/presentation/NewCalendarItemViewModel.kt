@@ -28,9 +28,16 @@ enum class NewItemKind { EVENT, TASK }
 
 /**
  * How a new item repeats from its day: every day, Monday to Friday, on its weekday, on its day of the month or every
- * year on its date. An event repeats at most monthly.
+ * year on its date. [NewItemRepeats] names the ones an item of a kind can have.
  */
 enum class NewItemRepeat { NEVER, DAILY, WEEKDAYS, WEEKLY, MONTHLY, YEARLY }
+
+/** The repeats the form offers. */
+object NewItemRepeats {
+    /** The repeats a new item of [kind] can have, in the order a menu lists them. */
+    fun of(kind: NewItemKind): List<NewItemRepeat> =
+        NewItemRepeat.entries.filter { it.toDomain().fits(kind.toDomain()) }
+}
 
 /**
  * What a calendar's name is shown with when another calendar offered has the same name: nothing ([NONE]), the own
@@ -248,7 +255,7 @@ private fun NewItemAction.Create.toDraft(submissionKey: String): NewCalendarItem
     val endFits = !ends || (seriesEnd != null && schedule != null && seriesEnd >= schedule.date)
     if (schedule == null || !endFits) return null
     return NewCalendarItem(
-        kind = if (isEvent) CalendarEntryKind.EVENT else CalendarEntryKind.TASK,
+        kind = kind.toDomain(),
         title = title,
         schedule = schedule,
         place = place.takeIf { it.isNotBlank() },
@@ -281,6 +288,11 @@ private fun NewItemAction.Create.times(first: CalendarDay, last: CalendarDay): C
     val orderly = start == null || end == null || last > first || end > start
     val endDate = last.takeIf { it > first }
     return if (orderly) CalendarSchedule(first, endDate, start?.let(::ClockTime), end?.let(::ClockTime)) else null
+}
+
+private fun NewItemKind.toDomain(): CalendarEntryKind = when (this) {
+    NewItemKind.EVENT -> CalendarEntryKind.EVENT
+    NewItemKind.TASK -> CalendarEntryKind.TASK
 }
 
 private fun NewItemRepeat.toDomain(): CalendarRepeat = when (this) {

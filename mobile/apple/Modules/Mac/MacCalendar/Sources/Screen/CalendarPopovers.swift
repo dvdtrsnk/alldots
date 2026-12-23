@@ -71,7 +71,7 @@ struct CalendarPopovers: View {
     @ViewBuilder private var list: some View {
         if let day = board.listedDay, board.mode == .month {
             hook.macPopover(
-                isPresented: Binding(get: { board.listedDay != nil }, set: { if !$0 { board.listedDay = nil } }),
+                isPresented: Binding(get: { board.listedDay != nil }, set: { if !$0 { board.endList() } }),
                 edge: .trailing,
                 width: 280
             ) {
@@ -121,7 +121,9 @@ extension CalendarBoard {
         newItem.submit(draft)
     }
 
+    /// Cancel or Escape: the form is dropped. One that is being created already goes on, so that a refusal is heard of.
     func dropNewItem() {
+        if newItem?.isSaving == true { handOver() }
         isDraftOpen = false
         draft = nil
         newItem = nil
@@ -130,37 +132,76 @@ extension CalendarBoard {
 
     /// The form was closed by a click beside it: what has a title is created, an empty form is dropped.
     func leaveNewItem() {
-        guard isDraftOpen else { return }
+        guard isDraftOpen || newItem != nil else { return }
+        let isKept = newItem.map { $0.hasTitle || $0.isSaving } ?? false
+        handOver()
+        // The block of an item that is being created stays until the item is there.
+        if !isKept { dropNewItem() }
+    }
+
+    /// The form gives way to something else. With a title, or on its way already, it goes on without the popover, so
+    /// that another item can be drawn meanwhile.
+    func handOver() {
         isDraftOpen = false
-        guard let form = newItem, let draft, form.hasTitle else {
-            dropNewItem()
-            return
-        }
-        // It goes on without the form, so that another item can be drawn meanwhile.
-        sentItems.append(form)
+        guard let form = newItem else { return }
         newItem = nil
+        guard let draft, form.hasTitle || form.isSaving else { return }
+        sentItems.append(form)
         form.submit(draft)
     }
 
+    /// Follows what a form made, unless the person went on to something else.
     func created(_ id: String, by form: CalendarNewItem) {
+        form.made()
         sentItems.removeAll { $0 === form }
-        let isShown = newItem === form || (newItem == nil && !isDraftOpen)
-        guard isShown, let day = form.draft?.day else { return }
-        dropNewItem()
+        guard isLatest(form), let day = form.draft?.day else {
+            reopenRefused()
+            return
+        }
+        isDraftOpen = false
+        draft = nil
+        newItem = nil
         let made = Selection(key: id, id: id, day: day)
         awaited = made
         selection = made
+        reopenRefused()
     }
+
+    private func isLatest(_ form: CalendarNewItem) -> Bool {
+        newItem === form || (newItem == nil && !isDraftOpen && selection == nil && isFree(for: form))
+    }
+
+    /// Whether nothing is drawn but the block of `form`.
+    private func isFree(for form: CalendarNewItem) -> Bool { draft == nil || draft == form.draft }
 
     /// A form that was left and refused opens again with the reason, after the one that is open now.
     func reopenRefused() {
-        guard !isDraftOpen, let form = sentItems.first(where: \.isRefused), let draft = form.draft else { return }
+        guard !isDraftOpen, let form = sentItems.first(where: \.isRefused), isFree(for: form),
+              let draft = form.draft else { return }
         sentItems.removeAll { $0 === form }
         self.draft = draft
         openDraft()
         newItem = form
         reveal(draft.day)
     }
+
+    /// The session ended: nothing that was filled in is created any more.
+    func forgetItems() {
+        isDraftOpen = false
+        draft = nil
+        newItem = nil
+        sentItems = []
+    }
+
+    var hasRefusedItem: Bool { (sentItems + [newItem].compactMap { $0 }).contains(where: \.isRefused) }
+
+    /// Whether something waits for the device or the server.
+    var isWriting: Bool {
+        store.currentState.busy || (sentItems + [newItem].compactMap { $0 }).contains(where: \.isSaving)
+    }
+
+    /// Whether something would be lost if the page went away now.
+    var hasWork: Bool { isWriting || newItem?.hasTitle == true || !sentItems.isEmpty }
 }
 
 /// Follows the shared model of a form for as long as the page keeps it.

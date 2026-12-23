@@ -52,7 +52,12 @@ final class CalendarTimelineView: CalendarGridView {
     /// How far the all-day row is scrolled, and the height the person gave it.
     var stripOffset: CGFloat = 0
     var stripHeight: CGFloat = TimelineMetrics.barPitch
-    var chosenStripHeight: CGFloat?
+    var chosenStripHeight: CGFloat? {
+        didSet {
+            let isExpanded = chosenStripHeight != nil
+            if isExpanded != (oldValue != nil) { actions?.allDayRowChanged(isExpanded: isExpanded) }
+        }
+    }
     var press: TimelinePress?
     var autoscroll: Timer?
     var tracking: NSTrackingArea?
@@ -92,7 +97,7 @@ final class CalendarTimelineView: CalendarGridView {
         nowLine.wantsLayer = true
         nowLine.layer?.zPosition = 10
         [scroll, headerClip, stripClip, chrome].forEach(addSubview)
-        chrome.span = span
+        chrome.toggle = { [weak self] in self?.toggleStrip() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(hoursScrolled), name: NSView.boundsDidChangeNotification,
             object: scroll.contentView
@@ -188,6 +193,7 @@ final class CalendarTimelineView: CalendarGridView {
             guard days[day] == nil else { continue }
             let view = TimelineDayView(day: day, metrics: metrics, isInWeek: span > 1)
             view.open = { [weak self] item in self?.actions?.select(item, on: day, opens: true) }
+            view.openSleep = { [weak self] night in self?.actions?.openSleep(night: night) }
             view.show(content(of: day), metrics: metrics)
             days[day] = view
             columnsClip.addSubview(view, positioned: .below, relativeTo: nowLine)

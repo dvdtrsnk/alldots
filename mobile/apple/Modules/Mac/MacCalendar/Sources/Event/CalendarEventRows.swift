@@ -39,7 +39,7 @@ struct CalendarEventSchedule: View {
                     value: CalendarPickerDates.date(ofDay: last), components: .date,
                     from: CalendarPickerDates.date(ofDay: first), label: "newItem.end"
                 ) {
-                    send(.setEnd(date: IsoDay.string(from: $0), time: nil))
+                    send(.setEnd(date: storedEnd(IsoDay.string(from: $0)), time: nil))
                 }
                 if !state.allDay {
                     CalendarDateField(value: time(end), components: .hourAndMinute, label: "newItem.end") {
@@ -58,10 +58,14 @@ struct CalendarEventSchedule: View {
     private var end: Int { CalendarPickerDates.minutes(ofText: state.timeTo) ?? start + 60 }
 
     /// The midnight that closes a day reads as the beginning of the next one.
-    private var last: String {
-        let day = state.endDate ?? first
-        guard state.timeTo == "24:00", let closed = CalDay(key: day) else { return day }
-        return (closed + 1).key
+    private var last: String { shifted(state.endDate ?? first, by: 1) }
+
+    /// The day to write for one chosen in the field, where such a midnight belongs to the day it closes.
+    func storedEnd(_ day: String) -> String { shifted(day, by: -1) }
+
+    private func shifted(_ day: String, by days: Int) -> String {
+        guard !state.allDay, state.timeTo == "24:00", let closed = CalDay(key: day) else { return day }
+        return (closed + days).key
     }
 
     private func time(_ minutes: Int) -> Date { CalendarPickerDates.time(minutes) }

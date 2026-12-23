@@ -36,7 +36,8 @@ public struct CalendarSwatch: Equatable, Sendable, Identifiable {
 /// A calendar of the list. `systemKey` is `tasks`, `birthdays`, `sleep` or `holidaysCz` for one Alldots fills. A
 /// calendar of the `account` group belongs to the section `accountId` (empty when the server did not say which
 /// account) and carries the provider's `remoteName` and `remoteColor`; `usesRemoteColor` says its colour is the
-/// provider's. A `readOnly` calendar takes no new events.
+/// provider's. `readOnly` is one the account only lets the person read; `takesNewEvents` is whether a new event can be
+/// put on the calendar.
 public struct CalendarRow: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -54,6 +55,7 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
     public let remoteName: String?
     public let remoteColor: String?
     public let usesRemoteColor: Bool
+    public let takesNewEvents: Bool
 
     public init(
         id: String,
@@ -70,7 +72,8 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
         readOnly: Bool = false,
         remoteName: String? = nil,
         remoteColor: String? = nil,
-        usesRemoteColor: Bool = false
+        usesRemoteColor: Bool = false,
+        takesNewEvents: Bool = true
     ) {
         self.id = id
         self.name = name
@@ -87,6 +90,7 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
         self.remoteName = remoteName
         self.remoteColor = remoteColor
         self.usesRemoteColor = usesRemoteColor
+        self.takesNewEvents = takesNewEvents
     }
 }
 

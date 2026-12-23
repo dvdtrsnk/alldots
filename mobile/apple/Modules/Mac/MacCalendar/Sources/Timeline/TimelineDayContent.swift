@@ -37,6 +37,25 @@ enum CalendarSleepPart: Equatable {
         case .band(let sleep, _, _), .reminder(let sleep, _): sleep
         }
     }
+
+    @MainActor var spoken: String {
+        switch self {
+        case .band(let sleep, _, _): sleep.spoken
+        case .reminder(_, let minutes): CalendarItem.words("calendar.sleep.prep", CalendarFormats.clock(minutes))
+        }
+    }
+}
+
+// MARK: - Words
+extension CalendarSleep {
+
+    /// The night with its beginning and its end.
+    @MainActor var spoken: String {
+        String(
+            format: String(localized: "calendar.sleep.night", bundle: .module), locale: .current,
+            CalendarFormats.clock(bedMinutes), CalendarFormats.clock(wakeMinutes)
+        )
+    }
 }
 
 // MARK: - Sleep

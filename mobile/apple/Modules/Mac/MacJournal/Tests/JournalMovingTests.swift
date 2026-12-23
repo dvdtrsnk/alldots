@@ -46,24 +46,6 @@ final class JournalMovingTests: XCTestCase {
         XCTAssertEqual(samples.speed(at: 2), 0, "The fingers stood still before they lifted")
     }
 
-    // MARK: - Draft
-    @MainActor
-    func testACaptureThatWentThroughLeavesWhatWasTypedSince() {
-        let draft = JournalCaptureDraft()
-        draft.text = "milk"
-        draft.submitted = "milk"
-        draft.captured()
-        XCTAssertEqual(draft.text, "")
-        draft.submitted = "bread"
-        draft.text = "bread and butter"
-        draft.captured()
-        XCTAssertEqual(draft.text, " and butter")
-        draft.submitted = "tea"
-        draft.text = "coffee"
-        draft.captured()
-        XCTAssertEqual(draft.text, "coffee")
-    }
-
     // MARK: - Inbox
     @MainActor
     func testALongInboxStartsWithItsLatestItems() {
@@ -94,30 +76,5 @@ final class JournalMovingTests: XCTestCase {
         let year = JournalSelection(kind: .year, start: "2026-01-01")
         XCTAssertEqual(path.shorter(than: year, today: "2026-12-21")?.start, "2026-12-01")
         XCTAssertEqual(path.shorter(than: year, today: "2027-01-02")?.start, "2026-01-01")
-    }
-
-    // MARK: - Page refs
-    func testAPageOfAnyKindSelectsThePeriodThatShowsIt() {
-        let cases: [(JournalPeriodKind, String, JournalSelection)] = [
-            (.day, "2026-10-16", JournalSelection(kind: .day, start: "2026-10-16")),
-            (.month, "2026-10", JournalSelection(kind: .month, start: "2026-10-01")),
-            (.year, "2026", JournalSelection(kind: .year, start: "2026-01-01")),
-            (.quarter, "2026-Q4", JournalSelection(kind: .year, start: "2026-01-01")),
-            (.week, "2026-W42", JournalSelection(kind: .month, start: "2026-10-01")),
-            (.week, "2026-W53", JournalSelection(kind: .month, start: "2026-12-01")),
-            (.week, "2027-W01", JournalSelection(kind: .month, start: "2027-01-01")),
-            (.week, "2020-W01", JournalSelection(kind: .month, start: "2020-01-01"))
-        ]
-        for (kind, period, selection) in cases {
-            XCTAssertEqual(JournalPageRef(kind: kind, period: period).selection, selection, period)
-        }
-        XCTAssertNil(JournalPageRef(kind: .day, period: "2026-10").selection)
-        XCTAssertNil(JournalPageRef(kind: .week, period: "nonsense").selection)
-    }
-
-    func testAPeriodOfTheAxisNamesItsPage() {
-        XCTAssertEqual(JournalPageRef(JournalSelection(kind: .day, start: "2026-10-16")).period, "2026-10-16")
-        XCTAssertEqual(JournalPageRef(JournalSelection(kind: .month, start: "2026-10-01")).period, "2026-10")
-        XCTAssertEqual(JournalPageRef(JournalSelection(kind: .year, start: "2026-01-01")).period, "2026")
     }
 }

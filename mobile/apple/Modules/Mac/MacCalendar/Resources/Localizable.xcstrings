@@ -65,6 +65,38 @@
         }
       }
     },
+    "calendar.allDay.all" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazit všechny celodenní položky"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show All All-Day Items"
+          }
+        }
+      }
+    },
+    "calendar.allDay.fewer" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazit méně celodenních položek"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show Fewer All-Day Items"
+          }
+        }
+      }
+    },
     "calendar.calendars" : {
       "localizations" : {
         "cs" : {
@@ -817,6 +849,22 @@
         }
       }
     },
+    "calendar.sleep.night" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spánek od %1$@ do %2$@"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleep from %1$@ to %2$@"
+          }
+        }
+      }
+    },
     "calendar.sleep.prep" : {
       "localizations" : {
         "cs" : {
@@ -829,6 +877,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ get ready for sleep"
+          }
+        }
+      }
+    },
+    "calendar.sleep.show" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazit noc tohoto dne"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show This Day’s Night"
           }
         }
       }

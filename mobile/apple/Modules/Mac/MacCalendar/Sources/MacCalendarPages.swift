@@ -59,8 +59,12 @@ private struct CalendarQuickCreate: View {
         .font(MacTypography.body)
         .observing(form.store) { effect in
             switch effect {
-            case .created: navigator.endCreate()
+            case .created:
+                form.made()
+                navigator.endCreate()
             }
         }
+        // The panel can be closed while the event is being made.
+        .onDisappear { if form.isSaving { CalendarDesk.shared.finish(form) } }
     }
 }

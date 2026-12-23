@@ -42,8 +42,9 @@ final class CalendarRepeatWordsTests: XCTestCase {
 
     func testTheDaysOfAMonthAreNamedOnlyWhereTheRuleCountsByThem() {
         let everyMonth = CalendarRepeatWords.title(RepeatRule(frequency: .monthly))
+        let days = [5, 20].map { CalendarRepeatWords.monthDay($0) }.joined(separator: ", ")
         XCTAssertEqual(
-            CalendarRepeatWords.title(RepeatRule(frequency: .monthly, monthDays: [20, 5])), "\(everyMonth) (5., 20.)"
+            CalendarRepeatWords.title(RepeatRule(frequency: .monthly, monthDays: [20, 5])), "\(everyMonth) (\(days))"
         )
         let lastDay = CalendarRepeatWords.title(RepeatRule(frequency: .monthly, monthDays: [-1]))
         XCTAssertFalse(lastDay == everyMonth || lastDay.contains("-1"), lastDay)
@@ -51,6 +52,14 @@ final class CalendarRepeatWordsTests: XCTestCase {
             CalendarRepeatWords.title(RepeatRule(frequency: .monthly, monthPattern: .workday, monthDays: [5])),
             everyMonth
         )
+    }
+
+    func testTheDaysOfAMonthReadAsTheLanguageWritesThemAndTheLastOneComesLast() {
+        XCTAssertEqual(CalendarRepeatWords.monthDay(15, locale: Locale(identifier: "en_US")), "15th")
+        XCTAssertEqual(CalendarRepeatWords.monthDay(15, locale: Locale(identifier: "cs_CZ")), "15.")
+        let title = CalendarRepeatWords.title(RepeatRule(frequency: .monthly, monthDays: [-1, 15]))
+        let days = [15, -1].map { CalendarRepeatWords.monthDay($0) }.joined(separator: ", ")
+        XCTAssertTrue(title.hasSuffix("(\(days))"), title)
     }
 
     func testAListOfDatesSaysHowManyThereAre() {

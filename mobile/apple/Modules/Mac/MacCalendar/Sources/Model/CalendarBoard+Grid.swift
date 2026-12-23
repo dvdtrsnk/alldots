@@ -1,8 +1,9 @@
 import AppKit
 import CoreKit
+import DesignSystem
 import MacKit
 
-// MARK: - Grid
+// MARK: - Protocol conformance
 extension CalendarBoard: CalendarGridActions {
 
     // MARK: - Content
@@ -42,6 +43,8 @@ extension CalendarBoard: CalendarGridActions {
         defaults.set(Double(height), forKey: Keys.hourHeight)
     }
 
+    func allDayRowChanged(isExpanded: Bool) { isAllDayRowExpanded = isExpanded }
+
     // MARK: - Items
     func select(_ item: CalendarItem?, on day: CalDay, opens: Bool) {
         if !isDraftOpen { draft = nil }
@@ -62,14 +65,15 @@ extension CalendarBoard: CalendarGridActions {
     }
 
     func toggle(taskId: String, inEventId: String?) {
-        let now = ProcessInfo.processInfo.systemUptime
-        // A second click right after the first says the task will not be done, as a second tap does on the iPhone.
-        if let last = lastToggle, last.id == taskId, now - last.time < 0.45 {
-            lastToggle = nil
-            send(.gesture(.skipTask(itemId: taskId, inEventId: inEventId)))
-        } else {
+        let now = Date()
+        let previous = lastToggle.flatMap { $0.id == taskId ? $0.time : nil }
+        switch TaskMarkTapRule.tap(previous: previous, now: now) {
+        case .toggle:
             lastToggle = (taskId, now)
             send(.gesture(.toggleDone(itemId: taskId, inEventId: inEventId)))
+        case .skip:
+            lastToggle = nil
+            send(.gesture(.skipTask(itemId: taskId, inEventId: inEventId)))
         }
     }
 
@@ -91,18 +95,19 @@ extension CalendarBoard: CalendarGridActions {
 
     // MARK: - New event
     func draw(_ draft: CalendarDraft?) {
-        if isDraftOpen { isDraftOpen = false }
+        if isDraftOpen || newItem != nil { handOver() }
         if draft != nil, selection != nil { selection = nil }
         isOpen = false
         var draft = draft
         draft?.color = defaultColor
         self.draft = draft
+        if draft == nil { reopenRefused() }
     }
 
     func openDraft() {
         guard draft != nil else { return }
         anchor = nil
-        newItem = nil
+        handOver()
         isDraftOpen = true
     }
 

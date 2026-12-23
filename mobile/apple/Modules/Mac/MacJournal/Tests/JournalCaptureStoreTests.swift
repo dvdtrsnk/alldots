@@ -35,6 +35,30 @@ final class JournalCaptureStoreTests: XCTestCase {
         XCTAssertNil(draft.heldFile)
     }
 
+    // MARK: - Text
+    func testTheTextOfASentCaptureLeavesTheFieldForTheNextOne() {
+        let draft = JournalCaptureDraft()
+        draft.text = "milk"
+        XCTAssertEqual(draft.submit(), "milk")
+        XCTAssertEqual(draft.text, "")
+        draft.text = "bread"
+        draft.captured()
+        XCTAssertEqual(draft.text, "bread")
+        draft.refused()
+        XCTAssertEqual(draft.text, "bread", "Nothing is being sent any more")
+    }
+
+    func testTheTextOfARefusedCaptureComesBackBeforeWhatWasTypedSince() {
+        let draft = JournalCaptureDraft()
+        draft.text = "milk"
+        _ = draft.submit()
+        draft.text = "bread"
+        draft.refused()
+        XCTAssertEqual(draft.text, "milk\nbread")
+        draft.refused()
+        XCTAssertEqual(draft.text, "milk\nbread", "It comes back once")
+    }
+
     // MARK: - Writing
     func testAChangeKeepsTheStoreOfAClosedPageUntilItIsWritten() async throws {
         for writing in [InboxCaptureState(sending: true), InboxCaptureState(changing: ["1"])] {

@@ -1,5 +1,4 @@
 import AppKit
-import Combine
 import CoreKit
 import MacKit
 import QuickLook
@@ -17,6 +16,7 @@ struct JournalDiaryPage: View {
     // MARK: - Dependencies
     /// The page the diary was opened on; nil for today.
     private let ref: JournalPageRef?
+    private let midnightRetry: Duration
     @StateObject private var diary: JournalStore
     @StateObject private var capture: JournalCaptureStore
     @StateObject private var draft = JournalCaptureDraft()
@@ -30,15 +30,18 @@ struct JournalDiaryPage: View {
     @State private var pager = JournalPagerLink()
     @State private var axis = JournalAxisLink()
     @State private var path = JournalPath()
-    /// The weeks and quarters whose open state the person flipped from what the page shows by default.
-    @State private var flipped: Set<String> = []
+    /// The weeks and quarters, by their period key, that the person opened (true) or closed; the page decides about the
+    /// others.
+    @State private var opened: [String: Bool] = [:]
     @State private var pageHeight: CGFloat = 0
     /// Whether the page the diary was opened on was shown, from which the person may have moved on since.
     @State private var hasShownRef = false
 
     // MARK: - Init
-    init(ref: JournalPageRef?, models: any ScreenModelFactory) {
+    /// `midnightRetry` is how long after the date changed the diary asks once more.
+    init(ref: JournalPageRef?, models: any ScreenModelFactory, midnightRetry: Duration = .seconds(330)) {
         self.ref = ref
+        self.midnightRetry = midnightRetry
         _diary = StateObject(wrappedValue: ScreenStore(models.makeJournal(initialDay: IsoDay.today())))
         _capture = StateObject(wrappedValue: ScreenStore(models.makeInboxCapture()))
     }
@@ -68,8 +71,13 @@ struct JournalDiaryPage: View {
                 diary.send(.retry)
                 if effect == .captured { draft.captured() }
             }
-            .onChange(of: capture.state.sending) { _, isSending in if !isSending { capture.attachHeld(in: draft) } }
-            .onReceive(Self.returns) { _ in diary.send(.retry) }
+            .onChange(of: capture.state, initial: true) { _, state in
+                guard !state.sending else { return }
+                if state.failure != nil { draft.refused() }
+                capture.attachHeld(in: draft)
+            }
+            .onReceive(Self.activations) { _ in diary.send(.retry) }
+            .task { await readAtMidnight() }
     }
 }
 
@@ -90,7 +98,7 @@ private extension JournalDiaryPage {
                         diary: diary,
                         capture: capture,
                         draft: draft,
-                        flipped: $flipped,
+                        opened: $opened,
                         topInset: JournalHeaderLayout.height,
                         scroll: paper.scrolls[slot],
                         isInView: isInView
@@ -153,10 +161,10 @@ private extension JournalDiaryPage {
 private extension JournalDiaryPage {
 
     func showRef() {
-        guard !hasShownRef, let selection = ref?.selection, let ref else { return }
+        guard !hasShownRef, let ref else { return }
         hasShownRef = true
-        if [.week, .quarter].contains(ref.kind) { flipped.insert(ref.period) }
-        select(selection)
+        if [.week, .quarter].contains(ref.kind) { opened[ref.period] = true }
+        diary.send(.openPage(ref))
     }
 
     /// Selects today and brings the axis back to it, also when today is selected and the axis was scrolled away.
@@ -173,9 +181,11 @@ private extension JournalDiaryPage {
     /// A click on the axis selects the period here, and with the modifier keys of a link opens it where they say.
     func pick(_ cell: JournalAxisCell, modifiers: NSEvent.ModifierFlags) {
         if let disposition = MacDisposition(modifiers: modifiers) {
-            navigator.open(.journal(JournalPageRef(cell.selection)), disposition)
+            navigator.open(.journal(cell.selection.page), disposition)
         } else {
             select(cell.selection)
+            // The selected period selects nothing new, and the axis may have been scrolled away from it.
+            axis.center(on: cell.selection)
         }
     }
 
@@ -238,7 +248,7 @@ private extension JournalDiaryPage {
     /// The menu of a period on the axis.
     func menu(_ cell: JournalAxisCell) -> NSMenu? {
         let menu = NSMenu()
-        let destination = MacDestination.journal(JournalPageRef(cell.selection))
+        let destination = MacDestination.journal(cell.selection.page)
         menu.addItem(JournalMenuItem(String(localized: "journal.openInNewTab", bundle: .module)) {
             navigator.open(destination, .newTab)
         })
@@ -261,14 +271,17 @@ private extension JournalDiaryPage {
 // MARK: - Returns
 private extension JournalDiaryPage {
 
-    /// The person came back to the app, perhaps on a later day, or the date changed while it was open. An answer read
-    /// just before midnight still counts as fresh for five minutes, so the diary asks once more after that.
-    static var returns: some Publisher<Notification, Never> {
-        let center = NotificationCenter.default
-        let midnight = center.publisher(for: .NSCalendarDayChanged)
-        return center.publisher(for: NSApplication.didBecomeActiveNotification)
-            .merge(with: midnight, midnight.delay(for: .seconds(330), scheduler: RunLoop.main))
-            .receive(on: RunLoop.main)
+    /// The person came back to the app, perhaps on a later day.
+    static let activations = NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+
+    /// Reads the diary again each time the date changes while it is open. An answer read just before midnight still
+    /// counts as fresh for five minutes, so it asks once more after that.
+    func readAtMidnight() async {
+        for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged).map({ _ in () }) {
+            diary.send(.retry)
+            guard (try? await Task.sleep(for: midnightRetry)) != nil else { return }
+            diary.send(.retry)
+        }
     }
 }
 

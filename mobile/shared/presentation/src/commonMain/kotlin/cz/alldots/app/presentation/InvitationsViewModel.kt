@@ -148,4 +148,6 @@ private fun CalendarInvitation.toItem(): InvitationItem = InvitationItem(
     allDay = allDay,
     place = place,
     organizerName = organizerName,
+    firstDay = firstDay?.toString(),
+    lastDay = lastDay?.toString(),
 )

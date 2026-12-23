@@ -51,7 +51,15 @@ final class CalendarEditor: ObservableObject, Identifiable {
     /// The text whose change the shared details were told last, which a question is then about.
     private var asked: Field?
     private var isAsking = false
+    private var isAskingOccurrence = false
     private var isTelling = false
+    /// The session ended: nothing is written, asked or told any more.
+    private var isAbandoned = false
+    /// Whom the event is about to invite; it goes on after its popover closed until the people are saved.
+    private(set) var inviting: CalendarInviting?
+    @Published private(set) var isPickingInvitees = false
+    /// How many places show the details of this editor; the last one that goes away retires it.
+    var holders = 0
     private let asker: any CalendarAsking
     /// The page that shows the item, while there is one.
     weak var board: CalendarBoard?
@@ -61,12 +69,12 @@ final class CalendarEditor: ObservableObject, Identifiable {
     // MARK: - Init
     init(
         kind: ItemKind, key: String, model: any ItemDetailsScreenModel, board: CalendarBoard? = nil,
-        asker: any CalendarAsking = CalendarAlerts()
+        asker: (any CalendarAsking)? = nil
     ) {
         self.kind = kind
         self.key = key
         self.board = board
-        self.asker = asker
+        self.asker = asker ?? CalendarAlerts()
         store = Store(model)
         following = store.$state.sink { [weak self] state in
             self?.settle(state)
@@ -100,11 +108,11 @@ final class CalendarEditor: ObservableObject, Identifiable {
     /// in the field until the shared details have it: with their old text back for a moment, the field would take that
     /// for typed and write it over the new one.
     func commit(_ field: Field) {
-        guard let text = typed[field] else { return }
+        guard !isAbandoned, let text = typed[field] else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let isEmptied = field == .title && trimmed.isEmpty
         guard !isEmptied, trimmed != sent[field] ?? stored(field) else {
-            if sent[field] == nil { typed[field] = nil }
+            if isEmptied || sent[field] == nil { typed[field] = nil }
             return
         }
         sent[field] = trimmed
@@ -129,22 +137,49 @@ final class CalendarEditor: ObservableObject, Identifiable {
         typed[field] = nil
     }
 
+    /// Writes everything typed.
+    func commitAll() { Field.allCases.forEach(commit) }
+
     /// The popover closed: everything typed is written.
     func close() {
-        Field.allCases.forEach(commit)
+        commitAll()
+        endInviting()
         isClosed = true
+    }
+
+    /// The session ended: what was typed is forgotten, and what is asked or told leaves the screen.
+    func abandon() {
+        isAbandoned = true
+        isClosed = true
+        typed = [:]
+        waiting = []
+        inviting = nil
+        isPickingInvitees = false
+        following = nil
+        observing?.cancel()
+        asker.withdraw()
+    }
+
+    /// Whether a field holds what was typed and is not known to be stored.
+    var hasTyped: Bool { !typed.isEmpty }
+
+    /// Whether something waits for an answer of the person.
+    var isWaitingForPerson: Bool {
+        let state = store.currentState
+        return state.askingScope || isAskingOccurrence || state.notice != nil || isTelling
     }
 
     /// Whether something is still to be written, asked or told.
     var isBusy: Bool {
-        let state = store.currentState
-        return !waiting.isEmpty || state.askingScope || state.saving || state.notice != nil
+        !waiting.isEmpty || store.currentState.saving || isWaitingForPerson
+            || inviting.map { $0.isSaving || !isPickingInvitees } ?? false
     }
 
     // MARK: - Changes
     /// Makes a change after what was typed before it.
     func send(_ action: ItemDetailsAction) {
-        Field.allCases.forEach(commit)
+        guard !isAbandoned else { return }
+        commitAll()
         enqueue(action)
     }
 
@@ -173,9 +208,23 @@ extension CalendarEditor {
         guard store.currentState.askingScope, !isAsking else { return }
         isAsking = true
         asker.askScope(near: board?.window) { [weak self] scope in
-            guard let self, isAsking else { return }
+            guard let self, !isAbandoned else { return }
             isAsking = false
             answer(scope)
+        }
+    }
+
+    /// Changes who is invited; for a repeating meeting the person first says whether to this event only.
+    func change(_ change: CalendarAttendanceChange) {
+        guard store.currentState.attendance?.changeAsksOccurrence == true else {
+            send(change.action(onlyOccurrence: false))
+            return
+        }
+        isAskingOccurrence = true
+        asker.askOccurrence(near: board?.window) { [weak self] onlyOccurrence in
+            guard let self, !isAbandoned else { return }
+            isAskingOccurrence = false
+            onlyOccurrence.map { self.send(change.action(onlyOccurrence: $0)) }
         }
     }
 
@@ -189,25 +238,17 @@ extension CalendarEditor {
     }
 
     private func tell(_ state: ItemDetailsState) {
-        guard let notice = state.notice, !isTelling else { return }
-        isTelling = true
-        asker.tell(notice.kind, near: board?.window) { [weak self] in
-            self?.isTelling = false
-            self?.store.send(.dismissNotice)
-        }
+        guard let notice = state.notice else { return }
+        tell(notice.kind) { $0.store.send(.dismissNotice) }
     }
 
-    /// The app is about to quit: no question goes to a sheet any more, whose answer nobody would wait for.
-    func stopAsking() { isAsking = true }
-
-    /// Writes everything before the app quits, with the questions asked one after another on the spot.
-    func finishNow() {
-        stopAsking()
-        close()
-        while store.currentState.askingScope {
-            let scope = asker.askScopeNow()
-            store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
-            sendWaiting()
+    private func tell(_ failure: FailureKind?, done: @escaping @MainActor (CalendarEditor) -> Void) {
+        guard !isTelling else { return }
+        isTelling = true
+        asker.tell(failure, near: board?.window) { [weak self] in
+            guard let self, !isAbandoned else { return }
+            isTelling = false
+            done(self)
         }
     }
 
@@ -221,6 +262,43 @@ extension CalendarEditor {
         case .showPerson(let personId):
             board?.isOpen = false
             board?.open(.collectionItem(id: personId, databaseKey: "people"), nil)
+        }
+    }
+}
+
+// MARK: - Inviting
+extension CalendarEditor {
+
+    /// Opens the choice of people to invite.
+    func beginInviting(_ model: any InviteePickerScreenModel) {
+        guard !isPickingInvitees else { return }
+        inviting = CalendarInviting(model: model) { [weak self] invitees, mailboxId in
+            guard let self, !isAbandoned else { return }
+            inviting = nil
+            isPickingInvitees = false
+            change(.invite(invitees, mailboxId: mailboxId))
+        }
+        isPickingInvitees = true
+    }
+
+    /// The choice closed. People that are being saved are invited all the same, and a refusal is told, because the
+    /// popover that would show it is gone.
+    func endInviting() {
+        guard isPickingInvitees else { return }
+        isPickingInvitees = false
+        guard let picker = inviting, picker.isSaving else {
+            inviting = nil
+            return
+        }
+        Task { [weak self] in
+            while picker.isSaving || self?.isTelling == true {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+            }
+            // Without a refusal the confirmed people arrive, which ends it.
+            guard let self, inviting === picker, let failure = picker.store.currentState.notice else { return }
+            inviting = nil
+            // A refusal of a change that came meanwhile is told after this one.
+            tell(failure) { $0.tell($0.store.currentState) }
         }
     }
 }

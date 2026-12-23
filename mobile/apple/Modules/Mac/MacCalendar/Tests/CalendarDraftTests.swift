@@ -23,6 +23,19 @@ final class CalendarDraftTests: XCTestCase {
         XCTAssertEqual(draft.end, CalendarFormats.minutesPerDay)
     }
 
+    func testAnotherEndDayOfAnEventThatEndsAtMidnightIsTheOneTheFieldShows() {
+        var draft = CalendarDraft(day: day, endDay: day, start: 1380, end: 1440)
+        XCTAssertEqual(draft.shownEndDay, day + 1)
+        draft.moveEndDay(to: day + 2)
+        XCTAssertEqual(draft.shownEndDay, day + 2)
+        XCTAssertEqual(draft.endDay, day + 1)
+        XCTAssertEqual(draft.end, 1440)
+        draft = CalendarDraft(day: day, endDay: day, start: 600, end: 660)
+        draft.moveEndDay(to: day + 1)
+        XCTAssertEqual([draft.endDay, draft.shownEndDay], [day + 1, day + 1])
+        XCTAssertEqual(draft.end, 660)
+    }
+
     func testAnEventThroughMidnightCoversPartsOfBothDays() {
         let range = { CalendarItem.range(from: self.day, 1140, to: self.day + 1, 90, on: $0) }
         XCTAssertEqual(range(day), 1140...1440)

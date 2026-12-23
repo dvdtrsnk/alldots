@@ -88,8 +88,7 @@ extension CalendarTimelineView {
         press = nil
         switch place(at: point) {
         case .arrow:
-            chosenStripHeight = chosenStripHeight == nil ? stripContentHeight : nil
-            refresh()
+            toggleStrip()
         case .divider:
             press = pressed(.divider(height: stripHeight), at: point)
         case .header:
@@ -266,7 +265,9 @@ extension CalendarTimelineView {
         case .strip(_, .bar(let bar, _)): bar.item.spoken
         case .day(_, .taskRow(let task, _, _), _):
             [task.title, task.stateNote].compactMap { $0 }.joined(separator: ", ")
-        case .day, .strip, .header, .divider, .arrow, .gutter: nil
+        case .arrow: chrome.arrowWords
+        case .day(_, .sleep(let sleep, _), _): sleep.spoken
+        case .day, .strip, .header, .divider, .gutter: nil
         }
     }
 }

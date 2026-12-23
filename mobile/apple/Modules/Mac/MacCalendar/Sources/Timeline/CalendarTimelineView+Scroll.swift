@@ -164,7 +164,7 @@ extension CalendarTimelineView {
         let hasTravelled = abs(position - CGFloat(origin.number)) > run * 0.06
         if runs == 0, isFlick, hasTravelled { runs = gesture.velocity > 0 ? 1 : -1 }
         let day = origin + Int(runs) * span
-        gesture.axis = nil
+        // The movement keeps its axis: the momentum that follows belongs to the days too and must not stop them.
         go(to: day, animated: true, velocity: min(max(gesture.velocity, -run * 12), run * 12))
     }
 

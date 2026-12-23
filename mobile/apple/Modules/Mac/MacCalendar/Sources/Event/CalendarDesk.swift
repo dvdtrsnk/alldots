@@ -1,35 +1,34 @@
-import AppKit
-import Combine
+import CoreKit
 import MacKit
 
 /// Holds what is being edited in every calendar page until it is written. A page can go away with a text half typed:
-/// its tab is closed, its window, or the app quits; the text is written all the same, and what that needs to know is
-/// asked in a sheet of the window, or without one when the app is about to quit.
+/// its tab is closed or its window; the text is written all the same, and what that needs to know is asked in a sheet.
+/// Before the app quits or the person signs out, `finish` writes what is typed in every page and waits for it.
 @MainActor
 final class CalendarDesk {
 
-    static let shared = CalendarDesk()
+    static let shared: CalendarDesk = {
+        let desk = CalendarDesk()
+        MacOpenWork.shared.register(desk)
+        return desk
+    }()
 
     // MARK: - Properties
     private(set) var editors: [CalendarEditor] = []
     private(set) var forms: [CalendarNewItem] = []
-    private var boards: [Weak] = []
-    private var quitting: AnyCancellable?
+    private var pages: [Weak] = []
+    private var boards: [CalendarBoard] { pages.compactMap(\.board) }
 
     private struct Weak { weak var board: CalendarBoard? }
 
     // MARK: - Constants
-    /// How often something closed is asked whether it is done.
+    /// How often something is asked whether it is done.
     private static let interval = Duration.milliseconds(100)
-    /// How long the app waits for a write before it quits.
-    private static let patience: TimeInterval = 20
+    /// How long the end of the app or of the session waits for writes that the server does not answer.
+    private let patience: Duration
 
     // MARK: - Init
-    init() {
-        // Told on the spot: with a hop to the next turn of the run loop nothing would run any more.
-        quitting = NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)
-            .sink { [weak self] _ in MainActor.assumeIsolated { self?.quit() } }
-    }
+    init(patience: Duration = .seconds(20)) { self.patience = patience }
 
     // MARK: - Editors
     /// The editing of the item with `key` in the page of `board`, while its details are open.
@@ -39,6 +38,13 @@ final class CalendarDesk {
 
     func keep(_ editor: CalendarEditor) {
         if !editors.contains(where: { $0 === editor }) { editors.append(editor) }
+    }
+
+    /// One place that shows the details went away. While the details move from the popover to the side both show the
+    /// same editor for a moment, so only the last one retires it.
+    func release(_ editor: CalendarEditor) {
+        editor.holders -= 1
+        if editor.holders <= 0 { retire(editor) }
     }
 
     /// The details of the item closed: writes what was typed, and lets the editor go once that is written, nothing is
@@ -62,41 +68,61 @@ final class CalendarDesk {
         Task { [weak self] in
             repeat {
                 guard (try? await Task.sleep(for: Self.interval)) != nil else { return }
-            } while form.store.currentState.phase == .saving
+            } while form.isSaving || form.isTelling
             self?.forms.removeAll { $0 === form }
         }
     }
 
     // MARK: - Pages
     func follow(_ board: CalendarBoard) {
-        boards.removeAll { $0.board == nil }
-        boards.append(Weak(board: board))
+        pages.removeAll { $0.board == nil }
+        pages.append(Weak(board: board))
     }
 
     /// The page of `board` goes away: what is typed in its popover is written as if the popover was closed.
     func leave(_ board: CalendarBoard) {
         for editor in editors where editor.board === board { retire(editor) }
-        board.leaveNewItem()
+        board.handOver()
         board.sentItems.forEach(finish)
         board.sentItems = []
     }
+}
 
-    // MARK: - Private
-    private func quit() {
-        boards.compactMap(\.board).forEach(leave)
-        editors.forEach { $0.stopAsking() }
-        editors.forEach { $0.finishNow() }
-        guard !editors.isEmpty || !forms.isEmpty else { return }
-        // The device takes a write a moment after it was asked for, and one that the server has to answer first, as for
-        // one occurrence of a series, when it answers. Nobody has to look at the windows meanwhile.
-        let start = Date()
-        while Date() < start + (isWriting ? Self.patience : 0.8) {
-            if isWriting, Date() > start + 0.5 { NSApp.windows.forEach { $0.orderOut(nil) } }
-            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02))
-        }
+// MARK: - Protocol conformance
+extension CalendarDesk: MacWorkKeeping {
+
+    var hasWork: Bool {
+        editors.contains { $0.hasTyped || $0.isBusy } || !forms.isEmpty || boards.contains(where: \.hasWork)
+    }
+
+    /// Writes what is typed and waits until it is written and every question is answered. The pages stay as they are,
+    /// because the app goes on when another area is not done. A new item that is refused opens again in its page, and
+    /// the person stays with it.
+    func finish() async -> Bool {
+        editors.forEach { $0.commitAll() }
+        boards.forEach { $0.leaveNewItem() }
+        var waited = Duration.zero
+        repeat {
+            guard (try? await Task.sleep(for: Self.interval)) != nil else { return false }
+            // The person takes the time they need for an answer; only the server is given a limit.
+            if !isWaitingForPerson { waited += Self.interval }
+        } while isWaitingForPerson || (isWriting && waited < patience)
+        return !boards.contains(where: \.hasRefusedItem)
+    }
+
+    func sessionEnded() {
+        editors.forEach { $0.abandon() }
+        editors = []
+        forms.forEach { $0.abandon() }
+        forms = []
+        boards.forEach { $0.forgetItems() }
     }
 
     private var isWriting: Bool {
-        editors.contains { $0.store.currentState.saving } || forms.contains { $0.store.currentState.phase == .saving }
+        editors.contains(where: \.isBusy) || !forms.isEmpty || boards.contains(where: \.isWriting)
+    }
+
+    private var isWaitingForPerson: Bool {
+        editors.contains(where: \.isWaitingForPerson) || forms.contains(where: \.isTelling)
     }
 }

@@ -12,9 +12,9 @@ struct JournalPeriodPage: View {
     @ObservedObject var diary: JournalStore
     @ObservedObject var capture: JournalCaptureStore
     @ObservedObject var draft: JournalCaptureDraft
-    /// The weeks and quarters, by their period key, whose open state the person flipped from what the page shows by
-    /// default.
-    @Binding var flipped: Set<String>
+    /// The weeks and quarters, by their period key, that the person opened (true) or closed; the one that holds today
+    /// is open in a month and a year until they close it, and the others closed.
+    @Binding var opened: [String: Bool]
     let topInset: CGFloat
     let scroll: PaperScroll
     let isInView: Bool
@@ -68,7 +68,7 @@ private extension JournalPeriodPage {
                 page: week.page,
                 isOpen: isOpen(week.page, byDefault: false),
                 identifier: MacJournalIdentifiers.weekTogglePrefix + String(week.number)
-            ) { flip(week.page) }
+            ) { opened[week.page.ref.period] = $0 }
         }
         JournalEventsSection(
             content: content,
@@ -96,7 +96,7 @@ private extension JournalPeriodPage {
                 isCurrent: isCurrent,
                 isOpen: isOpen(week.page, byDefault: isCurrent),
                 identifier: MacJournalIdentifiers.weekTogglePrefix + String(week.number)
-            ) { flip(week.page) }
+            ) { opened[week.page.ref.period] = $0 }
         }
     }
 
@@ -113,7 +113,7 @@ private extension JournalPeriodPage {
                 isCurrent: isCurrent,
                 isOpen: isOpen(quarter.page, byDefault: isCurrent),
                 identifier: MacJournalIdentifiers.quarterTogglePrefix + String(quarter.number)
-            ) { flip(quarter.page) }
+            ) { opened[quarter.page.ref.period] = $0 }
         }
     }
 
@@ -137,11 +137,7 @@ private extension JournalPeriodPage {
 
     // MARK: Folding
     func isOpen(_ page: JournalPage, byDefault isOpenByDefault: Bool) -> Bool {
-        flipped.contains(page.ref.period) != isOpenByDefault
-    }
-
-    func flip(_ page: JournalPage) {
-        flipped.formSymmetricDifference([page.ref.period])
+        opened[page.ref.period] ?? isOpenByDefault
     }
 }
 
@@ -154,7 +150,8 @@ private struct JournalFoldingNote: View {
     var isCurrent = false
     let isOpen: Bool
     let identifier: String
-    let onToggle: () -> Void
+    /// Opens (true) or closes it.
+    let onToggle: (Bool) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -164,7 +161,7 @@ private struct JournalFoldingNote: View {
                 isCurrent: isCurrent,
                 isOpen: isOpen,
                 identifier: identifier,
-                onToggle: onToggle
+                onToggle: { onToggle(!isOpen) }
             )
             if isOpen {
                 JournalNote(page: page, title: title)

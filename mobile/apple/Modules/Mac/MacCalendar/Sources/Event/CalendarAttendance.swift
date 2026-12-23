@@ -8,30 +8,15 @@ struct CalendarAttendanceView: View {
 
     // MARK: - Dependencies
     let attendance: ItemAttendance
-    let send: (ItemDetailsAction) -> Void
+    @ObservedObject var editor: CalendarEditor
+    @Environment(\.screenModels)
+    private var models
 
     // MARK: - State
     @State private var showsAll = false
-    @State private var isInviting = false
-    /// The change that waits to be told whether it is for this event only or for all.
-    @State private var pending: Change?
 
     /// How many attendees show before the rest is asked for.
     private static let preview = 5
-
-    enum Change: Equatable {
-
-        case invite([Invitee], mailboxId: String?)
-        case remove(address: String)
-
-        func action(onlyOccurrence: Bool) -> ItemDetailsAction {
-            switch self {
-            case .invite(let invitees, let mailboxId):
-                .invite(invitees, onlyOccurrence: onlyOccurrence, mailboxId: mailboxId)
-            case .remove(let address): .removeAttendee(address: address, onlyOccurrence: onlyOccurrence)
-            }
-        }
-    }
 
     // MARK: - Body
     var body: some View {
@@ -56,18 +41,6 @@ struct CalendarAttendanceView: View {
                     .padding(.top, 2)
             }
         }
-        .confirmationDialog(
-            Text("details.invitees.scope", bundle: .module),
-            isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
-            presenting: pending
-        ) { change in
-            Button { send(change.action(onlyOccurrence: true)) } label: {
-                Text("details.attendance.thisEvent", bundle: .module)
-            }
-            Button { send(change.action(onlyOccurrence: false)) } label: {
-                Text("details.attendance.allEvents", bundle: .module)
-            }
-        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCalendarIdentifiers.attendance)
     }
@@ -77,16 +50,21 @@ struct CalendarAttendanceView: View {
     }
 
     private var inviteButton: some View {
-        Button { isInviting = true } label: { Image(systemName: "person.badge.plus") }
-            .buttonStyle(.macIcon)
-            .macHelp(Text("details.invitees.add", bundle: .module))
-            .accessibilityIdentifier(MacCalendarIdentifiers.invite)
-            .macPopover(isPresented: $isInviting, edge: .trailing, width: 320) {
-                CalendarInviteePicker(invitesByMail: attendance.invitesByMail) { invitees, mailboxId in
-                    isInviting = false
-                    request(.invite(invitees, mailboxId: mailboxId))
-                }
-            }
+        Button {
+            models.map { editor.beginInviting($0.makeInviteePicker(invitesByMail: attendance.invitesByMail)) }
+        } label: {
+            Image(systemName: "person.badge.plus")
+        }
+        .buttonStyle(.macIcon)
+        .macHelp(Text("details.invitees.add", bundle: .module))
+        .accessibilityIdentifier(MacCalendarIdentifiers.invite)
+        .macPopover(
+            isPresented: Binding(get: { editor.isPickingInvitees }, set: { if !$0 { editor.endInviting() } }),
+            edge: .trailing,
+            width: 320
+        ) {
+            if let inviting = editor.inviting { CalendarInviteePicker(store: inviting.store) }
+        }
     }
 
     @ViewBuilder
@@ -94,25 +72,17 @@ struct CalendarAttendanceView: View {
         let row = CalendarAttendeeRow(name: attendee.name, address: attendee.address, status: attendee.status)
         Group {
             if let personId = attendee.personId {
-                Button { send(.openPerson(personId)) } label: { row }.buttonStyle(.plain)
+                Button { editor.send(.openPerson(personId)) } label: { row }.buttonStyle(.plain)
             } else {
                 row
             }
         }
         .contextMenu {
             if attendance.canRemove, !attendee.isSelf, let address = attendee.address {
-                Button(role: .destructive) { request(.remove(address: address)) } label: {
+                Button(role: .destructive) { editor.change(.remove(address: address)) } label: {
                     Text("details.invitees.remove", bundle: .module)
                 }
             }
-        }
-    }
-
-    private func request(_ change: Change) {
-        if attendance.changeAsksOccurrence {
-            pending = change
-        } else {
-            send(change.action(onlyOccurrence: false))
         }
     }
 }

@@ -54,6 +54,19 @@ final class JournalPagerViewTests: XCTestCase {
         XCTAssertEqual(pager.slots.places[pager.slots.live], 0)
     }
 
+    func testASwipeIsOneTurnWhenThePagesRestBeforeTheDiaryFollows() {
+        let pager = makePager()
+        pager.strip.reducesMotion = true
+        pager.turn(1, speed: 0)
+        XCTAssertNil(pager.slots.turning)
+        let next = diary(tuesday, before: monday, after: wednesday)
+        pager.update(next)
+        XCTAssertEqual(pager.slots.live, 2, "The selection that follows is the same turn")
+        XCTAssertEqual(pager.slots.content(of: 2, in: next)?.shown, tuesday)
+        pager.update(diary(wednesday, before: tuesday))
+        XCTAssertEqual(pager.slots.live, 0, "The next one is another")
+    }
+
     // MARK: - Clicks
     func testThePageInViewTakesTheClicksWhileThePagesMove() throws {
         let pager = makePager()

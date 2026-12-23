@@ -8,34 +8,8 @@ import SwiftUI
 struct CalendarInviteePicker: View {
 
     // MARK: - Dependencies
-    let invitesByMail: Bool
-    let confirm: ([Invitee], String?) -> Void
-    @Environment(\.screenModels)
-    private var models
-
-    // MARK: - Body
-    var body: some View {
-        if let models {
-            CalendarInviteeList(model: models.makeInviteePicker(invitesByMail: invitesByMail), confirm: confirm)
-        }
-    }
-}
-
-private struct CalendarInviteeList: View {
-
-    // MARK: - Dependencies
-    @StateObject private var store: ScreenStore<InviteePickerState, InviteePickerAction, InviteePickerEffect>
-    let confirm: ([Invitee], String?) -> Void
+    @ObservedObject var store: CalendarInviting.Store
     @FocusState private var isSearching: Bool
-
-    // MARK: - Init
-    init(
-        model: @autoclosure @escaping () -> any InviteePickerScreenModel,
-        confirm: @escaping ([Invitee], String?) -> Void
-    ) {
-        _store = StateObject(wrappedValue: ScreenStore(model()))
-        self.confirm = confirm
-    }
 
     private var state: InviteePickerState { store.state }
 
@@ -60,16 +34,11 @@ private struct CalendarInviteeList: View {
             Divider()
             footer
         }
-        .observing(store) { effect in
-            switch effect {
-            case .confirmed(let invitees, let mailboxId): confirm(invitees, mailboxId)
-            }
-        }
     }
 }
 
 // MARK: - Subviews
-private extension CalendarInviteeList {
+private extension CalendarInviteePicker {
 
     var picked: some View {
         VStack(alignment: .leading, spacing: 2) {

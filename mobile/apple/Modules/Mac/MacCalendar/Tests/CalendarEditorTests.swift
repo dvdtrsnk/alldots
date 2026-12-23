@@ -98,19 +98,17 @@ final class CalendarEditorTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setTitle("Dinner"), .cancelScope])
     }
 
-    func testQuittingAsksOnTheSpotAndNotInASheet() async {
+    func testATitleEmptiedWhileItsLastTextIsWrittenShowsTheStoredOne() async {
         let (editor, model) = editor()
-        await publish(details(asking: true), by: model, to: editor)
-        let answered = details()
-        asker.scopeNow = {
-            model.publish(answered)
-            return .thisEvent
-        }
-        editor.stopAsking()
         editor.binding(.title).wrappedValue = "Dinner"
-        editor.finishNow()
-        XCTAssertEqual(model.actions, [.applyScope(.thisEvent), .setTitle("Dinner")])
-        XCTAssertEqual(asker.answers.count, 1, "Only the sheet from before the app quit")
+        editor.commit(.title)
+        editor.binding(.title).wrappedValue = ""
+        editor.commit(.title)
+        await wait { model.observations > 0 }
+        model.publish(ItemDetailsState(phase: .content, kind: .event, title: "Dinner"))
+        await wait { editor.store.state.title == "Dinner" }
+        XCTAssertEqual(editor.text(.title), "Dinner")
+        XCTAssertEqual(model.actions, [.setTitle("Dinner")])
     }
 
     func testARefusalIsToldOnceAndDismissed() async {
@@ -133,8 +131,23 @@ final class CalendarEditorTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(250))
         XCTAssertEqual(desk.editors.count, 1)
         await publish(details(), by: model, to: editor)
+        asker.done[0]()
         for _ in 0..<300 where !desk.editors.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(desk.editors.count, 0)
+    }
+
+    func testTheEditorStaysOpenUntilTheLastPlaceThatShowsItIsGone() {
+        let desk = CalendarDesk()
+        let (editor, model) = editor()
+        desk.keep(editor)
+        editor.holders = 2
+        editor.binding(.title).wrappedValue = "Dinner"
+        desk.release(editor)
+        XCTAssertFalse(editor.isClosed)
+        XCTAssertEqual(model.actions, [])
+        desk.release(editor)
+        XCTAssertTrue(editor.isClosed)
+        XCTAssertEqual(model.actions, [.setTitle("Dinner")])
     }
 
     func testLeavingThePageWritesWhatIsTypedInTheDetailsAndInTheFormOfANewItem() throws {

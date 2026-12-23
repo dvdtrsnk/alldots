@@ -290,4 +290,5 @@ private fun CalendarInfo.toRow(): CalendarRow = CalendarRow(
     remoteName = remoteName,
     remoteColor = remoteColor,
     usesRemoteColor = usesRemoteColor,
+    takesNewEvents = takesNewEvents,
 )

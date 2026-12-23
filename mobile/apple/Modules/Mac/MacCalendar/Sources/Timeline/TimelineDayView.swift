@@ -26,6 +26,7 @@ final class TimelineDayView: NSView {
     /// Kept while the content stays: an element nobody holds is gone before it is asked anything.
     private var elements: [CalendarElement]?
     var open: (@MainActor (CalendarItem) -> Void)?
+    var openSleep: (@MainActor (_ night: String) -> Void)?
 
     // MARK: - Init
     init(day: CalDay, metrics: TimelineMetrics, isInWeek: Bool) {
@@ -196,7 +197,13 @@ final class TimelineDayView: NSView {
     }
 
     private func makeElements() -> [CalendarElement] {
-        layouts.map { layout, _ in
+        let nights = content.sleep.map { part in
+            CalendarElement(
+                MacCalendarIdentifiers.night(part.sleep.night), label: part.spoken, frame: labelFrame(of: part),
+                in: self
+            ) { [weak self] in self?.openSleep?(part.sleep.night) }
+        }
+        return nights + layouts.map { layout, _ in
             let item = layout.item
             return CalendarElement(
                 MacCalendarIdentifiers.item(item.id), label: item.spoken, frame: layout.frame, in: self
@@ -207,6 +214,18 @@ final class TimelineDayView: NSView {
 
 // MARK: - Sleep
 private extension TimelineDayView {
+
+    /// Where the words of a part of the sleep stand.
+    func labelFrame(of part: CalendarSleepPart) -> CGRect {
+        switch part {
+        case .band(_, let range, let isEvening):
+            let (top, bottom) = (metrics.y(range.lowerBound), metrics.y(range.upperBound))
+            let height = min(18, bottom - top)
+            return CGRect(x: 0, y: isEvening ? top : bottom - height, width: bounds.width - 2, height: height)
+        case .reminder(_, let minutes):
+            return CGRect(x: 0, y: metrics.y(minutes) - 7, width: min(120, bounds.width), height: 14)
+        }
+    }
 
     func drawSleep(_ part: CalendarSleepPart) {
         let tint = CalendarPalette.sleep

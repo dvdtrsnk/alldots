@@ -18,15 +18,25 @@ final class JournalCaptureDraft: ObservableObject {
     @Published var notice: Notice?
 
     // MARK: - Properties
-    /// The text of the capture being sent.
-    var submitted = ""
+    /// The text of the capture being sent, which has left the field.
+    private(set) var submitted = ""
     /// A file picked while a capture is being sent, whose end clears the attachment: it waits for that end.
     var heldFile: CaptureFile?
 
     // MARK: - Methods
-    /// The capture went through: its text goes, and what was typed since stays.
-    func captured() {
-        text = text.hasPrefix(submitted) ? String(text.dropFirst(submitted.count)) : text
+    /// Takes the text out of the field to be sent, so that what is typed meanwhile is the next capture.
+    func submit() -> String {
+        submitted = text
+        text = ""
+        return submitted
+    }
+
+    /// The capture went through.
+    func captured() { submitted = "" }
+
+    /// The capture did not go through: its text is back in the field, before what was typed since.
+    func refused() {
+        text = [submitted, text].filter { !$0.isEmpty }.joined(separator: "\n")
         submitted = ""
     }
 }

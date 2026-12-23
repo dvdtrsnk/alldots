@@ -36,7 +36,8 @@ final class JournalPagerView: NSView {
     private var state: JournalState?
     private var shown: [JournalSelection?] = [nil, nil, nil]
     private var turns = 0
-    /// A swipe turned the page before the diary followed, whose next selection is that turn's.
+    /// A swipe turned the page before the diary followed, whose next selection is that turn's. The pages may come to
+    /// rest before it arrives, at once with Reduce Motion.
     private var isAheadOfState = false
     private let monitor = JournalScrollMonitor()
     var lastWheelTurn: TimeInterval = 0
@@ -164,7 +165,6 @@ final class JournalPagerView: NSView {
             strip.move(to: .zero)
             slots.settle()
             isMoving = false
-            isAheadOfState = false
             placeSlots()
             refresh()
         }

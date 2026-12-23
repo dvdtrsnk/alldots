@@ -3,6 +3,7 @@ package cz.alldots.app.domain
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class JournalPeriodTest {
@@ -15,6 +16,46 @@ class JournalPeriodTest {
         assertEquals("2026-W42", JournalPeriod.containing(JournalPeriodType.WEEK, day).key)
         assertEquals("2026-10-16", JournalPeriod.containing(JournalPeriodType.DAY, day).key)
     }
+
+    @Test fun `a key names the first day of its period and the period that shows it`() {
+        val year = JournalPeriodType.YEAR
+        val month = JournalPeriodType.MONTH
+        val cases = listOf(
+            Triple(JournalPeriod(year, "2026"), CalendarDay(2026, 1, 1), year to CalendarDay(2026, 1, 1)),
+            Triple(
+                JournalPeriod(JournalPeriodType.QUARTER, "2026-Q4"),
+                CalendarDay(2026, 10, 1),
+                year to CalendarDay(2026, 1, 1),
+            ),
+            Triple(JournalPeriod(month, "2026-10"), CalendarDay(2026, 10, 1), month to CalendarDay(2026, 10, 1)),
+            Triple(JournalPeriod(JournalPeriodType.DAY, "2026-10-16"), day, JournalPeriodType.DAY to day),
+            // A week belongs to the month of its Thursday, as it belongs to that day's year.
+            Triple(week("2026-W53"), CalendarDay(2026, 12, 28), month to CalendarDay(2026, 12, 1)),
+            Triple(week("2027-W01"), CalendarDay(2027, 1, 4), month to CalendarDay(2027, 1, 1)),
+            Triple(week("2020-W01"), CalendarDay(2019, 12, 30), month to CalendarDay(2020, 1, 1)),
+        )
+        for ((period, first, shownIn) in cases) {
+            assertEquals(first, period.firstDay, period.key)
+            assertEquals(shownIn, period.shownIn, period.key)
+        }
+    }
+
+    @Test fun `a key the server does not write names no period`() {
+        val wrong = listOf(
+            JournalPeriod(JournalPeriodType.YEAR, "0000"),
+            JournalPeriod(JournalPeriodType.YEAR, "2026-10"),
+            JournalPeriod(JournalPeriodType.QUARTER, "2026-Q5"),
+            JournalPeriod(JournalPeriodType.MONTH, "2026-13"),
+            JournalPeriod(JournalPeriodType.MONTH, "2026-W10"),
+            JournalPeriod(JournalPeriodType.DAY, "2026-10"),
+            week("2025-W53"),
+            week("2026-42"),
+            week("nonsense"),
+        )
+        for (period in wrong) assertNull(period.shownIn, "${period.type} ${period.key}")
+    }
+
+    private fun week(key: String) = JournalPeriod(JournalPeriodType.WEEK, key)
 
     @Test fun `the ISO week follows the year of its Thursday`() {
         assertEquals(IsoWeek(2026, 53), CalendarDay(2027, 1, 1).isoWeek())

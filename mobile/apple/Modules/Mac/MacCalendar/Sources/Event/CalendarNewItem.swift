@@ -32,10 +32,11 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     private(set) var draft: CalendarDraft?
     private var following: AnyCancellable?
     private var observing: Task<Void, Never>?
-
-    // MARK: - Constants
-    /// An event repeats at most monthly; the server has no yearly rule for it.
-    static let eventRepeats: [NewItemRepeat] = [.never, .daily, .weekdays, .weekly, .monthly]
+    private var asker: (any CalendarAsking)?
+    /// Whether the refusal is on screen in a sheet of its own.
+    private(set) var isTelling = false
+    /// Whether the item exists; the shared form stays in its saving phase then.
+    private(set) var isMade = false
 
     // MARK: - Init
     init(model: any NewItemScreenModel) {
@@ -47,7 +48,10 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     // MARK: - Methods
     var hasTitle: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    var isRefused: Bool { if case .failed = store.state.phase { true } else { false } }
+    var isRefused: Bool { if case .failed = store.currentState.phase { true } else { false } }
+
+    /// Whether the item is on its way to being made.
+    var isSaving: Bool { store.currentState.phase == .saving && !isMade }
 
     /// The calendar the event goes to: the chosen one, else the default.
     var calendar: NewItemCalendar? {
@@ -58,13 +62,13 @@ final class CalendarNewItem: ObservableObject, Identifiable {
     /// Something was changed: an earlier refusal no longer holds, and a repeat ends no earlier than it begins.
     func edited(_ draft: CalendarDraft) {
         if let end = repeatEnd, end < draft.day.key { repeatEnd = draft.day.key }
-        if kind == .event, !Self.eventRepeats.contains(repeatRule) { repeatRule = .never }
+        if kind == .event, !NewItemRepeat.choices(for: kind).contains(repeatRule) { repeatRule = .never }
         store.send(.edited)
     }
 
     /// Hands the form over with the times of `draft`.
     func submit(_ draft: CalendarDraft) {
-        guard hasTitle, store.state.phase != .saving else { return }
+        guard hasTitle, store.currentState.phase != .saving else { return }
         self.draft = draft
         let isEvent = kind == .event
         let hasEnd = isEvent && !draft.allDay
@@ -91,13 +95,31 @@ final class CalendarNewItem: ObservableObject, Identifiable {
         )))
     }
 
+    func made() { isMade = true }
+
     /// Follows the creation without a page, and says so when it is refused.
     func followAlone(asker: any CalendarAsking = CalendarAlerts()) {
         guard observing == nil else { return }
-        observing = Task { [store] in await store.observe() }
-        following = store.$state.map(\.phase).removeDuplicates().sink { phase in
-            if case .failed(let failure) = phase { asker.tell(failure, near: nil) { } }
+        self.asker = asker
+        observing = Task { [store, weak self] in
+            await store.observe { effect in
+                switch effect {
+                case .created: self?.made()
+                }
+            }
         }
+        following = store.$state.map(\.phase).removeDuplicates().sink { [weak self] phase in
+            guard case .failed(let failure) = phase, let self else { return }
+            isTelling = true
+            asker.tell(failure, near: nil) { [weak self] in self?.isTelling = false }
+        }
+    }
+
+    /// The session ended: nothing more is told of the form.
+    func abandon() {
+        following = nil
+        observing?.cancel()
+        asker?.withdraw()
     }
 
     static func name(of rule: NewItemRepeat) -> String {
@@ -138,6 +160,12 @@ extension CalendarDraft {
         }
         setEnd(after: max((newDay - day) * Self.full + minutes, start + 15))
     }
+
+    /// The midnight that closes a day reads as the beginning of the next one.
+    var shownEndDay: CalDay { !allDay && end == Self.full ? endDay + 1 : endDay }
+
+    /// Moves the end to the day chosen in the field, which shows `shownEndDay`, at the same time.
+    mutating func moveEndDay(to newDay: CalDay) { moveEnd(to: newDay, end == Self.full ? 0 : end) }
 
     /// Sets the end `minutes` after the midnight the first day begins with.
     private mutating func setEnd(after minutes: Int) {

@@ -55,11 +55,20 @@ enum CalendarRepeatWords {
         case .weekly:
             rule.weekdays.sorted().map(CalendarFormats.weekday).joined(separator: ", ")
         case .monthly where rule.monthPattern == .days:
-            rule.monthDays.sorted()
-                .map { $0 == -1 ? String(localized: "repeat.rule.lastDay", bundle: .module) : "\($0)." }
-                .joined(separator: ", ")
+            // The last day of the month is -1.
+            (rule.monthDays.filter { $0 > 0 }.sorted() + rule.monthDays.filter { $0 < 0 })
+                .map { monthDay($0) }.joined(separator: ", ")
         case .daily, .monthly, .yearly, .dates:
             nil
         }
+    }
+
+    /// `15th` in English, `15.` in Czech.
+    static func monthDay(_ day: Int, locale: Locale = .current) -> String {
+        guard day > 0 else { return String(localized: "repeat.rule.lastDay", bundle: .module) }
+        let formatter = NumberFormatter()
+        formatter.locale = locale
+        formatter.numberStyle = .ordinal
+        return formatter.string(from: day as NSNumber) ?? "\(day)"
     }
 }

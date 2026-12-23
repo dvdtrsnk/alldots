@@ -5,10 +5,12 @@ import AppKit
 final class TimelineChromeView: NSView {
 
     // MARK: - Properties
-    var span = 7
-    var stripHeight: CGFloat = 0 { didSet { if stripHeight != oldValue { needsDisplay = true } } }
-    var hidesItems = false { didSet { if hidesItems != oldValue { needsDisplay = true } } }
-    var isExpanded = false { didSet { if isExpanded != oldValue { needsDisplay = true } } }
+    var stripHeight: CGFloat = 0 { didSet { if stripHeight != oldValue { changed() } } }
+    var hidesItems = false { didSet { if hidesItems != oldValue { changed() } } }
+    var isExpanded = false { didSet { if isExpanded != oldValue { changed() } } }
+    /// Kept while the arrow stays: an element nobody holds is gone before it is asked anything.
+    private var elements: [CalendarElement]?
+    var toggle: (@MainActor () -> Void)?
 
     /// Where the arrow is, while there is one.
     var arrow: CGRect? {
@@ -20,13 +22,23 @@ final class TimelineChromeView: NSView {
         )
     }
 
+    /// What the arrow does now.
+    var arrowWords: String {
+        String(localized: isExpanded ? "calendar.allDay.fewer" : "calendar.allDay.all", bundle: .module)
+    }
+
     override var isFlipped: Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     override func setFrameSize(_ newSize: NSSize) {
-        if newSize != frame.size { needsDisplay = true }
+        if newSize != frame.size { changed() }
         super.setFrameSize(newSize)
+    }
+
+    private func changed() {
+        elements = nil
+        needsDisplay = true
     }
 
     // MARK: - Drawing
@@ -47,5 +59,19 @@ final class TimelineChromeView: NSView {
         CalendarPainter.symbol(name, color: .secondaryLabelColor, size: 8, weight: .bold)?.drawUpright(
             in: CGRect(x: arrow.minX + 1, y: arrow.midY - 4, width: 8, height: 8)
         )
+    }
+
+    // MARK: - Accessibility
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? {
+        if let elements { return elements }
+        let made = [arrow].compactMap { $0 }.map { arrow in
+            CalendarElement(
+                MacCalendarIdentifiers.allDayArrow, label: arrowWords, frame: arrow, in: self
+            ) { [weak self] in self?.toggle?() }
+        }
+        elements = made
+        return made
     }
 }

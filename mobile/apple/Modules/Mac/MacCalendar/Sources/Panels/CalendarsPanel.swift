@@ -227,21 +227,21 @@ struct CalendarSettingsView: View {
     // MARK: - Dependencies
     let calendar: CalendarRow
     @ObservedObject var store: CalendarListStore
-    @State private var name: String
+    @State private var name: CalendarNameDraft
     @FocusState private var isNaming: Bool
 
     // MARK: - Init
     init(calendar: CalendarRow, store: CalendarListStore) {
         self.calendar = calendar
         self.store = store
-        _name = State(initialValue: calendar.name)
+        _name = State(initialValue: CalendarNameDraft(calendar.name))
     }
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if calendar.canRename {
-                TextField(text: $name) { Text("calendars.detail.namePrompt", bundle: .module) }
+                TextField(text: $name.text) { Text("calendars.detail.namePrompt", bundle: .module) }
                     .textFieldStyle(.roundedBorder)
                     .focused($isNaming)
                     .onSubmit(commit)
@@ -278,6 +278,7 @@ struct CalendarSettingsView: View {
         .padding(14)
         .onChange(of: isNaming) { _, isFocused in if !isFocused { commit() } }
         .onDisappear(perform: commit)
+        .onChange(of: calendar.name) { _, stored in name.follow(stored) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCalendarIdentifiers.calendarDetail)
     }
@@ -319,13 +320,12 @@ struct CalendarSettingsView: View {
         .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 
-    /// Writes a changed name; an emptied one is no name.
+    /// Writes a changed name; an emptied one is no name, so the stored one comes back.
     private func commit() {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard calendar.canRename, !trimmed.isEmpty else {
-            name = calendar.name
+        guard calendar.canRename, let change = name.change else {
+            name = CalendarNameDraft(calendar.name)
             return
         }
-        if trimmed != calendar.name { store.write(.change(.rename(calendarId: calendar.id, name: trimmed))) }
+        store.write(.change(.rename(calendarId: calendar.id, name: change)))
     }
 }

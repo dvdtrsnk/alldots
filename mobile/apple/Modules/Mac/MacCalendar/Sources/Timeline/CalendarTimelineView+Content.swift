@@ -98,6 +98,13 @@ extension CalendarTimelineView {
         return CGFloat(max(lanes.max() ?? 0, 1)) * TimelineMetrics.barPitch + 3
     }
 
+    /// Makes the all-day row as tall as its items, or as low as it was.
+    func toggleStrip() {
+        chosenStripHeight = chosenStripHeight == nil ? stripContentHeight : nil
+        refresh()
+        tellAnchor()
+    }
+
     /// As tall as its items up to a limit, past which it scrolls; the person can give it more by its lower edge.
     var wantedStripHeight: CGFloat {
         let most = max(bounds.height * 0.55, TimelineMetrics.barPitch * 2)
@@ -160,10 +167,14 @@ extension CalendarTimelineView {
         scrollHours(to: time * clamped + TimelineMetrics.inset - offset)
     }
 
-    /// Brings the item into the visible hours, as Tab and the arrows of a search need it.
+    /// Brings the item into the visible hours, or into the visible part of the all-day row, as Tab and a search need.
     func reveal(_ key: String, on day: CalDay) {
-        guard let frame = days[day]?.frame(ofItem: key) else { return }
-        reveal(from: frame.minY, to: frame.maxY)
+        if let frame = days[day]?.frame(ofItem: key) {
+            reveal(from: frame.minY, to: frame.maxY)
+        } else if let frame = strips[stripStart(of: day)]?.frame(ofItem: key) {
+            let hidden = max(frame.maxY + 2 - stripOffset - stripHeight, 0)
+            scrollStrip(by: frame.minY < stripOffset ? stripOffset - frame.minY : -hidden)
+        }
     }
 
     func reveal(minutes: ClosedRange<Int>) {

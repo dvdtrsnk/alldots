@@ -9,6 +9,7 @@ import cz.alldots.app.domain.EventAttendee
 import cz.alldots.app.domain.EventOrganizer
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.Schedule
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -222,6 +223,28 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.notice)
         assertEquals(AttendanceReply.DECLINE, vm.state.value.attendance?.answer)
+        vm.close()
+    }
+
+    @Test fun `an answer on its way is saved until the server has answered`() = runTest(dispatcher) {
+        serving(attendance())
+        val vm = sheet()
+        runCurrent()
+        for (answer in listOf(RepositoryResult.Content(Unit), RepositoryResult.Failure(FailureKind.UNAVAILABLE))) {
+            val gate = CompletableDeferred<Unit>()
+            fake.onRespond = { _, _, _ ->
+                gate.await()
+                answer
+            }
+            vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.ACCEPT, onlyOccurrence = false))
+            assertTrue(vm.state.value.saving)
+            vm.onAction(ItemDetailsAction.SetTitle("New"))
+            runCurrent()
+            assertTrue(vm.state.value.saving, "A change that is written leaves the answer on its way")
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(vm.state.value.saving, "$answer")
+        }
         vm.close()
     }
 

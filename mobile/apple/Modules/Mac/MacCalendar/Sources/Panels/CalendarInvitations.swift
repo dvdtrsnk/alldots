@@ -182,9 +182,9 @@ extension InvitationItem {
 
     /// The day and the time in the zone of the invitation, `Fri 10/23 · 7:00 PM–10:00 PM`.
     var when: String? {
-        CalendarInvitationTime.words(
-            from: startsAt, to: endsAt, zone: timeZone, allDay: allDay,
-            allDayWords: String(localized: "calendar.allDay", bundle: .module)
+        guard allDay else { return CalendarInvitationTime.words(from: startsAt, to: endsAt, zone: timeZone) }
+        return CalendarInvitationTime.words(
+            firstDay: firstDay, lastDay: lastDay, allDayWords: String(localized: "calendar.allDay", bundle: .module)
         )
     }
 }
@@ -198,35 +198,54 @@ enum CalendarInvitationTime {
         return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 
-    /// The days of an all-day invitation are stored as their midnights in UTC, whatever its zone, and its end is its
-    /// last day. An unknown zone falls back to this Mac's.
+    /// The days of an all-day invitation, which are the same everywhere.
     static func words(
-        from startText: String?, to endText: String?, zone: String?, allDay: Bool, allDayWords: String,
-        locale: Locale = .current
+        firstDay: String?, lastDay: String?, allDayWords: String, locale: Locale = .current
+    ) -> String? {
+        guard let first = firstDay.flatMap(CalDay.init(key:)), let last = lastDay.flatMap(CalDay.init(key:)) else {
+            return nil
+        }
+        let style = Style(zone: .gmt, locale: locale)
+        let days = [first, max(first, last)].map { style.day(Date(timeIntervalSince1970: Double($0.number) * 86_400)) }
+        return "\(first < last ? days.joined(separator: " – ") : days[0]) · \(allDayWords)"
+    }
+
+    /// The day and the times of an invitation in its own zone; an unknown one falls back to this Mac's.
+    static func words(
+        from startText: String?, to endText: String?, zone: String?, locale: Locale = .current
     ) -> String? {
         guard let start = startText.flatMap(instant) else { return nil }
-        let end = endText.flatMap(instant).flatMap { $0 > start ? $0 : nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = allDay ? .gmt : zone.flatMap(TimeZone.init(identifier:)) ?? .current
-        calendar.locale = locale
-        let write = { (date: Date, template: String) in
+        let style = Style(zone: zone.flatMap(TimeZone.init(identifier:)) ?? .current, locale: locale)
+        guard let end = endText.flatMap(instant), end > start else {
+            return "\(style.day(start)) · \(style.time(start))"
+        }
+        guard style.calendar.isDate(start, inSameDayAs: end) else {
+            return "\(style.day(start)) · \(style.time(start)) – \(style.day(end)) \(style.time(end))"
+        }
+        return "\(style.day(start)) · \(style.time(start))–\(style.time(end))"
+    }
+
+    private struct Style {
+
+        let calendar: Calendar
+
+        init(zone: TimeZone, locale: Locale) {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            calendar.locale = locale
+            self.calendar = calendar
+        }
+
+        func day(_ date: Date) -> String { write(date, "EEEdM") }
+        func time(_ date: Date) -> String { write(date, "jm") }
+
+        private func write(_ date: Date, _ template: String) -> String {
             let formatter = DateFormatter()
             formatter.calendar = calendar
             formatter.timeZone = calendar.timeZone
-            formatter.locale = locale
+            formatter.locale = calendar.locale
             formatter.setLocalizedDateFormatFromTemplate(template)
             return formatter.string(from: date)
         }
-        let day = { write($0, "EEEdM") }
-        let time = { write($0, "jm") }
-        if allDay {
-            let days = end.map { "\(day(start)) – \(day($0))" } ?? day(start)
-            return "\(days) · \(allDayWords)"
-        }
-        guard let end else { return "\(day(start)) · \(time(start))" }
-        guard calendar.isDate(start, inSameDayAs: end) else {
-            return "\(day(start)) · \(time(start)) – \(day(end)) \(time(end))"
-        }
-        return "\(day(start)) · \(time(start))–\(time(end))"
     }
 }

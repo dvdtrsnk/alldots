@@ -152,18 +152,13 @@ private extension CalendarNewItemView {
             }
             if isEvent {
                 CalendarFormRow(label: "newItem.end") {
-                    dayField(shownEndDay, label: "newItem.end") { draft.moveEnd(to: $0, draft.end) }
+                    dayField(draft.shownEndDay, label: "newItem.end") { draft.moveEndDay(to: $0) }
                     if !draft.allDay {
-                        timeField(draft.end, label: "newItem.end") { draft.moveEnd(to: shownEndDay, $0) }
+                        timeField(draft.end, label: "newItem.end") { draft.moveEnd(to: draft.shownEndDay, $0) }
                     }
                 }
             }
         }
-    }
-
-    /// The midnight that closes a day reads as the beginning of the next one.
-    var shownEndDay: CalDay {
-        !draft.allDay && draft.end == CalendarFormats.minutesPerDay ? draft.endDay + 1 : draft.endDay
     }
 
     func dayField(_ day: CalDay, label: LocalizedStringKey, set: @escaping (CalDay) -> Void) -> some View {
@@ -182,7 +177,7 @@ private extension CalendarNewItemView {
         VStack(alignment: .leading, spacing: 5) {
             CalendarFormRow(label: "newItem.repeat") {
                 Picker(selection: $form.repeatRule) {
-                    ForEach(isEvent ? CalendarNewItem.eventRepeats : NewItemRepeat.allCases, id: \.self) {
+                    ForEach(NewItemRepeat.choices(for: form.kind), id: \.self) {
                         Text(verbatim: CalendarNewItem.name(of: $0)).tag($0)
                     }
                 } label: {

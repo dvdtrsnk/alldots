@@ -13,8 +13,9 @@ data class CalendarSwatch(val key: String, val hex: String)
 /**
  * A calendar of the list. [systemKey] is `tasks`, `birthdays`, `sleep` or `holidaysCz` for a calendar Alldots fills.
  * A calendar of the [CalendarGroup.ACCOUNT] group belongs to the section [accountId] (empty when the server did not
- * say which account; `null` for every other group) and carries the provider's [remoteName] and [remoteColor]; [usesRemoteColor] says its colour is the provider's. A
- * [readOnly] calendar takes no new events.
+ * say which account; `null` for every other group) and carries the provider's [remoteName] and [remoteColor];
+ * [usesRemoteColor] says its colour is the provider's. [readOnly] is a calendar the account only lets the person read;
+ * [takesNewEvents] is whether a new event can be put on the calendar.
  */
 data class CalendarRow(
     val id: String,
@@ -32,6 +33,7 @@ data class CalendarRow(
     val remoteName: String?,
     val remoteColor: String?,
     val usesRemoteColor: Boolean,
+    val takesNewEvents: Boolean,
 )
 
 /**

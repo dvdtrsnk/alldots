@@ -6,7 +6,6 @@ import AppKit
 final class CalendarMotion: NSObject {
 
     // MARK: - Properties
-    private let view: NSView
     private let move: @MainActor (_ value: CGFloat, _ isDone: Bool) -> Void
     private var link: CADisplayLink?
     private var value: CGFloat
@@ -26,7 +25,6 @@ final class CalendarMotion: NSObject {
         velocity: CGFloat = 0,
         move: @escaping @MainActor (_ value: CGFloat, _ isDone: Bool) -> Void
     ) {
-        self.view = view
         self.value = value
         self.goal = goal
         self.velocity = velocity

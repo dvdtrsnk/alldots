@@ -69,6 +69,8 @@ protocol CalendarGridActions: AnyObject {
     func arrived(at day: CalDay)
     func openDay(_ day: CalDay)
     func setHourHeight(_ height: CGFloat)
+    /// The all-day row was given a height of its own, or its usual one back.
+    func allDayRowChanged(isExpanded: Bool)
 
     // MARK: - Items
     /// An item was clicked, or nothing. `opens` when the click also shows its details.

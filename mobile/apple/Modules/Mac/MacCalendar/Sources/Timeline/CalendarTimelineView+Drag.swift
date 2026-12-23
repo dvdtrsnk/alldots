@@ -85,7 +85,9 @@ extension CalendarTimelineView {
     private func carry(_ task: CalendarEventTask, to point: CGPoint) {
         let day = day(at: point)
         let onStrip = isOnStrip(point)
-        let start = TimelineMetrics.snapped(minutes(at: point))
+        let start = min(
+            TimelineMetrics.snapped(minutes(at: point)), CalendarFormats.minutesPerDay - TimelineMetrics.shortBlock
+        )
         let end = start + TimelineMetrics.shortBlock
         var draft = CalendarDraft(day: day, endDay: day, allDay: onStrip, start: start, end: end)
         draft.title = task.title
@@ -103,11 +105,8 @@ extension CalendarTimelineView {
             ))
             return
         }
-        let start = min(anchor, here)
-        let end = max(anchor, here, start + 15)
-        actions?.draw(CalendarDraft(
-            day: day, endDay: day, start: min(start, CalendarFormats.minutesPerDay - 15), end: end
-        ))
+        let start = min(anchor, here, CalendarFormats.minutesPerDay - 15)
+        actions?.draw(CalendarDraft(day: day, endDay: day, start: start, end: max(anchor, here, start + 15)))
     }
 }
 

@@ -103,23 +103,8 @@ final class JournalAxisRowView: NSView {
     /// beside the rows under it.
     func cell(at index: Int) -> JournalAxisCell? {
         if cells.indices.contains(index) { return cells[index] }
-        guard kind == .year, let first = cells.first else { return nil }
-        let year = first.year + index
-        guard (1...9_999).contains(year) else { return nil }
-        let start = String(format: "%04d-01-01", year)
-        let isSelected = selection == JournalSelection(kind: .year, start: start)
-        return JournalAxisCell(
-            kind: .year,
-            start: start,
-            year: year,
-            quarter: 1,
-            month: 1,
-            day: 1,
-            weekday: 1,
-            onPath: isSelected,
-            current: isSelected,
-            today: today.hasPrefix(start.prefix(4))
-        )
+        guard kind == .year, let selection, let first = cells.first else { return nil }
+        return .year(first.year + index, selection: selection, today: today)
     }
 
     // MARK: - Moving

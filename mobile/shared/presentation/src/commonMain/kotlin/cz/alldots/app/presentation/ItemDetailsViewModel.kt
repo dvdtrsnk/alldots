@@ -94,6 +94,9 @@ class ItemDetailsViewModel internal constructor(
     private val writes = Mutex()
     private var pendingWrites = 0
 
+    /** Whether anything the sheet sent is still on its way. */
+    private val saving: Boolean get() = pendingWrites > 0 || meeting?.saving == true
+
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: ItemChange? = null
     private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT) {
@@ -309,7 +312,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
-                            update { it.copy(notice = Failed(result.kind), saving = pendingWrites > 0) }
+                            update { it.copy(notice = Failed(result.kind), saving = saving) }
                             load(silent = true)
                         }
                     }
@@ -359,14 +362,18 @@ class ItemDetailsViewModel internal constructor(
             }
             ensureActive()
             pendingWrites -= 1
-            update { it.copy(saving = pendingWrites > 0) }
+            update { it.copy(saving = saving) }
             when (result) {
                 is RepositoryResult.Content -> {
                     if (undoable) dependencies.undo.deleted(current)
                     dependencies.changes.announce()
                     emit(ItemDetailsEffect.Deleted)
                 }
-                is RepositoryResult.Failure -> update { it.copy(notice = Failed(result.kind)) }
+                is RepositoryResult.Failure -> {
+                    update { it.copy(notice = Failed(result.kind)) }
+                    // A write refused while the deletion was on its way left the reading to it.
+                    if (pendingWrites == 0) load(silent = true)
+                }
             }
         }
     }
@@ -424,7 +431,7 @@ class ItemDetailsViewModel internal constructor(
                 parent = current.parent,
                 canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
                 subtasks = subtasks?.shown.orEmpty(),
-                saving = pendingWrites > 0,
+                saving = saving,
             )
         }
     }

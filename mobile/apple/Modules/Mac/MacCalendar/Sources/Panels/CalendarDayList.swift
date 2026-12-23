@@ -51,7 +51,7 @@ struct CalendarDayList: View {
     }
 
     private var items: [CalendarItem] {
-        (board.days[day]?.items ?? []).filter { $0.kind != .sleep }.sorted { $0.comesBefore($1) }
+        (board.days[day]?.items ?? []).filter { $0.kind != .sleep }
     }
 
     private func open(_ item: CalendarItem) {

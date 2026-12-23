@@ -62,6 +62,8 @@ struct MacCalendarScreen: View {
             .modifier(CalendarNotices(board: board, isActive: isActive))
             .onChange(of: defaultColor, initial: true) { _, color in board.defaultColor = color }
             .onAppear {
+                // Without the page itself, which holds the board and would then never be released.
+                let navigator = navigator
                 board.open = { destination, disposition in
                     if let disposition {
                         navigator.open(destination, disposition)
@@ -78,8 +80,7 @@ struct MacCalendarScreen: View {
     }
 
     private var defaultColor: String {
-        let own = calendars.state.calendars.filter { !$0.readOnly && ($0.group == .own || $0.group == .account) }
-        return (own.first(where: \.isDefault) ?? own.first)?.color ?? ""
+        (writable.first(where: \.isDefault) ?? writable.first)?.color ?? ""
     }
 }
 
@@ -169,7 +170,7 @@ private extension MacCalendarScreen {
 
     /// The calendars an event can be put on.
     var writable: [CalendarRow] {
-        calendars.state.calendars.filter { !$0.readOnly && ($0.group == .own || $0.group == .account) }
+        calendars.state.calendars.filter(\.takesNewEvents)
     }
 
     func grid(showsDetails: Bool) -> some View {
@@ -298,12 +299,19 @@ private extension MacCalendarScreen {
             ) { board.selectedItem.map(board.duplicate) },
             MacCommand("calendar.today", title: words("calendar.today"), menu: .page) { board.goToday() },
             MacCommand("calendar.previous", title: words("calendar.previous"), menu: .page) { board.page(-1) },
-            MacCommand("calendar.next", title: words("calendar.next"), menu: .page) { board.page(1) }
+            MacCommand("calendar.next", title: words("calendar.next"), menu: .page) { board.page(1) },
+            MacCommand(
+                "calendar.night", title: words("calendar.sleep.show"), menu: .page, isEnabled: board.night != nil
+            ) { board.night.map(board.openSleep) }
         ] + modes + [
             MacCommand(
                 "calendar.panel", title: words("calendar.calendars.show"), menu: .view,
                 isOn: isNarrow ? isPanelOut : showsPanel
             ) { togglePanel() },
+            MacCommand(
+                "calendar.allDay", title: words("calendar.allDay.all"), menu: .view,
+                isEnabled: board.mode == .day || board.mode == .week, isOn: board.isAllDayRowExpanded
+            ) { board.timeline?.toggleStrip() },
             MacCommand(
                 "calendar.taller", title: words("calendar.hours.taller"), menu: .view,
                 shortcut: MacShortcut("+", [.command, .option])

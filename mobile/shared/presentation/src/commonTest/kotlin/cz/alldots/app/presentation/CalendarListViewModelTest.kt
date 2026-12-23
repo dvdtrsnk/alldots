@@ -100,6 +100,11 @@ class CalendarListViewModelTest : MainDispatcherTest() {
         assertFalse(provider.canDelete)
         assertFalse(provider.readOnly)
         assertTrue(rows.getValue("o1").readOnly)
+        assertTrue(provider.takesNewEvents)
+        assertFalse(rows.getValue("o1").takesNewEvents, "It can only be read")
+        for (row in state.calendars.filter { it.group != CalendarGroup.ACCOUNT }) {
+            assertEquals(row.group == CalendarGroup.OWN, row.takesNewEvents, row.id)
+        }
         val recoloured = rows.getValue("g2")
         assertEquals("#FF3B30" to false, recoloured.color to recoloured.usesRemoteColor)
         assertEquals("#0B8043", recoloured.remoteColor)

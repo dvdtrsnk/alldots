@@ -45,12 +45,20 @@ final class CalendarLanesTests: XCTestCase {
         XCTAssertEqual(lanes.bars.map(\.continuesAfter), [false])
     }
 
-    func testEventsComeBeforeTasksAndWhatIsDoneComesLast() {
+    func testTheItemsOfADayKeepTheOrderOfTheSharedCalendar() {
         let items = [
-            item("done", kind: .task, done: true), item("todo", kind: .task), item("meeting", at: 600),
-            item("birthday", kind: .birthday), item("holiday", kind: .holiday)
+            item("holiday", kind: .holiday), item("birthday", kind: .birthday), item("fair"),
+            item("done", kind: .task, done: true), item("todo", kind: .task), item("late", at: 900),
+            item("early", at: 600), item("call", at: 540, kind: .task)
         ]
-        XCTAssertEqual(lanes(items).bars.map(\.item.id), ["holiday", "birthday", "meeting", "todo", "done"])
+        XCTAssertEqual(lanes(items).bars.map(\.item.id), items.map(\.id))
+    }
+
+    func testTheEarlierAndThenTheLongerBarIsOnTopAndEqualOnesKeepTheirOrder() {
+        let items = [
+            item("later", on: 1, to: 3), item("z", on: 0, to: 1), item("a", on: 0, to: 1), item("long", on: 0, to: 4)
+        ]
+        XCTAssertEqual(lanes(items).bars.map(\.item.id), ["long", "z", "a", "later"])
     }
 
     func testAFullDayGivesItsLastLineToTheCountOfTheRest() {

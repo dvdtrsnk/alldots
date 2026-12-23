@@ -24,10 +24,9 @@ struct CaptureFile: Equatable, Sendable {
     let source: InboxCaptureSource
 
     // MARK: - Types
-    /// The files an Inbox item takes (`attachmentTypes.ts`), and pictures of any type, which are attached as one the
-    /// server keeps.
-    static let acceptedTypes: [UTType] = [.pdf, .image, .mp3, .mpeg4Audio] + ["docx", "xlsx"].compactMap {
-        UTType(filenameExtension: $0)
+    /// The files an Inbox item takes, and pictures of any type, which are attached as one the server keeps.
+    static var acceptedTypes: [UTType] {
+        InboxCaptureAttachment.acceptedMimeTypes.compactMap { UTType(mimeType: $0) } + [.image]
     }
 
     // MARK: - Reading
@@ -37,15 +36,17 @@ struct CaptureFile: Equatable, Sendable {
     static func read(_ url: URL) async throws(CaptureFileProblem) -> CaptureFile {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let type = UTType(filenameExtension: url.pathExtension), acceptedTypes.contains(where: type.conforms)
-        else { throw .unsupported }
-        guard let data = try? Data(contentsOf: url) else { throw .unreadable }
-        if type.conforms(to: .image) {
+        let type = UTType(filenameExtension: url.pathExtension)
+        if type?.conforms(to: .image) == true {
+            guard let data = try? Data(contentsOf: url) else { throw .unreadable }
             return try picture(data, named: url.deletingPathExtension().lastPathComponent, source: .files)
         }
+        guard let mimeType = type?.preferredMIMEType, InboxCaptureAttachment.acceptedMimeTypes.contains(mimeType)
+        else { throw .unsupported }
+        guard let data = try? Data(contentsOf: url) else { throw .unreadable }
         return CaptureFile(
             filename: url.lastPathComponent,
-            mimeType: type.preferredMIMEType ?? "application/octet-stream",
+            mimeType: mimeType,
             base64: data.base64EncodedString(),
             source: .files
         )

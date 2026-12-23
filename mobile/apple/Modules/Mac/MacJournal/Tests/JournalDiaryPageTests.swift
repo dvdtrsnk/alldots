@@ -30,12 +30,61 @@ final class JournalDiaryPageTests: XCTestCase {
         }
     }
 
-    // MARK: - Opened on a period
-    func testAWeekOpensInItsMonth() async throws {
+    func testTheDiaryAsksOnceMoreAfterMidnightAlsoWhenItWasDrawnAgainMeanwhile() async throws {
         let diary = ScriptedJournalScreenModel(state: state(on: "2026-12-22", today: "2026-12-22"))
-        show(diary, ref: JournalPageRef(kind: .week, period: "2026-W42"))
+        show(diary, midnightRetry: .milliseconds(300))
+        try await wait { diary.observations == 1 }
+        NotificationCenter.default.post(name: .NSCalendarDayChanged, object: nil)
+        try await wait { diary.actions == [.retry] }
+        diary.publish(state(on: "2026-12-23", today: "2026-12-23"))
+        try await wait { diary.actions == [.retry, .retry] }
+    }
+
+    // MARK: - Opened on a period
+    func testAPageOpensInThePeriodThatShowsIt() async throws {
+        let diary = ScriptedJournalScreenModel(state: state(on: "2026-12-22", today: "2026-12-22"))
+        let week = JournalPageRef(kind: .week, period: "2026-W42")
+        show(diary, ref: week)
         try await wait { !diary.actions.isEmpty }
-        XCTAssertEqual(diary.actions, [.select(kind: .month, start: "2026-10-01")])
+        XCTAssertEqual(diary.actions, [.openPage(week)])
+    }
+
+    func testTheWeekItWasOpenedOnIsOpenAlsoWhenItHoldsToday() async throws {
+        let month = JournalSelection(kind: .month, start: "2026-12-01")
+        let weeks = [("2026-W51", "2026-12-14", "2026-12-20"), ("2026-W52", "2026-12-21", "2026-12-27")].map { week in
+            JournalWeek(
+                number: Int(week.0.suffix(2)) ?? 0, firstDay: week.1, lastDay: week.2,
+                page: JournalPage(ref: JournalPageRef(kind: .week, period: week.0))
+            )
+        }
+        for opened in ["2026-W51", "2026-W52"] {
+            var state = JournalState(phase: .content, selection: month, today: "2026-12-22", shown: month)
+            state.weeks = weeks
+            var notes: Set<String> = []
+            show(
+                ScriptedJournalScreenModel(state: state), ref: JournalPageRef(kind: .week, period: opened),
+                onNote: { notes.insert($0) }
+            )
+            try await wait { notes == [opened, "2026-W52"] }
+        }
+    }
+
+    // MARK: - Axis
+    func testAClickOnTheSelectedPeriodBringsTheAxisBackToIt() async throws {
+        var state = state(on: "2026-12-22", today: "2026-12-22")
+        state.selection = JournalSelection(kind: .month, start: "2026-12-01")
+        state.axis = [.years(2024...2028), JournalAxisRow(kind: .month, cells: (2024...2028).flatMap {
+            JournalAxisRow.months(year: $0).cells
+        })]
+        let diary = ScriptedJournalScreenModel(state: state)
+        show(diary)
+        let axis = try XCTUnwrap(axisView(in: window?.contentView))
+        try await wait { axis.cursor != nil }
+        axis.reducesMotion = true
+        axis.place(at: try XCTUnwrap(JournalDay.epochDay("2025-05-01")))
+        axis.onSelect(.axis(.month, year: 2026, month: 12, day: 1), [])
+        XCTAssertEqual(axis.cursor, axis.anchor)
+        XCTAssertEqual(diary.actions, [.select(kind: .month, start: "2026-12-01")])
     }
 
     func testAPageShownAgainStaysWhereThePersonWent() async throws {
@@ -66,18 +115,31 @@ final class JournalDiaryPageTests: XCTestCase {
     // MARK: - Helpers
     private func show(
         _ diary: ScriptedJournalScreenModel, capture: ScriptedInboxCaptureScreenModel? = nil,
-        ref: JournalPageRef? = nil
+        ref: JournalPageRef? = nil, midnightRetry: Duration = .seconds(330),
+        onNote: @escaping @MainActor (String) -> Void = { _ in }
     ) {
         let models = ScriptedScreenModelFactory()
         models.journal = { _ in diary }
         models.inboxCapture = { capture ?? ScriptedInboxCaptureScreenModel(state: InboxCaptureState()) }
+        models.noteEditor = { source in
+            if case .journal(_, let period) = source { onNote(period) }
+            return ScriptedNoteEditorScreenModel(state: NoteEditorState(phase: .content, maxIndent: 5))
+        }
+        let page = JournalDiaryPage(ref: ref, models: models, midnightRetry: midnightRetry)
+            .environment(\.screenModels, models)
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 900, height: 600), styleMask: [], backing: .buffered, defer: false
         )
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: JournalDiaryPage(ref: ref, models: models))
+        window.contentView = NSHostingView(rootView: page)
         window.contentView?.layoutSubtreeIfNeeded()
         self.window = window
+    }
+
+    private func axisView(in view: NSView?) -> JournalAxisNSView? {
+        guard let view else { return nil }
+        if let axis = view as? JournalAxisNSView { return axis }
+        return view.subviews.lazy.compactMap { self.axisView(in: $0) }.first
     }
 
     private func state(on day: String, today: String) -> JournalState {

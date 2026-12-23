@@ -5,6 +5,12 @@ import MacKit
 // MARK: - Items
 extension CalendarBoard {
 
+    /// The night of the day the calendar is on: the one that begins on it, else the one that ends on it.
+    var night: String? {
+        guard mode == .day || mode == .week, let state = days[day] else { return nil }
+        return (state.sleepEvening ?? state.sleepMorning)?.night
+    }
+
     func open(_ item: CalendarItem, _ disposition: MacDisposition?) {
         guard item.hasDetails else { return }
         isOpen = false
@@ -106,9 +112,14 @@ extension CalendarBoard {
 
     private func escape() -> Bool {
         if timeline?.cancelDrag() == true || month?.cancelDrag() == true { return true }
+        if isDraftOpen {
+            dropNewItem()
+            return true
+        }
         // First what stands beside the item closes, then the item is let go of.
         if isOpen || draft != nil || listedDay != nil {
             closeAll()
+            reopenRefused()
             return true
         }
         guard selection != nil else { return false }
@@ -150,7 +161,6 @@ extension CalendarBoard {
             // The month draws no traces.
             let ofDay = (days[day]?.items ?? [])
                 .filter { $0.kind != .sleep && ($0.kind != .trace || mode != .month) }
-                .sorted { $0.comesBefore($1) }
             items += ofDay.filter { seen.insert($0.key).inserted }.map { (day, $0) }
         }
         guard !items.isEmpty else { return false }

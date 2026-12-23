@@ -1,6 +1,5 @@
 import CoreKit
 @testable import MacCalendar
-import MacKit
 import XCTest
 
 @MainActor
@@ -80,6 +79,21 @@ final class CalendarNewItemTests: XCTestCase {
         model.publish(NewItemState(phase: .failed(.rejected), defaultDay: day.key))
         for _ in 0..<300 where asker.told.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(asker.told, [.rejected])
+        XCTAssertTrue(form.isTelling)
+        asker.done[0]()
+        XCTAssertFalse(form.isTelling)
+    }
+
+    func testAFormIsDoneOnceTheItemExistsThoughItsPhaseStaysSaving() async throws {
+        let desk = CalendarDesk()
+        let (form, model) = form(.saving)
+        desk.finish(form)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(desk.forms.count, 1)
+        model.emit(.created(itemId: "made"))
+        for _ in 0..<300 where !desk.forms.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(desk.forms.count, 0)
+        XCTAssertEqual(form.store.state.phase, .saving)
     }
 
     // MARK: - Helpers

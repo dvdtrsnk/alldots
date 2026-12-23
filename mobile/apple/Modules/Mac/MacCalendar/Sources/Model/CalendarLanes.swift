@@ -13,7 +13,8 @@ struct CalendarBar: Equatable {
 }
 
 /// The items of a run of days put on lines: what lasts several days first, the earliest and then the longest on top,
-/// each on the first line free on all of its days, then the items of one day under them in order.
+/// each on the first line free on all of its days, then the items of one day under them. The shared calendar gives the
+/// order of a day, which stays as it is among items that cover the same days.
 struct CalendarLanes: Equatable {
 
     // MARK: - Properties
@@ -32,8 +33,11 @@ struct CalendarLanes: Equatable {
                 if placed.isSpan { spans.append(placed) } else { singles.append(placed) }
             }
         }
-        spans.sort(by: Placed.comesFirst)
-        singles.sort(by: Placed.comesFirst)
+        // The place among the given ones decides last, because `sorted` does not promise to keep it.
+        spans = spans.enumerated().sorted { one, other in
+            one.element.comesFirst(before: other.element) ?? (one.offset < other.offset)
+        }
+        .map(\.element)
         var taken: [Set<Int>] = Array(repeating: [], count: days.count)
         var bars: [CalendarBar] = []
         for placed in spans + singles {
@@ -92,38 +96,10 @@ private extension CalendarLanes {
 
         var isSpan: Bool { columns.count > 1 || continuesBefore || continuesAfter }
 
-        static func comesFirst(_ one: Placed, _ other: Placed) -> Bool {
-            if one.columns.lowerBound != other.columns.lowerBound {
-                return one.columns.lowerBound < other.columns.lowerBound
-            }
-            if one.columns.count != other.columns.count { return one.columns.count > other.columns.count }
-            return one.item.comesBefore(other.item)
+        /// The earlier one first, then the longer one; nil when both cover the same days.
+        func comesFirst(before other: Placed) -> Bool? {
+            if columns.lowerBound != other.columns.lowerBound { return columns.lowerBound < other.columns.lowerBound }
+            return columns.count == other.columns.count ? nil : columns.count > other.columns.count
         }
-    }
-}
-
-// MARK: - Order in a day
-extension CalendarItem {
-
-    /// How the items of one day follow each other in a list: the events of the whole day, what has a time by its time,
-    /// the tasks without one, and last what is done or only tells of a day that is over.
-    func comesBefore(_ other: CalendarItem) -> Bool {
-        if rank != other.rank { return rank < other.rank }
-        let (start, otherStart) = (startMinutes ?? 0, other.startMinutes ?? 0)
-        return start == otherStart ? key < other.key : start < otherStart
-    }
-
-    private var rank: Int {
-        switch kind {
-        case .holiday: 0
-        case .birthday: 2
-        case .event: allDay ? 1 : 3
-        case .task, .trace, .sleep: taskRank
-        }
-    }
-
-    private var taskRank: Int {
-        if isClosed || isGhost { return 5 }
-        return allDay ? 4 : 3
     }
 }

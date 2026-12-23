@@ -175,10 +175,9 @@ private extension JournalCaptureRow {
     func send() {
         // The field gives its focus up when Return submits it.
         isWriting = true
-        guard canSend, !capture.state.sending else { return }
+        guard canSend, !capture.currentState.sending else { return }
         draft.notice = nil
-        draft.submitted = draft.text
-        capture.write(.submit(text: draft.text, day: day, time: ClockTime.string(from: .now)))
+        capture.write(.submit(text: draft.submit(), day: day, time: ClockTime.string(from: .now)))
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {

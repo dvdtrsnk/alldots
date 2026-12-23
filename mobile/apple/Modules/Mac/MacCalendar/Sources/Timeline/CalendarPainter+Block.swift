@@ -162,7 +162,7 @@ extension CalendarPainter {
     private static func taskRows(_ layout: CalendarBlockLayout, tint: NSColor, strong: NSColor, soft: NSColor) {
         for row in layout.taskRows {
             check(done: row.task.isDone, skipped: row.task.skipped, color: tint, in: row.check)
-            let words = row.frame.insetBy(dx: 0, dy: 0).divided(atDistance: 14, from: .minXEdge).remainder
+            let words = row.frame.divided(atDistance: 14, from: .minXEdge).remainder
             let title = text(
                 row.task.title, font: .systemFont(ofSize: 10.5), color: row.task.isDone ? soft : strong,
                 struck: row.task.isDone
