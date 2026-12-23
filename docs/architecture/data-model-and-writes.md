@@ -838,10 +838,13 @@ How a switched-off module that owns databases closes them to every reader is dec
     each kind it projects. The system writer is not refused, nor is what a hook, a link rule or a cascade writes: a
     `relation.set` checks the caller and the new target it names, and the edge it replaces goes as a consequence of
     the request, so replacing or clearing an edge to a satellite is allowed and its refusal would name an item the
-    actor never mentioned. For an item of Projects, Files, Inbox or Pages, which are the databases a satellite can lie
-    in, the check first takes the switch rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`),
-    as `lockAppModuleSwitchesOfDatabase` does, so a `PATCH /api/app-modules` that disables the app module waits for a
-    write that passed the check and a write that starts after it commits is refused; an item of another database takes
+    actor never mentioned. The undo of a confirmed card removes the edges of a company it created to the projects the
+    card did not create the same way (`deleteConsequentRelationWithClient`): both databases must be open, but of the two
+    items only the company is checked, so a project that is a satellite does not refuse the undo. For an item of
+    Projects, Files, Inbox or Pages, which are the databases a satellite can lie in, the check first takes the switch
+    rows of the tenant `FOR SHARE` in `module_key` order (`isAppModuleSatellite`), as `lockAppModuleSwitchesOfDatabase`
+    does, so a `PATCH /api/app-modules` that disables the app module waits for a write that passed the check and a write
+    that starts after it commits is refused; an item of another database takes
     no lock.
 - **What hangs under a hidden item** (`databaseClosedSql`, `appModuleSatelliteHiddenSql`). A Pages subpage hangs
   under its host item (the `parentItemId` property) and an inline database hangs under the item that owns it
