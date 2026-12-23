@@ -9,6 +9,12 @@ enum LaunchTimeline {
     static let rest = 1.8
     /// The same moment with reduced motion, where the logo only fades in.
     static let calmRest = 1.1
+    /// How long the logo is on its way from one place to the next when it turns into the wordmark of a screen.
+    static let flight = 0.55
+    /// How long the finished wordmark stands in the middle of the window.
+    static let reading = 0.15
+    /// How long the logo takes to fade out over the screen's wordmark.
+    static let landing = 0.15
     /// The stroke through the dots starts and ends.
     static let strokeStart = 0.86
     static let strokeEnd = 1.36

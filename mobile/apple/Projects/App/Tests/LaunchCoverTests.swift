@@ -43,18 +43,25 @@ final class LaunchCoverTests: XCTestCase {
         XCTAssertFalse(dock.stepsAside, "The cover must go after the logo")
     }
 
-    /// A screen's own wordmark stays invisible until the logo has reached it, and shows before the cover is gone.
+    /// The logo turns into a screen's own wordmark, which stays invisible until the logo has reached it and shows
+    /// before the cover is gone.
     @MainActor
     func testTheWordmarkOfTheScreenShowsOnceTheLogoHasReachedIt() async throws {
         let dock = SempDock()
         let content = WordmarkProbe()
         let window = try SceneWindow()
         defer { window.close() }
+        let start = ContinuousClock.now
         try await window.show(content.modifier(LaunchCover(dock: dock)))
         XCTAssertEqual(content.seen.awaited, [true], "The wordmark must wait for the logo")
 
         try await eventually { !dock.stepsAside }
         XCTAssertEqual(content.seen.awaited, [true, false], "The wordmark must show once the logo is there")
+        // A logo that only fades out, or a wordmark that shows as the logo sets out, is earlier than this. A slow
+        // machine is only ever later.
+        let way = LaunchTimeline.rest + LaunchTimeline.flight + LaunchTimeline.reading + LaunchTimeline.flight
+        let shownAt = try XCTUnwrap(content.seen.shownAt)
+        XCTAssertGreaterThanOrEqual(shownAt - start, .seconds(way), "The logo must go all its way to the wordmark")
     }
 
     #if os(iOS)
@@ -94,6 +101,8 @@ private struct WordmarkProbe: View {
     final class Seen {
 
         var awaited: [Bool] = []
+        /// When the wordmark stopped waiting.
+        var shownAt: ContinuousClock.Instant?
     }
 
     let seen = Seen()
@@ -103,6 +112,7 @@ private struct WordmarkProbe: View {
     var body: some View {
         AppWordmark().onChange(of: link?.isLogoOnItsWay, initial: true) { _, isOnItsWay in
             seen.awaited.append(isOnItsWay ?? false)
+            if isOnItsWay == false { seen.shownAt = .now }
         }
     }
 }

@@ -1,32 +1,30 @@
 import SwiftUI
 
-/// The full logo of the brand, whose mark stands for the A of Alldots, `width` points wide, for a screen that opens
-/// with it. When such a screen is the first one of a new window, the logo of the launch animation turns into this
-/// wordmark: their marks are one matched geometry (see `LaunchLogoLink`), so the logo ends wherever the wordmark is
-/// laid out.
+/// The full logo of the brand, whose mark stands for the A of Alldots, for a screen that opens with it. When such a
+/// screen is the first one of a new window, the logo of the launch animation turns into this wordmark: their marks are
+/// one matched geometry (see `LaunchLogoLink`), so the logo ends wherever the wordmark is laid out.
 public struct AppWordmark: View {
 
     // MARK: - Dependencies
-    private let width: CGFloat
     @Environment(\.launchLogoLink)
     private var link
 
     // MARK: - Init
-    public init(width: CGFloat = 260) {
-        self.width = width
-    }
+    public init() {}
 
     // MARK: - Body
     public var body: some View {
-        WordmarkImage(width: width)
+        WordmarkImage(width: Self.width)
             .opacity(link?.isLogoOnItsWay == true ? 0 : 1)
             .background {
-                if let link { AppWordmarkSpace(place: .wordmark, width: width, namespace: link.namespace) }
+                if let link { AppWordmarkSpace(place: .wordmark, width: Self.width, namespace: link.namespace) }
             }
             .preference(key: ShowsAppWordmarkKey.self, value: true)
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: "Alldots"))
     }
+
+    private static let width: CGFloat = 260
 }
 
 // MARK: - Parts

@@ -83,7 +83,7 @@ private extension LaunchCover {
                 .scaleEffect(fadesInPlace ? 1 : 0.96)
                 .offset(y: fadesInPlace ? 0 : -6)
                 .opacity(showsLogo ? 1 : 0)
-                .animation(.easeInOut(duration: turnsIntoWordmark ? Self.landing : 0.26), value: phase)
+                .animation(.easeInOut(duration: turnsIntoWordmark ? LaunchTimeline.landing : 0.26), value: phase)
         }
         .ignoresSafeArea()
         .environment(\.colorScheme, launchColorScheme)
@@ -113,7 +113,7 @@ private extension LaunchCover {
                 in: logoSpace,
                 isSource: false
             )
-            .animation(.timingCurve(0.45, 0, 0.1, 1, duration: Self.flight), value: phase)
+            .animation(.timingCurve(0.45, 0, 0.1, 1, duration: LaunchTimeline.flight), value: phase)
     }
 
     /// The square the logo is matched to.
@@ -183,12 +183,6 @@ private extension LaunchCover {
         !reduceMotion && (coversApp || phase == .leaving)
     }
 
-    /// How long the logo is on its way from one place to the next, how long the finished wordmark stands in the middle
-    /// of the window, and how long the logo takes to fade out over the screen's wordmark.
-    static let flight = 0.55
-    static let reading = 0.15
-    static let landing = 0.15
-
     func time(at date: Date) -> Double {
         guard let startedAt else { return 0 }
         return max(date.timeIntervalSince(startedAt), 0)
@@ -207,14 +201,14 @@ private extension LaunchCover {
         guard canLeave, phase != .gone else { return }
         if phase == .covering, turnsIntoWordmark {
             phase = .spelling
-            try? await Task.sleep(for: .seconds(Self.flight + Self.reading))
+            try? await Task.sleep(for: .seconds(LaunchTimeline.flight + LaunchTimeline.reading))
         }
         if coversApp {
             phase = .leaving
-            try? await Task.sleep(for: .seconds(Self.flight))
+            try? await Task.sleep(for: .seconds(LaunchTimeline.flight))
         }
         phase = .landed
-        try? await Task.sleep(for: .seconds(Self.landing))
+        try? await Task.sleep(for: .seconds(LaunchTimeline.landing))
         phase = .gone
     }
 }
