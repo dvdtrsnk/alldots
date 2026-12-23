@@ -32,6 +32,8 @@ public final class MacPageContext: ObservableObject {
     /// The page's title, nil until the page knows it; `displayTitle` then names the kind of the page.
     @Published public private(set) var title: String?
     @Published public private(set) var icon: MacPageIcon?
+    /// Whether the page moved to another thing since it told `title`.
+    private var isTitleOfAnother = false
     /// Whether the page is the one in front in its window. A page behind another tab stays alive and follows its data.
     @Published public var isActive = true
     /// Whether the place has a page to go back to, for a panel at the side, whose header has the back button.
@@ -67,7 +69,9 @@ public final class MacPageContext: ObservableObject {
     /// The page shows another thing of its own kind from now on, such as the next conversation of a list. It is no step
     /// of the history, and the view of the page stays.
     public func move(to destination: MacDestination) {
-        if self.destination != destination { self.destination = destination }
+        guard self.destination != destination else { return }
+        self.destination = destination
+        isTitleOfAnother = true
     }
 
     public var displayTitle: String { title ?? destination.kindTitle }
@@ -77,10 +81,14 @@ public final class MacPageContext: ObservableObject {
         MacProjectColors.shared.icon(for: destination) ?? icon ?? destination.kindIcon
     }
 
+    /// A page that does not know its title yet gives nil, and is called what it was called until it does.
     public func describe(title: String?, icon: MacPageIcon?) {
-        // The name of its kind is no title of its own, and a stored one would outlive a change of the language.
-        let title = title == destination.kindTitle ? nil : title
-        if self.title != title { self.title = title }
+        if title != nil || isTitleOfAnother {
+            // The name of its kind is no title of its own, and a stored one would outlive a change of the language.
+            let title = title == destination.kindTitle ? nil : title
+            if self.title != title { self.title = title }
+            isTitleOfAnother = false
+        }
         if let icon, self.icon != icon { self.icon = icon }
     }
 

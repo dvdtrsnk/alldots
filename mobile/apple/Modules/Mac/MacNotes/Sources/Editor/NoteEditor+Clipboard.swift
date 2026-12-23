@@ -79,7 +79,7 @@ extension NoteEditor {
         let target = rows.rows[rows.index(at: selection.location)].block
         // Code takes an address as the text it is.
         if !target.isCode, !isPlain, blockSelection == nil,
-           let address = text?.trimmingCharacters(in: .whitespacesAndNewlines), NoteLink.isAddress(address) {
+           let address = text?.trimmingCharacters(in: .whitespacesAndNewlines), NotePastedText.isWebAddress(address) {
             paste(address, over: selection)
             return
         }

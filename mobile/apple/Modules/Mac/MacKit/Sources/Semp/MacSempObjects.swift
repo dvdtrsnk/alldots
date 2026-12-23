@@ -26,8 +26,9 @@ public final class MacSempObjects: ObservableObject {
     }
 
     public func add(_ objects: [SempTarget]) {
-        guard !objects.isEmpty else { return }
-        waiting.append(contentsOf: objects.filter { !waiting.contains($0) })
+        var next = waiting
+        for object in objects where !next.contains(object) { next.append(object) }
+        if next != waiting { waiting = next }
     }
 
     /// Hands the waiting objects to one conversation.

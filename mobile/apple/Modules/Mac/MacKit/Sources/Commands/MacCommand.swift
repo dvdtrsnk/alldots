@@ -49,11 +49,12 @@ public struct MacCommand: Identifiable {
 // MARK: - Face
 extension MacCommand {
 
-    /// What the menu shows of a command; two commands with one face are the same menu item.
+    /// What the menu and the search show of a command; two commands with one face are the same item.
     struct Face: Equatable {
 
         let id: String
         let title: String
+        let symbol: String?
         let menu: Menu
         let shortcut: MacShortcut?
         let isEnabled: Bool
@@ -61,7 +62,9 @@ extension MacCommand {
     }
 
     var face: Face {
-        Face(id: id, title: title, menu: menu, shortcut: shortcut, isEnabled: isEnabled, isOn: isOn)
+        Face(
+            id: id, title: title, symbol: symbol, menu: menu, shortcut: shortcut, isEnabled: isEnabled, isOn: isOn
+        )
     }
 }
 

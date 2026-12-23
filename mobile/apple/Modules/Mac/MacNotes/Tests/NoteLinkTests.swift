@@ -46,14 +46,6 @@ final class NoteLinkTests: XCTestCase {
         XCTAssertEqual(shell.calls.count, 1)
     }
 
-    func testOneWebAddressIsAnAddress() {
-        let cases = [
-            "https://a.cz/x?y=1": true, "http://a": true, "https://": false, "https://a.cz b": false,
-            "ftp://a.cz": false, "a.cz": false, "": false
-        ]
-        for (text, isAddress) in cases { XCTAssertEqual(NoteLink.isAddress(text), isAddress, text) }
-    }
-
     func testAPastedAddressLinksTheSelectionOrStandsForItself() {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -70,5 +62,45 @@ final class NoteLinkTests: XCTestCase {
             XCTAssertEqual(note.editor.state.blocks[0].runs, runs)
             note.checkText()
         }
+    }
+
+    func testALinkIsSetAndTakenAwayOverASelectionOfSeveralBlocksAsOneEdit() {
+        let note = NoteEditorFixture("one\ntwo")
+        note.select((0, 1), (1, 2))
+        XCTAssertTrue(note.editor.linkEditor.canEdit)
+        note.editor.linkEditor.save("a.cz")
+        XCTAssertEqual(note.editor.state.blocks.map(\.runs), [
+            [NoteEditorRun("o"), NoteEditorRun("ne", link: "https://a.cz")],
+            [NoteEditorRun("tw", link: "https://a.cz"), NoteEditorRun("o")]
+        ])
+        note.editor.undo()
+        XCTAssertEqual(note.editor.state.blocks.map(\.runs), [[NoteEditorRun("one")], [NoteEditorRun("two")]])
+        note.editor.redo()
+        note.select((0, 0), (1, 3))
+        note.editor.linkEditor.save(nil)
+        XCTAssertEqual(note.editor.state.blocks.map(\.runs), [[NoteEditorRun("one")], [NoteEditorRun("two")]])
+    }
+
+    func testACaretInALinkChangesOrRemovesTheWholeLink() {
+        let note = NoteEditorFixture("see [this](https://a.cz)")
+        note.place(0, 6)
+        note.editor.linkEditor.save("https://b.cz")
+        XCTAssertEqual(note.editor.state.blocks[0].runs, [
+            NoteEditorRun("see "), NoteEditorRun("this", link: "https://b.cz")
+        ])
+        note.place(0, 6)
+        note.editor.linkEditor.save(nil)
+        XCTAssertEqual(note.editor.state.blocks[0].runs, [NoteEditorRun("see this")])
+    }
+
+    func testASubpageTakesNoLink() {
+        let model = ScriptedNoteEditorScreenModel(state: NoteEditorState(
+            phase: .content,
+            blocks: [NoteEditorBlock(id: "a", type: .page, runs: [NoteEditorRun("Trip")], pageId: "p")],
+            maxIndent: 5
+        ))
+        let note = NoteEditorFixture(model: model)
+        note.place(0, 0)
+        XCTAssertFalse(note.editor.linkEditor.canEdit)
     }
 }

@@ -112,7 +112,7 @@ struct NoteHTMLReader {
         case "s", "del", "strike": format.strike = true
         case "code", "kbd", "samp", "tt", "pre": format.code = true
         case "a":
-            if let address = attributes["href"], NoteLink.isAddress(address) || address.hasPrefix("mailto:") {
+            if let address = attributes["href"], NotePastedText.isWebAddress(address) || address.hasPrefix("mailto:") {
                 format.link = address
             }
         // A heading is bold by its type already.

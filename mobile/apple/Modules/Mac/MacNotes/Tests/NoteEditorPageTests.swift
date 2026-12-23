@@ -195,4 +195,45 @@ final class NoteEditorPageTests: XCTestCase {
         for isPlain in [true, false] { note.editor.paste(from: pasteboard, isPlain: isPlain) }
         XCTAssertEqual(model.actions, [])
     }
+
+    // MARK: - Reading again
+    func testAPageThatChangedElsewhereEndsEditingAndAnEditOfItsOwnDoesNot() async throws {
+        let model = model([line])
+        let note = NoteEditorFixture(model: model)
+        let window = try XCTUnwrap(note.view.window)
+        note.editor.blockSelection = NoteBlockSelection("a")
+        publish(model, to: note) {
+            $0.problem = .reloaded
+            $0.caretRequest += 1
+        }
+        for _ in 0..<100 where note.editor.isFocused { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(note.editor.isFocused)
+        XCTAssertNil(note.editor.blockSelection)
+        XCTAssertFalse(window.firstResponder === note.view)
+
+        let edited = NoteEditorFixture("one\ntwo")
+        edited.place(1, 0)
+        edited.editor.delete([edited.editor.state.blocks[1].id])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(edited.editor.isFocused)
+    }
+
+    // MARK: - Under the title
+    func testTheLineUnderTheTitleSaysWhenThePageWasEdited() {
+        let now = Date.now
+        let instant = { (ago: TimeInterval, fraction: Bool) in
+            (now - ago).formatted(.iso8601.year().month().day().time(includingFractionalSeconds: fraction))
+        }
+        let words = NoteMeta.line(wordCount: 3, lastEditedAt: nil)
+        XCTAssertEqual(words, "3 words")
+        XCTAssertEqual(NoteMeta.line(wordCount: 3, lastEditedAt: "yesterday"), words)
+        for fraction in [true, false] {
+            XCTAssertEqual(
+                NoteMeta.line(wordCount: 3, lastEditedAt: instant(5, fraction)), "Edited just now · 3 words"
+            )
+            XCTAssertEqual(
+                NoteMeta.line(wordCount: 3, lastEditedAt: instant(7_260, fraction)), "Edited 2 hours ago · 3 words"
+            )
+        }
+    }
 }

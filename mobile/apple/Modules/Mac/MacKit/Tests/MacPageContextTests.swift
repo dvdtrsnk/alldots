@@ -15,6 +15,18 @@ final class MacPageContextTests: XCTestCase {
         XCTAssertEqual(context.displayIcon, MacPageIcon(symbol: "star"))
     }
 
+    func testAPageThatDoesNotKnowItsTitleYetKeepsTheOneItWasRestoredWith() {
+        let context = MacPageContext(destination: .project(id: "p"), placement: .tab, title: "Alldots")
+        context.describe(title: nil, icon: nil)
+        XCTAssertEqual(context.title, "Alldots")
+        context.describe(title: "Project", icon: nil)
+        XCTAssertNil(context.title)
+        context.describe(title: "Alldots", icon: nil)
+        context.move(to: .project(id: "q"))
+        context.describe(title: nil, icon: nil)
+        XCTAssertNil(context.title)
+    }
+
     func testAPageThatMovesIsRestoredWhereItIsAndKeepsItsTitle() {
         let context = MacPageContext(destination: .semp(), placement: .tab)
         context.describe(title: "Plan", icon: nil)

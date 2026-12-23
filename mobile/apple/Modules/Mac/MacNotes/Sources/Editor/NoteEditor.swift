@@ -65,6 +65,8 @@ final class NoteEditor: NSObject, ObservableObject {
     /// The caret to show once the view has its new height.
     var revealsCaret = false
     private var caretRequest = 0
+    /// Whether an edit of this editor is with the shared model, which then answers a state at once.
+    private var isSending = false
     /// The blocks of the state shown last, by which toggles and selected blocks are found again when an operation of
     /// the server gave the blocks new ids.
     private var shownBlocks: [NoteEditorBlock] = []
@@ -138,6 +140,8 @@ extension NoteEditor {
     /// Sends `action` and shows what it did before the next key is handled.
     func send(_ action: NoteEditorAction) {
         sendTyped()
+        isSending = true
+        defer { isSending = false }
         store.sendNow(action)
     }
 
@@ -162,14 +166,27 @@ extension NoteEditor {
         if state.saving { owesText = true }
         if state.path.last?.title != renamedTitle || state.problem != nil { renamedTitle = nil }
         guard state.phase == .content, !textView.hasMarkedText() else { return }
-        let caret = state.caretRequest == caretRequest ? nil : state.caret
+        let isAsked = state.caretRequest != caretRequest
+        let caret = isAsked ? state.caret : nil
         caretRequest = state.caretRequest
         keepPlaces(in: state.blocks)
         shape.take(state.blocks)
         if let caret, !folded.isEmpty { folded = shape.outline.revealing(caret.blockId, folded: folded) }
         render(shape.rows(folded: folded))
         if let caret { place(caret) } else { keepCaretOffSubpages() }
+        // An edit of its own that leaves no caret keeps the keyboard; the editor then chooses the place itself.
+        if isAsked, caret == nil, !isSending || state.problem == .reloaded { endEditing() }
         returnTypedAhead(in: state)
+    }
+
+    /// The place of the caret is gone, as after the page changed elsewhere: the next keys must not go beside it.
+    private func endEditing() {
+        // The state is only being published here, and losing the keyboard sends an action.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            blockSelection = nil
+            if let window = textView.window, window.firstResponder === textView { window.makeFirstResponder(nil) }
+        }
     }
 
     /// Finds the closed toggles and the selected blocks among `blocks`: by their ids, or by their place and text when

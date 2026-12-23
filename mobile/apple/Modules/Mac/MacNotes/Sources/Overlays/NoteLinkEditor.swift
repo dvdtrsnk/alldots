@@ -54,7 +54,7 @@ final class NoteLinkEditor: NSObject {
     }
 
     /// Links the selection to `address`, or takes its link away with nil.
-    private func save(_ address: String?) {
+    func save(_ address: String?) {
         let stretches = editor.selectedStretches
         if stretches.isEmpty, let caret = editor.selectedCarets?.start {
             let (id, offset) = (caret.blockId, caret.offset)

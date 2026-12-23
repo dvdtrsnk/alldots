@@ -82,8 +82,6 @@ extension NoteEditor: NSTextStorageDelegate {
         let height = textView.rowRect(index).height
         if rows.rows[index].block.isCode || typingFormat.run.code, insertedText != "`" {
             sendTyped()
-        } else if insertedText == "`", rows.rows[index].block.text == "```", rows.rows[index].block.type == .text {
-            startCode(rows.rows[index].block)
         } else if insertedText == " ", isBehindPrefix(offset, in: rows.rows[index].block) {
             sendTyped(appliesPrefix: true)
         } else {
@@ -114,7 +112,7 @@ extension NoteEditor: NSTextStorageDelegate {
         contentChanged()
     }
 
-    /// Three back quotes at the start of a line make it code: they go, and what is typed next is code.
+    /// Makes the line `block` code: its text goes, and what is typed next is code.
     func startCode(_ block: NoteEditorBlock) {
         send(.batch([.typing(.setRunsVerbatim(blockId: block.id, runs: []))]))
         setTypingFormat(NoteFormat.plain.setting(.code, true))
@@ -140,7 +138,7 @@ extension NoteEditor: NSTextStorageDelegate {
     }
 
     /// Sends the text typed since the last time. `closesMarkAt` is where the caret stands behind one character just
-    /// typed: when that closes a Markdown mark, the text typed next is plain.
+    /// typed: when that closes a Markdown mark, the text typed next is plain, and code when it made the line code.
     func sendTyped(appliesPrefix: Bool = false, closesMarkAt: Int? = nil) {
         guard !typedRows.isEmpty, !textView.hasMarkedText() else { return }
         let ids = typedRows
@@ -160,7 +158,9 @@ extension NoteEditor: NSTextStorageDelegate {
                     ? .setRuns(blockId: id, runs: runs, from: shown?.runs)
                     : .setRunsVerbatim(blockId: id, runs: runs, from: shown?.runs, closesMarkAt: closesMarkAt)
             ))
-            if closesMarkAt != nil, state.caretRequest != request { setTypingFormat(.plain) }
+            if closesMarkAt != nil, state.caretRequest != request {
+                setTypingFormat(state.caretMark.map { NoteFormat.plain.setting($0, true) } ?? .plain)
+            }
         }
     }
 
