@@ -24,7 +24,6 @@
   },
   "apple": {
     "systemModules": ["AVFoundation", "AlarmKit", "AppIntents", "AuthenticationServices", "BackgroundTasks", "Combine", "CoreGraphics", "CoreHaptics", "CoreImage", "Foundation", "ImageIO", "MediaPlayer", "MessageUI", "Network", "Observation", "PDFKit", "PhotosUI", "QuickLook", "Security", "SwiftUI", "Synchronization", "UniformTypeIdentifiers", "UserNotifications", "VideoToolbox", "VisionKit", "XCTest"],
-    "macSystemModules": ["AppKit", "Charts", "CoreText", "EventKit", "QuickLookThumbnailing", "QuickLookUI", "Quartz", "ServiceManagement", "WebKit"],
     "externalModules": ["FactoryKit", "NavigatorUI"],
     "kotlinFrameworkTarget": "CoreKit",
     "targets": {
@@ -69,13 +68,7 @@
       "SleepFeature": { "project": "Modules/Features/Sleep", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SleepFeatureTests": { "project": "Modules/Features/Sleep", "sources": "Tests", "allowed": ["SleepFeature", "CoreKit"] },
       "SempFeature": { "project": "Modules/Features/Semp", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
-      "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] },
-      "MacKit": { "project": "Modules/Mac/MacKit", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"], "mac": true },
-      "MacKitTests": { "project": "Modules/Mac/MacKit", "sources": "Tests", "allowed": ["MacKit", "CoreKit"], "mac": true },
-      "MacNotes": { "project": "Modules/Mac/MacNotes", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
-      "MacNotesTests": { "project": "Modules/Mac/MacNotes", "sources": "Tests", "allowed": ["MacNotes", "CoreKit", "MacKit"], "mac": true },
-      "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
-      "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true }
+      "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] }
     }
   },
   "viewModels": {
@@ -2537,9 +2530,6 @@
         "newItem.repeatEnd.never",
         "newItem.repeatEnd.onDate"
       ]
-    },
-    { "android": null, "apple": "MacKit", "keys": [], "catalogDefinesKeys": true },
-    { "android": null, "apple": "MacNotes", "keys": [], "catalogDefinesKeys": true },
-    { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true }
+    }
   ]
 }

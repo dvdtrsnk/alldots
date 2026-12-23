@@ -448,7 +448,6 @@ function readPolicy(root) {
     ["gradle.modules", policy?.gradle?.modules],
     ["kotlinCommon.allowedImports", policy?.kotlinCommon?.allowedImports],
     ["apple.systemModules", policy?.apple?.systemModules],
-    ["apple.macSystemModules", policy?.apple?.macSystemModules],
     ["apple.externalModules", policy?.apple?.externalModules],
     ["apple.kotlinFrameworkTarget", policy?.apple?.targets?.[policy?.apple?.kotlinFrameworkTarget]],
     ["apple.targets", policy?.apple?.targets],
@@ -627,9 +626,7 @@ function checkGradle(ctx) {
  * drives the app from outside, through the accessibility tree, so it may not import the app or any module of it.
  * A target's imports are those of the Swift files below its `sources` directory, plus those of every single Swift
  * file its manifest's `sources:` adds from elsewhere (the UI tests compile the identifier files of the app and the
- * features, the Mac app some platform-neutral files of the iPhone app); a `sources:` glob outside its directory is
- * reported, since the imports below it would go unchecked. A target with `mac` belongs to the Mac app alone and may
- * also import `macSystemModules`, AppKit among them.
+ * features); a `sources:` glob outside its directory is reported, since the imports below it would go unchecked.
  */
 function checkApple(ctx) {
   const rule = "ARCH-APPLE";
@@ -637,7 +634,6 @@ function checkApple(ctx) {
   const { appleTargets } = ctx;
   const apple = ctx.policy.apple;
   const system = new Set(apple.systemModules);
-  const macSystem = new Set(apple.macSystemModules);
   const externals = new Set(apple.externalModules);
   const framework = ctx.properties.get("frameworkName");
   const isAppUnderTest = (spec, dependency) => dependency.kind !== "external" && dependency.name === spec.appUnderTest;
@@ -729,7 +725,6 @@ function checkApple(ctx) {
       const code = ctx.tree.code(file);
       for (const { module, index } of swiftImports(code)) {
         if (system.has(module) || module === name) continue;
-        if (spec.mac && macSystem.has(module)) continue;
         const line = lineAt(code, index);
         // KMP-FRAMEWORK checks the framework imports of each file by its directory; a file another target's
         // directory holds is checked here against the target that borrows it.
@@ -1154,10 +1149,7 @@ function checkCopy(ctx) {
       }
       for (const [key, value] of Object.entries(parsed?.strings ?? {})) appleKeys.set(key, { catalog, value });
     }
-    // The Mac app's modules have no Android counterpart to match, so their catalogs name their own keys; each still
-    // needs its English and Czech value.
-    const expectedKeys = entry.catalogDefinesKeys ? [...appleKeys.keys()] : applePolicyKeys;
-    for (const key of expectedKeys) {
+    for (const key of applePolicyKeys) {
       const string = appleKeys.get(key);
       if (!string) {
         found.push(violation(rule, catalogs[0] ?? resources, null, `${entry.apple} lacks the key ${key}`));
@@ -1167,7 +1159,7 @@ function checkCopy(ctx) {
       if (!translated(string.value?.localizations?.cs)) found.push(violation(rule, string.catalog, null, `${key} has no translated, non-empty Czech (cs) value`));
     }
     for (const [key, string] of appleKeys) {
-      if (!expectedKeys.includes(key)) {
+      if (!applePolicyKeys.includes(key)) {
         const why = androidOnly.includes(key) ? "it is Android-only (androidOnly)" : `it is not a copy key of ${entry.apple} in ${POLICY_FILE}`;
         found.push(violation(rule, string.catalog, null, `has the key ${key}, but ${why}`));
       }
