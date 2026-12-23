@@ -47,10 +47,7 @@ final class InboxWriting: ObservableObject {
     var isEmpty: Bool { sourceDrafts.isEmpty && draft.isEmpty(with: capture.currentState.attachment) }
 
     /// Whether something went wrong that the person has not read yet.
-    var hasNews: Bool {
-        if case .problem = draft.notice { return true }
-        return isChangeRefused
-    }
+    var hasNews: Bool { draft.hasProblem || isChangeRefused }
 
     /// Whether a change of a captured item did not go through, which the person has not read yet.
     var isChangeRefused: Bool { changeFailure != nil || fileProblem != nil }

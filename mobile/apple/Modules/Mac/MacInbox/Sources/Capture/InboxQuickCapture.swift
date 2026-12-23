@@ -3,7 +3,7 @@ import MacKit
 import SwiftUI
 
 /// The panel that writes something down into the Inbox from any page. It closes once the capture is kept, unless
-/// something was written since.
+/// something was written since or a file given since could not be read.
 struct InboxQuickCapture: View {
 
     // MARK: - Dependencies
@@ -26,7 +26,9 @@ struct InboxQuickCapture: View {
                 switch effect {
                 case .captured:
                     draft.captured()
-                    if draft.isEmpty(with: capture.currentState.attachment) { navigator.endCreate() }
+                    if draft.isEmpty(with: capture.currentState.attachment), !draft.hasProblem {
+                        navigator.endCreate()
+                    }
                 case .changed: break
                 }
             }

@@ -21,8 +21,11 @@ final class InboxWork {
     var confirmsLoss: @MainActor () -> Bool = InboxWork.askAboutLoss
 
     // MARK: - Methods
-    /// What the last closed page left unsent, for a new one to go on with.
-    func takeLeft() -> InboxWriting? { left.popLast() }
+    /// What the last closed page left, for a new one to go on with: what is unsent before what is only to be told.
+    func takeLeft() -> InboxWriting? {
+        let index = left.lastIndex { !$0.isEmpty } ?? left.indices.last
+        return index.map { left.remove(at: $0) }
+    }
 
     func open(_ desk: InboxDesk) {
         MacOpenWork.shared.register(self)

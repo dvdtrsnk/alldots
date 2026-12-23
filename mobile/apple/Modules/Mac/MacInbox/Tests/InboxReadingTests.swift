@@ -68,7 +68,12 @@ final class InboxReadingTests: XCTestCase {
 
         disk.result = .failure(.unreadable)
         try await eventually { !navigator.holdsDraft }
-        XCTAssertEqual(draft.notice, .problem(.unreadable))
+        capture.emit(.captured)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(draft.notice, .problem(.unreadable), "It came after the capture was sent")
+        XCTAssertEqual(navigator.endedCreates, 0)
+
+        draft.submit(with: nil)
         capture.emit(.captured)
         try await eventually { navigator.endedCreates == 1 }
     }
@@ -86,6 +91,20 @@ final class InboxReadingTests: XCTestCase {
         try await eventually { !self.writing.draft.isReading }
         XCTAssertEqual(sent, [attaching("slow.pdf"), attaching("fast.pdf")])
         XCTAssertEqual(writing.draft.notice, .oneFile)
+    }
+
+    func testAFileThatCannotBeReadIsToldAlsoWhenAnotherOneIsAttached() async throws {
+        for isOneOfMany in [true, false] {
+            let (broken, good) = (SlowFile(), SlowFile())
+            writing.draft.read(broken.reading(), to: writing.capture)
+            writing.draft.read(good.reading(isOneOfMany: isOneOfMany), to: writing.capture)
+            XCTAssertNil(writing.draft.notice, "What was told before is over")
+            broken.result = .failure(.unreadable)
+            good.result = .success(file("a.pdf"))
+            try await eventually { !self.writing.draft.isReading }
+            XCTAssertEqual(sent.last, attaching("a.pdf"))
+            XCTAssertEqual(writing.draft.notice, .problem(.unreadable))
+        }
     }
 
     // MARK: - Closing
@@ -115,6 +134,23 @@ final class InboxReadingTests: XCTestCase {
         try await eventually { !desk.writing.draft.isReading }
         try await eventually { !self.work.hasWork }
         XCTAssertEqual(InboxDesk(models: models, work: work).writing.draft.notice, .problem(.unsupported))
+    }
+
+    func testWhatIsUnsentComesBackBeforeWhatIsOnlyToBeTold() async throws {
+        let desk = InboxDesk(models: models, work: work)
+        work.open(desk)
+        let other = InboxDesk(models: models, work: work)
+        work.open(other)
+        desk.writing.draft.text = "Buy milk"
+        work.close(desk)
+        let disk = SlowFile()
+        other.writing.draft.read(disk.reading(), to: other.capture)
+        work.close(other)
+        disk.result = .failure(.unreadable)
+        try await eventually { !other.writing.draft.isReading }
+        XCTAssertTrue(work.takeLeft() === desk.writing)
+        XCTAssertTrue(work.takeLeft() === other.writing)
+        XCTAssertNil(work.takeLeft())
     }
 
     func testAFileForACapturedItemKeepsItsPageUntilItIsAttached() async throws {

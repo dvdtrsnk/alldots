@@ -40,6 +40,11 @@ final class InboxCaptureDraft: ObservableObject {
     /// Whether a file is being read. A capture sent now would go without it.
     var isReading: Bool { readings > 0 }
 
+    /// Whether a file could not be attached, until the next one is given or the capture is sent.
+    var hasProblem: Bool {
+        if case .problem = notice { true } else { false }
+    }
+
     /// Whether nothing is written, with the file `attachment`. A file that is still being read is written.
     func isEmpty(with attachment: InboxCaptureAttachment?) -> Bool {
         !isReading && attachment == nil && waitingFile == nil
@@ -62,12 +67,15 @@ final class InboxCaptureDraft: ObservableObject {
         }
         submitted = ""
         submittedFile = nil
-        notice = .captured
+        // Sending cleared the notice, so one that is there tells of a file given since.
+        notice = notice ?? .captured
     }
 
     /// Reads `file` and attaches it to `capture`, also when the page closes meanwhile. The file given last counts,
     /// however long each of them takes to read.
     func read(_ file: CaptureFileReading, to capture: InboxCaptureStore) {
+        // What went wrong with a file stays while others are read, whatever becomes of them.
+        if !isReading { notice = nil }
         readings += 1
         reading = Task { [reading] in
             let result = await file.result()
@@ -76,7 +84,7 @@ final class InboxCaptureDraft: ObservableObject {
             guard !isStopped else { return }
             switch result {
             case .success(let read):
-                notice = file.isOneOfMany ? .oneFile : nil
+                if file.isOneOfMany, !hasProblem { notice = .oneFile }
                 attach(read, to: capture)
             case .failure(let problem): notice = .problem(problem)
             }
