@@ -144,6 +144,62 @@ class InboxSpaceConfirmationTest : InboxSpaceFixture() {
             vm.close()
         }
 
+    @Test fun `an item found in a space late is taken back there though another card was decided since`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val inbox = ScriptedInbox(stackOf(card(), card("b")), stackOf(card()))
+            inbox.onOutcome = {
+                gate.await()
+                RepositoryResult.Content(InboxOutcome("Task", "tasks", "item-9", "s1"))
+            }
+            val vm = viewModel(inbox)
+            approve(vm)
+            vm.onAction(InboxAction.FindResult("a"))
+            runCurrent()
+            vm.onAction(InboxAction.Reject)
+            runCurrent()
+
+            gate.complete(Unit)
+            runCurrent()
+            assertNull(vm.state.value.result)
+            repeat(2) {
+                vm.onAction(InboxAction.Undo)
+                runCurrent()
+            }
+
+            assertEquals(listOf("reopen a"), decisions.calls)
+            assertEquals(listOf("reopen b"), inbox.calls.filter { "reopen" in it })
+            assertEquals(0, vm.state.value.handled)
+            assertFalse(vm.state.value.canUndo)
+            vm.close()
+        }
+
+    @Test fun `a named card that waits for the server keeps its place in the list`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val confirm = decisions.onConfirm
+        decisions.onConfirm = {
+            gate.await()
+            confirm()
+        }
+        val cards = listOf("a", "b", "c").map { card(it) }
+        val all = stackOf(*cards.toTypedArray())
+        val vm = viewModel(ScriptedInbox(all, all, stackOf(cards[0], cards[2])))
+        chooseGarden(vm, "b")
+        vm.onAction(InboxAction.Decide("b", approve = true))
+        runCurrent()
+
+        repeat(2) {
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(listOf("a", "b", "c"), vm.ids())
+        }
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("a", "c"), vm.ids())
+        vm.close()
+    }
+
     @Test fun `the notice opens the item in its space`() = runTest(dispatcher) {
         val vm = headedForGarden(ScriptedInbox(stackOf(card())))
         val seen = mutableListOf<InboxEffect>()

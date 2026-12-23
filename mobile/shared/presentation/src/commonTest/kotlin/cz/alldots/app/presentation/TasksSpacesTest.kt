@@ -307,4 +307,30 @@ class TasksSpacesTest : MainDispatcherTest() {
             vm.close()
         }
     }
+
+    @Test fun `tasks dragged together with one of a space follow each other`() = runTest(dispatcher) {
+        fake.onTasks = {
+            RepositoryResult.Content(
+                listOf(
+                    aTask("a", date = "2027-03-01").copy(manualOrder = 1.0),
+                    aTask("p1").copy(manualOrder = 1.0),
+                    aTask("p2").copy(manualOrder = 2.0),
+                ),
+            )
+        }
+        family.today = RepositoryResult.Content(listOf(spaceTask("f1")))
+        val vm = tasks()
+        runCurrent()
+
+        val dragged = listOf("p1", "f1", "p2")
+        vm.onAction(TasksAction.MoveTasks(dragged, TaskSectionKind.LATER, "a", beforeTaskId = null, ontoTaskId = null))
+        runCurrent()
+
+        val days = fake.updates.associate { (item, change) ->
+            item.id to (change as ItemChange.Arrange).schedule?.date.toString()
+        }
+        assertEquals(mapOf("p1" to "2027-03-01", "p2" to "2027-03-01"), days)
+        assertTrue(family.updates.isEmpty())
+        vm.close()
+    }
 }

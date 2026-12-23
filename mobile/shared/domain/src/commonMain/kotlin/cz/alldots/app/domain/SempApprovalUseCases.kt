@@ -61,6 +61,10 @@ data class SempApprovalList(
     /** Whether the requests of the space [spaceId] could not be read, so what was read of them before still holds. */
     fun isUnread(spaceId: String?): Boolean =
         spaceId != null && (readSpaces == null || unavailableSpaces.any { it.id == spaceId })
+
+    /** Whether the list has the requests of [spaceId]: the personal ones and those of every space the person owns. */
+    fun covers(spaceId: String?): Boolean =
+        spaceId == null || spaceId in readSpaces.orEmpty() || isUnread(spaceId)
 }
 
 /**

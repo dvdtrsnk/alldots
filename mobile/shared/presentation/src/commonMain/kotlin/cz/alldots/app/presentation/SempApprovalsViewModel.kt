@@ -223,7 +223,8 @@ class SempApprovalsViewModel internal constructor(
      * Puts [page], the newest requests, over the older pages and over what was decided here. The older pages follow it
      * only when it reaches a request shown already and brings no space they were read without; otherwise there may be
      * requests in between, and the list goes on from [page]. The request the queue opened with stays the first, as
-     * [opened] when it was read again, and what is shown of a space that could not be read this time stays.
+     * [opened] when it was read again, and what is shown of a space that could not be read this time stays. The older
+     * requests of a space the person owns no more go.
      */
     private fun adoptNewest(page: SempApprovalList, opened: SempApproval?) {
         val shown = state.value.items.associateBy { it.id }
@@ -235,7 +236,7 @@ class SempApprovalsViewModel internal constructor(
         val isWhole = page.readSpaces.orEmpty().all { it in listedSpaces }
         val followsOn = page.next != null && isWhole && listed.any { it.id in shown }
         val waits = state.value.tab == SempApprovalsTab.PENDING
-        fun SempApprovalItem.isOlder() = followsOn && oldest != null && place() <= oldest
+        fun SempApprovalItem.isOlder() = followsOn && oldest != null && place() <= oldest && page.covers(spaceId)
         val kept = state.value.items.filter { item ->
             val decidedHere = waits && item.decision != SempDecisionState.PENDING
             item.id !in ids && (item.isOlder() || decidedHere || item.id == firstId || page.isUnread(item.spaceId))

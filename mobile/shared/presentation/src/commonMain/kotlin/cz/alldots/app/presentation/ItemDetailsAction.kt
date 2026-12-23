@@ -100,7 +100,7 @@ sealed interface ItemDetailsAction {
     /** A new end of an event on [date], at [time] unless it is `null`; it stays after the start. */
     data class SetEnd(val date: String, val time: String?) : ItemDetailsAction
 
-    /** How many minutes before its start an event alerts; `null` is no alert. In a space the value is the member's own. */
+    /** The minutes before its start an event alerts; `null` is no alert. In a space the value is the member's own. */
     data class SetAlert(val minutes: Int?) : ItemDetailsAction
 
     /** The minutes of travel before an event; `null` is none. In a space the value is the member's own. */

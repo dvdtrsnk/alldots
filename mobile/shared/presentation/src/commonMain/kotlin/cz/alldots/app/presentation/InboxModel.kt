@@ -123,12 +123,24 @@ internal class InboxModel {
     }
 
     /**
-     * Takes the stack the server lists. A card with a decision that waits for the server ([confirming]) stays on top,
-     * listed or not, until the server answers.
+     * Takes the stack the server lists. A card with a decision that waits for the server ([confirming]) keeps its
+     * place, listed or not, until the server answers.
      */
     fun list(stack: List<InboxCard>) {
-        val waiting = confirming?.cardId?.let { id -> stack.firstOrNull { it.id == id } ?: card(id) }
-        cards = listOfNotNull(waiting) + stack.filterNot { it.id == waiting?.id }
+        val place = cards.indexOfFirst { it.id == confirming?.cardId }
+        if (place < 0) {
+            cards = stack
+            return
+        }
+        val waiting = stack.firstOrNull { it.id == cards[place].id } ?: cards[place]
+        val others = stack.filterNot { it.id == waiting.id }
+        cards = others.take(place) + waiting + others.drop(place)
+    }
+
+    /** The server wrote the items of the approval of [cardId] into a space, so its undo is the space's too. */
+    fun wentIntoSpace(cardId: String) {
+        val index = decisions.indexOfLast { it.cardId == cardId && it.approved }
+        if (index >= 0) decisions[index] = decisions[index].copy(inSpace = true)
     }
 
     fun choicesKey(cardId: String, source: String) = "$cardId|$source"

@@ -34,7 +34,8 @@ internal fun TasksAction.MoveTask.writes(
 
 /**
  * The writes of the new place of the tasks dragged together: those of each one as [TasksAction.MoveTask] writes them,
- * read against the tasks as the moves before it left them, so that the tasks follow each other.
+ * read against the tasks as the moves before it left them, so that the tasks follow each other. An id that is not among
+ * [loaded], such as a task a space shows, is passed over.
  */
 internal fun TasksAction.MoveTasks.writes(
     loaded: List<WorkItem>,
@@ -42,7 +43,7 @@ internal fun TasksAction.MoveTasks.writes(
     today: IsoDate,
 ): List<TaskWrite> {
     val below = taskIds.flatMapTo(mutableSetOf()) { id -> loaded.withDescendantsOf(id).drop(1).map { it.id } }
-    val moving = taskIds.filterNot { it in below }
+    val moving = taskIds.filter { it !in below && loaded.named(it) != null }
     val written = mutableListOf<TaskWrite>()
     var items = loaded
     var after = afterTaskId

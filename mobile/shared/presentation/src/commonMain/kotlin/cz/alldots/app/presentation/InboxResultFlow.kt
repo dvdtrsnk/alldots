@@ -25,9 +25,9 @@ internal class InboxResultFlow(private val context: InboxFlowContext) {
             context.host.scope.ensureActive()
             // Without an answer the approval stays what it was, taken; there is only nothing to show.
             val found = (answer as? Answer.Done)?.value
+            // The server had confirmed the card into a space before this approval.
+            if (found?.spaceId != null) model.wentIntoSpace(cardId)
             if (found != null && isLast() && !context.host.state.busy) {
-                // The server had confirmed the card into a space before this approval, so Undo is the space's too.
-                if (found.spaceId != null) model.decisions.addLast(model.decisions.removeLast().copy(inSpace = true))
                 context.render { it.copy(result = found.toResult(model.spaces)) }
             }
         }

@@ -10,13 +10,14 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * The decisions on a card, the top one or the one an action names: approve it or discard it. A decision waits for the
- * writes before it and then goes to the server on the card they left; the card leaves the stack only when the decision
- * was taken. An approval into a space goes out only while the card still has the destination it was approved with, and
- * why the server refused it is said on the card, which stays. When its answer does not arrive the server may still have carried it out, so the next
- * decision on that card asks the server first, a personal approval and a discard included, and [InboxSettleFlow] asks
- * again once the card left the stack. A personal approval the server does not answer either is then taken like any
- * other, on the device when there is no connection: a server that had already confirmed the card answers it as it is.
- * It refuses to discard such a card, so a discard without its answer fails and the card stays.
+ * writes before it and then goes to the server on the card they left; the card leaves the stack only when the
+ * decision was taken. An approval into a space goes out only while the card still has the destination it was approved
+ * with, and why the server refused it is said on the card, which stays. When its answer does not arrive the server
+ * may still have carried it out, so the next decision on that card asks the server first, a personal approval and a
+ * discard included, and [InboxSettleFlow] asks again once the card left the stack. A personal approval the server
+ * does not answer either is then taken like any other, on the device when there is no connection: a server that had
+ * already confirmed the card answers it as it is. It refuses to discard such a card, so a discard without its answer
+ * fails and the card stays.
  */
 internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     private val model = context.model
