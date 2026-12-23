@@ -129,7 +129,9 @@ private extension SharedCalendarScreenModel {
             )
         case .dragResize(let id, let edge, let raw):
             SharedSDK.CalendarActionGestureDragResize(itemId: id, edge: edge.shared, rawMinutes: Int32(raw))
-        default: nil
+        case .tap, .tapBackground, .select, .toggleDone, .skipTask, .pullFromEvent, .moveToEvent, .endDrag, .applyScope,
+             .cancelScope, .sleepDrag, .endSleepDrag, .moveToDay:
+            nil
         }
     }
 

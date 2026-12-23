@@ -108,11 +108,13 @@ private extension SharedNoteEditorScreenModel {
         switch action {
         case .setRuns(let blockId, let runs, let from):
             SharedSDK.NoteEditorActionSetRuns(
-                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: true, from: from?.map(\.shared)
+                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: true, from: from?.map(\.shared),
+                closesMarkAt: nil
             )
-        case .setRunsVerbatim(let blockId, let runs, let from):
+        case .setRunsVerbatim(let blockId, let runs, let from, let closesMarkAt):
             SharedSDK.NoteEditorActionSetRuns(
-                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: false, from: from?.map(\.shared)
+                blockId: blockId, runs: runs.map(\.shared), appliesPrefix: false, from: from?.map(\.shared),
+                closesMarkAt: closesMarkAt.map { KotlinInt(int: Int32($0)) }
             )
         case .enter(let blockId, let offset, let folded):
             SharedSDK.NoteEditorActionEnter(blockId: blockId, offset: Int32(offset), folded: folded)
@@ -120,8 +122,8 @@ private extension SharedNoteEditorScreenModel {
         case .backspaceAtStart(let blockId): SharedSDK.NoteEditorActionBackspaceAtStart(blockId: blockId)
         case .deleteAtEnd(let blockId): SharedSDK.NoteEditorActionDeleteAtEnd(blockId: blockId)
         case .commandEnter(let blockId): SharedSDK.NoteEditorActionCommandEnter(blockId: blockId)
-        case .paste(let blockId, let offset, let text):
-            SharedSDK.NoteEditorActionPaste(blockId: blockId, offset: Int32(offset), text: text)
+        case .paste(let blockId, let offset, let text, let end):
+            SharedSDK.NoteEditorActionPaste(blockId: blockId, offset: Int32(offset), text: text, end: end?.shared)
         case .replaceRange(let start, let end, let blocks):
             SharedSDK.NoteEditorActionReplaceRange(
                 start: start.shared, end: end.shared, blocks: blocks.map(\.shared)

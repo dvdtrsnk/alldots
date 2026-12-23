@@ -18,7 +18,8 @@ final class NoteKeyboardHold {
     private var release: Task<Void, Never>?
     /// What was typed while the hidden field held the keyboard, for the next editor.
     private var caught = ""
-    /// The editor taking the focus, which gets what was typed.
+    /// The editor taking the focus, which gets what was typed. It is let go of once it has the keyboard: it leads back
+    /// to the screen, which holds this.
     private var receiver: (@MainActor (String) -> Void)?
     /// Set while the hidden field refuses to give up the keyboard to anything but an editor taking the focus.
     fileprivate private(set) var isPinned = false
@@ -87,7 +88,9 @@ final class NoteKeyboardHold {
     }
 
     private func handOn() {
-        guard let receiver, !caught.isEmpty else { return }
+        guard let receiver else { return }
+        self.receiver = nil
+        guard !caught.isEmpty else { return }
         let typed = caught
         caught = ""
         receiver(typed)
@@ -99,7 +102,8 @@ final class NoteKeyboardHold {
         isPinned = false
         field?.resignFirstResponder()
         #endif
-        if receiver == nil { caught = "" }
+        receiver = nil
+        caught = ""
     }
 
     /// Whether the hidden field holds the keyboard now.
