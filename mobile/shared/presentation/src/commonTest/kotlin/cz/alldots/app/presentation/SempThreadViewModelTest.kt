@@ -262,7 +262,7 @@ class SempThreadViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `a message nobody takes up for a minute says so also while the server does not answer`() =
+    @Test fun `a message nobody takes up for a minute says so once the server tells that it still waits`() =
         runTest(dispatcher) {
             val waiting = sempConversationPage(
                 sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.QUEUED, null),
@@ -270,7 +270,8 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             val working = sempConversationPage(
                 sempUser("u1", "Hi", T1), sempReply("a1", "u1", T2, SempMessageStatus.RUNNING, null),
             )
-            val chats = FakeSempRepository(messageAnswers = mutableListOf(waiting, waiting, sempFailure(), working))
+            val answers = mutableListOf(waiting, waiting, sempFailure(), waiting, working)
+            val chats = FakeSempRepository(messageAnswers = answers)
             var now = Instant.parse(T2) + 59.seconds
             val vm = thread(chats, now = { now })
             fun notTaken() = vm.state.value.entries.last().notTaken
@@ -279,6 +280,8 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             advanceTimeBy(1_600)
             assertFalse(notTaken())
             now += 1.seconds
+            advanceTimeBy(1_600)
+            assertFalse(notTaken(), "the server could not be asked")
             advanceTimeBy(1_600)
             assertTrue(notTaken())
             advanceTimeBy(1_600)

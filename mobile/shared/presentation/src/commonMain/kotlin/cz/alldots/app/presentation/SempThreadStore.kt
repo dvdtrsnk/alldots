@@ -96,8 +96,6 @@ internal class SempThreadLoader(
                 delay(if (polls < FAST_POLLS) FAST_POLL_MILLIS else SLOW_POLL_MILLIS)
                 polls++
                 store.data.threadId?.let { reload(it) }
-                // Also when the server did not answer: the wait goes on.
-                store.change { copy(askedAt = now()) }
             }
             store.change { copy(asking = false) }
         }

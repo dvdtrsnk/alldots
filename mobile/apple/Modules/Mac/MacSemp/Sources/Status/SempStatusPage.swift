@@ -47,7 +47,7 @@ private extension SempStatusPage {
     func send(_ action: SempStatusAction) {
         switch action {
         case .fix(let issueId):
-            store.write(action) { $0.issues.isFixing(issueId) }
+            store.fix(issueId)
         case .retry, .open, .toggleHistory: store.send(action)
         }
     }

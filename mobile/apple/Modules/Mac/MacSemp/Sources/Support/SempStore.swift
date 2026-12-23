@@ -27,8 +27,10 @@ extension [SempApprovalItem] {
 }
 
 // MARK: - Fixes
-extension [SempIssue] {
+extension ScreenStore where State == SempStatusState, Action == SempStatusAction {
 
-    /// Whether the fix of `id` is still on its way, also when the list does not have the problem at the moment.
-    func isFixing(_ id: String) -> Bool { first { $0.id == id }?.busy ?? true }
+    /// Fixes the problem `id` and keeps the store until it is fixed, when the list has it no more, or could not be.
+    func fix(_ id: String) {
+        write(.fix(issueId: id)) { state in state.issues.contains { $0.id == id && $0.busy } }
+    }
 }

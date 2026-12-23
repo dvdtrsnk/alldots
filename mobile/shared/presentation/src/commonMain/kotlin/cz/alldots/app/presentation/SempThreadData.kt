@@ -63,7 +63,7 @@ internal data class SempThreadData(
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
     val asking: Boolean = false,
-    /** When the thread was last asked for, which tells how long a reply has waited for its turn. */
+    /** When the server last told about the thread, which tells how long a reply has waited for its turn. */
     val askedAt: Instant? = null,
 ) {
     /** The messages a person sees: the newest page over the older pages already read. */

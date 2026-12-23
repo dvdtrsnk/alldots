@@ -113,15 +113,26 @@ final class SempEffectsTests: XCTestCase {
         XCTAssertTrue([SempApprovalItem]().isSendingDecision(on: "a1"), "another tab does not list it")
     }
 
-    func testAFixIsKeptUntilItsProblemSaysItIsOver() {
-        for isBusy in [true, false] {
-            let issue = SempIssue(
+    func testAFixOutlivesThePageUntilItsProblemIsGoneOrNotBusyAnyMore() async throws {
+        func state(busy: Bool) -> SempStatusState {
+            SempStatusState(phase: .ready, issues: [SempIssue(
                 id: "i", category: "c", critical: false, title: "T", text: "", since: nil, mergedCount: 1,
-                projectName: nil, fix: nil, link: nil, busy: isBusy, fixFailed: false
-            )
-            XCTAssertEqual([issue].isFixing("i"), isBusy)
+                projectName: nil, fix: nil, link: nil, busy: busy, fixFailed: !busy
+            )])
         }
-        XCTAssertTrue([SempIssue]().isFixing("i"), "a list that is read again does not have it")
+        for over in [state(busy: false), SempStatusState(phase: .ready)] {
+            let model = ScriptedSempStatusScreenModel(state: state(busy: true))
+            var store: ScreenStore<SempStatusState, SempStatusAction, SempStatusEffect>? = ScreenStore(model)
+            weak var kept = store
+            store?.fix("i")
+            store = nil
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertNotNil(kept)
+            XCTAssertEqual(model.actions, [.fix(issueId: "i")])
+            model.publish(over)
+            for _ in 0..<200 where kept != nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertNil(kept)
+        }
     }
 
     func testAWriteOutlivesThePageForAsLongAsARequestMayTake() async throws {
