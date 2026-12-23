@@ -1006,10 +1006,12 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   `Projects.parent` is an edge input of `threadProjectFromCompany`, so a write of a tree edge by any writer queues its
   recompute, and the threads a change of a project names (`affectedItemIds`) are those of the companies of the project
   and of every live project below it.
-- `createThreadTask` (`mail/threadTasks.ts`) is the only writer of a task made from a thread: Tasks item,
-  `Threads.tasks` edge, link `taskProjectFromThread`, and an `on` link of rule key `mailThreadTaskPeople` with
-  the conversation's people (live People linked as sender/recipient, minus the tenant's own addresses).
-  A relink of the people link is refused (`value_link_conflict`).
+- `createThreadTask` (`mail/threadTasks.ts`) is the only writer of a task made from a thread in the thread's own tenant:
+  Tasks item, `Threads.tasks` edge, link `taskProjectFromThread`, and an `on` link of rule key `mailThreadTaskPeople`
+  with the conversation's people (live People linked as sender/recipient, minus the tenant's own addresses).
+  A relink of the people link is refused (`value_link_conflict`). A task made in the project of a space the thread is
+  linked to is written by `mail/mailThreadSpaceCopyRoutes.ts` and has neither the edge nor the links (*Links to a
+  space project*).
 - A nameless task is named by gateway operation `mail_thread_task_name`: snapshot at REPEATABLE READ, model
   call outside, write under the guard with the live messages locked `FOR SHARE`; changed set → 409 `conflict`.
 - `mailSyncThreadTaskPeople` (`mail/threadTaskPeople.ts`) adds people who join later: queued by an edge-created

@@ -132,10 +132,12 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - An operation that writes in two tenants, as the attach of an Event and the hand-off of a task do, uses transactions in
   the person's personal tenant and in the space, each in its own scope, never one transaction over both.
 - A task and a copy of an attachment made from a linked mail thread (*Links to a space project* in
-  `domain-mail-and-inbox.md`) read the personal tenant and write the space only. The bytes of a file cross from one tenant
-  to another only as a copy: they are read in the personal tenant's scope or from its storage and streamed into the
-  space's own file ingest, which stores them under the space's key with a blob row of the space. No row and no storage key
-  is shared, so deleting the mail or the personal file leaves the space's file readable, and the other way round.
+  `domain-mail-and-inbox.md`) read the personal tenant, write no row there and make their items in the space. The bytes
+  of a file cross from one tenant to another only as a copy: they are read from the personal tenant's storage and streamed
+  into the space's own file ingest, which stores them under the space's key with a blob row of the space. Bytes only the
+  provider holds are first staged in the personal tenant's mail attachment storage and removed after the copy. No row and
+  no storage key is shared, so deleting the mail or the personal file leaves the space's file readable, and the other way
+  round.
 - A hand-off starts from the personal tenant: the record there, the run in the space, the run's id on the record. The
   space's id is an argument the model gave, so the space is entered only as its active owner (`runInSpace`, `ownerOnly`), with the
   membership held `FOR SHARE` in the transaction that writes the run. The report goes the other way: its job runs in the
