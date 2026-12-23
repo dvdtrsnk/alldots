@@ -1,5 +1,4 @@
-import AppKit
-import CoreKit
+import Foundation
 
 /// What the view around a note asks of its editor.
 struct NoteEditorOptions {

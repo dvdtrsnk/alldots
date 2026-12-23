@@ -1,5 +1,3 @@
-import CoreKit
-
 // MARK: - Items of any database
 extension MacDestination {
 

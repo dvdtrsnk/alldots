@@ -1,5 +1,4 @@
 import AppKit
-import CoreKit
 import MacKit
 
 /// What is under the pointer in a note.

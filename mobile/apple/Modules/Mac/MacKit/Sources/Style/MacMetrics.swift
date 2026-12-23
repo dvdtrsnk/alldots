@@ -49,8 +49,10 @@ public enum MacMetrics {
     }
 
     // MARK: - Motion
-    /// Every animation of the app is this short; with Reduce Motion there is none.
-    public static let animation = Animation.easeOut(duration: 0.16)
+    /// Every animation of the app is this short; nil with Reduce Motion, when nothing is animated.
+    @MainActor public static var animation: Animation? {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .easeOut(duration: 0.16)
+    }
 }
 
 /// The type of the Mac app. Text the person reads or writes at length takes `reading(scale:)` with

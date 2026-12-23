@@ -4,7 +4,8 @@ import SwiftUI
 extension View {
 
     /// Gives this field the keyboard once it is shown: `.focused($isFocused).macInitialFocus($isFocused)`. SwiftUI
-    /// drops a focus asked for before the field is in a window that can give it, so this asks until the field has it.
+    /// drops a focus asked for before the field is in a window that can give it, so this goes on asking for
+    /// most of a second.
     public func macInitialFocus(_ isFocused: FocusState<Bool>.Binding) -> some View {
         modifier(InitialFocus(isFocused: isFocused))
     }

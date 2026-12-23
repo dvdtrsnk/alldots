@@ -121,9 +121,6 @@ private struct NotePageHeader: View {
         .padding(.bottom, 18)
         .onAppear {
             field.show(face.title, isEditing: false)
-            // Only the focus of the field: the header itself holds `focus` and the editor.
-            let titleFocus = $isTitleFocused
-            focus.onLeaveUp = { titleFocus.wrappedValue = true }
             guard focusTitle, isSubpage, face.title.isEmpty else { return }
             field.text = NoteTitleStart.typed.removeValue(forKey: itemId) ?? ""
             isTitleFocused = true
@@ -137,10 +134,19 @@ private struct NotePageHeader: View {
             onLeave()
             focus.onLeaveUp = nil
         }
+        .onChange(of: isSubpage, initial: true) { takeCaretFromNote() }
         .onChange(of: face.title) { _, next in field.show(next, isEditing: isTitleFocused) }
     }
 
     private var isSubpage: Bool { !face.path.isEmpty }
+
+    /// Lets the caret go from the first line of the note up to the field, which only a subpage has.
+    private func takeCaretFromNote() {
+        guard isSubpage else { return focus.onLeaveUp = nil }
+        // Only the focus of the field: the header itself holds `focus` and the editor.
+        let titleFocus = $isTitleFocused
+        focus.onLeaveUp = { titleFocus.wrappedValue = true }
+    }
 
     private func leaveTitle() -> KeyPress.Result {
         onLeave()

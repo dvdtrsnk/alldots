@@ -61,6 +61,54 @@ final class MacListCursorTests: XCTestCase {
         XCTAssertEqual(cursor.selected, [])
     }
 
+    // MARK: - Keys
+    func testAKeyIsUsedOnlyWhereItHasAMeaning() {
+        let picked = [2, 3]
+        let table: [(MacKeyPress, isPicked: Bool, MacListKeyUse<Int>)] = [
+            (MacKeyPress(.return), true, .open(3)),
+            (MacKeyPress(.return, isCommand: true), true, .unused),
+            (MacKeyPress(.return), false, .unused),
+            (MacKeyPress(.space), true, .toggle(picked)),
+            (MacKeyPress(.space, isOption: true), true, .unused),
+            (MacKeyPress(.space), false, .unused),
+            (MacKeyPress(.delete), true, .delete(picked)),
+            (MacKeyPress(.delete, isCommand: true), true, .delete(picked)),
+            (MacKeyPress(.delete, isShift: true), true, .unused),
+            (MacKeyPress(.delete, isOption: true), true, .unused),
+            (MacKeyPress(.delete, isControl: true), true, .unused),
+            (MacKeyPress(.delete), false, .unused),
+            (MacKeyPress(.escape), true, .moved),
+            (MacKeyPress(.escape), false, .unused),
+            (MacKeyPress(.upArrow, isCommand: true), true, .unused),
+            (MacKeyPress(.character("a")), true, .unused),
+            (MacKeyPress(.tab), true, .unused)
+        ]
+        for (press, isPicked, use) in table {
+            var cursor = MacListCursor(isPicked ? 2 : nil)
+            if isPicked { cursor.click(3, in: ids, modifiers: .shift) }
+            XCTAssertEqual(cursor.take(press, in: ids, toggles: true, deletes: true), use, "\(press)")
+        }
+        var cursor = MacListCursor(2)
+        for key in [MacKeyPress.Key.space, .delete] {
+            XCTAssertEqual(cursor.take(MacKeyPress(key), in: ids, toggles: false, deletes: false), .unused)
+        }
+        XCTAssertEqual(cursor.take(MacKeyPress(.return), in: [1], toggles: false, deletes: false), .unused)
+    }
+
+    func testTheKeysThatMoveChangeTheSelection() {
+        let table: [(MacKeyPress, [Int])] = [
+            (MacKeyPress(.downArrow), [4]), (MacKeyPress(.upArrow), [2]),
+            (MacKeyPress(.downArrow, isShift: true), [3, 4]), (MacKeyPress(.end, isShift: true), [3, 4, 5]),
+            (MacKeyPress(.home), [1]), (MacKeyPress(.character("a"), isCommand: true), ids), (MacKeyPress(.escape), [])
+        ]
+        for (press, selection) in table {
+            var cursor = MacListCursor(3)
+            XCTAssertEqual(cursor.take(press, in: ids, toggles: true, deletes: true), .moved)
+            XCTAssertEqual(cursor.selection(in: ids), selection, "\(press)")
+        }
+    }
+
+    // MARK: - Rows that go
     func testARowThatLeavesTheSelectionDoesNotDisturbTheRest() {
         var cursor = MacListCursor(1)
         cursor.click(3, in: ids, modifiers: .shift)

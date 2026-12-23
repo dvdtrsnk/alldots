@@ -1,4 +1,3 @@
-import CoreKit
 @testable import MacKit
 import XCTest
 

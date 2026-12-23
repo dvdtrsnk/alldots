@@ -1,5 +1,3 @@
-import CoreKit
-
 /// Blocks selected as blocks: the rows between the one the selection started on and the one it was extended to.
 struct NoteBlockSelection: Equatable {
 

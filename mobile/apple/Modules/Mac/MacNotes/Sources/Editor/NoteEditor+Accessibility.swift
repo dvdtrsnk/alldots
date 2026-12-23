@@ -1,5 +1,4 @@
 import AppKit
-import CoreKit
 
 /// A button that is drawn in the note and has no view of its own: a box, an arrow or a subpage.
 final class NoteMarkerElement: NSAccessibilityElement {

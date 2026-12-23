@@ -93,6 +93,45 @@ public struct MacListCursor<ID: Hashable>: Equatable {
     }
 }
 
+// MARK: - Keys
+extension MacListCursor {
+
+    /// Takes the key `press` over the rows `ids`; `toggles` and `deletes` say whether the page has these actions.
+    mutating func take(_ press: MacKeyPress, in ids: [ID], toggles: Bool, deletes: Bool) -> MacListKeyUse<ID> {
+        let selection = selection(in: ids)
+        switch press.key {
+        case .upArrow where !press.isCommand: move(-1, in: ids, extending: press.isShift)
+        case .downArrow where !press.isCommand: move(1, in: ids, extending: press.isShift)
+        case .home: move(-ids.count, in: ids, extending: press.isShift)
+        case .end: move(ids.count, in: ids, extending: press.isShift)
+        case .character("a") where press.isCommand: selectAll(in: ids)
+        case .escape where !selection.isEmpty: clear()
+        case .return where press.isPlain:
+            guard let current, ids.contains(current) else { return .unused }
+            return .open(current)
+        case .space where press.isPlain && toggles && !selection.isEmpty: return .toggle(selection)
+        case .delete where !press.isShift && !press.isOption && !press.isControl && deletes && !selection.isEmpty:
+            return .delete(selection)
+        case .upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape, .space, .tab, .delete, .pageUp,
+             .pageDown, .character: return .unused
+        }
+        return .moved
+    }
+}
+
+// MARK: - Key use
+/// What a key pressed over a list asks of its page.
+enum MacListKeyUse<ID: Hashable>: Equatable {
+
+    /// The list has no use for the key, which goes on to the page and the menu.
+    case unused
+    /// The cursor or the selection took it.
+    case moved
+    case open(ID)
+    case toggle([ID])
+    case delete([ID])
+}
+
 // MARK: - Modifier
 extension View {
 
@@ -108,25 +147,12 @@ extension View {
         onDelete: (@MainActor ([ID]) -> Void)? = nil
     ) -> some View {
         onMacKeyDown(isEnabled: isEnabled) { press in
-            let selection = cursor.wrappedValue.selection(in: ids)
-            switch press.key {
-            case .upArrow where !press.isCommand: cursor.wrappedValue.move(-1, in: ids, extending: press.isShift)
-            case .downArrow where !press.isCommand: cursor.wrappedValue.move(1, in: ids, extending: press.isShift)
-            case .home: cursor.wrappedValue.move(-ids.count, in: ids, extending: press.isShift)
-            case .end: cursor.wrappedValue.move(ids.count, in: ids, extending: press.isShift)
-            case .character("a") where press.isCommand: cursor.wrappedValue.selectAll(in: ids)
-            case .escape where !selection.isEmpty: cursor.wrappedValue.clear()
-            case .return where press.isPlain:
-                guard let current = cursor.wrappedValue.current, ids.contains(current) else { return false }
-                onOpen(current)
-            case .space where press.isPlain:
-                guard let onToggle, !selection.isEmpty else { return false }
-                onToggle(selection)
-            case .delete where !press.isShift && !press.isOption && !press.isControl:
-                guard let onDelete, !selection.isEmpty else { return false }
-                onDelete(selection)
-            case .upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape, .space, .tab, .delete, .pageUp,
-                 .pageDown, .character: return false
+            switch cursor.wrappedValue.take(press, in: ids, toggles: onToggle != nil, deletes: onDelete != nil) {
+            case .unused: return false
+            case .moved: break
+            case .open(let id): onOpen(id)
+            case .toggle(let selection): onToggle?(selection)
+            case .delete(let selection): onDelete?(selection)
             }
             return true
         }

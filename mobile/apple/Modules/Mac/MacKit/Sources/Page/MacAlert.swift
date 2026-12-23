@@ -37,7 +37,11 @@ public struct MacAlert: Equatable, Sendable {
         guard let window, window.isVisible else { return alert.runModal() == .alertFirstButtonReturn }
         guard !Task.isCancelled else { return false }
         let answer = await withTaskCancellationHandler {
-            await alert.beginSheetModal(for: window)
+            await withCheckedContinuation { answered in
+                alert.beginSheetModal(for: window) { answered.resume(returning: $0) }
+                // Cancelled before the sheet was there, when there was nothing to close yet.
+                if Task.isCancelled { window.endSheet(alert.window, returnCode: .abort) }
+            }
         } onCancel: {
             Task { @MainActor in window.endSheet(alert.window, returnCode: .abort) }
         }
