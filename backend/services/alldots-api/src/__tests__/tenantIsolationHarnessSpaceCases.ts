@@ -70,6 +70,8 @@ interface StableSpaceRows {
   sourceFileId: string;
   /** A person of the tenant, for the speaker routes. */
   personId: string;
+  /** A ready export its owner requested. */
+  exportId: string;
 }
 
 /** What a request in the space form names. The fresh part is created again for every request that consumes it. */
@@ -227,6 +229,20 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
         databaseId: peopleDatabase.id,
         properties: { name: "Space speaker" },
       });
+      const exportId = await withTransaction(pool, async (client) => {
+        const { rows: owners } = await client.query<{ user_id: string }>(
+          "SELECT user_id FROM tenant_memberships WHERE tenant_id = app_tenant_default() AND role = 'owner' AND state = 'active'",
+        );
+        if (!owners[0]) throw new Error("The tenant has no owner to export for");
+        // Raw SQL: the cases need an archive to download, not one built by a run of the worker for each tenant.
+        const { rows } = await client.query<{ id: string }>(
+          `INSERT INTO tenant_exports (requested_by, status, storage_key, byte_size, completed_at, expires_at)
+           VALUES ($1, 'ready', $2, 3, now(), now() + interval '7 days') RETURNING id`,
+          [owners[0].user_id, `${tenantId}/exports/probe.zip`],
+        );
+        return rows[0]!.id;
+      });
+      await filesStorage.writeStream(`${tenantId}/exports/probe.zip`, Readable.from([Buffer.from("zip")]));
       stable = {
         databaseId: database.id,
         targetDatabaseId: target.id,
@@ -237,6 +253,7 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
         blobId: upload.blob.id,
         sourceFileId: sourceFile.id,
         personId: person.id,
+        exportId,
       };
       stableSpaceRows.set(tenantId, stable);
     }
@@ -579,6 +596,7 @@ async function spaceFootprint(tenantId: string): Promise<Record<string, TableFoo
     "agent_database_grants",
     "project_mcp_grants",
     "mcp_tool_registrations",
+    "tenant_exports",
   ];
   // `table` is a fixed literal from the `tables` array above, never caller input.
   const statement = tables
@@ -1156,6 +1174,14 @@ export const SPACE_CASES: Record<string, SpaceCase> = {
     }),
   },
   "download blob": { success: 200, slots: ["blobId"], build: (ids) => GET(`/api/blobs/${ids.blobId}`) },
+  "request account export": { success: 202, slots: [], build: () => POST("/api/account/exports", {}) },
+  "list account exports": { success: 200, slots: [], build: () => GET("/api/account/exports") },
+  "download account export": {
+    success: 200,
+    slots: ["exportId"],
+    build: (ids) => GET(`/api/account/exports/${ids.exportId}/download`),
+    foreignStatus: 404,
+  },
   "schema projection": { success: 200, slots: [], build: () => GET("/api/schema") },
 };
 

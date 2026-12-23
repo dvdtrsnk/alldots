@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { exportResponseSchema, exportsResponseSchema, type TenantExport } from "./accountOperations.js";
 import { OperationError } from "./genericOperations.js";
 
 /**
@@ -148,6 +149,12 @@ export interface SpaceOperations {
   replaceFeedLink(spaceId: string): Promise<CreatedSpaceFeedLink>;
   /** Revokes the caller's feed link of the space. */
   revokeFeedLink(spaceId: string): Promise<void>;
+  /** Owner only; the exports of the space that the caller requested. */
+  listExports(spaceId: string): Promise<TenantExport[]>;
+  /** Owner only. Resolves the export that was created (202) or the one already pending or running (200). */
+  requestExport(spaceId: string): Promise<TenantExport>;
+  /** The URL the browser follows to download an export of the space; it makes no request itself. */
+  exportDownloadUrl(spaceId: string, exportId: string): string;
 }
 
 export function createSpaceOperations(options: SpaceOperationsOptions): SpaceOperations {
@@ -197,6 +204,7 @@ export function createSpaceOperations(options: SpaceOperationsOptions): SpaceOpe
   };
 
   const feedLinkPath = (spaceId: string) => `/spaces/${encodeURIComponent(spaceId)}/api/calendar/feed-link`;
+  const exportsPath = (spaceId: string) => `/spaces/${encodeURIComponent(spaceId)}/api/account/exports`;
   const spacePath = (spaceId: string) => `/spaces/${encodeURIComponent(spaceId)}`;
   const memberPath = (spaceId: string, userId: string) => `${spacePath(spaceId)}/members/${encodeURIComponent(userId)}`;
   const ownInvitationPath = (invitationId: string) => `/space-invitations/${encodeURIComponent(invitationId)}`;
@@ -272,6 +280,18 @@ export function createSpaceOperations(options: SpaceOperationsOptions): SpaceOpe
 
     async revokeFeedLink(spaceId) {
       await send(feedLinkPath(spaceId), "DELETE");
+    },
+
+    async listExports(spaceId) {
+      return (await requestParsed(exportsResponseSchema, exportsPath(spaceId), "GET")).exports;
+    },
+
+    async requestExport(spaceId) {
+      return (await requestParsed(exportResponseSchema, exportsPath(spaceId), "POST")).export;
+    },
+
+    exportDownloadUrl(spaceId, exportId) {
+      return `${baseUrl}${exportsPath(spaceId)}/${encodeURIComponent(exportId)}/download`;
     },
   };
 }

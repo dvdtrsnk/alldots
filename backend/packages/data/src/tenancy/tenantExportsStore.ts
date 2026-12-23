@@ -43,10 +43,14 @@ interface TenantExportDbRow {
   storage_key: string | null;
 }
 
+function checkedStatus(value: string): TenantExportStatus {
+  return assertKnownValue(TENANT_EXPORT_STATUSES, value, "tenant_exports.status");
+}
+
 function toSummary(row: TenantExportDbRow): TenantExportSummary {
   return {
     id: row.id,
-    status: assertKnownValue(TENANT_EXPORT_STATUSES, row.status, "tenant_exports.status"),
+    status: checkedStatus(row.status),
     createdAt: row.created_at.toISOString(),
     completedAt: row.completed_at ? row.completed_at.toISOString() : null,
     expiresAt: row.expires_at ? row.expires_at.toISOString() : null,
@@ -101,12 +105,13 @@ export async function requestTenantExport(client: PoolClient, requestedBy: strin
   throw new Error(`requestTenantExport: no export was inserted or found active after ${REQUEST_ATTEMPTS} attempts`);
 }
 
-/** Unexpired exports, newest first; pending, running and failed ones have no expiry yet and are listed. */
-export async function listTenantExports(client: Queryable): Promise<TenantExportSummary[]> {
+/** The unexpired exports the user requested, newest first; one without an expiry (pending, running, failed) is listed. */
+export async function listTenantExports(client: Queryable, requestedBy: string): Promise<TenantExportSummary[]> {
   const { rows } = await client.query<TenantExportDbRow>(
     `SELECT ${SUMMARY_COLUMNS} FROM tenant_exports
-      WHERE expires_at IS NULL OR expires_at > now()
+      WHERE requested_by = $1 AND (expires_at IS NULL OR expires_at > now())
       ORDER BY created_at DESC, id DESC`,
+    [requestedBy],
   );
   return rows.map(toSummary);
 }
@@ -131,12 +136,16 @@ export async function getDownloadableTenantExport(
 }
 
 /** Row locked until the caller's transaction ends; `null` when the tenant has none. */
-export async function getTenantExportForUpdate(client: PoolClient, id: string): Promise<TenantExportSummary | null> {
-  const { rows } = await client.query<TenantExportDbRow>(
-    `SELECT ${SUMMARY_COLUMNS} FROM tenant_exports WHERE id = $1 FOR UPDATE`,
+export async function getTenantExportForUpdate(
+  client: PoolClient,
+  id: string,
+): Promise<{ status: TenantExportStatus; requestedBy: string } | null> {
+  const { rows } = await client.query<{ status: string; requested_by: string }>(
+    "SELECT status, requested_by FROM tenant_exports WHERE id = $1 FOR UPDATE",
     [id],
   );
-  return rows[0] ? toSummary(rows[0]) : null;
+  const row = rows[0];
+  return row ? { status: checkedStatus(row.status), requestedBy: row.requested_by } : null;
 }
 
 /** `pending` → `running`. Throws when the row is missing or not pending. */
@@ -187,21 +196,25 @@ const TENANT_EXPORT_STALE_ACTIVE_HOURS = 24;
 
 /**
  * `pending`/`running` → `failed` for exports abandoned without their row being marked (a worker that died
- * mid-build never does), which frees `tenant_exports_active_uq` for a new request. Returns the ids so the
- * caller can delete their partial archives after commit.
+ * mid-build never does), which frees `tenant_exports_active_uq` for a new request.
  */
-export async function failStaleTenantExports(client: Queryable): Promise<string[]> {
+export async function failStaleTenantExports(client: Queryable): Promise<void> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM tenant_exports
       WHERE status IN ('pending', 'running') AND created_at <= now() - make_interval(hours => $1)
       FOR UPDATE`,
     [TENANT_EXPORT_STALE_ACTIVE_HOURS],
   );
-  if (rows.length === 0) return [];
+  if (rows.length === 0) return;
   const ids = rows.map((row) => row.id);
   const result = await client.query("UPDATE tenant_exports SET status = 'failed' WHERE id = ANY($1::uuid[])", [ids]);
   requireAffectedRows(result, "failing stale tenant exports");
-  return ids;
+}
+
+/** Whoever failed them, a worker that died may have left a partial archive no row names. */
+export async function listFailedTenantExportIds(client: Queryable): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>("SELECT id FROM tenant_exports WHERE status = 'failed'");
+  return rows.map((row) => row.id);
 }
 
 /**
@@ -217,4 +230,26 @@ export async function deleteExpiredTenantExports(client: Queryable): Promise<str
     [TENANT_EXPORT_RETENTION_DAYS],
   );
   return rows.flatMap((row) => (row.storage_key === null ? [] : [row.storage_key]));
+}
+
+/**
+ * Ends every export of the space in scope, in the transaction of an ownership transfer: a pending or running one fails,
+ * a ready one expires, so nobody can download it and the next expiry sweep deletes its row and file.
+ */
+export async function endSpaceExports(client: PoolClient): Promise<void> {
+  await client.query("UPDATE tenant_exports SET status = 'failed' WHERE status IN ('pending', 'running')");
+  await client.query("UPDATE tenant_exports SET expires_at = now() WHERE status = 'ready' AND expires_at > now()");
+}
+
+/**
+ * Names `ownerUserId` on a purged member's exports of the space in scope and expires them, so nobody is shown them. The
+ * rows stay until the next expiry sweep, which finds the file of each by its row, that of a failed export included.
+ * Returns how many rows it changed.
+ */
+export async function detachExportRequester(client: PoolClient, userId: string, ownerUserId: string): Promise<number> {
+  const result = await client.query(
+    "UPDATE tenant_exports SET requested_by = $2, expires_at = now() WHERE requested_by = $1",
+    [userId, ownerUserId],
+  );
+  return result.rowCount ?? 0;
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../../i18n/index.js";
 import { formatDateTime } from "../../../i18n/format.js";
@@ -13,7 +13,9 @@ import {
   type SpaceMember,
   type SpaceOperations,
 } from "../../../api/spaceOperations.js";
+import type { TenantExport } from "../../../api/accountOperations.js";
 import {
+  makeExport,
   makeMember,
   makePendingInvitation,
   makeSpace,
@@ -125,6 +127,8 @@ describe("SpacesPage list and view by role", () => {
       expect(within(detail).queryByRole("heading", { name: "Invite someone" })).not.toBeInTheDocument();
       expect(within(detail).queryByRole("heading", { name: "Pending invitations" })).not.toBeInTheDocument();
       expect(within(detail).queryByRole("heading", { name: "Delete space" })).not.toBeInTheDocument();
+      expect(within(detail).queryByRole("heading", { name: "Data export" })).not.toBeInTheDocument();
+      expect(operations.listExports).not.toHaveBeenCalled();
       expect(within(detail).queryByRole("button", { name: /^Remove / })).not.toBeInTheDocument();
       expect(within(detail).queryByRole("button", { name: /owner$/ })).not.toBeInTheDocument();
       expect(within(detail).getByRole("button", { name: "Leave space" })).toBeInTheDocument();
@@ -198,7 +202,7 @@ describe("SpacesPage writes of the owner", () => {
       timezone: "Europe/Berlin",
       locale: "cs",
     });
-    expect(await screen.findByRole("status")).toHaveTextContent("The changes were saved.");
+    expect(await screen.findByText("The changes were saved.")).toHaveAttribute("role", "status");
     expect(await screen.findByRole("button", { name: "Houses" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     expect(operations.listSpaces).toHaveBeenCalledTimes(2);
@@ -714,5 +718,137 @@ describe("SpacesPage calendar feed link", () => {
       within(section).getByText(`Your calendar feed link has been active since ${formatDateTime("en", SINCE)}.`),
     ).toBeInTheDocument();
     expect(within(section).getByRole("button", { name: "Replace link" })).toBeEnabled();
+  });
+});
+
+describe("SpacesPage exports of the owner", () => {
+  const CABIN = makeSpace({ id: "s-cabin", name: "Cabin", role: "owner" });
+
+  async function exportSection(name: string, title = "Data export") {
+    const detail = await openSpace(name);
+    return within(within(detail).getByRole("heading", { name: title }).closest("section")!);
+  }
+
+  it.each([
+    ["en", en],
+    ["cs", cs],
+  ] as const)("shows the owner in %s what the archive holds and the state of each export", async (locale, messages) => {
+    const operations = ownerOperations(
+      { spaces: [HOME], members: [SAM], invitations: [] },
+      {
+        listExports: vi.fn(async () => [
+          makeExport({ id: "e-ready" }),
+          makeExport({ id: "e-running", status: "running", expiresAt: null }),
+          makeExport({ id: "e-pending", status: "pending", expiresAt: null }),
+          makeExport({ id: "e-failed", status: "failed", expiresAt: null }),
+        ]),
+      },
+    );
+    renderPage(operations, locale);
+    const section = await exportSection("Home", messages["account.exports.title"]);
+
+    expect(section.getByText(messages["spaces.exports.description"])).toBeInTheDocument();
+    for (const status of ["pending", "running", "ready", "failed"] as const) {
+      expect(await section.findByText(messages[`account.exports.status.${status}`])).toBeInTheDocument();
+    }
+    const download = section.getByRole("link", { name: messages["account.exports.download"] });
+    expect(download).toHaveAttribute("href", "/api/spaces/s-home/api/account/exports/e-ready/download");
+    expect(download).toHaveAttribute("download");
+    expect(operations.listExports).toHaveBeenCalledExactlyOnceWith("s-home");
+  });
+
+  it("requests an export of the open space and reads the list again, as Refresh does", async () => {
+    const exports: TenantExport[] = [];
+    const operations = ownerOperations(
+      { spaces: [HOME], members: [SAM], invitations: [] },
+      {
+        listExports: vi.fn(async () => [...exports]),
+        requestExport: vi.fn(async () => {
+          const requested = makeExport({ status: "pending", completedAt: null, expiresAt: null, byteSize: null });
+          exports.push(requested);
+          return requested;
+        }),
+      },
+    );
+    renderPage(operations);
+    const section = await exportSection("Home");
+    await section.findByText("You have no exports yet");
+
+    await userEvent.click(section.getByRole("button", { name: "Request export" }));
+
+    expect(await section.findByText("Pending")).toBeInTheDocument();
+    expect(operations.requestExport).toHaveBeenCalledExactlyOnceWith("s-home");
+
+    exports[0] = makeExport();
+    await userEvent.click(section.getByRole("button", { name: "Refresh" }));
+
+    expect(await section.findByText("Ready")).toBeInTheDocument();
+    expect(section.queryByText("Pending")).not.toBeInTheDocument();
+  });
+
+  it("explains a refused request in words", async () => {
+    const operations = ownerOperations(
+      { spaces: [HOME], members: [SAM], invitations: [] },
+      {
+        requestExport: vi.fn(async () => {
+          throw new SpaceOperationError("space_owner_required", 403);
+        }),
+      },
+    );
+    renderPage(operations);
+    const section = await exportSection("Home");
+
+    await userEvent.click(section.getByRole("button", { name: "Request export" }));
+
+    expect(await section.findByRole("alert")).toHaveTextContent("Only the owner of the space can do this.");
+  });
+
+  it("drops the exports of a space that is no longer open, a late answer included", async () => {
+    let answerHome: (exports: TenantExport[]) => void = () => undefined;
+    const homeExports = new Promise<TenantExport[]>((resolve) => (answerHome = resolve));
+    const operations = ownerOperations(
+      { spaces: [HOME, CABIN], members: [SAM], invitations: [] },
+      {
+        listExports: vi.fn((spaceId: string) =>
+          spaceId === "s-home" ? homeExports : Promise.resolve([makeExport({ id: "e-cabin", status: "running" })]),
+        ),
+      },
+    );
+    renderPage(operations);
+    await exportSection("Home");
+
+    const cabin = await exportSection("Cabin");
+    expect(await cabin.findByText("In progress")).toBeInTheDocument();
+    await act(async () => answerHome([makeExport({ id: "e-home" })]));
+
+    expect(cabin.getByText("In progress")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Download" })).not.toBeInTheDocument();
+
+    const home = await exportSection("Home");
+    expect(await home.findByRole("link", { name: "Download" })).toHaveAttribute(
+      "href",
+      "/api/spaces/s-home/api/account/exports/e-home/download",
+    );
+    expect(home.queryByText("In progress")).not.toBeInTheDocument();
+  });
+
+  it("takes the section away once the ownership is transferred", async () => {
+    const world = { spaces: [HOME], members: [SAM, ALEX], invitations: [] as PendingSpaceInvitation[] };
+    const operations = ownerOperations(world, {
+      listExports: vi.fn(async () => [makeExport()]),
+      transferOwnership: vi.fn(async () => {
+        world.spaces = [{ ...HOME, role: "editor" }];
+      }),
+    });
+    renderPage(operations);
+    const section = await exportSection("Home");
+    await section.findByRole("link", { name: "Download" });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Make Alex Example the owner" }));
+    await userEvent.click(screen.getByRole("button", { name: "Transfer ownership" }));
+
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Data export" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("link", { name: "Download" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Home" })).toBeInTheDocument();
   });
 });

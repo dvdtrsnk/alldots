@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { escapeIdentifier, type Pool } from "pg";
-import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { escapeIdentifier, type Pool, type PoolClient } from "pg";
+import { currentTenantScope, runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { patchAppPreferences } from "../appPreferences/appPreferencesStore.js";
+import { insertAgentRunEvent } from "../agentRuns/agentRunEventsStore.js";
 import { createAgentRun } from "../agentRuns/agentRunsStore.js";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createSession } from "../auth/sessionsStore.js";
@@ -14,10 +16,15 @@ import { insertActiveSpaceEventBinding } from "../calendar/calendarBindingStore.
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { raiseProblem } from "../semp/sempProblemsStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
+import { getDecryptedCredential, storeCredential } from "../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { runSeed } from "../db/runSeed.js";
 import { mutateDocWithClient } from "../docs/docPersistence.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
+import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
+import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
+import { createPendingApprovalRequest, decideApprovalRequest } from "../mcp/approvalRequestsStore.js";
+import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
 import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
@@ -25,6 +32,7 @@ import { patchNotificationPreferences } from "../notifications/notificationPrefe
 import { writeNotification } from "../notifications/notify.js";
 import { claimPushDeliveryTargets } from "../push/pushDeliveriesStore.js";
 import { registerPushSubscription } from "../push/pushSubscriptionActions.js";
+import { publishWithChangeLog } from "../sync/syncChangeLog.js";
 import { LastAdminError, suspendAccount } from "../tenancy/accountsAdminStore.js";
 import {
   deleteAccountAsAdmin,
@@ -48,6 +56,13 @@ import {
 } from "../tenancy/spaceInvitations.js";
 import { leaveSpace, removeSpaceMember, transferSpaceOwnership } from "../tenancy/spaceMembers.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { handleTenantExportExpirySweepTask } from "../tenancy/tenantExportJob.js";
+import {
+  listTenantExports,
+  markTenantExportReady,
+  markTenantExportRunning,
+  requestTenantExport,
+} from "../tenancy/tenantExportsStore.js";
 import { handleTenantPurgeTask, replayTenantDeletions, type TenantPurgeDirs } from "../tenancy/tenantPurgeJob.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -293,17 +308,23 @@ async function unfinishedSpace(owner: Member, step: keyof typeof CREATION_STEPS)
   return spaceId;
 }
 
-/** The public tables with a row that contains the text, whoever owns the row. */
-async function tablesContaining(text: string): Promise<string[]> {
+/** The public tables with a row that contains the text, whoever owns the row, or only the space's tenant tables. */
+async function tablesContaining(text: string, spaceId?: string): Promise<string[]> {
   const { rows: tables } = await adminPool.query<{ relname: string }>(
     `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition ORDER BY 1`,
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+        AND ($1::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped))
+      ORDER BY 1`,
+    [spaceId ?? null],
   );
   const containing: string[] = [];
   for (const { relname } of tables) {
-    const n = await scalar(`SELECT count(*) AS n FROM ${escapeIdentifier(relname)} t WHERE strpos(t::text, $1) > 0`, [
-      text,
-    ]);
+    const inSpace = spaceId === undefined ? "" : " AND tenant_id = $2";
+    const n = await scalar(
+      `SELECT count(*) AS n FROM ${escapeIdentifier(relname)} t WHERE strpos(t::text, $1) > 0${inSpace}`,
+      spaceId === undefined ? [text] : [text, spaceId],
+    );
     if (n > 0) containing.push(relname);
   }
   return containing;
@@ -981,6 +1002,140 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(docs).toEqual([{ last_edited_by: "user", last_edited_by_user: null }]);
     });
 
+    it("names a purged former owner in no row of the space but what records the work of its agents", async () => {
+      const formerOwner = await newMember();
+      const owner = await newMember();
+      const spaceId = await newSpace(formerOwner, "Family");
+      await join_(spaceId, owner);
+      const inSpace = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+        runInTenant(spaceId, () => withTransaction(pool, fn));
+      const storageKey = `${spaceId}/exports/ready.zip`;
+      const exportIds = await inSpace(async (client) => {
+        const ready = await requestTenantExport(client, formerOwner.userId);
+        await markTenantExportRunning(client, ready.export.id);
+        await markTenantExportReady(client, ready.export.id, { storageKey, byteSize: 1 });
+        const pending = await requestTenantExport(client, formerOwner.userId);
+        return { ready: ready.export.id, pending: pending.export.id };
+      });
+      await inSpace(async (client) => {
+        for (const member of [formerOwner, owner]) {
+          await runIdempotent(
+            client,
+            {
+              tenantScope: currentTenantScope(),
+              userId: member.userId,
+              key: "key",
+              route: "POST /x",
+              requestHash: "h",
+            },
+            () => Promise.resolve({ status: 201, body: {} }),
+          );
+          await publishWithChangeLog(client, "probe", "{}", { recipientUserId: member.userId });
+          const servers = await getDatabaseByModuleId(client, MCP_SERVERS_MODULE_ID);
+          const server = await createItemWithClient(client, { databaseId: servers!.id, properties: { name: "Tools" } });
+          await storeCredential(client, { itemId: server.id, credentialType: "api_key", plaintext: "secret" });
+          await getDecryptedCredential(client, {
+            itemId: server.id,
+            actorType: "user",
+            actorId: member.userId,
+            purpose: "test_connection",
+          });
+        }
+        const run = await createAgentRun(client, {
+          triggeredBy: "user",
+          task: "Summarise",
+          userId: formerOwner.userId,
+        });
+        const request = await createPendingApprovalRequest(client, {
+          agentRunId: run.id,
+          toolName: "tool",
+          riskClass: "unclassified",
+          payload: {
+            operationName: "item.delete",
+            canonicalInput: {},
+            actor: { runId: run.id, agentProjectItemId: randomUUID(), userId: formerOwner.userId },
+            resourceSnapshot: { kind: "test", resourceId: "test", sha256: null },
+          },
+          resourceSnapshot: { kind: "test", resourceId: "test", sha256: null },
+        });
+        await decideApprovalRequest(client, request.id, "rejected", formerOwner.userId);
+        await insertAgentRunEvent(client, run.id, "tool_result", { output: { createdBy: formerOwner.userId } });
+      });
+      await asSystem(() =>
+        transferSpaceOwnership(pool, { spaceId, actorUserId: formerOwner.userId, newOwnerUserId: owner.userId }),
+      );
+      expect(await tablesContaining(formerOwner.userId, spaceId)).toEqual(
+        expect.arrayContaining(["credential_access_log", "idempotent_responses", "sync_changes", "tenant_exports"]),
+      );
+
+      await deleteWithPassword(formerOwner);
+      await purge();
+
+      expect(await userExists(formerOwner)).toBe(false);
+      // Kept: the actor in the payload of a decided approval request, and an item a tool returned to a run as it was then.
+      expect(await tablesContaining(formerOwner.userId, spaceId)).toEqual(["agent_run_events", "approval_requests"]);
+      // Both rows stay for the sweep, which finds the files by them, and nobody is shown them.
+      const { rows: exports } = await adminPool.query<Record<string, unknown>>(
+        `SELECT id, status, requested_by, storage_key, expires_at <= now() AS expired
+           FROM tenant_exports WHERE tenant_id = $1 ORDER BY status`,
+        [spaceId],
+      );
+      expect(exports).toEqual([
+        { id: exportIds.pending, status: "failed", requested_by: owner.userId, storage_key: null, expired: true },
+        { id: exportIds.ready, status: "ready", requested_by: owner.userId, storage_key: storageKey, expired: true },
+      ]);
+      expect(await inSpace((client) => listTenantExports(client, owner.userId))).toEqual([]);
+      const countOf = (table: string, column: string): Promise<number> =>
+        scalar(
+          `SELECT count(*) AS n FROM ${escapeIdentifier(table)}
+            WHERE tenant_id = $1 AND ${escapeIdentifier(column)}::text = $2`,
+          [spaceId, owner.userId],
+        );
+      expect(await countOf("idempotent_responses", "user_id")).toBe(1);
+      expect(await countOf("sync_changes", "user_id")).toBe(1);
+      expect(await countOf("credential_access_log", "actor_id")).toBe(1);
+      expect(
+        await scalar("SELECT count(*) AS n FROM credential_access_log WHERE tenant_id = $1 AND actor_id IS NULL", [
+          spaceId,
+        ]),
+      ).toBe(1);
+    });
+
+    it("leaves the file of a dead worker's export to the sweep when its former owner is purged first", async () => {
+      const formerOwner = await newMember();
+      const owner = await newMember();
+      const spaceId = await newSpace(formerOwner, "Family");
+      await join_(spaceId, owner);
+      const inSpace = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+        runInTenant(spaceId, () => withTransaction(pool, fn));
+      const exportId = await inSpace(async (client) => {
+        const { export: running } = await requestTenantExport(client, formerOwner.userId);
+        await markTenantExportRunning(client, running.id);
+        return running.id;
+      });
+      const partial = join(dirs.files, spaceId, "exports", `${exportId}.zip`);
+      mkdirSync(dirname(partial), { recursive: true });
+      writeFileSync(partial, "partial");
+      const exportCount = (): Promise<number> =>
+        scalar("SELECT count(*) AS n FROM tenant_exports WHERE tenant_id = $1", [spaceId]);
+
+      await asSystem(() =>
+        transferSpaceOwnership(pool, { spaceId, actorUserId: formerOwner.userId, newOwnerUserId: owner.userId }),
+      );
+      await deleteWithPassword(formerOwner);
+      await purge();
+
+      expect(await userExists(formerOwner)).toBe(false);
+      expect(existsSync(partial)).toBe(true);
+      expect(await exportCount()).toBe(1);
+      expect(await inSpace((client) => listTenantExports(client, owner.userId))).toEqual([]);
+
+      await handleTenantExportExpirySweepTask(pool, new LocalFsBlobStorageWriter(dirs.files));
+
+      expect(existsSync(partial)).toBe(false);
+      expect(await exportCount()).toBe(0);
+    });
+
     it("purges the space being deleted before the personal tenant of its member", async () => {
       const owner = await newMember();
       const member = await newMember();
@@ -1087,7 +1242,7 @@ describe("deleting spaces and the accounts of their members", () => {
     // Named after the space's owner: agent_runs.actor_user_id, project_agent_guidance.owner_user_id,
     // space_invitations.invited_by. Cleared: approval_requests.decided_by, agent_guidance_drift_findings.resolved_by.
     // Cleared: docs.last_edited_by_user, items.created_by, items.last_edited_by.
-    // Written only in a personal tenant: tenant_exports.requested_by.
+    // Named after the space's owner and expired, so the sweep deletes row and file: tenant_exports.requested_by.
     expect(rows.map((row) => row.key)).toEqual([
       "agent_guidance_drift_findings.resolved_by",
       "agent_runs.actor_user_id",
@@ -1107,5 +1262,74 @@ describe("deleting spaces and the accounts of their members", () => {
       "space_invitations.invited_by",
       "tenant_exports.requested_by",
     ]);
+  });
+
+  describe("columns that name a user without a key to tenant_memberships", () => {
+    /** The values of the user that `detachUsersFromSpaces` deletes or clears. */
+    const NAMES_A_USER = [
+      "credential_access_log.actor_id", // Cleared.
+      "idempotent_responses.user_id", // Deleted.
+      "sync_changes.user_id", // Deleted.
+    ];
+    /** A writer kind, a module, a process, an item, a time or a flag, never a user. */
+    const NAMES_NO_USER = [
+      "agent_runs.triggered_by",
+      "approval_requests.requested_at",
+      "calendar_account_sync_state.manual_sync_requested_at",
+      "credential_access_log.actor_type",
+      "databases.owner_module_id",
+      "databases.owner_project_item_id",
+      "doc_history_updates.created_by",
+      "doc_snapshot_history.created_by",
+      "doc_updates.created_by",
+      "docs.last_edited_by",
+      "mail_account_sync_state.pass_rerun_requested",
+      "mail_drafts.created_by",
+      "mail_drafts.last_edited_by",
+      "properties.owner",
+      "properties.owner_process",
+      "semp_messages.replaced_by_message_id",
+      "transcript_action_item_states.owner_person_id",
+      "value_links.broken_by",
+      "views.created_by",
+      "views.creator_project_item_id",
+      "views.owner_module_id",
+    ];
+
+    /** Found by the words of the column's name, so a user id under another name is not seen. */
+    async function unkeyedUserColumns(): Promise<string[]> {
+      const { rows } = await adminPool.query<{ name: string }>(
+        `SELECT c.relname || '.' || a.attname AS name
+           FROM pg_class c
+           JOIN pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+          WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
+            AND obj_description(c.oid, 'pg_class') = 'alldots:tenancy=tenant'
+            AND a.attname ~ '(^|_)(user|actor|member|person|owner|creator|author|requester|requested|assignee|recipient|sender|by)(_|$)'
+            AND NOT EXISTS (
+              SELECT 1 FROM pg_constraint k
+               WHERE k.conrelid = c.oid AND k.contype = 'f' AND a.attnum = ANY (k.conkey)
+                 AND k.confrelid = 'public.tenant_memberships'::regclass)`,
+      );
+      return rows.map((row) => row.name).sort();
+    }
+
+    // Outside the columns ids stay in recorded documents: the payload and the result of a decided approval request, the
+    // steps of a run, and the stored responses of other members until they are swept.
+    it("are each classified", async () => {
+      expect(await unkeyedUserColumns()).toEqual([...NAMES_A_USER, ...NAMES_NO_USER].sort());
+    });
+
+    it("name a new column until it is classified", async () => {
+      await adminPool.query("ALTER TABLE docs ADD COLUMN probe_user_id uuid");
+      try {
+        const classified = [...NAMES_A_USER, ...NAMES_NO_USER];
+        expect((await unkeyedUserColumns()).filter((name) => !classified.includes(name))).toEqual([
+          "docs.probe_user_id",
+        ]);
+      } finally {
+        await adminPool.query("ALTER TABLE docs DROP COLUMN probe_user_id");
+      }
+    });
   });
 });

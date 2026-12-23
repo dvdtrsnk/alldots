@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { ErrorState, LoadingState } from "../../components/StateViews.js";
 import { useLocale, useTranslate } from "../../i18n/index.js";
 import { formatDateTime } from "../../i18n/format.js";
@@ -13,6 +13,8 @@ import {
   type SpaceOperations,
   type SpaceProfilePatch,
 } from "../../api/spaceOperations.js";
+import type { TenantExportOperations } from "../../api/accountOperations.js";
+import { ExportSection } from "../account/ExportSection.js";
 import { CalendarFeedSection } from "./CalendarFeedSection.js";
 import { ConfirmButton } from "./ConfirmButton.js";
 import { spaceFailureMessage } from "./spaceFailureMessage.js";
@@ -32,8 +34,8 @@ interface Feedback {
 }
 
 /**
- * One space as the caller sees it. The owner edits the profile, invites, manages the members and
- * deletes the space; any other member reads the profile and the members and can leave. Every member
+ * One space as the caller sees it. The owner edits the profile, invites, manages the members,
+ * exports and deletes the space; any other member reads the profile and the members and can leave. Every member
  * keeps their own calendar feed link.
  */
 export function SpaceDetail({
@@ -55,6 +57,14 @@ export function SpaceDetail({
   const invitations = useRefreshableResource(
     () => (isOwner ? operations.listInvitations(space.id) : Promise.resolve([])),
     [operations, space.id, isOwner],
+  );
+  const exports = useMemo<TenantExportOperations>(
+    () => ({
+      listExports: () => operations.listExports(space.id),
+      requestExport: () => operations.requestExport(space.id),
+      exportDownloadUrl: (exportId) => operations.exportDownloadUrl(space.id, exportId),
+    }),
+    [operations, space.id],
   );
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -134,6 +144,12 @@ export function SpaceDetail({
             operations={operations}
             busy={busy}
             write={write}
+          />
+          <ExportSection
+            operations={exports}
+            heading="h3"
+            description={t("spaces.exports.description")}
+            requestFailureMessage={(error) => spaceFailureMessage(error, t)}
           />
           <DeleteSection space={space} operations={operations} busy={busy} write={write} />
         </>

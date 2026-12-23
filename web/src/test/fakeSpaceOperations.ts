@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import type { TenantExport } from "../api/accountOperations.js";
 import type {
   OwnSpaceInvitation,
   PendingSpaceInvitation,
@@ -54,6 +55,18 @@ export function makeOwnInvitation(overrides: Partial<OwnSpaceInvitation> = {}): 
   };
 }
 
+export function makeExport(overrides: Partial<TenantExport> = {}): TenantExport {
+  return {
+    id: "export-1",
+    status: "ready",
+    createdAt: "2026-10-18T10:00:00.000Z",
+    completedAt: "2026-10-18T10:05:00.000Z",
+    expiresAt: "2026-10-25T10:05:00.000Z",
+    byteSize: 2048,
+    ...overrides,
+  };
+}
+
 /** Every call resolves with an empty answer unless a test overrides it. */
 export function makeSpaceOperations(overrides: Partial<SpaceOperations> = {}): SpaceOperations {
   return {
@@ -78,6 +91,11 @@ export function makeSpaceOperations(overrides: Partial<SpaceOperations> = {}): S
       createdAt: "2026-12-10T08:00:00.000Z",
     })),
     revokeFeedLink: vi.fn(async () => undefined),
+    listExports: vi.fn(async (): Promise<TenantExport[]> => []),
+    requestExport: vi.fn(async () => makeExport({ status: "pending" })),
+    exportDownloadUrl: vi.fn(
+      (spaceId: string, exportId: string) => `/api/spaces/${spaceId}/api/account/exports/${exportId}/download`,
+    ),
     ...overrides,
   };
 }

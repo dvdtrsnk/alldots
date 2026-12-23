@@ -259,6 +259,8 @@ export const en = {
   "admin.accounts.deleteCancel": "Cancel",
   "admin.accounts.action.pending": "Saving…",
   "admin.accounts.lastAdmin": "At least one active admin must remain",
+  "admin.accounts.spaceOwnershipPending":
+    "This account owns a space with other active members, so it cannot be deleted. Its owner must first transfer or delete the space (a suspended account has to be reactivated for that), or the other members must leave.",
   "admin.accounts.actionFailed": "The change failed: {message}",
   "admin.invites.title": "Invitations",
   "admin.invites.email": "Email",
@@ -300,7 +302,7 @@ export const en = {
   "account.link": "Account",
   "account.exports.title": "Data export",
   "account.exports.description":
-    "Request an archive of all your data. It is ready for download for 7 days after it is created.",
+    "Request an archive of the data of your account. The content of shared spaces is not in it, not even your own notes there. The archive is ready for download for 7 days after it is created.",
   "account.exports.request": "Request export",
   "account.exports.refresh": "Refresh",
   "account.exports.requestFailed": "The export could not be requested: {message}",
@@ -314,7 +316,15 @@ export const en = {
   "account.exports.expiresAt": "Expires {when}",
   "account.delete.title": "Delete account",
   "account.delete.warning":
-    "Deleting your account is permanent. It signs you out on every device and removes all your data.",
+    "Deleting your account is permanent. It signs you out on every device and removes your account with everything you have outside shared spaces.",
+  "account.delete.spaces.alone": "These spaces of yours have no other active member and are deleted with your account:",
+  "account.delete.spaces.shared":
+    "These spaces of yours have other active members. Transfer their ownership or delete them first, the account cannot be deleted before that:",
+  "account.delete.spaces.aloneUnnamed":
+    "Spaces you own that have no other active member are deleted with your account.",
+  "account.delete.spaces.sharedUnnamed":
+    "If you own a space that has other active members, transfer its ownership or delete it first. The account cannot be deleted before that.",
+  "account.delete.spaces.joined": "What you wrote in other people's spaces stays there without your name.",
   "account.delete.password": "Password",
   "account.delete.submit": "Delete my account",
   "account.delete.wrongPassword": "The password is incorrect. Enter it again.",
@@ -358,6 +368,8 @@ export const en = {
   "spaces.invitations.empty": "No pending invitations",
   "spaces.invitations.entry": "{email}, {role}, expires {when}",
   "spaces.invitations.revoke": "Revoke the invitation for {email}",
+  "spaces.exports.description":
+    "Request an archive of this space: its shared content and files, the list of its members and your own private notes, never those of other members. It is ready for download for 7 days after it is created and ends when you transfer the ownership.",
   "spaces.delete.title": "Delete space",
   "spaces.delete.warning": "Deleting the space removes it for all its members. Type its name to confirm.",
   "spaces.delete.name": "Type {name} to confirm",
@@ -674,6 +686,8 @@ export const cs: Messages = {
   "admin.accounts.deleteCancel": "Zrušit",
   "admin.accounts.action.pending": "Ukládání…",
   "admin.accounts.lastAdmin": "Alespoň jeden aktivní správce musí zůstat",
+  "admin.accounts.spaceOwnershipPending":
+    "Tento účet vlastní prostor s dalšími aktivními členy, a proto ho nelze smazat. Vlastník musí prostor nejprve předat nebo smazat (pozastavený účet je k tomu potřeba obnovit), nebo ho ostatní členové musí opustit.",
   "admin.accounts.actionFailed": "Změnu se nepodařilo provést: {message}",
   "admin.invites.title": "Pozvánky",
   "admin.invites.email": "E-mail",
@@ -714,7 +728,8 @@ export const cs: Messages = {
   "admin.health.aggregates.alertingTenantChecks": "Kontroly účtů s upozorněním: {count}",
   "account.link": "Účet",
   "account.exports.title": "Export dat",
-  "account.exports.description": "Vyžádejte si archiv všech svých dat. Je ke stažení 7 dní od vytvoření.",
+  "account.exports.description":
+    "Vyžádejte si archiv dat svého účtu. Obsah sdílených prostorů v něm není, ani vaše vlastní poznámky v nich. Archiv je ke stažení 7 dní od vytvoření.",
   "account.exports.request": "Vyžádat export",
   "account.exports.refresh": "Obnovit",
   "account.exports.requestFailed": "Export nelze vyžádat: {message}",
@@ -727,7 +742,16 @@ export const cs: Messages = {
   "account.exports.download": "Stáhnout",
   "account.exports.expiresAt": "Vyprší {when}",
   "account.delete.title": "Smazat účet",
-  "account.delete.warning": "Smazání účtu je trvalé. Odhlásí vás ze všech zařízení a odstraní všechna vaše data.",
+  "account.delete.warning":
+    "Smazání účtu je trvalé. Odhlásí vás ze všech zařízení a odstraní váš účet se vším, co máte mimo sdílené prostory.",
+  "account.delete.spaces.alone": "Tyto vaše prostory nemají jiného aktivního člena a smažou se s účtem:",
+  "account.delete.spaces.shared":
+    "Tyto vaše prostory mají další aktivní členy. Nejprve předejte jejich vlastnictví nebo je smažte, dřív účet smazat nejde:",
+  "account.delete.spaces.aloneUnnamed":
+    "Prostory, které vlastníte a které nemají jiného aktivního člena, se smažou s účtem.",
+  "account.delete.spaces.sharedUnnamed":
+    "Pokud vlastníte prostor s dalšími aktivními členy, nejprve předejte jeho vlastnictví nebo ho smažte. Dřív účet smazat nejde.",
+  "account.delete.spaces.joined": "Co jste napsali v prostorech jiných lidí, tam zůstane bez vašeho jména.",
   "account.delete.password": "Heslo",
   "account.delete.submit": "Smazat můj účet",
   "account.delete.wrongPassword": "Heslo není správné. Zadejte ho znovu.",
@@ -771,6 +795,8 @@ export const cs: Messages = {
   "spaces.invitations.empty": "Žádné čekající pozvánky",
   "spaces.invitations.entry": "{email}, {role}, platí do {when}",
   "spaces.invitations.revoke": "Zrušit pozvánku pro {email}",
+  "spaces.exports.description":
+    "Vyžádejte si archiv tohoto prostoru: jeho sdílený obsah a soubory, seznam členů a vaše vlastní soukromé poznámky, nikdy ne poznámky ostatních členů. Je ke stažení 7 dní od vytvoření a předáním vlastnictví zaniká.",
   "spaces.delete.title": "Smazat prostor",
   "spaces.delete.warning": "Smazáním prostor zmizí všem jeho členům. Pro potvrzení napište jeho název.",
   "spaces.delete.name": "Pro potvrzení napište {name}",

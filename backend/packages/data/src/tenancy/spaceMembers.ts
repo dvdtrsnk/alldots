@@ -18,6 +18,7 @@ import {
 } from "./membershipsStore.js";
 import { handOverSpaceAgents } from "./spaceAgentHandover.js";
 import { notifyMembershipChange } from "./spaceNotifications.js";
+import { endSpaceExports } from "./tenantExportsStore.js";
 
 /** The roles the owner hands out; `owner` changes hands only through `transferSpaceOwnership`. */
 export const GRANTABLE_SPACE_ROLES = ["editor", "viewer"] as const;
@@ -90,8 +91,8 @@ export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): 
 
 /**
  * The owner becomes an `editor` and the chosen active member the owner, who also takes over the space's agents
- * (`handOverSpaceAgents`), and the space's MCP servers lose their credentials and tool permissions
- * (`disconnectSpaceMcpServers`), in one transaction of the space.
+ * (`handOverSpaceAgents`), the space's MCP servers lose their credentials and tool permissions
+ * (`disconnectSpaceMcpServers`) and the exports of the space end (`endSpaceExports`), in one transaction of the space.
  */
 export async function transferSpaceOwnership(
   pool: Pool,
@@ -111,6 +112,8 @@ export async function transferSpaceOwnership(
       await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");
       await handOverSpaceAgents(client, { fromUserId: action.actorUserId, toUserId: action.newOwnerUserId });
       await disconnectSpaceMcpServers(client);
+      // A request for an export holds its owner's membership, so it committed before the locks above or is refused.
+      await endSpaceExports(client);
     }),
   );
   await notifyMembershipChange(pool, {

@@ -216,3 +216,12 @@ export async function readSyncChangesSince(
   }
   return { cursor, reset: false, changes: [...distinct.values()] };
 }
+
+/** Every change logged for the user alone in the tenant in scope; returns how many were deleted. */
+export async function deleteUserSyncChanges(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query(
+    "DELETE FROM sync_changes WHERE tenant_id = app_tenant_default() AND user_id = $1",
+    [userId],
+  );
+  return result.rowCount ?? 0;
+}

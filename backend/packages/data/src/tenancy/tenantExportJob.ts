@@ -3,16 +3,22 @@ import { finished } from "node:stream/promises";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import yazl from "yazl";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
-import { assertPersonalTenant } from "../auth/usersStore.js";
+import { assertPersonalTenant, getTenantKind } from "../auth/usersStore.js";
 import { tenantBlobStorageKey } from "../blobs/blobsStore.js";
 import { openBlobFromRoots } from "../blobs/openBlobFromRoots.js";
+import { spaceOwnerOnlyProperties } from "../chokePoint/hooks.js";
 import { requireSingleRow, withTransaction } from "../db/pool.js";
 import type { BlobStorageWriter } from "../mail/blobStorage.js";
+import { getSystemTimezone } from "../systemSettings.js";
 import { forEachActiveTenant } from "./forEachActiveTenant.js";
 import { logger } from "./logger.js";
+import { listSpaceMembers } from "./membershipsStore.js";
+import { SPACE_EXPORT_TABLES } from "./spaceExportTables.js";
+import { getSpaceProfile } from "./spaceProfilesStore.js";
 import {
   deleteExpiredTenantExports,
   failStaleTenantExports,
+  listFailedTenantExportIds,
   getTenantExportForUpdate,
   markTenantExportFailed,
   markTenantExportPending,
@@ -22,11 +28,14 @@ import {
 } from "./tenantExportsStore.js";
 import { errorName } from "@alldots/shared";
 
-/** Builds one tenant's export archive from the catalog-driven table set. */
+/**
+ * Builds one tenant's export archive: a personal tenant's from the catalog-driven table set, a space's from
+ * `SPACE_EXPORT_TABLES`.
+ */
 
 /**
- * Never exported: credential ciphertext, the wrapped tenant key, the exports themselves, card-action responses
- * (transient, 24 h), the sync change log (transient, 24 h), the calendar push channels, whose rows hold the secret
+ * Never exported from a personal tenant: credential ciphertext, the wrapped tenant key, the exports themselves,
+ * card-action responses (transient, 24 h), the sync change log (transient, 24 h), the calendar push channels, whose rows hold the secret
  * their webhooks are checked against, and the Sent copies waiting for their APPEND (transient; the message itself is
  * exported as its Emails item).
  */
@@ -65,6 +74,20 @@ interface ManifestTable {
   name: string;
   file: string;
   rowCount: number;
+}
+
+/** What the archive holds besides the tables' files: which tables, which of their rows, and who the ids name. */
+interface ArchiveContent {
+  /** The entries that come first, each one JSON document. */
+  documents: { name: string; read: () => Promise<unknown> }[];
+  tableNames: string[];
+  readRows: (tableName: string) => TableRows;
+}
+
+/** The `SELECT` that yields one `line` per exported row of a table. */
+interface TableRows {
+  sql: string;
+  params: unknown[];
 }
 
 /** Thrown between entries once the worker is shutting down; the handler queues the export again. */
@@ -133,7 +156,11 @@ function lazySource(produce: () => AsyncGenerator<Buffer>): Readable {
   return Readable.from(produce(), { objectMode: false });
 }
 
-async function* accountEntry(client: PoolClient): AsyncGenerator<Buffer> {
+async function* jsonEntry(read: () => Promise<unknown>): AsyncGenerator<Buffer> {
+  yield Buffer.from(JSON.stringify(await read(), null, 2));
+}
+
+async function readAccount(client: PoolClient): Promise<unknown> {
   await assertPersonalTenant(client, "tenantExportJob");
   const { rows } = await client.query<{
     email: string;
@@ -144,25 +171,18 @@ async function* accountEntry(client: PoolClient): AsyncGenerator<Buffer> {
   }>("SELECT email, display_name, locale, role, created_at FROM users WHERE tenant_id = app_current_tenant()");
   const user = rows[0];
   if (!user) throw new Error("The tenant in scope has no account to export");
-  const account = {
+  return {
     email: user.email,
     displayName: user.display_name,
     locale: user.locale,
     role: user.role,
     createdAt: user.created_at.toISOString(),
   };
-  yield Buffer.from(JSON.stringify(account, null, 2));
 }
 
 /** One `to_jsonb` line per row of the tenant in scope, through a transaction-scoped cursor. */
-async function* tableEntry(client: PoolClient, table: ManifestTable): AsyncGenerator<Buffer> {
-  // `table.name` comes from `pg_class`, not from a caller, and is quoted by `escapeIdentifier`.
-  await client.query(
-    `DECLARE tenant_export_rows NO SCROLL CURSOR FOR
-       SELECT (to_jsonb(t) - $1::text[])::text AS line FROM ${escapeIdentifier(table.name)} t
-        WHERE t.tenant_id = app_current_tenant()`,
-    [EXPORT_EXCLUDED_COLUMNS[table.name] ?? []],
-  );
+async function* tableEntry(client: PoolClient, table: ManifestTable, source: TableRows): AsyncGenerator<Buffer> {
+  await client.query(`DECLARE tenant_export_rows NO SCROLL CURSOR FOR ${source.sql}`, source.params);
   for (;;) {
     const { rows } = await client.query<{ line: string }>(`FETCH ${CURSOR_BATCH_ROWS} FROM tenant_export_rows`);
     if (rows.length === 0) break;
@@ -172,7 +192,17 @@ async function* tableEntry(client: PoolClient, table: ManifestTable): AsyncGener
   await client.query("CLOSE tenant_export_rows");
 }
 
-async function exportedTables(client: PoolClient): Promise<string[]> {
+/** Every row, without the columns of `EXPORT_EXCLUDED_COLUMNS`. */
+function everyRow(tableName: string): TableRows {
+  return {
+    // The name comes from `pg_class` or `SPACE_EXPORT_TABLES`, not from a caller, and is quoted by `escapeIdentifier`.
+    sql: `SELECT (to_jsonb(t) - $1::text[])::text AS line FROM ${escapeIdentifier(tableName)} t
+           WHERE t.tenant_id = app_current_tenant()`,
+    params: [EXPORT_EXCLUDED_COLUMNS[tableName] ?? []],
+  };
+}
+
+async function personalTables(client: PoolClient): Promise<string[]> {
   const { rows } = await client.query<{ relname: string }>(
     `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND NOT c.relispartition
@@ -181,6 +211,69 @@ async function exportedTables(client: PoolClient): Promise<string[]> {
   );
   const excluded: readonly string[] = EXPORT_EXCLUDED_TABLES;
   return rows.map((row) => row.relname).filter((name) => !excluded.includes(name));
+}
+
+async function personalContent(client: PoolClient): Promise<ArchiveContent> {
+  return {
+    documents: [{ name: "account.json", read: () => readAccount(client) }],
+    tableNames: await personalTables(client),
+    readRows: everyRow,
+  };
+}
+
+/** The keys a module withholds from the other members, by the id of each database of the space it owns. */
+async function withheldKeysByDatabase(client: PoolClient): Promise<Record<string, readonly string[]>> {
+  const registered = spaceOwnerOnlyProperties();
+  const { rows } = await client.query<{ id: string; owner_module_id: string }>(
+    "SELECT id, owner_module_id FROM databases WHERE owner_module_id = ANY($1::text[])",
+    [[...registered.keys()]],
+  );
+  return Object.fromEntries(rows.map((row) => [row.id, registered.get(row.owner_module_id) ?? []]));
+}
+
+async function readSpace(client: PoolClient): Promise<unknown> {
+  const profile = await getSpaceProfile(client);
+  if (!profile) throw new Error("The space in scope has no profile to export");
+  const { rows } = await client.query<{ created_at: Date }>(
+    "SELECT created_at FROM tenants WHERE id = app_current_tenant()",
+  );
+  return {
+    name: profile.name,
+    timezone: await getSystemTimezone(client),
+    locale: profile.locale,
+    createdAt: requireSingleRow(rows, "tenant in scope").created_at.toISOString(),
+  };
+}
+
+async function readMembers(client: PoolClient): Promise<unknown> {
+  const { rows } = await client.query<{ id: string }>("SELECT app_current_tenant()::text AS id");
+  return listSpaceMembers(client, requireSingleRow(rows, "app_current_tenant()").id);
+}
+
+/** The shared content of the space and, of the members' own values, those of the member who requested the export. */
+async function spaceContent(client: PoolClient, requestedBy: string): Promise<ArchiveContent> {
+  const withheldKeys = JSON.stringify(await withheldKeysByDatabase(client));
+  const requesterTables: readonly string[] = SPACE_EXPORT_TABLES.requesterValues;
+  return {
+    documents: [
+      { name: "space.json", read: () => readSpace(client) },
+      { name: "members.json", read: () => readMembers(client) },
+    ],
+    tableNames: [...SPACE_EXPORT_TABLES.sharedContent, ...requesterTables].sort(),
+    readRows: (tableName) => {
+      const every = everyRow(tableName);
+      if (requesterTables.includes(tableName)) {
+        return { sql: `${every.sql} AND t.user_id = $2`, params: [...every.params, requestedBy] };
+      }
+      if (tableName !== "items") return every;
+      return {
+        sql: `SELECT jsonb_set(to_jsonb(t), '{properties}', t.properties - ARRAY(
+                SELECT jsonb_array_elements_text($1::jsonb -> t.database_id::text)))::text AS line
+                FROM items t WHERE t.tenant_id = app_current_tenant()`,
+        params: [withheldKeys],
+      };
+    },
+  };
 }
 
 interface ArchiveResult {
@@ -193,13 +286,16 @@ async function writeArchive(
   client: PoolClient,
   storages: TenantExportStorages,
   exportId: string,
+  requestedBy: string,
   storageKey: string,
   signal: AbortSignal | undefined,
 ): Promise<ArchiveResult> {
   // The transaction's start time: the moment of the snapshot every entry reads.
   const { rows: clock } = await client.query<{ generated_at: Date }>("SELECT now() AS generated_at");
   const generatedAt = requireSingleRow(clock, "now()").generated_at.toISOString();
-  const tables: ManifestTable[] = (await exportedTables(client)).map((name) => ({
+  const content =
+    (await getTenantKind(client)) === "space" ? await spaceContent(client, requestedBy) : await personalContent(client);
+  const tables: ManifestTable[] = content.tableNames.map((name) => ({
     name,
     file: `tables/${name}.jsonl`,
     rowCount: 0,
@@ -211,17 +307,19 @@ async function writeArchive(
   };
 
   try {
-    checkpoint();
-    await archive.addEntry(
-      "account.json",
-      lazySource(() => accountEntry(client)),
-    );
+    for (const document of content.documents) {
+      checkpoint();
+      await archive.addEntry(
+        document.name,
+        lazySource(() => jsonEntry(document.read)),
+      );
+    }
 
     for (const table of tables) {
       checkpoint();
       await archive.addEntry(
         table.file,
-        lazySource(() => tableEntry(client, table)),
+        lazySource(() => tableEntry(client, table, content.readRows(table.name))),
       );
     }
 
@@ -286,7 +384,9 @@ async function deletePartialArchive(storage: BlobStorageWriter, exportId: string
 
 /**
  * Builds `payload.exportId` in one `repeatable_read` snapshot. On shutdown the partial archive is deleted and
- * the export requeued; on other failure it is deleted, the export marked `failed` and the error rethrown.
+ * the export requeued; on other failure it is deleted, the export marked `failed` and the error rethrown. An export
+ * that was ended while it was built (`endedMeanwhile`) loses its file and ends the job without an error, however the
+ * build came out.
  */
 export async function handleTenantExportTask(
   pool: Pool,
@@ -295,43 +395,71 @@ export async function handleTenantExportTask(
   helpers: TenantExportJobHelpers,
 ): Promise<void> {
   const { exportId } = payload;
-  const status = await withTransaction(pool, async (client) => {
+  const start = await withTransaction(pool, async (client) => {
     const row = await getTenantExportForUpdate(client, exportId);
-    if (!row || row.status !== "pending") return row?.status ?? "missing";
+    if (!row || row.status !== "pending") return { status: row?.status ?? ("missing" as const) };
     await markTenantExportRunning(client, exportId);
-    return "started";
+    return { status: "started" as const, requestedBy: row.requestedBy };
   });
-  if (status !== "started") {
-    logger.info({ exportId, status }, "Skipping a tenant export that is not pending");
+  if (start.status !== "started") {
+    logger.info({ exportId, status: start.status }, "Skipping a tenant export that is not pending");
     return;
   }
 
   let storageKey: string | undefined;
+  let stored: boolean;
   try {
     const archive = await withTransaction(
       pool,
       async (client) => {
         storageKey = await tenantBlobStorageKey(client, `exports/${exportId}.zip`);
-        return writeArchive(client, storages, exportId, storageKey, helpers.abortSignal);
+        return writeArchive(client, storages, exportId, start.requestedBy, storageKey, helpers.abortSignal);
       },
       { isolation: "repeatable_read" },
     );
-    await withTransaction(pool, (client) => markTenantExportReady(client, exportId, archive));
+    stored = await unlessEnded(pool, exportId, (client) => markTenantExportReady(client, exportId, archive));
   } catch (err) {
     if (storageKey !== undefined) await deletePartialArchive(storages.files, exportId, storageKey);
     if (err instanceof TenantExportInterruptedError) {
       await requeueInterruptedExport(pool, exportId);
       return;
     }
-    await markFailedPreservingCause(pool, exportId);
-    throw err;
+    if (await markFailedPreservingCause(pool, exportId)) throw err;
+    logger.info({ errorName: errorName(err), exportId }, "Tenant export failed after it had been ended");
+    return;
   }
+  if (stored) return;
+  if (storageKey !== undefined) await deletePartialArchive(storages.files, exportId, storageKey);
+  logger.info({ exportId }, "Tenant export was ended while it was built");
+}
+
+/**
+ * Whether an export this job marked `running` was ended by somebody else: failed by a transfer of the space or by the
+ * expiry sweep, or deleted by the sweep or with its tenant. Holds the row until the transaction ends.
+ */
+async function endedMeanwhile(client: PoolClient, exportId: string): Promise<boolean> {
+  const row = await getTenantExportForUpdate(client, exportId);
+  return row === null || row.status === "failed";
+}
+
+/** Runs `mark` in a transaction of its own unless the export was ended meanwhile; `false` when it was. */
+async function unlessEnded(
+  pool: Pool,
+  exportId: string,
+  mark: (client: PoolClient) => Promise<void>,
+): Promise<boolean> {
+  return withTransaction(pool, async (client) => {
+    if (await endedMeanwhile(client, exportId)) return false;
+    await mark(client);
+    return true;
+  });
 }
 
 /** One transaction; if it fails the export is marked `failed` so it cannot stay `running`. */
 async function requeueInterruptedExport(pool: Pool, exportId: string): Promise<void> {
+  let requeued: boolean;
   try {
-    await withTransaction(pool, async (client) => {
+    requeued = await unlessEnded(pool, exportId, async (client) => {
       await markTenantExportPending(client, exportId);
       await enqueueJob(
         client,
@@ -341,35 +469,46 @@ async function requeueInterruptedExport(pool: Pool, exportId: string): Promise<v
       );
     });
   } catch (err) {
-    await markFailedPreservingCause(pool, exportId);
-    throw err;
+    if (await markFailedPreservingCause(pool, exportId)) throw err;
+    logger.info({ errorName: errorName(err), exportId }, "Tenant export was not queued again after it had been ended");
+    return;
   }
-  logger.info({ exportId }, "Tenant export interrupted by shutdown and queued again");
+  logger.info(
+    { exportId },
+    requeued
+      ? "Tenant export interrupted by shutdown and queued again"
+      : "Tenant export interrupted by shutdown after it had been ended",
+  );
 }
 
-/** A failure to mark is logged, so the error that failed the export is the one that propagates. */
-async function markFailedPreservingCause(pool: Pool, exportId: string): Promise<void> {
+/**
+ * `false` when the export was ended meanwhile, so nothing is left to fail. A failure to mark is logged, so the error
+ * that failed the export is the one that propagates.
+ */
+async function markFailedPreservingCause(pool: Pool, exportId: string): Promise<boolean> {
   try {
-    await withTransaction(pool, (client) => markTenantExportFailed(client, exportId));
+    return await unlessEnded(pool, exportId, (client) => markTenantExportFailed(client, exportId));
   } catch (markErr) {
     logger.error({ errorName: errorName(markErr), exportId }, "Marking a tenant export failed did not succeed");
+    return true;
   }
 }
 
 /**
  * Per active tenant, fails exports left pending or running past the stale bound and deletes expired rows,
- * then the partial and expired archives after commit; storage failures are logged.
+ * then the expired archives and whatever a failed export left behind after commit; storage failures are logged.
  */
 export async function handleTenantExportExpirySweepTask(pool: Pool, filesStorage: BlobStorageWriter): Promise<void> {
   await forEachActiveTenant(pool, async (tenantId) => {
-    const { staleArchives, storageKeys } = await withTransaction(pool, async (client) => {
-      const staleArchives: { exportId: string; storageKey: string }[] = [];
-      for (const exportId of await failStaleTenantExports(client)) {
-        staleArchives.push({ exportId, storageKey: await tenantBlobStorageKey(client, `exports/${exportId}.zip`) });
+    const { failedArchives, storageKeys } = await withTransaction(pool, async (client) => {
+      await failStaleTenantExports(client);
+      const failedArchives: { exportId: string; storageKey: string }[] = [];
+      for (const exportId of await listFailedTenantExportIds(client)) {
+        failedArchives.push({ exportId, storageKey: await tenantBlobStorageKey(client, `exports/${exportId}.zip`) });
       }
-      return { staleArchives, storageKeys: await deleteExpiredTenantExports(client) };
+      return { failedArchives, storageKeys: await deleteExpiredTenantExports(client) };
     });
-    for (const { exportId, storageKey } of staleArchives) {
+    for (const { exportId, storageKey } of failedArchives) {
       await deletePartialArchive(filesStorage, exportId, storageKey);
     }
     for (const storageKey of storageKeys) {

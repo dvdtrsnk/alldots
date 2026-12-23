@@ -21,9 +21,11 @@ const tenantExportSchema = z.object({
 
 export type TenantExport = z.infer<typeof tenantExportSchema>;
 
-const exportResponseSchema = z.object({ export: tenantExportSchema });
+/** The answer of an export request, for the account and for a space alike. */
+export const exportResponseSchema = z.object({ export: tenantExportSchema });
 
-const exportsResponseSchema = z.object({ exports: z.array(tenantExportSchema) });
+/** The answer of an export list, for the account and for a space alike. */
+export const exportsResponseSchema = z.object({ exports: z.array(tenantExportSchema) });
 
 const deletingResponseSchema = z.object({ status: z.literal("deleting") });
 
@@ -55,12 +57,16 @@ export interface AccountOperationsOptions {
   fetchImpl?: typeof fetch;
 }
 
-export interface AccountOperations {
+/** The caller's exports of one tenant: their account, or a space they own. */
+export interface TenantExportOperations {
   listExports(): Promise<TenantExport[]>;
   /** Resolves the export that was created (202) or the one already pending or running (200). */
   requestExport(): Promise<TenantExport>;
   /** The URL the browser follows to download an export; it makes no request itself. */
   exportDownloadUrl(exportId: string): string;
+}
+
+export interface AccountOperations extends TenantExportOperations {
   /** Resolves once the server accepts the deletion (202); the session is revoked from then on. */
   deleteAccount(password: string): Promise<void>;
 }
