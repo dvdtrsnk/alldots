@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic behaviour test of the log filter in deploy/Caddyfile and deploy/docker/Caddyfile: the query string, the
-# Referer and X-Goog-Channel-Token headers and the token of a calendar feed address reach no line of the log, the error
-# entry of a request whose api does not answer and the entry of a redirect to HTTPS included. Also tests how
-# deploy/Caddyfile serves the association file.
+# Referer and X-Goog-Channel-Token headers and the token of a calendar feed address, however its path is spelled, reach
+# no line of the log, the error entry of a request whose api does not answer and the entry of a redirect to HTTPS
+# included. Also tests how deploy/Caddyfile serves the association file.
 set -euo pipefail
 
 readonly REPOSITORY_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -48,27 +48,51 @@ test_config deploy/docker/Caddyfile |
 readonly SUFFIX="$(head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 readonly QUERY_SECRET="QUERY-SECRET-$SUFFIX"
 readonly REFERER_SECRET="REFERER-SECRET-$SUFFIX"
-readonly FEED_SECRET="FEED-SECRET-$SUFFIX"
+# As long as a real token: 32 random bytes in base64url, 43 characters.
+readonly FEED_SECRET="$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
+if [[ "${#FEED_SECRET}" -ne 43 ]]; then
+  echo "FAIL: the feed token has ${#FEED_SECRET} characters, expected 43" >&2
+  exit 1
+fi
+# The token with its 22nd character percent-encoded; each half is a part of the token no log may hold.
+readonly FEED_SECRET_HEAD="${FEED_SECRET:0:21}"
+readonly FEED_SECRET_TAIL="${FEED_SECRET:22}"
+readonly ENCODED_FEED_SECRET="$FEED_SECRET_HEAD$(printf '%%%02X' "'${FEED_SECRET:21:1}")$FEED_SECRET_TAIL"
+readonly SPACE_ID="0b7c1f52-6a0e-4d53-9c1e-3f1f7d0c9a11"
+# Other spellings of a feed's path.
+readonly FEED_PREFIXES=(
+  "//api/calendar/feeds/"
+  "/api//calendar/feeds/"
+  "/API/calendar/feeds/"
+  "/api/spaces/$SPACE_ID/api/calendar/feeds/"
+)
 readonly CHANNEL_SECRET="CHANNEL-SECRET-$SUFFIX"
 
 # A calendar app's poll of a feed and a Google webhook, to the site on port $1.
 request_proxied_secrets() {
+  local prefix token
   curl -s -o /dev/null "http://127.0.0.1:$1/api/calendar/feeds/$FEED_SECRET?x=$QUERY_SECRET"
+  for prefix in "${FEED_PREFIXES[@]}"; do
+    for token in "$FEED_SECRET" "$ENCODED_FEED_SECRET"; do
+      curl -s -o /dev/null --path-as-is "http://127.0.0.1:$1$prefix$token?x=$QUERY_SECRET"
+    done
+  done
   curl -s -o /dev/null -X POST -H "X-Goog-Channel-Token: $CHANNEL_SECRET" \
     "http://127.0.0.1:$1/api/calendar/google/webhook"
 }
 
 assert_no_secret() {
   local secret
-  for secret in "$QUERY_SECRET" "$REFERER_SECRET" "$FEED_SECRET" "$CHANNEL_SECRET"; do
-    if grep -qF "$secret" "$1"; then
+  for secret in "$QUERY_SECRET" "$REFERER_SECRET" "$FEED_SECRET_HEAD" "$FEED_SECRET_TAIL" "$CHANNEL_SECRET"; do
+    if grep -qF -- "$secret" "$1"; then
       echo "FAIL: $secret reached the log" >&2
       exit 1
     fi
   done
 }
 
-# The log $1 holds no secret, and an access and an error entry for both proxied requests of $2 sites.
+# The log $1 holds no secret, an access and an error entry for both proxied requests of $2 sites, and the access entry
+# of each other spelling of a feed's path, sent with the token and with the encoded one, with all but the token.
 assert_log() {
   local uri
   assert_no_secret "$1"
@@ -76,6 +100,13 @@ assert_log() {
     if [[ "$(grep -F "\"uri\":\"$uri\"" "$1" | grep -c '"logger":"http.log.access')" -ne "$2" ]] ||
       [[ "$(grep -F "\"uri\":\"$uri\"" "$1" | grep -c '"logger":"http.log.error')" -ne "$2" ]]; then
       echo "FAIL: expected $2 access and $2 error entries for $uri" >&2
+      cat "$1" >&2
+      exit 1
+    fi
+  done
+  for uri in "${FEED_PREFIXES[@]}"; do
+    if [[ "$(grep -F "\"uri\":\"$uri\"" "$1" | grep -c '"logger":"http.log.access')" -ne $((2 * $2)) ]]; then
+      echo "FAIL: expected $((2 * $2)) access entries for $uri" >&2
       cat "$1" >&2
       exit 1
     fi
@@ -221,4 +252,4 @@ for file in deploy/Caddyfile deploy/docker/Caddyfile; do
   assert_no_secret "$REDIRECT_LOG_FILE"
 done
 
-echo "PASS: association file is 200 application/json, or 404 without it; the log of both Caddyfiles keeps method, path and status, and holds no query string, Referer, feed token or channel token, the redirect to HTTPS included"
+echo "PASS: association file is 200 application/json, or 404 without it; the log of both Caddyfiles keeps method, path and status, and holds no query string, Referer, feed token in any spelling of its path or channel token, the redirect to HTTPS included"

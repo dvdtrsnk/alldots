@@ -209,7 +209,7 @@ export async function listHeartbeatsByProject(
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats
      WHERE project_item_id = $1 AND ($2::text IS NULL OR origin = $2)
-     ORDER BY created_at ASC`,
+     ORDER BY created_at ASC, id ASC`,
     [projectItemId, origin],
   );
   return rows.map((row) => mapRow(row, moduleRuleKinds, { tolerateUnknownRuleKind: true }));
@@ -296,7 +296,7 @@ export async function listHeartbeatsVisibleToChatRun(
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
      WHERE ${SENSITIVE_PROJECT_HEARTBEAT_EXCLUSION} AND NOT ${closedAppModuleHeartbeatSql("h")}
-     ORDER BY h.created_at ASC`,
+     ORDER BY h.created_at ASC, h.id ASC`,
     [callingProjectItemId],
   );
   return rows.map((row) => mapRow(row, moduleRuleKinds, { tolerateUnknownRuleKind: true }));
@@ -326,7 +326,7 @@ export async function listHeartbeatsVisibleToProjectRun(
   const { rows } = await client.query<HeartbeatDbRow>(
     `SELECT ${COLUMNS} FROM project_heartbeats h
      WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}
-     ORDER BY h.created_at ASC`,
+     ORDER BY h.created_at ASC, h.id ASC`,
     [projectItemId],
   );
   return rows.map((row) => mapRow(row, moduleRuleKinds, { tolerateUnknownRuleKind: true }));

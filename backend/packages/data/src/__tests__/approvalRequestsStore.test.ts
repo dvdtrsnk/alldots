@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { RISK_CLASSES, runInTenant } from "@alldots/shared";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import {
   createTenantZeroUser,
   createRuntimeRolePool,
@@ -11,6 +11,7 @@ import {
   resetDatabase,
   withTenantTransaction,
 } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createUser as createRawUser } from "../auth/usersStore.js";
 import { createViewTypeRegistry, type ViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { seedSystem } from "../seed/seedSystem.js";
@@ -39,10 +40,10 @@ async function createUser(): Promise<string> {
   return (await createTenantZeroUser(pool)).id;
 }
 
-async function createPendingRequest(): Promise<string> {
-  const run = await createAgentRun(pool, { triggeredBy: "user", task: "test", userId: ownerId });
+async function createPendingRequest(client: Pool | PoolClient = pool): Promise<string> {
+  const run = await createAgentRun(client, { triggeredBy: "user", task: "test", userId: ownerId });
   const payload = { mcpToolRegistrationId: randomUUID(), mcpServerItemId: randomUUID(), args: { query: "hi" } };
-  const created = await createPendingApprovalRequest(pool, {
+  const created = await createPendingApprovalRequest(client, {
     agentRunId: run.id,
     toolName: "search_web",
     riskClass: "unclassified",
@@ -941,6 +942,25 @@ describe("approvalRequestsStore (issue #130)", () => {
       const ids = (await listPendingApprovalRequests(pool, ownerId)).map((request) => request.id);
 
       expect(ids).toEqual(created.slice(0, 100));
+    });
+
+    it("listPendingApprovalRequests lists and cuts requests of one moment by their id, however the rows are stored", async () => {
+      const created = await withTransaction(pool, async (client) => {
+        const ids: string[] = [];
+        for (let index = 0; index < 102; index += 1) ids.push(await createPendingRequest(client));
+        return ids;
+      });
+      const { rows } = await pool.query<{ moments: number }>(
+        "SELECT count(DISTINCT requested_at)::int AS moments FROM approval_requests",
+      );
+      expect(rows).toEqual([{ moments: 1 }]);
+
+      const { ascending, descending } = await readInBothHeapOrders(pool, ["approval_requests"], async () =>
+        (await listPendingApprovalRequests(pool, ownerId)).map((request) => request.id),
+      );
+
+      expect(ascending).toEqual([...created].sort().slice(0, 100));
+      expect(descending).toEqual(ascending);
     });
   });
 

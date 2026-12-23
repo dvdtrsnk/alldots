@@ -511,7 +511,8 @@ export async function listAgentRunsByHeartbeat(
 ): Promise<AgentRunRow[]> {
   const { rows } = await client.query<AgentRunDbRow>(
     `SELECT ${AGENT_RUN_ROW_COLUMNS}
-     FROM agent_runs WHERE heartbeat_id = $1 ORDER BY started_at DESC` + (limit !== undefined ? ` LIMIT $2` : ``),
+     FROM agent_runs WHERE heartbeat_id = $1 ORDER BY started_at DESC, id DESC` +
+      (limit !== undefined ? ` LIMIT $2` : ``),
     limit !== undefined ? [heartbeatId, limit] : [heartbeatId],
   );
   return rows.map(mapRow);

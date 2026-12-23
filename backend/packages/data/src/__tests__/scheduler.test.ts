@@ -11,12 +11,16 @@ import {
   getTestPool,
   resetDatabase,
 } from "../testSupport/testDb.js";
+import { readInBothHeapOrders } from "../testSupport/heapOrder.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { withTransaction } from "../db/pool.js";
 import {
   createHeartbeat,
   getHeartbeat,
+  listHeartbeatsByProject,
+  listHeartbeatsVisibleToChatRun,
+  listHeartbeatsVisibleToProjectRun,
   occurrenceFireJobKey,
   prepareHeartbeatOccurrenceFire,
   recomputeAllForTimezoneChange,
@@ -691,6 +695,35 @@ describe("scheduler", () => {
     // A later, independent failure (a new job) is a different transition and does insert.
     await failFinal("job-2");
     expect(await notificationKinds(heartbeat.id)).toHaveLength(2);
+  });
+
+  it.each([
+    { name: "a project's heartbeats", list: listHeartbeatsByProject },
+    { name: "the heartbeats a chat run sees", list: listHeartbeatsVisibleToChatRun },
+    { name: "the heartbeats a project run sees", list: listHeartbeatsVisibleToProjectRun },
+  ])("lists $name that one transaction created by their id, however the rows are stored", async ({ list }) => {
+    const projectItemId = await getAlldotsProjectId();
+    const created = await withTransaction(pool, async (client) => {
+      const heartbeats = [];
+      for (let index = 0; index < 5; index += 1)
+        heartbeats.push(
+          await createHeartbeat(client, { projectItemId, name: "Same", rule: EVERY_MINUTE, actionId: "noop" }),
+        );
+      return heartbeats;
+    });
+    const { rows } = await pool.query<{ moments: number }>(
+      "SELECT count(DISTINCT created_at)::int AS moments FROM project_heartbeats WHERE id = ANY($1::uuid[])",
+      [created.map((heartbeat) => heartbeat.id)],
+    );
+    expect(rows).toEqual([{ moments: 1 }]);
+
+    const { ascending, descending } = await readInBothHeapOrders(pool, ["project_heartbeats"], async () =>
+      (await list(pool, projectItemId)).map((heartbeat) => heartbeat.id),
+    );
+
+    const createdIds = created.map((heartbeat) => heartbeat.id);
+    expect(ascending.filter((id) => createdIds.includes(id))).toEqual([...createdIds].sort());
+    expect(descending).toEqual(ascending);
   });
 
   describe("fire failures before the action handler runs", () => {

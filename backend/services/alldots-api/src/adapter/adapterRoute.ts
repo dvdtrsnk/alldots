@@ -13,6 +13,7 @@ import {
   type ItemRow,
 } from "@alldots/data";
 import { authenticateRequest } from "../authHandler.js";
+import { loggablePath } from "../calendarFeedHandler.js";
 import { authenticateSpaceSession } from "./requestScope.js";
 import { databaseErrorResponse, toErrorResponseBody, statusForError } from "./errorContract.js";
 import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
@@ -170,12 +171,12 @@ export function createAdapterRequestListener(
         sendErrorResponse(res, err);
         return;
       }
-      const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+      const path = loggablePath(new URL(req.url ?? "/", "http://localhost").pathname);
       if (err instanceof DatabaseError) {
         const mapped = databaseErrorResponse(err);
         if (mapped !== null) {
           logger.warn(
-            { sqlState: err.code, constraint: err.constraint, method: req.method, path: pathname },
+            { sqlState: err.code, constraint: err.constraint, method: req.method, path },
             "Database error answered by its SQLSTATE",
           );
           sendJson(res, mapped.status, mapped.body, mapped.headers);
@@ -183,11 +184,11 @@ export function createAdapterRequestListener(
         }
       }
       if (isClientAbort(req, err)) {
-        logger.info({ method: req.method, path: pathname }, "The client closed the request before it was answered");
+        logger.info({ method: req.method, path }, "The client closed the request before it was answered");
         return;
       }
       logger.error(
-        { ...describeModuleToolFailure(err), method: req.method, path: pathname },
+        { ...describeModuleToolFailure(err), method: req.method, path },
         "Unexpected error handling request",
       );
       sendJson(res, 500, { error: { code: "internal_error" } });
