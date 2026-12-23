@@ -52,6 +52,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             problemFailure: nil,
             caret: nil,
             caretRequest: 0,
+            caretMark: .code,
             maxIndent: 3,
             readOnly: false,
             canUndo: true,
@@ -65,6 +66,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         )
         let shown = SharedNoteEditorScreenModel.state(state)
         XCTAssertEqual(shown.maxIndent, 3)
+        XCTAssertEqual(shown.caretMark, .code)
         XCTAssertTrue(shown.canUndo)
         XCTAssertFalse(shown.canRedo)
         XCTAssertEqual(shown.path, [
@@ -112,9 +114,32 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         XCTAssertEqual(replaced.start, SharedSDK.NoteEditorCaret(blockId: "a", offset: 1))
         XCTAssertEqual(replaced.end, SharedSDK.NoteEditorCaret(blockId: "b", offset: 2))
         XCTAssertEqual(replaced.blocks.map(NoteEditorBlock.init), [block])
+        let code = SharedSDK.NoteEditorBlock(
+            id: "c", type: .text, indent: 0, done: false, runs: [], pageId: nil, marker: nil, toggle: false,
+            isCode: true
+        )
+        XCTAssertTrue(NoteEditorBlock(code).isCode)
+        XCTAssertEqual(NoteEditorBlock(code).shared, code)
+        XCTAssertFalse(NoteEditorBlock(block.shared).isCode)
         XCTAssertFalse(try XCTUnwrap(actions[1] as? SharedSDK.NoteEditorActionSetRuns).appliesPrefix)
         XCTAssertTrue(actions[2] is SharedSDK.NoteEditorActionUndo)
         XCTAssertTrue(actions[3] is SharedSDK.NoteEditorActionRedo)
+    }
+
+    @MainActor
+    func testAMovedStretchReachesTheNoteWithItsPlaces() throws {
+        let block = NoteEditorBlock(id: "", type: .text, runs: [NoteEditorRun("one")])
+        let action = SharedNoteEditorScreenModel.action(.typing(.moveRange(
+            start: NoteEditorCaret(blockId: "a", offset: 1),
+            end: NoteEditorCaret(blockId: "b", offset: 2),
+            target: NoteEditorCaret(blockId: "c", offset: 3),
+            blocks: [block]
+        )))
+        let moved = try XCTUnwrap(action as? SharedSDK.NoteEditorActionMoveRange)
+        XCTAssertEqual(moved.start, SharedSDK.NoteEditorCaret(blockId: "a", offset: 1))
+        XCTAssertEqual(moved.end, SharedSDK.NoteEditorCaret(blockId: "b", offset: 2))
+        XCTAssertEqual(moved.target, SharedSDK.NoteEditorCaret(blockId: "c", offset: 3))
+        XCTAssertEqual(moved.blocks.map(NoteEditorBlock.init), [block])
     }
 
     @MainActor
@@ -173,6 +198,7 @@ final class SharedNoteEditorMappingTests: XCTestCase {
             problemFailure: nil,
             caret: nil,
             caretRequest: 0,
+            caretMark: nil,
             maxIndent: 3,
             readOnly: readOnly,
             canUndo: false,

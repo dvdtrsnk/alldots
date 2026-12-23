@@ -15,6 +15,12 @@ internal suspend fun OfflineLayer.outgoing(session: StoredSession, request: ApiR
     return store.queue.state(account)?.let { request.resolved(it.ids) } ?: request
 }
 
+/** The id the server gave what the device made as [id], or [id] itself while the server has not answered it. */
+internal suspend fun AuthenticatedApi.lastingId(id: String): String {
+    val account = session()?.let(::accountKey) ?: return id
+    return offline?.store?.queue?.state(account)?.ids?.get(id) ?: id
+}
+
 /** [this] request with every id of [ids] replaced by the server's id in its path, query, headers and body. */
 internal fun ApiRequest.resolved(ids: Map<String, String>): ApiRequest {
     if (ids.isEmpty()) return this

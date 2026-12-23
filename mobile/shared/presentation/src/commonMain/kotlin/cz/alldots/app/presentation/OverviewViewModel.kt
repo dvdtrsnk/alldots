@@ -159,7 +159,7 @@ private fun Overview.toState(
     habitCount = summary.habitCount,
     habitsScheduledToday = summary.habitsScheduledToday,
     habitsDoneToday = summary.habitsDoneToday,
-    projects = projects.map { OverviewProjectItem(it.id, it.name, it.color, it.status) },
+    projects = projects.map { OverviewProjectItem(it.id, it.name, it.color, it.status, it.closed) },
     collections = collections.map {
         OverviewCollectionItem(it.databaseId, it.ownerModuleId, it.name, it.icon, it.color)
     },

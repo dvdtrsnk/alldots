@@ -3,10 +3,14 @@ name: mobile-feature-create
 description: "The vertical-slice checklist for a new mobile screen or feature - shared types and ViewModel, CoreKit bridge, Android and Apple feature modules, app routers and destinations, copy keys in both catalogs, test identifiers, tests on every layer, architecture-policy entries - plus where files go and how to refactor a screen without changing what it does. Load this BEFORE adding a screen, feature module, tab or destination under mobile/, or moving or restructuring a screen. Triggers on: a new screen, feature or tab, :android:feature:, mobile/android/feature/, mobile/apple/Modules/Features/, include( in settings.gradle.kts, Workspace.swift, Projects/App/Project.swift, HomeViewModelFactory, HomeSDK, AppModule.kt, SceneNavigation, AppDestination, ScreenModelFactory, *ScreenFactory, *Router, *Routing, *TestTags, *Identifiers, presentation/screen/, Layers/PresentationLayer/Screens/, architecture-policy.json, git mv, a refactor. Skip only when the change adds no screen and moves no mobile file."
 ---
 
-# A mobile feature is one vertical slice, built on both platforms at once.
+# A mobile feature is one vertical slice, built on both phones at once.
 
-A feature here is the same slice on both apps: shared logic, an Android
-feature module and an Apple feature module, composed by each app. The steps
+A feature here is the same slice on Android and on the iPhone and iPad: shared
+logic, an Android feature module and an Apple feature module, composed by each app.
+The Mac app is a third app with pages of its own (`Modules/Mac/*`,
+`Projects/MacApp`): the iPhone's slice does not cover it, and it gets a page only
+when the issue's Task asks for one, over the same shared ViewModel and CoreKit
+bridge. Its steps are at the end of §1. The steps
 below follow the Home and Settings features that exist; copy the nearest one
 rather than inventing a structure.
 
@@ -123,7 +127,16 @@ Keep each step compiling before you start the next. `<Name>` is the feature
       the `sources` of `AlldotsUITests` in `Project.swift` (one file, not a
       glob), as Android's `SmokeFlowTest` walks it.
 
-**Copy and identifiers, on both platforms**
+**Mac app (`mobile/apple/Modules/Mac/<Area>/`)**, only when the Task asks for the Mac
+
+- [ ] The page in the area's module and in its `<Area>Pages`, a new
+      `MacDestination` in MacKit when none names it, and its tests over
+      `ScriptedScreenModelFactory`, as `apple-swiftui` §0 describes; a new module
+      goes everywhere §0 lists.
+- [ ] Its copy in the module's own String Catalog, `en` and `cs`; the Mac modules
+      have no Android pair (`catalogDefinesKeys` in the policy).
+
+**Copy and identifiers, on both phones**
 
 - [ ] Each new copy key exists on both platforms in the matching module
       (Android feature module and Apple feature module), Apple key dotted

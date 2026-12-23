@@ -19,7 +19,6 @@ import cz.alldots.app.data.HttpAppPreferencesRepository
 import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSleepRepository
-import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.SpaceReminderCalendar
@@ -55,6 +54,9 @@ import kotlinx.coroutines.flow.merge
  * keeps, the writes that wait in its queue included, when the server cannot answer, and [DeviceNotifications.changes]
  * emits whenever what it keeps may have changed. It attaches its sender only when no window has, and reads nothing
  * ahead. Without it every read goes to the server and nothing emits.
+ *
+ * With [offersSpaces] off, for an app that has no screens of the shared spaces, the reminders and the alarms are planned
+ * from the person's own calendar alone, because one of a space would lead nowhere.
  */
 class DevicePushSDK(
     sessionStorage: SessionStorage = InMemorySessionStorage(),
@@ -64,6 +66,7 @@ class DevicePushSDK(
     wakeStorage: WakeStorage = InMemoryWakeStorage(),
     appPreferencesStorage: AppPreferencesStorage = InMemoryAppPreferencesStorage(),
     dataDirectory: String? = null,
+    offersSpaces: Boolean = true,
 ) {
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
     private val api = AuthenticatedApi(
@@ -76,7 +79,7 @@ class DevicePushSDK(
     private val sleep = HttpSleepRepository(api)
     private val preferences = HttpAccountNotificationRepository(api)
     private val calendar = HttpCalendarRepository(api, CalendarChanges())
-    private val spacesRepository = HttpSpacesRepository(api)
+    private val spacesRepository = api.offeredSpaces(offersSpaces)
 
     /** The calendar of each space the person is an active member of, read over the space's own api. */
     private val spaceCalendars = SpaceReminderCalendars {

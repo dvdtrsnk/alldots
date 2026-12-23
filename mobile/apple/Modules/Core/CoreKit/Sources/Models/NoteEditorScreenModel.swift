@@ -78,6 +78,8 @@ public struct NoteEditorBlock: Equatable, Sendable, Identifiable {
     public var marker: NoteEditorMarker?
     /// A heading that folds the blocks under it.
     public var toggle: Bool
+    /// Whether the block is code and nothing else, a text block all of whose text has the format: Return goes on in it.
+    public var isCode: Bool
 
     public init(
         id: String,
@@ -87,7 +89,8 @@ public struct NoteEditorBlock: Equatable, Sendable, Identifiable {
         runs: [NoteEditorRun] = [],
         pageId: String? = nil,
         marker: NoteEditorMarker? = nil,
-        toggle: Bool = false
+        toggle: Bool = false,
+        isCode: Bool = false
     ) {
         self.id = id
         self.type = type
@@ -97,6 +100,7 @@ public struct NoteEditorBlock: Equatable, Sendable, Identifiable {
         self.pageId = pageId
         self.marker = marker
         self.toggle = toggle
+        self.isCode = isCode
     }
 
     public var text: String { runs.map(\.text).joined() }
@@ -153,6 +157,8 @@ public struct NoteEditorState: Equatable, Sendable {
     public var problem: NoteEditorProblem?
     public var caret: NoteEditorCaret?
     public var caretRequest: Int
+    /// The format of what is typed next where `caret` went, for a line just made code.
+    public var caretMark: NoteEditorMark?
     /// The deepest indent a block may have.
     public var maxIndent: Int
     /// The member can only read the space the page is in: the page offers no edit.
@@ -175,6 +181,7 @@ public struct NoteEditorState: Equatable, Sendable {
         problem: NoteEditorProblem? = nil,
         caret: NoteEditorCaret? = nil,
         caretRequest: Int = 0,
+        caretMark: NoteEditorMark? = nil,
         maxIndent: Int,
         readOnly: Bool = false,
         canUndo: Bool = false,
@@ -192,6 +199,7 @@ public struct NoteEditorState: Equatable, Sendable {
         self.problem = problem
         self.caret = caret
         self.caretRequest = caretRequest
+        self.caretMark = caretMark
         self.maxIndent = maxIndent
         self.readOnly = readOnly
         self.canUndo = canUndo
@@ -248,6 +256,8 @@ public enum NoteEditorTyping: Equatable, Sendable {
     /// used and their indents count from the block of `start`. The first one joins the text before the stretch and the
     /// text after it joins the last one.
     case replaceRange(start: NoteEditorCaret, end: NoteEditorCaret, blocks: [NoteEditorBlock] = [])
+    /// Moves the text `start` to `end`, which `blocks` hold as they were copied, to `target` outside of it.
+    case moveRange(start: NoteEditorCaret, end: NoteEditorCaret, target: NoteEditorCaret, blocks: [NoteEditorBlock])
     /// An empty range inside a word formats the word.
     case toggleMark(blockId: String, start: Int, end: Int, mark: NoteEditorMark)
     /// `nil` gives the stretch the default colour.

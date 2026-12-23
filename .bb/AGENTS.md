@@ -6,8 +6,8 @@ agent runtime. `backend/` is a pnpm workspace (`packages/`, `services/`),
 `web/` is React + TypeScript on Vite, and `mobile/` holds the native apps
 (placeholder screens for now): Kotlin Multiplatform in `mobile/shared/` owns
 everything from the screen ViewModels down, `mobile/android/` renders them with
-Jetpack Compose, and `mobile/apple/` is one SwiftUI codebase that builds both
-the iOS and the native macOS app (`mobile/docs/architecture.md`).
+Jetpack Compose, and `mobile/apple/` holds the SwiftUI app for iPhone and iPad and the native Mac app,
+two targets over shared core modules (`mobile/docs/architecture.md`).
 
 ## The issue is the law
 
@@ -56,6 +56,7 @@ decision and needs no document. Load `adr-conventions` for the details.
 | `state-writes` | creating, updating or deleting persisted state — items, relations, blocks, rows in any table, or a `NOTIFY` that follows one |
 | `db-migrations` | a schema change, constraint, index, or the seed |
 | `canonical-keys` | a stored key, option value, view type, or any string a user will see |
+| `brand` | the logo, app icon, name or brand colors, any public or marketing material, or the launch animation (manual: `assets/brand/README.md`) |
 | `ai-gateway` | any model call, provider SDK, or provider credential |
 | `io-hardening` | a new HTTP route, handler, WebSocket upgrade, `LISTEN` consumer, pooled-connection consumer, or any network call |
 | `error-handling` | a `catch`, an error mapping, a rollback path, or any decision about what happens on failure |
@@ -160,10 +161,12 @@ one:
   (`androidUnitTest`), and instrumented Compose tests in
   `mobile/android/app/src/androidTest/` (`connectedDebugAndroidTest`, on an
   emulator you reserved).
-- Swift XCTest bundles (`CoreKitTests`, `HomeFeatureTests`,
-  `SettingsFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
-  hosted in the app and run by the `Alldots` scheme on macOS and on a reserved
-  iOS simulator. `CoreKitTests` drive the real Kotlin ViewModels and check
+- Swift XCTest bundles (`CoreKitTests`, `<Name>FeatureTests` such as
+  `JournalFeatureTests`, `AlldotsTests`, each from its target's `Tests/`), all
+  hosted in the app and run by the `Alldots` scheme on a reserved iOS simulator; those
+  of the Mac app (`Modules/Mac/*`, `AlldotsMacTests`) run on the Mac with
+  `mobile/scripts/mac-tests`, as `CoreKitTests` and `DesignSystemTests` also do;
+  `NoteEditorTests` run only on the simulator. `CoreKitTests` drive the real Kotlin ViewModels and check
   every mapping branch of the bridges with Kotlin values; the feature tests
   use `ScriptedScreenModel`; `AlldotsTests` show the real `AppScene` in a
   window and drive its NavigatorUI stacks.

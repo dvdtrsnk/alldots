@@ -130,7 +130,7 @@ class NoteEditorViewModel internal constructor(
         }
         if (reduction.movesCaret) {
             val caret = reduction.caret?.let { NoteEditorCaret(it.blockId, it.offset) }
-            update { it.copy(caret = caret, caretRequest = it.caretRequest + 1) }
+            update { it.copy(caret = caret, caretRequest = it.caretRequest + 1, caretMark = reduction.caretMark) }
         }
         reduction.pendingMark?.let { emit(NoteEditorEffect.PendingMark(it)) }
     }
@@ -142,7 +142,7 @@ class NoteEditorViewModel internal constructor(
         val change = history.replay(back, store.blocks, newId) ?: return
         subpages.change(change.blocks, isReplay = true) { takeBack().also { showHistory() } }
         val caret = change.caret?.let { NoteEditorCaret(it.blockId, it.offset) }
-        update { it.copy(caret = caret, caretRequest = it.caretRequest + 1) }
+        update { it.copy(caret = caret, caretRequest = it.caretRequest + 1, caretMark = null) }
         showHistory()
     }
 

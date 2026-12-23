@@ -53,4 +53,25 @@ class UndoCenterTest : MainDispatcherTest() {
         assertEquals(1L, center.replays.value)
         assertEquals(listOf("undo", "rejected"), ran)
     }
+
+    @Test fun `a cleared center takes back nothing even what was being taken back`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val held: UndoWrite = {
+            gate.await()
+            RepositoryResult.Content(Unit)
+        }
+        center.record(UndoKind.EDIT_TASK, undo = write("older"), redo = write("redo"))
+        center.record(UndoKind.EDIT_TASK, undo = held, redo = write("redo"))
+        center.undo()
+        runCurrent()
+
+        center.clear()
+        gate.complete(Unit)
+        runCurrent()
+        center.undo()
+        center.redo()
+        runCurrent()
+
+        assertEquals(emptyList(), ran)
+    }
 }

@@ -4,12 +4,16 @@ import cz.alldots.app.core.FailureKind
 
 enum class OverviewPhase { LOADING, CONTENT, ERROR }
 
-/** A pinned project row; [status] is the stored key (`inProgress`, `longTerm`, `done`, `archived`). */
+/**
+ * A pinned project row; [status] is the stored key (`inProgress`, `longTerm`, `done`, `archived`), and [closed] is
+ * whether it is one of a project that is over.
+ */
 data class OverviewProjectItem(
     val id: String,
     val name: String,
     val color: String?,
     val status: String?,
+    val closed: Boolean,
 )
 
 /** A shared space of the person, listed below the rows of the personal overview. */

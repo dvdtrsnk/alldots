@@ -159,14 +159,13 @@ public enum SearchAction: Equatable, Sendable {
 
 public enum SearchEffect: Equatable, Sendable {
 
-    /// The person picked a result; the app opens what it stands for.
+    /// The person picked a result; the app opens what it stands for, for a page of the diary its `journalPage`.
     case openResult(
         type: SearchGroupType,
         itemId: String?,
         threadId: String?,
         databaseKey: String?,
-        journalType: String?,
-        journalPeriod: String?,
+        journalPage: JournalPageRef?,
         spaceId: String? = nil
     )
 }

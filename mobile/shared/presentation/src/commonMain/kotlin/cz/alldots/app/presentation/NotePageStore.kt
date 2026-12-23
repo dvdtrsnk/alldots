@@ -392,7 +392,7 @@ private fun NoteEditorState.written(saving: Boolean, at: String, solved: Boolean
 
 /** The page was read again because it changed elsewhere; editing ends. */
 internal fun NoteEditorState.reloaded() =
-    copy(problem = NoteEditorProblem.RELOADED, caret = null, caretRequest = caretRequest + 1)
+    copy(problem = NoteEditorProblem.RELOADED, caret = null, caretRequest = caretRequest + 1, caretMark = null)
 
 internal fun NoteEditorState.failed(kind: FailureKind?) =
     copy(saving = false, working = false, problem = NoteEditorProblem.FAILED, problemFailure = kind)

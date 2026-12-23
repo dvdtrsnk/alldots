@@ -77,7 +77,8 @@ public final class SharedScreenModelFactory {
             sleepAlarms: deviceServices.sleepAlarms,
             debugAlarms: deviceServices.debugAlarms,
             serverEnvironments: environments,
-            previewServerUrl: previewServerUrl
+            previewServerUrl: previewServerUrl,
+            offersSpaces: SpacesOffer.isOffered
         )
         semp = sdk.semp
         isOfWindow = false

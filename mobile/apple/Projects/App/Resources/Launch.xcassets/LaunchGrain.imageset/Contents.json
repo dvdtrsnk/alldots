@@ -1,0 +1,80 @@
+{
+  "images": [
+    {
+      "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "idiom": "universal",
+      "scale": "1x"
+    },
+    {
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "idiom": "universal",
+      "scale": "2x"
+    },
+    {
+      "filename": "LaunchGrain@3x.png",
+      "idiom": "universal",
+      "resizing": {
+        "cap-insets": {
+          "bottom": 0,
+          "left": 0,
+          "right": 0,
+          "top": 0
+        },
+        "center": {
+          "height": 576,
+          "mode": "tile",
+          "width": 576
+        },
+        "mode": "9-part"
+      },
+      "scale": "3x"
+    },
+    {
+      "appearances": [
+        {
+          "appearance": "luminosity",
+          "value": "dark"
+        }
+      ],
+      "filename": "LaunchGrainDark@3x.png",
+      "idiom": "universal",
+      "resizing": {
+        "cap-insets": {
+          "bottom": 0,
+          "left": 0,
+          "right": 0,
+          "top": 0
+        },
+        "center": {
+          "height": 576,
+          "mode": "tile",
+          "width": 576
+        },
+        "mode": "9-part"
+      },
+      "scale": "3x"
+    }
+  ],
+  "info": {
+    "author": "xcode",
+    "version": 1
+  }
+}

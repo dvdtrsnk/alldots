@@ -6,6 +6,7 @@ import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.ProjectContext
 import cz.alldots.app.domain.moveTargetsOf
 import cz.alldots.app.domain.pathMatches
+import cz.alldots.app.domain.toProjectNode
 
 /**
  * The sections of the all-projects list with their projects nested. Each section of [sections] (the flat sections the
@@ -90,6 +91,7 @@ private class SectionNesting(
             expanded = below.isNotEmpty() && (dimmed || id in expanded),
             dimmed = dimmed,
             hasParent = tree.parentOf(id) != null,
+            closed = item.toProjectNode(database).closed,
         )
     }
 

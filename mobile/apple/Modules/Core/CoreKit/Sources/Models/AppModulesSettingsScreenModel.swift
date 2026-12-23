@@ -37,15 +37,19 @@ public struct AppModulesSettingsState: Equatable, Sendable {
     public var phase: AppModulesSettingsPhase
     public var failure: FailureKind?
     public var modules: [AppModuleSwitch]
+    /// Whether a switch is being written.
+    public var saving: Bool
 
     public init(
         phase: AppModulesSettingsPhase = .loading,
         failure: FailureKind? = nil,
-        modules: [AppModuleSwitch] = []
+        modules: [AppModuleSwitch] = [],
+        saving: Bool = false
     ) {
         self.phase = phase
         self.failure = failure
         self.modules = modules
+        self.saving = saving
     }
 }
 

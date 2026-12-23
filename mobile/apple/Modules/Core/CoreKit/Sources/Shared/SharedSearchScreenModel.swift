@@ -105,8 +105,7 @@ extension SharedSearchScreenModel {
                 itemId: result.itemId,
                 threadId: result.threadId,
                 databaseKey: result.databaseKey,
-                journalType: result.journalType,
-                journalPeriod: result.journalPeriod,
+                journalPage: result.journalPage.map(JournalPageRef.init),
                 spaceId: result.spaceId
             )
         }

@@ -191,6 +191,21 @@ describe("ARCH-APPLE", () => {
     }
   });
 
+  it("allows AppKit in the modules of the Mac app, and fails an import of a module its target does not list", () => {
+    const root = copyOfTree();
+    const shell = "apple/Modules/Mac/MacShell/Sources";
+    write(root, `${shell}/AppKitProbe.swift`, "import AppKit\nimport MacKit\n");
+    assertViolations(root, []);
+    write(root, `${shell}/AreaProbe.swift`, "import MacNotes\n");
+    assertViolations(root, ["ARCH-APPLE"], /MacShell imports MacNotes, which apple.targets.MacShell.allowed does not list/);
+  });
+
+  it("fails an import that the Mac app may not use in a file it compiles from the iPhone app", () => {
+    const root = copyOfTree();
+    replace(root, "apple/Projects/App/Sources/UndoBridge.swift", "import CoreKit\n", "import CoreKit\nimport NavigatorUI\n");
+    assertViolations(root, ["ARCH-APPLE"], /AlldotsMac imports NavigatorUI, which apple.targets.AlldotsMac.allowed does not list/);
+  });
+
   it("fails a project dependency the policy does not allow", () => {
     const root = copyOfTree();
     replace(root, `${AUTH_MODULE}/Project.swift`, '.project(target: "DesignSystem", path: "../../Core/DesignSystem"),', '.project(target: "DesignSystem", path: "../../Core/DesignSystem"),\n                .project(target: "Dependencies", path: "../../Core/Dependencies"),');
@@ -225,7 +240,7 @@ describe("ARCH-APPLE", () => {
 
   it("fails a declared target without a policy entry", () => {
     const root = copyOfTree();
-    replace(root, "apple/Modules/Core/DesignSystem/Project.swift", 'AlldotsProject.tests("DesignSystemTests", for: "DesignSystem"),', 'AlldotsProject.tests("DesignSystemTests", for: "DesignSystem"),\n        AlldotsProject.tests("ProbeTests", for: "DesignSystem"),');
+    replace(root, "apple/Modules/Core/DesignSystem/Project.swift", 'AlldotsProject.tests("DesignSystemTests", for: "DesignSystem", platform: .all),', 'AlldotsProject.tests("DesignSystemTests", for: "DesignSystem", platform: .all),\n        AlldotsProject.tests("ProbeTests", for: "DesignSystem"),');
     assertViolations(root, ["ARCH-APPLE"], /declares target ProbeTests, which has no entry in apple.targets/);
   });
 
@@ -305,8 +320,8 @@ describe("ARCH-APPLE", () => {
 
   it("fails an appUnderTest that apple.targets does not list, and the dependency it would have allowed", () => {
     const root = copyOfTree();
-    editPolicy(root, (policy) => (policy.apple.targets.AlldotsUITests.appUnderTest = "AlldotsMac"));
-    assertViolations(root, ["ARCH-APPLE"], /apple.targets.AlldotsUITests.appUnderTest is "AlldotsMac", which apple.targets does not list/, /AlldotsUITests depends on Alldots, which apple.targets.AlldotsUITests.allowed does not list/, /AlldotsUITests does not depend on AlldotsMac/);
+    editPolicy(root, (policy) => (policy.apple.targets.AlldotsUITests.appUnderTest = "AlldotsWatch"));
+    assertViolations(root, ["ARCH-APPLE"], /apple.targets.AlldotsUITests.appUnderTest is "AlldotsWatch", which apple.targets does not list/, /AlldotsUITests depends on Alldots, which apple.targets.AlldotsUITests.allowed does not list/, /AlldotsUITests does not depend on AlldotsWatch/);
   });
 
   it("fails a dependency name it cannot resolve to a string", () => {
@@ -570,6 +585,19 @@ describe("COPY-PARITY", () => {
     assertViolations(root, ["COPY-PARITY"], /AuthFeature lacks the key login.unknown/);
   });
 
+  it("takes the keys of a Mac module from its catalog, and still wants both languages of each", () => {
+    const catalog = "apple/Modules/Mac/MacKit/Resources/Localizable.xcstrings";
+    const string = (cs) => JSON.stringify({ localizations: {
+      en: { stringUnit: { state: "translated", value: "Probe" } }, cs: { stringUnit: { state: "translated", value: cs } },
+    } });
+    const root = copyOfTree();
+    replace(root, catalog, '"strings" : {', `"strings" : {\n    "probe.key" : ${string("Sonda")},`);
+    assertViolations(root, []);
+    const other = copyOfTree();
+    replace(other, catalog, '"strings" : {', `"strings" : {\n    "probe.key" : ${string("")},`);
+    assertViolations(other, ["COPY-PARITY"], /probe.key has no translated, non-empty Czech \(cs\) value/);
+  });
+
   it("fails an Android string that is not a copy key of its module", () => {
     const root = copyOfTree();
     replace(root, homeValues, "</resources>", '    <string name="home_subtitle">Subtitle</string>\n</resources>');
@@ -661,11 +689,11 @@ describe("COPY-PARITY", () => {
   it("fails an Apple copy key without a translated, non-empty English value", () => {
     const root = copyOfTree();
     editJson(root, AUTH_CATALOG, (catalog) => {
-      delete catalog.strings["login.subtitle"].localizations.en;
+      delete catalog.strings["login.signIn"].localizations.en;
       catalog.strings["login.password"].localizations.en.stringUnit.value = "";
       catalog.strings["login.email"].localizations.en.stringUnit.state = "new";
     });
-    const violations = assertViolations(root, ["COPY-PARITY"], /^login.subtitle has no translated, non-empty English \(en\) value$/, /^login.password has no translated, non-empty English \(en\) value$/, /^login.email has no translated, non-empty English \(en\) value$/);
+    const violations = assertViolations(root, ["COPY-PARITY"], /^login.signIn has no translated, non-empty English \(en\) value$/, /^login.password has no translated, non-empty English \(en\) value$/, /^login.email has no translated, non-empty English \(en\) value$/);
     assert.equal(violations.length, 3);
   });
 

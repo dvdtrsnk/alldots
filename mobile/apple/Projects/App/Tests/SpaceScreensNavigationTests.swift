@@ -70,8 +70,7 @@ final class SpaceScreensNavigationTests: XCTestCase {
                 itemId: "t1",
                 threadId: nil,
                 databaseKey: nil,
-                journalType: nil,
-                journalPeriod: nil
+                journalPage: nil
             )
         )
 

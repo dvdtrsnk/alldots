@@ -32,7 +32,8 @@ public final class SharedDeviceNotifications {
                 sleepAlarmLedger: DefaultsSleepAlarmLedger(),
                 wakeStorage: DefaultsWakeStorage(),
                 appPreferencesStorage: DefaultsAppPreferencesStorage(),
-                dataDirectory: OfflineDirectory.path()
+                dataDirectory: OfflineDirectory.path(),
+                offersSpaces: SpacesOffer.isOffered
             )
         case .memory:
             SharedDeviceNotifications.memorySDK(wakeStorage: SharedSDK.InMemoryWakeStorage())
@@ -65,7 +66,8 @@ public final class SharedDeviceNotifications {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: wakeStorage,
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil
+            dataDirectory: nil,
+            offersSpaces: SpacesOffer.isOffered
         )
     }
 }

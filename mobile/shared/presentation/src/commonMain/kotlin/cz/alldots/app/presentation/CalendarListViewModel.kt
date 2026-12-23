@@ -50,7 +50,8 @@ private fun initialListState() = CalendarListState(
 /**
  * The calendars sheet: which calendars show, their colours and notifications, and adding and removing calendars.
  * Every change is written at once and the list is read again, so the sheet shows what the server has; a calendar the
- * server refuses to change is not changed here either. Deleting asks the server what it would cancel first. A change
+ * server refuses to change is not changed here either. A change made while another is written waits for it
+ * ([CalendarListWrites]). Deleting asks the server what it would cancel first. A change
  * the server reports ([serverChanges]) reads the list again unless a read or a write of the sheet is under way.
  *
  * The calendars of internet accounts are shown under their account, whose name, provider and calendar status are read
@@ -72,6 +73,10 @@ class CalendarListViewModel internal constructor(
 ) : ScreenViewModel<CalendarListState, CalendarListAction, CalendarListEffect>(initialListState()) {
     private var infos: List<CalendarInfo> = emptyList()
     private var job: Job? = null
+
+    /** Whether [job] is a write that is not answered yet, and not a read of the list. */
+    private var isWriting = false
+    private val writes = CalendarListWrites { state.value }
     private var seenRevision = changes.revision.value
 
     init {
@@ -94,26 +99,30 @@ class CalendarListViewModel internal constructor(
         when (action) {
             CalendarListAction.Retry -> load()
             CalendarListAction.Refresh -> refresh()
-            is CalendarListAction.Change -> change(action)
-            is CalendarListAction.SetAllHidden -> setAllHidden(action.hidden)
+            is CalendarListAction.Change -> writes.send { change(action) }
+            is CalendarListAction.SetAllHidden -> writes.send { setAllHidden(action.hidden) }
             is CalendarListAction.OpenDetail -> update { it.copy(detailId = action.calendarId) }
             CalendarListAction.CloseDetail -> update { it.copy(detailId = null) }
-            is CalendarListAction.Add -> add(action.name)
-            is CalendarListAction.RequestDelete -> requestDelete(action.calendarId)
+            is CalendarListAction.Add -> writes.send { add(action.name) }
+            is CalendarListAction.RequestDelete -> writes.send { requestDelete(action.calendarId) }
             CalendarListAction.ConfirmDelete -> confirmDelete()
             CalendarListAction.CancelDelete -> update { it.copy(impact = null) }
             CalendarListAction.OpenSleep -> emit(CalendarListEffect.OpenSleep)
-            CalendarListAction.DismissProblem -> update { it.copy(problem = false, problemFailure = null) }
+            CalendarListAction.DismissProblem -> {
+                update { it.copy(problem = false, problemFailure = null) }
+                writes.next()
+            }
         }
     }
 
     private fun change(action: CalendarListAction.Change) {
-        val calendar = infos.withId(action.calendarId) ?: return
+        val calendar = infos.withId(writes.idOf(action.calendarId)) ?: return
         run { edits.edit(calendar, action.toEdit(calendar)) }
     }
 
     private fun load() {
         job?.cancel()
+        isWriting = false
         if (infos.isEmpty()) update { it.copy(phase = CalendarListPhase.LOADING, failure = null) }
         job = viewModelScope.launch {
             val result = guarded { repository.calendars() }
@@ -122,6 +131,7 @@ class CalendarListViewModel internal constructor(
                 is RepositoryResult.Content -> {
                     val hasAccounts = result.value.any { it.kind == CalendarKind.ACCOUNT }
                     val known = if (hasAccounts) accounts.accountsOrNone() else null
+                    writes.follow(result.value, repository::lastingId)
                     ensureActive()
                     show(result.value, known)
                 }
@@ -137,12 +147,22 @@ class CalendarListViewModel internal constructor(
         if (job?.isActive != true) load()
     }
 
-    /** The space is gone: its calendars leave the list at once, and the list is read again without them. */
+    /**
+     * The space is gone: its calendars leave the list at once, and the list is read again without them. A write under
+     * way goes on and reads the list itself once it is answered; reading now would cancel it.
+     */
     private fun dropSpace(spaceId: String) {
         val owner = Tenant.Space(spaceId)
         if (infos.none { it.tenant == owner }) return
-        show(infos.filterNot { it.tenant == owner }, null)
-        load()
+        infos = infos.filterNot { it.tenant == owner }
+        update {
+            it.copy(
+                calendars = it.calendars.filterNot { row -> row.spaceId == spaceId },
+                spaces = it.spaces.filterNot { section -> section.id == spaceId },
+                detailId = it.detailId?.takeIf { id -> infos.withId(writes.idOf(id)) != null },
+            )
+        }
+        if (!isWriting) load()
     }
 
     private fun show(calendars: List<CalendarInfo>, known: List<InternetAccount>?) {
@@ -155,9 +175,10 @@ class CalendarListViewModel internal constructor(
                 accounts = sectionsOf(calendars, known.orEmpty()),
                 spaces = spaceSectionsOf(calendars),
                 busy = false,
-                detailId = it.detailId?.takeIf { id -> calendars.any { calendar -> calendar.id == id } },
+                detailId = it.detailId?.let(writes::idOf)?.takeIf { id -> calendars.withId(id) != null },
             )
         }
+        writes.next()
     }
 
     private fun failed(kind: FailureKind?) {
@@ -182,14 +203,19 @@ class CalendarListViewModel internal constructor(
     private fun add(name: String) {
         val used = infos.map { it.color.uppercase() }.toSet()
         val color = (CALENDAR_SWATCHES.firstOrNull { it.hex !in used } ?: CALENDAR_SWATCHES.first()).hex
-        run(then = { id -> update { it.copy(detailId = id) } }) { edits.create(name, color) }
+        val open = { id: String ->
+            writes.added(id)
+            update { it.copy(detailId = id) }
+        }
+        run(then = open) { edits.create(name, color) }
     }
 
-    private fun requestDelete(id: String) {
+    private fun requestDelete(calendarId: String) {
+        val id = writes.idOf(calendarId)
         val calendar = infos.withId(id)
         if (calendar == null || !calendar.isDeletable) return
-        job?.cancel()
-        job = viewModelScope.launch {
+        writes.asks()
+        viewModelScope.launch {
             val result = guarded { repository.cancellationImpact(id) }
             ensureActive()
             when (result) {
@@ -201,24 +227,25 @@ class CalendarListViewModel internal constructor(
                 is RepositoryResult.Failure -> failed(result.kind)
                 null -> failed(null)
             }
+            writes.answered()
         }
     }
 
     private fun confirmDelete() {
         val impact = state.value.impact ?: return
-        val calendar = infos.withId(impact.calendarId) ?: return
         update { it.copy(impact = null, detailId = null) }
-        run { edits.delete(calendar) }
+        writes.send { infos.withId(writes.idOf(impact.calendarId))?.let { run { edits.delete(it) } } }
     }
 
     /** Runs a write and reads the list again; [then] sees what the write answered, for example a new id. */
     private fun <T> run(then: (T) -> Unit = {}, operation: suspend () -> RepositoryResult<T>) {
-        if (state.value.busy) return
         update { it.copy(busy = true, problem = false, problemFailure = null) }
         job?.cancel()
+        isWriting = true
         job = viewModelScope.launch {
             val result = guarded(operation)
             ensureActive()
+            isWriting = false
             when (result) {
                 is RepositoryResult.Content -> {
                     then(result.value)

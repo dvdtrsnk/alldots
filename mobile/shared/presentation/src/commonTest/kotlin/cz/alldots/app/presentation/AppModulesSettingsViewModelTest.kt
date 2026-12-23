@@ -64,8 +64,8 @@ private fun everyModuleOn() =
         appBlocking = true,
     )
 
-private fun content(list: List<AppModuleSwitch>) =
-    AppModulesSettingsState(AppModulesSettingsPhase.CONTENT, null, list)
+private fun content(list: List<AppModuleSwitch>, saving: Boolean = false) =
+    AppModulesSettingsState(AppModulesSettingsPhase.CONTENT, null, list, saving)
 
 private class ScriptedAppModules(
     load: List<ScriptedStep<List<AppModule>>> = listOf({ RepositoryResult.Content(modules()) }),
@@ -204,7 +204,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
             runCurrent()
 
             vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
-            assertEquals(content(switches(books = true)), vm.state.value)
+            assertEquals(content(switches(books = true), saving = true), vm.state.value)
             assertTrue(repository.writes.isEmpty(), "nothing went out before the dispatcher ran")
             runCurrent()
 
@@ -258,7 +258,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
             moviesGate.complete(Unit)
             runCurrent()
-            assertEquals(content(switches(books = true, movies = true)), vm.state.value)
+            assertEquals(content(switches(books = true, movies = true), saving = true), vm.state.value)
             booksGate.complete(Unit)
             runCurrent()
 
@@ -331,7 +331,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
         vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = true))
         vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.MOVIES, enabled = false))
-        assertEquals(content(switches(books = true, movies = false)), vm.state.value)
+        assertEquals(content(switches(books = true, movies = false), saving = true), vm.state.value)
         runCurrent()
 
         assertEquals(content(switches(movies = true)), vm.state.value)
@@ -392,7 +392,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
         runCurrent()
         vm.onAction(AppModulesSettingsAction.Toggle(AppModuleKey.BOOKS, enabled = false))
         runCurrent()
-        assertEquals(content(switches(books = true)), vm.state.value)
+        assertEquals(content(switches(books = true), saving = true), vm.state.value)
         gate.complete(Unit)
         runCurrent()
 
@@ -487,7 +487,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
 
         changes.emit(Unit)
         runCurrent()
-        assertEquals(content(switches(books = true, movies = true)), vm.state.value)
+        assertEquals(content(switches(books = true, movies = true), saving = true), vm.state.value)
         gate.complete(Unit)
         runCurrent()
 
@@ -614,7 +614,7 @@ class AppModulesSettingsViewModelTest : MainDispatcherTest() {
             gate.complete(Unit)
             runCurrent()
 
-            assertEquals(content(switches(books = true)), vm.state.value)
+            assertEquals(content(switches(books = true), saving = true), vm.state.value)
             assertTrue(effects.isEmpty())
         }
 }

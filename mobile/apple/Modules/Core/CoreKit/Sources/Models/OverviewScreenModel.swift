@@ -1,18 +1,21 @@
 import Foundation
 
-/// A pinned project row. `status` is the stored key (`inProgress`, `longTerm`, `done`, `archived`).
+/// A pinned project row. `status` is the stored key (`inProgress`, `longTerm`, `done`, `archived`), and `closed` is
+/// whether it is one of a project that is over.
 public struct OverviewProject: Equatable, Sendable, Identifiable {
 
     public let id: String
     public let name: String
     public let color: String?
     public let status: String?
+    public let closed: Bool
 
-    public init(id: String, name: String, color: String?, status: String?) {
+    public init(id: String, name: String, color: String?, status: String?, closed: Bool = false) {
         self.id = id
         self.name = name
         self.color = color
         self.status = status
+        self.closed = closed
     }
 }
 

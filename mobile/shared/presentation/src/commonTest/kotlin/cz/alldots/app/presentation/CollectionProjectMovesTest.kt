@@ -321,4 +321,19 @@ class CollectionProjectMovesTest : ProjectSectionsTestBase() {
         assertEquals(before, vm.state.value)
         vm.close()
     }
+
+    @Test fun `a project that gains its first child is opened and one the person closed stays closed`() =
+        runTest(dispatcher) {
+            val vm = open()
+            vm.onAction(CollectionAction.Tree.ToggleExpanded("p1"))
+            all = everyone + treeProject("p5", "First", parentId = "p4")
+            matching = all
+
+            vm.onAction(CollectionAction.Refresh)
+            runCurrent()
+
+            assertEquals(listOf("p1@0+"), vm.layout().first().second)
+            assertEquals(listOf("p4@0-", "p5@1"), vm.layout().last().second)
+            vm.close()
+        }
 }

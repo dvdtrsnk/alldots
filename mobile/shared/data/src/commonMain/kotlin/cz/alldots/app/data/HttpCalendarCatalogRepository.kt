@@ -100,6 +100,8 @@ class HttpCalendarCatalogRepository(
     override suspend fun delete(calendarId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Delete, "/api/items/$calendarId").ignoreBody().alsoChanged()
 
+    override suspend fun lastingId(id: String): String = api.lastingId(id)
+
     private fun <T> RepositoryResult<T>.alsoChanged(): RepositoryResult<T> {
         if (this is RepositoryResult.Content) changes.changed()
         return this

@@ -17,6 +17,7 @@
 
 import { execFileSync, spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startUiTestServer, testRunnerEnvironment } from "./ui-test-server.mjs";
@@ -24,6 +25,18 @@ import { startUiTestServer, testRunnerEnvironment } from "./ui-test-server.mjs";
 const MOBILE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const APPLE = join(MOBILE, "apple");
 const REPOSITORY_PREFIX = "mobile/";
+/** The core modules both apps link. */
+const SHARED_BY_BOTH_APPS = new Set(["CoreKit", "DesignSystem", "Dependencies"]);
+
+/** `ALLDOTS_MAC_DERIVED_DATA`, or a directory of the checkout's own outside it; `mac-tests` says why and does the same. */
+export function macDerivedData(environment = process.env) {
+  return environment.ALLDOTS_MAC_DERIVED_DATA || join(homedir(), "Library/Caches/alldots/mac-derived-data", checksum(APPLE));
+}
+
+/** What `cksum` of a line prints first, as `verify` and `mac-tests` name a checkout. */
+function checksum(line) {
+  return execFileSync("cksum", { input: `${line}\n`, encoding: "utf8" }).split(" ")[0];
+}
 
 /** Paths, relative to `mobile/`, that the build itself reads: a change to one runs the whole pipeline. */
 const FULL_PIPELINE = [
@@ -53,21 +66,21 @@ export function gradleProjects(settings) {
 
 /** The Apple module a path under `apple/Modules/` belongs to, with the test bundle that tests it, or `null`. */
 export function appleModule(path) {
-  const match = /^apple\/Modules\/(Core|Features)\/(\w+)\//.exec(path);
+  const match = /^apple\/Modules\/(Core|Features|Mac)\/(\w+)\//.exec(path);
   if (!match) return null;
+  // `mac` modules belong to the Mac app alone; the core modules to both apps.
   const [, kind, name] = match;
   const target = kind === "Features" ? `${name}Feature` : name;
-  return { directory: `apple/Modules/${kind}/${name}/`, target, tests: `${target}Tests`, feature: kind === "Features" };
+  return { directory: `apple/Modules/${kind}/${name}/`, target, tests: `${target}Tests`, feature: kind === "Features", mac: kind === "Mac" };
 }
 
 /**
  * What a change needs, from its paths relative to `mobile/`: `full` with the paths that force it, or the Gradle tasks,
  * the Apple test bundles and the other work the changed modules need. `appleTestsExist(module)` says whether a module
  * has a `Tests/` folder; `exists(path)` whether a changed path is still there (a deleted file is not linted, though its
- * module is still tested); `swiftSource(path)` returns a Swift file's text, for the platform conditionals a macOS build
- * must compile.
+ * module is still tested); `macSources` are the files of the iPhone app that the Mac app compiles too.
  */
-export function planFor(paths, { projects, appleTestsExist, exists, swiftSource }) {
+export function planFor(paths, { projects, appleTestsExist, exists, macSources = new Set() }) {
   const full = paths.filter(
     (path) => FULL_PIPELINE.some((prefix) => (prefix.endsWith("/") ? path.startsWith(prefix) : path === prefix)) || path.endsWith("/Project.swift"),
   );
@@ -83,7 +96,8 @@ export function planFor(paths, { projects, appleTestsExist, exists, swiftSource 
     apple: false,
     appleTests: new Set(),
     swiftFiles: [],
-    macBuild: false,
+    mac: false,
+    macTests: new Set(),
     uiTests: false,
   };
   for (const path of paths) {
@@ -97,6 +111,7 @@ export function planFor(paths, { projects, appleTestsExist, exists, swiftSource 
       plan.androidLint.add(":android:app");
       plan.apple = true;
       plan.appleTests.add("CoreKitTests");
+      plan.mac = true;
     } else if (path.startsWith("android/")) {
       const owner = projects.find(({ directory }) => path.startsWith(directory));
       if (owner) {
@@ -105,12 +120,22 @@ export function planFor(paths, { projects, appleTestsExist, exists, swiftSource 
         if (owner.project === ":android:app" || owner.project.startsWith(":android:feature:")) plan.androidDevice = true;
       }
       plan.detekt = true;
+    } else if (path.startsWith("apple/Modules/Mac/") || path.startsWith("apple/Projects/MacApp/")) {
+      plan.mac = true;
+      if (path.endsWith(".swift") && exists(path)) plan.swiftFiles.push(path);
+      const module = appleModule(path);
+      if (!module) plan.macTests.add("AlldotsMacTests");
+      else if (appleTestsExist(module)) plan.macTests.add(module.tests);
     } else if (path.startsWith("apple/")) {
       plan.apple = true;
       if (path.endsWith(".swift") && exists(path)) plan.swiftFiles.push(path);
       const module = appleModule(path);
       if (module) {
         if (appleTestsExist(module)) plan.appleTests.add(module.tests);
+        if (SHARED_BY_BOTH_APPS.has(module.target)) {
+          plan.mac = true;
+          if (appleTestsExist(module)) plan.macTests.add(module.tests);
+        }
         if (module.feature && path.startsWith(`${module.directory}Sources/`)) plan.uiTests = true;
       } else if (path.startsWith("apple/Projects/App/UITests/")) {
         plan.uiTests = true;
@@ -118,7 +143,7 @@ export function planFor(paths, { projects, appleTestsExist, exists, swiftSource 
         plan.appleTests.add("AlldotsTests");
         plan.uiTests = true;
       }
-      if (path.endsWith(".swift") && exists(path) && /#if\s+os\(/.test(swiftSource(path))) plan.macBuild = true;
+      if ([...macSources].some((source) => path === source || path.startsWith(`${source}/`))) plan.mac = true;
     }
   }
   return plan;
@@ -148,12 +173,14 @@ export function commandsFor(plan, { iosSimulator, androidSerial }) {
   if (plan.androidDevice) {
     commands.push({ name: "Android instrumented tests", cwd: MOBILE, argv: ["./gradlew", ":android:app:connectedDebugAndroidTest"], device: "android", env: { ANDROID_SERIAL: androidSerial ?? "" } });
   }
-  if (plan.apple) {
+  if (plan.apple || plan.mac) {
     if (plan.swiftFiles.length > 0) {
       commands.push({ name: "swiftlint on the changed Swift files", cwd: APPLE, argv: ["swiftlint", "lint", "--strict", "--quiet", ...plan.swiftFiles.map((path) => relative("apple", path))], device: null });
     }
     commands.push({ name: "tuist install + generate", cwd: APPLE, argv: ["sh", "-c", "tuist install && tuist generate --no-open"], device: null });
-    const derived = ["-workspace", "Alldots.xcworkspace", "-derivedDataPath", "build/DerivedData"];
+  }
+  const derived = ["-workspace", "Alldots.xcworkspace", "-derivedDataPath", "build/DerivedData"];
+  if (plan.apple) {
     if (plan.appleTests.size > 0) {
       commands.push({
         name: `Apple tests ${[...plan.appleTests].join(" ")}`,
@@ -163,14 +190,23 @@ export function commandsFor(plan, { iosSimulator, androidSerial }) {
       });
     }
     commands.push({ name: "iOS Simulator build", cwd: APPLE, argv: ["xcodebuild", "build", ...derived, "-scheme", "Alldots", "-destination", "generic/platform=iOS Simulator", "CODE_SIGNING_ALLOWED=NO"], device: null });
-    if (plan.macBuild) {
-      commands.push({ name: "macOS build (platform conditionals changed)", cwd: APPLE, argv: ["xcodebuild", "build", ...derived, "-scheme", "Alldots", "-destination", "platform=macOS,arch=arm64", "CODE_SIGNING_ALLOWED=NO"], device: null });
-    }
     if (plan.uiTests) {
       commands.push({ name: "Apple UI tests", cwd: APPLE, argv: ["xcodebuild", "test", ...derived, "-scheme", "AlldotsUITests", "-destination", `id=${iosSimulator ?? ""}`], device: "ios", uiServer: true });
     }
   }
+  if (plan.mac) {
+    if (plan.macTests.size > 0) {
+      commands.push({ name: `Mac tests ${[...plan.macTests].join(" ")}`, cwd: APPLE, argv: ["../scripts/mac-tests", "--derived-data", macDerivedData(), ...plan.macTests], device: null });
+    } else {
+      commands.push({ name: "Mac build", cwd: APPLE, argv: ["xcodebuild", "build", "-workspace", "Alldots.xcworkspace", "-derivedDataPath", macDerivedData(), "-scheme", "AlldotsMac", "-destination", "platform=macOS,arch=arm64", "CODE_SIGNING_ALLOWED=NO"], device: null });
+    }
+  }
   return commands;
+}
+
+/** The files and folders of the iPhone app that the manifest of the Mac app takes, relative to `mobile/`. */
+export function macAppSources(manifest) {
+  return new Set([...manifest.matchAll(/"\.\.\/App\/([\w/+.-]+)"/g)].map((match) => `apple/Projects/App/${match[1]}`));
 }
 
 function git(args) {
@@ -279,7 +315,7 @@ async function main() {
     projects,
     appleTestsExist: (module) => existsSync(join(MOBILE, module.directory, "Tests")),
     exists: (path) => existsSync(join(MOBILE, path)),
-    swiftSource: (path) => readFileSync(join(MOBILE, path), "utf8"),
+    macSources: macAppSources(readFileSync(join(APPLE, "Projects/MacApp/Project.swift"), "utf8")),
   });
   const commands = commandsFor(plan, options);
   console.log(`== ${paths.length} changed path(s) under mobile/ since ${options.base}`);

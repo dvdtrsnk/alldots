@@ -99,7 +99,7 @@ data class FilterSheet(val loading: Boolean, val failure: Failed?, val groups: L
  * disclosure; [expanded] is whether they are shown now. A [dimmed] project does not match the quick filter, the search
  * or the filters, and is shown only because a project below it does; it is always open. [hasParent] is whether the
  * project lies under another one in the tree, shown in this section or not: only such a project can be put at the top
- * level.
+ * level. [closed] is whether the project is over: done or archived.
  */
 data class ProjectTreeRow(
     val row: CollectionRow,
@@ -108,6 +108,7 @@ data class ProjectTreeRow(
     val expanded: Boolean,
     val dimmed: Boolean,
     val hasParent: Boolean,
+    val closed: Boolean,
 )
 
 /** A project a project can be put under, with the names from the top level down to it ("Parent > Child"). */

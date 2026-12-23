@@ -13,7 +13,8 @@ object NoteTyping {
      * Enter at [caret]: a page block only ends editing. An empty block steps out (less indent, then text, then a new
      * text block below). At the start of a block with text an empty block goes above it. Anywhere else the block
      * splits there; the new block keeps a list's or a toggle's type and the indent, is not done, and gets the cursor. A
-     * toggle with text splits into its children instead ([NoteToggles.split]); [folded] says whether it is closed.
+     * toggle with text splits into its children instead ([NoteToggles.split]); [folded] says whether it is closed. In
+     * code ([isCode]) Enter goes on in the block with a line of its own, and at the end of an empty last line leaves it.
      */
     fun enter(blocks: List<NoteBlock>, caret: NoteCaret, newId: () -> String, folded: Boolean = false): NoteChange {
         val index = blocks.indexOfFirst { it.id == caret.blockId }
@@ -21,6 +22,7 @@ object NoteTyping {
         return when {
             block == null || block.type == PageBlockType.PAGE -> NoteChange(blocks, null)
             block.plainText.isEmpty() -> stepOut(blocks, index, newId)
+            block.isCode -> enterInCode(blocks, index, caret.offset, newId)
             caret.offset <= 0 -> {
                 val above = NoteBlock(newId(), block.nextType, block.indent)
                 NoteChange(blocks.inserting(index, above), caret.copy(offset = 0))
@@ -103,6 +105,18 @@ object NoteTyping {
         }
     }
 
+    /**
+     * Three back quotes typed as all the text of a text block make it code: they go, and what is typed next is code.
+     * `null` when [blockId] holds anything else.
+     */
+    fun startCode(blocks: List<NoteBlock>, blockId: String): NoteChange? {
+        val index = blocks.indexOfFirst { it.id == blockId }
+        val block = blocks.getOrNull(index)?.takeIf { it.type == PageBlockType.TEXT && it.plainText == CODE_FENCE }
+        return block?.let { NoteChange(blocks.replacing(index, it.copy(runs = emptyList())), NoteCaret(blockId, 0)) }
+    }
+
+    private const val CODE_FENCE = "```"
+
     private val PREFIXES: List<Pair<String, PageBlockType>> = listOf(
         "### " to PageBlockType.H3,
         "## " to PageBlockType.H2,
@@ -118,6 +132,18 @@ object NoteTyping {
         "[X] " to PageBlockType.TODO,
         "> " to PageBlockType.QUOTE,
     )
+
+    private fun enterInCode(blocks: List<NoteBlock>, index: Int, offset: Int, newId: () -> String): NoteChange {
+        val block = blocks[index]
+        val text = block.plainText
+        if (offset < text.length || !text.endsWith('\n')) {
+            val runs = NoteRuns.insert(block.runs, offset, "\n")
+            return NoteChange(blocks.replacing(index, block.copy(runs = runs)), NoteCaret(block.id, offset + 1))
+        }
+        val below = NoteBlock(newId(), PageBlockType.TEXT, block.indent)
+        val left = block.copy(runs = NoteRuns.slice(block.runs, 0, text.length - 1))
+        return NoteChange(blocks.replacing(index, left).inserting(index + 1, below), NoteCaret(below.id, 0))
+    }
 
     private fun stepOut(blocks: List<NoteBlock>, index: Int, newId: () -> String): NoteChange {
         val block = blocks[index]

@@ -91,7 +91,7 @@ val overviewSummary = OverviewSummary(9, 5, 2)
 val overviewData = Overview(
     summary = overviewSummary,
     projects = listOf(
-        OverviewProject("p2", "Půlmaraton", "#FF3B30", "inProgress", true, 2.0),
+        OverviewProject("p2", "Půlmaraton", "#FF3B30", "done", true, 2.0),
         OverviewProject("p1", "Alldots iOS", "#007AFF", "inProgress", true, 1.0),
         OverviewProject("p3", "Not pinned", null, null, false, null),
     ),
