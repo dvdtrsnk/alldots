@@ -45,7 +45,7 @@ public struct CloseOffer: Equatable, Sendable {
 /// What a project's detail shows beside its fields: its `parent` (nil for a top-level project), every project below it
 /// as `subprojects` (parents before their children), and whether its related collections count the subprojects' items
 /// as well (`includeSubprojects`; false is "Only this project"). `closeOffer` is the offer to close the subprojects
-/// too, and `closing` is true while they are being closed.
+/// too, and `closing` is true while they are being closed. `color` is the project's own.
 public struct ProjectView: Equatable, Sendable {
 
     public let parent: ProjectLine?
@@ -53,18 +53,21 @@ public struct ProjectView: Equatable, Sendable {
     public let includeSubprojects: Bool
     public let closeOffer: CloseOffer?
     public let closing: Bool
+    public let color: String?
 
     public init(
         parent: ProjectLine?,
         subprojects: [SubprojectLine],
         includeSubprojects: Bool,
         closeOffer: CloseOffer?,
-        closing: Bool
+        closing: Bool,
+        color: String? = nil
     ) {
         self.parent = parent
         self.subprojects = subprojects
         self.includeSubprojects = includeSubprojects
         self.closeOffer = closeOffer
         self.closing = closing
+        self.color = color
     }
 }

@@ -159,7 +159,8 @@ extension SempEntry {
             approvals: entry.approvals.map(SempApprovalItem.init),
             failure: entry.failure.map { SempReplyFailure(code: $0.code, message: $0.message) },
             incomplete: entry.incomplete,
-            canRegenerate: entry.canRegenerate
+            canRegenerate: entry.canRegenerate,
+            createdAt: entry.createdAt
         )
     }
 }

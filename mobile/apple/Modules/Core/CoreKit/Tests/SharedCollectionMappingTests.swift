@@ -59,6 +59,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertTrue(mapped.descending)
         XCTAssertEqual(mapped.layouts, [.list, .board])
         XCTAssertEqual(mapped.layout, .board)
+        XCTAssertEqual(mapped.table, CollectionTable(titleKey: "name", titleName: "Name", columns: [], cells: [:]))
     }
 
     @MainActor
@@ -73,7 +74,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             fileType: "PDF",
             rating: 4,
             subproject: "Child project",
-            subprojectColor: "#AF52DE"
+            subprojectColor: "#AF52DE",
+            color: "#30B0C7"
         )
         XCTAssertEqual(
             mapped.sections,
@@ -201,7 +203,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             canUpload: false,
             creating: false,
             writeFailure: nil,
-            tree: nil
+            tree: nil,
+            table: nil
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -222,7 +225,8 @@ private extension SharedCollectionMappingTests {
             fileType: "PDF",
             rating: KotlinInt(int: 4),
             subproject: "Child project",
-            subprojectColor: "#AF52DE"
+            subprojectColor: "#AF52DE",
+            color: "#30B0C7"
         )
         return SharedSDK.CollectionState(
             phase: .content,
@@ -238,15 +242,13 @@ private extension SharedCollectionMappingTests {
             search: "web",
             quickFilters: [SharedSDK.QuickFilterChip(key: "active", label: "Active")],
             selectedQuickFilter: "active",
-            sorts: [SharedSDK.SortChoice(axis: .date, name: "Date")],
-            selectedSort: .date,
-            descending: true,
+            sorts: [SharedSDK.SortChoice(axis: .date, name: "Date")], selectedSort: .date, descending: true,
             layouts: [.list, .board],
             layout: .board,
             sections: [
                 SharedSDK.CollectionSection(
-                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row], icon: nil,
-                    tree: []
+                    kind: .option, key: "inProgress", label: "In progress", color: "#007AFF", rows: [row],
+                    icon: nil, tree: []
                 )
             ],
             filterSheet: sheet(),
@@ -259,7 +261,8 @@ private extension SharedCollectionMappingTests {
             canUpload: true,
             creating: true,
             writeFailure: SharedSDK.Failed(kind: nil),
-            tree: nil
+            tree: nil,
+            table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil)
         )
     }
 
@@ -267,7 +270,7 @@ private extension SharedCollectionMappingTests {
     func treeRow(_ id: String, _ title: String) -> SharedSDK.CollectionRow {
         SharedSDK.CollectionRow(
             id: id, title: title, group: nil, date: nil, subtitle: [], fileType: nil, rating: nil,
-            subproject: nil, subprojectColor: nil
+            subproject: nil, subprojectColor: nil, color: nil
         )
     }
 
@@ -331,7 +334,8 @@ private extension SharedCollectionMappingTests {
             canUpload: false,
             creating: false,
             writeFailure: nil,
-            tree: tree
+            tree: tree,
+            table: nil
         )
     }
 

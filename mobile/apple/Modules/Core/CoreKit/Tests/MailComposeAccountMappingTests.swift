@@ -58,6 +58,12 @@ final class MailComposeAccountMappingTests: XCTestCase {
                 as? SharedSDK.MailComposeActionRemoveRecipient
         )
         XCTAssertEqual(remove.address, "p@x.cz")
+        XCTAssertNil(remove.field)
+        let removeCopy = try XCTUnwrap(
+            SharedMailComposeScreenModel.action(.removeRecipient(address: "p@x.cz", field: .blindCopy))
+                as? SharedSDK.MailComposeActionRemoveRecipient
+        )
+        XCTAssertEqual(removeCopy.field, .bcc)
         let sender = try XCTUnwrap(
             SharedMailComposeScreenModel.action(.selectSender(mailboxId: "m2"))
                 as? SharedSDK.MailComposeActionSelectSender
