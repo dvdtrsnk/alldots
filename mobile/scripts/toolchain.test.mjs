@@ -254,16 +254,16 @@ exit 1
     ["iOS Simulator", "iOS", "macOS"].map((platform) => `build ${platform === "macOS" ? "AlldotsMac" : "Alldots"} ${configuration} generic/platform=${platform} unsigned`),
   );
 
-  /** The UI test target is iOS only and outside the Alldots scheme, so verify builds it without a device. */
-  const UI_TEST_BUILD = "build-for-testing AlldotsUITests - generic/platform=iOS Simulator unsigned";
+  /** The iPhone app's unit tests and its UI tests (a scheme of their own) are both built without a device. */
+  const IOS_TEST_BUILDS = ["Alldots", "AlldotsUITests"].map((scheme) => `build-for-testing ${scheme} - generic/platform=iOS Simulator unsigned`);
 
   /** On macOS the tests are built, then run from a copy of their xctestrun. */
   const MACOS_TESTS = ["build-for-testing AlldotsMac - platform=macOS,arch=arm64", "test-without-building - - platform=macOS,arch=arm64"];
 
-  it("builds Debug and Release for the iOS Simulator, an iOS device and macOS, then the UI tests, then tests on macOS", () => {
+  it("builds Debug and Release for the iOS Simulator, an iOS device and macOS, then the iOS unit and UI tests, then tests on macOS", () => {
     const { status, output, root, macDerivedData, xcodebuild } = verifyApple();
     assert.equal(status, 0, output);
-    assert.deepEqual(xcodebuild.map(shown), [...BUILDS, UI_TEST_BUILD, ...MACOS_TESTS], output);
+    assert.deepEqual(xcodebuild.map(shown), [...BUILDS, ...IOS_TEST_BUILDS, ...MACOS_TESTS], output);
     for (const call of xcodebuild.filter((call) => call[0] !== "test-without-building")) {
       assert.equal(call[call.indexOf("-workspace") + 1], "Alldots.xcworkspace", call.join(" "));
       const derivedData = call.includes("AlldotsMac") ? macDerivedData : path.join(root, "apple/build/DerivedData");
@@ -312,7 +312,7 @@ exit 1
     assert.equal(status, 0, output);
     assert.deepEqual(
       xcodebuild.map(shown),
-      [...BUILDS, UI_TEST_BUILD, ...MACOS_TESTS, `test Alldots - id=${UDID}`, `test AlldotsUITests - id=${UDID}`],
+      [...BUILDS, ...IOS_TEST_BUILDS, ...MACOS_TESTS, `test Alldots - id=${UDID}`, `test AlldotsUITests - id=${UDID}`],
       output,
     );
     assert.match(output, new RegExp(`^  PASS +UI tests on iOS simulator ${UDID} +\\d+s +1 tests passed$`, "m"), output);

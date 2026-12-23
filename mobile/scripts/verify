@@ -478,6 +478,11 @@ step_apple() {
                 -destination "generic/platform=$platform" -derivedDataPath "$platform_data" CODE_SIGNING_ALLOWED=NO
         done
     done
+    # The builds above build the apps only, and the unit tests of the iPhone app run on a simulator, so they are
+    # built here without a device: one that no longer compiles fails every run.
+    run "build the unit tests, iOS Simulator" "$apple_root" \
+        xcodebuild build-for-testing -workspace "$workspace" -scheme "$scheme" \
+        -destination "generic/platform=iOS Simulator" -derivedDataPath "$derived_data" CODE_SIGNING_ALLOWED=NO
     # The Alldots scheme never builds the iOS-only UI test target, so it is built here for the simulator without a
     # device: a UI test that no longer compiles fails every run, not only one with --ios-simulator.
     run "build the UI tests, iOS Simulator" "$apple_root" \
