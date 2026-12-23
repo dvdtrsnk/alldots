@@ -51,6 +51,8 @@ export interface PendingBoundEventPush {
   desiredRevision: number;
 }
 
+const eventItemIdRow = z.object({ event_item_id: z.uuid() });
+
 const pendingPushRow = z.object({
   operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
   source_binding_id: z.uuid().nullable(),
@@ -79,6 +81,22 @@ export async function getPendingBoundEventPush(
   };
 }
 
+/**
+ * The Events among `eventItemIds` whose trash waits for its push, which ends their bindings once it is settled. For one
+ * Event, read it with the Event's bindings held, as the settling push holds them.
+ */
+export async function listEventsWithPendingTrash(
+  client: Queryable,
+  eventItemIds: readonly string[],
+): Promise<Set<string>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT event_item_id FROM bound_event_push_state
+      WHERE event_item_id = ANY($1::uuid[]) AND operation = 'delete' AND status = 'pending'`,
+    [eventItemIds],
+  );
+  return new Set(rows.map((row) => eventItemIdRow.parse(row).event_item_id));
+}
+
 /** Whether the Event's last change, made under the binding, was settled as sent. Read it with the Event's row locked. */
 export async function isBoundEventPushSent(
   client: Queryable,
@@ -92,8 +110,6 @@ export async function isBoundEventPushSent(
   );
   return rows.length > 0;
 }
-
-const eventItemIdRow = z.object({ event_item_id: z.uuid() });
 
 /**
  * The Events of the space in scope whose pending push last failed with an account error (`ACCOUNT_PUSH_ERROR_CODES`)

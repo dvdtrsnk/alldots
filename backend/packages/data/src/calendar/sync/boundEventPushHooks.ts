@@ -3,7 +3,8 @@
 // push (`boundEventPushJob.ts`). The intent names the source of truth binding the change was made under, which is the only
 // one the job writes through. The sync's and the binding's writes bring the provider's state here and record nothing. A
 // change of an occurrence item is recorded too: the job finds out whether the provider has an override for it. The trash
-// of a series master or single Event is recorded also when it has no source of truth: the job ends the bindings left.
+// of a series master or single Event is recorded also when it has no source of truth: the job ends the bindings left. Its
+// restore queues the pairing job, for the settled trash gave every member their own copy back.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { currentActingUserId, currentTenantScope } from "@alldots/shared";
@@ -18,8 +19,8 @@ import {
   readActiveBinding,
   type ActiveSpaceEventBinding,
 } from "../boundEventWriteGuard.js";
-import { listEventBindings } from "../calendarBindingStore.js";
-import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
+import { listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
+import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
 import { recordBoundEventPushIntent, type BoundEventPushOperation } from "./boundEventPushStore.js";
 
 /** What a binding with private details never sends. */
@@ -56,11 +57,18 @@ async function admittingBinding(
   return (await getCalendarWriteThrough(client, scope.tenantId, binding.userId)) ? binding : null;
 }
 
-/** Whether a member's calendar copy follows the Event; bindings are of a series master or a single Event only. */
-async function hasActiveBinding(client: PoolClient, eventId: string): Promise<boolean> {
+/** The Event's bindings, active and ended; bindings are of a series master or a single Event only. */
+async function bindingsOf(client: PoolClient, eventId: string): Promise<SpaceEventBinding[]> {
   const scope = currentTenantScope();
-  if (scope?.kind !== "tenant") return false;
-  return (await listEventBindings(client, scope.tenantId, eventId)).some((binding) => binding.state === "active");
+  return scope?.kind === "tenant" ? listEventBindings(client, scope.tenantId, eventId) : [];
+}
+
+/** Queues the pairing of a restored Event that has or had a source of truth. */
+async function pairAgain(client: PoolClient, eventId: string): Promise<void> {
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") return;
+  if (!(await bindingsOf(client, eventId)).some((binding) => binding.role === "sourceOfTruth")) return;
+  await enqueueCalendarSpaceEventPairing(client, scope.tenantId, { eventId });
 }
 
 export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
@@ -94,7 +102,7 @@ export const boundEventPushItemDeleteHook: ItemDeleteHook = async ({
 }) => {
   if (!isEventsDatabase(database) || isProviderStateWriter(systemProcess)) return;
   const source = await admittingBinding(client, item, writerKind);
-  if (source === null && !(await hasActiveBinding(client, item.id))) return;
+  if (source === null && !(await bindingsOf(client, item.id)).some((binding) => binding.state === "active")) return;
   await recordPush(client, item, "delete", source?.id ?? null);
 };
 
@@ -108,4 +116,5 @@ export const boundEventPushItemRestoreHook: ItemRestoreHook = async ({
   if (!isEventsDatabase(database) || isProviderStateWriter(systemProcess)) return;
   const source = await admittingBinding(client, item, writerKind);
   if (source !== null) await recordPush(client, item, "update", source.id);
+  await pairAgain(client, item.id);
 };

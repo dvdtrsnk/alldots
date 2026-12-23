@@ -110,7 +110,7 @@ export async function listEventBindings(
   return rows.map((row) => bindingOf(bindingRow.parse(row)));
 }
 
-const sourceOfTruthRow = z.object({ event_id: z.uuid() });
+const eventIdRow = z.object({ event_id: z.uuid() });
 
 /**
  * The ids of the space Events whose copies a member pairs when they join: those with another member's active
@@ -129,7 +129,7 @@ export async function listEventIdsToPairFor(
       ORDER BY event_id`,
     [spaceId, userId],
   );
-  return rows.map((row) => sourceOfTruthRow.parse(row).event_id);
+  return rows.map((row) => eventIdRow.parse(row).event_id);
 }
 
 const awaitingSourceRow = z.object({ tenant_id: z.uuid(), event_id: z.uuid() });
@@ -137,15 +137,15 @@ const awaitingSourceRow = z.object({ tenant_id: z.uuid(), event_id: z.uuid() });
 /** Which of a user's bindings to look through for Events without a source: one space's, or some calendars' in any. */
 export type AwaitingSourceFilter = { spaceId: string } | { calendars: readonly { calendarItemId: string }[] };
 
-/** The Events of the user's active, writable `observer` bindings; `$2` or `$3` narrows them, the other is `null`. */
-const WRITABLE_OBSERVER_EVENTS = `SELECT o.tenant_id, o.event_id FROM space_event_bindings o
-  WHERE o.user_id = $1 AND o.state = 'active' AND o.role = 'observer' AND o.writable
+/** The Events of the user's active `observer` and `attendee` bindings; `$2` or `$3` narrows them, the other is `null`. */
+const FOLLOWED_EVENTS = `SELECT o.tenant_id, o.event_id FROM space_event_bindings o
+  WHERE o.user_id = $1 AND o.state = 'active' AND o.role <> 'sourceOfTruth'
     AND ($2::uuid IS NULL OR o.tenant_id = $2)
     AND ($3::uuid[] IS NULL OR o.calendar_item_id = ANY($3::uuid[]))`;
 
 /**
- * The space Events of which the user holds an active, writable `observer` binding and that have an ended
- * `sourceOfTruth` binding and no active one. Their `sourceOfTruth` rows are first held `FOR SHARE`, so an ending that
+ * The space Events of which the user holds an active binding and that have no active `sourceOfTruth` binding, whether
+ * one ended or the Event was never attached. Their `sourceOfTruth` rows are first held `FOR SHARE`, so an ending that
  * has not committed yet is waited for instead of being read as an active source. Call it inside a transaction.
  */
 export async function listEventsAwaitingSource(
@@ -160,17 +160,14 @@ export async function listEventsAwaitingSource(
   ];
   await client.query(
     `SELECT 1 FROM space_event_bindings s
-      WHERE s.role = 'sourceOfTruth' AND (s.tenant_id, s.event_id) IN (${WRITABLE_OBSERVER_EVENTS})
+      WHERE s.role = 'sourceOfTruth' AND (s.tenant_id, s.event_id) IN (${FOLLOWED_EVENTS})
       ORDER BY s.tenant_id, s.event_id, s.created_at, s.id
         FOR SHARE`,
     params,
   );
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT DISTINCT w.tenant_id, w.event_id FROM (${WRITABLE_OBSERVER_EVENTS}) w
-      WHERE EXISTS (SELECT 1 FROM space_event_bindings e
-                     WHERE e.tenant_id = w.tenant_id AND e.event_id = w.event_id
-                       AND e.role = 'sourceOfTruth' AND e.state = 'ended')
-        AND NOT EXISTS (SELECT 1 FROM space_event_bindings a
+    `SELECT DISTINCT w.tenant_id, w.event_id FROM (${FOLLOWED_EVENTS}) w
+      WHERE NOT EXISTS (SELECT 1 FROM space_event_bindings a
                          WHERE a.tenant_id = w.tenant_id AND a.event_id = w.event_id
                            AND a.role = 'sourceOfTruth' AND a.state = 'active')
       ORDER BY w.tenant_id, w.event_id`,
@@ -232,12 +229,12 @@ export interface NewSpaceEventBinding {
 
 /**
  * Inserts an active binding, or answers the member's active binding of the same Event and calendar when there is one,
- * which is what a retried attach or pairing relies on.
+ * which is what a retried attach or a sync's pairing relies on; `inserted` tells the two apart.
  */
 export async function insertActiveSpaceEventBinding(
   client: PoolClient,
   input: NewSpaceEventBinding,
-): Promise<SpaceEventBinding> {
+): Promise<SpaceEventBinding & { inserted: boolean }> {
   const values = [
     input.spaceId,
     input.eventId,
@@ -254,14 +251,14 @@ export async function insertActiveSpaceEventBinding(
      RETURNING ${BINDING_COLUMNS}`,
     values,
   );
-  if (inserted.rows[0] !== undefined) return bindingOf(bindingRow.parse(inserted.rows[0]));
+  if (inserted.rows[0] !== undefined) return { ...bindingOf(bindingRow.parse(inserted.rows[0])), inserted: true };
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND calendar_item_id = $4 AND state = 'active'`,
     [input.spaceId, input.eventId, input.userId, input.calendarItemId],
   );
   if (rows[0] === undefined) throw new Error("The member's active binding disappeared during its insert");
-  return bindingOf(bindingRow.parse(rows[0]));
+  return { ...bindingOf(bindingRow.parse(rows[0])), inserted: false };
 }
 
 /**
@@ -366,6 +363,31 @@ export async function setEventPrivateDetails(
   return result.rowCount ?? 0;
 }
 
+/** Whether the binding `o` with its member's membership `m` may become its Event's source of truth. */
+const QUALIFIES_AS_SOURCE = `o.state = 'active' AND o.role = 'observer' AND o.writable
+          AND m.state = 'active' AND m.role IN ('owner', 'editor')`;
+
+/** The Events among `eventIds` that lost their source and have a successor, which `takeOverEndedSource` would promote. */
+export async function listEventsWithSuccessor(
+  client: PoolClient,
+  spaceId: string,
+  eventIds: readonly string[],
+): Promise<Set<string>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT DISTINCT o.event_id FROM space_event_bindings o
+       JOIN tenant_memberships m ON m.tenant_id = o.tenant_id AND m.user_id = o.user_id
+      WHERE o.tenant_id = $1 AND o.event_id = ANY($2::uuid[]) AND ${QUALIFIES_AS_SOURCE}
+        AND EXISTS (SELECT 1 FROM space_event_bindings e
+                     WHERE e.tenant_id = $1 AND e.event_id = o.event_id
+                       AND e.role = 'sourceOfTruth' AND e.state = 'ended')
+        AND NOT EXISTS (SELECT 1 FROM space_event_bindings a
+                         WHERE a.tenant_id = $1 AND a.event_id = o.event_id
+                           AND a.role = 'sourceOfTruth' AND a.state = 'active')`,
+    [spaceId, eventIds],
+  );
+  return new Set(rows.map((row) => eventIdRow.parse(row).event_id));
+}
+
 /**
  * Makes the Event's oldest active `observer` binding that is writable and whose member holds an active `owner` or
  * `editor` membership its `sourceOfTruth`, with the `private_details` of the latest ended one; nothing when the Event
@@ -381,8 +403,7 @@ async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: st
      ), successor AS (
        SELECT o.id FROM space_event_bindings o
          JOIN tenant_memberships m ON m.tenant_id = o.tenant_id AND m.user_id = o.user_id
-        WHERE o.tenant_id = $1 AND o.event_id = $2 AND o.state = 'active' AND o.role = 'observer' AND o.writable
-          AND m.state = 'active' AND m.role IN ('owner', 'editor')
+        WHERE o.tenant_id = $1 AND o.event_id = $2 AND ${QUALIFIES_AS_SOURCE}
           AND NOT EXISTS (SELECT 1 FROM space_event_bindings a
                            WHERE a.tenant_id = $1 AND a.event_id = $2
                              AND a.state = 'active' AND a.role = 'sourceOfTruth')
@@ -436,8 +457,6 @@ export async function moveSourceToOwnCopy(
   requireAffectedRows(promoted, "the member's own successor");
   return true;
 }
-
-const eventIdRow = z.object({ event_id: z.uuid() });
 
 /**
  * Ends the active bindings that `ending` selects. Where that ends an Event's `sourceOfTruth` binding, the Event's

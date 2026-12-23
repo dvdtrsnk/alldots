@@ -209,7 +209,9 @@ isolation case.
 - `tenantIsolationRealtime.test.ts` shows that a write in a space reaches no member's socket and no other tenant's, and
   that a socket opens and updates no doc of a space. `tenantIsolationJobs.test.ts` runs the search, value link and
   heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and
-  tenant zero as bystanders.
+  tenant zero as bystanders. It runs the pairing, reply and merge proposal jobs of the calendars with real work, a copy
+  to pair, an answer to send and a look-alike to propose, once in the tenant the work belongs to and once in another; it
+  compares `space_event_bindings` too, a global table that is in no tenant's fingerprint.
 - `spaceMemberScope.test.ts` in the data package shows that a member scope whose membership is removed or left, or whose
   space is `deleting`, runs no statement through `pool.query`, `withTransaction` or `pool.connect`, and that a viewer's
   scope writes through no entry of the choke point, whether the edge read a `viewer` or the row became one after it.

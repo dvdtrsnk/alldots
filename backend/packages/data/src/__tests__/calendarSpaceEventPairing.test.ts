@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { runAsSystem, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -10,6 +10,7 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { insertActiveSpaceEventBinding, setEventPrivateDetails } from "../calendar/calendarBindingStore.js";
+import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
 import { takeOverSpaceEventSource } from "../calendar/calendarSourceTakeover.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
@@ -30,6 +31,7 @@ import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
 import { readPageMarkdown } from "../docs/pageMarkdown.js";
+import { ConflictError } from "../errors.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import {
@@ -48,7 +50,10 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runQueuedMergeProposalJobs,
+  runQueuedPairingJobs,
   syncAccountCalendars,
+  syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
@@ -66,6 +71,8 @@ const mocks = vi.hoisted(() => ({
   afterStateLook: null as (() => Promise<void>) | null,
   /** Runs once before a source binding is share-locked: after a move, before its unsent edits are handed over. */
   atSourceShareLock: null as (() => Promise<void>) | null,
+  /** Runs once after a membership was read without a lock, before what is read as that member. */
+  afterMembershipRead: null as (() => Promise<void>) | null,
   /** Lets the next queueing of a pairing for a member fail. */
   failMemberPairing: false,
 }));
@@ -112,6 +119,22 @@ vi.mock("../calendar/calendarBindingStore.js", async (importOriginal) => {
         await run();
       }
       return original.getSourceOfTruthBinding(...args);
+    },
+  };
+});
+
+vi.mock("../tenancy/membershipsStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tenancy/membershipsStore.js")>();
+  return {
+    ...original,
+    getActiveSpaceMembership: async (...args: Parameters<typeof original.getActiveSpaceMembership>) => {
+      const membership = await original.getActiveSpaceMembership(...args);
+      const run = args[3]?.lock === "share" ? null : mocks.afterMembershipRead;
+      if (run !== null) {
+        mocks.afterMembershipRead = null;
+        await run();
+      }
+      return membership;
     },
   };
 });
@@ -242,13 +265,7 @@ async function count(sql: string, params: unknown[]): Promise<number> {
   return countRow.parse(rows[0]).n;
 }
 
-async function personalEventId(person: Person, remoteId: string): Promise<string> {
-  const { rows } = await admin.query(
-    "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
-    [person.tenantId, remoteId],
-  );
-  return idRow.parse(rows[0]).id;
-}
+const personalEventId = (person: Person, remoteId: string) => syncedEventId(admin, person.tenantId, remoteId);
 
 /** What `person` asks for when they attach the personal Event of the remote event `remoteId`. */
 async function attachAs(world: World, person: Person, remoteId: string, privateDetails = false): Promise<string> {
@@ -463,6 +480,26 @@ afterEach(() => {
   mocks.failMemberPairing = false;
 });
 
+/** Links an item of `module` to the Event through its `key` relation, as the owner of that relation does. */
+async function linkContent(
+  tenantId: string,
+  eventItemId: string,
+  link: { key: string; module: string; ownerProcess?: string },
+): Promise<void> {
+  await inTenant(tenantId, async (client) => {
+    const target = await getDatabaseByModuleId(client, link.module);
+    const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+    const property = events ? await getPropertyByKey(client, events.id, link.key) : null;
+    if (!target || !property) throw new Error(`no ${link.key} relation`);
+    const linked = await createItemWithClient(client, { databaseId: target.id, properties: { name: "Linked" } });
+    await createRelationWithClient(
+      client,
+      { relationPropertyId: property.id, callerItemId: eventItemId, targetItemId: linked.id },
+      link.ownerProcess === undefined ? undefined : { ownerProcess: link.ownerProcess },
+    );
+  });
+}
+
 describe("pairing the personal copies of a space Event", () => {
   it("pairs a member's copy as an observer, leaves no personal Event and sends the provider no delete", async () => {
     const world = await newWorld();
@@ -528,26 +565,6 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await storedStateCount(world.b, "weekly-b")).toBe(1);
     expect(await storedStateCount(world.b, "weekly-b-1")).toBe(1);
   });
-
-  /** Links an item of `module` to the Event through its `key` relation, as the owner of that relation does. */
-  async function linkContent(
-    tenantId: string,
-    eventItemId: string,
-    link: { key: string; module: string; ownerProcess?: string },
-  ): Promise<void> {
-    await inTenant(tenantId, async (client) => {
-      const target = await getDatabaseByModuleId(client, link.module);
-      const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
-      const property = events ? await getPropertyByKey(client, events.id, link.key) : null;
-      if (!target || !property) throw new Error(`no ${link.key} relation`);
-      const linked = await createItemWithClient(client, { databaseId: target.id, properties: { name: "Linked" } });
-      await createRelationWithClient(
-        client,
-        { relationPropertyId: property.id, callerItemId: eventItemId, targetItemId: linked.id },
-        link.ownerProcess === undefined ? undefined : { ownerProcess: link.ownerProcess },
-      );
-    });
-  }
 
   const LINKS = [
     { key: "actionItems", module: TASKS_MODULE_ID },
@@ -657,7 +674,7 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await responseOf(world.b.userId, eventId)).toBe("accepted");
   });
 
-  it("pairs nothing for the member whose calendar is the source of truth, a cancelled Event or one with no source", async () => {
+  it("pairs nothing for the member whose calendar is the source of truth, a cancelled Event or one that is not there", async () => {
     const world = await newWorld({
       aEvents: [lunch("lunch"), lunch("lunch-2", { icalUid: "second@provider.example" })],
     });
@@ -677,6 +694,320 @@ describe("pairing the personal copies of a space Event", () => {
     expect(await bindingsOf(world, cancelledId)).toHaveLength(1);
     expect(await personalEventCount(world.b, "Lunch")).toBe(1);
     expect(await boundRows(world.b)).toEqual([]);
+  });
+});
+
+/** What becomes of `b`'s copies: their remote ids by whether they are personal Events or bound to a space Event. */
+async function copiesOf(person: Person) {
+  const { rows } = await admin.query(
+    `SELECT s.remote_id FROM event_remote_state s JOIN items i ON i.id = s.event_item_id AND i.deleted_at IS NULL
+      WHERE s.tenant_id = $1 ORDER BY s.remote_id`,
+    [person.tenantId],
+  );
+  return {
+    personal: z
+      .array(z.object({ remote_id: z.string() }))
+      .parse(rows)
+      .map((row) => row.remote_id),
+    bound: (await boundRows(person)).map((row) => row.remote_id),
+  };
+}
+
+const activeOf = async (world: World, eventId: string) =>
+  (await bindingsOf(world, eventId)).filter(({ state }) => state === "active").map(({ who, role }) => ({ who, role }));
+
+const A_SOURCE = { who: "a", role: "sourceOfTruth" };
+const B_OBSERVES = { who: "b", role: "observer" };
+
+describe("two copies of the Event with its UID", () => {
+  /** `b`'s copies `lunch-b` in `work` and `lunch-b2` in `second`, both personal, of what `a` attached. */
+  async function twoCopies(second: string) {
+    const world = await newWorld();
+    if (second !== "work") {
+      world.b.fake.addCalendar({
+        remoteId: second,
+        url: `/cal/${second}/`,
+        name: second,
+        color: null,
+        readOnly: false,
+        ctag: null,
+      });
+    }
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    world.b.fake.putEvent(second, lunch("lunch-b2"));
+    await pass(world.b);
+    expect(await copiesOf(world.b)).toEqual({ personal: ["lunch-b", "lunch-b2"], bound: [] });
+    return { world, eventId: await attach(world) };
+  }
+
+  it("pairs one of two in the same calendar, whose binding outlives the other", async () => {
+    const { world, eventId } = await twoCopies("work");
+
+    await runPairing(world, { eventId });
+    await runPairing(world, { userId: world.b.userId });
+
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVES]);
+    const { personal, bound } = await copiesOf(world.b);
+    expect([...personal, ...bound].sort()).toEqual(["lunch-b", "lunch-b2"]);
+    expect(personal).toHaveLength(1);
+    world.b.fake.deleteEvent("work", personal[0] ?? "");
+    await pass(world.b);
+    expect(await copiesOf(world.b)).toEqual({ personal: [], bound });
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVES]);
+    expect(
+      await count("SELECT count(*)::int AS n FROM event_merge_proposals WHERE tenant_id = $1", [world.b.tenantId]),
+    ).toBe(0);
+  });
+
+  it("pairs one of each calendar", async () => {
+    const { world, eventId } = await twoCopies("home");
+
+    await runPairing(world, { eventId });
+
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVES, B_OBSERVES]);
+    expect(await copiesOf(world.b)).toEqual({ personal: [], bound: ["lunch-b", "lunch-b2"] });
+  });
+
+  it("rolls a pairing back that meets another binding of its calendar, and the retry pairs nothing", async () => {
+    const world = await newWorld();
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    await pass(world.b);
+    const eventId = await attach(world);
+    const calendarItemId = await calendarIdOf(world.b);
+    const other = await holdTransaction(
+      (fn) => runInTenant(world.b.tenantId, fn),
+      pool,
+      (client) =>
+        insertActiveSpaceEventBinding(client, {
+          spaceId: world.space,
+          eventId,
+          userId: world.b.userId,
+          role: "observer",
+          calendarItemId,
+          writable: true,
+          privateDetails: false,
+        }),
+    );
+
+    const pairing = outcomeOf(runPairing(world, { eventId }));
+    try {
+      await waitForBackendBlockedBy(admin, other.pid);
+    } finally {
+      other.release();
+    }
+    await other.done;
+
+    expect(await pairing).toBeInstanceOf(ConflictError);
+    expect(await copiesOf(world.b)).toEqual({ personal: ["lunch-b"], bound: [] });
+    await runPairing(world, { eventId });
+    expect(await copiesOf(world.b)).toEqual({ personal: ["lunch-b"], bound: [] });
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVES]);
+  });
+});
+
+describe("a space Event that appears after a sync pass looked for its UID", () => {
+  const moved = (id: string) => exception(`${id}-1`, id, "2026-12-09T09:00", "2026-12-09");
+  const SHAPES = [
+    { what: "a single event", source: [lunch("lunch")], copy: [lunch("lunch-b")] },
+    {
+      what: "a series with an exception",
+      source: [weekly("weekly"), moved("weekly")],
+      copy: [weekly("weekly-b"), moved("weekly-b")],
+    },
+  ];
+  type Shape = (typeof SHAPES)[number];
+  const idsOf = (events: Shape["copy"]) => events.map((event) => event.remoteId);
+
+  /** A pass of `b` that applies one event at a time, an unrelated one first; `meanwhile` runs after that one's batch. */
+  async function passMeeting(world: World, copy: Shape["copy"], meanwhile: () => Promise<void>): Promise<void> {
+    world.b.fake.putEvent(
+      "work",
+      remoteEvent("other-b", { name: "Other", date: "2026-12-01", timeFrom: "08:00", timeTo: "09:00" }),
+    );
+    for (const event of copy) world.b.fake.putEvent("work", event);
+    let met = false;
+    await runAccountSyncPass(pool, world.b.tenantId, world.b.accountId, world.b.fake, {
+      batchEvents: 1,
+      afterBatch: async (batch) => {
+        if (batch !== 1) return;
+        met = true;
+        expect((await copiesOf(world.b)).personal).toEqual(["other-b"]);
+        await runDetachedAsSystem("test", meanwhile);
+      },
+    });
+    expect(met).toBe(true);
+    expect(await copiesOf(world.b)).toEqual({ personal: [...idsOf(copy), "other-b"].sort(), bound: [] });
+  }
+
+  const proposals = (world: World) => runQueuedMergeProposalJobs(admin, pool, world.b.tenantId);
+  const pairings = (world: World) => runQueuedPairingJobs(admin, pool, world.space);
+
+  async function expectPairedOnce(world: World, eventId: string, copy: Shape["copy"]): Promise<void> {
+    expect(await copiesOf(world.b)).toEqual({ personal: ["other-b"], bound: idsOf(copy) });
+    expect((await boundRows(world.b))[0]).toEqual({ remote_id: copy[0]?.remoteId, space_event_id: eventId });
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE, B_OBSERVES]);
+    expect(
+      await count("SELECT count(*)::int AS n FROM event_merge_proposals WHERE tenant_id = $1", [world.b.tenantId]),
+    ).toBe(0);
+    expect(await pushesOf(world.b)).toBe(0);
+    expect(world.b.fake.writes).toEqual([]);
+  }
+
+  it.each(SHAPES)(
+    "is paired with the copy of $what when its own pairing job ran before the copy came",
+    async ({ source, copy }) => {
+      const world = await newWorld({ aEvents: source });
+      let eventId = "";
+      await passMeeting(world, copy, async () => {
+        eventId = await attach(world, source[0]?.remoteId);
+        expect(await pairings(world)).toBe(1);
+      });
+
+      expect(await proposals(world)).toBeGreaterThan(0);
+      expect(await pairings(world)).toBe(0);
+
+      await expectPairedOnce(world, eventId, copy);
+      await pass(world.b);
+      await expectPairedOnce(world, eventId, copy);
+    },
+  );
+
+  it.each(SHAPES)("is paired with the copy of $what of a member who joined meanwhile", async ({ source, copy }) => {
+    const world = await newWorld({ aEvents: source, bMember: false });
+    const eventId = await attach(world, source[0]?.remoteId);
+    expect(await pairings(world)).toBe(1);
+    await runAsSystem("test", () =>
+      inviteToSpace(pool, {
+        spaceId: world.space,
+        inviterUserId: world.owner.userId,
+        email: world.b.email,
+        role: "editor",
+        appBaseUrl: "https://alldots.example.test",
+        mailer: null,
+      }),
+    );
+    const { rows } = await admin.query("SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2", [
+      world.space,
+      world.b.email,
+    ]);
+    await passMeeting(world, copy, async () => {
+      await acceptSpaceInvitation(pool, idRow.parse(rows[0]).id, world.b.userId);
+      expect(await pairings(world)).toBe(1);
+    });
+
+    await proposals(world);
+
+    await expectPairedOnce(world, eventId, copy);
+  });
+
+  it.each([
+    { order: "the pairing job first", first: pairings, second: proposals },
+    { order: "the pass's own job first", first: proposals, second: pairings },
+  ])("is paired once with $order, also when both run again", async ({ first, second }) => {
+    const world = await newWorld();
+    const copy = [lunch("lunch-b")];
+    let eventId = "";
+    await passMeeting(world, copy, async () => {
+      eventId = await attach(world);
+    });
+    const copyId = await personalEventId(world.b, "lunch-b");
+
+    await first(world);
+    await expectPairedOnce(world, eventId, copy);
+    await second(world);
+    await runPairing(world, { eventId });
+    await runInTenant(world.b.tenantId, () => handleCalendarMergeProposalsTask(pool, { eventItemIds: [copyId] }));
+
+    await expectPairedOnce(world, eventId, copy);
+  });
+
+  it("gets its source of truth from the pass's own job when it lost it before the copy came", async () => {
+    const world = await newWorld();
+    let eventId = "";
+    await passMeeting(world, [lunch("lunch-b")], async () => {
+      eventId = await attach(world);
+      await pairings(world);
+      await leaveSpace(pool, world.space, world.a.userId);
+    });
+
+    await proposals(world);
+
+    expect(await copiesOf(world.b)).toEqual({ personal: ["other-b"], bound: ["lunch-b"] });
+    expect(await activeOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
+  });
+
+  it("is paired without a name, which no merge would be proposed for", async () => {
+    const world = await newWorld();
+    const copy = [
+      remoteEvent("lunch-b", { name: "", date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" }, { icalUid: UID }),
+    ];
+    let eventId = "";
+    await passMeeting(world, copy, async () => {
+      eventId = await attach(world);
+      await pairings(world);
+    });
+
+    await proposals(world);
+
+    await expectPairedOnce(world, eventId, copy);
+  });
+
+  it("is not paired with the copy of a member who leaves while the pass's own job runs", async () => {
+    const world = await newWorld();
+    let eventId = "";
+    await passMeeting(world, [lunch("lunch-b")], async () => {
+      eventId = await attach(world);
+      await pairings(world);
+    });
+    let left = false;
+    mocks.afterMembershipRead = async () => {
+      await runDetachedAsSystem("test", () => leaveSpace(pool, world.space, world.b.userId));
+      left = true;
+    };
+
+    expect(await proposals(world)).toBeGreaterThan(0);
+
+    expect(left).toBe(true);
+    expect(await copiesOf(world.b)).toEqual({ personal: ["lunch-b", "other-b"], bound: [] });
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE]);
+  });
+
+  it("leaves the copy personal when it has a transcript", async () => {
+    const world = await newWorld();
+    let eventId = "";
+    await passMeeting(world, [lunch("lunch-b")], async () => {
+      eventId = await attach(world);
+      await pairings(world);
+    });
+    await linkContent(world.b.tenantId, await personalEventId(world.b, "lunch-b"), {
+      key: "transcript",
+      module: TRANSCRIPTS_MODULE_ID,
+    });
+
+    await proposals(world);
+
+    expect(await copiesOf(world.b)).toEqual({ personal: ["lunch-b", "other-b"], bound: [] });
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE]);
+  });
+
+  it("gets a merge proposal, not a pairing, from a copy with another UID", async () => {
+    const world = await newWorld();
+    let eventId = "";
+    await passMeeting(world, [lunch("lunch-b", { icalUid: "forwarded@provider.example" })], async () => {
+      eventId = await attach(world);
+      await pairings(world);
+    });
+
+    await proposals(world);
+
+    expect(await copiesOf(world.b)).toEqual({ personal: ["lunch-b", "other-b"], bound: [] });
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE]);
+    expect(
+      await count(
+        "SELECT count(*)::int AS n FROM event_merge_proposals WHERE tenant_id = $1 AND space_event_id = $2 AND state = 'open'",
+        [world.b.tenantId, eventId],
+      ),
+    ).toBe(1);
   });
 });
 

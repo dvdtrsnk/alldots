@@ -327,7 +327,7 @@ export type ItemDeleteApprovalGuard = (
   context: ItemDeleteApprovalGuardContext,
 ) => Promise<string | ItemDeleteApprovalRefusal | null>;
 
-/** A refusal whose 403 carries the delete hook's own code instead of `forbidden`. */
+/** A refusal whose 403 carries the hook's own code instead of `forbidden`; an edge's delete answers with it too. */
 export interface ItemDeleteApprovalRefusal {
   message: string;
   code: string;
@@ -340,6 +340,35 @@ export function registerItemDeleteApprovalGuard(moduleId: string, guard: ItemDel
 }
 export function getItemDeleteApprovalGuard(moduleId: string): ItemDeleteApprovalGuard | undefined {
   return itemDeleteApprovalGuards.get(moduleId);
+}
+export type RelationEdgeDeleteApprovalGuardContext = Pick<
+  RelationEdgeDeleteHookContext,
+  "client" | "edgeContext" | "callerItemId" | "targetItemId"
+>;
+
+/**
+ * The part of an edge delete hook in the `relation.delete` approval projection: the 403 the hook would answer an
+ * agent's delete of the edge with, or `null`. As with `ItemDeleteApprovalGuard`, a delete the hook can only refuse is
+ * never queued, and a queued one ends as a conflict. A guard runs before the projection locks the edge's endpoint rows,
+ * so it may take locks that come before an item's.
+ */
+export type RelationEdgeDeleteApprovalGuard = (
+  context: RelationEdgeDeleteApprovalGuardContext,
+) => Promise<ItemDeleteApprovalRefusal | null>;
+const relationEdgeDeleteApprovalGuards = new Set<RelationEdgeDeleteApprovalGuard>();
+/** Asked in registration order, which is the order of their hooks. */
+export function registerRelationEdgeDeleteApprovalGuard(guard: RelationEdgeDeleteApprovalGuard): void {
+  relationEdgeDeleteApprovalGuards.add(guard);
+}
+/** The first refusal of the registered guards, or `null`. */
+export async function readRelationEdgeDeleteApprovalRefusal(
+  context: RelationEdgeDeleteApprovalGuardContext,
+): Promise<ItemDeleteApprovalRefusal | null> {
+  for (const guard of relationEdgeDeleteApprovalGuards) {
+    const refusal = await guard(context);
+    if (refusal !== null) return refusal;
+  }
+  return null;
 }
 export interface ItemCascadeExpansionContext {
   client: PoolClient;
@@ -684,6 +713,7 @@ export function clearHooksForTests(): void {
   itemUpdateCommands.clear();
   itemPatchApprovalContributions.clear();
   itemDeleteApprovalGuards.clear();
+  relationEdgeDeleteApprovalGuards.clear();
   itemCascadeExpansions.clear();
   itemDeleteImpactReaders.clear();
   automationBatchReader = undefined;

@@ -156,7 +156,8 @@ export const CORE_TASK_NAMES = {
   // Pairs the members' existing personal copies of a space Event, or of every space Event, with their bindings; runs in
   // the space, job key `calendar-space-event-pairing:<spaceId>:event:<eventId>` or `...:user:<userId>`.
   CALENDAR_SPACE_EVENT_PAIRING: "calendarSpaceEventPairing",
-  // Proposes merges of the personal Events a calendar sync batch created with space Events that look like them.
+  // Pairs the personal Events a calendar sync batch created that are copies of a space Event, and proposes merges of the
+  // others with space Events that look like them.
   CALENDAR_MERGE_PROPOSALS: "calendarMergeProposals",
   // Sends an attendee member's `response` to a space Event (or one occurrence) through the member's own account; runs
   // in the space, job key `calendar-bound-event-reply:<eventItemId>:<userId>`, replaced by a newer answer.
