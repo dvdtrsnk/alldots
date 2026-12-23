@@ -6,7 +6,8 @@ extension SmokeFlowTests {
     /// An Inbox card goes to the personal tenant until the person picks a space they own and a project of it. Approving
     /// it then shows the notice that offers to open the item there, and Undo brings the card back as a personal one. It
     /// approves the card the test server of the runner seeded and takes the approval back, so the server ends with the
-    /// card it started with. Without that server it is skipped.
+    /// card it started with. A run that fails between the two leaves the card approved, which reaches no other run: the
+    /// runner starts a new server for each. Without that server the flow is skipped.
     @MainActor
     func testAnInboxCardIsApprovedIntoAProjectOfASpaceAndTakenBack() throws {
         try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")

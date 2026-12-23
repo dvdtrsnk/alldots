@@ -116,6 +116,7 @@ internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
     var onConfirm: InboxWrite<InboxSpaceConfirmation> = {
         RepositoryResult.Content(InboxSpaceConfirmation.Confirmed(InboxOutcome("Task", "tasks", "item-9", "s1")))
     }
+    var onReject: InboxWrite<Unit> = { RepositoryResult.Content(Unit) }
     var onReopen: InboxWrite<InboxSpaceReopening> =
         { RepositoryResult.Content(InboxSpaceReopening.Reopened(emptyList())) }
 
@@ -125,6 +126,11 @@ internal class ScriptedInboxSpaceDecisions : InboxSpaceDecisions {
     ): RepositoryResult<InboxSpaceConfirmation> {
         calls += "confirm ${card.id} ${card.version} ${project?.let { "${it.spaceId}/${it.projectId}" }}"
         return onConfirm()
+    }
+
+    override suspend fun reject(card: InboxCard): RepositoryResult<Unit> {
+        calls += "reject ${card.id} ${card.version}"
+        return onReject()
     }
 
     override suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> {

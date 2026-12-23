@@ -43,6 +43,9 @@ interface InboxSpaceDecisions {
      */
     suspend fun confirm(card: InboxCard, project: InboxSpaceProject?): RepositoryResult<InboxSpaceConfirmation>
 
+    /** Discards [card] unless the server confirmed it before, which refuses it. */
+    suspend fun reject(card: InboxCard): RepositoryResult<Unit>
+
     /** Returns the card [cardId], which was confirmed into a space, to the stack. */
     suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening>
 }
@@ -76,6 +79,9 @@ class InboxSpaces(
         } else {
             RepositoryResult.Failure(FailureKind.REJECTED)
         }
+
+    /** Discards [card], whose confirmation into a space may have been carried out, with the server's own answer. */
+    suspend fun reject(card: InboxCard): RepositoryResult<Unit> = decisions.reject(card)
 
     suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> = decisions.reopen(cardId)
 }

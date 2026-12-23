@@ -14,9 +14,10 @@ import kotlinx.coroutines.sync.withLock
  * the server on the card they left; the card leaves the stack only when the decision was taken. An approval into a
  * space goes out only while the card still has the destination it was approved with, and why the server refused it is
  * said on the card, which stays. When its answer does not arrive the server may still have carried it out, so the next
- * approval of that card asks the server first, a personal one included, and [InboxSettleFlow] asks again once the card
- * left the stack. A personal approval the server does not answer either is then taken like any other, on the device
- * when there is no connection: a server that had already confirmed the card answers it as it is.
+ * decision on that card asks the server first, a personal approval and a discard included, and [InboxSettleFlow] asks
+ * again once the card left the stack. A personal approval the server does not answer either is then taken like any
+ * other, on the device when there is no connection: a server that had already confirmed the card answers it as it is.
+ * It refuses to discard such a card, so a discard without its answer fails and the card stays.
  */
 internal class InboxDecisionFlow(private val context: InboxFlowContext) {
     private val model = context.model
@@ -36,10 +37,10 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
 
     private fun decide(approve: Boolean) {
         val top = model.cards.firstOrNull()?.takeUnless { context.host.state.busy } ?: return
-        val destination = model.destinations[top.id]
+        val destination = model.destinations[top.id].takeIf { approve }
         if (approve) model.refusals.remove(top.id)
-        if (approve && (destination != null || top.id in model.unanswered)) {
-            confirm(top.id, destination)
+        if (destination != null || model.mayBeConfirmed(top)) {
+            askServer(InboxConfirming(top.id, destination, approve))
             return
         }
         context.start()
@@ -65,21 +66,44 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         }
     }
 
-    /** Approves the card [cardId] into [destination], or into the personal tenant without one, at the server. */
-    private fun confirm(cardId: String, destination: InboxDestination?) {
-        val attempt = InboxConfirming(cardId, destination)
+    /** Takes the decision [attempt] at the server, once the changes before it are written. */
+    private fun askServer(attempt: InboxConfirming) {
         model.confirming = attempt
         model.picking = null
         context.start()
-        context.host.scope.launch { model.lock.withLock { if (model.confirming === attempt) submit(attempt) } }
+        context.host.scope.launch {
+            model.lock.withLock {
+                val card = model.card(attempt.cardId)
+                when {
+                    model.confirming !== attempt -> Unit
+                    card == null -> {
+                        model.confirming = null
+                        context.ended()
+                    }
+                    attempt.approve -> submit(card, attempt)
+                    else -> discard(card)
+                }
+            }
+        }
     }
 
-    private suspend fun submit(attempt: InboxConfirming) {
-        val card = model.card(attempt.cardId)
-        val lost = if (card == null) null else lostDestination(card, attempt)
-        if (card == null || lost != null) {
+    /** Discards a card the server may have confirmed: it refuses that, and the card then leaves with the next read. */
+    private suspend fun discard(card: InboxCard) {
+        val answer = answer { context.deps.spaces.reject(card) }
+        context.host.scope.ensureActive()
+        model.confirming = null
+        when (answer) {
+            is Answer.Rejected -> context.failed(InboxProblem.DECISION, answer.kind)
+            is Answer.Done -> decided(card.id, approved = false, InboxDecided(null))
+        }
+    }
+
+    /** Approves [card] into the destination of [attempt], or into the personal tenant without one. */
+    private suspend fun submit(card: InboxCard, attempt: InboxConfirming) {
+        val lost = model.lostDestination(card, attempt)
+        if (lost != null) {
             model.confirming = null
-            lost?.let { model.refusals[attempt.cardId] = it }
+            model.refusals[card.id] = lost
             context.ended()
             return
         }
@@ -107,13 +131,6 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
                 }
             }
         }
-    }
-
-    /** Why [card] is not sent where it was approved to go: its destination was taken back meanwhile. */
-    private fun lostDestination(card: InboxCard, attempt: InboxConfirming): InboxSpaceRefusal? = when {
-        model.destinations[card.id] == attempt.destination -> null
-        card.space == null -> InboxSpaceRefusal.NOT_FOR_SPACE
-        else -> InboxSpaceRefusal.NOT_FOUND
     }
 
     private fun refused(cardId: String, refusal: InboxSpaceRefusal) {
@@ -148,6 +165,13 @@ internal class InboxDecisionFlow(private val context: InboxFlowContext) {
         result?.itemId?.let { context.host.emit(InboxEffect.OpenItem(result.databaseKey, it, result.spaceId)) }
         context.render { it.copy(result = null) }
     }
+}
+
+/** Why [card] is not sent where [attempt] approved it to go: its destination was taken back meanwhile. */
+private fun InboxModel.lostDestination(card: InboxCard, attempt: InboxConfirming): InboxSpaceRefusal? = when {
+    destinations[card.id] == attempt.destination -> null
+    card.space == null -> InboxSpaceRefusal.NOT_FOR_SPACE
+    else -> InboxSpaceRefusal.NOT_FOUND
 }
 
 /** What the notice after an approval shows; [spaces] name the space it went into. */

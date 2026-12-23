@@ -27,10 +27,11 @@ internal data class InboxDestinationsRef(
 )
 
 /**
- * One approval of the card [cardId] at the server, into [destination] or without one into the personal tenant. Each
- * approval is an object of its own, so one that was given up is never taken for the next one of the same card.
+ * One decision on the card [cardId] that waits for the server's own answer: its approval into [destination], or without
+ * one into the personal tenant, or without [approve] its discard. Each decision is an object of its own, so one that was
+ * given up is never taken for the next one of the same card.
  */
-internal class InboxConfirming(val cardId: String, val destination: InboxDestination?)
+internal class InboxConfirming(val cardId: String, val destination: InboxDestination?, val approve: Boolean)
 
 /**
  * The confirmation of [card] into [destination], made with [answers], whose answer did not arrive, so the server may
@@ -61,7 +62,7 @@ internal class InboxModel {
     var spaces: List<ShareSpace> = emptyList()
     var picking: InboxDestinationsRef? = null
 
-    /** The approval that waits for the server's own answer; `null` also once a failed change gave it up. */
+    /** The decision that waits for the server's own answer; `null` also once a failed change gave it up. */
     var confirming: InboxConfirming? = null
 
     /** Where the person sends a card; a card without an entry goes to the personal tenant. */
@@ -85,8 +86,14 @@ internal class InboxModel {
 
     fun card(id: String): InboxCard? = cards.firstOrNull { it.id == id }
 
-    /** The card [id] unless its approval waits for the server ([confirming]), which reads it as it is. */
+    /** The card [id] unless a decision on it waits for the server ([confirming]), which reads it as it is. */
     fun editable(id: String): InboxCard? = card(id)?.takeIf { id != confirming?.cardId }
+
+    /**
+     * Whether the server may have confirmed [card] without telling ([unanswered]). It computes no confirmed card again,
+     * so a card that became one of another kind meanwhile was not confirmed.
+     */
+    fun mayBeConfirmed(card: InboxCard): Boolean = unanswered[card.id]?.card?.kind == card.kind
 
     fun answersOf(id: String): InboxAnswers = answers[id] ?: InboxAnswers()
 
@@ -103,8 +110,8 @@ internal class InboxModel {
     }
 
     /**
-     * Takes the stack the server lists. A card whose approval waits for the server ([confirming]) stays on top, listed
-     * or not, until the server answers.
+     * Takes the stack the server lists. A card with a decision that waits for the server ([confirming]) stays on top,
+     * listed or not, until the server answers.
      */
     fun list(stack: List<InboxCard>) {
         val waiting = confirming?.cardId?.let { id -> stack.firstOrNull { it.id == id } ?: card(id) }

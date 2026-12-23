@@ -40,7 +40,7 @@ internal fun InboxModel.cardState(card: InboxCard): InboxCardState {
         saving = (writing[card.id] ?: 0) > 0,
         destination = destination,
         refusal = refusals[card.id],
-        confirming = card.id == confirming?.cardId,
+        confirming = confirming?.let { it.approve && it.cardId == card.id } ?: false,
     )
 }
 

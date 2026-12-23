@@ -26,11 +26,12 @@ private val CONFIRM_REFUSALS = mapOf(
 )
 
 /**
- * The confirmation of an Inbox card into a project of a space (`POST /api/proposals/:id/confirm` with `space`) and its
- * undo (`POST /api/proposals/:id/reopen`). Unlike the same decisions within the personal tenant
- * ([HttpInboxRepository]) neither is queued: each goes out after every change that waits on the device, and fails
+ * The confirmation of an Inbox card into a project of a space (`POST /api/proposals/:id/confirm` with `space`), its undo
+ * (`POST /api/proposals/:id/reopen`) and the discard of a card that may have been confirmed so
+ * (`POST /api/proposals/:id/reject`). Unlike the same decisions within the personal tenant ([HttpInboxRepository]) none
+ * is queued: each goes out after every change that waits on the device, and fails
  * without having been sent when they do not reach the server ([AuthenticatedApi.send]). A `403` or `404` to the
- * confirmation reads the person's spaces again. Both go on when the caller is cancelled, as a decision that waits in the
+ * confirmation reads the person's spaces again. They go on when the caller is cancelled, as a decision that waits in the
  * queue does: the person made it, and the screen may be gone before the server answers.
  */
 class HttpInboxSpaceRepository(private val api: AuthenticatedApi) : InboxSpaceDecisions {
@@ -48,6 +49,11 @@ class HttpInboxSpaceRepository(private val api: AuthenticatedApi) : InboxSpaceDe
             }
         }
         answer.decode<InboxItemDto>().map { InboxSpaceConfirmation.Confirmed(it.outcome()) }
+    }
+
+    override suspend fun reject(card: InboxCard): RepositoryResult<Unit> = withContext(NonCancellable) {
+        val body = InboxWire.version(card.version)
+        api.send(HttpMethod.Post, path(card.id, "reject"), body = body.toString(), goesLast = true).ignoreBody()
     }
 
     override suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> = withContext(NonCancellable) {

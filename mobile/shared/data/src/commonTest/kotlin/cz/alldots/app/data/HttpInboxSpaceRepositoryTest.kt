@@ -55,6 +55,8 @@ class HttpInboxSpaceRepositoryTest {
 
     private suspend fun confirm(server: Recorder) = HttpInboxSpaceRepository(server.api).confirm(card, project)
 
+    private suspend fun reject(server: Recorder) = HttpInboxSpaceRepository(server.api).reject(card)
+
     private suspend fun reopen(server: Recorder) = HttpInboxSpaceRepository(server.api).reopen("c1")
 
     @Test fun `a confirmation names the version the space and the project and answers the primary item of the space`() =
@@ -102,7 +104,7 @@ class HttpInboxSpaceRepositoryTest {
         }
     }
 
-    @Test fun `any other failure of either decision keeps its kind`() = runTest {
+    @Test fun `any other failure of a decision keeps its kind`() = runTest {
         val cases = listOf(
             Triple(HttpStatusCode.BadRequest, error("validation_failed", """{"field":"name"}"""), FailureKind.REJECTED),
             Triple(HttpStatusCode.Conflict, error("proposal_not_open"), FailureKind.REJECTED),
@@ -111,6 +113,7 @@ class HttpInboxSpaceRepositoryTest {
         for ((status, body, kind) in cases) {
             assertEquals(RepositoryResult.Failure(kind), confirm(server(body, status)), "$status")
             assertEquals(RepositoryResult.Failure(kind), reopen(server(body, status)), "$status")
+            assertEquals(RepositoryResult.Failure(kind), reject(server(body, status)), "$status")
         }
     }
 
@@ -144,6 +147,13 @@ class HttpInboxSpaceRepositoryTest {
         val refused = server(error("not_found"), HttpStatusCode.NotFound)
         HttpInboxSpaceRepository(refused.api).confirm(card, null)
         assertEquals(listOf(CONFIRM), refused.sent())
+    }
+
+    @Test fun `a discard names the version of the card`() = runTest {
+        val recorder = server("""{"id":"c1"}""")
+        assertEquals(RepositoryResult.Content(Unit), reject(recorder))
+        assertEquals(listOf("POST /api/proposals/c1/reject"), recorder.sent())
+        assertEquals(Json.parseToJsonElement("""{"ifVersion":"3"}"""), recorder.bodyJson())
     }
 
     @Test fun `a decision goes on when the screen that made it is gone`() = runTest {

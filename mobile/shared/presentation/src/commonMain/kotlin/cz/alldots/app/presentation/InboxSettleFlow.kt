@@ -12,7 +12,8 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
 
     /**
      * Asks again about each confirmation into a space that got no answer and whose card the server lists no more. It
-     * answers a card it confirmed as it is, so the person is told where the card went and can take it back.
+     * answers a card it confirmed as it is, so the person is told where the card went and can take it back. A refused
+     * change of something else that waited on the device stops the request once, so a rejection is asked once more.
      */
     fun settle() {
         val gone = model.unanswered.filterKeys { model.card(it) == null }
@@ -21,7 +22,8 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
     }
 
     private suspend fun ask(sent: InboxUnanswered) {
-        val answer = answer { context.deps.spaces.confirm(sent.card, sent.answers, sent.destination.target()) }
+        var answer = confirm(sent)
+        if (answer is Answer.Rejected) answer = confirm(sent)
         context.host.scope.ensureActive()
         when (val said = (answer as? Answer.Done)?.value) {
             is InboxSpaceConfirmation.Confirmed -> settled(sent.card.id, said.outcome)
@@ -29,6 +31,9 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
             is InboxSpaceConfirmation.Refused, null -> Unit
         }
     }
+
+    private suspend fun confirm(sent: InboxUnanswered) =
+        answer { context.deps.spaces.confirm(sent.card, sent.answers, sent.destination.target()) }
 
     private fun settled(cardId: String, outcome: InboxOutcome?) {
         model.decisions.addLast(InboxDecision(cardId, approved = true, inSpace = true))

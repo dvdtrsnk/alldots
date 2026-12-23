@@ -332,6 +332,7 @@ class AuthenticatedApiOfflineTest {
             InboxSpaceReopening.Reopened(listOf("Plan")),
             """{"keptItems":[{"itemId":"k2","label":"Plan","reason":"spaceNotOwned"}]}""",
         ) { HttpInboxSpaceRepository(it).reopen("c1") },
+        Move("POST /api/proposals/c1/reject", Unit, "{}") { HttpInboxSpaceRepository(it).reject(spaceCard) },
     )
 
     private suspend fun share(api: AuthenticatedApi, event: String = "e1") =

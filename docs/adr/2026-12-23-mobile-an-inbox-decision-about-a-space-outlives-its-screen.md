@@ -20,7 +20,8 @@ it would not learn that what it keeps is stale, or that the person lost the spac
 
 ## Decision
 
-`HttpInboxSpaceRepository` runs both decisions, once they are handed to it, in `NonCancellable`:
+`HttpInboxSpaceRepository` runs these decisions, and the discard of a card whose confirmation into a space got no
+answer, once they are handed to it, in `NonCancellable`:
 
 - Closing the Inbox cancels neither the wait for the changes that go out first, nor the request, nor the read of the
   person's spaces after a refusal that names the space. That wait and each request have their own time limits, so the
@@ -31,7 +32,7 @@ it would not learn that what it keeps is stale, or that the person lost the spac
   sent, because the card may not become what the person approved.
 - What the ViewModel does after an answer, such as asking again about a confirmation that got no answer, ends with it.
 
-This narrows the lifecycle decision for these two requests. A new ViewModel whose work must survive its screen needs a
+This narrows the lifecycle decision for these requests. A new ViewModel whose work must survive its screen needs a
 decision of its own.
 
 ## Consequences

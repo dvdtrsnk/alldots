@@ -1185,7 +1185,9 @@ read the person's spaces again (`SpaceMembership.refusedNaming`). A confirmation
 been carried out (`InboxSpaceConfirmation.Unanswered`), which the app remembers while that Inbox is open: once the
 server lists the card no more it sends the confirmation again, which the server answers with what it made. A personal
 approval of that card asks the server first as well, and is queued like any other when that gets no answer either; a
-server that had confirmed the card into the space keeps it there. A decision that was handed to `shared/data` goes on
+server that had confirmed the card into the space keeps it there. A discard of that card is not queued: the server
+refuses to discard a confirmed card, and without its answer the card stays. A card that Semp computed again into one of
+another kind was not confirmed and is decided like any other. A decision that was handed to `shared/data` goes on
 when the Inbox is closed, and one that still waits for an earlier change of the card is dropped
 (`docs/adr/2026-12-23-mobile-an-inbox-decision-about-a-space-outlives-its-screen.md`). The notice after a confirmation
 names the space and opens the created item there (`InboxEffect.OpenItem` with the space). The undo names the items that
