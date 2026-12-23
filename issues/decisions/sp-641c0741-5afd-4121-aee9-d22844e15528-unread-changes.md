@@ -33,7 +33,7 @@ trash the item, tells only changes that wait: a member who had excluded the day 
 happens to a day the member moved to another day at Google, which the adapter does not find at its old start either: the pass
 wrote the provider's version over the change. Waiting for one pass gives both their ordinary end. The pass must have begun to read
 after the change had to wait, or it can miss what the provider refused for. A restore does not wait: a day the series had excluded
-before comes back by no pass.
+before comes back by no pass. Nor does a trash: it writes an exception date of the series and needs no occurrence at that start.
 
 ### 3. A past day
 
@@ -57,7 +57,8 @@ Accepted and written into the record; none loses something silently on an ordina
 - A stop between the provider's write and the store, and the day changed back before a pass: in a space the pass brings the
   written change back. The implementer described only the exception that stays; the item changes too, so the record says so.
 - The same stop, and the push of the trash before a pass: the test ended with a new live item. Whether Google keeps an exception
-  of an excluded day is not documented. Nothing is lost, the item can be trashed again.
+  of an excluded day is not documented. Nothing is lost, the item can be trashed again. A trash of a day the member changed at
+  Google unread meets the same question.
 - A later edit of a past day the series has lost, in a personal calendar: as today.
 
 ## Exact changes
@@ -79,7 +80,7 @@ New:
 Added:
 
 ```text
-   | a change, not a restore, of a day the provider says the series no longer has at that start, for the member excluded it there or moved it to another day | waits for one applied pass that began to read the calendar after the change first had to wait, in a personal calendar too: the pass takes the day off here as well (task 2) or brings its exception, which the change is merged with. `failed` only when the pass did neither |
+   | a change that is neither a trash nor a restore, of a day the provider says the series no longer has at that start, for the member excluded it there or moved it to another day | waits for one applied pass that began to read the calendar after the change first had to wait, in a personal calendar too: the pass takes the day off here as well (point 2) or brings its exception, which the change is merged with. `failed` only when the pass did neither. A trash of such a day is sent at once, as an exception date of the series |
 ```
 
 Old:
@@ -133,7 +134,8 @@ New:
    - A push wrote an exception and stopped before the member's tenant stored it, and no pass has read it yet. When the
      day is then changed back to its series, a space sends nothing and the next pass brings the written change back to
      the item. When the item is then trashed and the push of the trash runs first, Google may keep the exception next to
-     the excluded day, and the next pass brings it as a new item.
+     the excluded day, and the next pass brings it as a new item. The same holds for a day the member changed at Google
+     that is trashed here before a pass has read the change.
    - In a personal calendar an edit made later on a past day the series has lost is sent where the provider takes it, as
      today.
 ```
