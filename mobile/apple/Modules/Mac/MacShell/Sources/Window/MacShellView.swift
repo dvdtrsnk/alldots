@@ -55,6 +55,7 @@ public struct MacShellView: View {
             .overlay(alignment: .leading) { if preferences.isSidebarHidden { slidingSidebar } }
         }
         .overlay { floating }
+        .background { MacFocusKeeper(isCovered: window.isCovered) }
         .onChange(of: window.movingProjectId) { moved, _ in closeMovePicker(of: moved) }
         .onChange(of: projects.state.tree?.picker?.projectId) { _, picked in
             // Another window has begun or ended a choice in the projects they share.
