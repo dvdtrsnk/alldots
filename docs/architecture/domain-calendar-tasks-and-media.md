@@ -247,9 +247,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   (`calendar/occurrenceReset.ts`): the rule, as the provider has it and as the series here has it, holds the day of the
   original start, and neither's `exceptionDates` name that start. The item then takes the series' content, times, zone
   and length, gets `occurrenceDate` and loses `recurrenceId`, its remote state and its push state, and keeps its id,
-  page
-  and edges; from then on it is an occurrence item no provider holds. Any other deletion of an override cancels its day,
-  one of a series whose rule cannot be read included.
+  page and edges; from then on it is an occurrence item no provider holds. Any other deletion of an override cancels its
+  day, one of a series whose rule cannot be read included.
   The sync stores provider overrides; materializing an occurrence of a series with a raw rule, of any series in an
   account calendar, or of a space series with an active `sourceOfTruth` binding creates one, copying `timeZone` and
   naming `recurrenceId` (a date-time for a timed series), admitted by the create hook only inside
@@ -729,8 +728,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - A deleted exception whose occurrence the provider's series and the space series both still have is set back to its
     series (*Recurrence model*): in place of the cancellation its item takes the series' content and loses the state and
     the push row. `alertMinutes`, `travelMinutes` and the members' own values stay as they are, and with
-    `privateDetails`
-    so do `description` and `url`.
+    `privateDetails` so do `description` and `url`.
   - The deletion of a series master or single Event holds the Event's `sourceOfTruth` rows, ended ones included, `FOR
     UPDATE` after the membership (`lockSourceRows`). A cancellation then locks the Event's other active bindings in id
     order (`lockActiveEventBindings`) before it writes an item, because a member's sync holds its binding while it waits
@@ -958,8 +956,7 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   once a series (`readExceptionSeries`); a series that cannot be read counts as one without the day. Microsoft
   resets an exception to a plain occurrence of its series when the series changes: its adapter sends a live occurrence
   whose id is in `known` as an override with the series' content, in a full and an incremental fetch, which keeps its
-  remote state; Google keeps such an
-  instance as well. A cancelled one is
+  remote state; Google keeps such an instance as well. A cancelled one is
   a deletion of an incremental fetch. A provider answers a calendar the account lost as if its Events were gone. So a
   `null` counts, in a push of a change (`readPushedEvent`) and after the reads of a full fetch, only while
   `listCalendars` still lists the calendar (`requireListedCalendar`); otherwise the push or the pass fails as
@@ -1075,8 +1072,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   merge moved it since the prepare step, ends the pass as superseded before the batch writes anything; the next pass
   applies the change to the space Event), deletes the bound states of its remote ids, which belong to bindings that
   ended, and applies the Events by `(calendar, remote_id)`: a deletion is trashed and its remote state deleted, or, for
-  an exception set back to its
-  series (*Recurrence model*), written as the series' plain occurrence and reported as changed; an Event
+  an exception set back to its series (*Recurrence model*), written as the series' plain occurrence and reported as
+  changed; an Event
   whose `base_snapshot` (fields, series, organizer, attendees, and the iCalendar UID, `SEQUENCE` and the account's own
   answer where the provider reports them) equals the fetched one writes nothing, and only its remote state when its href
   or etag changed; otherwise the fields the provider changed since the snapshot are written and other fields keep local
