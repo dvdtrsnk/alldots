@@ -56,7 +56,7 @@ final class MailKeepingTests: XCTestCase {
 
     func testALetterLeftBeforeTheAccountsCameKeepsItsPeopleAndFiles() async throws {
         let composition = composition(letter: MailLetter(recipients: ["a@x.cz"], subject: "S"))
-        composition.attach([file])
+        composition.attach(MailReadFiles(files: [file]))
         XCTAssertEqual(model.actions, [], "The shared layer takes no file without an account")
         let kept = Task { await composition.keep() }
         try await Task.sleep(for: .milliseconds(60))
@@ -73,7 +73,7 @@ final class MailKeepingTests: XCTestCase {
     func testAFileAloneIsSomethingToLose() {
         let composition = composition()
         XCTAssertFalse(composition.losesWriting)
-        composition.attach([file])
+        composition.attach(MailReadFiles(files: [file]))
         XCTAssertTrue(composition.losesWriting)
     }
 

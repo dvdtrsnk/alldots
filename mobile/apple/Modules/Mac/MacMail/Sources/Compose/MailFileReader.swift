@@ -2,14 +2,21 @@ import AppKit
 import CoreKit
 import UniformTypeIdentifiers
 
+/// What was read of the files a person gave.
+struct MailReadFiles: Equatable {
+
+    let files: [MailComposeFile]
+    /// Whether some of them could not be read, a folder included.
+    var missesFile = false
+}
+
 /// Reads the files a person drops, pastes or picks.
 @MainActor
 enum MailFileReader {
 
     // MARK: - Files
-    /// The files at `urls`, without folders and what cannot be read.
-    static func files(at urls: [URL]) -> [MailComposeFile] {
-        urls.filter(\.isFileURL).compactMap { url in
+    static func files(at urls: [URL]) -> MailReadFiles {
+        let files = urls.filter(\.isFileURL).compactMap { (url: URL) -> MailComposeFile? in
             let isScoped = url.startAccessingSecurityScopedResource()
             defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentTypeKey])
@@ -17,6 +24,7 @@ enum MailFileReader {
             let type = values?.contentType?.preferredMIMEType ?? "application/octet-stream"
             return MailComposeFile(filename: url.lastPathComponent, mimeType: type, content: content)
         }
+        return MailReadFiles(files: files, missesFile: files.count < urls.count)
     }
 
     // MARK: - Pasteboard
@@ -24,13 +32,15 @@ enum MailFileReader {
         !fileURLs(pasteboard).isEmpty || holdsOnlyAnImage(pasteboard)
     }
 
-    /// The files on `pasteboard`, or the picture on it, such as a screenshot, as a file of its own.
-    static func files(in pasteboard: NSPasteboard) -> [MailComposeFile] {
+    /// The files on `pasteboard`, or the picture on it, such as a screenshot, as a file of its own; nil when it
+    /// holds neither.
+    static func files(in pasteboard: NSPasteboard) -> MailReadFiles? {
         let urls = fileURLs(pasteboard)
         if !urls.isEmpty { return files(at: urls) }
-        guard holdsOnlyAnImage(pasteboard), let png = png(pasteboard) else { return [] }
+        guard holdsOnlyAnImage(pasteboard) else { return nil }
+        guard let png = png(pasteboard) else { return MailReadFiles(files: [], missesFile: true) }
         let filename = mailText("mail.compose.picture") + ".png"
-        return [MailComposeFile(filename: filename, mimeType: "image/png", content: png)]
+        return MailReadFiles(files: [MailComposeFile(filename: filename, mimeType: "image/png", content: png)])
     }
 
     private static func fileURLs(_ pasteboard: NSPasteboard) -> [URL] {

@@ -11,7 +11,7 @@ struct MailTextEditor: NSViewRepresentable {
     /// A new number asks for the focus.
     let focusRequests: Int
     let onEscape: (() -> Void)?
-    let onFiles: ([MailComposeFile]) -> Void
+    let onFiles: (MailReadFiles) -> Void
 
     // MARK: - NSViewRepresentable
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -104,7 +104,7 @@ struct MailTextEditor: NSViewRepresentable {
 final class MailComposeTextView: NSTextView {
 
     // MARK: - Properties
-    var onFiles: ([MailComposeFile]) -> Void = { _ in }
+    var onFiles: (MailReadFiles) -> Void = { _ in }
     var onEscape: (() -> Void)?
     /// An input method stopped composing a character.
     var onComposed: () -> Void = {}
@@ -138,8 +138,7 @@ final class MailComposeTextView: NSTextView {
     }
 
     override func paste(_ sender: Any?) {
-        let files = MailFileReader.files(in: .general)
-        if files.isEmpty { pasteAsPlainText(sender) } else { onFiles(files) }
+        if let files = MailFileReader.files(in: .general) { onFiles(files) } else { pasteAsPlainText(sender) }
     }
 
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
@@ -156,8 +155,9 @@ final class MailComposeTextView: NSTextView {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        let files = MailFileReader.files(in: sender.draggingPasteboard)
-        guard !files.isEmpty else { return super.performDragOperation(sender) }
+        guard let files = MailFileReader.files(in: sender.draggingPasteboard) else {
+            return super.performDragOperation(sender)
+        }
         onFiles(files)
         return true
     }

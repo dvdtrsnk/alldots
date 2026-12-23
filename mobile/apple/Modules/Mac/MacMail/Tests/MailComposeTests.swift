@@ -68,8 +68,27 @@ final class MailComposeTests: XCTestCase {
         let web = URL(string: "https://x.cz")
         XCTAssertEqual(
             MailFileReader.files(at: [folder, file, folder.appending(path: "gone"), web].compactMap(\.self)),
-            [MailComposeFile(filename: "plán.txt", mimeType: "text/plain", content: Data("obsah".utf8))]
+            MailReadFiles(
+                files: [MailComposeFile(filename: "plán.txt", mimeType: "text/plain", content: Data("obsah".utf8))],
+                missesFile: true
+            )
         )
+    }
+
+    func testAPastedFileThatCannotBeReadIsToldBesideTheOthers() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".txt")
+        try Data("a".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let gone = file.appending(path: "gone")
+        for (urls, count, misses) in [([file], 1, false), ([file, gone], 1, true), ([gone], 0, true)] {
+            pasteboard.clearContents()
+            pasteboard.writeObjects(urls.map { $0 as NSURL })
+            let read = try XCTUnwrap(MailFileReader.files(in: pasteboard))
+            XCTAssertEqual(read.files.count, count)
+            XCTAssertEqual(read.missesFile, misses)
+        }
     }
 
     func testAPictureOnThePasteboardIsAFileAndTextIsNot() throws {
@@ -77,10 +96,10 @@ final class MailComposeTests: XCTestCase {
         defer { pasteboard.releaseGlobally() }
         pasteboard.setString("text", forType: .string)
         XCTAssertFalse(MailFileReader.hasFiles(pasteboard))
-        XCTAssertEqual(MailFileReader.files(in: pasteboard), [])
+        XCTAssertNil(MailFileReader.files(in: pasteboard))
         pasteboard.clearContents()
         pasteboard.setData(Data([1, 2]), forType: .png)
-        let picture = try XCTUnwrap(MailFileReader.files(in: pasteboard).first)
+        let picture = try XCTUnwrap(MailFileReader.files(in: pasteboard)?.files.first)
         XCTAssertEqual(picture.mimeType, "image/png")
         XCTAssertTrue(picture.filename.hasSuffix(".png"))
         XCTAssertEqual(picture.content, Data([1, 2]))

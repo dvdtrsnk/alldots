@@ -98,17 +98,16 @@ extension MailComposition {
         MailRecipientField.allCases.map { commit($0) }.allSatisfy(\.self)
     }
 
-    /// Attaches the files the person picked or dropped, and says so when one of them could not be read.
+    /// Attaches the files the person picked or dropped on the message.
     func attach(filesAt picked: Result<[URL], any Error>) {
-        let urls = try? picked.get()
-        let files = MailFileReader.files(at: urls ?? [])
-        attach(files)
-        missesFile = urls.map { files.count < $0.count } ?? true
+        let read = try? MailFileReader.files(at: picked.get())
+        attach(read ?? MailReadFiles(files: [], missesFile: true))
     }
 
-    func attach(_ files: [MailComposeFile]) {
-        missesFile = false
-        waitingFiles += files
+    /// Attaches what was read of the files the person gave, and says so when one of them could not be read.
+    func attach(_ read: MailReadFiles) {
+        missesFile = read.missesFile
+        waitingFiles += read.files
         attachWaiting()
     }
 
