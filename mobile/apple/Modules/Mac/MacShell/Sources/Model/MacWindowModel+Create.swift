@@ -1,3 +1,4 @@
+import Foundation
 import MacKit
 
 // MARK: - Quick create
@@ -32,6 +33,9 @@ extension MacWindowModel {
         return false
     }
 
+    /// Whether the person is being asked about the draft.
+    var isDiscarding: Bool { discardQuestion != nil }
+
     /// Whether closing the window would lose what was typed into the quick create panel.
     public var losesDraft: Bool { creating?.losesDraft == true }
 
@@ -41,12 +45,12 @@ extension MacWindowModel {
         return await withCheckedContinuation { answer in ask { answer.resume(returning: $0) } }
     }
 
-    /// Asks about the draft for `answered`. Whoever asked before is told that the draft stays, and the question that is
-    /// already on the screen, which is about the same draft, is answered to the newest one that asks.
+    /// Asks about the draft for `answered`. Whoever asked before is told that the draft stays, and their question goes
+    /// from the screen for the new one.
     private func ask(_ answered: @escaping (Bool) -> Void) {
         keepDraft()
         self.answered = answered
-        isDiscarding = true
+        discardQuestion = UUID()
     }
 
     /// The person lets the draft go.
@@ -58,10 +62,16 @@ extension MacWindowModel {
     /// The draft stays, and what would have closed it does not go on.
     public func keepDraft() { answer(false) }
 
+    /// The person's answer to `question`, unless something newer asks by now.
+    func answer(_ question: UUID, letsGo: Bool) {
+        guard question == discardQuestion else { return }
+        if letsGo { discardDraft() } else { keepDraft() }
+    }
+
     private func answer(_ goes: Bool) {
         let answered = answered
         self.answered = { _ in }
-        isDiscarding = false
+        discardQuestion = nil
         answered(goes)
     }
 

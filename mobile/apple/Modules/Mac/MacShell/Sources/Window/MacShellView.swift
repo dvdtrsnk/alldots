@@ -57,7 +57,7 @@ public struct MacShellView: View {
         .overlay { floating }
         .background { MacFocusKeeper(isCovered: window.isCovered) }
         .background {
-            MacDiscardQuestion(isAsked: window.isDiscarding) { $0 ? window.discardDraft() : window.keepDraft() }
+            MacDiscardQuestion(question: window.discardQuestion) { window.answer($0, letsGo: $1) }
         }
         .onChange(of: window.movingProjectId) { moved, _ in closeMovePicker(of: moved) }
         .onChange(of: projects.state.tree?.picker?.projectId) { _, picked in

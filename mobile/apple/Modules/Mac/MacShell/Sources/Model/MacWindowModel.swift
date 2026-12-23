@@ -17,8 +17,8 @@ public final class MacWindowModel: ObservableObject {
     @Published var isSearching = false { didSet { tellCovered() } }
     /// The project this window chooses a parent for. The choice itself is in the projects all windows share.
     @Published var movingProjectId: String? { didSet { tellCovered() } }
-    /// Whether the person is asked if what they typed into the quick create panel may go.
-    @Published var isDiscarding = false
+    /// The question to the person if what they typed into the quick create panel may go.
+    @Published var discardQuestion: UUID?
 
     // MARK: - Properties
     let sempObjects = MacSempObjects()

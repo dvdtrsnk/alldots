@@ -117,20 +117,22 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertNil(model.creating)
     }
 
-    func testTheQuestionOnTheScreenIsAnsweredToTheNewestThatAsks() async throws {
+    func testANewerQuestionTakesThePlaceOfTheOneOnTheScreen() async throws {
         let model = try await show()
         model.create(.project())
         model.creating?.holdsDraft(true)
         let first = Task { await model.letDraftGo() }
         try await wait { window.attachedSheet != nil }
         let sheet = window.attachedSheet
+        let stale = try XCTUnwrap(model.discardQuestion)
         let second = Task { await model.letDraftGo() }
         let isFirstLetGo = await first.value
         XCTAssertFalse(isFirstLetGo)
-        try await settle()
+        model.answer(stale, letsGo: true)
+        XCTAssertNotNil(model.creating, "An answer to the question before is not one to this")
+        try await wait { window.attachedSheet != nil && window.attachedSheet !== sheet }
         XCTAssertTrue(model.isDiscarding)
-        XCTAssertTrue(window.attachedSheet === sheet)
-        let buttons = views(in: sheet).compactMap { $0 as? NSButton }
+        let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }
         try XCTUnwrap(buttons.first(where: \.hasDestructiveAction)).performClick(nil)
         let isSecondLetGo = await second.value
         XCTAssertTrue(isSecondLetGo)
@@ -139,14 +141,13 @@ final class MacShellViewTests: XCTestCase {
 
     func testAQuestionWithNoWindowToAskOverIsAnsweredWithNo() async throws {
         let view = MacDiscardQuestion.QuestionView()
-        var answers: [Bool] = []
-        view.answered = { answers.append($0) }
-        for asked in 1...2 {
-            view.isAsked = true
-            try await wait { answers.count == asked }
-            XCTAssertFalse(view.isAsked)
-        }
-        XCTAssertEqual(answers, [false, false])
+        var answers: [UUID: Bool] = [:]
+        view.answered = { answers[$0] = $1 }
+        let question = UUID()
+        view.question = question
+        try await wait { !answers.isEmpty }
+        XCTAssertEqual(answers, [question: false])
+        XCTAssertNil(view.question)
     }
 
     func testAQuestionThatGoesWithItsViewIsAnsweredWithNo() async throws {
