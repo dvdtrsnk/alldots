@@ -23,8 +23,11 @@ internal class InboxSettleFlow(private val context: InboxFlowContext) {
 
     private suspend fun ask(sent: InboxUnanswered) {
         var answer = confirm(sent)
-        if (answer is Answer.Rejected) answer = confirm(sent)
         context.host.scope.ensureActive()
+        if (answer is Answer.Rejected) {
+            answer = confirm(sent)
+            context.host.scope.ensureActive()
+        }
         when (val said = (answer as? Answer.Done)?.value) {
             is InboxSpaceConfirmation.Confirmed -> settled(sent.card.id, said.outcome)
             is InboxSpaceConfirmation.Unanswered -> model.unanswered[sent.card.id] = sent

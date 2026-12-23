@@ -358,29 +358,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ukládá se do prostoru"
+            "value" : "Čeká na odpověď serveru"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saving to the space"
-          }
-        }
-      }
-    },
-    "inbox.destination.confirmingPersonal" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ukládá se do osobního"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saving to Personal"
+            "value" : "Waiting for the server"
           }
         }
       }

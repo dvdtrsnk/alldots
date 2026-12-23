@@ -533,7 +533,6 @@
         "inbox.destination",
         "inbox.destination.personal",
         "inbox.destination.confirming",
-        "inbox.destination.confirmingPersonal",
         "inbox.destination.shared",
         "inbox.destination.omitted",
         "inbox.destination.omitted.others",

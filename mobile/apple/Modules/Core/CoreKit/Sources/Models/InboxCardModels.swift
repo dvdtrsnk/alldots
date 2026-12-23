@@ -259,7 +259,7 @@ public struct InboxCard: Equatable, Sendable, Identifiable {
     public let destination: InboxDestination?
     /// Why the last confirmation of the card into a space was refused.
     public let refusal: InboxSpaceRefusal?
-    /// `true` while a confirmation into a space waits for the server; the card cannot be changed then.
+    /// `true` while a decision on the card waits for the server's own answer; the card cannot be changed then.
     public let confirming: Bool
 
     public init(

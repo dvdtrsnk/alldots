@@ -73,12 +73,8 @@ private extension InboxDestinationView {
     }
 
     func accessibilityValue(_ target: InboxSpaceTarget?) -> String {
-        guard let target else {
-            return card.confirming
-                ? String(localized: "inbox.destination.confirmingPersonal", bundle: .module)
-                : String(localized: "inbox.destination.personal", bundle: .module)
-        }
         if card.confirming { return String(localized: "inbox.destination.confirming", bundle: .module) }
+        guard let target else { return String(localized: "inbox.destination.personal", bundle: .module) }
         return ([target.spaceName] + target.project.path).joined(separator: ", ")
     }
 

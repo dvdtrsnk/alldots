@@ -129,7 +129,7 @@ class InboxDecisionStatesTest : InboxSpaceFixture() {
             runCurrent()
             assertEquals(listOf("a", "b"), vm.ids(), "The server lists the card no more, but it has not answered yet")
             assertTrue(vm.state.value.busy)
-            assertFalse(vm.top().confirming, "Nothing is being confirmed")
+            assertTrue(vm.top().confirming, "A card that waits for the server cannot be changed")
             gate.complete(Unit)
             runCurrent()
 
@@ -165,16 +165,35 @@ class InboxDecisionStatesTest : InboxSpaceFixture() {
         runTest(dispatcher) {
             val vm = headedForGarden(ScriptedInbox(stackOf(card(), card("b")), stackOf(card("b"))))
             val confirm = decisions.onConfirm
-            val answers = ArrayDeque(listOf(OFFLINE, rejected))
+            val answers = ArrayDeque(listOf(OFFLINE, rejected, OFFLINE, rejected))
             decisions.onConfirm = { answers.removeFirstOrNull() ?: confirm() }
 
             approve(vm)
+            assertEquals(3, decisions.calls.size)
+            assertNull(vm.state.value.result, "The connection was lost again, so the question stays open")
+            vm.onAction(InboxAction.Refresh)
+            runCurrent()
 
-            assertEquals(listOf(AT_SPACE, AT_SPACE, AT_SPACE), decisions.calls)
+            assertEquals(List(5) { AT_SPACE }, decisions.calls)
             assertEquals("Rodina", vm.state.value.result?.spaceName)
             assertEquals(1, vm.state.value.handled)
             vm.close()
         }
+
+    @Test fun `a closed Inbox asks nothing more about a lost answer`() = runTest(dispatcher) {
+        val vm = headedForGarden(ScriptedInbox(stackOf(card(), card("b")), stackOf(card("b"))))
+        val gate = CompletableDeferred<Unit>()
+        val answers = ArrayDeque(listOf({ OFFLINE }, answersLate(gate, rejected)))
+        decisions.onConfirm = { answers.removeFirst()() }
+        approve(vm)
+        assertEquals(2, decisions.calls.size)
+
+        vm.close()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(2, decisions.calls.size)
+    }
 
     /** Approves the top card into the space without getting an answer. */
     private fun TestScope.loseAnswer(vm: InboxViewModel) {
