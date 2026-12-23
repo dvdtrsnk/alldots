@@ -1,5 +1,3 @@
-import AppKit
-
 /// Where the person is in a table: the cell the keyboard is on and the rows that are selected. The arrows move the
 /// cell; ⇧ with ↑ ↓ and clicks with ⌘ and ⇧ select rows, as in a list of the Finder. A row that only shows where a
 /// found one belongs is not selected with others, so that a change of many leaves alone what was not searched for.

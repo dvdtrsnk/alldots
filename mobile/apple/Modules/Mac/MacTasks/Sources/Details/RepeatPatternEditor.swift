@@ -44,8 +44,9 @@ private extension RepeatPatternEditor {
             Text("repeat.editor.month.weekday", bundle: .module).tag(RepeatRule.MonthPattern.weekday)
             Text("repeat.editor.month.workday", bundle: .module).tag(RepeatRule.MonthPattern.workday)
         } label: {
-            EmptyView()
+            Text("repeat.editor.pattern", bundle: .module)
         }
+        .labelsHidden()
         .pickerStyle(.segmented)
         .accessibilityIdentifier(MacTasksIdentifiers.repeatMonthPattern)
         switch draft.monthPattern {
@@ -56,8 +57,9 @@ private extension RepeatPatternEditor {
                 Text("repeat.rule.workday.first", bundle: .module).tag(1)
                 Text("repeat.rule.workday.last", bundle: .module).tag(-1)
             } label: {
-                EmptyView()
+                Text("repeat.editor.workday", bundle: .module)
             }
+            .labelsHidden()
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatOrdinal)
         }
@@ -83,8 +85,9 @@ private extension RepeatPatternEditor {
                 Text("repeat.editor.year.date", bundle: .module).tag(false)
                 Text("repeat.editor.month.weekday", bundle: .module).tag(true)
             } label: {
-                EmptyView()
+                Text("repeat.editor.pattern", bundle: .module)
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatYearPattern)
@@ -94,8 +97,9 @@ private extension RepeatPatternEditor {
                         .tag(month)
                 }
             } label: {
-                EmptyView()
+                Text("repeat.editor.month", bundle: .module)
             }
+            .labelsHidden()
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatMonth)
             if draft.ordinal == nil {
@@ -104,8 +108,9 @@ private extension RepeatPatternEditor {
                         Text(verbatim: "\(day)").tag(day)
                     }
                 } label: {
-                    EmptyView()
+                    Text("repeat.editor.day", bundle: .module)
                 }
+                .labelsHidden()
                 .fixedSize()
                 .accessibilityIdentifier(MacTasksIdentifiers.repeatYearDay)
             }
@@ -120,8 +125,9 @@ private extension RepeatPatternEditor {
                     Text(verbatim: RepeatRuleFormatting.ordinalName(value)).tag(value)
                 }
             } label: {
-                EmptyView()
+                Text("repeat.editor.ordinal", bundle: .module)
             }
+            .labelsHidden()
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatOrdinal)
             Picker(selection: Binding(get: { draft.weekday ?? 1 }, set: { draft.weekday = $0 })) {
@@ -132,8 +138,9 @@ private extension RepeatPatternEditor {
                     .tag(weekday)
                 }
             } label: {
-                EmptyView()
+                Text("repeat.editor.month.weekday", bundle: .module)
             }
+            .labelsHidden()
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatWeekday)
         }

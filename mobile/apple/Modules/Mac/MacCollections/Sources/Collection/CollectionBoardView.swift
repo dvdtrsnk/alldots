@@ -10,7 +10,6 @@ struct CollectionBoardView: View {
     // MARK: - Dependencies
     let state: CollectionState
     @ObservedObject var dragState: CollectionDragState
-    @Binding var panels: CollectionPanels
     let page: CollectionPageActions
     @State private var targeted: String?
 

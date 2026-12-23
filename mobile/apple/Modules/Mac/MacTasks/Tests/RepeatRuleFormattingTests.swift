@@ -60,8 +60,8 @@ final class RepeatRuleFormattingTests: XCTestCase {
             id: "t", title: "A", date: "2026-12-05", repeats: .custom,
             repeatRule: RepeatRule(frequency: .monthly, monthPattern: .weekday, ordinal: 5, weekday: 1)
         )
-        let line = WorkFormatting.meta(for: row, in: .week, today: "2026-12-05", calendar: calendar, locale: american)
-        XCTAssertTrue(line.hasSuffix("↻ monthly (fifth Monday)"), line)
+        let line = WorkFormatting.repeatText(for: row, calendar: calendar, locale: american)
+        XCTAssertEqual(line, "↻ monthly (fifth Monday)")
     }
 
     // MARK: - Preview
@@ -91,6 +91,35 @@ final class RepeatRuleFormattingTests: XCTestCase {
         XCTAssertEqual(RepeatRulePreview.days(rule, from: "2026-12-12"), ["2026-12-12"])
         let dates = RepeatRule(frequency: .dates, dates: ["2026-12-10", "2026-12-31"])
         XCTAssertEqual(RepeatRulePreview.days(dates, from: "2026-12-31"), ["2026-12-31"])
+    }
+
+    func testThePreviewKnowsEveryPatternOfAMonth() {
+        let cases: [(RepeatRule, [String])] = [
+            (RepeatRule(frequency: .monthly, monthDays: [-1]), ["2027-01-31", "2027-02-28"]),
+            (RepeatRule(frequency: .monthly, monthPattern: .weekday, ordinal: 2, weekday: 3),
+             ["2027-01-13", "2027-02-10"]),
+            (RepeatRule(frequency: .monthly, monthPattern: .weekday, ordinal: -1, weekday: 5),
+             ["2027-01-29", "2027-02-26"]),
+            (RepeatRule(frequency: .monthly, monthPattern: .workday, ordinal: 1), ["2027-01-01", "2027-02-01"]),
+            (RepeatRule(frequency: .monthly, monthPattern: .workday, ordinal: -1), ["2027-01-29", "2027-02-26"])
+        ]
+        for (rule, expected) in cases {
+            XCTAssertEqual(RepeatRulePreview.days(rule, from: "2027-01-01", limit: 2), expected, "\(rule)")
+        }
+    }
+
+    func testThePreviewOfAYearlyRuleKeepsToItsMonthAndInterval() {
+        let day = RepeatRule(frequency: .yearly, interval: 2, month: 3, day: 8)
+        XCTAssertEqual(RepeatRulePreview.days(day, from: "2027-01-01", limit: 2), ["2027-03-08", "2029-03-08"])
+        let weekday = RepeatRule(frequency: .yearly, ordinal: 1, weekday: 1, month: 3)
+        XCTAssertEqual(RepeatRulePreview.days(weekday, from: "2027-01-01", limit: 2), ["2027-03-01", "2028-03-06"])
+    }
+
+    func testThePreviewStopsAfterTheCountAndSkipsWeekends() {
+        let twice = RepeatRule(frequency: .daily, skipWeekends: true, count: 2)
+        XCTAssertEqual(RepeatRulePreview.days(twice, from: "2027-01-01"), ["2027-01-01", "2027-01-04"])
+        let floating = RepeatRule(frequency: .weekly, interval: 2, afterCompletion: true, count: 2)
+        XCTAssertEqual(RepeatRulePreview.days(floating, from: "2027-01-01"), ["2027-01-01", "2027-01-15"])
     }
 
     func testADayInAnotherYearNamesItsYear() {

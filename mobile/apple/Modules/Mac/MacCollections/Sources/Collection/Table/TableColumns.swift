@@ -68,6 +68,14 @@ extension TableColumnPreferences {
         keys.insert(key, at: target.flatMap(keys.firstIndex(of:)) ?? keys.count)
         order = keys
     }
+
+    /// Moves the column `key` one place to the left (-1) or to the right (1) among the ones in sight, `shown`.
+    mutating func move(_ key: String, by step: Int, shown: [String], among columns: [CollectionColumn]) {
+        guard let index = shown.firstIndex(of: key), shown.indices.contains(index + step) else { return }
+        // To the right it goes behind its neighbour, which is before the one after that.
+        let target = step < 0 ? index + step : index + step + 1
+        move(key, before: shown.indices.contains(target) ? shown[target] : nil, among: columns)
+    }
 }
 
 /// How the columns of a database start.

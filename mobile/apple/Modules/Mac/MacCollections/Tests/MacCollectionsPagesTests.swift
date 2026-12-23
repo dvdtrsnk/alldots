@@ -9,6 +9,7 @@ final class MacCollectionsPagesTests: XCTestCase {
         let models = ScriptedScreenModelFactory()
         XCTAssertNotNil(MacCollectionsPages.view(for: .allProjects, models: models))
         XCTAssertNotNil(MacCollectionsPages.view(for: .project(id: "p1"), models: models))
+        XCTAssertNotNil(MacCollectionsPages.view(for: .collectionItem(id: "i1", databaseKey: "people"), models: models))
         XCTAssertNil(MacCollectionsPages.view(for: .habits, models: models))
     }
 

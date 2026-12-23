@@ -52,14 +52,18 @@ extension ItemDetailsPage {
                 send(.setTimed(true))
             }, label: { Text("details.time.add", bundle: .module) })
         } else {
-            TimeField(time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) { send(.setTimeFrom($0)) }
+            TimeField(part: .start, time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) {
+                send(.setTimeFrom($0))
+            }
             if state.timeTo == nil {
                 PropertyButton(isEmpty: true, identifier: MacTasksIdentifiers.detailsAddEnd, action: {
                     send(.setEnded(true))
                 }, label: { Text("details.timeEnd.add", bundle: .module) })
             } else {
                 Text(verbatim: "–").foregroundStyle(.tertiary)
-                TimeField(time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) { send(.setTimeTo($0)) }
+                TimeField(part: .end, time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) {
+                    send(.setTimeTo($0))
+                }
                 lasts
                 removal("details.timeEnd.remove", MacTasksIdentifiers.detailsRemoveEnd) { send(.setEnded(false)) }
             }
@@ -135,8 +139,9 @@ extension ItemDetailsPage {
                     Label { Text(verbatim: reminder.title) } icon: { Image(systemName: reminder.symbol) }.tag(reminder)
                 }
             } label: {
-                EmptyView()
+                Text("details.reminder", bundle: .module)
             }
+            .labelsHidden()
             .pickerStyle(.inline)
         } label: {
             Text(verbatim: state.reminder.title)
@@ -174,11 +179,11 @@ extension ItemDetailsPage {
         }
         if !state.allDay {
             PropertyRow(title: "details.time", symbol: "clock", tint: .blue) {
-                TimeField(time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) {
+                TimeField(part: .start, time: state.timeFrom, identifier: MacTasksIdentifiers.detailsTimeFrom) {
                     if let day = state.date { send(.setStart(date: day, time: $0)) }
                 }
                 Text(verbatim: "–").foregroundStyle(.tertiary)
-                TimeField(time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) {
+                TimeField(part: .end, time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) {
                     if let end = EventSpan.end(at: $0, of: state) { send(end) }
                 }
                 lasts

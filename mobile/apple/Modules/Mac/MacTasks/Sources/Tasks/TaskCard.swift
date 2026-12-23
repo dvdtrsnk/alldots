@@ -149,7 +149,7 @@ private extension TaskCard {
                 hasEnd: !isNew,
                 change: { new in
                     draft.setDate(new.date)
-                    draft.timeFrom = new.timeFrom
+                    draft.setTime(new.timeFrom)
                     draft.timeTo = new.timeTo
                 },
                 close: {

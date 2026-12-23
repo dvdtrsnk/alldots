@@ -74,7 +74,10 @@ private extension InviteePicker {
 
     var field: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.system(size: 12)).foregroundStyle(.tertiary)
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
             WritingField(
                 text: $query,
                 placeholder: String(localized: "invitees.search", bundle: .module),
@@ -214,7 +217,7 @@ private extension InviteePicker {
             if state.mailboxId == nil { Text("invitees.mailbox", bundle: .module).tag(String?.none) }
             ForEach(state.mailboxes) { mailbox in Text(verbatim: mailbox.address).tag(String?.some(mailbox.id)) }
         } label: {
-            EmptyView()
+            Text("invitees.mailbox", bundle: .module)
         }
         .labelsHidden()
         .controlSize(.small)

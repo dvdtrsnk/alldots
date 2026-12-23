@@ -138,8 +138,9 @@ private extension RepeatRuleEditor {
                 Text("repeat.editor.byDueDate", bundle: .module).tag(false)
                 Text("repeat.editor.afterCompletion", bundle: .module).tag(true)
             } label: {
-                EmptyView()
+                Text("repeat.editor.basis", bundle: .module)
             }
+            .labelsHidden()
             .pickerStyle(.segmented)
             .accessibilityIdentifier(MacTasksIdentifiers.repeatBasis)
         }
@@ -150,8 +151,9 @@ private extension RepeatRuleEditor {
                     Text(verbatim: RepeatRuleDraft.frequencyTitle(option)).tag(option)
                 }
             } label: {
-                EmptyView()
+                Text("repeat.editor.frequency", bundle: .module)
             }
+            .labelsHidden()
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatFrequency)
         }
@@ -196,8 +198,9 @@ private extension RepeatRuleEditor {
                 Text("repeat.editor.end.onDate", bundle: .module).tag(RepeatRuleDraft.Ending.onDate)
                 Text("repeat.editor.end.afterCount", bundle: .module).tag(RepeatRuleDraft.Ending.afterCount)
             } label: {
-                EmptyView()
+                Text("repeat.editor.end", bundle: .module)
             }
+            .labelsHidden()
             .fixedSize()
             .accessibilityIdentifier(MacTasksIdentifiers.repeatEnd)
             if ending == .afterCount {

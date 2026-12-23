@@ -64,8 +64,16 @@ final class ItemDetailsSessionTests: XCTestCase {
         session.type("New", into: .title)
         session.discard()
         session.leave(.title)
+        session.write(note: "Late")
         XCTAssertFalse(session.finish())
         XCTAssertEqual(model.actions, [])
+    }
+
+    func testANoteIsSentAsItIsAndLeavesTheNoticeOfAFailedChange() {
+        let state = ItemDetailsState(phase: .content, kind: .event, notice: Failed(kind: .rejected))
+        let failed = AskingScreenModel(state: state)
+        ItemDetailsSession(failed) { nil }.write(note: "Bring the plans")
+        XCTAssertEqual(failed.actions, [.setDescription("Bring the plans")])
     }
 
     // MARK: - Scope
@@ -78,6 +86,17 @@ final class ItemDetailsSessionTests: XCTestCase {
         await settle()
         XCTAssertEqual(model.actions, [.setTitle("New"), .applyScope(.futureEvents)])
         XCTAssertEqual(session.drafts, [:])
+    }
+
+    func testDetailsLeftWithTheQuestionOpenSendTheOtherTextOnceItIsAnswered() async {
+        model.asks = true
+        let session = session(answering: .thisEvent)
+        session.type("New", into: .title)
+        session.type("Home", into: .place)
+        XCTAssertTrue(session.finish())
+        XCTAssertEqual(model.actions, [.setTitle("New")])
+        await settle()
+        XCTAssertEqual(model.actions, [.setTitle("New"), .applyScope(.thisEvent), .setPlace("Home")])
     }
 
     func testACancelledQuestionKeepsTheTypedText() async {

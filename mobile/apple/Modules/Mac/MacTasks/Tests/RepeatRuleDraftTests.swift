@@ -62,6 +62,56 @@ final class RepeatRuleDraftTests: XCTestCase {
         XCTAssertFalse(RepeatRuleDraft.settingBasis(floating, afterCompletion: false, date: taskDay).afterCompletion)
     }
 
+    // MARK: - Saving
+    func testOnlyTheFieldsOfThePatternAreSaved() {
+        var draft = RepeatRule(
+            frequency: .monthly, weekdays: [1], monthPattern: .workday, monthDays: [5], ordinal: 3, weekday: 2,
+            month: 2, day: 31, skipWeekends: true
+        )
+        func saved(_ ending: RepeatRuleDraft.Ending = .never) -> RepeatRule {
+            RepeatRuleDraft.normalized(draft, ending: ending, pickedDates: ["2027-12-01"], start: taskDay)
+        }
+        XCTAssertEqual(saved(), RepeatRule(frequency: .monthly, monthPattern: .workday, ordinal: 1))
+        draft.monthPattern = .weekday
+        XCTAssertEqual(saved(), RepeatRule(frequency: .monthly, monthPattern: .weekday, ordinal: 3, weekday: 2))
+        draft.monthPattern = .days
+        XCTAssertEqual(saved(), RepeatRule(frequency: .monthly, monthDays: [5], skipWeekends: true))
+        draft.frequency = .yearly
+        XCTAssertEqual(saved(), RepeatRule(frequency: .yearly, ordinal: 3, weekday: 2, month: 2))
+        draft.ordinal = nil
+        XCTAssertEqual(saved(), RepeatRule(frequency: .yearly, month: 2, day: 29))
+        draft.afterCompletion = true
+        XCTAssertEqual(saved(), RepeatRule(frequency: .yearly, afterCompletion: true))
+    }
+
+    func testTheChosenEndIsSavedAndReadBack() {
+        let draft = RepeatRule(frequency: .daily, until: "2028-01-01", count: 7)
+        let ends: [(RepeatRuleDraft.Ending, String?, Int?)] = [
+            (.never, nil, nil), (.onDate, "2028-01-01", nil), (.afterCount, nil, 7)
+        ]
+        for (ending, until, count) in ends {
+            let saved = RepeatRuleDraft.normalized(draft, ending: ending, pickedDates: [], start: taskDay)
+            XCTAssertEqual(saved.until, until)
+            XCTAssertEqual(saved.count, count)
+            XCTAssertEqual(RepeatRuleDraft.ending(of: saved), ending)
+        }
+    }
+
+    func testTheEditorStartsFromThePresetOfTheTask() {
+        func initial(_ repeats: TaskRepeat, _ rule: RepeatRule? = nil) -> RepeatRule {
+            RepeatRuleDraft.initialRule(
+                ItemDetailsState(phase: .content, date: taskDay, repeats: repeats, repeatRule: rule)
+            )
+        }
+        XCTAssertEqual(initial(.never).weekdays, [4])
+        XCTAssertEqual(initial(.weekdays).weekdays, [1, 2, 3, 4, 5])
+        XCTAssertEqual(initial(.daily).frequency, .daily)
+        XCTAssertEqual(initial(.monthly).monthDays, [25])
+        XCTAssertEqual(initial(.yearly).month, 11)
+        let own = RepeatRule(frequency: .weekly, interval: 3, weekdays: [2])
+        XCTAssertEqual(initial(.custom, own), own)
+    }
+
     // MARK: - Specific dates
     func testThePickedDatesAreSavedInTheirOrder() {
         let rule = RepeatRule(frequency: .dates)

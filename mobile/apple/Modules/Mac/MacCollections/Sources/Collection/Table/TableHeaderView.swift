@@ -71,6 +71,7 @@ private extension TableHeaderView {
         }
         .buttonStyle(.plain)
         .help(name)
+        .accessibilityValue(order(direction))
         .accessibilityIdentifier(MacCollectionsIdentifiers.columnPrefix + key)
         .contextMenu { menu(key) }
         .frame(width: width)
@@ -112,7 +113,19 @@ private extension TableHeaderView {
             }
             Divider()
         }
+        // What dragging the column and its edge does.
+        Button { preferences.resize(key, to: width(of: key) + Self.widthStep) } label: {
+            Text("table.column.widen", bundle: .module)
+        }
+        Button { preferences.resize(key, to: width(of: key) - Self.widthStep) } label: {
+            Text("table.column.narrow", bundle: .module)
+        }
         if key != TableCursor.title {
+            Button { move(key, by: -1) } label: { Text("table.column.moveLeft", bundle: .module) }
+                .disabled(columns.first?.id == key)
+            Button { move(key, by: 1) } label: { Text("table.column.moveRight", bundle: .module) }
+                .disabled(columns.last?.id == key)
+            Divider()
             Button { preferences.shown[key] = false } label: {
                 Label { Text("table.column.hide", bundle: .module) } icon: { Image(systemName: "eye.slash") }
             }
@@ -122,6 +135,27 @@ private extension TableHeaderView {
 
 // MARK: - Order
 private extension TableHeaderView {
+
+    static var widthStep: CGFloat { 40 }
+
+    func width(of key: String) -> CGFloat { columns.first { $0.id == key }?.width ?? titleWidth }
+
+    func order(_ isDescending: Bool?) -> Text {
+        switch isDescending {
+        case nil: Text(verbatim: "")
+        case false: Text("table.sort.ascending", bundle: .module)
+        case true: Text("table.sort.descending", bundle: .module)
+        }
+    }
+
+    func move(_ key: String, by step: Int) {
+        preferences.move(
+            key,
+            by: step,
+            shown: columns.map(\.id),
+            among: preferences.ordered(table.columns, databaseKey: databaseKey)
+        )
+    }
 
     func propertyKey(_ key: String) -> String { key == TableCursor.title ? table.titleKey : key }
 
@@ -140,7 +174,7 @@ private extension TableHeaderView {
         switch direction(of: key) {
         case nil: sort(ColumnSort(propertyKey: propertyKey(key), isDescending: false))
         case false: sort(ColumnSort(propertyKey: propertyKey(key), isDescending: true))
-        default: sort(nil)
+        case true: sort(nil)
         }
     }
 

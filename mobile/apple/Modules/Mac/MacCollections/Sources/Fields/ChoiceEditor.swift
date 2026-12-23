@@ -4,8 +4,8 @@ import MacKit
 import SwiftUI
 
 /// The choices of a select or a multi-select: a search, the choices with the held ones ticked, and for a
-/// multi-select a way to make a new choice of the typed name and to rename, recolour or delete one for every item, as
-/// the iPhone's tags sheet does.
+/// multi-select a way to make a new choice of the typed name and to rename, recolour or delete one for every
+/// item.
 struct ChoiceEditor: View {
 
     // MARK: - Dependencies

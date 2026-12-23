@@ -30,7 +30,7 @@ struct CollectionHeaderView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 if let icon { MacPageIconView(icon, size: 28) }
-                Text(verbatim: title).font(MacTypography.pageTitle).lineLimit(1)
+                Text(verbatim: title).font(MacTypography.pageTitle).lineLimit(1).accessibilityAddTraits(.isHeader)
                 if state.refreshing { ProgressView().controlSize(.mini).padding(.leading, 4) }
             }
             HStack(spacing: 4) {
@@ -137,7 +137,10 @@ private extension CollectionHeaderView {
     @ViewBuilder var search: some View {
         if isSearching || !query.isEmpty || !state.search.isEmpty {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
                 TextField(text: $query, prompt: searchPrompt) { searchPrompt }
                     .textFieldStyle(.plain)
                     .font(MacTypography.body)
@@ -249,7 +252,7 @@ private extension CollectionHeaderView {
             .padding(.leading, 8)
             .accessibilityIdentifier(MacCollectionsIdentifiers.add)
             .popover(isPresented: $isNaming, arrowEdge: .bottom) {
-                NewItemPanel(databaseKey: state.header?.key, databaseName: title) { name in
+                NewItemPanel(databaseKey: state.header?.key, databaseName: title, isCreating: state.creating) { name in
                     isNaming = false
                     page.create(name, .page)
                 }

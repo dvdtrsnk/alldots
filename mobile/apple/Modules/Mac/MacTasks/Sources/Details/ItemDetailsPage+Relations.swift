@@ -209,7 +209,11 @@ private struct FileRow: View {
         HStack(spacing: 0) {
             Button(action: open) {
                 HStack(spacing: 8) {
-                    Image(systemName: "doc").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 18)
+                    Image(systemName: "doc")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                        .accessibilityHidden(true)
                     Text(verbatim: file.title).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 0)
                 }
@@ -285,24 +289,5 @@ private struct PeoplePicker: View {
             ))
             .padding(12)
         }
-    }
-}
-
-/// The initials of a person in a circle of their colour.
-struct PersonAvatar: View {
-
-    // MARK: - Dependencies
-    let name: String
-    var color: String?
-    let size: CGFloat
-
-    // MARK: - Body
-    var body: some View {
-        Text(verbatim: AttendanceFormatting.initials(name: name, address: nil))
-            .font(.system(size: size * 0.42, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: size, height: size)
-            .background(Color(macHex: color) ?? Color.gray, in: .circle)
-            .accessibilityHidden(true)
     }
 }

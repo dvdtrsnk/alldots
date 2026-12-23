@@ -107,13 +107,21 @@ private extension ScheduleEditor {
             Text("tasks.editor.time", bundle: .module)
             usualTimes
             Spacer(minLength: 4)
-            TimeField(time: schedule.timeFrom, identifier: MacTasksIdentifiers.timeFrom, typed: $typedFrom) {
-                change(schedule.from($0))
-            }
+            TimeField(
+                part: .start,
+                time: schedule.timeFrom,
+                identifier: MacTasksIdentifiers.timeFrom,
+                typed: $typedFrom
+            ) { change(schedule.from($0)) }
             if schedule.timeFrom != nil {
                 if hasEnd {
                     Text(verbatim: "–").foregroundStyle(.tertiary)
-                    TimeField(time: schedule.timeTo, identifier: MacTasksIdentifiers.timeTo, typed: $typedTo) {
+                    TimeField(
+                        part: .end,
+                        time: schedule.timeTo,
+                        identifier: MacTasksIdentifiers.timeTo,
+                        typed: $typedTo
+                    ) {
                         change(TaskSchedule(date: schedule.date, timeFrom: schedule.timeFrom, timeTo: $0))
                     }
                 }

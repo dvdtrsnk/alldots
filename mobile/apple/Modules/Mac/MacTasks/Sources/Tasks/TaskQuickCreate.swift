@@ -15,7 +15,6 @@ struct TaskQuickCreate: View {
     @State private var draft: TaskDraft
     @State private var focus: TaskCard.Field? = .title
     @State private var isSending = false
-    @State private var opensDetails = false
 
     // MARK: - Init
     init(projectId: String?, models: any ScreenModelFactory) {
@@ -51,12 +50,6 @@ struct TaskQuickCreate: View {
                 navigator.endCreate()
             }
         }
-        .onChange(of: store.state.saving) { _, saving in
-            guard isSending, !saving else { return }
-            isSending = false
-            // A refused task stays in the panel with the reason; one whose details open closes it with them.
-            if store.state.notice == nil, !opensDetails { navigator.endCreate() }
-        }
         .onLeaving {
             store.keep { $0.saving }
             return store.currentState.saving
@@ -68,9 +61,25 @@ struct TaskQuickCreate: View {
     /// Sends the task once; the panel closes when it is stored.
     private func create(openDetails: Bool) {
         guard !isSending, let add = draft.addAction(openDetails: openDetails) else { return }
-        store.send(.dismissNotice)
-        opensDetails = openDetails
         isSending = true
-        store.send(add)
+        Task {
+            let refusal = await store.create(add)
+            isSending = false
+            // A refused task stays in the panel with the reason; one whose details open closes it with them.
+            if refusal == nil, !openDetails { navigator.endCreate() }
+        }
+    }
+}
+
+// MARK: - Creating
+extension TasksStore {
+
+    /// Sends `add`, a new task, and waits until it is stored; answers why it was refused, nil when it was not. The
+    /// shared model says it is saving as soon as it has the task, and every request it makes ends by a time limit.
+    func create(_ add: TasksAction) async -> FailureKind? {
+        send(.dismissNotice)
+        send(add)
+        while currentState.saving { try? await Task.sleep(for: .milliseconds(50)) }
+        return currentState.notice
     }
 }

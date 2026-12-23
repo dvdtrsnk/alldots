@@ -103,7 +103,10 @@ extension TasksPage {
 
     private var searchField: some View {
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             WritingField(
                 text: $query,
                 placeholder: String(localized: "tasks.search", bundle: .module),

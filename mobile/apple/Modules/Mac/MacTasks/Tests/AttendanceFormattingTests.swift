@@ -4,7 +4,7 @@ import XCTest
 
 @testable import MacTasks
 
-/// The Invited section and the answer bar of the event sheet: what they list, how they write and mark each answer,
+/// The Invited section and the answer bar of an event: what they list, how they write and mark each answer,
 /// and when an answer is sent at once.
 final class AttendanceFormattingTests: XCTestCase {
 

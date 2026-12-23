@@ -16,6 +16,7 @@ struct NewRowField: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
             TextField(text: $name, prompt: Text("collection.new", bundle: .module)) {
                 Text("collection.new", bundle: .module)
             }

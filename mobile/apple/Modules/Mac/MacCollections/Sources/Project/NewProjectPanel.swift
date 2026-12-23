@@ -92,7 +92,7 @@ extension NewProjectPanel {
     private var canCreate: Bool { !trimmed.isEmpty && store.state.canCreate && !store.state.creating }
 
     private func save() {
-        isAsked = !trimmed.isEmpty && !canCreate
+        isAsked = !trimmed.isEmpty && !store.state.canCreate
         if canCreate { store.send(.write(.create(title: trimmed))) }
     }
 }

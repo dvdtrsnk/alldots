@@ -50,6 +50,8 @@ struct WritingField: NSViewRepresentable {
     var keys = Keys()
     /// Selects the whole text when the field takes the keyboard.
     var selectsAll = false
+    /// What the field is called when its placeholder does not say it.
+    var label: String?
     let identifier: String
 
     // MARK: - NSViewRepresentable
@@ -69,7 +71,7 @@ struct WritingField: NSViewRepresentable {
         view.apply(style, placeholder: placeholder)
         view.selectsAllOnFocus = selectsAll
         view.setAccessibilityIdentifier(identifier)
-        view.setAccessibilityLabel(placeholder)
+        view.setAccessibilityLabel(label ?? placeholder)
         view.isEditable = context.environment.isEnabled
         // Replacing the text would end what an input method is composing.
         if view.string != text, !view.hasMarkedText() { view.replaceText(text) }

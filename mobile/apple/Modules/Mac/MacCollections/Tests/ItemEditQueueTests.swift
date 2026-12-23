@@ -85,69 +85,36 @@ final class ItemEditQueueTests: XCTestCase {
         for _ in 0..<100 where model.actions.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(model.actions.last, .edit(flag(true)))
     }
-}
 
-@MainActor
-final class CollectionBulkEditTests: XCTestCase {
-
-    // MARK: - Choices
-    func testAChoiceIsAddedToEveryItemThatLacksItAndEachKeepsItsOwn() {
-        let table = table(["a": ["home"], "b": ["work"], "c": ["home", "work"]])
-        XCTAssertEqual(table.choices(adding: ["work"], removing: [], of: "tags", for: ["a", "b", "c"]), [
-            .setChoices(itemIds: ["a"], propertyKey: "tags", keys: ["home", "work"])
-        ])
-        XCTAssertEqual(table.choices(adding: [], removing: ["home"], of: "tags", for: ["a", "b", "c"]), [
-            .setChoices(itemIds: ["a"], propertyKey: "tags", keys: []),
-            .setChoices(itemIds: ["c"], propertyKey: "tags", keys: ["work"])
-        ])
-        XCTAssertEqual(table.choices(adding: ["work"], removing: [], of: "missing", for: ["a"]), [])
-    }
-
-    // MARK: - Sections
-    func testSectionsStandForThePropertyThatHasTheirChoices() {
-        var state = CollectionState(phase: .content, table: table([:]))
-        state.sections = [CollectionSection(kind: .option, key: "home", label: "Home", color: nil, rows: [])]
-        XCTAssertNil(state.sectionPropertyKey)
-        state.sectionsMovable = true
-        XCTAssertEqual(state.sectionPropertyKey, "tags")
-        state.sections = [CollectionSection(kind: .month, key: "2026-12", label: "", color: nil, rows: [])]
-        XCTAssertNil(state.sectionPropertyKey)
-    }
-
-    // MARK: - Uploads
-    func testFilesAreUploadedOneAfterTheOtherAndAnUnreadableOneIsNamed() async throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let files = ["a.txt", "b.txt"].map { folder.appendingPathComponent($0) }
-        for file in files { try Data("x".utf8).write(to: file) }
-        let queue = UploadQueue()
-        var names: [String] = []
-        let send: (CollectionAction) -> Void = { action in
-            if case .write(.upload(let name, _, _)) = action { names.append(name) }
+    // MARK: - Leaving
+    func testWhatWaitsIsWrittenAlsoWhenNobodyFollowsTheItemAnyMore() async throws {
+        let model = ScriptedItemScreenModel(state: saving)
+        weak var released: ItemEditQueue?
+        do {
+            let queue = ItemEditQueue()
+            released = queue
+            let store = ItemStore(model)
+            queue.save(.rename("A"), in: store)
+            queue.save(flag(true), in: store)
         }
-        queue.add([files[0], folder.appendingPathComponent("missing.txt"), files[1]], send: send)
-        for _ in 0..<200 where names.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(names, ["a.txt"])
-        queue.follow(false, send: send)
-        for _ in 0..<200 where names.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(names, ["a.txt", "b.txt"])
-        XCTAssertEqual(queue.unreadable, "missing.txt")
-        XCTAssertEqual(queue.progress?.total, 3)
-        queue.follow(false, send: send)
-        XCTAssertNil(queue.progress)
+        XCTAssertEqual(model.actions, [])
+        model.publish(ready)
+        for _ in 0..<200 where model.actions.count < 2 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(model.actions, [.edit(.rename("A")), .edit(flag(true))])
+        for _ in 0..<200 where released != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(released)
     }
 
-    // MARK: - Helpers
-    private func table(_ held: [String: [String]]) -> CollectionTable {
-        let options = ["home", "work"].map { FieldOption(key: $0, label: $0, color: nil) }
-        return CollectionTable(
-            titleKey: "name",
-            titleName: "Name",
-            columns: [CollectionColumn(propertyKey: "tags", name: "Tags", kind: .multiSelect, options: options)],
-            cells: held.mapValues { keys in
-                ["tags": CollectionCell(content: .choices(options.filter { keys.contains($0.key) }))]
-            }
-        )
+    func testAnItemThatCannotBeReadLetsTheQueueGo() async throws {
+        let model = ScriptedItemScreenModel(state: ItemState(phase: .error, failure: .unavailable))
+        weak var released: ItemEditQueue?
+        do {
+            let queue = ItemEditQueue()
+            released = queue
+            queue.save(.rename("A"), in: ItemStore(model))
+        }
+        for _ in 0..<200 where released != nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(released)
+        XCTAssertEqual(model.actions, [])
     }
 }

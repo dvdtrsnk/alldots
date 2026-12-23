@@ -7,7 +7,7 @@ enum RepeatLock: Equatable, CaseIterable {
     case skipped
     case missed
 
-    /// The copy key of the footer that says so under the Repeat row.
+    /// The copy key of the sentence that says so under the Repeat row.
     var hintKey: String {
         switch self {
         case .done: "details.done.repeatHint"

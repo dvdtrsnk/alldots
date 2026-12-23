@@ -133,13 +133,17 @@ private struct FilePreview: ViewModifier {
     // MARK: - Dependencies
     @ObservedObject var store: ItemStore
     @State private var url: URL?
+    /// The file was downloaded and could not be written for the preview.
+    @State private var isUnwritable = false
 
     // MARK: - Body
     func body(content: Content) -> some View {
         content
             .quickLookPreview($url)
             .onChange(of: store.state.preview) { _, preview in
-                if let preview, preview.status == .ready { url = TemporaryFile.write(preview) }
+                guard let preview, preview.status == .ready else { return }
+                url = TemporaryFile.write(preview)
+                isUnwritable = url == nil
             }
             .onChange(of: url) { old, new in
                 if let old, old != new { TemporaryFile.remove(old) }
@@ -149,21 +153,30 @@ private struct FilePreview: ViewModifier {
             .alert(
                 Text("preview.failed", bundle: .module),
                 isPresented: Binding(
-                    get: { store.state.preview?.status == .error },
-                    set: { if !$0 { store.send(.preview(.close)) } }
+                    get: { store.state.preview?.status == .error || isUnwritable },
+                    // The answer may have asked for the file again already.
+                    set: { if !$0, store.currentState.preview?.status != .loading { close() } }
                 )
             ) {
                 if let key = store.state.fields.first(where: \.isFile)?.propertyKey {
-                    Button { store.send(.preview(.load(propertyKey: key))) } label: {
+                    Button {
+                        isUnwritable = false
+                        store.send(.preview(.load(propertyKey: key)))
+                    } label: {
                         Text("picker.retry", bundle: .module)
                     }
                 }
-                Button(role: .cancel) { store.send(.preview(.close)) } label: {
+                Button(role: .cancel, action: close) {
                     Text("collection.writeFailed.ok", bundle: .module)
                 }
             } message: {
                 Text(verbatim: (store.state.preview?.failure).macMessage)
             }
+    }
+
+    private func close() {
+        isUnwritable = false
+        store.send(.preview(.close))
     }
 }
 

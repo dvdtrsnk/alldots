@@ -37,6 +37,23 @@ final class TableColumnsTests: XCTestCase {
         XCTAssertEqual(visible(preferences), ["status", "date"])
     }
 
+    func testAColumnMovesOnePlaceAmongTheShownOnesAndStopsAtTheEnds() {
+        var preferences = TableColumnPreferences()
+        preferences.shown = ["agents": true]
+        func move(_ key: String, by step: Int) -> [String] {
+            let ordered = preferences.ordered(columns, databaseKey: "projects")
+            preferences.move(key, by: step, shown: visible(preferences), among: ordered)
+            return visible(preferences)
+        }
+        XCTAssertEqual(visible(preferences), ["status", "date", "agents"])
+        XCTAssertEqual(move("status", by: 1), ["date", "status", "agents"])
+        XCTAssertEqual(move("status", by: 1), ["date", "agents", "status"])
+        XCTAssertEqual(move("status", by: 1), ["date", "agents", "status"])
+        XCTAssertEqual(move("agents", by: -1), ["agents", "date", "status"])
+        XCTAssertEqual(move("agents", by: -1), ["agents", "date", "status"])
+        XCTAssertEqual(move("missing", by: 1), ["agents", "date", "status"])
+    }
+
     func testAWidthStaysWithinItsLimitsAndIsKept() throws {
         var preferences = TableColumnPreferences()
         preferences.resize("date", to: 10)

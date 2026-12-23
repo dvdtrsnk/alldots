@@ -161,6 +161,7 @@ extension CollectionTableView {
             row: row,
             cells: table.cells[row.ref.id] ?? [:],
             columns: columns,
+            titleName: table.titleName,
             titleWidth: preferences.titleWidth,
             appearance: appearance,
             isSelected: cursor.selected.contains(row.ref),

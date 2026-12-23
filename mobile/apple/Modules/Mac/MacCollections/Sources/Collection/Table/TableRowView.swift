@@ -27,6 +27,7 @@ struct TableRowView<Editor: View>: View, Equatable {
     let row: TableRow
     let cells: [String: CollectionCell]
     let columns: [TableColumn]
+    let titleName: String
     let titleWidth: CGFloat
     let appearance: CollectionAppearance
     let isSelected: Bool
@@ -46,7 +47,8 @@ struct TableRowView<Editor: View>: View, Equatable {
 
     // MARK: - Equatable
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.row == rhs.row && lhs.cells == rhs.cells && lhs.columns == rhs.columns && lhs.titleWidth == rhs.titleWidth
+        lhs.row == rhs.row && lhs.cells == rhs.cells && lhs.columns == rhs.columns && lhs.titleName == rhs.titleName
+            && lhs.titleWidth == rhs.titleWidth
             && lhs.appearance == rhs.appearance && lhs.isSelected == rhs.isSelected
             && lhs.isSelecting == rhs.isSelecting && lhs.cursor == rhs.cursor && lhs.editing == rhs.editing
             && lhs.isTargeted == rhs.isTargeted
@@ -99,6 +101,7 @@ private extension TableRowView {
         .opacity(showsBox ? 1 : 0)
         .frame(width: TableMetrics.gutter, alignment: .leading)
         .accessibilityLabel(Text("table.select", bundle: .module))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(MacCollectionsIdentifiers.selectPrefix + row.ref.id)
     }
 
@@ -109,7 +112,7 @@ private extension TableRowView {
         HStack(spacing: 0) {
             disclosure
             if editing == TableCursor.title {
-                InlineTextEditor(text: row.row.title) { text in
+                InlineTextEditor(label: titleName, text: row.row.title) { text in
                     actions.commit(row, .rename(text))
                 } end: { actions.endEditing($0) }
             } else {
@@ -199,7 +202,10 @@ private extension TableRowView {
         let isTyping = editing == column.id && column.column.kind.isTextual
         return HStack(spacing: 4) {
             if isTyping {
-                InlineTextEditor(text: FieldDraft.text(of: cell.content, format: FieldFormat())) { text in
+                InlineTextEditor(
+                    label: column.column.name,
+                    text: FieldDraft.text(of: cell.content, format: FieldFormat())
+                ) { text in
                     commit(text, to: column, holding: cell)
                 } end: { actions.endEditing($0) }
             } else {

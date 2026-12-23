@@ -14,7 +14,7 @@ struct OriginMark: View {
         Image(systemName: symbol)
             .font(.system(size: 10, weight: .semibold))
             .foregroundStyle(origin.kind == .inherited ? AnyShapeStyle(.blue) : AnyShapeStyle(.tertiary))
-            .accessibilityLabel(Text(accessibilityKey, bundle: .module))
+            .accessibilityLabel(origin.meaning)
     }
 
     private var symbol: String {
@@ -24,12 +24,17 @@ struct OriginMark: View {
         case .derived: "arrow.turn.down.right"
         }
     }
+}
 
-    private var accessibilityKey: LocalizedStringKey {
-        switch origin.kind {
-        case .inherited: "origin.accessibility.inherited"
-        case .inheritedBroken: "origin.accessibility.broken"
-        case .derived: "origin.accessibility.derived"
+// MARK: - Meaning
+extension ValueOrigin {
+
+    /// What the mark of the value says in words.
+    var meaning: Text {
+        switch kind {
+        case .inherited: Text("origin.accessibility.inherited", bundle: .module)
+        case .inheritedBroken: Text("origin.accessibility.broken", bundle: .module)
+        case .derived: Text("origin.accessibility.derived", bundle: .module)
         }
     }
 }

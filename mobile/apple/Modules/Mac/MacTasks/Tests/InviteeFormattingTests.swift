@@ -4,7 +4,7 @@ import XCTest
 @testable import MacTasks
 
 /// The invitee picker's rows, the message that invites through Messages, when a change of the invitees is sent at
-/// once and whom a swipe removes.
+/// once and who can be removed.
 final class InviteeFormattingTests: XCTestCase {
 
     // MARK: - Properties

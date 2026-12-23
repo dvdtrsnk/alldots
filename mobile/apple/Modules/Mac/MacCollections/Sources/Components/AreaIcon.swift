@@ -1,4 +1,3 @@
-import DesignSystem
 import SwiftUI
 
 /// The mark of an area: a disc of its colour holding its SF Symbol in white or its emoji on a pale disc, as a

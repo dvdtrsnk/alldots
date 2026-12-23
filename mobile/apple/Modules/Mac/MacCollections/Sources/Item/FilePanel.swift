@@ -1,7 +1,7 @@
+import AppKit
 import CoreKit
 import DesignSystem
 import MacKit
-import QuickLookUI
 import SwiftUI
 
 /// The file of an item of Files, shown on its page as the system previews it, with a larger look and a copy to
@@ -14,6 +14,8 @@ struct FilePanel: View {
     // MARK: - State
     @State private var url: URL?
     @State private var enlarged: URL?
+    /// The file was downloaded and could not be written for the preview.
+    @State private var isUnwritable = false
     private static let automaticLimit: Int64 = 25_000_000
 
     // MARK: - Body
@@ -38,8 +40,12 @@ struct FilePanel: View {
                 guard status == .ready, let preview = store.state.preview else { return }
                 if let url { TemporaryFile.remove(url) }
                 url = TemporaryFile.write(preview)
+                isUnwritable = url == nil
             }
-            .onDisappear { if let url { TemporaryFile.remove(url) } }
+            .onDisappear {
+                if let url { TemporaryFile.remove(url) }
+                url = nil
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacCollectionsIdentifiers.filePanel)
         }
@@ -71,7 +77,10 @@ private extension FilePanel {
         return nil
     }
 
-    func load(_ file: Held) { store.send(.preview(.load(propertyKey: file.propertyKey))) }
+    func load(_ file: Held) {
+        isUnwritable = false
+        store.send(.preview(.load(propertyKey: file.propertyKey)))
+    }
 }
 
 // MARK: - Subviews
@@ -80,8 +89,8 @@ private extension FilePanel {
     @ViewBuilder var preview: some View {
         if let url {
             QuickLookView(url: url)
-        } else if let preview = store.state.preview, preview.status == .error {
-            MacStatusView(.failure(preview.failure) { if let file { load(file) } })
+        } else if store.state.preview?.status == .error || isUnwritable {
+            MacStatusView(.failure(store.state.preview?.failure) { if let file { load(file) } })
         } else if store.state.preview?.status == .loading {
             MacStatusView(.loading)
         } else if let file {
@@ -124,38 +133,10 @@ private extension FilePanel {
             let answer = if let window { await panel.beginSheetModal(for: window) } else { await panel.begin() }
             guard answer == .OK, let target = panel.url else { return }
             do {
-                try Data(contentsOf: url).write(to: target, options: .atomic)
+                try await Task.detached { try Data(contentsOf: url).write(to: target, options: .atomic) }.value
             } catch {
                 await MacAlert(title: name, message: error.localizedDescription).present(over: window)
             }
         }
-    }
-}
-
-/// The system's preview of a file inside the page.
-struct QuickLookView: NSViewRepresentable {
-
-    let url: URL
-
-    func makeNSView(context: Context) -> QLPreviewView { Self.make(url) }
-
-    static func make(_ url: URL) -> QLPreviewView {
-        let view = QLPreviewView(frame: .zero, style: .compact) ?? QLPreviewView()
-        view.shouldCloseWithWindow = false
-        view.autostarts = false
-        view.previewItem = url as NSURL
-        return view
-    }
-
-    func updateNSView(_ view: QLPreviewView, context: Context) {
-        if (view.previewItem as? NSURL) != url as NSURL { view.previewItem = url as NSURL }
-    }
-
-    static func dismantleNSView(_ view: QLPreviewView, coordinator: ()) { end(view) }
-
-    /// Quick Look ends the app when a preview is closed after it left its window, which has stopped it already. SwiftUI
-    /// may let go of the view that late, as when a share menu still holds the page.
-    static func end(_ view: QLPreviewView) {
-        if view.window != nil { view.close() }
     }
 }

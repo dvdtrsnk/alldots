@@ -1,4 +1,3 @@
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -9,6 +8,8 @@ struct NewItemPanel: View {
     // MARK: - Dependencies
     let databaseKey: String?
     let databaseName: String
+    /// Another item or a file is being saved, and only one is at a time; the name waits in the field.
+    let isCreating: Bool
     let create: (String) -> Void
 
     // MARK: - State
@@ -31,9 +32,10 @@ struct NewItemPanel: View {
             }
             HStack {
                 Spacer()
+                if isCreating { ProgressView().controlSize(.mini) }
                 Button(action: save) { Text("collection.create", bundle: .module) }
                     .buttonStyle(.macPrimary)
-                    .disabled(trimmed.isEmpty)
+                    .disabled(trimmed.isEmpty || isCreating)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.newItemSave)
             }
         }
@@ -79,7 +81,7 @@ private extension NewItemPanel {
     var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     func save() {
-        guard !trimmed.isEmpty else { return }
+        guard !trimmed.isEmpty, !isCreating else { return }
         create(trimmed)
     }
 }

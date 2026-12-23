@@ -19,31 +19,19 @@ struct CollectionSectionHeading: View {
     // MARK: - Body
     var body: some View {
         HStack(spacing: 6) {
-            Button(action: toggle) {
-                HStack(spacing: 7) {
-                    if let isExpanded {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(.tertiary)
-                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .frame(width: 14)
-                    }
-                    mark
-                    Text(verbatim: title).font(MacTypography.bodyStrong).foregroundStyle(titleColor).lineLimit(1)
-                    Text(verbatim: String(section.rows.count))
-                        .font(MacTypography.caption)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
+            Group {
+                if let isExpanded {
+                    Button(action: toggle) { name }
+                        .buttonStyle(.plain)
+                        .accessibilityValue(Text(
+                            isExpanded ? "section.expanded" : "section.collapsed",
+                            bundle: .module
+                        ))
+                } else {
+                    name.accessibilityElement(children: .combine)
                 }
-                .frame(minHeight: 26)
-                .contentShape(.rect)
             }
-            .buttonStyle(.plain)
             .accessibilityAddTraits(.isHeader)
-            .accessibilityValue(Text(
-                isExpanded == false ? "section.collapsed" : "section.expanded",
-                bundle: .module
-            ))
             .accessibilityIdentifier(MacCollectionsIdentifiers.sectionPrefix + section.id)
             if isHovering { buttons }
         }
@@ -57,6 +45,27 @@ struct CollectionSectionHeading: View {
 
 // MARK: - Subviews
 private extension CollectionSectionHeading {
+
+    var name: some View {
+        HStack(spacing: 7) {
+            if let isExpanded {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 14)
+                    .accessibilityHidden(true)
+            }
+            mark
+            Text(verbatim: title).font(MacTypography.bodyStrong).foregroundStyle(titleColor).lineLimit(1)
+            Text(verbatim: String(section.rows.count))
+                .font(MacTypography.caption)
+                .foregroundStyle(.tertiary)
+                .monospacedDigit()
+        }
+        .frame(minHeight: 26)
+        .contentShape(.rect)
+    }
 
     @ViewBuilder var mark: some View {
         if let tint = Color(macHex: section.color) {

@@ -60,7 +60,8 @@ struct MacCollectionPage: View {
             .refreshesInBackground(every: nil) { store.send(.refresh) }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
             .onChange(of: store.state.header) { _, header in remember(header) }
-            .onChange(of: store.state.creating) { _, isCreating in uploads.follow(isCreating, send: store.send) }
+            // An item that was refused does not open later in place of another one.
+            .onChange(of: store.state.writeFailure) { _, failure in if failure != nil { creation = nil } }
             .onChange(of: preferences) { _, preferences in ColumnStorage.save(preferences, for: columnsKey) }
             .onChange(of: store.state.search) { cursor.place(at: nil) }
             .onChange(of: store.state.layout) { _, layout in
@@ -107,10 +108,10 @@ private extension MacCollectionPage {
             }
             .overlay(alignment: .bottom) { selectionBar(state) }
             .modifier(FileDrop(isEnabled: state.canUpload, isTargeted: $isDropping) { urls in
-                uploads.add(urls, send: store.send)
+                uploads.add(urls, to: store)
             })
             .fileImporter(isPresented: $isImporting, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-                if case .success(let urls) = $0 { uploads.add(urls, send: store.send) }
+                if case .success(let urls) = $0 { uploads.add(urls, to: store) }
             }
         }
     }
@@ -136,7 +137,7 @@ private extension MacCollectionPage {
                     )
                 }
             case .gallery: CollectionGalleryView(state: state, cursor: $cursor, page: page)
-            case .board: CollectionBoardView(state: state, dragState: dragState, panels: $panels, page: page)
+            case .board: CollectionBoardView(state: state, dragState: dragState, page: page)
             }
         }
     }
@@ -266,7 +267,7 @@ private extension MacCollectionPage {
             delete: delete,
             create: { title, place in
                 creation = PendingCreation(place, of: store.state)
-                store.send(.write(.create(title: title)))
+                store.send(.write(.create(title: title)), keepingWhile: \.creating)
             }
         )
     }

@@ -1,0 +1,84 @@
+import CoreKit
+import MacKit
+import SwiftUI
+
+/// The title of an item, written in place over as many lines as it takes. Return and leaving the field save it,
+/// Escape puts the old one back; a title is never empty.
+struct ItemTitleField: View {
+
+    // MARK: - Dependencies
+    let title: String
+    let size: CGFloat
+    let commit: (ItemAction.Edit) -> Void
+
+    // MARK: - State
+    @State private var draft = ""
+    /// The text when the field took the focus. One the person did not touch is not saved over a newer one.
+    @State private var original = ""
+    @FocusState private var isFocused: Bool
+
+    // MARK: - Body
+    var body: some View {
+        TextField(text: $draft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
+            .textFieldStyle(.plain)
+            .font(.system(size: size, weight: .bold))
+            .focused($isFocused)
+            .singleLineTitle($draft) { isFocused = false }
+            .onEscape(isEnabled: isFocused) {
+                draft = title
+                isFocused = false
+            }
+            .onChange(of: title, initial: true) { _, title in if !isFocused { draft = title } }
+            .onChange(of: isFocused) { _, isFocused in if isFocused { original = draft } else { save() } }
+            .onDisappear { if draft != title { save() } }
+            .accessibilityIdentifier(MacCollectionsIdentifiers.itemTitle)
+    }
+
+    private func save() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || draft == original { draft = title } else if trimmed != title { commit(.rename(trimmed)) }
+    }
+}
+
+/// A long text property written in place, such as the notes of a film; it is saved when the person leaves the field.
+struct NotesField: View {
+
+    // MARK: - Dependencies
+    let field: FieldView
+    let commit: (ItemAction.Edit) -> Void
+    @Environment(\.macTextScale)
+    private var scale
+
+    // MARK: - State
+    @State private var draft = ""
+    /// The text when the field took the focus. One the person did not touch is not saved over a newer one.
+    @State private var original = ""
+    @FocusState private var isFocused: Bool
+
+    // MARK: - Body
+    var body: some View {
+        TextField(text: $draft, axis: .vertical) { Text("item.media.notes.placeholder", bundle: .module) }
+            .textFieldStyle(.plain)
+            .font(MacTypography.reading(scale: scale))
+            .lineSpacing(4)
+            .focused($isFocused)
+            .disabled(!field.editable)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+            .contentShape(.rect)
+            .onTapGesture { isFocused = true }
+            .onChange(of: saved, initial: true) { _, saved in if !isFocused { draft = saved } }
+            .onChange(of: isFocused) { _, isFocused in if isFocused { original = draft } else { save() } }
+            .onDisappear { if draft != saved { save() } }
+            .accessibilityIdentifier(MacCollectionsIdentifiers.itemNotes)
+    }
+
+    private var saved: String { if case .text(let text) = field.content { text } else { "" } }
+
+    private func save() {
+        if draft == original {
+            draft = saved
+        } else if draft != saved {
+            commit(.setText(propertyKey: field.propertyKey, text: draft))
+        }
+    }
+}

@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -23,7 +22,9 @@ struct CollectionAlerts: ViewModifier {
         content
             .alert(
                 Text("collection.writeFailed", bundle: .module),
-                isPresented: isShown(state.writeFailure != nil) { send(.dismissWriteFailure) },
+                isPresented: isShown(state.writeFailure != nil && uploads.progress == nil) {
+                    send(.dismissWriteFailure)
+                },
                 presenting: state.writeFailure
             ) { _ in dismissButton { send(.dismissWriteFailure) } } message: { failure in
                 Text(verbatim: failure.kind.macMessage)
@@ -37,14 +38,13 @@ struct CollectionAlerts: ViewModifier {
             }
             .alert(
                 Text("collection.writeFailed", bundle: .module),
-                isPresented: isShown(uploads.unreadable != nil) { uploads.unreadable = nil },
-                presenting: uploads.unreadable
-            ) { _ in dismissButton { uploads.unreadable = nil } } message: { name in
-                Text(verbatim: String(
-                    format: String(localized: "collection.upload.unreadable", bundle: .module),
-                    locale: .current,
-                    name
-                ))
+                isPresented: isShown(
+                    !uploads.failures.isEmpty && uploads.progress == nil,
+                    dismiss: uploads.dismissFailures
+                ),
+                presenting: uploads.failures
+            ) { _ in dismissButton(uploads.dismissFailures) } message: { failures in
+                Text(verbatim: failures.joined(separator: "\n"))
             }
             .alert(
                 Text("collection.delete.title \(deletion?.ids.count ?? 0)", bundle: .module),
@@ -80,39 +80,5 @@ private extension ProjectTreeRefusal {
         case .cycle: "collection.tree.refusal.cycle"
         case .depthExceeded: "collection.tree.refusal.depthExceeded"
         }
-    }
-}
-
-/// Takes files from the Finder into a collection that is made of files.
-struct FileDrop: ViewModifier {
-
-    let isEnabled: Bool
-    @Binding var isTargeted: Bool
-    let add: ([URL]) -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .dropDestination(for: URL.self) { urls, _ in
-                let files = urls.filter(\.isFileURL)
-                guard isEnabled, !files.isEmpty else { return false }
-                add(files)
-                return true
-            } isTargeted: { isTargeted = $0 && isEnabled }
-            .overlay {
-                if isTargeted {
-                    RoundedRectangle(cornerRadius: MacMetrics.Radius.large)
-                        .fill(Theme.Colors.appAccent.opacity(0.08))
-                        .strokeBorder(Theme.Colors.appAccent, style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
-                        .overlay {
-                            Label {
-                                Text("collection.dropFiles", bundle: .module)
-                            } icon: { Image(systemName: "arrow.down.doc") }
-                                .font(MacTypography.sectionTitle)
-                                .foregroundStyle(Theme.Colors.appAccent)
-                        }
-                        .padding(8)
-                        .allowsHitTesting(false)
-                }
-            }
     }
 }

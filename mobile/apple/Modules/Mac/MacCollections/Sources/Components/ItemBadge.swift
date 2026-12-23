@@ -1,5 +1,3 @@
-import DesignSystem
-import MacKit
 import SwiftUI
 
 /// The mark of an item: its initials, or the type of a file, on a tint; round for people and projects and a rounded

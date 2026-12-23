@@ -2,14 +2,15 @@ import CoreKit
 import DesignSystem
 import SwiftUI
 
-/// How the event sheet writes and marks a meeting's attendance: the section title with its count, a person's name and
-/// initials, the symbol and colour of each answer, and which attendees the section lists before its "Show all" row.
+/// How an event's details write and mark its attendance: the section title with its count, a person's name and
+/// initials, the symbol and colour of each answer, and which attendees the section lists before all of them are asked
+/// for.
 enum AttendanceFormatting {
 
-    /// How many attendees the section lists; more are reached through the page of all of them.
+    /// How many attendees the section lists; the others show once the person asks for all.
     static let previewCount = 4
 
-    /// `Invited (3)`: the title of the section and of the page, with the number of attendees.
+    /// `Invited (3)`: the title of the section, with the number of attendees.
     static func invitedTitle(count: Int, locale: Locale = .current) -> String {
         String(format: String(localized: "details.invited", bundle: .module), locale: locale, count)
     }

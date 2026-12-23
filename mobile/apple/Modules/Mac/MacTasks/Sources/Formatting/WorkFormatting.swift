@@ -1,7 +1,7 @@
 import CoreKit
 import Foundation
 
-/// How tasks and events write their days, times and lengths (Principles, "Čas a termíny"): relative words for
+/// How tasks and events write their days, times and lengths: relative words for
 /// yesterday, today and tomorrow, otherwise the weekday and the day; start and end as `14:00–15:30`. Values arrive as
 /// `yyyy-MM-dd` and `HH:mm`; the words and the order of the date follow the locale.
 enum WorkFormatting {
@@ -41,7 +41,7 @@ enum WorkFormatting {
         return date.formatted(day.prefix(4) != today.prefix(4) ? style.year() : style)
     }
 
-    /// The day as the Datum row of the sheet writes it: `Dnes, pátek 16. 10.`, or `Pátek 16. 10.`.
+    /// The day as the Date row of the details writes it: `Dnes, pátek 16. 10.`, or `Pátek 16. 10.`.
     static func longDayLabel(
         _ day: String,
         today: String,
@@ -67,7 +67,7 @@ enum WorkFormatting {
         return "\(clock(start))–\(clock(end))"
     }
 
-    /// `9:00` for `09:00`: the way the boards write a time.
+    /// `9:00` for `09:00`: a time is written without a leading zero.
     static func clock(_ time: String) -> String {
         guard time.hasPrefix("0"), time.count == 5 else { return time }
         return String(time.dropFirst())
@@ -85,23 +85,6 @@ enum WorkFormatting {
     }
 
     // MARK: - Rows
-    /// The line under a task's title, apart from its project, which a row names in a label of its own: when the task
-    /// is (or where it was moved from), then how it repeats.
-    static func meta(
-        for row: TaskRow,
-        in group: TaskSectionKind,
-        today: String,
-        calendar: Calendar = .current,
-        locale: Locale = .current
-    ) -> String {
-        [
-            whenText(for: row, in: group, today: today, calendar: calendar, locale: locale),
-            repeatText(for: row, calendar: calendar, locale: locale)
-        ]
-        .filter { !$0.isEmpty }
-        .joined(separator: " · ")
-    }
-
     /// Where a task was moved from, or when it is; the group already says today or tomorrow, so those days are left
     /// out of it. Empty for a task with no day and no time.
     static func whenText(

@@ -58,6 +58,11 @@ final class ItemPictureLoader {
         for await state in model.states() {
             if state.phase == .error { return nil }
             if state.phase == .content, !isAsked {
+                // The item may hold another picture, or none, by the time it is read.
+                let held = ItemPicture(itemId: picture.itemId) { key in
+                    state.fields.first { $0.propertyKey == key }?.content
+                }
+                guard held == picture else { return nil }
                 isAsked = true
                 model.send(.preview(.load(propertyKey: picture.propertyKey)))
             }

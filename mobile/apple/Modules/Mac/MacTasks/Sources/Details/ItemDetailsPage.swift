@@ -133,10 +133,10 @@ private extension ItemDetailsPage {
             Text("details.title", bundle: .module).tag(Side.details)
             Text("details.eventPage", bundle: .module).tag(Side.page)
         } label: {
-            EmptyView()
+            Text("details.sides", bundle: .module)
         }
-        .pickerStyle(.segmented)
         .labelsHidden()
+        .pickerStyle(.segmented)
         .fixedSize()
         .frame(maxWidth: columnWidth, alignment: .leading)
         .padding(.horizontal, margin)
@@ -202,7 +202,7 @@ private extension ItemDetailsPage {
         if session.isSkipping, notice.kind == .rejected {
             return String(localized: "details.skipOccurrence.refused", bundle: .module)
         }
-        return String(localized: "tasks.notice.title", bundle: .module) + ". " + notice.kind.macMessage
+        return TasksWords.notSaved(notice.kind)
     }
 }
 

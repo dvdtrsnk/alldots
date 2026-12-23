@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// What a person can pick for an area of the projects: twelve colours and the symbols the reminders' list sheet
-/// offers, besides an emoji of their own.
+/// What a person can pick for an area of the projects: twelve colours and the symbols Reminders offers
+/// for a list, besides an emoji of their own.
 enum AreaStyle {
 
-    /// A colour as the sheet offers it: the key names it for accessibility, the hex is what the server stores.
+    /// A colour of the picker: the key names it for accessibility, the hex is what the server stores.
     struct Swatch: Identifiable, Equatable {
         let key: String
         let hex: String
@@ -26,10 +26,10 @@ enum AreaStyle {
         Swatch(key: "rose", hex: "#CFA69E")
     ]
 
-    /// The colour a new area starts with in the sheet when it has none.
+    /// The colour a new area starts with when it has none.
     static let defaultHex = "#EB4D3D"
 
-    /// The SF Symbols of the picker, in the order of the system's reminders list sheet.
+    /// The SF Symbols of the picker, in the order Reminders shows them for a list.
     static let symbols: [String] = [
         "list.bullet", "bookmark.fill", "pin.fill", "gift.fill", "birthday.cake.fill",
         "graduationcap.fill", "backpack.fill", "pencil.and.ruler.fill", "doc.fill", "book.fill", "wallet.bifold.fill",
@@ -39,7 +39,7 @@ enum AreaStyle {
         "leaf.fill", "carrot.fill", "figure.stand", "figure.2", "figure.2.and.child.holdinghands", "pawprint.fill"
     ]
 
-    /// A short choice of emoji under the emoji field, for a person who would rather tap than type.
+    /// A short choice of emoji under the emoji field, for a person who would rather click than type.
     static let emojis: [String] = [
         "🏠", "🏡", "🏢", "🏫", "🏥", "🛒", "💼", "💰", "💳", "📚", "🎓", "✏️",
         "🧘", "🏃", "🏋️", "🚴", "⚽️", "🎮", "🎧", "🎬", "🎨", "🎸", "✈️", "🚗",

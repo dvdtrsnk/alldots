@@ -18,8 +18,8 @@ enum LinkSubject: Equatable {
     }
 }
 
-/// The words of the small glass menu that tells what a value's chain means (Principles, "Tři druhy hodnot"): what
-/// the value is, where it comes from, when the link ends, and the action that changes it.
+/// The words of the popover that tells what a value's chain means: what the value is, where it comes from, when
+/// the link ends, and the action that changes it.
 enum LinkTexts {
 
     static func title(_ subject: LinkSubject, _ link: ValueLink) -> String {

@@ -44,6 +44,8 @@ extension TasksPage {
                 if old.current.map(rowIds.contains) ?? true { showInPeek(new) }
             }
             .onChange(of: state.groups) { _, groups in showArrivals(in: groups) }
+            // A task that was refused does not come.
+            .onChange(of: state.notice) { _, notice in if notice != nil { arrivals = TaskArrivals() } }
             .modifier(TasksKeys(page: self))
         }
     }

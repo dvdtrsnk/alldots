@@ -8,6 +8,8 @@ import SwiftUI
 struct InlineTextEditor: View {
 
     // MARK: - Dependencies
+    /// The name of the value, for VoiceOver.
+    let label: String
     let text: String
     let save: (String) -> Void
     /// Ends the editing; true for Tab.
@@ -15,7 +17,7 @@ struct InlineTextEditor: View {
 
     // MARK: - Body
     var body: some View {
-        InlineTextField(text: text, save: save, end: end)
+        InlineTextField(label: label, text: text, save: save, end: end)
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(MacColors.floating)
@@ -28,6 +30,7 @@ struct InlineTextEditor: View {
 private struct InlineTextField: NSViewRepresentable {
 
     // MARK: - Dependencies
+    let label: String
     let text: String
     let save: (String) -> Void
     let end: (Bool) -> Void
@@ -44,6 +47,7 @@ private struct InlineTextField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.cell?.usesSingleLineMode = true
         field.delegate = context.coordinator
+        field.setAccessibilityLabel(label)
         field.setAccessibilityIdentifier(MacCollectionsIdentifiers.cellEditor)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -62,9 +66,14 @@ private struct InlineTextField: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextFieldDelegate {
 
         var parent: InlineTextField
+        /// The text the editing began with: one the person did not touch is not written over a newer value.
+        private let original: String
         private var isDone = false
 
-        init(_ parent: InlineTextField) { self.parent = parent }
+        init(_ parent: InlineTextField) {
+            self.parent = parent
+            original = parent.text
+        }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
@@ -83,7 +92,7 @@ private struct InlineTextField: NSViewRepresentable {
         func finish(_ control: NSControl, saving: Bool, goingOn: Bool = false) {
             guard !isDone else { return }
             isDone = true
-            if saving, control.stringValue != parent.text { parent.save(control.stringValue) }
+            if saving, control.stringValue != original { parent.save(control.stringValue) }
             parent.end(goingOn)
         }
     }

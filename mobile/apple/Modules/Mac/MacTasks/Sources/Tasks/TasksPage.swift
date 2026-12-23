@@ -116,7 +116,7 @@ private extension TasksPage {
             if let notice = state.notice {
                 NoticeBar(
                     symbol: "exclamationmark.triangle.fill",
-                    text: String(localized: "tasks.notice.title", bundle: .module) + ". " + Optional(notice).macMessage,
+                    text: TasksWords.notSaved(notice),
                     action: Text("tasks.notice.ok", bundle: .module),
                     textIdentifier: MacTasksIdentifiers.notice,
                     actionIdentifier: MacTasksIdentifiers.noticeDismiss

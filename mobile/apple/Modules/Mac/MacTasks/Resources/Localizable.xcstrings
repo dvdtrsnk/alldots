@@ -1386,6 +1386,22 @@
         }
       }
     },
+    "details.sides" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zobrazená strana"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shown side"
+          }
+        }
+      }
+    },
     "details.skipOccurrence" : {
       "localizations" : {
         "cs" : {
@@ -2331,6 +2347,22 @@
         }
       }
     },
+    "repeat.editor.day" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Den v měsíci"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Day of the month"
+          }
+        }
+      }
+    },
     "repeat.editor.end" : {
       "localizations" : {
         "cs" : {
@@ -2507,6 +2539,22 @@
         }
       }
     },
+    "repeat.editor.month" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Měsíc"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Month"
+          }
+        }
+      }
+    },
     "repeat.editor.month.days" : {
       "localizations" : {
         "cs" : {
@@ -2551,6 +2599,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Workday"
+          }
+        }
+      }
+    },
+    "repeat.editor.ordinal" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kolikátý v měsíci"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Which week of the month"
+          }
+        }
+      }
+    },
+    "repeat.editor.pattern" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opakovat podle"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Repeat on"
           }
         }
       }
@@ -2615,6 +2695,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A date on a Saturday or Sunday moves to Monday."
+          }
+        }
+      }
+    },
+    "repeat.editor.workday" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Který pracovní den"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Which workday"
           }
         }
       }
@@ -4315,18 +4411,18 @@
         }
       }
     },
-    "tasks.notice.title" : {
+    "tasks.notice.text" : {
       "localizations" : {
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nepodařilo se uložit"
+            "value" : "Nepodařilo se uložit. %@"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Could not save"
+            "value" : "Could not save. %@"
           }
         }
       }
@@ -4832,6 +4928,22 @@
         }
       }
     },
+    "tasks.time.end" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konec"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End time"
+          }
+        }
+      }
+    },
     "tasks.time.remove" : {
       "localizations" : {
         "cs" : {
@@ -4844,6 +4956,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Remove the time"
+          }
+        }
+      }
+    },
+    "tasks.time.start" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Začátek"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start time"
           }
         }
       }
