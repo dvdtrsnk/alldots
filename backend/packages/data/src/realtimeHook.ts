@@ -1,5 +1,4 @@
 import type { PoolClient } from "pg";
-import { currentTenantScope } from "@alldots/shared";
 import { runAfterCommit } from "./db/pool.js";
 import type { CreatedBy } from "./types.js";
 
@@ -12,14 +11,14 @@ import type { CreatedBy } from "./types.js";
  *
  * Delivery: `approvalRequest`, `agentRuns`, `notificationPreferences`, `badgeCounts` and `account` go only to
  * the sockets of `userId`. `projectAgent`, `sempStatus`, `overview`, `mcpServers` and `appModules` go to every
- * socket of the publisher's tenant regardless of `userId`. Other scopes narrow to `userId` when present and
- * otherwise reach the whole tenant (a background write has no acting user); never another tenant, because the
- * NOTIFY envelope carries the tenant Postgres computed from the publisher's scope. `appModules` can name no user, so
- * it always reaches the whole tenant.
+ * socket of the publisher's tenant regardless of `userId`. `mailThread` narrows to `userId` when present and otherwise
+ * reaches the whole tenant; never another tenant, because the NOTIFY envelope carries the tenant Postgres computed from
+ * the publisher's scope. `appModules` can name no user, so it always reaches the whole tenant.
  *
- * In a space the `userId` of an `item`, `relation` or `schema` invalidation is dropped, because there it would only name
- * the writer and hide the change from the other members: shared content reaches every member. One that names a
- * member because that member's personal values changed (`memberOnly`) keeps it and reaches that member alone.
+ * `item`, `relation` and `schema` invalidations reach every socket of the tenant: their `userId` names the writer, for
+ * the process that hears the event, and `toRecipients` drops it before the event leaves for the sockets. An `item` one
+ * that names a member because that member's personal values changed (`memberOnly`) keeps it and reaches that member
+ * alone.
  *
  * `item`, `relation` and `schema` invalidations are withheld while a database they name is closed because its app
  * module is off; a `relation` one names both ends of its edge (`databaseId` and `counterpartDatabaseId`). A `schema`
@@ -68,26 +67,27 @@ export function setInvalidationHook(next: InvalidationHook): void {
   hook = next;
 }
 
-/** The event as the sockets are told of it: in a space the writer of shared content is not a recipient. */
-function toRecipients(event: InvalidationEvent): InvalidationEvent {
-  if (event.scope === "item") {
-    const { memberOnly, ...wire } = event;
-    if (memberOnly === true) return wire;
-    return isMemberScope() ? { ...wire, userId: undefined } : wire;
+/**
+ * The event as it leaves for the sockets, where a `userId` is the only recipient: the writer of shared content is not
+ * one, whatever scope the write ran in. The `memberOnly` marker is not part of a message.
+ */
+export function toRecipients(event: InvalidationEvent): InvalidationEvent {
+  switch (event.scope) {
+    case "item": {
+      const { memberOnly, ...wire } = event;
+      return memberOnly === true ? wire : { ...wire, userId: undefined };
+    }
+    case "relation":
+    case "schema":
+      return { ...event, userId: undefined };
+    default:
+      return event;
   }
-  if ((event.scope === "relation" || event.scope === "schema") && isMemberScope()) {
-    return { ...event, userId: undefined };
-  }
-  return event;
 }
 
-function isMemberScope(): boolean {
-  const scope = currentTenantScope();
-  return scope?.kind === "tenant" && scope.member !== undefined;
-}
-
+/** Hands the event on as it was written, with the acting user. */
 export function notifyInvalidation(event: InvalidationEvent): void {
-  hook(toRecipients(event));
+  hook(event);
 }
 
 /**
@@ -99,7 +99,7 @@ export type InvalidationPublisher = (event: InvalidationEvent) => Promise<void>;
 
 /** Until a process wires a publisher, events go to the fire-and-forget hook. */
 let publisher: InvalidationPublisher = async (event) => {
-  hook(toRecipients(event));
+  hook(event);
 };
 
 export function setInvalidationPublisher(next: InvalidationPublisher): void {
@@ -107,7 +107,7 @@ export function setInvalidationPublisher(next: InvalidationPublisher): void {
 }
 
 export function publishInvalidation(event: InvalidationEvent): Promise<void> {
-  return publisher(toRecipients(event));
+  return publisher(event);
 }
 
 /**

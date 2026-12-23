@@ -175,12 +175,14 @@ function apnsFieldsFor(notification: NotificationRow): NotificationApnsFields | 
     return { category: CALENDAR_INVITATION_PUSH_CATEGORY, data: { invitation_id: notification.sourceId } };
   }
   if (policyForKind(notification.kind).category === "calendarChanges") {
-    // A summary of several changes names only its calendar, so the app opens no single Event for it.
-    const { eventId, calendarId } = notification.payload;
+    // A summary of several changes names only its calendar, so the app opens no single Event for it. A space's Event
+    // names its space, because the notification itself is in the member's personal tenant, where the Event is not.
+    const { eventId, calendarId, spaceId } = notification.payload;
     return {
       data: {
         ...(typeof calendarId === "string" ? { calendar_id: calendarId } : {}),
         ...(typeof eventId === "string" ? { event_id: eventId } : {}),
+        ...(typeof spaceId === "string" ? { space_id: spaceId } : {}),
       },
     };
   }
@@ -203,7 +205,9 @@ export interface NotificationFanoutDependencies extends PushSenders {
  * a space's notification names the space, and goes to a recipient who is still an active member of it. Non-approval
  * pushes inside the sleep window are re-enqueued for the wake time, which re-checks (a wake time moved earlier does
  * not send earlier). A notification of a disabled app module (`getNotificationById` answers `null`) sends nothing when the job handles it,
- * whether first or re-checked after a hold; enabling the app module later queues no new job for it.
+ * whether first or re-checked after a hold; enabling the app module later queues no new job for it. A notification
+ * resolved by the time a run reads it is not sent either, on a first, a held or a retried run: its dismissal is already
+ * queued, and a push sent after that dismissal would stay on the device. One resolved after that read may still be sent.
  *
  * `push_deliveries` is the durable per-(notification, registration) dedup key, so a retried job
  * never sends a pair twice. Transient failures are collected and rethrown after every pending
@@ -217,8 +221,8 @@ export async function handleNotificationFanoutTask(
   dependencies: NotificationFanoutDependencies = defaultPushSenders,
 ): Promise<void> {
   const notification = await withTransaction(pool, (client) => getNotificationById(client, input.notificationId));
-  // Unknown, or hidden because its app module is disabled: nothing is sent and no delivery row is claimed.
-  if (!notification) return;
+  // Unknown, hidden because its app module is disabled, or resolved: nothing is sent and no delivery row is claimed.
+  if (!notification || notification.resolvedAt !== null) return;
 
   // A recipient who is no longer an active member of the space gets no push.
   const space = await withTransaction(pool, async (client) => {

@@ -200,6 +200,7 @@ describe("SpacesPage writes of the owner", () => {
     });
     expect(await screen.findByRole("status")).toHaveTextContent("The changes were saved.");
     expect(await screen.findByRole("button", { name: "Houses" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
     expect(operations.listSpaces).toHaveBeenCalledTimes(2);
     expect(operations.listMembers).toHaveBeenCalledTimes(2);
     expect(operations.listInvitations).toHaveBeenCalledTimes(2);
@@ -215,6 +216,54 @@ describe("SpacesPage writes of the owner", () => {
     await userEvent.click(within(detail).getByRole("button", { name: "Save changes" }));
 
     expect(operations.updateSpace).toHaveBeenCalledExactlyOnceWith("s-home", { name: "Houses" });
+  });
+
+  describe("when a write reads a space again that changed elsewhere", () => {
+    /** The owner's page of Home; changing Alex's role reads the space again, which is then `elsewhere`. */
+    async function openHome(elsewhere: Partial<Space>) {
+      const world = { spaces: [HOME], members: [SAM, ALEX], invitations: [] as PendingSpaceInvitation[] };
+      const operations = ownerOperations(world, {
+        changeMemberRole: vi.fn(async () => {
+          world.spaces = [{ ...HOME, ...elsewhere }];
+          world.members = [SAM, { ...ALEX, role: "viewer" }];
+        }),
+      });
+      renderPage(operations);
+      await openSpace("Home");
+      const changeRole = async () =>
+        userEvent.selectOptions(await screen.findByLabelText("Role of Alex Example"), "viewer");
+      return { operations, changeRole };
+    }
+    const field = (label: string) => within(profileSection()).getByLabelText(label);
+    const profileSection = () => screen.getByRole("heading", { name: "Profile" }).closest("section")!;
+    const save = () => screen.getByRole("button", { name: "Save changes" });
+
+    it("shows the new values and sends only what the owner then changes", async () => {
+      const { operations, changeRole } = await openHome({ name: "Houses", timezone: "Europe/Berlin" });
+
+      await changeRole();
+
+      await waitFor(() => expect(field("Name")).toHaveValue("Houses"));
+      expect(field("Time zone")).toHaveValue("Europe/Berlin");
+      expect(save()).toBeDisabled();
+
+      await userEvent.selectOptions(field("Language"), "cs");
+      await userEvent.click(save());
+      expect(operations.updateSpace).toHaveBeenCalledExactlyOnceWith("s-home", { locale: "cs" });
+    });
+
+    it("keeps an unsaved name when only the time zone changed", async () => {
+      const { operations, changeRole } = await openHome({ timezone: "Europe/Berlin" });
+      await userEvent.clear(field("Name"));
+      await userEvent.type(field("Name"), "Cottage");
+
+      await changeRole();
+
+      await waitFor(() => expect(field("Time zone")).toHaveValue("Europe/Berlin"));
+      expect(field("Name")).toHaveValue("Cottage");
+      await userEvent.click(save());
+      expect(operations.updateSpace).toHaveBeenCalledExactlyOnceWith("s-home", { name: "Cottage" });
+    });
   });
 
   it("confirms an invitation with the same text whether or not the address has an account, and lists it as pending", async () => {

@@ -3,11 +3,13 @@ import { z } from "zod";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
+import { TASK_SERIES_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
+import { carriedAssignees } from "./carriedAssignees.js";
 import { occurrenceDatesInRange } from "./nextDueDate.js";
 import { projectTaskOccurrences } from "./projectTaskOccurrences.js";
 import { isCalendarDate } from "./taskRecurrenceOwner.js";
@@ -144,9 +146,9 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
       let occurrence = stored;
       if (!occurrence) {
         // Like an advanced occurrence, it carries the series' rule as its current occurrence shows it, so a client
-        // reads it as repeating (and does not offer to start a new series on it).
-        const current = await client.query<{ recurrence: unknown }>(
-          "SELECT properties->'recurrence' AS recurrence FROM items WHERE database_id = $1 AND id = $2",
+        // reads it as repeating (and does not offer to start a new series on it), and that occurrence's assignees.
+        const current = await client.query<{ recurrence: unknown; assignees: unknown }>(
+          "SELECT properties->'recurrence' AS recurrence, properties->'assignees' AS assignees FROM items WHERE database_id = $1 AND id = $2",
           [tasks.id, series.itemId],
         );
         const recurrence = current.rows[0]?.recurrence ?? { preset: null, mode: series.mode, rule: series.rule };
@@ -156,6 +158,7 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
             databaseId: tasks.id,
             properties: await withoutSpacePersonalValues(client, tasks.id, {
               ...templateProperties(series.template),
+              ...(await carriedAssignees(client, current.rows[0]?.assignees)),
               status: "notDone",
               date: occurrenceDate,
               seriesId,
@@ -163,7 +166,12 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
               recurrence,
             }),
           },
-          { allowedSystemKeys: SERIES_PROPERTY_KEYS, systemOwnerProcess: TASKS_MODULE_ID, actingUserId: userId },
+          {
+            allowedSystemKeys: SERIES_PROPERTY_KEYS,
+            systemOwnerProcess: TASKS_MODULE_ID,
+            writer: TASK_SERIES_WRITER,
+            actingUserId: userId,
+          },
         );
       }
       const status = stored === null ? 201 : 200;

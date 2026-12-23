@@ -43,8 +43,16 @@ import {
   loadFullModuleRegistry,
   LocalFsBlobStorageWriter,
   login,
+  notifyAgentRunDelta,
+  notifyAgentRunEvent,
+  notifyDocUpdate,
+  notifyInboxCardsInvalidation,
+  notifyInvalidation,
+  notifyNotificationCreated,
+  notifyNotificationReadState,
   patchNotificationPreferences,
   publishAccountInvalidation,
+  publishInvalidation,
   provisionTenant,
   publishSempThreadInvalidation,
   resolveMailModuleIds,
@@ -73,6 +81,7 @@ import {
   ingestEmailMessage,
   resetDatabase,
 } from "@alldots/data/testSupport";
+import { backendPid, waitForBackendBlockedBy } from "@alldots/data/testSupport/lockWaits";
 import {
   buildBinaryFrame,
   decodeDocId,
@@ -87,7 +96,7 @@ import {
   type RealtimeMessage,
   type SyncServer,
 } from "@alldots/realtime";
-import { runAsSystem, runInTenant } from "@alldots/shared";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { CORE_TASK_NAMES, enqueueJob, runOnce } from "@alldots/queue";
 import { createDispatcher } from "../app.js";
 import * as itemRoutesModule from "../itemsHandler.js";
@@ -1705,7 +1714,7 @@ describe("realtime isolation across two tenants", () => {
     );
   });
 
-  it("publishes REST relation invalidations with the authenticated actor in its tenant, none for a repeat or rollback, and none with an actor for a background write", async () => {
+  it("publishes REST and background relation invalidations in the tenant without the writer, and none for a repeat or rollback", async () => {
     const { target, property } = await runInTenant(tenantA.tenantId, async () => {
       const target = await chokePoint.createItem({ databaseId: tenantA.databaseId, properties: {} });
       const { property } = await chokePoint.createRelationProperty({
@@ -1793,9 +1802,9 @@ describe("realtime isolation across two tenants", () => {
         await settleSetup();
         expect(await putRelation(source.id)).toBe(200);
         await publications.settle();
-        expect(publications.of({ scope: "item", itemId: source.id })).toEqual([
-          expect.objectContaining({ userId: tenantA.userId }),
-        ]);
+        const sourceItem = publications.of({ scope: "item", itemId: source.id });
+        expect(sourceItem).toEqual([expect.objectContaining({ op: "update" })]);
+        expect(sourceItem[0]).not.toHaveProperty("userId");
         expect(publications.of({ scope: "relation", itemId: source.id })).toEqual([
           {
             type: "invalidation",
@@ -1805,7 +1814,6 @@ describe("realtime isolation across two tenants", () => {
             itemId: source.id,
             propertyKey: property.key,
             op: "put",
-            userId: tenantA.userId,
           },
         ]);
         expect(publications.of({ scope: "relation", itemId: target.id })).toEqual([
@@ -1817,7 +1825,6 @@ describe("realtime isolation across two tenants", () => {
             itemId: target.id,
             propertyKey: null,
             op: "put",
-            userId: tenantA.userId,
           },
         ]);
         await expectInvalidationInA({ scope: "item", itemId: source.id, op: "update" });
@@ -1837,9 +1844,9 @@ describe("realtime isolation across two tenants", () => {
         releaseGate();
         await expectInvalidationInA({ scope: "item", itemId: held.id, op: "update" });
         await publications.settle();
-        expect(publications.of({ scope: "item", itemId: held.id })).toEqual([
-          expect.objectContaining({ userId: tenantA.userId }),
-        ]);
+        const heldItem = publications.of({ scope: "item", itemId: held.id });
+        expect(heldItem).toEqual([expect.objectContaining({ op: "update" })]);
+        expect(heldItem[0]).not.toHaveProperty("userId");
         expect(await valueLinkOf(held.id)).toMatchObject({ valueKind: "inheritedBroken", brokenBy: "user" });
 
         expect(
@@ -2258,6 +2265,22 @@ describe("realtime isolation across two tenants", () => {
       return item.id;
     }
 
+    async function createTaskIn(world: SpaceWorld, member: Member): Promise<{ id: string; version: string }> {
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM databases WHERE tenant_id = $1 AND key = 'tasks'",
+        [world.spaceId],
+      );
+      const created = await rest("POST", member.cookie, inSpace(world, `/api/databases/${rows[0]?.id}/items`), {
+        properties: { name: "A task of the space" },
+      });
+      expect(created.status).toBe(201);
+      const task: unknown = await created.json();
+      if (!isRecord(task) || typeof task.id !== "string" || typeof task.version !== "string") {
+        throw new Error("expected the created task");
+      }
+      return { id: task.id, version: task.version };
+    }
+
     function isItemFrame(spaceId: string, itemId: string): (frame: Frame) => boolean {
       return isInvalidate({ scope: "item", itemId, spaceId });
     }
@@ -2303,6 +2326,59 @@ describe("realtime isolation across two tenants", () => {
 
     function sendUpdate(member: Member, world: SpaceWorld, text: string): void {
       member.socket.sendBinary(buildBinaryFrame(world.docId, yjsUpdateMessage(text)));
+    }
+
+    /**
+     * Pauses the editor's `write` in its transaction on the row `lock` holds, starts `end` of their membership, sees it
+     * wait for the write, and only then lets the write go: the membership ends right after the write committed.
+     */
+    async function endWhileWriting(
+      world: SpaceWorld,
+      lock: { sql: string; id: string },
+      write: () => Promise<void>,
+      end: (world: SpaceWorld) => Promise<void>,
+    ): Promise<void> {
+      // A step that ends instead of waiting fails the test with its own error.
+      const untilBlocked = (step: Promise<void>, blocked: Promise<number>): Promise<number> =>
+        Promise.race([
+          blocked,
+          step.then(() => {
+            throw new Error("the step finished without waiting for the lock");
+          }),
+        ]);
+      const holder = await adminPool.connect();
+      const steps: Array<Promise<void>> = [];
+      try {
+        await holder.query("BEGIN");
+        await holder.query(lock.sql, [lock.id]);
+        const holderPid = await backendPid(holder);
+        const writing = write();
+        steps.push(writing);
+        const writerPid = await untilBlocked(writing, waitForBackendBlockedBy(adminPool, holderPid));
+        const ending = end(world);
+        steps.push(ending);
+        await untilBlocked(ending, waitForBackendBlockedBy(adminPool, writerPid));
+      } finally {
+        await holder.query("ROLLBACK");
+        holder.release();
+        await Promise.allSettled(steps);
+      }
+      await settleAll(steps);
+    }
+
+    /** The logged updates of the item, once there is one; the log is written after the commit, not awaited by it. */
+    async function loggedUpdates(world: SpaceWorld, itemId: string): Promise<Array<{ user_id: string | null }>> {
+      const read = async () =>
+        (
+          await adminPool.query<{ user_id: string | null }>(
+            `SELECT user_id FROM sync_changes
+              WHERE tenant_id = $1 AND message->>'itemId' = $2 AND message->>'op' = 'update'`,
+            [world.spaceId, itemId],
+          )
+        ).rows;
+      await waitUntil(async () => (await read()).length > 0, "the update is logged");
+      await queriesSettled();
+      return read();
     }
 
     it("tells the owner, the editors and the viewers of an editor's write, with the space, and no other socket", async () => {
@@ -2412,6 +2488,108 @@ describe("realtime isolation across two tenants", () => {
         expect(await storedUpdates(world)).toBe(afterwards);
         expect(await lastEditorOf(world)).not.toBe(tenantEd.userId);
       });
+
+      it("still tells the other members of the item write the member had in flight, and logs it once without them", async () => {
+        const world = await newSpaceWorld();
+        const task = await createTaskIn(world, world.editor);
+        const others = [world.owner, world.ownerSecond, world.viewer];
+        for (const member of others) await member.socket.nextMatching(isItemFrame(world.spaceId, task.id));
+
+        await endWhileWriting(
+          world,
+          { sql: "SELECT 1 FROM items WHERE id = $1 FOR UPDATE", id: task.id },
+          async () => {
+            // The status is not asserted: the route reads its answer after the commit, when the membership has ended.
+            await rest("PATCH", world.editor.cookie, inSpace(world, `/api/items/${task.id}`), {
+              properties: { name: "Renamed in flight" },
+              ifVersion: task.version,
+            });
+          },
+          end,
+        );
+        const stored = await adminPool.query<{ name: string }>(
+          "SELECT properties->>'name' AS name FROM items WHERE id = $1",
+          [task.id],
+        );
+        expect(stored.rows).toEqual([{ name: "Renamed in flight" }]);
+
+        for (const member of others) {
+          expect(await member.socket.nextMatching(isItemFrame(world.spaceId, task.id))).toMatchObject({
+            body: { op: "update" },
+          });
+        }
+        expect(await loggedUpdates(world, task.id)).toEqual([{ user_id: null }]);
+        for (const stranger of [world.outsider, world.other]) await expectNoFrameOfSpace(stranger, world.spaceId);
+        const later = await rest("GET", world.editor.cookie, inSpace(world, `/api/items/${task.id}`));
+        expect(later.status).toBe(404);
+      });
+
+      it("still sends the page update the member had in flight to another member who has the page open", async () => {
+        const world = await newSpaceWorld();
+        await openSpaceDoc(world.editor.socket, world);
+        await openSpaceDoc(world.owner.socket, world);
+        const before = await storedUpdates(world);
+
+        await endWhileWriting(
+          world,
+          { sql: "SELECT 1 FROM docs WHERE id = $1 FOR UPDATE", id: world.docId },
+          async () => {
+            sendUpdate(world.editor, world, "sent in flight");
+            await waitUntil(async () => (await storedUpdates(world)) > before, "the update in flight is stored");
+          },
+          end,
+        );
+
+        const update = await world.owner.socket.nextMatching(isDocFrame(world.docId));
+        expect(update.kind === "binary" && update.payload.includes("sent in flight")).toBe(true);
+        // A page's frame is binary and names no space, so it is looked for by its document.
+        for (const { socket, fixture } of [world.outsider, world.other]) {
+          const before = await socket.drainUntil(isSentinel(await publishSentinel(fixture.tenantId)));
+          expect(before.filter(isDocFrame(world.docId))).toEqual([]);
+        }
+      });
+    });
+
+    it("publishes every kind of announcement in the space when its writer's membership has ended", async () => {
+      const world = await newSpaceWorld();
+      await runAsSystem("test:leave", () => leaveSpace(pool, world.spaceId, tenantEd.userId));
+      const received: Array<{ channel: string; message: Record<string, unknown> }> = [];
+      const listener = await adminPool.connect();
+      listener.on("notification", ({ channel, payload }) => {
+        const envelope: unknown = JSON.parse(payload ?? "null");
+        if (!isRecord(envelope) || envelope.tenantId !== world.spaceId || !isRecord(envelope.message)) return;
+        received.push({ channel, message: envelope.message });
+      });
+      const id = randomUUID();
+      try {
+        await listener.query("LISTEN alldots_events");
+        await listener.query("LISTEN alldots_agent_stream");
+        await runInSpace(world.spaceId, { userId: tenantEd.userId, role: "editor" }, async () => {
+          await publishInvalidation({ scope: "overview" });
+          notifyInvalidation({ scope: "projectAgent", projectItemId: id });
+          notifyInboxCardsInvalidation({ op: "created", cardId: id });
+          notifyDocUpdate({ docId: id, updateId: "1", createdBy: "user" });
+          notifyNotificationCreated({ userId: tenantO.userId, notificationId: id });
+          notifyNotificationReadState({ userId: tenantO.userId, notificationIds: [id] });
+          notifyAgentRunEvent({ agentRunId: id, eventId: "1" });
+          await notifyAgentRunDelta({ agentRunId: id, delta: "typing" });
+        });
+        await waitUntil(async () => received.length >= 8, "every announcement is published");
+      } finally {
+        listener.release(true);
+      }
+      expect(received.map(({ message }) => message.scope ?? message.type).sort()).toEqual(
+        [
+          "overview",
+          "projectAgent",
+          "inboxCards",
+          "doc_update",
+          "notification_created",
+          "notification_read_state",
+          "agent_run_event",
+          "agent_run_delta",
+        ].sort(),
+      );
     });
 
     it("stops the frames of a space once it is deleted", async () => {
@@ -2528,8 +2706,8 @@ describe("realtime isolation across two tenants", () => {
         return changesOf(await answer.json());
       }
 
-      it("hands a member the space's shared changes and their own personal-value changes, and no one else's", async () => {
-        const world = await newSpaceWorld();
+      /** A cursor of the space from which the fixtures' own changes are not read. */
+      async function cursorAfterFixtures(world: SpaceWorld): Promise<string> {
         // What the fixtures logged is made older than the margin a catch-up reads again, so it tells nothing below.
         await waitUntil(
           async () =>
@@ -2549,7 +2727,12 @@ describe("realtime isolation across two tenants", () => {
         expect(start.status).toBe(200);
         const started: unknown = await start.json();
         if (!isRecord(started) || typeof started.cursor !== "string") throw new Error("expected a cursor");
-        const since = started.cursor;
+        return started.cursor;
+      }
+
+      it("hands a member the space's shared changes and their own personal-value changes, and no one else's", async () => {
+        const world = await newSpaceWorld();
+        const since = await cursorAfterFixtures(world);
 
         const itemId = await createItemIn(world, world.editor);
         const personal = await rest(
@@ -2572,6 +2755,36 @@ describe("realtime isolation across two tenants", () => {
           expect(sees(rows, itemId)).toBe(true);
           expect(sees(rows, world.projectItemId)).toBe(false);
         }
+      });
+
+      it("tells every member of the owner's change of the space's time zone, on their socket and on a catch-up", async () => {
+        const world = await newSpaceWorld();
+        const since = await cursorAfterFixtures(world);
+        const { rows } = await adminPool.query<{ id: string }>(
+          `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id
+            WHERE i.tenant_id = $1 AND d.owner_module_id = 'systemSettings'`,
+          [world.spaceId],
+        );
+        const settings = rows[0];
+        if (!settings) throw new Error("expected the space's settings item");
+
+        const changed = await rest("PATCH", world.owner.cookie, `/api/spaces/${world.spaceId}`, {
+          timezone: "America/New_York",
+        });
+        expect(changed.status).toBe(200);
+
+        for (const member of [world.owner, world.ownerSecond, world.editor, world.viewer]) {
+          expect(await member.socket.nextMatching(isItemFrame(world.spaceId, settings.id))).toMatchObject({
+            body: { op: "update" },
+          });
+        }
+        expect(await loggedUpdates(world, settings.id)).toEqual([{ user_id: null }]);
+        for (const member of [world.editor, world.viewer]) {
+          expect(await changes(world, member, since)).toContainEqual(
+            expect.objectContaining({ scope: "item", itemId: settings.id }),
+          );
+        }
+        for (const stranger of [world.outsider, world.other]) await expectNoFrameOfSpace(stranger, world.spaceId);
       });
 
       it("answers a caller who is no member like an unknown space", async () => {

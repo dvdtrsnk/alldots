@@ -153,6 +153,20 @@ export function SpaceDetail({
   );
 }
 
+/**
+ * The value of a form field that starts from the server's. A read that brings another server value replaces what the
+ * field holds; one that brings the same value keeps it, unsaved text included.
+ */
+function useServerField<T>(serverValue: T) {
+  const [value, setValue] = useState(serverValue);
+  const [lastServerValue, setLastServerValue] = useState(serverValue);
+  if (lastServerValue !== serverValue) {
+    setLastServerValue(serverValue);
+    setValue(serverValue);
+  }
+  return [value, setValue] as const;
+}
+
 function ProfileSection({
   space,
   operations,
@@ -165,9 +179,9 @@ function ProfileSection({
   write: Write;
 }) {
   const t = useTranslate();
-  const [name, setName] = useState(space.name);
-  const [timezone, setTimezone] = useState(space.timezone);
-  const [locale, setLocale] = useState<SpaceLocale>(space.locale);
+  const [name, setName] = useServerField(space.name);
+  const [timezone, setTimezone] = useServerField(space.timezone);
+  const [locale, setLocale] = useServerField(space.locale);
 
   if (space.role !== "owner") {
     return (

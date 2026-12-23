@@ -3,7 +3,7 @@
 export type WriterKind = "user" | "agent" | "system";
 
 /** The system processes a domain rule tells apart from other system writes. */
-export type SystemWriterProcess = "calendarSync" | "calendarBinding";
+export type SystemWriterProcess = "calendarSync" | "calendarBinding" | "taskSeries";
 
 export interface WriterIdentity {
   writerKind: WriterKind;
@@ -33,4 +33,10 @@ export const CALENDAR_SYNC_WRITER: WriterIdentity = Object.freeze({
 export const CALENDAR_BINDING_WRITER: WriterIdentity = Object.freeze({
   writerKind: "system",
   systemProcess: "calendarBinding",
+});
+
+/** The Tasks module storing an occurrence of a series: what the occurrence carries over is not a change by anybody. */
+export const TASK_SERIES_WRITER: WriterIdentity = Object.freeze({
+  writerKind: "system",
+  systemProcess: "taskSeries",
 });
