@@ -5,8 +5,28 @@ import cz.alldots.app.core.InboxSpaceRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 
-/** That a card may go into a space, and the labels of its values that would stay behind, `null` where none is known. */
-data class InboxSpaceFit(val omitted: List<String?>)
+/**
+ * That a card may go into a space: the labels of its values that would stay behind, `null` where none is known, and the
+ * items it would create there as the server last planned them, the primary one first.
+ */
+data class InboxSpaceFit(val omitted: List<String?>, val created: List<InboxCreatedItem> = emptyList())
+
+/**
+ * An item a card would create in a space, with every value of it that the members read, its [name] among them.
+ * [databaseName] is `null` for a database the schema does not have.
+ */
+data class InboxCreatedItem(
+    val primary: Boolean,
+    val databaseName: String?,
+    val name: String?,
+    val values: List<InboxCreatedValue>,
+)
+
+/**
+ * The value the members read under [key]. [property] is `null` for one the schema does not have, and [value] for one the
+ * app cannot read.
+ */
+data class InboxCreatedValue(val key: String, val property: CollectionProperty?, val value: FieldValue?)
 
 /** The open project [projectId] of the space [spaceId], where a card goes in the place of the personal tenant. */
 data class InboxSpaceProject(val spaceId: String, val projectId: String)

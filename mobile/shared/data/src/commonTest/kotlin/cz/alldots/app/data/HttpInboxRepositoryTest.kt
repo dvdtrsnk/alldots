@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.InboxAttachment
 import cz.alldots.app.domain.InboxAttachmentLocation
 import cz.alldots.app.domain.InboxCard
@@ -8,6 +9,8 @@ import cz.alldots.app.domain.InboxCardKind
 import cz.alldots.app.domain.InboxCardStatus
 import cz.alldots.app.domain.InboxContext
 import cz.alldots.app.domain.InboxControl
+import cz.alldots.app.domain.InboxCreatedItem
+import cz.alldots.app.domain.InboxCreatedValue
 import cz.alldots.app.domain.InboxEdit
 import cz.alldots.app.domain.InboxEntityKind
 import cz.alldots.app.domain.InboxOrigin
@@ -29,6 +32,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -44,6 +48,7 @@ private const val TASKS_SCHEMA = """{"tenant":{"timezone":"Europe/Prague","today
    {"id":"t1","type":"title","key":"name","name":"Name","owner":"user","config":{}},
    {"id":"t2","type":"select","key":"status","name":"Status","owner":"user","config":{},
     "options":[{"key":"todo","label":"To do","color":"#007AFF"},{"key":"done","label":"Done"}]},
+   {"id":"t4","type":"json","key":"repeats","name":"Repeats","owner":"user","config":{}},
    {"id":"t3","type":"relation","key":"project","name":"Project","owner":"user",
     "config":{"targetDatabaseId":"x"}}]}]}"""
 
@@ -113,6 +118,35 @@ class HttpInboxRepositoryTest {
         )
         assertNull(loaded { json(cards(TASK_CARD.replaceFirst("{", """{"space":null,"""))) }.third.space)
         assertNull(loaded().third.space)
+    }
+
+    @Test
+    fun aCardThatMayGoIntoASpaceNamesWhatItsMembersWillRead() = runTest {
+        val own = """{"databaseKey":"tasks","primary":true,
+            "values":{"name":"Send the invoice","status":"done","repeats":{"every":1},"mystery":"x"}}"""
+        val other = """{"databaseKey":"unknown","primary":false,"values":{"name":"Jana","phones":"123"}}"""
+        val fits = TASK_CARD.replaceFirst("{", """{"space":{"omitted":[],"created":[$own,$other]},""")
+        val (first, second) = assertNotNull(loaded { json(cards(fits)) }.third.space).created
+
+        assertEquals(listOf(true, "Tasks", "Send the invoice"), listOf(first.primary, first.databaseName, first.name))
+        assertEquals(
+            listOf(
+                Triple("name", "Name", FieldValue.Text("Send the invoice")),
+                Triple("status", "Status", FieldValue.Choices(listOf("done"))),
+                Triple("repeats", "Repeats", null),
+                Triple("mystery", null, null),
+            ),
+            first.values.map { Triple(it.key, it.property?.name, it.value) },
+        )
+        assertEquals(
+            InboxCreatedItem(
+                primary = false,
+                databaseName = null,
+                name = "Jana",
+                values = listOf(InboxCreatedValue("name", null, null), InboxCreatedValue("phones", null, null)),
+            ),
+            second,
+        )
     }
 
     @Test
