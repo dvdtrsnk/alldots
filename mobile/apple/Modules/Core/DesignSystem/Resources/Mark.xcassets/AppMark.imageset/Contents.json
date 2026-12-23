@@ -1,7 +1,7 @@
 {
   "images": [
     {
-      "filename": "LoginMark.svg",
+      "filename": "AppMark.svg",
       "idiom": "universal"
     },
     {
@@ -11,7 +11,7 @@
           "value": "dark"
         }
       ],
-      "filename": "LoginMarkDark.svg",
+      "filename": "AppMarkDark.svg",
       "idiom": "universal"
     }
   ],

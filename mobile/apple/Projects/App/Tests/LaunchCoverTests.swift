@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import SwiftUI
 import XCTest
 
@@ -42,6 +43,20 @@ final class LaunchCoverTests: XCTestCase {
         XCTAssertFalse(dock.stepsAside, "The cover must go after the logo")
     }
 
+    /// A screen's own mark stays invisible until the logo has reached it, and shows before the cover is gone.
+    @MainActor
+    func testTheMarkOfTheScreenShowsOnceTheLogoHasReachedIt() async throws {
+        let dock = SempDock()
+        let content = MarkProbe()
+        let window = try SceneWindow()
+        defer { window.close() }
+        try await window.show(content.modifier(LaunchCover(dock: dock)))
+        XCTAssertEqual(content.seen.awaited, [true], "The mark must wait for the logo")
+
+        try await eventually { !dock.stepsAside }
+        XCTAssertEqual(content.seen.awaited, [true, false], "The mark must show once the logo is there")
+    }
+
     #if os(iOS)
     /// The cover is light or dark as the device is, which the launch screen before it was, whatever the app is set to.
     @MainActor
@@ -68,6 +83,26 @@ final class LaunchCoverTests: XCTestCase {
             Text(verbatim: "Signed in")
         } signedOut: {
             Text(verbatim: "Signed out")
+        }
+    }
+}
+
+/// A screen with the mark that tells whether the mark waits for the logo.
+private struct MarkProbe: View {
+
+    @MainActor
+    final class Seen {
+
+        var awaited: [Bool] = []
+    }
+
+    let seen = Seen()
+    @Environment(\.launchLogoLink)
+    private var link
+
+    var body: some View {
+        AppMark().onChange(of: link?.isLogoOnItsWay, initial: true) { _, isOnItsWay in
+            seen.awaited.append(isOnItsWay ?? false)
         }
     }
 }
