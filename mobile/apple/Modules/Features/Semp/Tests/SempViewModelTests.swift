@@ -187,15 +187,23 @@ final class SempViewModelTests: XCTestCase {
         try await eventually { router.calls.count == 2 }
         observer.cancel()
         XCTAssertEqual(router.calls, [.thread("t", nil), .run("r", "m")])
-        viewModel.send(.saveSection(.allowed, text: "- read"))
         viewModel.send(.task(.saveForm(name: "Weekly", task: "Sum up", rule: .interval(minutes: 60))))
         XCTAssertEqual(
             model.actions,
-            [
-                .saveSection(.allowed, text: "- read"),
-                .task(.saveForm(name: "Weekly", task: "Sum up", rule: .interval(minutes: 60)))
-            ]
+            [.task(.saveForm(name: "Weekly", task: "Sum up", rule: .interval(minutes: 60)))]
         )
+    }
+
+    @MainActor
+    func testASectionThatWasLeftShowsWhatTheModelHoldsAfterIt() {
+        let model = ScriptedSempProjectAgentScreenModel(state: SempProjectAgentState(phase: .ready))
+        let viewModel = SempProjectAgentViewModel(model: model, router: SempRouterSpy())
+        let newer = SempSections(purpose: "", allowed: "- theirs", notAllowed: "", general: "")
+        model.publish(SempProjectAgentState(phase: .ready, sections: newer))
+
+        XCTAssertEqual(viewModel.save(.allowed, from: "- read", text: "- write"), "- theirs")
+
+        XCTAssertEqual(model.actions, [.saveSection(.allowed, from: "- read", text: "- write")])
     }
 
     // MARK: - Bubble
