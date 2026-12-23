@@ -13,6 +13,8 @@ struct NotificationsPage: View {
     >
     @Environment(\.requestNotificationPermission)
     private var requestPermission
+    @Environment(\.openURL)
+    private var openURL
     /// Nil until it was read.
     @State private var permission: NotificationPermission?
 
@@ -110,7 +112,7 @@ private extension NotificationsPage {
                     Button { request() } label: { Text("notifications.mac.allow", bundle: .module) }
                         .accessibilityIdentifier(MacSettingsIdentifiers.notificationPermission)
                 case .denied, .allowed:
-                    Button { NotificationPermission.openSystemSettings() } label: {
+                    Button { NotificationPermission.systemSettings.map { openURL($0) } } label: {
                         Text("notifications.mac.open", bundle: .module)
                     }
                     .accessibilityIdentifier(MacSettingsIdentifiers.notificationPermission)

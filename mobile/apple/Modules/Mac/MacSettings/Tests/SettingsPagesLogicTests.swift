@@ -80,12 +80,14 @@ final class SettingsPagesLogicTests: XCTestCase {
     func testARefusalIsToldOnceAndNotWhenAnotherOneIsDiscarded() {
         let change = { RefusedChange(id: $0, title: nil, kind: .changed, reason: .rejected) }
         let told = ToldRefusals()
-        XCTAssertNil(told.next(in: [change("a")]), "refused before the window opened")
-        XCTAssertEqual(told.next(in: [change("a"), change("b")])?.id, "b")
-        XCTAssertNil(told.next(in: [change("a"), change("b")]))
-        XCTAssertNil(told.next(in: [change("b")]))
+        let status = { SyncStatusState(offline: false, waiting: 0, failed: $0.count, refused: $0) }
+        XCTAssertNil(told.next(in: SyncStatusState(offline: false, waiting: 0, failed: 0, isKnown: false)))
+        XCTAssertNil(told.next(in: status([change("a")])), "refused before the window opened")
+        XCTAssertEqual(told.next(in: status([change("a"), change("b")]))?.id, "b")
+        XCTAssertNil(told.next(in: status([change("a"), change("b")])))
+        XCTAssertNil(told.next(in: status([change("b")])))
         // Two came while another window was in front; the first was discarded there.
-        XCTAssertEqual(told.next(in: [change("b"), change("d")])?.id, "d")
+        XCTAssertEqual(told.next(in: status([change("b"), change("d")]))?.id, "d")
         XCTAssertTrue(ToldRefusals.hasNew(in: [change("a"), change("b")], after: [change("a")]))
         XCTAssertFalse(ToldRefusals.hasNew(in: [change("a")], after: [change("a"), change("b")]))
     }

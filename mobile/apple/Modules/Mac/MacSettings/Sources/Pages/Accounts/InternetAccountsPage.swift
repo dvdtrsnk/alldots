@@ -57,7 +57,7 @@ struct InternetAccountsPage: View {
         signIn.show { [store] in
             let outcome = await system.openBrowser(url)
             guard !Task.isCancelled else { return }
-            store.send(InternetAccountsAction(outcome), keepingWhile: \.signingIn)
+            store.send(InternetAccountsAction(outcome), keepingWhile: { $0.signingIn || $0.connecting })
         }
     }
 }

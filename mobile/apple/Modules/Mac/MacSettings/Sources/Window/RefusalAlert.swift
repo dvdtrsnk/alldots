@@ -11,9 +11,11 @@ final class ToldRefusals: ObservableObject {
 
     private var told: Set<String>?
 
-    /// The refusal of `refused` to tell now, the newest one not told yet, with which the others count as told too.
-    /// What the first list holds was refused before the window opened.
-    func next(in refused: [RefusedChange]) -> RefusedChange? {
+    /// The refusal of `status` to tell now, the newest one not told yet, with which the others count as told too.
+    /// What the first status that was read holds was refused before the window opened.
+    func next(in status: SyncStatusState) -> RefusedChange? {
+        guard status.isKnown else { return nil }
+        let refused = status.refused
         let ids = Set(refused.map(\.id))
         defer { told = ids }
         guard let told else { return nil }
@@ -42,12 +44,13 @@ struct RefusalAlert: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onChange(of: sync.state.refused) { tell() }
+            .onChange(of: sync.state.isKnown) { tell() }
             .onChange(of: activeState, initial: true) { tell() }
             .settingsFailure("notifications.failed", refused) { refused = nil }
     }
 
     private func tell() {
-        guard activeState == .key, let change = told.next(in: sync.state.refused) else { return }
+        guard activeState == .key, let change = told.next(in: sync.state) else { return }
         refused = Failed(kind: change.reason)
     }
 }

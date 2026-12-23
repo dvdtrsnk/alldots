@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 import UserNotifications
 
@@ -19,13 +18,10 @@ enum NotificationPermission: Equatable, Sendable {
     }
 
     // MARK: - System Settings
-    /// Opens the page of this app in Notifications of System Settings, where an answer is changed.
-    @MainActor
-    static func openSystemSettings() {
+    /// The page of this app in Notifications of System Settings, where an answer is changed.
+    static var systemSettings: URL? {
         let page = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
-        let app = Bundle.main.bundleIdentifier.map { "?id=\($0)" } ?? ""
-        guard let url = URL(string: page + app) else { return }
-        NSWorkspace.shared.open(url)
+        return URL(string: page + (Bundle.main.bundleIdentifier.map { "?id=\($0)" } ?? ""))
     }
 }
 
