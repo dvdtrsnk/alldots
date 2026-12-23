@@ -92,7 +92,7 @@ export interface MailContentProviders {
   createGraphClient?: (mailboxItemId: string, access: MailProviderAccess) => MailContentGraphClient;
   /** Where a saved attachment's bytes are written: the mail attachment root. */
   attachmentStorage?: BlobStorageWriter;
-  /** The file root: where a space's copy of an attachment is written, as every upload is. */
+  /** The file root: a space's copy of an attachment is written there, and a stored attachment may share an upload's bytes. */
   filesStorage?: BlobStorageWriter;
 }
 

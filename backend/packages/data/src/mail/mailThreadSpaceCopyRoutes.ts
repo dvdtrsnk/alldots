@@ -51,6 +51,9 @@ import { readStoredMailThreadSpaceLink, type MailThreadSpaceProject } from "./ma
 import { threadTaskBodyFields } from "./mailThreadTaskRouteHandlers.js";
 import { MAX_ATTACHMENT_BYTES } from "./providerTypes.js";
 
+/** One snapshot for a thread's id and its link: a merge that commits between the two reads moves the link to another id. */
+const ONE_SNAPSHOT = { isolation: "repeatable_read" } as const;
+
 async function requireThreadLink(client: PoolClient, threadId: string | null): Promise<MailThreadSpaceProject> {
   const link = threadId === null ? null : await readStoredMailThreadSpaceLink(client, threadId);
   if (link === null)
@@ -109,11 +112,15 @@ export function createMailThreadSpaceTaskRouteHandler(pool: Pool) {
     const { name, date } = parsed.data;
     const key = idempotencyKeyOf(ctx);
     const userId = ctx.identity.user.id;
-    const { spaceId, projectId } = await withTransaction(pool, async (client) => {
-      const threadId = await resolveMergedThreadId(client, requestedThreadId);
-      if (threadId === null) throw new NotFoundError("Thread not found");
-      return requireThreadLink(client, threadId);
-    });
+    const { spaceId, projectId } = await withTransaction(
+      pool,
+      async (client) => {
+        const threadId = await resolveMergedThreadId(client, requestedThreadId);
+        if (threadId === null) throw new NotFoundError("Thread not found");
+        return requireThreadLink(client, threadId);
+      },
+      ONE_SNAPSHOT,
+    );
     const body = await inLinkedSpace(pool, userId, spaceId, () =>
       withIdempotentTransaction(
         pool,
@@ -170,8 +177,8 @@ export interface MailAttachmentSpaceCopyBody {
 }
 
 /**
- * Copies an attachment's bytes into the space and files them there in the linked project. Every refusal of the space
- * comes before the provider is asked. Bytes only the provider holds go through the mail attachment storage, from which
+ * Copies an attachment's bytes into the space and files them there in the linked project. The space is checked before
+ * the provider is asked, and again in the transaction that writes. Bytes only the provider holds go through the mail attachment storage, from which
  * they are removed again: the personal tenant records nothing of the copy. The space's own file ingest writes the
  * bytes under the space's key, reuses the live Files item of the same bytes and removes its bytes on a failure.
  */
@@ -181,14 +188,18 @@ async function copyMailAttachmentToSpace(
   input: { emailId: string; attachmentId: string; userId: string },
 ): Promise<MailAttachmentSpaceCopyBody> {
   const { emailId, attachmentId, userId } = input;
-  const { spaceId, projectId } = await withTransaction(pool, async (client) => {
-    await requireMailAttachment(client, emailId, attachmentId);
-    const { rows } = await client.query<{ thread_id: string | null }>(
-      "SELECT thread_id FROM mail_message_meta WHERE tenant_id = app_tenant_default() AND item_id = $1",
-      [emailId],
-    );
-    return requireThreadLink(client, rows[0]?.thread_id ?? null);
-  });
+  const { spaceId, projectId } = await withTransaction(
+    pool,
+    async (client) => {
+      await requireMailAttachment(client, emailId, attachmentId);
+      const { rows } = await client.query<{ thread_id: string | null }>(
+        "SELECT thread_id FROM mail_message_meta WHERE tenant_id = app_tenant_default() AND item_id = $1",
+        [emailId],
+      );
+      return requireThreadLink(client, rows[0]?.thread_id ?? null);
+    },
+    ONE_SNAPSHOT,
+  );
   const target = await inLinkedSpace(pool, userId, spaceId, () =>
     withTransaction(pool, async (client): Promise<UploadAttachTarget> => {
       await lockLinkedProject(client, projectId);

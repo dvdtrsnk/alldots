@@ -1424,7 +1424,8 @@ on-demand content and attachment reads and the provider search.
 - Merge: thread guard → both Threads items (UUID order) → definition reservations (id order) → edges.
 - Link to a space project: mail-thread guard → the user's membership of the space (share) → `mail_thread_space_links` row.
 - Task or attachment copy in the linked space: the user's membership (share) → (task) the idempotency key's advisory lock →
-  the project's row → (copy) blob → the space's switch rows (share) → Files item → its edges.
+  the project's row → the space's switch rows (share) → (copy) blob → Files item → its edges. An upload takes the switch
+  rows after the blob; both take them in share mode, and `setAppModules`, which updates them, waits for no blob.
 - Draft writers: Emails item → `mail_drafts` row → Files item.
 - Attachment save: mail-thread guard → `mail_attachments` row → blob → Files item and its edges.
 - Inbox: source item → attachment row; source → blob (→ the switch rows `FOR SHARE`, when the step looks a Files item

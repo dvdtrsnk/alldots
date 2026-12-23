@@ -1429,6 +1429,8 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const [own, foreign] = [await isolatedThreadOf(b), await isolatedThreadOf(a)];
     const taskOf = (threadId: string | undefined): Request =>
       POST(`/api/mail/threads/${threadId}/space-tasks`, { name: "Space task", date: "2027-12-01" });
+    // Without a link, a thread that B could reach would answer 409.
+    await expectForeign404(b.member, [foreign], ([id]) => taskOf(id));
     await expectLinkedSpaceRefusals(own, taskOf(own));
 
     const [spaceOfB, spaceOfA] = [await spaceWithProject(b.member), await spaceWithProject(a.member)];
@@ -1461,6 +1463,10 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const [own, foreign] = [await seed(b), await seed(a)];
     const copyOf = (emailId: string | undefined, attachmentId: string | undefined): Request =>
       POST(`/api/mail/messages/${emailId}/attachments/${attachmentId}/copy-to-space`);
+    // Without a link, an attachment that B could reach would answer 409.
+    await expectForeign404(b.member, [foreign.emailId, foreign.attachmentId], ([emailId, attachmentId]) =>
+      copyOf(emailId, attachmentId),
+    );
     await expectLinkedSpaceRefusals(own.threadId, copyOf(own.emailId, own.attachmentId));
 
     const [spaceOfB, spaceOfA] = [await spaceWithProject(b.member), await spaceWithProject(a.member)];

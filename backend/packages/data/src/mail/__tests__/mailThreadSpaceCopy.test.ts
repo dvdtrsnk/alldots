@@ -10,12 +10,15 @@ import { runAsSystem, runDetachedAsSystem, runInSpace, runInTenant } from "@alld
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createUser } from "../../auth/usersStore.js";
 import { getBlob } from "../../blobs/blobsStore.js";
+import { ingestUploadedFile } from "../../blobs/fileUploadStore.js";
 import { createChokePoint } from "../../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { withTransaction } from "../../db/pool.js";
 import { readPageMarkdown } from "../../docs/pageMarkdown.js";
+import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { createSpace } from "../../tenancy/createSpace.js";
-import { activateMembership } from "../../tenancy/membershipsStore.js";
+import { activateMembership, setMembershipRole } from "../../tenancy/membershipsStore.js";
 import { provisionTenant } from "../../tenancy/provisionTenant.js";
 import { deleteSpace } from "../../tenancy/spaceDeletion.js";
 import { changeSpaceMemberRole, leaveSpace, transferSpaceOwnership } from "../../tenancy/spaceMembers.js";
@@ -273,6 +276,13 @@ async function written(tenantIds: string[] = [owner.tenantId, spaceId]) {
     attachments: await rowsOf(
       "SELECT id || '/' || coalesce(blob_id::text, '') AS row FROM mail_attachments WHERE tenant_id = ANY($1) ORDER BY 1",
     ),
+    links: await rowsOf(
+      "SELECT thread_id || '/' || project_item_id AS row FROM mail_thread_space_links WHERE tenant_id = ANY($1) ORDER BY 1",
+    ),
+    jobs: await rowsOf(
+      `SELECT j.id::text AS row FROM graphile_worker._private_jobs j
+        WHERE (j.payload::jsonb->>'tenantId')::uuid = ANY($1) ORDER BY 1`,
+    ),
     answers: await rowsOf("SELECT key AS row FROM idempotent_responses WHERE tenant_id = ANY($1) ORDER BY 1"),
     files: await filesUnder(filesRoot),
     mailFiles: await filesUnder(mailRoot),
@@ -413,7 +423,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       }
       expect(await projectsOf("tasks", taskId, "project")).toEqual([garden]);
       // The personal tenant keeps no pointer to it, the thread's own tasks included.
-      expect(await written([owner.tenantId])).toEqual({ ...personalBefore, files: await filesUnder(filesRoot) });
+      expect(await written([owner.tenantId])).toEqual(personalBefore);
       const detail = await asOwner(() =>
         withTransaction(pool, (client) => getMailThreadDetail(client, threadId, false)),
       );
@@ -499,7 +509,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       const { threadId } = await linkedThread();
       const projects = await inSpace(() => databaseId("projects"));
       const trash = await holdTransaction(inSpace, pool, (client) =>
-        client.query("UPDATE items SET deleted_at = now() WHERE database_id = $1 AND id = $2", [projects, garden]),
+        itemDeleteWithClient(client, projects, garden, { queueAffinity: createActionQueueAffinity() }),
       );
       const write = outcomeOf(makeTask(threadId));
       try {
@@ -596,6 +606,27 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect((await downloadAs(owner, "owner", fileItemId)).bytes.equals(PDF)).toBe(true);
     });
 
+    it("reads the bytes of an attachment whose blob is an earlier upload of the same file", async () => {
+      await asOwner(async () =>
+        ingestUploadedFile(pool, {
+          filesDatabaseId: await databaseId("files"),
+          filename: "uploaded.pdf",
+          contentType: "application/pdf",
+          source: Readable.from([PDF]),
+          storageKeyPrefix: "files",
+          maxBytes: MAX_ATTACHMENT_BYTES,
+          storage: new LocalFsBlobStorageWriter(filesRoot),
+        }),
+      );
+      const { emailId } = await linkedThread();
+      // The ingest kept the upload's blob, so the mail root has no bytes of its own.
+      await rm(mailRoot, { recursive: true, force: true });
+
+      const { fileItemId } = (await copy(emailId)).body;
+
+      expect((await downloadAs(owner, "owner", fileItemId)).bytes.equals(PDF)).toBe(true);
+    });
+
     it("reads the bytes of an attachment that the save stored meanwhile, without a second fetch", async () => {
       const { emailId } = await linkedThread("remote");
       const { id: attachmentId } = await attachmentOf(emailId);
@@ -628,7 +659,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
     interface FailureCase {
       name: string;
       held: Stored;
-      bytes?: Buffer;
+      bytes?: () => Buffer;
       arrange?: () => Promise<unknown>;
       refusal: Record<string, unknown>;
     }
@@ -638,7 +669,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       {
         name: "stored bytes over the size cap",
         held: "stored",
-        bytes: Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 7),
+        bytes: () => Buffer.alloc(MAX_ATTACHMENT_BYTES + 1, 7),
         refusal: unavailable("attachmentTooLarge"),
       },
       {
@@ -705,7 +736,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
     ];
 
     it.each(cases)("$name", async ({ held, bytes, arrange, refusal }) => {
-      const { emailId } = await linkedThread(held, bytes);
+      const { emailId } = await linkedThread(held, bytes?.());
       await arrange?.();
       const before = await written();
       await expect(copy(emailId)).rejects.toMatchObject(refusal);
@@ -723,15 +754,16 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect([files, mailFiles, blobs]).toEqual([[], [], []]);
     });
 
-    it("the space's transaction, for a user who lost the ownership while the provider was read", async () => {
+    it("the entry into the space, for a user who lost the ownership while the provider was read", async () => {
       const { emailId } = await linkedThread("remote");
       const successor = await newSpaceMember("editor");
-      const before = await written();
+      // The hand-over itself queues jobs.
+      const { jobs: _jobs, ...before } = await written();
       whileProviderIsRead(() => transfer(owner, successor));
 
       await expect(copy(emailId)).rejects.toMatchObject({ status: 403, code: "space_owner_required" });
 
-      expect(await written()).toEqual(before);
+      expect(await written()).toMatchObject(before);
     });
 
     it("the space's transaction, for a Files item of the same bytes that another request is changing", async () => {
@@ -824,9 +856,35 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       expect(fetches).toEqual([]);
     });
 
+    it.each<{ name: string; request: (thread: TestThread) => Promise<unknown> }>([
+      { name: "a task", request: ({ threadId }) => makeTask(threadId) },
+      { name: "a copy", request: ({ emailId }) => copy(emailId) },
+    ])(
+      "$name of an owner whose role changes after it was read and before the space's transaction",
+      async (scenario) => {
+        const thread = await linkedThread();
+        const before = await written();
+        const change = await holdTransaction(
+          (fn) => runAsSystem("test", fn),
+          pool,
+          (client) => setMembershipRole(client, spaceId, owner.userId, "editor"),
+        );
+        const write = outcomeOf(scenario.request(thread));
+        try {
+          await waitForBackendBlockedBy(admin, change.pid);
+        } finally {
+          change.release();
+          await change.done;
+        }
+        expect(await write).toMatchObject({ status: 403, code: "space_owner_required" });
+        expect(await written()).toEqual(before);
+      },
+    );
+
     it("an unknown or foreign thread, message and attachment, and one of another message", async () => {
       const thread = await linkedThread();
       const other = await linkedThread();
+      const unlinked = await newThread();
       const stranger = await newMember();
       const trashed = await linkedThread();
       await trashItem(owner.tenantId, "emails", trashed.emailId);
@@ -834,11 +892,14 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       const before = await written();
 
       await expect(makeTask(randomUUID())).rejects.toMatchObject(notFound);
-      await expect(makeTask(thread.threadId, { member: stranger })).rejects.toMatchObject(notFound);
+      // Without a link, a thread or message the stranger could reach would answer 409.
+      for (const foreign of [thread, unlinked])
+        await expect(makeTask(foreign.threadId, { member: stranger })).rejects.toMatchObject(notFound);
       await expect(copy(randomUUID(), { attachmentId: attachment.id })).rejects.toMatchObject(notFound);
       await expect(copy(thread.emailId, { attachmentId: randomUUID() })).rejects.toMatchObject(notFound);
       await expect(copy(other.emailId, { attachmentId: attachment.id })).rejects.toMatchObject(notFound);
-      await expect(copy(thread.emailId, { member: stranger })).rejects.toMatchObject(notFound);
+      for (const foreign of [thread, unlinked])
+        await expect(copy(foreign.emailId, { member: stranger })).rejects.toMatchObject(notFound);
       await expect(copy(trashed.emailId)).rejects.toMatchObject(notFound);
       expect(await written()).toEqual(before);
     });
