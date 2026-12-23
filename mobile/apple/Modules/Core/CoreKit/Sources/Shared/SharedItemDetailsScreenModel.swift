@@ -83,7 +83,7 @@ extension SharedItemDetailsScreenModel {
             projectChoices: state.projectChoices.map(ProjectRef.init),
             projectSearch: state.projectSearch,
             personChoices: state.personChoices.map(EntityRef.init),
-            notice: state.notice.map(FailureKind.init),
+            notice: state.notice.map(Failed.init),
             attendance: state.attendance.map(ItemAttendance.init),
             sentAnswer: state.sentAnswer.map(AttendanceReply.init),
             repeating: state.repeating,

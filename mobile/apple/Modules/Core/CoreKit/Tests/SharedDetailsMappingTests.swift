@@ -143,13 +143,13 @@ final class SharedDetailsMappingTests: XCTestCase {
                 projectChoices: [ProjectKotlin.topLevel(id: "p1", title: "iOS")],
                 projectSearch: "io",
                 personChoices: [SharedSDK.EntityRef(id: "u1", title: "Karel", color: "#FF9500")],
-                notice: .unavailable
+                notice: SharedSDK.Failed(kind: .unavailable)
             )
         )
         XCTAssertEqual(state.projectChoices, [CoreKit.ProjectRef(id: "p1", title: "iOS")])
         XCTAssertEqual(state.projectSearch, "io")
         XCTAssertEqual(state.personChoices, [CoreKit.EntityRef(id: "u1", title: "Karel", color: "#FF9500")])
-        XCTAssertEqual(state.notice, .unavailable)
+        XCTAssertEqual(state.notice, Failed(kind: .unavailable))
     }
 
     @MainActor

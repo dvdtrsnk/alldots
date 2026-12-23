@@ -35,7 +35,7 @@ extension SharedDetailsMappingTests {
         projectChoices: [SharedSDK.ProjectRef] = [],
         projectSearch: String = "",
         personChoices: [SharedSDK.EntityRef] = [],
-        notice: SharedSDK.FailureKind? = nil,
+        notice: SharedSDK.Failed? = nil,
         attendance: SharedSDK.ItemAttendance? = nil,
         sentAnswer: SharedSDK.AttendanceReply? = nil,
         repeating: Bool = false,

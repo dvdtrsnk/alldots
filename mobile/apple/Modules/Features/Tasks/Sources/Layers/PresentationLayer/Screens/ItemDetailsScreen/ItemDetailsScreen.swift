@@ -309,10 +309,10 @@ private extension ItemDetailsScreen {
 
     /// The server refuses a skip on a series' last date, which this screen cannot always tell from the rule alone.
     var noticeMessage: String {
-        if skipping, viewModel.state.notice == .rejected {
+        if skipping, viewModel.state.notice?.kind == .rejected {
             return String(localized: "details.skipOccurrence.refused", bundle: .module)
         }
-        return FailureKind.message(for: viewModel.state.notice)
+        return FailureKind.message(for: viewModel.state.notice?.kind)
     }
 
     var noticeShown: Binding<Bool> {

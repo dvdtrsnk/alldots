@@ -102,6 +102,33 @@ final class SharedSempValueMappingTests: XCTestCase {
         }
     }
 
+    func testAThreadSaysWhetherItStillAsksForTheAwaitedReply() {
+        for asking in [true, false] {
+            let state = SharedSempThreadScreenModel.state(
+                SharedSDK.SempThreadState(
+                    phase: .ready,
+                    failure: nil,
+                    type: .chat,
+                    threadId: "t1",
+                    title: nil,
+                    subject: nil,
+                    tick: nil,
+                    entries: [],
+                    hasOlder: !asking,
+                    loadingOlder: !asking,
+                    attachments: [],
+                    canAttach: !asking,
+                    sending: !asking,
+                    notice: nil,
+                    actionFailed: false,
+                    actionFailure: nil,
+                    asking: asking
+                )
+            )
+            XCTAssertEqual(state.isAsking, asking)
+        }
+    }
+
     func testPhasesMapToLoadingReadyAndFailureWithItsReason() {
         XCTAssertEqual(SempPhase(SharedSDK.SempChatsPhase.loading, failure: nil), .loading)
         XCTAssertEqual(SempPhase(SharedSDK.SempChatsPhase.ready, failure: nil), .ready)

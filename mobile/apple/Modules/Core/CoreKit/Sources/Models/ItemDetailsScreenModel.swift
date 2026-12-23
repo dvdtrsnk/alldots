@@ -71,7 +71,7 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var projectSearch: String
     public var personChoices: [EntityRef]
     /// A write that failed; the sheet shows what the server holds again.
-    public var notice: FailureKind?
+    public var notice: Failed?
     /// Who an event's meeting invites and how each answered; `nil` for a task, for an event without attendees and
     /// until it is read.
     public var attendance: ItemAttendance?
@@ -135,7 +135,7 @@ public struct ItemDetailsState: Equatable, Sendable {
         projectChoices: [ProjectRef] = [],
         projectSearch: String = "",
         personChoices: [EntityRef] = [],
-        notice: FailureKind? = nil,
+        notice: Failed? = nil,
         attendance: ItemAttendance? = nil,
         sentAnswer: AttendanceReply? = nil,
         repeating: Bool = false,

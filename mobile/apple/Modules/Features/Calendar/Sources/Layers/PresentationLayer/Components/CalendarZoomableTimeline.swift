@@ -21,6 +21,14 @@ final class CalendarSharedScroll {
 
     /// `nil` until a day was scrolled or placed, when every day opens at its start hour.
     var contentY: CGFloat?
+
+    /// Where a day that appears, or whose header changed height, is put; `nil` is its start hour. The first day shown
+    /// (`opensAtStart`) reports its own top here before it stands at its start hour, so it follows only a place the
+    /// person scrolled it to.
+    func restingY(opensAtStart: Bool, hasScrolled: Bool) -> CGFloat? {
+        if opensAtStart, !hasScrolled { return nil }
+        return contentY
+    }
 }
 
 /// The vertical scroll of one day's timeline at the hour height the person zoomed to. Its content starts below
@@ -196,7 +204,7 @@ private extension CalendarZoomableTimeline {
 
     /// Puts the day at the time the shown day is scrolled to, or at its start hour when none was scrolled yet.
     func restore() {
-        if let shared = sharedScroll.contentY, !opensAtStart || hasScrolled {
+        if let shared = sharedScroll.restingY(opensAtStart: opensAtStart, hasScrolled: hasScrolled) {
             position.scrollTo(y: shared)
         } else {
             scrollToStart()

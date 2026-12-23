@@ -108,4 +108,45 @@ final class SharedNoteEditorMappingTests: XCTestCase {
         XCTAssertTrue(actions[2] is SharedSDK.NoteEditorActionUndo)
         XCTAssertTrue(actions[3] is SharedSDK.NoteEditorActionRedo)
     }
+
+    @MainActor
+    func testAPasteAndATypedClosingMarkReachTheNoteWithTheirPlaces() throws {
+        let end = NoteEditorCaret(blockId: "b", offset: 2)
+        let paste = SharedNoteEditorScreenModel.action(.typing(.paste(blockId: "a", offset: 1, text: "x", end: end)))
+        let pasted = try XCTUnwrap(paste as? SharedSDK.NoteEditorActionPaste)
+        XCTAssertEqual(pasted.end, SharedSDK.NoteEditorCaret(blockId: "b", offset: 2))
+        let atCaret = SharedNoteEditorScreenModel.action(.typing(.paste(blockId: "a", offset: 1, text: "x")))
+        XCTAssertNil(try XCTUnwrap(atCaret as? SharedSDK.NoteEditorActionPaste).end)
+        let typed = SharedNoteEditorScreenModel.action(
+            .typing(.setRunsVerbatim(blockId: "a", runs: [NoteEditorRun("*b*")], closesMarkAt: 3))
+        )
+        XCTAssertEqual((typed as? SharedSDK.NoteEditorActionSetRuns)?.closesMarkAt?.intValue, 3)
+    }
+
+    func testPastedTextIsReadByTheSharedRules() {
+        let into = NoteEditorBlock(id: "a", type: .todo, runs: [NoteEditorRun("x")])
+        let blocks = NotePastedText.blocks("one\n  - **two**", into: into, keepsFormats: true)
+        XCTAssertEqual(blocks.map(\.type), [.todo, .bullet])
+        XCTAssertEqual(blocks[1].runs, [NoteEditorRun("two", bold: true)])
+        XCTAssertEqual(NotePastedText.blocks("**one**", into: nil, keepsFormats: false)[0].text, "**one**")
+    }
+
+    @MainActor
+    func testTheOutlineAnswersByTheSharedRules() {
+        let outline = NoteOutline([
+            NoteEditorBlock(id: "t", type: .toggle, runs: [NoteEditorRun("Plan")]),
+            NoteEditorBlock(id: "c", type: .text, indent: 1),
+            NoteEditorBlock(id: "d", type: .text, indent: 2),
+            NoteEditorBlock(id: "h", type: .heading1, toggle: true)
+        ])
+        XCTAssertEqual(outline.rows(folded: ["t"]), [
+            NoteOutline.Row(index: 0, folds: true, showsEmptyHint: false, end: 1),
+            NoteOutline.Row(index: 3, folds: true, showsEmptyHint: true, end: 2)
+        ])
+        XCTAssertEqual(outline.withChildren(["c"]), ["c", "d"])
+        XCTAssertEqual(outline.shiftable(["c"], by: -1), [])
+        XCTAssertEqual(outline.shiftable(["d"], by: -1), ["d"])
+        XCTAssertEqual(outline.revealing("d", folded: ["t", "h"]), ["h"])
+        XCTAssertEqual(outline.dropLevels(before: 1, moving: ["h"], folded: []), 1...1)
+    }
 }

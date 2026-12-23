@@ -59,7 +59,7 @@ struct NoteBlockEditor: View {
             .onChange(of: caretTarget) { _, target in place(target) }
             .onChange(of: pendingMark) { _, mark in if let mark { applyPending(mark) } }
             .modifier(
-                NoteEditorKeys(
+                NoteEditorKeys(actions: NoteKeyActions(
                     blockId: block.id,
                     length: shown.map(\.text).joined().utf16.count,
                     cursor: cursor,
@@ -67,7 +67,7 @@ struct NoteBlockEditor: View {
                     onKey: key,
                     onEnter: enter,
                     onSoftBreak: breakLine
-                )
+                ))
             )
             .onAppear {
                 given = block.runs

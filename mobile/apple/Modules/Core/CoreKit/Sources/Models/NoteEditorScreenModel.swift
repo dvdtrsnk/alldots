@@ -226,8 +226,11 @@ public enum NoteEditorTyping: Equatable, Sendable {
     /// `from` is the text it was typed in, when what reached the block from elsewhere since then, and is not shown yet,
     /// is to be kept beside it.
     case setRuns(blockId: String, runs: [NoteEditorRun], from: [NoteEditorRun]? = nil)
-    /// The same for text whose start was not just typed: a Markdown prefix there stays text.
-    case setRunsVerbatim(blockId: String, runs: [NoteEditorRun], from: [NoteEditorRun]? = nil)
+    /// The same for text whose start was not just typed: a Markdown prefix there stays text. `closesMarkAt` is where
+    /// the cursor stands when one character was just typed: a closing Markdown mark there formats the stretch it ends.
+    case setRunsVerbatim(
+        blockId: String, runs: [NoteEditorRun], from: [NoteEditorRun]? = nil, closesMarkAt: Int? = nil
+    )
     /// `folded` says whether the block is a closed toggle, which only the editor knows.
     case enter(blockId: String, offset: Int, folded: Bool = false)
     /// An empty first child for an open toggle that has none.
@@ -235,7 +238,8 @@ public enum NoteEditorTyping: Equatable, Sendable {
     case backspaceAtStart(blockId: String)
     case deleteAtEnd(blockId: String)
     case commandEnter(blockId: String)
-    case paste(blockId: String, offset: Int, text: String)
+    /// Pastes plain text at the cursor; with `end`, in place of the text up to there, which may be in another block.
+    case paste(blockId: String, offset: Int, text: String, end: NoteEditorCaret? = nil)
     /// Replaces a stretch that may span several blocks by `blocks`, none to delete it. Their ids and markers are not
     /// used and their indents count from the block of `start`. The first one joins the text before the stretch and the
     /// text after it joins the last one.
