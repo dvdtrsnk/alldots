@@ -21,12 +21,17 @@ import {
 } from "./proposalActions.js";
 import type { ProposalEntityKind } from "./proposalEnvelope.js";
 import type { KeptItem } from "./undoConfirmedProposal.js";
+import { confirmProposalIntoSpace, finishSpaceConfirmation } from "./spaceConfirm.js";
+import type { SpaceDestination } from "./spaceConfirmItems.js";
+import { CardInSpaceSignal } from "./spaceConfirmMark.js";
+import { reopenProposalFromSpace } from "./spaceReopen.js";
 import { readIdempotencyKeyHeader } from "../idempotency/idempotentResponsesStore.js";
 import {
   idempotencyKeyOf,
   itemCodec,
   storedItemSchema,
   withIdempotentTransaction,
+  type IdempotentCall,
   type IdempotentCodec,
 } from "../idempotency/idempotentTransaction.js";
 import { listActiveInboxTypes, type InboxTypeSummary } from "./inboxTypesStore.js";
@@ -151,7 +156,37 @@ function parseConfirmCredential(body: Record<string, unknown>): ConfirmProposalC
   return { credentialType: credentialType as CredentialType, plaintext };
 }
 
-/** Thin mapping: every confirmation rule lives in `confirmProposalWithClient`. */
+const spaceDestinationSchema = z.strictObject({ spaceId: z.uuid(), projectId: z.uuid() });
+
+/** The space and its project a card is confirmed into; absent for the card's own tenant. */
+function parseSpaceDestination(body: Record<string, unknown>): SpaceDestination | undefined {
+  if (body.space === undefined) return undefined;
+  const parsed = spaceDestinationSchema.safeParse(body.space);
+  if (!parsed.success) {
+    const field = parsed.error.issues[0]?.path[0];
+    throw new ValidationError("'space' must be { spaceId, projectId }", {
+      field: typeof field === "string" ? field : "space",
+    });
+  }
+  return { spaceId: parsed.data.spaceId.toLowerCase(), projectId: parsed.data.projectId.toLowerCase() };
+}
+
+/** Runs `inSpace` when `write` found a card whose confirmation is in a space, after `write` was rolled back. */
+async function orInSpace<T>(userId: string | undefined, write: Promise<T>, inSpace: (userId: string) => Promise<T>) {
+  try {
+    return await write;
+  } catch (error) {
+    if (!(error instanceof CardInSpaceSignal)) throw error;
+    return inSpace(requireUserId(userId));
+  }
+}
+
+function requireUserId(userId: string | undefined): string {
+  if (userId === undefined) throw new Error("A confirmation into a space needs the authenticated user");
+  return userId;
+}
+
+/** Thin mapping: every rule lives in `confirmProposalWithClient`, and with a `space` in `confirmProposalIntoSpace`. */
 export function createConfirmProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
     const proposalId = requireParam(ctx.params, "id");
@@ -159,28 +194,42 @@ export function createConfirmProposalRouteHandler(pool: Pool) {
     const body = bodyObject(ctx.body);
     const credential = parseConfirmCredential(body);
     const ifVersion = parseIfVersion(body);
+    const destination = parseSpaceDestination(body);
     const actingUserId = ctx.identity?.user.id;
-    const item = await withIdempotentTransaction(
-      pool,
-      {
-        key: idempotencyKeyOf(ctx),
-        userId: ctx.identity?.user.id,
-        route: "POST /api/proposals/:id/confirm",
-        request: { proposalId, body: ctx.body },
-      },
-      itemCodec,
-      async (client) => {
-        const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-        return confirmProposalWithClient(
-          client,
-          { processingProposalsDatabaseId },
-          proposalId,
-          credential,
-          actingUserId,
-          ifVersion,
-        );
-      },
-    );
+    const call: IdempotentCall = {
+      key: idempotencyKeyOf(ctx),
+      userId: actingUserId,
+      route: "POST /api/proposals/:id/confirm",
+      request: { proposalId, body: ctx.body },
+    };
+    const item =
+      destination === undefined
+        ? await orInSpace(
+            actingUserId,
+            withIdempotentTransaction(pool, call, itemCodec, async (client) => {
+              const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(
+                client,
+                PROCESSING_PROPOSALS_MODULE_ID,
+              );
+              return confirmProposalWithClient(
+                client,
+                { processingProposalsDatabaseId },
+                proposalId,
+                credential,
+                actingUserId,
+                ifVersion,
+              );
+            }),
+            (userId) => finishSpaceConfirmation(pool, { proposalId, userId, call }),
+          )
+        : await confirmProposalIntoSpace(pool, {
+            proposalId,
+            destination,
+            credential,
+            userId: requireUserId(actingUserId),
+            ifVersion,
+            call,
+          });
     return { status: 200, item, results: readConfirmationResults(item.properties) };
   };
 }
@@ -234,8 +283,8 @@ export function createRejectProposalRouteHandler(pool: Pool) {
 }
 
 /**
- * Thin mapping over `reopenProposalWithClient`. Answers the card and `keptItems`, the items the undo of a confirmation
- * left in place (empty for any other reopen).
+ * Thin mapping over `reopenProposalWithClient`, and `reopenProposalFromSpace` for a card confirmed into a space. Answers
+ * the card and `keptItems`, the items the undo of a confirmation left in place (empty for any other reopen).
  */
 export function createReopenProposalRouteHandler(pool: Pool) {
   return async (ctx: InboxRouteContext): Promise<InboxRouteResult> => {
@@ -243,25 +292,20 @@ export function createReopenProposalRouteHandler(pool: Pool) {
     if (!UUID_RE.test(proposalId)) throw new ValidationError("'id' must be a UUID string", { field: "id" });
     const ifVersion = parseIfVersion(bodyObject(ctx.body));
     const actingUserId = ctx.identity?.user.id;
-    const { item, keptItems } = await withIdempotentTransaction(
-      pool,
-      {
-        key: idempotencyKeyOf(ctx),
-        userId: ctx.identity?.user.id,
-        route: "POST /api/proposals/:id/reopen",
-        request: { proposalId, body: ctx.body },
-      },
-      reopenCodec,
-      async (client) => {
+    const call: IdempotentCall = {
+      key: idempotencyKeyOf(ctx),
+      userId: actingUserId,
+      route: "POST /api/proposals/:id/reopen",
+      request: { proposalId, body: ctx.body },
+    };
+    const input = ifVersion === undefined ? {} : { ifVersion };
+    const { item, keptItems } = await orInSpace(
+      actingUserId,
+      withIdempotentTransaction(pool, call, reopenCodec, async (client) => {
         const processingProposalsDatabaseId = await resolveDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-        return reopenProposalWithClient(
-          client,
-          { processingProposalsDatabaseId },
-          proposalId,
-          ifVersion === undefined ? {} : { ifVersion },
-          actingUserId,
-        );
-      },
+        return reopenProposalWithClient(client, { processingProposalsDatabaseId }, proposalId, input, actingUserId);
+      }),
+      (userId) => reopenProposalFromSpace(pool, { ...input, proposalId, userId, call, codec: reopenCodec }),
     );
     return { status: 200, item, keptItems };
   };
@@ -459,7 +503,7 @@ const keptItemSchema = z.object({
   itemId: z.string(),
   databaseKey: z.string().nullable(),
   label: z.string(),
-  reason: z.literal("attachmentMovedToFiles"),
+  reason: z.enum(["attachmentMovedToFiles", "spaceNotOwned"]),
 });
 
 const reopenCodec: IdempotentCodec<{ item: ItemRow; keptItems: KeptItem[] }> = {

@@ -452,6 +452,10 @@ The project set on a mail thread never takes part in a send decision.
 - `confirmProposalWithClient` (`inbox/proposalConfirm.ts`) locks the card, writes every enabled step in dependency order
   in one transaction under the user's authority, and is idempotent: an already `confirmed` card returns its stored
   result. Failures roll everything back with 400 naming `ref` and field.
+- With a `space` in the request the items are created in a project of a space the user owns, in transactions of the two
+  tenants in sequence ([domain-mail-and-inbox.md](domain-mail-and-inbox.md), *Confirming a card into a space*). The
+  rules of `update` and `link` steps, `newOptions`, `followUp` and exact matches do not apply there: only `create` steps
+  and `pageSections` cross, and the blocks' ids come from the attempt instead of the proposal.
 - Update steps carry `before`/`after`. Confirm locks update items (sorted), then relation-definition advisory keys
   (sorted), then incident edges, and compares preconditions immediately before each write. Proposal validation uses
   read-only preparations registered next to each pre-write transform (`prepareUserItemPatch`); a transform without a
@@ -486,12 +490,18 @@ The project set on a mail thread never takes part in a send decision.
 - `confirmed` and `rejected` are locked (`LOCKED_PROPOSAL_STATUSES`). The exits are `reopenProposalWithClient`
   (`POST /api/proposals/:id/reopen`, `inbox/proposalReopen.ts`) and the person's edit or deletion of the source
   Inbox item (`inbox/inboxItemEdit.ts`, see [domain-mail-and-inbox.md](domain-mail-and-inbox.md)), which reverse a
-  confirmation the same way (`reverseConfirmationWithClient`).
+  confirmation the same way (`reverseConfirmationWithClient`). A card confirmed into a space is reversed by the reopen
+  alone (`reopenProposalFromSpace`): the edit is refused and the deletion leaves the space's items
+  ([domain-mail-and-inbox.md](domain-mail-and-inbox.md), *Editing and deleting an Inbox item*).
 - Reopening a confirmed card (`undoConfirmedProposal.ts`) reverses only what confirm recorded: created items
   soft-deleted, patched values restored, recorded edges reversed (`writtenRelations`, `removedRelations` written by
   `writeRecordedEdge`), derived blocks removed, stored MCP credentials deleted, queued follow-ups cancelled. Every
   touched item must still have its recorded `version`, else 409 `version_conflict`. Files moved from an attachment
   stay and are named. No time limit. Any new confirm step defines its recorded data and reversal.
+- Reopening a card confirmed into a space trashes its items there under the same version check before the card opens in
+  the personal tenant. Items of a space the user does not own any more stay and are named (`spaceNotOwned`).
+- A confirmation into a space that the space refuses returns its card from `confirmed` to `proposed` by itself
+  (`putCardBack`, `inbox/spaceConfirm.ts`), with the values it had.
 - Reopening a rejected card recomputes nothing: the stored envelope is revalidated and the card becomes `proposed` or
   `invalid`.
 
@@ -502,6 +512,8 @@ The project set on a mail thread never takes part in a send decision.
   skipped via `runWhileConfirmingCard`. Every writer of `proposal` stores `referencedItemIds`.
 - Source split order: card `FOR UPDATE`, source Inbox item `FOR UPDATE`, card's `sourceInbox` edge `FOR SHARE`. Writers
   holding the source reserve cards `NOWAIT`.
+- A confirmation into a space and its undo hold the card's row only in their transactions of the personal tenant, never
+  while the space is written. The card's `attemptId` decides afterwards whether the run may still write the card.
 - Card actions (confirm, reject, reopen, revise, reset-overrides, recompute, values, Inbox type change) honour
   `Idempotency-Key` through the shared request idempotency mechanism (see
   [transactions-and-side-effects.md](transactions-and-side-effects.md#guards-and-idempotency)).

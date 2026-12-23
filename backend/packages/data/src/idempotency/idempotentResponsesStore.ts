@@ -69,6 +69,28 @@ export async function deleteExpiredIdempotentResponses(client: PoolClient): Prom
 }
 
 /**
+ * The live stored response of the request, `null` when there is none; one stored for another `requestHash` is a
+ * `ValidationError`. Takes no lock, so it decides nothing by itself about a concurrent repeat.
+ */
+export async function findIdempotentResponse(
+  client: PoolClient,
+  request: Pick<IdempotentRequest, "userId" | "key" | "route" | "requestHash">,
+): Promise<IdempotentResponse | null> {
+  const { userId, key, route, requestHash } = request;
+  const { rows } = await client.query<StoredResponseRow>(
+    `SELECT request_hash, status, body FROM idempotent_responses
+      WHERE tenant_id = app_tenant_default() AND user_id = $1 AND key = $2 AND route = $3 AND expires_at > now()`,
+    [userId, key, route],
+  );
+  const stored = rows[0];
+  if (stored === undefined) return null;
+  if (stored.request_hash !== requestHash) {
+    throw new ValidationError("The idempotency key was used for a different request", { field: "Idempotency-Key" });
+  }
+  return { status: stored.status, body: storedBody(stored.body) };
+}
+
+/**
  * Must run in a managed transaction of the caller's tenant; `action` runs on the same `client`.
  *
  * A transaction-scoped advisory lock on (tenant, user, key, route) makes a concurrent repeat wait for the first to
@@ -91,18 +113,8 @@ export async function runIdempotent(
     [tenantScope.tenantId, userId, key, route],
   );
 
-  const { rows } = await client.query<StoredResponseRow>(
-    `SELECT request_hash, status, body FROM idempotent_responses
-      WHERE tenant_id = app_tenant_default() AND user_id = $1 AND key = $2 AND route = $3 AND expires_at > now()`,
-    [userId, key, route],
-  );
-  const stored = rows[0];
-  if (stored !== undefined) {
-    if (stored.request_hash !== requestHash) {
-      throw new ValidationError("The idempotency key was used for a different request", { field: "Idempotency-Key" });
-    }
-    return { status: stored.status, body: storedBody(stored.body) };
-  }
+  const stored = await findIdempotentResponse(client, request);
+  if (stored !== null) return stored;
 
   const response = await action();
   if (response.status >= 400) return response;

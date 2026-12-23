@@ -41,7 +41,7 @@ export interface KeptItem {
   itemId: string;
   databaseKey: string | null;
   label: string;
-  reason: "attachmentMovedToFiles";
+  reason: "attachmentMovedToFiles" | "spaceNotOwned";
 }
 
 type ResultRole = "created" | "updated" | "pageContent" | "keptFile" | "edgesOnly";

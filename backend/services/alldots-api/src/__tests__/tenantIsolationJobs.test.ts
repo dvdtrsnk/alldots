@@ -996,6 +996,31 @@ async function createAddressedMailbox(client: PoolClient, databaseId: string, ad
   );
 }
 
+/** A card as a confirmation into the space leaves it whose request died before the space was entered. */
+async function seedCardBeingConfirmed(tenant: Tenant, spaceId: string): Promise<string> {
+  const space = { tenantId: spaceId, userId: tenant.userId };
+  const projectsId = await moduleDatabaseId(space, "projects");
+  const project = await inTenant(space, () =>
+    chokePoint.createItem({ databaseId: projectsId, properties: { name: "Garden" } }),
+  );
+  const [cardsId, tasksId] = [
+    await moduleDatabaseId(tenant, "processingProposals"),
+    await moduleDatabaseId(tenant, "tasks"),
+  ];
+  const properties = {
+    kind: "inbox",
+    status: "confirmed",
+    proposal: { entityKind: "database", target: tasksId, properties: { name: "Order soil" } },
+    spaceConfirm: { attemptId: randomUUID(), spaceId, projectId: project.id, state: "writing" },
+  };
+  const card = await inTenant(tenant, () =>
+    withTransaction(pool, (client) =>
+      createItemWithClient(client, { databaseId: cardsId, properties }, { allowedSystemKeys: Object.keys(properties) }),
+    ),
+  );
+  return card.id;
+}
+
 /** The invitation is stored through the system writer, as the invitation code stores it. */
 async function seedInvitation(tenant: Tenant) {
   const mailboxesId = await moduleDatabaseId(tenant, "mailboxes");
@@ -1609,6 +1634,24 @@ const cases: Record<string, TaskCase> = {
           WHERE h.id = $1`,
         [str(payload, "handoffId")],
         [{ state: "done", system_key: "handoff.outcome.done", result: "Planned" }],
+      );
+    },
+  },
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: {
+    tenancy: "tenant",
+    /** Into a space of the tenant's own user, which is no bystander of the case. */
+    async seed(tenant) {
+      const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+      return { proposalId: await seedCardBeingConfirmed(tenant, spaceId) };
+    },
+    async expectDone(tenant, payload) {
+      await expectRows(
+        tenant,
+        `SELECT properties ->> 'status' AS status, properties -> 'spaceConfirm' ->> 'state' AS state,
+                properties -> 'results' -> 0 -> 'spaceId' = properties -> 'spaceConfirm' -> 'spaceId' AS in_space
+           FROM items WHERE id = $1`,
+        [str(payload, "proposalId")],
+        [{ status: "confirmed", state: "done", in_space: true }],
       );
     },
   },
@@ -2674,6 +2717,7 @@ const FOREIGN_RUN_CHECKS: Record<string, { quiet?: boolean; check?: () => Promis
     },
   },
   [CORE_TASK_NAMES.MAIL_LINK_PERSON_EMAILS]: { quiet: true },
+  [CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE]: { quiet: true },
   [CALENDAR_SEND_EVENT_INVITATION_TASK]: { quiet: true, check: async () => expect(invitationSends).toEqual([]) },
   [CALENDAR_SEND_INVITATION_REPLY_TASK]: { quiet: true, check: async () => expect(invitationSends).toEqual([]) },
   [MAIL_TRIAGE_THREAD_PROJECT_TASK]: { quiet: true, check: async () => expect(triageQuestions).toEqual([]) },
@@ -3287,6 +3331,35 @@ describe("background task isolation across two tenants: api runtime", () => {
       expect(await outcome()).toEqual([{ system_key: "handoff.outcome.done" }]);
       expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(bystandersBefore);
     });
+
+    it.each(["editor", null] as const)(
+      "inboxSpaceConfirmSettle puts the card of a space its user lost back and changes nothing there (role: %s)",
+      async (role) => {
+        const space = await spaceOwnedBy(tenantB);
+        const proposalId = await seedCardBeingConfirmed(tenantA, space.tenantId);
+        if (role !== null) {
+          // Raw SQL: an accepted invitation without its mail round trip.
+          await adminPool.query(
+            "INSERT INTO tenant_memberships (tenant_id, user_id, role, state) VALUES ($1, $2, $3, 'active')",
+            [space.tenantId, tenantA.userId, role],
+          );
+        }
+        await discardQueuedJobs();
+        const bystanders = [space, tenantB, tenantZero, spaceOfA, spaceOfB];
+        const before = await Promise.all(bystanders.map((tenant) => fingerprint(tenant)));
+
+        const jobKey = await runJobIn(tenantA, CORE_TASK_NAMES.INBOX_SPACE_CONFIRM_SETTLE, { proposalId });
+
+        expect(await jobOutcome(jobKey)).toEqual(COMPLETED);
+        await expectRows(
+          tenantA,
+          "SELECT properties ->> 'status' AS status, properties ->> 'spaceConfirm' AS mark FROM items WHERE id = $1",
+          [proposalId],
+          [{ status: "proposed", mark: null }],
+        );
+        expect(await Promise.all(bystanders.map((tenant) => fingerprint(tenant)))).toEqual(before);
+      },
+    );
 
     describe("the calendar copies of a space's members", () => {
       const LUNCH = { name: "Lunch", date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" };

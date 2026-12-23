@@ -129,8 +129,15 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   (see *Links to a space project* in `domain-mail-and-inbox.md`). `space_tenant_id` and `project_item_id` name rows of
   another tenant and have no key. A read gives the link only while the user actively owns the space, and reads nothing of
   the space.
-- An operation that writes in two tenants, as the attach of an Event and the hand-off of a task do, uses transactions in
-  the person's personal tenant and in the space, each in its own scope, never one transaction over both.
+- An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
+  Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
+  never one transaction over both.
+- A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
+  (*Confirming a card into a space* in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
+  the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
+  and the job takes the user from the tenant it runs in, never from its payload. Every one of them enters the space only as its active owner
+  (`runInSpace`, `ownerOnly`), so after a transfer or a departure nothing in the space is read or written. The card
+  keeps the ids and labels of what it made; the space keeps no reference to the card or its source.
 - A task and a copy of an attachment made from a linked mail thread (*Links to a space project* in
   `domain-mail-and-inbox.md`) read the personal tenant, write no row there and make their items in the space. The bytes
   of a file cross from one tenant to another only as a copy: they are read from the personal tenant's storage and streamed
@@ -415,7 +422,9 @@ Only these sources may supply a tenant identity:
   (`POST /api/mcp-servers/:id/copy-to-space`), the link of a mail thread to a project (`PUT
   /api/mail/threads/:threadId/space-project`) and what is made in the space from a linked thread (`POST
   /api/mail/threads/:threadId/space-tasks`, `POST
-  /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`) require the `owner` (`ownerOnly`), the attach of
+  /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), the confirmation of an Inbox card into a space
+  (`POST /api/proposals/:id/confirm` with `space`), the job that settles it (`inboxSpaceConfirmSettle`) and its undo
+  (`POST /api/proposals/:id/reopen`), which read the space off the card, require the `owner` (`ownerOnly`), the attach of
   an Event (`POST /api/events/:id/attach-to-space`) an `owner` or `editor`, and the sync of a calendar binding and the
   merge proposals act with the role the member has;
 - the queue job envelope, stamped from the producer's scope by `enqueueJob`;
@@ -466,7 +475,10 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   /api/mail/threads/:threadId/space-project`: the `PUT` checks the named project in the space, entered as its owner, and
   both write the personal tenant only. `POST /api/mail/threads/:threadId/space-tasks` and `POST
   /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` are personal only too: they read the thread's link
-  in the personal tenant and write the linked space, entered as its owner. The content listeners are the page
+  in the personal tenant and write the linked space, entered as its owner. `POST /api/proposals/:id/confirm` and
+  `POST /api/proposals/:id/reopen` are personal only as well and may write a space the user owns: the first confirmation
+  the one its body names, a repeated confirmation of an unfinished attempt and the reopen the one stored on the card. The
+  content listeners are the page
   Markdown read (`read`), replace and insert (`write`), `POST /api/files`, `POST /api/blobs` and `POST /api/recordings`
   (`write`), `GET /api/blobs/:id` and `GET /api/schema` (`read`), notification visits (`read`), the approval request
   and run paths above and the four MCP tool routes of the project's AGENT page (`owner`). Every other path in the space

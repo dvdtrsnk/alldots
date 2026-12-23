@@ -1105,7 +1105,7 @@ How a switched-off module that owns databases closes them to every reader is dec
 - **Journal days** (`appModules/closedComputedValues.ts`, `inbox/journalInboxClosedTargets.ts`). The `inboxItems` that
   a Journal day keeps in `computed` name, for an entry whose card is proposed, the item the card would write to
   (`proposalSummary`: its name and id), and for one that is confirmed, the item it wrote (`openTarget`: its id and
-  database key). Whoever is served the day gets both as `null` for an entry whose card targets a closed database or item
+  database key; `null` for a card confirmed into a space). Whoever is served the day gets both as `null` for an entry whose card targets a closed database or item
   (the rule that the Inbox list leaves a card out by, `listClosedProposalIds`); the entry itself, its text and its
   status stay, since they are the person's own capture. The stored `computed.inboxItems` is a cache derived from the
   cards and is not changed, so the values are served again once the app module is on. The hide is a registry

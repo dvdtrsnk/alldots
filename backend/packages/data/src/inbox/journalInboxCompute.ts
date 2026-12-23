@@ -92,23 +92,23 @@ export interface JournalInboxItemSummary {
   processing: string | null;
   /** Null for every card state except `proposed`. */
   proposalSummary: JournalInboxProposalSummary | null;
-  /** Null for every card state except `confirmed`. */
+  /** Null for every card state except `confirmed`, and for a card confirmed into a space. */
   openTarget: JournalInboxOpenTarget | null;
   attachments: JournalInboxAttachmentSummary[];
 }
 
-/** The item a confirmed card created, or the one it updated or linked: its primary recorded result. */
+/** The personal item a confirmed card created, or the one it updated or linked: its primary recorded result. */
 export interface JournalInboxOpenTarget {
   itemId: string;
   databaseKey: string | null;
 }
 
-/** Null when the card recorded no readable primary result or that item is no longer live. */
+/** Null when the card recorded no readable primary result, that item is in a space or it is no longer live. */
 async function openTargetOf(client: PoolClient, card: ItemRow): Promise<JournalInboxOpenTarget | null> {
   const results = z.array(confirmationResultSchema).safeParse(card.properties.results ?? []);
   if (!results.success) return null;
   const primary = results.data.find((result) => result.role === "primary");
-  if (!primary) return null;
+  if (!primary || primary.spaceId !== undefined) return null;
   // getItemsByIds filters soft-deleted items.
   const [item] = await itemsStore.getItemsByIds(client, [primary.itemId]);
   return item ? { itemId: item.id, databaseKey: primary.databaseKey } : null;

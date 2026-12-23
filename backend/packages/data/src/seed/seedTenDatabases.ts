@@ -329,9 +329,9 @@ export async function seedTenDatabasesInTransaction(
       owner: "system",
       ownerProcess: CALENDAR_MODULE_ID,
     },
-    // A synced Event's provider fields, written by the calendar sync (`calendar/syncedEventFields.ts` admits that
-    // writer only, plus the calendar module's own clearing and override copies). No owner process: the sync writes
-    // them together with `seriesId`, and the Events pre-write transform clears the raw rule.
+    // A synced Event's provider fields, written by the calendar sync; `calendar/syncedEventFields.ts` names the few
+    // other writes it admits. No owner process: the sync writes them together with `seriesId`, and the Events pre-write
+    // transform clears the raw rule.
     // IANA zone of `date`/`timeFrom`/`endDate`/`timeTo`; none means the tenant's zone.
     { key: EVENT_TIME_ZONE_PROPERTY_KEY, name: "Time zone", type: "text", owner: "system" },
     // Raw RRULE of a series, instead of `recurrence`.

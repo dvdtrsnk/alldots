@@ -1,9 +1,10 @@
 // The provider fields of a synced Event: its own zone, a raw RRULE with its exceptions, and the original start an
-// override replaces. The calendar sync and the calendar binding write them; the calendar module derives writes of its own:
-// it clears the raw rule when the user edits `recurrence`, gives the exception dates the new start time a series is
-// moved to, copies the zone of a series onto an occurrence item it materializes and onto the new series of a split, the
-// original start onto an override, and the exception days a split takes along onto its new series. `cancelled` is
-// written by the calendar sync and copied onto a materialized occurrence.
+// override replaces. The calendar sync and the calendar binding write them; the calendar module derives writes of its
+// own: it clears the raw rule when the user edits `recurrence`, gives the exception dates the new start time a series
+// is moved to, copies the zone of a series onto an occurrence item it materializes and onto the new series of a split,
+// the original start onto an override, and the exception days a split takes along onto its new series. An Inbox card
+// confirmed into a space of another zone gives its Event the person's zone. `cancelled` is written by the calendar sync
+// and copied onto a materialized occurrence.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { DateTime, IANAZone } from "luxon";
@@ -195,15 +196,24 @@ function assertRowShape(properties: Record<string, unknown>): void {
   }
 }
 
-const copiedKeysScope = new AsyncLocalStorage<readonly string[]>();
+/** The provider keys the running create may name, whoever its writer is. */
+const permittedKeysScope = new AsyncLocalStorage<readonly string[]>();
 
 /** Runs `fn` as the calendar module's create of an Event that may take the provider keys `keys` from its series. */
 export function withKeysCopiedFromSeries<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T> {
-  return copiedKeysScope.run(keys, fn);
+  return permittedKeysScope.run(keys, fn);
 }
 
-function isCopiedFromSeries(key: string): boolean {
-  return copiedKeysScope.getStore()?.includes(key) === true;
+/**
+ * Runs `fn` as the create of an Event that a person moves into a tenant of another zone and that names, as its
+ * `timeZone`, the zone its wall-clock times are in.
+ */
+export function withZoneOfOtherTenant<T>(fn: () => Promise<T>): Promise<T> {
+  return permittedKeysScope.run([EVENT_TIME_ZONE_PROPERTY_KEY], fn);
+}
+
+function isPermittedOnCreate(key: string): boolean {
+  return permittedKeysScope.getStore()?.includes(key) === true;
 }
 
 function isProviderFieldWriter(writer: WriterIdentity): boolean {
@@ -241,15 +251,16 @@ function namedKeys(values: Record<string, unknown>): (typeof SYNCED_EVENT_PROPER
 
 /**
  * Only the calendar sync and the calendar binding name the provider fields on a create, and only the calendar sync
- * `cancelled`, except the keys copied in `withKeysCopiedFromSeries`. Values are judged for every writer.
+ * `cancelled`, except the keys permitted by `withKeysCopiedFromSeries` and `withZoneOfOtherTenant`. Values are judged
+ * for every writer.
  */
 export const syncedEventItemCreateHook: ItemCreateHook = async ({ database, properties, writer }) => {
   if (!isEventsDatabase(database)) return;
-  if (!isCopiedFromSeries(EVENT_CANCELLED_PROPERTY_KEY)) assertCancelledWriter(properties, writer);
+  if (!isPermittedOnCreate(EVENT_CANCELLED_PROPERTY_KEY)) assertCancelledWriter(properties, writer);
   const keys = namedKeys(properties).filter((key) => properties[key] !== null);
   if (keys.length === 0) return;
   if (!isProviderFieldWriter(writer)) {
-    const refused = keys.find((key) => !isCopiedFromSeries(key));
+    const refused = keys.find((key) => !isPermittedOnCreate(key));
     if (refused !== undefined) throw ownerViolation(refused);
   }
   for (const key of keys) assertValue(key, properties[key]);

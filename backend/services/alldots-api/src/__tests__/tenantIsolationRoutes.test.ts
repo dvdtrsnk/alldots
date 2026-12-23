@@ -257,6 +257,7 @@ describe("two-tenant isolation over every REST route (issue #1053)", () => {
       invalidReason: {},
       referencedItemIds: [],
       results: [],
+      spaceConfirm: {},
       context: {},
     };
     for (const [key, value] of Object.entries(values)) {

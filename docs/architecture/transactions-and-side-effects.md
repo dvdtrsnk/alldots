@@ -103,6 +103,12 @@ concurrent writers are ordered. What may be written, and by whom, is in
   operations `createSubpage` and `duplicate`, and the task made in a space from a linked mail thread, whose response is
   stored in the space with the task. Routes whose repeat already changes nothing (series end, restore from trash,
   approval-request answers, a transcript action item's task) do not use it.
+- An operation that writes in two tenants cannot hold the key's lock from the lookup to the write. The confirmation of a card into
+  a space reads the stored answer first, in a transaction of its own (`findIdempotentAnswer`), before the card changes or
+  the space is entered, and stores its answer with the last transaction, the personal one that writes the results; its
+  reopen reads it in the transaction that finds the card to be in a space and stores its answer the same way. A refusal
+  stores none. Two requests with one key that run at the same time are kept apart by the card and its attempt, not by the
+  key: the items are created once under reservations of the attempt.
 
 ## Non-transactional calls
 
@@ -285,6 +291,7 @@ A change to any of these paths must keep the order:
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |
 | `space-event-uid:<space uuid>:<iCalendar UID>` | the space transaction of an attach, after the membership and before `event-private-details`, the binding rows and any item (`data/calendar/calendarBinding.ts`). To the end of the transaction |
 | `event-private-details:<space uuid>:<event uuid>` | shared: a pairing that copies `private_details` to a new binding of a space Event, and the personal transaction of an attach that checks it. Exclusive: a repeated attach that sets it, changed or not, before the binding rows (`data/calendar/calendarBindingStore.ts`). To the end of the transaction |
+| `inboxSpaceConfirm:<attempt uuid>` | the space transaction that creates the items of an Inbox card confirmed into the space, after the membership and before any item (`data/inbox/spaceConfirmItems.ts`). To the end of the transaction |
 | `alldots_password_reset_request:<user uuid>` | `requestPasswordReset`, after the tenant binding lock and before the recent-token count |
 
 - Locks that guard a write are transaction-scoped (`pg_advisory_xact_lock`). Session-scoped
