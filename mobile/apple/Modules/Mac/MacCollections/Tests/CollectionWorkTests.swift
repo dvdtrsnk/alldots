@@ -23,26 +23,17 @@ final class CollectionWorkTests: XCTestCase {
     override func tearDown() async throws { UserDefaults.standard.removePersistentDomain(forName: suite) }
 
     // MARK: - Editing
-    func testTheStatusOfOneProjectGoesThroughTheProjectAndOfMoreThroughTheTable() {
+    func testAValueOfOneItemOrMoreIsWrittenFromTheTable() {
         let model = collection("projects")
-        let status = ItemAction.Edit.setChoices(propertyKey: "status", keys: ["done"])
-        edit(status, of: ["p1"], in: model)
-        XCTAssertEqual(asked, ["p1"])
-        XCTAssertEqual(item.actions, [.edit(status)])
-        XCTAssertEqual(model.actions, [])
-        edit(status, of: ["p1", "p2"], in: model)
-        XCTAssertEqual(
-            model.actions, [.table(.setChoices(itemIds: ["p1", "p2"], propertyKey: "status", keys: ["done"]))]
-        )
-    }
-
-    func testAnotherValueAndAnotherDatabaseAreWrittenFromTheTable() {
-        let books = collection("books")
-        edit(.setChoices(propertyKey: "status", keys: ["done"]), of: ["b1"], in: books)
-        XCTAssertEqual(books.actions, [.table(.setChoices(itemIds: ["b1"], propertyKey: "status", keys: ["done"]))])
-        let projects = collection("projects")
-        edit(.setFlag(propertyKey: "pinned", isOn: true), of: ["p1"], in: projects)
-        XCTAssertEqual(projects.actions, [.table(.setFlag(itemIds: ["p1"], propertyKey: "pinned", isOn: true))])
+        for ids in [["p1"], ["p1", "p2"]] {
+            edit(.setChoices(propertyKey: "status", keys: ["done"]), of: ids, in: model)
+            XCTAssertEqual(
+                model.actions.last, .table(.setChoices(itemIds: ids, propertyKey: "status", keys: ["done"]))
+            )
+        }
+        edit(.setFlag(propertyKey: "pinned", isOn: true), of: ["p1"], in: model)
+        XCTAssertEqual(model.actions.last, .table(.setFlag(itemIds: ["p1"], propertyKey: "pinned", isOn: true)))
+        XCTAssertEqual(model.actions.count, 3)
         XCTAssertEqual(asked, [])
     }
 
@@ -127,7 +118,7 @@ final class CollectionWorkTests: XCTestCase {
         on edited: String? = nil,
         in model: ScriptedCollectionScreenModel
     ) {
-        work.edit(edit, of: ids, on: edited, in: CollectionStore(model), through: session)
+        work.edit(edit, of: ids, on: edited, in: CollectionStore(model))
     }
 
     private func collection(_ key: String) -> ScriptedCollectionScreenModel {

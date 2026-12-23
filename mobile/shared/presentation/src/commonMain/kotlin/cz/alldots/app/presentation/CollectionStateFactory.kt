@@ -85,6 +85,7 @@ internal fun collectionState(
         uploadFailure = previous.uploadFailure,
         tree = tree?.view(loaded),
         table = tableOf(loaded, inputs),
+        closeOffer = previous.closeOffer,
     )
 }
 

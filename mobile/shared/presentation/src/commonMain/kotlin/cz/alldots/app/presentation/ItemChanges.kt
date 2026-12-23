@@ -23,7 +23,16 @@ internal fun typedChange(database: CollectionDatabase?, key: String, text: Strin
 internal fun ItemAction.Edit.changes(database: CollectionDatabase?): Boolean = when (this) {
     is ItemAction.Edit.Rename -> titleChange(database, title).isNotEmpty()
     is ItemAction.Edit.SetText -> typedChange(database, propertyKey, text).isNotEmpty()
-    else -> true
+    is ItemAction.Edit.SetNumber,
+    is ItemAction.Edit.SetFlag,
+    is ItemAction.Edit.SetChoices,
+    is ItemAction.Edit.ToggleChoice,
+    is ItemAction.Edit.Choice,
+    is ItemAction.Edit.Unlink,
+    is ItemAction.Edit.Relink,
+    is ItemAction.Edit.AddTarget,
+    is ItemAction.Edit.RemoveTarget,
+    -> true
 }
 
 /**

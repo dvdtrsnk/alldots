@@ -42,6 +42,8 @@ final class SharedCollectionTableMappingTests: XCTestCase {
         let action = { SharedCollectionScreenModel.action(.table($0)) as? NSObject }
         let ids = ["p1", "p2"]
         XCTAssertEqual(action(.show), SharedSDK.CollectionActionTableShow.shared)
+        XCTAssertEqual(action(.subprojects(.close)), SharedSDK.CollectionActionTableSubprojectsClose.shared)
+        XCTAssertEqual(action(.subprojects(.leave)), SharedSDK.CollectionActionTableSubprojectsLeave.shared)
         XCTAssertEqual(
             action(.sort(ColumnSort(propertyKey: "date", isDescending: true))),
             SharedSDK.CollectionActionTableSort(propertyKey: "date", descending: true)

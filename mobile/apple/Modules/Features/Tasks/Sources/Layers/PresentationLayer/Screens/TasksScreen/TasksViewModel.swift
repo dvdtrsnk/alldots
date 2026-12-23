@@ -60,8 +60,8 @@ private extension TasksViewModel {
     func route(_ effect: TasksEffect) {
         switch effect {
         case .openDetails(let taskId): router.showDetails(taskId: taskId)
-        // The list says it with its notice.
-        case .addRefused: break
+        // The list shows the new task, or says with its notice why there is none.
+        case .added, .addRefused: break
         }
     }
 }

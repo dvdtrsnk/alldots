@@ -8,7 +8,8 @@ struct PendingDeletion: Equatable {
     let ids: [String]
 }
 
-/// The refusals of the collection and the question before several items are deleted.
+/// The refusals of the collection, the question before several items are deleted and the one whether to close the
+/// subprojects of a closed project too.
 struct CollectionAlerts: ViewModifier {
 
     // MARK: - Dependencies
@@ -20,6 +21,11 @@ struct CollectionAlerts: ViewModifier {
     // MARK: - Body
     func body(content: Content) -> some View {
         content
+            .modifier(CloseOfferAlert(
+                offer: state.closeOffer,
+                accept: { send(.table(.subprojects(.close))) },
+                dismiss: { send(.table(.subprojects(.leave))) }
+            ))
             .alert(
                 Text("collection.writeFailed", bundle: .module),
                 isPresented: isShown(state.writeFailure != nil) { send(.dismissWriteFailure) },

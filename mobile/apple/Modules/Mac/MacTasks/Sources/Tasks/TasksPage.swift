@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -78,7 +77,8 @@ struct TasksPage: View {
                 case .openDetails(let id): navigator.open(.item(kind: .task, id: id), .peek)
                 case .addRefused(let task):
                     unsaved.keep(TaskDraft(refused: task))
-                    reopenUnsaved()
+                    if isActive { reopenUnsaved() }
+                case .added: break
                 }
             }
             .onChange(of: session == nil) { _, closed in if closed, isActive { reopenUnsaved() } }

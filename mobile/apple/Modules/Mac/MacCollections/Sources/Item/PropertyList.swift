@@ -173,12 +173,6 @@ private extension PropertyRow {
                     }
                 }
             }
-        case .text(let text) where field.kind == .longText && ContactLine.isContact(field.propertyKey):
-            VStack(alignment: .leading, spacing: 3) {
-                ForEach(Array(ContactLine.lines(of: text).enumerated()), id: \.offset) { _, line in
-                    ContactLink(line: line, isMail: field.propertyKey == ContactLine.emails)
-                }
-            }
         case .blob:
             Button { store.send(.preview(.load(propertyKey: field.propertyKey))) } label: {
                 FieldValueView(propertyKey: field.propertyKey, kind: field.kind, content: field.content)
@@ -192,9 +186,22 @@ private extension PropertyRow {
                     ? { commit(.setNumber(propertyKey: field.propertyKey, number: $0.map(Double.init))) }
                     : nil
             )
-        case .text, .number, .flag, .day, .clock, .link, .choices:
-            FieldValueView(propertyKey: field.propertyKey, kind: field.kind, content: field.content, isWrapping: true)
+        case .text(let text):
+            if field.kind == .longText, let lines = ContactLines.read(propertyKey: field.propertyKey, text: text) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        ContactLink(line: line, isMail: field.propertyKey == ContactLine.emails)
+                    }
+                }
+            } else {
+                plainValue
+            }
+        case .number, .flag, .day, .clock, .link, .choices: plainValue
         }
+    }
+
+    var plainValue: some View {
+        FieldValueView(propertyKey: field.propertyKey, kind: field.kind, content: field.content, isWrapping: true)
     }
 
     @ViewBuilder var trailing: some View {

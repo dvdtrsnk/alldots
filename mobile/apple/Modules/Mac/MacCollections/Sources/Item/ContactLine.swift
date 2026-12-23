@@ -2,19 +2,11 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
-/// The lines of a person's addresses and numbers, one each.
+/// One address or number of a person.
 enum ContactLine {
 
+    /// The property of the addresses; the numbers have their own.
     static let emails = "emails"
-    static let phones = "phones"
-
-    static func isContact(_ propertyKey: String) -> Bool { propertyKey == emails || propertyKey == phones }
-
-    static func lines(of text: String) -> [String] {
-        text.split { $0.isNewline || $0 == "," || $0 == ";" }
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }
-    }
 
     /// The address that writes to or calls `line`; nil when it holds neither.
     static func url(of line: String, isMail: Bool) -> URL? {

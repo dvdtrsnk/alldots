@@ -148,7 +148,9 @@ data class ProjectTreeView(
  * [saving] while a change of the items or the sections is written or waits to be; [writeFailure] is the last write that
  * failed and [uploadFailure] the last upload that did. [tree] is set for the whole Projects database, which nests: its
  * list is still sectioned by the section property, and each section draws its projects as a tree
- * ([CollectionSection.tree]). [table] is set once the screen asked for it ([CollectionAction.Table.Show]).
+ * ([CollectionSection.tree]). [table] is set once the screen asked for it ([CollectionAction.Table.Show]). [closeOffer]
+ * is made after a change from the table set one project to done or archived while projects below it are still active,
+ * until it is answered ([CollectionAction.Table.Subprojects]) or the next such change takes its place.
  */
 data class CollectionState(
     val phase: CollectionPhase = CollectionPhase.LOADING,
@@ -178,4 +180,5 @@ data class CollectionState(
     val uploadFailure: Failed? = null,
     val tree: ProjectTreeView? = null,
     val table: CollectionTable? = null,
+    val closeOffer: CloseOffer? = null,
 )

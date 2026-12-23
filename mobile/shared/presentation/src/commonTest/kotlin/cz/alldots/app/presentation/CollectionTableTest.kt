@@ -208,6 +208,40 @@ class CollectionTableTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a change of what is being written counts from it also after a read without it`() = runTest(dispatcher) {
+        fun tagged(vararg keys: String) =
+            alpha.copy(values = alpha.values + ("tags" to FieldValue.Choices(keys.toList())))
+        fun change(added: List<String>, removed: List<String> = emptyList()) =
+            CollectionAction.Table.ChangeChoices(listOf("p1"), "tags", added, removed)
+        val vm = open(tagged("a"))
+        val gate = CompletableDeferred<Unit>()
+        fake.updateAnswer = {
+            gate.await()
+            RepositoryResult.Content(tagged("a", "b").copy(version = "v2"))
+        }
+        vm.onAction(change(added = listOf("b")))
+        runCurrent()
+        // The server answers the list before it has the write, with a new name that another window gave the item.
+        val read = tagged("a").let { it.copy(values = it.values + ("name" to FieldValue.Text("Renamed"))) }
+        fake.queryAnswer = { _, _ -> page(read) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+
+        vm.onAction(change(added = listOf("c"), removed = listOf("a")))
+        val shown = vm.cell("p1", "tags").content as FieldContent.Choices
+        assertEquals(listOf("b", "c"), shown.options.map { it.key })
+        assertEquals("Renamed", vm.state.value.sections.single().rows.single().title)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(
+            listOf(listOf("a", "b"), listOf("b", "c")),
+            fake.updates.map { (it.third["tags"] as FieldValue.Choices).keys },
+        )
+        assertEquals(listOf("v-p1", "v2"), fake.updates.map { it.second })
+        vm.close()
+    }
+
     @Test fun `closing leaves the state as it was while a write runs`() = runTest(dispatcher) {
         val vm = open()
         fake.updateAnswer = { awaitCancellation() }

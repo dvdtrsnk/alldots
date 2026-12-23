@@ -76,7 +76,6 @@ final class ItemPageTests: XCTestCase {
 
     // MARK: - Contacts
     func testAnAddressAndANumberBecomeLinks() {
-        XCTAssertEqual(ContactLine.lines(of: "a@b.cz\n c@d.cz ;"), ["a@b.cz", "c@d.cz"])
         XCTAssertEqual(ContactLine.url(of: "Jana <a@b.cz>", isMail: true)?.absoluteString, "mailto:a@b.cz")
         XCTAssertEqual(ContactLine.url(of: "50%a?b@c.cz", isMail: true)?.absoluteString, "mailto:50%25a%3Fb@c.cz")
         XCTAssertEqual(ContactLine.url(of: "+420 601 111", isMail: false)?.absoluteString, "tel:+420601111")

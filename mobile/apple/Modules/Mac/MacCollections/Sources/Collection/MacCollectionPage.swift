@@ -247,7 +247,7 @@ private extension MacCollectionPage {
             open: open,
             look: look,
             preview: preview,
-            edit: { edit, ids, edited in work.edit(edit, of: ids, on: edited, in: store, through: session) },
+            edit: { edit, ids, edited in work.edit(edit, of: ids, on: edited, in: store) },
             delete: delete,
             create: { title, place in work.create(title, at: place, in: store) },
             refusedTitle: work.refusedTitle

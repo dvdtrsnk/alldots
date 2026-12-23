@@ -78,7 +78,7 @@ class CollectionViewModel internal constructor(
     private val schema = CollectionSchemaFollower(reads, openCollection, config)
     private val showSaving: () -> Unit = {
         // Closing cancels the writes, and the state keeps its last value.
-        if (!isClosed) update { it.copy(saving = writing.isBusy || edits.isSaving) }
+        if (!isClosed) update { it.copy(saving = writing.isBusy || edits.isSaving || offers.isClosing) }
     }
     private val writing: WritingItems = WritingItems { showSaving() }
     private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing, undo)
@@ -92,11 +92,14 @@ class CollectionViewModel internal constructor(
         undo,
         changed = { showSaving() },
     )
+    private val offers: CollectionCloseOffers =
+        CollectionCloseOffers(host, reads, writes, ::query, changed = { showSaving() })
     private val sections = CollectionSectionChanges(
         tree,
         CollectionSectionMoves(host, writes, { loaded }, ::show, tree, writing, undo),
         edits,
-        CollectionTableFlow(host, writes, { loaded }, ::show, ::change, writing, undo),
+        CollectionTableFlow(host, writes, { loaded }, ::show, ::change, writing, undo, offers),
+        offers,
     )
 
     init {
@@ -268,7 +271,9 @@ class CollectionViewModel internal constructor(
                 page.kind == FailureKind.NOT_FOUND && module != null && loaded != null ->
                     finish(CollectionState(), CollectionEffect.Close)
                 page.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true) -> Unit
-                else -> update { collectionFailure(page.kind, opened.database).copy(saving = it.saving) }
+                else -> update {
+                    collectionFailure(page.kind, opened.database).copy(saving = it.saving, closeOffer = it.closeOffer)
+                }
             }
             // Rows read before the switch, arriving after it, are not shown.
             is Answer.Done -> if (!finishIfSwitchedOff(module)) {

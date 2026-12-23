@@ -119,6 +119,15 @@ sealed interface CollectionAction {
 
         /** Moves the items to the trash. */
         data class Delete(override val itemIds: List<String>) : Edit
+
+        /** The answer to [CollectionState.closeOffer]. */
+        sealed interface Subprojects : Table {
+            /** Sets every active project below the closed one to its status. */
+            data object Close : Subprojects
+
+            /** Leaves them as they are. */
+            data object Leave : Subprojects
+        }
     }
 
     /** The filter sheet. */

@@ -376,7 +376,7 @@ class TasksViewModel internal constructor(
                         redo = itemUndo.restore(created.id),
                     )
                     load(Load.QUIET)
-                    if (action.openDetails) emit(TasksEffect.OpenDetails(created.id))
+                    emit(if (action.openDetails) TasksEffect.OpenDetails(created.id) else TasksEffect.Added)
                 }
             }
         }

@@ -86,6 +86,7 @@ final class SharedCollectionMappingTests: XCTestCase {
         XCTAssertTrue(mapped.canCreate && mapped.canUpload && mapped.creating)
         XCTAssertEqual(mapped.writeFailure, Failed(kind: nil))
         XCTAssertEqual(mapped.uploadFailure, Failed(kind: .invalidData))
+        XCTAssertEqual(mapped.closeOffer, CloseOffer(count: 2))
         XCTAssertTrue(mapped.saving)
         XCTAssertEqual(mapped.sectionPropertyKey, "status")
     }
@@ -212,7 +213,8 @@ final class SharedCollectionMappingTests: XCTestCase {
             writeFailure: nil,
             uploadFailure: nil,
             tree: nil,
-            table: nil
+            table: nil,
+            closeOffer: nil
         )
         let mapped = SharedCollectionScreenModel.state(failed)
         XCTAssertEqual(mapped, CollectionState(phase: .error, failure: .unauthorized))
@@ -268,10 +270,10 @@ private extension SharedCollectionMappingTests {
             refreshing: true,
             canCreate: true, canUpload: true,
             creating: true, saving: true,
-            writeFailure: SharedSDK.Failed(kind: nil),
-            uploadFailure: SharedSDK.Failed(kind: .invalidData),
+            writeFailure: SharedSDK.Failed(kind: nil), uploadFailure: SharedSDK.Failed(kind: .invalidData),
             tree: nil,
-            table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil)
+            table: SharedSDK.CollectionTable(titleKey: "name", titleName: "Name", columns: [], rows: [], sort: nil),
+            closeOffer: SharedSDK.CloseOffer(status: "done", count: 2)
         )
     }
 
@@ -349,7 +351,8 @@ private extension SharedCollectionMappingTests {
             writeFailure: nil,
             uploadFailure: nil,
             tree: tree,
-            table: nil
+            table: nil,
+            closeOffer: nil
         )
     }
 

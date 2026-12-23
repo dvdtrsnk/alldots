@@ -346,6 +346,8 @@ public enum TasksAction: Equatable, Sendable {
 public enum TasksEffect: Equatable, Sendable {
 
     case openDetails(taskId: String)
+    /// A new task whose details are not to open was stored.
+    case added
     /// A new task that was not stored, for the person to send again.
     case addRefused(RefusedTask)
 }

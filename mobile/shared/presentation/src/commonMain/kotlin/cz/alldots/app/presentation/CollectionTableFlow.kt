@@ -5,6 +5,7 @@ import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.FieldValue
+import cz.alldots.app.domain.PROJECT_STATUS_KEY
 import cz.alldots.app.domain.canWrite
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,7 +18,8 @@ import kotlinx.coroutines.launch
  * write is refused is shown as it was, unless a newer read replaced it meanwhile, and the others go on; the failure is
  * shown once. A change of an item this flow is still writing shows too and is written after it, with the version the
  * first write answers. A change or a deletion of an item another flow is writing waits for that write to end, because
- * it would carry the older version. What went through is one step of the undo center, whatever the number of items.
+ * it would carry the older version. What went through is one step of the undo center, whatever the number of items. A
+ * status written to one project alone may be offered to the projects below it ([offers]).
  */
 internal class CollectionTableFlow(
     private val host: FlowHost<CollectionState, CollectionEffect>,
@@ -27,11 +29,23 @@ internal class CollectionTableFlow(
     private val change: (Inputs.() -> Inputs) -> Unit,
     private val writing: WritingItems,
     private val undo: CollectionUndo? = null,
+    private val offers: CollectionCloseOffers? = null,
 ) {
-    /** An item being written: as it is shown, and what changed since its write went out. */
-    private class Edited(var shown: CollectionItem, var waiting: Map<String, FieldValue?> = emptyMap()) {
+    /**
+     * An item being written: as it is shown, the changes [writing] that are on their way, and those that came since.
+     * [statusAlone] is whether its status, when that is among the changes, was set on this one item.
+     */
+    private class Edited(var shown: CollectionItem, var writing: Map<String, FieldValue?>, var statusAlone: Boolean) {
+        var waiting: Map<String, FieldValue?> = emptyMap()
+
+        /** [read], which may be newer than [shown], with every change that is not answered yet. */
+        fun over(read: CollectionItem): CollectionItem = read.changedBy(writing + waiting)
+
         /** The changes that waited, which the caller now writes. */
-        fun take(): Map<String, FieldValue?> = waiting.also { waiting = emptyMap() }
+        fun take(): Map<String, FieldValue?> = waiting.also {
+            writing = it
+            waiting = emptyMap()
+        }
     }
 
     private val edited = mutableMapOf<String, Edited>()
@@ -41,6 +55,7 @@ internal class CollectionTableFlow(
             CollectionAction.Table.Show -> change { copy(isTable = true) }
             is CollectionAction.Table.Sort ->
                 change { copy(column = action.propertyKey?.let { ColumnSort(it, action.descending) }) }
+            is CollectionAction.Table.Subprojects -> offers?.handle(action)
             is CollectionAction.Table.Edit -> loaded()?.opened?.database?.let { edit(action, it) }
         }
     }
@@ -72,11 +87,20 @@ internal class CollectionTableFlow(
     private fun set(ids: List<String>, changes: Map<String, FieldValue?>) =
         changes.forEach { (key, value) -> set(ids, key) { value } }
 
-    /** Sets the property [key] of each of the items [ids] to what [valueOf] makes of the item as it is shown. */
-    private fun set(ids: List<String>, key: String, valueOf: (CollectionItem) -> FieldValue?) {
+    /**
+     * Sets the property [key] of each of the items [ids] to what [valueOf] makes of the item with the changes that are
+     * not answered yet. [alone] is whether the change is of one item.
+     */
+    private fun set(
+        ids: List<String>,
+        key: String,
+        alone: Boolean = ids.size == 1,
+        valueOf: (CollectionItem) -> FieldValue?,
+    ) {
         val current = loaded() ?: return
         val database = current.opened.database
-        val items = ids.mapNotNull(current::item)
+        // A read that came while an item is written may show it without what is on its way.
+        val items = ids.mapNotNull(current::item).map { edited[it.id]?.over(it) ?: it }
         val property = database.property(key)
         val writable = items.filter { property != null && it.canWrite(property) }
         if (writable.size < items.size) host.update { it.copy(writeFailure = Failed(FailureKind.REJECTED)) }
@@ -87,10 +111,14 @@ internal class CollectionTableFlow(
             val now = edited.getValue(item.id)
             now.shown = item.changedBy(change)
             now.waiting += change
+            if (key == PROJECT_STATUS_KEY) now.statusAlone = alone
         }
         val (busy, starting) = free.partition { writing.isWriting(it.id) }
-        afterWrites(busy) { set(it, key, valueOf) }
-        starting.forEach { edited[it.id] = Edited(it.changedBy(mapOf(key to valueOf(it)))) }
+        afterWrites(busy) { set(it, key, alone, valueOf) }
+        starting.forEach { item ->
+            val change = mapOf(key to valueOf(item))
+            edited[item.id] = Edited(item.changedBy(change), change, alone)
+        }
         show(current.replacing((written + starting).associate { it.id to edited.getValue(it.id).shown }))
         if (starting.isNotEmpty()) write(database, starting) { mapOf(key to valueOf(it)) }
     }
@@ -143,6 +171,7 @@ internal class CollectionTableFlow(
         val next = saved?.changedBy(now.waiting) ?: held
         swap(now.shown, next)
         now.shown = next
+        if (saved != null && now.statusAlone) offers?.offer(database, held.id, change)
         if (answered is Answer.Rejected) host.update { it.copy(writeFailure = Failed(answered.kind)) }
         return saved
     }

@@ -186,6 +186,7 @@ class ItemViewModel internal constructor(
             is ItemAction.Edit.SetChoices -> choose(action.propertyKey, action.keys)
             is ItemAction.Edit.ToggleChoice ->
                 detail?.toggled(action.propertyKey, action.key)?.let { choose(action.propertyKey, it) }
+            // Its writes go through [mutate] like those of every other edit, whose turn this is.
             is ItemAction.Edit.Choice -> choices.handle(action)
             is ItemAction.Edit.Unlink -> mutate(action.propertyKey) { writes.unlinkValue(itemId, action.propertyKey) }
             is ItemAction.Edit.Relink -> mutate(action.propertyKey) { writes.relinkValue(itemId, action.propertyKey) }

@@ -1,13 +1,12 @@
 import Combine
 import CoreKit
-import DesignSystem
 import MacKit
 import QuickLook
 import SwiftUI
 
 /// The items a page changes without showing them: the rows of a table whose value is picked, that are deleted or
 /// whose file is looked at. Each has its own shared ViewModel, which lives on after the popover that asked for it, so
-/// that a write it began is finished and what it answers (a refusal, the offer to close subprojects) is shown.
+/// that a write it began is finished and its refusal is shown.
 @MainActor
 final class ItemSessions: ObservableObject {
 
@@ -38,7 +37,7 @@ final class ItemSessions: ObservableObject {
         }
 
         /// Reads the item again, for the edits that wait for it too, also when its page goes away meanwhile.
-        func retry() { store.write(.retry) }
+        func retry() { store.send(.retry, keepingWhile: { $0.isWriting || $0.phase == .loading }) }
 
         /// Why the item could not be read, while something waits for it.
         var readFailure: Failed? {
@@ -57,7 +56,6 @@ final class ItemSessions: ObservableObject {
         var isBusy: Bool {
             let state = store.state
             return savesUnread || !waiting.isEmpty || state.isWriting || state.deletion != nil || state.preview != nil
-                || state.project?.closeOffer != nil
         }
     }
 

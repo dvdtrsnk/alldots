@@ -38,6 +38,8 @@ extension SharedCollectionScreenModel {
     static func tableAction(_ action: CollectionAction.Table) -> any SharedSDK.CollectionAction {
         switch action {
         case .show: SharedSDK.CollectionActionTableShow.shared
+        case .subprojects(.close): SharedSDK.CollectionActionTableSubprojectsClose.shared
+        case .subprojects(.leave): SharedSDK.CollectionActionTableSubprojectsLeave.shared
         case .sort(let sort):
             SharedSDK.CollectionActionTableSort(
                 propertyKey: sort?.propertyKey,

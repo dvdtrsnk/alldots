@@ -73,7 +73,8 @@ extension SharedCollectionScreenModel {
             writeFailure: state.writeFailure.map(Failed.init),
             uploadFailure: state.uploadFailure.map(Failed.init),
             tree: state.tree.map(tree),
-            table: state.table.map(table)
+            table: state.table.map(table),
+            closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer)
         )
     }
 

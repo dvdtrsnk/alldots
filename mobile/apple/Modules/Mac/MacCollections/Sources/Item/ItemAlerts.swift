@@ -10,7 +10,11 @@ extension View {
     /// the subprojects of a closed project too, and why a change was not saved.
     func itemAlerts(_ store: ItemStore) -> some View {
         modifier(DeletionAlert(store: store))
-            .modifier(CloseOfferAlert(store: store))
+            .modifier(CloseOfferAlert(
+                offer: store.state.project.flatMap { $0.closing ? nil : $0.closeOffer },
+                accept: { store.write(.project(.closeSubprojects)) },
+                dismiss: { store.send(.project(.dismissCloseOffer)) }
+            ))
             .modifier(WriteFailureAlert(store: store))
     }
 }
@@ -62,10 +66,15 @@ private struct DeletionAlert: ViewModifier {
 
 /// Asks, once a project was set to done or archived while projects below it are still active, whether to close those
 /// too.
-private struct CloseOfferAlert: ViewModifier {
+struct CloseOfferAlert: ViewModifier {
 
     // MARK: - Dependencies
-    @ObservedObject var store: ItemStore
+    /// Nil while there is none and while it is being carried out.
+    let offer: CloseOffer?
+    let accept: () -> Void
+    let dismiss: () -> Void
+
+    // MARK: - State
     /// A button answered the alert; it stays set until the shared state has taken the offer back, so that a render
     /// before that does not bring the alert up again.
     @State private var isAnswered = false
@@ -75,24 +84,20 @@ private struct CloseOfferAlert: ViewModifier {
         content
             .alert(
                 Text("project.closeOffer.title", bundle: .module),
-                isPresented: Binding(get: { isOffered && !isAnswered }, set: { if !$0 { isAnswered = true } }),
-                presenting: store.state.project?.closeOffer
+                isPresented: Binding(get: { offer != nil && !isAnswered }, set: { if !$0 { isAnswered = true } }),
+                presenting: offer
             ) { _ in
-                Button { store.write(.project(.closeSubprojects)) } label: {
+                Button(action: accept) {
                     Text("project.closeOffer.confirm", bundle: .module)
                 }
                 .accessibilityIdentifier(MacCollectionsIdentifiers.closeOfferConfirm)
-                Button(role: .cancel) { store.send(.project(.dismissCloseOffer)) } label: {
+                Button(role: .cancel, action: dismiss) {
                     Text("project.closeOffer.dismiss", bundle: .module)
                 }
             } message: { offer in
                 Text("project.closeOffer.message \(offer.count)", bundle: .module)
             }
-            .onChange(of: isOffered) { _, isOffered in if !isOffered { isAnswered = false } }
-    }
-
-    private var isOffered: Bool {
-        store.state.project?.closeOffer != nil && store.state.project?.closing == false
+            .onChange(of: offer) { _, offer in if offer == nil { isAnswered = false } }
     }
 }
 

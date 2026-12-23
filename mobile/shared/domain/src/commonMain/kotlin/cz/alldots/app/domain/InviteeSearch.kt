@@ -8,6 +8,22 @@ data class PersonContact(
     val phones: List<String>,
 )
 
+/** The properties of a person that hold several addresses or numbers in one text, and how such a text is read. */
+object ContactLines {
+    const val EMAILS_KEY = "emails"
+    const val PHONES_KEY = "phones"
+
+    /**
+     * The addresses or numbers [text], the value of [propertyKey], holds: `emails` one per line or comma-separated,
+     * `phones` one per line. `null` for any other property.
+     */
+    fun read(propertyKey: String, text: String): List<String>? = when (propertyKey) {
+        EMAILS_KEY -> text.split('\n', ',')
+        PHONES_KEY -> text.lines()
+        else -> null
+    }?.map(String::trim)?.filter(String::isNotEmpty)
+}
+
 /** The People database as the invitee picker searches and adds to it. */
 interface PeopleDirectory {
     /** The people whose name, e-mail address or phone number matches [text], by name. */

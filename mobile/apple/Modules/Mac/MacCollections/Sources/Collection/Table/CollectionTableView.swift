@@ -24,8 +24,7 @@ struct CollectionTableView: View {
     var models
 
     // MARK: - State
-    /// The cell being edited. It differs from the cursor's only while the cursor has moved on.
-    @State var editing: TableCursor.Cell?
+    @State var editing = TableEditing()
     @State private var targeted: String?
     @State private var scrolledX: CGFloat = 0
     @State private var width: CGFloat = 0
@@ -45,16 +44,13 @@ struct CollectionTableView: View {
                 .onChange(of: cursor.cell) { _, cell in reveal(cell, lines: lines, columns: columns) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onMacKeyDown(isEnabled: editing == nil) { press in
+        .onMacKeyDown(isEnabled: editing.cell == nil) { press in
             keyboard.isInUse && key(press, rows: rows, columns: columns)
         }
         .background { TableKeyboardView(keyboard: keyboard) }
         .onChange(of: rows.map(\.ref)) { old, new in
             cursor.follow(from: old, to: new)
-            // An edit that moves the item to another section goes on there.
-            guard let cell = editing, !new.contains(cell.row) else { return }
-            let isSame = cursor.cell?.row.id == cell.row.id
-            editing = cursor.cell.flatMap { isSame ? .init(row: $0.row, column: cell.column) : nil }
+            editing.follow(cursor.cell, in: new)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.table)
@@ -167,7 +163,7 @@ extension CollectionTableView {
             isSelected: cursor.selected.contains(row.ref),
             isSelecting: !cursor.selected.isEmpty,
             cursor: cursor.cell?.row == row.ref ? cursor.cell?.column : nil,
-            editing: editing?.row == row.ref ? editing?.column : nil,
+            editing: editing.cell?.row == row.ref ? editing.cell?.column : nil,
             isTargeted: targeted == TableLine.row(row).id,
             actions: actions,
             editor: { column in editor(of: row, column) }

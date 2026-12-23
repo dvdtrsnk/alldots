@@ -12,9 +12,10 @@ struct TableRowActions {
     let click: (TableRow, String) -> Void
     let toggleSelection: (TableRow) -> Void
     let toggleExpanded: (TableRow) -> Void
-    /// Saves an edit of the cell and says whether the editing goes on, in the next cell for Tab.
+    /// Saves an edit of the row.
     let commit: (TableRow, ItemAction.Edit) -> Void
-    let endEditing: (Bool) -> Void
+    /// The editor of the cell of a column closed; true when the editing goes on in the next cell, for Tab.
+    let endEditing: (TableRow, String, Bool) -> Void
     let drag: (TableRow) -> CollectionItemDrag
     let dragUpdated: (DragSession) -> Void
 }
@@ -114,7 +115,7 @@ private extension TableRowView {
             if editing == TableCursor.title {
                 InlineTextEditor(label: titleName, text: row.row.title) { text in
                     actions.commit(row, .rename(text))
-                } end: { actions.endEditing($0) }
+                } end: { actions.endEditing(row, TableCursor.title, $0) }
             } else {
                 titleButton
                 if isHovering { openButton }
@@ -207,7 +208,7 @@ private extension TableRowView {
                     text: FieldDraft.text(of: cell.content, format: FieldFormat())
                 ) { text in
                     commit(text, to: column, holding: cell)
-                } end: { actions.endEditing($0) }
+                } end: { actions.endEditing(row, column.id, $0) }
             } else {
                 content(of: column, cell)
                 Spacer(minLength: 0)
@@ -262,7 +263,7 @@ private extension TableRowView {
     func isEditing(_ column: TableColumn) -> Binding<Bool> {
         Binding(
             get: { editing == column.id && !column.column.kind.isTextual },
-            set: { if !$0, editing == column.id { actions.endEditing(false) } }
+            set: { if !$0, editing == column.id { actions.endEditing(row, column.id, false) } }
         )
     }
 

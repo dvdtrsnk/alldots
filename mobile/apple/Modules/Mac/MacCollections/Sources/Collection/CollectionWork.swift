@@ -54,20 +54,10 @@ final class CollectionWork: ObservableObject {
     }
 
     // MARK: - Editing
-    /// The status of one project goes through the project's own screen model, which offers to close its subprojects
-    /// too; every other value is written from the collection and shows at once. A multi-select of several items gains
-    /// and loses what changed in `edited`, and each item keeps its other choices.
-    func edit(
-        _ edit: ItemAction.Edit,
-        of ids: [String],
-        on edited: String?,
-        in store: CollectionStore,
-        through sessions: Sessions
-    ) {
-        if store.state.header?.key == DatabaseKey.projects, ids.count == 1, case .setChoices("status", _) = edit,
-            let session = sessions(ids[0]) {
-            session.save(edit)
-        } else if ids.count > 1, let edited, case .setChoices(let key, let keys) = edit,
+    /// Every value is written from the collection and shows at once. A multi-select of several items gains and loses
+    /// what changed in `edited`, and each item keeps its other choices.
+    func edit(_ edit: ItemAction.Edit, of ids: [String], on edited: String?, in store: CollectionStore) {
+        if ids.count > 1, let edited, case .setChoices(let key, let keys) = edit,
             let change = store.state.table?.changing(key, to: keys, on: edited, for: ids) {
             store.write(.table(change))
         } else if let action = CollectionAction.Table(edit, itemIds: ids) {

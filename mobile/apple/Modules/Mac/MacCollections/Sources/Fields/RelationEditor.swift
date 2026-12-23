@@ -73,15 +73,10 @@ private extension RelationEditor {
     }
 
     @ViewBuilder var list: some View {
-        if let failure = store.state.picker?.failure {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(verbatim: failure.kind.macMessage).foregroundStyle(.secondary)
-                Button { store.send(.picker(.open(propertyKey: field.propertyKey))) } label: {
-                    Text("picker.retry", bundle: .module)
-                }
-                .controlSize(.small)
-            }
-            .padding(12)
+        if store.state.phase == .error {
+            failed(store.state.failure.macMessage) { store.write(.retry) }
+        } else if let failure = store.state.picker?.failure {
+            failed(failure.kind.macMessage) { store.send(.picker(.open(propertyKey: field.propertyKey))) }
         } else if candidates.isEmpty {
             note(isSearching ? Text("picker.searching", bundle: .module) : Text("picker.empty", bundle: .module))
         } else {
@@ -101,6 +96,15 @@ private extension RelationEditor {
                 }
             }
         }
+    }
+
+    /// Why the item or what it can point at was not read.
+    func failed(_ message: String, retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: message).foregroundStyle(.secondary)
+            Button(action: retry) { Text("picker.retry", bundle: .module) }.controlSize(.small)
+        }
+        .padding(12)
     }
 
     func candidate(_ target: FieldTarget, isCurrent: Bool) -> some View {

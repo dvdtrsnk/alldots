@@ -107,5 +107,14 @@ extension CollectionAction {
         case changeChoices(itemIds: [String], propertyKey: String, added: [String], removed: [String])
         /// Moves the items to the trash.
         case delete(itemIds: [String])
+        case subprojects(Subprojects)
+    }
+
+    /// The answer to `CollectionState.closeOffer`.
+    public enum Subprojects: Equatable, Sendable {
+
+        /// Sets every active project below the closed one to its status.
+        case close
+        case leave
     }
 }

@@ -214,11 +214,12 @@ class TasksInPlaceEditingTest : MainDispatcherTest() {
             val vm = tasks()
             runCurrent()
             val received = mutableListOf<TasksEffect>()
-            val collecting = launch { vm.effects.collect { if (it is TasksEffect.OpenDetails) received += it } }
+            val collecting = launch { vm.effects.collect { received += it } }
 
             vm.onAction(add(openDetails = false))
             runCurrent()
-            assertTrue(received.isEmpty())
+            assertEquals(listOf<TasksEffect>(TasksEffect.Added), received)
+            received.clear()
 
             vm.onAction(add(openDetails = true))
             runCurrent()

@@ -1,6 +1,5 @@
 package cz.alldots.app.presentation
 
-import cz.alldots.app.domain.CLOSED_PROJECT_STATUSES
 import cz.alldots.app.domain.CloseSubprojects
 import cz.alldots.app.domain.CollectionWrites
 import cz.alldots.app.domain.ItemDetail
@@ -43,10 +42,7 @@ internal class ItemProjectFlow(
     fun offerClose(propertyKey: String, keys: List<String>) {
         if (propertyKey != PROJECT_STATUS_KEY) return
         val context = detail()?.projects ?: return
-        val status = keys.singleOrNull()?.takeIf { it in CLOSED_PROJECT_STATUSES }
-        val active = context.tree.descendantsOf(itemId).count { context.tree.node(it)?.closed == false }
-        val offer = status?.takeIf { active > 0 }?.let { CloseOffer(it, active) }
-        host.update { it.copy(project = it.project?.copy(closeOffer = offer)) }
+        host.update { it.copy(project = it.project?.copy(closeOffer = context.closeOffer(itemId, keys))) }
     }
 
     private fun include(include: Boolean) {

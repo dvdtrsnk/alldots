@@ -23,7 +23,19 @@ object TypedValue {
             PropertyKind.NUMBER -> number(trimmed)?.let { FieldValue.Number(it) }
             PropertyKind.TIME -> time(trimmed)?.let { FieldValue.Text(it.toString()) }
             PropertyKind.URL -> FieldValue.Text(NoteWords.linkAddress(trimmed))
-            else -> FieldValue.Text(trimmed)
+            PropertyKind.TITLE,
+            PropertyKind.TEXT,
+            PropertyKind.LONG_TEXT,
+            PropertyKind.SELECT,
+            PropertyKind.MULTI_SELECT,
+            PropertyKind.DATE,
+            PropertyKind.CHECKBOX,
+            PropertyKind.RELATION,
+            PropertyKind.FILE,
+            PropertyKind.IMAGE,
+            PropertyKind.COLOR,
+            PropertyKind.OTHER,
+            -> FieldValue.Text(trimmed)
         }
         return value?.let(::Typed)
     }

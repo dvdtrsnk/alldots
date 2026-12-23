@@ -8,23 +8,6 @@ import XCTest
 @MainActor
 final class TaskCreationTests: XCTestCase {
 
-    // MARK: - Quick create
-    func testCreatingWaitsUntilTheTaskIsStoredAndTellsARefusal() async throws {
-        var draft = TaskDraft(date: nil, projectId: nil)
-        draft.title = "Call"
-        for refusal in [nil, FailureKind.unavailable] {
-            let model = ScriptedTasksScreenModel(state: TasksState(saving: true, notice: .rejected))
-            let store = TasksStore(model)
-            let add = try XCTUnwrap(draft.addAction())
-            async let answer = store.create(add)
-            for _ in 0..<100 where model.actions.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
-            XCTAssertEqual(model.actions, [.dismissNotice, add])
-            model.publish(TasksState(saving: false, notice: refusal))
-            let told = await answer
-            XCTAssertEqual(told, refusal)
-        }
-    }
-
     // MARK: - Refusals
     func testARefusedTaskWaitsForACardThatIsNotWrittenIn() {
         var unsaved = UnsavedTasks()

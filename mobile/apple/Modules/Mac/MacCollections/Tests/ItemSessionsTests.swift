@@ -55,7 +55,7 @@ final class ItemSessionsTests: XCTestCase {
         session?.save(.rename("A"))
         // The edit is not being saved while the item cannot be read, so nothing keeps the store until the retry.
         try await Task.sleep(for: .milliseconds(250))
-        model.publish(ItemState(phase: .loading, saving: true))
+        model.publish(ItemState(phase: .loading))
         session?.retry()
         session = nil
         try await Task.sleep(for: .milliseconds(250))

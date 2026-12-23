@@ -245,6 +245,9 @@ public struct CollectionState: Equatable, Sendable {
     public var tree: ProjectTreeView?
     /// The collection as a table, once the screen asked for one with `.table(.show)`.
     public var table: CollectionTable?
+    /// The offer to close the active projects below one that was set to done or archived from the table, until it is
+    /// answered with `.table(.subprojects(_))`.
+    public var closeOffer: CloseOffer?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -273,7 +276,8 @@ public struct CollectionState: Equatable, Sendable {
         writeFailure: Failed? = nil,
         uploadFailure: Failed? = nil,
         tree: ProjectTreeView? = nil,
-        table: CollectionTable? = nil
+        table: CollectionTable? = nil,
+        closeOffer: CloseOffer? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -302,6 +306,7 @@ public struct CollectionState: Equatable, Sendable {
         self.uploadFailure = uploadFailure
         self.tree = tree
         self.table = table
+        self.closeOffer = closeOffer
     }
 }
 

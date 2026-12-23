@@ -19,7 +19,9 @@ extension CollectionTableView {
             },
             toggleExpanded: { page.send(.tree(.toggleExpanded(projectId: $0.ref.id))) },
             commit: { row, edit in commit(edit, row: row) },
-            endEditing: { goesOn in endEditing(goingOn: goesOn) },
+            endEditing: { row, column, goesOn in
+                endEditing(of: TableCursor.Cell(row: row.ref, column: column), goingOn: goesOn)
+            },
             drag: { row in dragState.lift(drag(of: row, rows: shown.rows)) },
             dragUpdated: dragState.follow
         )
@@ -63,17 +65,17 @@ extension CollectionTableView {
     }
 
     func startEditing(_ cell: TableCursor.Cell) {
-        if editing?.row != cell.row {
+        if editing.cell?.row != cell.row {
             // The relation, the tags and the origin of a value are changed through the item itself.
             _ = sessions.session(cell.row.id, databaseKey: databaseKey, models: models)
         }
         cursor.place(at: cell)
-        editing = cell
+        editing.begin(at: cell)
     }
 
-    func endEditing(goingOn: Bool) {
-        editing = nil
-        guard goingOn, let cell = cursor.cell, let row = shown.rows.first(where: { $0.ref == cell.row }) else { return }
+    func endEditing(of ended: TableCursor.Cell, goingOn: Bool) {
+        guard editing.end(of: ended), goingOn, let cell = cursor.cell,
+            let row = shown.rows.first(where: { $0.ref == cell.row }) else { return }
         let keys = [TableCursor.title] + shown.columns.map(\.id)
         guard let index = keys.firstIndex(of: cell.column) else { return }
         let next = keys[(index + 1)...].first { key in
@@ -105,7 +107,7 @@ extension CollectionTableView {
                 store: session.store,
                 save: session.save,
                 commit: { commit($0, row: row) },
-                close: { editing = nil }
+                close: { endEditing(of: TableCursor.Cell(row: row.ref, column: column.id), goingOn: false) }
             )
         }
     }
