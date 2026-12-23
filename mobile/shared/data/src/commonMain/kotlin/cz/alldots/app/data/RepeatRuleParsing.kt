@@ -10,7 +10,14 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
-/** A stored rule missing a field its kind needs, or holding one of the wrong type; read as no rule at all. */
+/** Longer than any interval the server stores, and short enough to count its periods with. */
+private const val LONGEST_INTERVAL = 1000
+private const val LONGEST_MONTH = 31
+
+/**
+ * A stored rule missing a field its kind needs, or holding one of the wrong type or outside the calendar; read as no
+ * rule at all.
+ */
 private class MalformedRule : IllegalArgumentException("Malformed recurrence rule")
 
 private fun <T : Any> T?.need(): T = this ?: throw MalformedRule()
@@ -27,8 +34,15 @@ internal fun JsonObject.toRepeatRule(): RepeatRule? {
     } catch (_: MalformedRule) {
         null
     }
-    return parsed?.copy(until = rule?.text("until"), count = rule?.ruleInt("count"))
+    return parsed?.copy(until = rule?.text("until"), count = rule?.ruleInt("count"))?.takeIf { it.isInCalendar }
 }
+
+/** Whether the numbers of the rule are ones a calendar has, which everything that counts its days relies on. */
+private val RepeatRule.isInCalendar: Boolean
+    get() = interval in 1..LONGEST_INTERVAL &&
+        (month ?: 1) in 1..MONTHS_IN_YEAR &&
+        (day ?: 1) in 1..LONGEST_MONTH &&
+        (count ?: 1) >= 1
 
 private fun JsonObject.floatingRepeatRule(): RepeatRule {
     val n = ruleInt("n").need()

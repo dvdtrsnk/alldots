@@ -208,6 +208,18 @@ class CollectionTableTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `closing leaves the state as it was while a write runs`() = runTest(dispatcher) {
+        val vm = open()
+        fake.updateAnswer = { awaitCancellation() }
+        vm.onAction(edit("p1"))
+        runCurrent()
+        val last = vm.state.value
+        vm.close()
+        runCurrent()
+        assertTrue(last.saving)
+        assertEquals(last, vm.state.value)
+    }
+
     @Test fun `saving lasts from the first write to the last one that waits`() = runTest(dispatcher) {
         fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(sectionedProjects)) }
         val vm = open()

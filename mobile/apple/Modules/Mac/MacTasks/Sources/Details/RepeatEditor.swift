@@ -261,10 +261,7 @@ private extension RepeatRuleEditor {
     }
 
     var frequency: Binding<RepeatRule.Frequency> {
-        Binding(get: { draft.frequency }, set: { value in
-            draft = draft.switched(to: value, day: start)
-            draft.interval = min(draft.interval, draft.maxInterval)
-        })
+        Binding(get: { draft.frequency }, set: { draft = draft.switched(to: $0, day: start) })
     }
 
     var endingBinding: Binding<RepeatEnding> {

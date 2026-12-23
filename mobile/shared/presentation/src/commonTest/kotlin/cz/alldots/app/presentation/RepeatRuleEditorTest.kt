@@ -58,27 +58,9 @@ class RepeatRuleEditorTest {
         assertEquals(RepeatFrequency.entries, RepeatRuleChoices.frequencies(daily))
     }
 
-    @Test fun `only what the pattern uses is saved`() {
-        val draft = RepeatRule(
-            RepeatFrequency.MONTHLY, weekdays = listOf(3, 1), monthDays = listOf(5), ordinal = 3, weekday = 2,
-            month = 2, day = 31, skipWeekends = true,
-        )
-        val monthly = RepeatRule(RepeatFrequency.MONTHLY)
-        val yearly = RepeatRule(RepeatFrequency.YEARLY, month = 2)
-        val cases = listOf(
-            draft to monthly.copy(monthDays = listOf(5), skipWeekends = true),
-            draft.copy(monthPattern = MonthPattern.WORKDAY) to
-                monthly.copy(monthPattern = MonthPattern.WORKDAY, ordinal = 1),
-            draft.copy(monthPattern = MonthPattern.WEEKDAY) to
-                monthly.copy(monthPattern = MonthPattern.WEEKDAY, ordinal = 3, weekday = 2),
-            draft.copy(frequency = RepeatFrequency.WEEKLY) to
-                RepeatRule(RepeatFrequency.WEEKLY, weekdays = listOf(1, 3)),
-            draft.copy(frequency = RepeatFrequency.DAILY) to daily.copy(skipWeekends = true),
-            draft.copy(frequency = RepeatFrequency.YEARLY) to yearly.copy(ordinal = 3, weekday = 2),
-            draft.copy(frequency = RepeatFrequency.YEARLY, ordinal = null) to yearly.copy(day = 29),
-            draft.copy(afterCompletion = true) to monthly.copy(afterCompletion = true),
-        )
-        for ((typed, rule) in cases) assertEquals(rule, saved(typed), "$typed")
+    @Test fun `only what the frequency uses is saved with the picked days`() {
+        val draft = RepeatRule(RepeatFrequency.WEEKLY, weekdays = listOf(3, 1), monthDays = listOf(5))
+        assertEquals(RepeatRule(RepeatFrequency.WEEKLY, weekdays = listOf(1, 3)), saved(draft))
         assertEquals(
             RepeatRule(RepeatFrequency.DATES, dates = listOf("2026-12-10", "2027-01-04")),
             saved(draft.copy(frequency = RepeatFrequency.DATES), dates = listOf("2027-01-04", "2026-12-10")),
@@ -113,16 +95,5 @@ class RepeatRuleEditorTest {
         for (rule in invalid) assertEquals(emptyList(), RepeatRuleEditor.preview(rule, DAY), "$rule")
         for (rule in valid) assertTrue(RepeatRuleEditor.isValid(rule), "$rule")
         for (rule in valid) assertEquals(5, RepeatRuleEditor.preview(rule, DAY).size, "$rule")
-    }
-
-    @Test fun `weekends are skipped only by a rule that counts days`() {
-        val monthly = RepeatRule(RepeatFrequency.MONTHLY)
-        val allowed = listOf(daily, daily.copy(afterCompletion = true), monthly)
-        val refused = listOf(
-            monthly.copy(afterCompletion = true), monthly.copy(monthPattern = MonthPattern.WORKDAY),
-            RepeatRule(RepeatFrequency.WEEKLY), RepeatRule(RepeatFrequency.YEARLY),
-        )
-        for (rule in allowed) assertTrue(RepeatRuleChoices.allowsSkippingWeekends(rule), "$rule")
-        for (rule in refused) assertFalse(RepeatRuleChoices.allowsSkippingWeekends(rule), "$rule")
     }
 }

@@ -19,6 +19,13 @@ internal fun titleChange(database: CollectionDatabase?, title: String): Map<Stri
 internal fun typedChange(database: CollectionDatabase?, key: String, text: String): Map<String, FieldValue?> =
     TypedValue.read(database?.property(key)?.kind ?: PropertyKind.TEXT, text)?.let { mapOf(key to it.value) }.orEmpty()
 
+/** Whether the edit writes anything: a blank name and a text that is no value of its property do not. */
+internal fun ItemAction.Edit.changes(database: CollectionDatabase?): Boolean = when (this) {
+    is ItemAction.Edit.Rename -> titleChange(database, title).isNotEmpty()
+    is ItemAction.Edit.SetText -> typedChange(database, propertyKey, text).isNotEmpty()
+    else -> true
+}
+
 /**
  * The keys [property] holds in place of [held] once [added] are chosen and [removed] taken away. A select holds one
  * choice, so the last one added takes the place of the one before.

@@ -83,7 +83,7 @@ struct TasksPage: View {
             }
             .onChange(of: session == nil) { _, closed in if closed, isActive { reopenUnsaved() } }
             // A page behind another one stays alive for a while; what its card holds is saved as the person leaves it.
-            .onChange(of: isActive) { _, active in if !active { commit() } }
+            .onChange(of: isActive) { _, active in if active { reopenUnsaved() } else { commit() } }
             .onLeaving {
                 following?.cancel()
                 edgeScroll?.cancel()

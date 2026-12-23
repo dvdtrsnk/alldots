@@ -53,7 +53,10 @@ class ItemViewModel internal constructor(
     private var writeJob: Job? = null
     private var writeRuns = false
 
-    /** From the start of a write until the item was read after it: the next edit needs the version it left. */
+    /**
+     * From the start of a write until the item was read after it: the next edit needs the version and the values it
+     * left.
+     */
     private var unsettled = false
     private val waiting = WaitingEdits()
 
@@ -121,7 +124,7 @@ class ItemViewModel internal constructor(
                     }
                     // The first read was superseded by this one, so nothing is on screen yet that could stay.
                     quiet && state.value.phase == ItemPhase.LOADING -> update { itemFailure(answered.kind) }
-                    quiet -> goOn()
+                    quiet -> stayUnsettled(answered.kind)
                     // The first read of an item whose app module went off meanwhile: the switch is the answer.
                     answered.kind == FailureKind.NOT_FOUND &&
                         finishIfSwitchedOff(AppModuleKey.owningDatabase(databaseKeyHint), sinceOpening = true) -> Unit
@@ -143,9 +146,22 @@ class ItemViewModel internal constructor(
         if (detail == null || unsettled) {
             waiting.add(edit)
             update { it.copy(saving = it.phase != ItemPhase.ERROR) }
+            // The read after the last write failed, so nothing else would let the edit go.
+            if (detail != null && !writeRuns && loadJob?.isActive != true) load(quiet = true)
         } else {
             edit(edit)
         }
+    }
+
+    /**
+     * The item could not be read again for the reason [kind]. After a write its version is not known, so the edits that
+     * waited fail with the read; the next one reads the item first.
+     */
+    private fun stayUnsettled(kind: FailureKind?) {
+        if (writeRuns) return
+        val failure = ItemWriteFailure(null, kind).takeIf { !waiting.isEmpty }
+        waiting.clear()
+        update { it.copy(saving = false, writeFailure = failure ?: it.writeFailure) }
     }
 
     /** The item was read: when no write runs, the edits that waited go, up to the first that has something to write. */
@@ -153,7 +169,7 @@ class ItemViewModel internal constructor(
         if (writeRuns || detail == null) return
         unsettled = false
         waited = true
-        while (!unsettled) edit(waiting.next() ?: break)
+        while (!unsettled) edit(waiting.next { it.changes(detail?.database) } ?: break)
         waited = false
         update { it.copy(saving = unsettled) }
     }

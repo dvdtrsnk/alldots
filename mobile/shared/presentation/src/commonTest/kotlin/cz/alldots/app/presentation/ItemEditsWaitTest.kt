@@ -27,8 +27,11 @@ class ItemEditsWaitTest : MainDispatcherTest() {
     private var gate: CompletableDeferred<Unit>? = null
     private val refusals = ArrayDeque<FailureKind?>()
 
-    private fun TestScope.open(): ItemViewModel {
-        fake.itemAnswer = { RepositoryResult.Content(stored) }
+    private fun TestScope.open(read: CompletableDeferred<Unit>? = null): ItemViewModel {
+        fake.itemAnswer = {
+            read?.await()
+            RepositoryResult.Content(stored)
+        }
         fake.updateAnswer = {
             val change = fake.updates.last().third
             gate?.await()
@@ -154,6 +157,48 @@ class ItemEditsWaitTest : MainDispatcherTest() {
             assertFalse(vm.state.value.saving)
             vm.close()
         }
+
+    @Test fun `an edit that means nothing does not take the place of one that waits`() = runTest(dispatcher) {
+        val read = CompletableDeferred<Unit>()
+        val vm = open(read)
+        vm.onAction(ItemAction.Edit.SetText("budget", "1 200,5"))
+        vm.onAction(ItemAction.Edit.SetText("budget", "a lot"))
+        vm.onAction(ItemAction.Edit.Rename("Beta"))
+        vm.onAction(ItemAction.Edit.Rename("Gamma"))
+        vm.onAction(ItemAction.Edit.Rename(" "))
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(
+            listOf<Map<String, FieldValue?>>(
+                mapOf("budget" to FieldValue.Number(1200.5)),
+                mapOf("name" to FieldValue.Text("Gamma")),
+            ),
+            written.map { it.second },
+        )
+        vm.close()
+    }
+
+    @Test fun `no edit is written over an item that could not be read after a write`() = runTest(dispatcher) {
+        val vm = open()
+        gate = CompletableDeferred()
+        vm.onAction(ItemAction.Edit.ToggleChoice("tags", "b"))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.ToggleChoice("tags", "a"))
+        fake.itemAnswer = { failure(FailureKind.UNAVAILABLE) }
+        letGo()
+        assertEquals(1, fake.updates.size)
+        assertEquals(ItemWriteFailure(null, FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertFalse(vm.state.value.saving)
+
+        fake.itemAnswer = { RepositoryResult.Content(stored) }
+        vm.onAction(ItemAction.Edit.ToggleChoice("tags", "a"))
+        assertTrue(vm.state.value.saving)
+        runCurrent()
+        assertEquals("v1", written.last().first, "The item is read again first")
+        assertEquals(FieldValue.Choices(listOf("b")), stored.values["tags"])
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
 
     @Test fun `a relation is pointed at an item without its picker`() = runTest(dispatcher) {
         val vm = open()

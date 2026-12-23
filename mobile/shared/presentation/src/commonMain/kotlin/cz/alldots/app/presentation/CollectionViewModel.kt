@@ -76,7 +76,10 @@ class CollectionViewModel internal constructor(
     private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query, undo)
     private val reader = CollectionReader(reads, config)
     private val schema = CollectionSchemaFollower(reads, openCollection, config)
-    private val showSaving: () -> Unit = { update { it.copy(saving = writing.isBusy || edits.isSaving) } }
+    private val showSaving: () -> Unit = {
+        // Closing cancels the writes, and the state keeps its last value.
+        if (!isClosed) update { it.copy(saving = writing.isBusy || edits.isSaving) }
+    }
     private val writing: WritingItems = WritingItems { showSaving() }
     private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing, undo)
     private val edits: CollectionSectionEdits = CollectionSectionEdits(

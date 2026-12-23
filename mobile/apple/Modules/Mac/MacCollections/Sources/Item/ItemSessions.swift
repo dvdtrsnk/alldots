@@ -18,6 +18,8 @@ final class ItemSessions: ObservableObject {
         let id: String
         let store: ItemStore
         private var waiting: [(ItemStore) -> Void] = []
+        /// An edit was sent before the item was read; the shared layer writes it once it is.
+        private var savesUnread = false
 
         init(id: String, store: ItemStore) {
             self.id = id
@@ -29,17 +31,21 @@ final class ItemSessions: ObservableObject {
             if store.state.phase == .content { action(store) } else { waiting.append(action) }
         }
 
-        /// Saves `edit` once the item is read, so that an item that cannot be read says so.
-        func save(_ edit: ItemAction.Edit) { whenRead { $0.write(.edit(edit)) } }
+        /// Saves `edit`, also of an item that is not read yet and whose page goes away meanwhile.
+        func save(_ edit: ItemAction.Edit) {
+            if store.state.phase != .content { savesUnread = true }
+            store.write(.edit(edit))
+        }
 
         /// Why the item could not be read, while something waits for it.
         var readFailure: Failed? {
-            guard store.state.phase == .error, !waiting.isEmpty else { return nil }
+            guard store.state.phase == .error, savesUnread || !waiting.isEmpty else { return nil }
             return Failed(kind: store.state.failure)
         }
 
         func follow(_ state: ItemState) {
-            guard state.phase == .content, !waiting.isEmpty else { return }
+            guard state.phase == .content else { return }
+            savesUnread = false
             let actions = waiting
             waiting = []
             actions.forEach { $0(store) }
@@ -47,7 +53,7 @@ final class ItemSessions: ObservableObject {
 
         var isBusy: Bool {
             let state = store.state
-            return !waiting.isEmpty || state.isWriting || state.deletion != nil || state.preview != nil
+            return savesUnread || !waiting.isEmpty || state.isWriting || state.deletion != nil || state.preview != nil
                 || state.project?.closeOffer != nil
         }
     }

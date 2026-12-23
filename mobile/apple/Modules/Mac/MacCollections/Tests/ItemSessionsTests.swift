@@ -34,14 +34,29 @@ final class ItemSessionsTests: XCTestCase {
         XCTAssertEqual(session.readFailure, Failed(kind: .unavailable))
     }
 
-    func testAnEditWaitsForTheItemToo() {
-        let model = ScriptedItemScreenModel(state: ItemState(phase: .loading))
+    func testAnEditOfAnItemThatIsNotReadIsSentAtOnceAndKeepsItsStore() async throws {
+        let model = ScriptedItemScreenModel(state: ItemState(phase: .loading, saving: true))
+        var session: ItemSessions.Session? = ItemSessions.Session(id: "i1", store: ItemStore(model))
+        weak let held = session?.store
+        session?.save(.rename("A"))
+        XCTAssertEqual(model.actions, [.edit(.rename("A"))])
+        session = nil
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertNotNil(held)
+        model.publish(ItemState(phase: .content))
+        for _ in 0..<100 where held != nil { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertNil(held)
+    }
+
+    func testAnEditOfAnItemThatCannotBeReadSaysSoUntilItIsRead() {
+        let model = ScriptedItemScreenModel(state: ItemState(phase: .error, failure: .unavailable))
         let session = ItemSessions.Session(id: "i1", store: ItemStore(model))
         session.save(.rename("A"))
-        XCTAssertEqual(model.actions, [])
+        XCTAssertEqual(session.readFailure, Failed(kind: .unavailable))
         XCTAssertTrue(session.isBusy)
         session.follow(ItemState(phase: .content))
-        XCTAssertEqual(model.actions, [.edit(.rename("A"))])
+        XCTAssertNil(session.readFailure)
+        XCTAssertFalse(session.isBusy)
     }
 
     // MARK: - Leaving

@@ -1,8 +1,8 @@
 package cz.alldots.app.presentation
 
 /**
- * The edits of an item that wait for the write before them, in the order they were made. A later value of the same
- * property, or a later name, takes the place of one that waits.
+ * The edits of an item that wait for the write before them, in the order they were made. A value followed by a later
+ * one of the same property, or a name by a later name, is not written.
  */
 internal class WaitingEdits {
     private val edits = ArrayDeque<ItemAction.Edit>()
@@ -10,11 +10,17 @@ internal class WaitingEdits {
     val isEmpty: Boolean get() = edits.isEmpty()
 
     fun add(edit: ItemAction.Edit) {
-        edit.replaced?.let { value -> edits.removeAll { it.replaced == value } }
         edits += edit
     }
 
-    fun next(): ItemAction.Edit? = edits.removeFirstOrNull()
+    /** The next edit to write. One that [changes] nothing, as a blank name, replaces none before it. */
+    fun next(changes: (ItemAction.Edit) -> Boolean): ItemAction.Edit? {
+        while (true) {
+            val edit = edits.removeFirstOrNull() ?: return null
+            val value = edit.replaced
+            if (value == null || edits.none { it.replaced == value && changes(it) }) return edit
+        }
+    }
 
     fun clear() = edits.clear()
 
