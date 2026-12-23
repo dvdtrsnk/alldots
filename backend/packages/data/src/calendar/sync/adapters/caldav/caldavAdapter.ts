@@ -37,6 +37,7 @@ import { ICLOUD_CALDAV_URL } from "./caldavConnectVerification.js";
 import { withCalDavSession, type CalDavLogin, type CalDavSession } from "./caldavHttp.js";
 import {
   CalendarResourceUnreadableError,
+  holdsNoEvent,
   parseCalendarResource,
   parseOverrideRemoteId,
   removeOccurrence,
@@ -129,8 +130,9 @@ function knownResources(known: readonly RemoteEventRef[]): Map<string, KnownReso
 /**
  * The changes of a calendar whose server has no sync-token, by its ETags: every resource is listed with its ETag, only
  * a new resource or one whose ETag differs from the stored Events' is fetched, and a stored Event whose resource is no
- * longer listed, or no longer holds it, is deleted. A resource that holds no Event (a task, one ical.js cannot read)
- * is never stored, so it is fetched again by every pass.
+ * longer listed, or was read and no longer holds it, is deleted. A listed resource that was not answered or cannot be
+ * read deletes nothing, and its Events keep their ETag. Like a resource that holds no Event (a task), which is never
+ * stored, it is fetched again by every pass that compares the ETags.
  */
 async function reconcileByEtags(
   session: CalDavSession,
@@ -153,12 +155,16 @@ async function reconcileByEtags(
       previous.etags.has(resource.etag);
     if (!unchanged) changed.push(resource.href);
   }
-  const upserts = eventsOf(parseResources(await fetchResources(session, url, changed)));
+  const answers = await fetchResources(session, url, changed);
+  const upserts = eventsOf(parseResources(answers));
   const upserted = new Set(upserts.map((event) => event.remoteId));
-  const refetched = new Set(changed.map(resourceKey));
+  const read = new Set([
+    ...upserts.flatMap((event) => (event.href === null ? [] : [resourceKey(new URL(event.href))])),
+    ...answers.filter((resource) => holdsNoEvent(resource.text)).map((resource) => resourceKey(resource.href)),
+  ]);
   const deletions = new Set<string>();
   for (const [key, resource] of stored) {
-    if (listedKeys.has(key) && !refetched.has(key)) continue;
+    if (listedKeys.has(key) && !read.has(key)) continue;
     for (const remoteId of resource.remoteIds) if (!upserted.has(remoteId)) deletions.add(remoteId);
   }
   return { full: false, upserts, deletions: [...deletions], nextSyncState: version };

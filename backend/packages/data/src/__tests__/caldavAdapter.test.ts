@@ -495,6 +495,24 @@ describe("CalDAV adapter against a fake server", () => {
         () => server.putResource("work", "standup.ics", withoutLastVevent(STANDUP_ICS)),
         { upserts: ["standup-uid"], deletions: ['["standup-uid","2026-11-25T09:00"]'], read: ["standup.ics"] },
       ],
+      [
+        "an Event replaced by a task",
+        () => server.putResource("work", "lunch.ics", TODO_ICS),
+        { upserts: [], deletions: ["lunch-uid"], read: ["lunch.ics"] },
+      ],
+      [
+        "a changed series that cannot be read",
+        () => server.putResource("work", "standup.ics", "not a calendar"),
+        { upserts: [], deletions: [], read: ["standup.ics"] },
+      ],
+      [
+        "a changed Event the multiget does not answer",
+        () => {
+          server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch moved"));
+          server.unansweredResources.add("lunch.ics");
+        },
+        { upserts: [], deletions: [], read: ["lunch.ics"] },
+      ],
     ])("finds %s on the server and reads only that resource", async (_label, change, expected) => {
       const caldav = adapter();
       const work = await calendarNamed(caldav, "Work");
@@ -1316,4 +1334,33 @@ describe("a calendar sync pass with the CalDAV adapter", () => {
     expect(third).toMatchObject({ kind: "applied", added: [], changed: [], cancelled: [] });
     expect(server.requests.slice(before).filter((request) => request.method !== "PROPFIND")).toEqual([]);
   });
+
+  it("finds the last of 101 deleted Events in the next pass, though the collection did not change since", async () => {
+    const uids = Array.from({ length: 101 }, (_, index) => `bulk-${index}`);
+    for (const uid of uids) server.putResource("work", `${uid}.ics`, singleIcs(uid, uid));
+    const ids = await calendarSyncIds();
+    const accountId = await createPasswordAccount(ids, "Bulk deletion");
+    const cancelledBy = async () => {
+      const result = await runInTenant(tenant, () =>
+        handleCalendarAccountSyncTask(runtime, { accountItemId: accountId }, { adapters: { imap: loopbackCalDav } }),
+      );
+      return result?.kind === "applied" ? result.cancelled.map((event) => event.remoteId) : null;
+    };
+    const workCursor = () =>
+      inTenant(async (client) => {
+        const calendars = await listSyncedAccountCalendars(client, ids, accountId);
+        const work = calendars.find((calendar) => calendar.remoteId === "/calendars/owner/work/");
+        return work && { syncToken: work.syncToken, ctag: work.ctag };
+      });
+    expect(await cancelledBy()).toEqual([]);
+    for (const uid of uids) server.deleteResource("work", `${uid}.ics`);
+
+    const first = await cancelledBy();
+    expect(first).toHaveLength(100);
+    expect(await workCursor()).toEqual({ syncToken: null, ctag: null });
+    const second = await cancelledBy();
+    expect([...(first ?? []), ...(second ?? [])].sort()).toEqual([...uids].sort());
+    expect((await workCursor())?.syncToken).not.toBeNull();
+    expect(await cancelledBy()).toEqual([]);
+  }, 120_000);
 });

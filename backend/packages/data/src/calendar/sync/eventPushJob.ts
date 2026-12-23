@@ -56,6 +56,7 @@ import {
   openCalendarSyncAdapter,
   readCalendarSyncAccount,
   recordCalendarAccountFailure,
+  requireListedCalendar,
   syncWindow,
   type CalendarSyncAccountContext,
 } from "./calendarAccountSyncJob.js";
@@ -729,6 +730,21 @@ async function storePushed(
   });
 }
 
+/**
+ * The provider's version of the Event a push changes; `null` when it was deleted. Fails while the account does not list
+ * the calendar, which the next sync pass handles.
+ */
+export async function readPushedEvent(
+  adapter: CalendarSyncAdapter,
+  calendar: RemoteCalendar,
+  ref: RemoteEventRef,
+  options: { window: CalendarSyncWindow; signal: AbortSignal },
+): Promise<RemoteEvent | null> {
+  const remote = await adapter.getEvent(calendar, ref, { window: options.window, signal: options.signal });
+  if (remote === null) await requireListedCalendar(adapter, calendar, options.signal);
+  return remote;
+}
+
 async function mergeWithRemote(
   context: PushContext,
   endpoint: Endpoint,
@@ -736,10 +752,7 @@ async function mergeWithRemote(
   local: RemoteEventFields,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
-  const remote = await adapter.getEvent(endpoint.remote, refOf(stored), {
-    window: context.window,
-    signal: context.signal,
-  });
+  const remote = await readPushedEvent(adapter, endpoint.remote, refOf(stored), context);
   const base = snapshotFields(stored.baseSnapshot);
   const accountItemId = endpoint.account.accountItemId;
 

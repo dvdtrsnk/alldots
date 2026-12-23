@@ -6,7 +6,7 @@ import { getItemById } from "../../chokePoint/itemsStore.js";
 import type { ValidationError } from "../../errors.js";
 import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
 import type { ItemRow } from "../../types.js";
-import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent } from "./adapter.js";
+import type { CalendarChanges, RemoteCalendar, RemoteEvent } from "./adapter.js";
 import type { PairableEvent } from "./boundEventPairing.js";
 import type { BoundChange } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
@@ -16,8 +16,8 @@ import { getCalendarSyncPassClaim, type CalendarSyncIds, type StoredAccountCalen
 export interface FetchedCalendar {
   calendar: RemoteCalendar;
   changes: CalendarChanges;
-  /** The remote ids of the calendar's stored Events the fetch was made against; a full fetch cannot have listed others. */
-  knownRemoteIds: ReadonlySet<string>;
+  /** Whether the calendar is stored without a cursor, so that the next pass fetches it in full again. */
+  refetch: boolean;
 }
 
 /** What the pass read before fetching; the apply goes ahead only while the tracked calendars still match it. */
@@ -30,8 +30,6 @@ export interface CalendarSyncApplyInput {
   ids: CalendarSyncIds;
   tracked: TrackedCalendarsSnapshot;
   fetched: readonly FetchedCalendar[];
-  /** The window the fetches covered; a full fetch deletes only stored Events it could have listed. */
-  window: CalendarSyncWindow;
   /** How long each step waits for the account's guard before the pass is skipped. */
   guardWaitMs: number;
   /** Event operations per batch, `CALENDAR_SYNC_BATCH_EVENTS` by default. */

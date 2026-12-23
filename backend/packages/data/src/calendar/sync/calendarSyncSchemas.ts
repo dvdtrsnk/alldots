@@ -1,7 +1,7 @@
 // What a calendar adapter's answer and a stored `base_snapshot` must look like: the contract of `adapter.ts`, with the
 // bounds a pass accepts.
 import { z } from "zod";
-import { CalendarSyncProviderError, type CalendarChanges, type RemoteCalendar } from "./adapter.js";
+import { CalendarSyncProviderError, type CalendarChanges, type RemoteCalendar, type RemoteEvent } from "./adapter.js";
 
 /** Bounds of what one pass accepts from an adapter; more is refused as `invalidResponse`. */
 const MAX_CALENDARS = 200;
@@ -87,6 +87,13 @@ export function parseRemoteCalendars(value: unknown): RemoteCalendar[] {
   const parsed = z.array(remoteCalendarSchema).max(MAX_CALENDARS).safeParse(value);
   if (!parsed.success) throw invalidResponse();
   if (new Set(parsed.data.map((calendar) => calendar.remoteId)).size !== parsed.data.length) throw invalidResponse();
+  return parsed.data;
+}
+
+/** Refuses a single Event outside the contract or its bounds. */
+export function parseRemoteEvent(value: unknown): RemoteEvent {
+  const parsed = remoteEventSchema.safeParse(value);
+  if (!parsed.success) throw invalidResponse();
   return parsed.data;
 }
 

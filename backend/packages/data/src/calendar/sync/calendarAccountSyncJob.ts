@@ -1,6 +1,6 @@
 // One calendar sync pass of an internet account: read the account and its tracked calendars, decrypt the credential,
 // fetch through the adapter of its sync mode with no transaction open, then apply in bounded transactions.
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -26,23 +26,32 @@ import { getSystemTimezone } from "../../systemSettings.js";
 import { forEachActiveTenant } from "../../tenancy/forEachActiveTenant.js";
 import { assertValidTimezone } from "../../timezone.js";
 import { logger } from "../logger.js";
+import { parseRecurrenceRule, recurrenceDatesInZone } from "../recurrenceExpansion.js";
 import {
   CalendarSyncConsentRequiredError,
   CalendarSyncProviderError,
   CalendarSyncReauthorizationRequiredError,
+  type CalendarChanges,
   type CalendarSyncAdapter,
   type CalendarSyncAdapterRegistry,
   type CalendarSyncWindow,
+  type RemoteCalendar,
+  type RemoteEvent,
+  type RemoteEventRef,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
+import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
-import { parseCalendarChanges, parseRemoteCalendars } from "./calendarSyncSchemas.js";
+import { parseCalendarChanges, parseRemoteCalendars, parseRemoteEvent } from "./calendarSyncSchemas.js";
 import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResult } from "./calendarSyncApply.js";
 import type { FetchedCalendar } from "./calendarSyncPass.js";
+import { snapshotFields } from "./remoteEventPatch.js";
 import {
+  listBoundEventRemoteStates,
   listCalendarAccountsDueForSync,
   listEventRemoteRefs,
+  listEventRemoteStatesByRemoteIds,
   listSyncedAccountCalendars,
   recordCalendarSyncFailure,
   recordManualCalendarSyncRequest,
@@ -60,6 +69,8 @@ const CALENDAR_SYNC_PASS_TIMEOUT_MS = 5 * 60_000;
 const CALENDAR_SYNC_GUARD_WAIT_MS = 5_000;
 /** A pass that ended `ok` this long ago is due again; the sweep runs every five minutes. */
 const CALENDAR_SYNC_DUE_AFTER_SECONDS = 4 * 60;
+/** The stored Events of one calendar a pass reads one by one after a full fetch that did not list them. */
+const MAX_UNLISTED_EVENT_READS = 100;
 /** Manual sync requests of one account closer together than this queue one pass. */
 export const MANUAL_CALENDAR_SYNC_DEBOUNCE_SECONDS = 15;
 
@@ -157,14 +168,28 @@ export async function handleCalendarAccountSyncTask(
       const changes = parseCalendarChanges(
         await adapter.fetchChanges(calendar, cursor, { window: prologue.window, signal, known }),
       );
-      fetched.push({ calendar, changes, knownRemoteIds: new Set(known.map((ref) => ref.remoteId)) });
+      fetched.push(
+        stored && changes.full
+          ? await resolveUnlistedEvents({
+              pool,
+              adapter,
+              accountItemId,
+              calendarItemId: stored.calendarItemId,
+              calendar,
+              changes,
+              known,
+              window: prologue.window,
+              tenantTimeZone: prologue.account.tenantTimeZone,
+              signal,
+            })
+          : { calendar, changes, refetch: false },
+      );
     }
     const result = await applyCalendarSync(pool, {
       accountItemId,
       ids: prologue.ids,
       tracked: trackedCalendarsSnapshot(prologue.tracked),
       fetched,
-      window: prologue.window,
       guardWaitMs: CALENDAR_SYNC_GUARD_WAIT_MS,
       ...(options.batchEvents === undefined ? {} : { batchEvents: options.batchEvents }),
       ...(options.afterBatch === undefined ? {} : { afterBatch: options.afterBatch }),
@@ -214,6 +239,149 @@ export async function handleCalendarAccountSyncTask(
     if (failure.status === "error") throw error;
     return null;
   }
+}
+
+interface FullFetch {
+  pool: Pool;
+  adapter: CalendarSyncAdapter;
+  accountItemId: string;
+  calendarItemId: string;
+  calendar: RemoteCalendar;
+  changes: CalendarChanges;
+  /** The calendar's stored Events the fetch was made against: one stored since, by a push, is not asked for. */
+  known: readonly RemoteEventRef[];
+  window: CalendarSyncWindow;
+  tenantTimeZone: string;
+  signal: AbortSignal;
+}
+
+/** A stored Event the fetch did not list; `eventItemId` is the personal Event or the space Event it applies to. */
+interface UnlistedEvent {
+  ref: RemoteEventRef;
+  /** The remote id of its series, for an exception. */
+  seriesRemoteId: string | null;
+  eventItemId: string;
+}
+
+/**
+ * Asks the provider for the stored Events of the window that a full fetch did not list, at most
+ * `MAX_UNLISTED_EVENT_READS` picked at random, with no transaction open. An Event the provider answers joins the
+ * fetch's `upserts`, one it no longer has its `deletions`; one it failed to answer stays as it is. A refused sign-in or
+ * grant, a rate limit and the pass's deadline are thrown, and so is a calendar the account lost since it was listed,
+ * whose every Event a provider answers as gone.
+ *
+ * An exception is read after its unlisted series and is left when that read failed: it is answered as gone also when its
+ * series moved to another calendar of the member, which cancels none of its exceptions.
+ *
+ * `refetch` has the next pass fetch the calendar in full again: when Events were left and one of those read was gone,
+ * since more of them may be, and when the provider was unavailable for a read, since no later change names that Event.
+ * A read that failed for another reason, such as an Event the adapter cannot read, is repeated only after the next full
+ * fetch: it would fail again in every pass.
+ */
+async function resolveUnlistedEvents(fetch: FullFetch): Promise<FetchedCalendar> {
+  const { adapter, accountItemId, calendarItemId, calendar, changes, window, signal } = fetch;
+  const unlisted = await listUnlistedEvents(fetch);
+  const picked: UnlistedEvent[] = [];
+  while (picked.length < MAX_UNLISTED_EVENT_READS && unlisted.length > 0) {
+    const index = randomInt(unlisted.length);
+    const seriesRemoteId = unlisted[index]?.seriesRemoteId ?? null;
+    const seriesIndex = unlisted.findIndex((event) => event.ref.remoteId === seriesRemoteId);
+    picked.push(...unlisted.splice(seriesIndex === -1 ? index : seriesIndex, 1));
+  }
+  const failed = new Set<string>();
+  const answered: RemoteEvent[] = [];
+  const deletions: string[] = [];
+  let someLeft = unlisted.length > 0;
+  let providerFailed = false;
+  for (const event of picked) {
+    if (event.seriesRemoteId !== null && failed.has(event.seriesRemoteId)) {
+      someLeft = true;
+      continue;
+    }
+    try {
+      const remote = await adapter.getEvent(calendar, event.ref, { window, signal });
+      if (remote === null) deletions.push(event.ref.remoteId);
+      else answered.push(parseRemoteEvent(remote));
+    } catch (error) {
+      const { status, code } = failureRecordOf(error, signal);
+      if (status !== "error" || code === "rateLimited" || signal.aborted) throw error;
+      failed.add(event.ref.remoteId);
+      if (code === "providerUnavailable" || code === "timeout") providerFailed = true;
+      logger.warn(
+        { accountItemId, calendarItemId, eventItemId: event.eventItemId, code },
+        "Calendar sync could not read an Event a full fetch did not list and leaves it as it is",
+      );
+    }
+  }
+  if (deletions.length > 0) await requireListedCalendar(adapter, calendar, signal);
+  return {
+    calendar,
+    changes: {
+      ...changes,
+      upserts: [...changes.upserts, ...answered],
+      deletions: [...changes.deletions, ...deletions],
+    },
+    refetch: providerFailed || (someLeft && deletions.length > 0),
+  };
+}
+
+/**
+ * Throws the provider error `providerUnavailable` when the account does not list the calendar now. A provider answers a
+ * calendar the account lost as if each of its Events were gone, so a missing Event is a deletion only after this.
+ */
+export async function requireListedCalendar(
+  adapter: CalendarSyncAdapter,
+  calendar: RemoteCalendar,
+  signal: AbortSignal,
+): Promise<void> {
+  const listed = parseRemoteCalendars(await adapter.listCalendars(signal));
+  if (!listed.some(({ remoteId }) => remoteId === calendar.remoteId)) {
+    throw new CalendarSyncProviderError("providerUnavailable", "The account no longer lists the calendar");
+  }
+}
+
+/** The Events of `known` still stored that lie in the window and that the fetch did not list. */
+async function listUnlistedEvents(fetch: FullFetch): Promise<UnlistedEvent[]> {
+  const { pool, calendarItemId, changes, known, window, tenantTimeZone } = fetch;
+  const listed = new Set(changes.upserts.map((event) => event.remoteId));
+  const remoteIds = known.map((ref) => ref.remoteId).filter((remoteId) => !listed.has(remoteId));
+  if (remoteIds.length === 0) return [];
+  const { personal, bound } = await withTransaction(pool, async (client) => ({
+    personal: await listEventRemoteStatesByRemoteIds(client, calendarItemId, remoteIds),
+    bound: await listBoundEventRemoteStates(client, [calendarItemId], remoteIds),
+  }));
+  return [
+    ...[...personal.values()].map((state) => ({ state, eventItemId: state.eventItemId })),
+    ...bound.map((state) => ({ state, eventItemId: state.spaceEventId })),
+  ]
+    .filter(({ state }) => withinWindow(state.baseSnapshot, window, tenantTimeZone))
+    .map(({ state, eventItemId }) => ({
+      ref: { remoteId: state.remoteId, href: state.href, etag: state.etag },
+      seriesRemoteId: seriesRemoteIdOf(state),
+      eventItemId,
+    }));
+}
+
+/**
+ * Whether a full fetch of `window` should have listed the stored Event: a series when its rule has a day there (or is
+ * outside the subset the expansion reads), any other Event when its days overlap the window.
+ */
+function withinWindow(
+  baseSnapshot: Record<string, unknown>,
+  window: CalendarSyncWindow,
+  tenantTimeZone: string,
+): boolean {
+  const { date, endDate, timeFrom, timeZone, recurrenceRule } = snapshotFields(baseSnapshot);
+  if (typeof date !== "string") return true;
+  if (typeof recurrenceRule === "string") {
+    const rule = parseRecurrenceRule(recurrenceRule);
+    if (rule === null) return true;
+    const allDay = typeof timeFrom !== "string";
+    const zone = typeof timeZone === "string" ? timeZone : tenantTimeZone;
+    const start = { date, time: allDay ? "00:00" : timeFrom };
+    return recurrenceDatesInZone(rule, start, allDay, zone, { from: window.start, to: window.end }).length > 0;
+  }
+  return date <= window.end && (typeof endDate === "string" ? endDate : date) >= window.start;
 }
 
 /** What opening an account's calendar adapter needs, read in a tenant transaction. */

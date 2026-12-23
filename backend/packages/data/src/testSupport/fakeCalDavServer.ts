@@ -72,6 +72,8 @@ export class FakeCalDavServer {
   syncTokensSupported = true;
   /** `true`: a calendar-query whose VEVENT comp-filter has no time-range answers an empty multistatus. */
   eventFilterNeedsTimeRange = false;
+  /** Resource names a calendar-multiget answers nothing about, as a server that leaves a requested href out. */
+  readonly unansweredResources = new Set<string>();
   /** Answers the next PUT or DELETE with 412, as a server whose resource changed after the client read it. */
   refuseNextWrite = false;
   /** Delay before each request is answered, standing in for one network round trip. */
@@ -371,8 +373,9 @@ export class FakeCalDavServer {
       return this.send(res, 207, multistatus(responses));
     }
     if (report === "calendar-multiget") {
-      const responses = hrefsOf(body).map((href) => {
+      const responses = hrefsOf(body).flatMap((href) => {
         const file = decodeURIComponent(href).split("/").pop() ?? "";
+        if (this.unansweredResources.has(file)) return [];
         const resource = stored.resources.get(file);
         return resource === undefined
           ? statusResponse(href, "404 Not Found")

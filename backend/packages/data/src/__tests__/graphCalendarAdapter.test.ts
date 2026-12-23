@@ -359,7 +359,7 @@ describe("Microsoft Graph calendar adapter", () => {
         ["AAMkEv-review", "AAMkSeries-standup", "AAMkSeries-standup-exc-1104"].sort(),
       );
       expect(changes.upserts.find((event) => event.remoteId === "AAMkEv-review")?.fields.date).toBe("2026-11-21");
-      expect(changes.deletions).toEqual(["AAMkSeries-standup-occ-1130"]);
+      expect(changes.deletions).toEqual([]);
       expect(JSON.parse(changes.nextSyncState.syncToken ?? "").deltaLink).toContain("$deltatoken=token-2");
     });
 
@@ -392,6 +392,47 @@ describe("Microsoft Graph calendar adapter", () => {
       expect(graph.requests.every((request) => request.url.host === "graph.microsoft.com")).toBe(true);
     });
   });
+
+  it.each([
+    ["a full", null, []],
+    [
+      "an incremental",
+      cursorFor(`${GRAPH}/me/calendars/AAMkCal-work/calendarView/delta?$deltatoken=token-1`),
+      ["AAMkSeries-standup-occ-1118"],
+    ],
+  ])(
+    "sends an occurrence the sync knows as an override of its series in %s fetch, and no other one",
+    async (_case, cursor, deletions) => {
+      const known = ["AAMkSeries-standup", "AAMkSeries-standup-occ-1130", "AAMkSeries-standup-occ-1118"].map(
+        (remoteId) => ({ remoteId, href: null, etag: null }),
+      );
+      const changes = await adapterOn(new FakeGraph(workRoutes())).fetchChanges(WORK, cursor, {
+        window: WINDOW,
+        signal: signal(),
+        known,
+      });
+
+      expect(changes.full).toBe(cursor === null);
+      const overrides = changes.upserts.filter((event) => event.seriesRemoteId !== null);
+      expect(overrides.map((event) => event.remoteId).sort()).toEqual([
+        "AAMkSeries-standup-exc-1104",
+        "AAMkSeries-standup-occ-1130",
+      ]);
+      expect(overrides.find((event) => event.remoteId === "AAMkSeries-standup-occ-1130")).toMatchObject({
+        seriesRemoteId: "AAMkSeries-standup",
+        fields: {
+          name: "Standup",
+          date: "2026-11-30",
+          timeFrom: "09:00",
+          timeTo: "09:15",
+          timeZone: "Europe/Prague",
+          recurrenceId: "2026-11-30T09:00",
+        },
+      });
+      // The one of 18 November is cancelled at Microsoft, which is a deletion, not a plain occurrence.
+      expect(changes.deletions).toEqual(deletions);
+    },
+  );
 
   describe("recurrence", () => {
     const series = { start: "2026-11-02", allDay: false, zone: "Europe/Prague" };

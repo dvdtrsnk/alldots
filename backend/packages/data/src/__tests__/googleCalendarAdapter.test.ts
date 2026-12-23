@@ -469,7 +469,7 @@ describe("Google Calendar adapter", () => {
     const holidayBefore = await itemByRemoteId("20270101_newyear");
     const lateShowId = (await itemByRemoteId("lateshow")).id;
 
-    // The late show is gone from the new full listing; a full fetch trashes what it no longer lists.
+    // The late show is gone from the new full listing, and Google no longer has it when asked for it.
     const secondPage = z
       .object({ items: z.array(z.object({ id: z.string() }).loose()) })
       .loose()
@@ -482,6 +482,7 @@ describe("Google Calendar adapter", () => {
         if (request.query.has("syncToken")) return { status: 410, body: fixture("syncTokenGone") };
         return { status: 200, body: request.query.has("pageToken") ? withoutLateShow : fixture("primaryEventsPage1") };
       })
+      .on("GET", `/calendars/${PRIMARY}/events/lateshow`, () => ({ status: 404 }))
       .on("GET", `/calendars/${HOLIDAYS}/events`, (request) =>
         request.query.get("syncToken") === "CMDQwfiFx5EDEMDQwfiFx5EDGAEgwP7g"
           ? { status: 200, body: fixture("holidaysIncrementalEmpty") }
