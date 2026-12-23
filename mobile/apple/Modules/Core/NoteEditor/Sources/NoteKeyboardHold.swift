@@ -90,6 +90,8 @@ final class NoteKeyboardHold {
     private func handOn() {
         guard let receiver else { return }
         self.receiver = nil
+        // The move is over: its time running out would throw away what is kept for the next one.
+        release?.cancel()
         guard !caught.isEmpty else { return }
         let typed = caught
         caught = ""

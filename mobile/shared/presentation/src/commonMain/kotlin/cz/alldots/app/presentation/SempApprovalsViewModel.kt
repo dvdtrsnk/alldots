@@ -171,19 +171,24 @@ class SempApprovalsViewModel internal constructor(
         }
     }
 
-    /** Puts [page], the newest requests, over the older pages and over what was decided here. */
+    /**
+     * Puts [page], the newest requests, over the older pages and over what was decided here. The older pages follow it
+     * only when it reaches a request shown already; otherwise there may be requests in between, and the list goes on
+     * from [page].
+     */
     private fun adoptNewest(page: SempApprovalsPage) {
         val shown = state.value.items.associateBy { it.id }
         val newest = page.rows.map { row -> row.toItem().readAfter(shown[row.id]) }
         val ids = newest.map { it.id }.toSet()
         val oldest = newest.lastOrNull()?.requestedAt
+        val followsOn = page.nextCursor != null && ids.any { it in shown }
         val waits = state.value.tab == SempApprovalsTab.PENDING
         val kept = state.value.items.filter { item ->
-            val isOlder = page.nextCursor != null && oldest != null && item.requestedAt <= oldest
+            val isOlder = followsOn && oldest != null && item.requestedAt <= oldest
             item.id !in ids && (isOlder || waits && item.decision != SempDecisionState.PENDING)
         }
-        // Without older pages on the server, what is kept was decided here, and there is nothing more to read.
-        if (page.nextCursor == null || kept.none { it.requestedAt <= oldest.orEmpty() }) cursor = page.nextCursor
+        // What is kept without the older pages was decided here, and the list goes on where [page] ends.
+        if (!followsOn || kept.none { it.requestedAt <= oldest.orEmpty() }) cursor = page.nextCursor
         update {
             it.copy(items = (newest + kept).sortedByDescending { item -> item.requestedAt }, hasMore = cursor != null)
         }

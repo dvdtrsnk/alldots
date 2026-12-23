@@ -254,12 +254,17 @@ class SempChatsViewModel internal constructor(
         }
     }
 
-    /** Puts [page], the newest chats, over the older pages the list has read already. */
+    /**
+     * Puts [page], the newest chats, over the older pages the list has read already. They follow it only when it reaches
+     * a chat that has not moved since; otherwise there may be chats in between, and the list goes on from [page].
+     */
     private fun adoptNewest(page: SempThreadsPage) {
         val newest = page.rows.map { row -> row.toChatRow() }
         val ids = newest.map { it.id }.toSet()
+        val shown = state.value.rows.associate { it.id to it.lastActivityAt }
+        val reachesShown = newest.any { shown[it.id] == it.lastActivityAt }
         val oldest = newest.lastOrNull()?.lastActivityAt
-        val older = if (page.nextCursor == null || oldest == null) {
+        val older = if (page.nextCursor == null || oldest == null || !reachesShown) {
             emptyList()
         } else {
             state.value.rows.filter { it.id !in ids && it.lastActivityAt <= oldest }

@@ -69,6 +69,19 @@ final class NoteKeyboardHoldTests: XCTestCase {
         XCTAssertEqual(received, ["one\ntwo", "two!"])
     }
 
+    func testKeysKeptAfterAMoveOutliveItsTime() async throws {
+        let hold = NoteKeyboardHold(window: .milliseconds(50))
+        let (_, editor) = try fields(hold)
+        hold.holdForMove()
+        hold.letGo { [unowned self] in received.append($0) }
+        XCTAssertTrue(editor.becomeFirstResponder())
+        hold.keep("kept")
+        try await Task.sleep(for: .milliseconds(300))
+
+        hold.letGo { [unowned self] in received.append($0) }
+        XCTAssertEqual(received, ["kept"])
+    }
+
     func testKeysNoEditorCameForAreNotTypedIntoALaterOne() async throws {
         let hold = NoteKeyboardHold(window: .milliseconds(50))
         let (hidden, editor) = try fields(hold)

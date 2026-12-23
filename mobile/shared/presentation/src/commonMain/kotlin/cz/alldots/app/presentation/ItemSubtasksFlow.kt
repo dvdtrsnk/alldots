@@ -116,7 +116,7 @@ internal class ItemSubtasksFlow(
 
     private fun toggle(id: String) {
         val before = below.named(id) ?: return
-        val done = before.status == TaskStatus.NOT_DONE || before.status == TaskStatus.MISSED
+        val done = before.finishesOnTick
         val change = ItemChange.Done(done)
         show(before.copy(status = if (done) TaskStatus.DONE else TaskStatus.NOT_DONE))
         var named = before

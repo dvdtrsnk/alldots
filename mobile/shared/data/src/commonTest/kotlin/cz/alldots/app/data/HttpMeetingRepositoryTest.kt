@@ -194,10 +194,10 @@ class HttpMeetingRepositoryTest {
     }
 
     @Test
-    fun `a hosting without a clear answer asks the event and deletes nothing`() = runTest {
+    fun `a hosting without a clear answer asks the event and deletes a task it does not tell of`() = runTest {
         val asked = listOf("GET /api/events/e1/tasks")
         assertEquals(
-            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to asked,
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to asked + "DELETE /api/items/new",
             afterHosting(HttpStatusCode.BadGateway, hosted = ""),
         )
         assertEquals(

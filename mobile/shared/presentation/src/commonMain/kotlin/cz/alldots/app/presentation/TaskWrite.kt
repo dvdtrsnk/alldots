@@ -73,7 +73,7 @@ internal fun TasksAction.taskWrite(
 internal fun List<WorkItem>.named(taskId: String): WorkItem? = firstOrNull { it.id == taskId }
 
 private fun WorkItem.toggleDoneWrite(): TaskWrite {
-    val done = status == TaskStatus.NOT_DONE || status == TaskStatus.MISSED
+    val done = finishesOnTick
     return TaskWrite(
         this,
         ItemChange.Done(done),

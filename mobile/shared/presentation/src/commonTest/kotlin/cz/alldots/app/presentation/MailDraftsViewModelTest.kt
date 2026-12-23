@@ -62,6 +62,7 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         assertFalse(vm.state.value.actionFailed)
         vm.close()
         vm.onAction(MailDraftsAction.Retry)
+        runCurrent()
         assertEquals(3, drafts.unsent.count)
     }
 

@@ -75,5 +75,12 @@ class PointerSchedulingTest {
         assertEquals(timed("10:00", "11:00"), end)
         val start = PointerScheduling.stretch(CalendarEntryKind.TASK, task, ScheduleEdge.START, day, 9 * 60)
         assertEquals(timed("09:00", "10:30"), start)
+        val allDay = CalendarSchedule(day, null, null, null)
+        for ((schedule, minutes) in listOf(task to null, allDay to null, allDay to 600)) {
+            for (edge in ScheduleEdge.entries) {
+                val kept = PointerScheduling.stretch(CalendarEntryKind.TASK, schedule, edge, nextDay, minutes)
+                assertEquals(schedule, kept)
+            }
+        }
     }
 }
