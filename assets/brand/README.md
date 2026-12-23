@@ -61,7 +61,7 @@ the way explains the rules below:
   so the pair reads as one letter.
 - **A bigger dot.** A small dot disappeared at the size of a home screen icon.
 - **Not astrology.** The first launch animation connected the dots like a constellation and looked like a horoscope.
-  The dots now come from dotted paper.
+  The dots now come from dotted paper, and only for a moment.
 - **No blue in the dark.** A navy background looked foreign among other dark icons, so it is the system's black.
 
 ## The logo
@@ -223,10 +223,13 @@ an app that is used all day should read like the device it runs on.
 
 ## Graphic language
 
-- **Paper.** Backgrounds are calm surfaces with a soft haze at the top that fades out down the page.
-- **Dotted paper.** Small dots in a regular grid, every other row moved by half a step. Nine of them lie exactly on the
-  letter. The grid starts at the gold dot and thins out away from it. It is a hint in the background, never a pattern
-  that competes with the content.
+- **Paper.** The background of brand material is the app's own gradient and nothing else: a soft blue haze at the top
+  left and warm sand at the top right that fade into the page. The colors are above; the original is `PaperPattern` in
+  the DesignSystem module. On a wide picture let the haze run longer, so that no horizontal edge shows.
+- **Grain.** The covers have a fine paper grain: dots of 0.7 pt, about one for every 9 square points, black on light and
+  white on dark, 2 to 7 % opaque. You feel it more than you see it. The apps have no grain.
+- **No pattern of dots.** The name and the logo already speak of dots. A background with a grid of dots, or with any
+  other pattern, is too much. Dotted paper belongs to the launch animation only, where it lasts about a second.
 - **Shapes.** Rounded and slightly swollen, like the legs. No sharp corners and no thin outlines.
 - **Connecting.** When something has to be linked, draw one simple stroke through real dots. No webs, no stars, no
   constellations, no glowing nodes: that is the look of astrology and of AI clichés.
