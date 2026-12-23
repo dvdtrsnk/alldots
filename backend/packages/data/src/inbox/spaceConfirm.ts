@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
-import { getDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { getDatabase } from "../chokePoint/databasesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { withTransaction } from "../db/pool.js";
-import { ChokePointError, ConflictError, NotFoundError, ValidationError } from "../errors.js";
+import { ChokePointError, ConflictError, ValidationError } from "../errors.js";
 import {
   findIdempotentAnswer,
   itemCodec,
@@ -18,6 +18,7 @@ import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.j
 import {
   CONFIRMING_USER_WRITER,
   lockLiveProposal,
+  requireDatabaseIdByModuleId,
   type ConfirmationResult,
   type ConfirmProposalCredentialInput,
 } from "./proposalActions.js";
@@ -46,12 +47,6 @@ const SETTLE_DELAY_MS = 60_000;
 
 export interface SpaceConfirmAttempt extends SpaceConfirmWrite {
   proposalId: string;
-}
-
-export async function processingProposalsDatabaseId(client: PoolClient): Promise<string> {
-  const database = await getDatabaseByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID);
-  if (!database) throw new NotFoundError(`Database for module '${PROCESSING_PROPOSALS_MODULE_ID}' not found`);
-  return database.id;
 }
 
 function proposalNotForSpace(): ConflictError {
@@ -117,7 +112,11 @@ async function lockCardOfAttempt(
   client: PoolClient,
   attempt: SpaceConfirmAttempt,
 ): Promise<{ card: ItemRow; state: SpaceConfirmMark["state"] } | null> {
-  const card = await lockLiveProposal(client, await processingProposalsDatabaseId(client), attempt.proposalId);
+  const card = await lockLiveProposal(
+    client,
+    await requireDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+    attempt.proposalId,
+  );
   const mark = readSpaceConfirmMark(card);
   if (card.properties.status !== "confirmed" || mark?.attemptId !== attempt.attemptId) return null;
   return { card, state: mark.state };
@@ -225,7 +224,11 @@ export async function finishSpaceConfirmation(
   input: { proposalId: string; userId: string; call: IdempotentCall },
 ): Promise<ItemRow> {
   const { card, attempt } = await withTransaction(pool, async (client) => {
-    const locked = await lockLiveProposal(client, await processingProposalsDatabaseId(client), input.proposalId);
+    const locked = await lockLiveProposal(
+      client,
+      await requireDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+      input.proposalId,
+    );
     return { card: locked, attempt: await writingAttemptOf(client, locked, input.userId) };
   });
   if (attempt !== null) return finishAttempt(pool, attempt, input.call);
@@ -250,7 +253,11 @@ type JudgedCard =
 
 /** Locks the card and decides what this confirmation does with it, before anything is written. */
 async function judgeCard(client: PoolClient, input: ConfirmIntoSpaceInput): Promise<JudgedCard> {
-  const card = await lockLiveProposal(client, await processingProposalsDatabaseId(client), input.proposalId);
+  const card = await lockLiveProposal(
+    client,
+    await requireDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+    input.proposalId,
+  );
   await assertProposalTargetsOpen(client, card);
   const status = card.properties.status;
   if (status === "confirmed") {

@@ -3,9 +3,10 @@ import { z } from "zod";
 import { getTenantUserId } from "../auth/usersStore.js";
 import { lockItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
+import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
+import { requireDatabaseIdByModuleId } from "./proposalActions.js";
 import {
   isRefusal,
-  processingProposalsDatabaseId,
   storeAttemptResults,
   writeAttempt,
   writingAttemptOf,
@@ -25,7 +26,11 @@ export async function handleInboxSpaceConfirmSettleTask(pool: Pool, payload: unk
   const attempt = await withTransaction(pool, async (client): Promise<SpaceConfirmAttempt | null> => {
     const userId = await getTenantUserId(client);
     if (userId === null) throw new Error("A confirmation into a space is settled in its user's personal tenant");
-    const card = await lockItemById(client, await processingProposalsDatabaseId(client), proposalId);
+    const card = await lockItemById(
+      client,
+      await requireDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+      proposalId,
+    );
     return card === null || card.deletedAt !== null ? null : writingAttemptOf(client, card, userId);
   });
   if (attempt === null) return;

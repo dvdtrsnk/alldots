@@ -7,18 +7,23 @@ import {
   type IdempotentCall,
   type IdempotentCodec,
 } from "../idempotency/idempotentTransaction.js";
+import { PROCESSING_PROPOSALS_MODULE_ID } from "../seed/inboxPipelineKeys.js";
 import { requireActiveSpaceOwner } from "../tenancy/membershipsStore.js";
 import type { ItemRow } from "../types.js";
 import { publishInboxCardChange } from "./inboxCardsRealtime.js";
 import { enqueueJournalInboxRecomputeForProposal } from "./journalInboxCompute.js";
-import { CONFIRMING_USER_WRITER, lockLiveProposal, readConfirmationResults } from "./proposalActions.js";
+import {
+  CONFIRMING_USER_WRITER,
+  lockLiveProposal,
+  readConfirmationResults,
+  requireDatabaseIdByModuleId,
+} from "./proposalActions.js";
 import { appendHistoryEntry } from "./proposalHistory.js";
 import { assertProposalVersion } from "./proposalPreconditions.js";
 import type { ReopenProposalInput, ReopenProposalResult } from "./proposalReopen.js";
 import {
   attemptGoneError,
   isRefusal,
-  processingProposalsDatabaseId,
   storeAttemptResults,
   writeAttempt,
   writingAttemptOf,
@@ -29,7 +34,11 @@ import { readSpaceConfirmMark, SPACE_CONFIRM_PROPERTY_KEY, type SpaceConfirmMark
 import type { KeptItem } from "./undoConfirmedProposal.js";
 
 async function lockCard(client: PoolClient, proposalId: string): Promise<ItemRow> {
-  return lockLiveProposal(client, await processingProposalsDatabaseId(client), proposalId);
+  return lockLiveProposal(
+    client,
+    await requireDatabaseIdByModuleId(client, PROCESSING_PROPOSALS_MODULE_ID),
+    proposalId,
+  );
 }
 
 async function ownsSpace(pool: Pool, spaceId: string, userId: string): Promise<boolean> {
