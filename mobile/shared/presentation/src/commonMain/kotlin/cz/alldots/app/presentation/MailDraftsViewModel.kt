@@ -8,10 +8,12 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.mailAttempt
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val PREVIEW_LENGTH = 200
 
@@ -19,6 +21,9 @@ private const val PREVIEW_LENGTH = 200
  * The messages the person or Semp began and did not send, of every mailbox. The thread lists do not show them: a draft
  * belongs to a thread there only once the mail provider has it. The list is read again once the writes of this window
  * and those the server reports ([changes]) have been quiet for a moment.
+ *
+ * A discarded draft leaves the list before the server answers, so its one request ends also after [close]. Everything
+ * else ends with the screen.
  */
 @OptIn(FlowPreview::class)
 class MailDraftsViewModel internal constructor(
@@ -64,7 +69,10 @@ class MailDraftsViewModel internal constructor(
         val shown = state.value.drafts
         update { it.copy(drafts = shown.filterNot { draft -> draft.id == draftId }) }
         viewModelScope.launch {
-            val result = mailAttempt { drafts.discard(draftId) }
+            // The one request the decision about writes shown as done lets go on after the list closed.
+            val result = withContext(NonCancellable) {
+                mailAttempt { drafts.discard(draftId) }
+            }
             ensureActive()
             if (result !is RepositoryResult.Content) update { it.copy(actionFailed = true) }
             load()
