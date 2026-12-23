@@ -8,12 +8,13 @@ import { z } from "zod";
 import { runDetachedAsSystem } from "@alldots/shared";
 import { getTenantUserId } from "../auth/usersStore.js";
 import { withTransaction } from "../db/pool.js";
+import { NotFoundError } from "../errors.js";
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
 import { listUidsOfPersonalEvents, proposeMergesOfPersonalEvents } from "./eventMergeProposals.js";
 import { findSpaceEventsByUid } from "./sync/boundEventPairing.js";
-import { pairMember, readSpaceEventAsMember } from "./sync/spaceEventPairingJob.js";
+import { pairMember, readSpaceEventAsMember, type SpaceEventTarget } from "./sync/spaceEventPairingJob.js";
 
 const payloadSchema = z.strictObject({ eventItemIds: z.array(z.uuid()).min(1) });
 
@@ -35,7 +36,14 @@ async function pairCopiesByUid(pool: Pool, userId: string, eventItemIds: readonl
     );
     if (membership === null) continue;
     const member = { userId, role: membership.role };
-    const target = await readSpaceEventAsMember(pool, spaceId, member, eventId);
+    let target: SpaceEventTarget | null;
+    try {
+      target = await readSpaceEventAsMember(pool, spaceId, member, eventId);
+    } catch (error) {
+      // The member left the space after the membership was read.
+      if (error instanceof NotFoundError) continue;
+      throw error;
+    }
     if (target === null) continue;
     await pairMember(pool, spaceId, target, member);
     await takeOverSpaceEventSource(pool, spaceId, eventId);

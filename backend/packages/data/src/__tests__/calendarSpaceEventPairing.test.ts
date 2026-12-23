@@ -71,6 +71,8 @@ const mocks = vi.hoisted(() => ({
   afterStateLook: null as (() => Promise<void>) | null,
   /** Runs once before a source binding is share-locked: after a move, before its unsent edits are handed over. */
   atSourceShareLock: null as (() => Promise<void>) | null,
+  /** Runs once after a membership was read without a lock, before what is read as that member. */
+  afterMembershipRead: null as (() => Promise<void>) | null,
   /** Lets the next queueing of a pairing for a member fail. */
   failMemberPairing: false,
 }));
@@ -117,6 +119,22 @@ vi.mock("../calendar/calendarBindingStore.js", async (importOriginal) => {
         await run();
       }
       return original.getSourceOfTruthBinding(...args);
+    },
+  };
+});
+
+vi.mock("../tenancy/membershipsStore.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../tenancy/membershipsStore.js")>();
+  return {
+    ...original,
+    getActiveSpaceMembership: async (...args: Parameters<typeof original.getActiveSpaceMembership>) => {
+      const membership = await original.getActiveSpaceMembership(...args);
+      const run = args[3]?.lock === "share" ? null : mocks.afterMembershipRead;
+      if (run !== null) {
+        mocks.afterMembershipRead = null;
+        await run();
+      }
+      return membership;
     },
   };
 });
@@ -932,6 +950,26 @@ describe("a space Event that appears after a sync pass looked for its UID", () =
     await proposals(world);
 
     await expectPairedOnce(world, eventId, copy);
+  });
+
+  it("is not paired with the copy of a member who leaves while the pass's own job runs", async () => {
+    const world = await newWorld();
+    let eventId = "";
+    await passMeeting(world, [lunch("lunch-b")], async () => {
+      eventId = await attach(world);
+      await pairings(world);
+    });
+    let left = false;
+    mocks.afterMembershipRead = async () => {
+      await runDetachedAsSystem("test", () => leaveSpace(pool, world.space, world.b.userId));
+      left = true;
+    };
+
+    expect(await proposals(world)).toBeGreaterThan(0);
+
+    expect(left).toBe(true);
+    expect(await copiesOf(world.b)).toEqual({ personal: ["lunch-b", "other-b"], bound: [] });
+    expect(await activeOf(world, eventId)).toEqual([A_SOURCE]);
   });
 
   it("leaves the copy personal when it has a transcript", async () => {
