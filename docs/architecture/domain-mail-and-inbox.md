@@ -1433,8 +1433,9 @@ on-demand content and attachment reads and the provider search.
   project has one. The decision reads the card alone, no space.
 - **What stays behind.** A `link` step, every relation to an existing item, a property that the seed gives no space's
   database, a select value outside the seeded options and a new option. Their keys are the `omitted` of the card list,
-  and what goes along is its `created`: the app lists what of it the editor does not show, before the confirmation.
-  Relations between the card's own steps cross. The project chosen in the request replaces the card's: `project` of a task
+  and the property values its members will read are its `created`: the app lists those the editor does not show, before
+  the confirmation. Relations between the card's own steps and the page sections of its primary item cross and are in
+  neither. The project chosen in the request replaces the card's: `project` of a task
   or an event, `projects` of a person or a company. A company the
   card creates becomes the company of the chosen project, and an event shows it through the project. An event's `company`
   and its other side, a company's `meetings`, are therefore not written between the card's steps, and `omitted` does not

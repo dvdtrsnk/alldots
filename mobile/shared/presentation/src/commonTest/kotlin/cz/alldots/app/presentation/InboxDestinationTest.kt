@@ -210,7 +210,10 @@ class InboxDestinationTest : InboxSpaceFixture() {
             },
             userValues = mapOf("primary.allDay" to InboxValue.Flag(true)),
         )
-        for ((card, shared) in listOf(timed to null, timed.copy(schema = null) to listed, allDay to listed)) {
+        val timeless = card(fit = timed.space)
+        val cases =
+            listOf(timed to null, timeless to listed, timed.copy(schema = null) to listed, allDay to listed)
+        for ((card, shared) in cases) {
             val vm = headedForGarden(ScriptedInbox(stackOf(card)))
             assertEquals(shared, vm.shared())
             vm.close()

@@ -38,20 +38,18 @@ enum InboxFormatting {
     }
 
     // MARK: - Values
-    /// The text of a value of an item, or nil when there is none to show. A day or a time that cannot be read is shown
-    /// as the server wrote it, and `24:00`, the end of a day, as midnight.
+    /// The text of a value of an item a card creates, or nil when there is none to show, as for relations, members and
+    /// files, which are no values of such an item. A day or a time that cannot be read is shown as the server wrote it,
+    /// and `24:00`, the end of a day, as midnight.
     static func text(for content: FieldContent, locale: Locale = .current) -> String? {
         switch content {
-        case .empty: nil
+        case .empty, .targets, .members, .blob: nil
         case .text(let text), .link(let text): text
         case .number(let number): number.formatted(.number.locale(locale))
         case .flag(let isOn): isOn ? String(localized: "inbox.destination.flag.on", bundle: .module) : nil
         case .day(let iso): day(iso, locale: locale) ?? iso
         case .clock(let clock): time(clock == "24:00" ? "00:00" : clock, locale: locale) ?? clock
         case .choices(let options): options.map(\.label).joined(separator: ", ")
-        case .targets(let targets): targets.map(\.title).joined(separator: ", ")
-        case .members(let members): members.map(\.name).joined(separator: ", ")
-        case .blob(_, let filename, _, _): filename
         }
     }
 
