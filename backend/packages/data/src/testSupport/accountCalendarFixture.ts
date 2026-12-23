@@ -3,7 +3,9 @@ import { z } from "zod";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runInTenant } from "@alldots/shared";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
+import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
+import { handleCalendarBoundEventReplyTask } from "../calendar/sync/boundEventReplyJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
@@ -140,3 +142,34 @@ export async function syncAccountCalendars(
   await runAccountSyncPass(pool, tenantId, accountId, fake);
   return accountId;
 }
+
+/** The personal Event of the tenant's synced remote event. */
+export async function syncedEventId(adminPool: Pool, tenantId: string, remoteId: string): Promise<string> {
+  const { rows } = await adminPool.query(
+    "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+    [tenantId, remoteId],
+  );
+  return z.object({ id: z.uuid() }).parse(rows[0]).id;
+}
+
+/** Attaches the user's synced remote event to the space, as the request does; answers the space Event. */
+export async function attachSyncedEvent(
+  adminPool: Pool,
+  pool: Pool,
+  person: { tenantId: string; userId: string },
+  remoteId: string,
+  spaceId: string,
+): Promise<string> {
+  const attached = await attachEventToSpace(pool, {
+    userId: person.userId,
+    eventId: await syncedEventId(adminPool, person.tenantId, remoteId),
+    spaceId,
+    projectId: null,
+    privateDetails: false,
+  });
+  return attached.eventId;
+}
+
+/** The `calendarBoundEventReply` job as the worker runs it in the tenant, against the fake provider. */
+export const runBoundEventReply = (pool: Pool, tenantId: string, payload: unknown, fake: FakeCalendarProvider) =>
+  runInTenant(tenantId, () => handleCalendarBoundEventReplyTask(pool, payload, { adapters: fake.registry() }));
