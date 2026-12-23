@@ -18,8 +18,11 @@ final class MacWindowsTests: XCTestCase {
     func testAWindowIsCalledByItsPageAndByTheAppOnceThePersonSignedOut() async throws {
         let (windows, window) = try await open()
         let page = try XCTUnwrap(windows.active?.pageContext)
-        page.describe(title: "Private event", icon: nil)
-        try await eventually { window.title == "Private event" }
+        try await eventually {
+            // The page tells its own name once it is on screen, which may be after the first try.
+            page.describe(title: "Private event", icon: nil)
+            return window.title == "Private event"
+        }
         session.publish(.signedOut)
         try await eventually { windows.active == nil }
         XCTAssertEqual(window.title, "Alldots")
