@@ -12,18 +12,14 @@ struct CalendarsPage: View {
     // MARK: - Dependencies
     @StateObject private var store: CalendarListStore
     private let sync: SyncStatusStore
+    private let told: ToldRefusals
     @Environment(\.macNavigator)
     private var navigator
-    @StateObject private var writes = CalendarWrites()
-    /// The calendar whose settings are open, as the list last had it. Only the person closes them: the shared model
-    /// forgets a new calendar once the server gives it an id of its own.
-    @State private var detail: CalendarRow?
-    /// The calendars there were when the person added one.
-    @State private var beforeAdding: Set<String>?
 
     // MARK: - Init
-    init(models: any ScreenModelFactory, sync: SyncStatusStore) {
+    init(models: any ScreenModelFactory, sync: SyncStatusStore, told: ToldRefusals) {
         self.sync = sync
+        self.told = told
         _store = StateObject(wrappedValue: ScreenStore(models.makeCalendarList()))
     }
 
@@ -35,17 +31,10 @@ struct CalendarsPage: View {
                 case .openSleep: navigator.open(.sleep())
                 }
             }
-            .onChange(of: store.state.busy) { writes.next(in: store) }
-            .onChange(of: store.state.problem) { writes.next(in: store) }
-            .onChange(of: opened, initial: true) { _, opened in
-                guard let opened else { return }
-                if let detail { writes.replaced(detail.id, with: opened.id) }
-                detail = opened
-            }
             .sheet(isPresented: Binding(get: { detail != nil }, set: { if !$0 { closeDetail() } })) {
                 if let detail {
                     CalendarDetailSheet(
-                        calendar: detail, store: store, sync: sync, send: send, close: closeDetail
+                        calendar: detail, store: store, sync: sync, told: told, send: send, close: closeDetail
                     )
                 }
             }
@@ -54,7 +43,6 @@ struct CalendarsPage: View {
             ) {
                 store.send(.dismissProblem)
             }
-            .onDisappear { writes.finish(in: store) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacSettingsIdentifiers.calendars)
     }
@@ -119,24 +107,16 @@ private extension CalendarsPage {
     func rows(_ group: CalendarGroup) -> [CalendarRow] { store.state.calendars.filter { $0.group == group } }
 
     /// Adds a calendar with a default name; the shared model opens its settings once it exists.
-    func add() {
-        beforeAdding = Set(store.state.calendars.map(\.id))
-        store.write(.add(name: String(localized: "calendars.add.defaultName", bundle: .module)))
-    }
+    func add() { send(.add(name: String(localized: "calendars.add.defaultName", bundle: .module))) }
 
-    func closeDetail() {
-        detail = nil
-        beforeAdding = nil
-        store.send(.closeDetail)
-    }
+    func closeDetail() { store.send(.closeDetail) }
 
-    func send(_ action: CalendarListAction) { writes.send(action, to: store) }
+    /// Sends a change. The shared model writes one after another and is busy until the last one is written.
+    func send(_ action: CalendarListAction) { store.send(action, keepingWhile: \.busy) }
 
-    /// The row whose settings to show; nil while the list lacks it.
-    var opened: CalendarRow? {
-        CalendarRow.opened(
-            store.state.detailId ?? detail?.id, in: store.state.calendars, beforeAdding: beforeAdding
-        )
+    /// The calendar whose settings are open.
+    var detail: CalendarRow? {
+        store.state.detailId.flatMap { id in store.state.calendars.first { $0.id == id } }
     }
 }
 
@@ -238,5 +218,6 @@ private struct CalendarSettingsRow: View {
             accounts: [CalendarAccountSection(id: "m1", name: "Gmail", provider: "gmail", status: .ok)]
         ))
     }
-    return CalendarsPage(models: models, sync: ScreenStore(models.makeSyncStatus())).frame(width: 600, height: 520)
+    return CalendarsPage(models: models, sync: ScreenStore(models.makeSyncStatus()), told: ToldRefusals())
+        .frame(width: 600, height: 520)
 }

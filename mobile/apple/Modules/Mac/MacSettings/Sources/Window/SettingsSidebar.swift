@@ -41,7 +41,8 @@ struct SettingsSidebar: View {
             switch press.key {
             case .upArrow: move(-1)
             case .downArrow: move(1)
-            default: return false
+            case .leftArrow, .rightArrow, .return, .escape, .space, .tab, .delete, .home, .end, .pageUp, .pageDown,
+                 .character: return false
             }
             return true
         }
@@ -101,7 +102,8 @@ private extension SettingsSidebar {
         let count = switch page {
         case .internetAccounts: profile.figures?.mailAccountsNeedingReauth ?? 0
         case .semp: profile.figures?.problemCount ?? 0
-        default: 0
+        case .profile, .internetAccount, .calendars, .notifications, .appearance, .modules, .devices, .aiUsage,
+             .appBlocking, .trash, .about: 0
         }
         if count > 0 {
             Text(count, format: .number)

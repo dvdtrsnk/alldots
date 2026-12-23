@@ -41,7 +41,7 @@ struct InternetAccountPage: View {
             .confirmationDialog(
                 Text(verbatim: offTitle), isPresented: confirmsOff, titleVisibility: .visible
             ) {
-                Button(role: .destructive) { store.write(.confirmServiceOff) } label: {
+                Button(role: .destructive) { store.send(.confirmServiceOff, keepingWhile: \.saving) } label: {
                     Text("internetAccount.off.confirm", bundle: .module)
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.accountConfirmOff)
@@ -53,7 +53,9 @@ struct InternetAccountPage: View {
                 Text("internetAccount.remove.title", bundle: .module), isPresented: confirmsRemoval,
                 titleVisibility: .visible
             ) {
-                Button(role: .destructive) { store.write(.confirmRemoval) } label: {
+                Button(role: .destructive) {
+                    store.send(.confirmRemoval, keepingWhile: { $0.removal == .removing })
+                } label: {
                     Text("internetAccount.remove.confirm", bundle: .module)
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.accountConfirmRemove)
@@ -118,7 +120,9 @@ private extension InternetAccountPage {
                 }
             }
             .padding(.vertical, 4)
-            CommittedTextField("internetAccount.name", stored: account.name) { store.write(.rename($0)) }
+            CommittedTextField("internetAccount.name", stored: account.name) {
+                store.send(.rename($0), keepingWhile: \.saving)
+            }
                 .accessibilityIdentifier(MacSettingsIdentifiers.accountName)
         }
     }
@@ -151,7 +155,9 @@ private extension InternetAccountPage {
             calendarNotice(account)
             if account.calendarsEnabled {
                 LabeledContent {
-                    Button { store.write(.syncNow) } label: { Text("internetAccount.syncNow.short", bundle: .module) }
+                    Button { store.send(.syncNow, keepingWhile: \.syncRequested) } label: {
+                        Text("internetAccount.syncNow.short", bundle: .module)
+                    }
                         .disabled(state.syncRequested)
                         .accessibilityIdentifier(MacSettingsIdentifiers.accountSyncNow)
                 } label: {
@@ -167,7 +173,9 @@ private extension InternetAccountPage {
 
     /// The shared model decides whether the change is written at once or asked first, so the switch only reports it.
     func service(_ service: InternetAccountService, isOn: Bool, status: InternetServiceStatus) -> some View {
-        Toggle(isOn: Binding(get: { isOn }, set: { store.write(.setService(service, enabled: $0)) })) {
+        Toggle(isOn: Binding(
+            get: { isOn }, set: { store.send(.setService(service, enabled: $0), keepingWhile: \.saving) }
+        )) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: service.name)
                 InternetServiceStatusLabel(status: status)
@@ -218,7 +226,10 @@ private extension InternetAccountPage {
                 Stepper(
                     value: Binding(
                         get: { account.connectionLimit },
-                        set: { store.write(.stepConnectionLimit(delta: $0 - account.connectionLimit)) }
+                        set: {
+                            let delta = $0 - account.connectionLimit
+                            store.send(.stepConnectionLimit(delta: delta), keepingWhile: \.saving)
+                        }
                     ),
                     in: account.minConnectionLimit...account.maxConnectionLimit
                 ) {
@@ -261,7 +272,7 @@ private extension InternetAccountPage {
         signIn.show { [store] in
             let outcome = await system.openBrowser(url)
             guard !Task.isCancelled else { return }
-            store.write(.signIn(InternetAccountSignIn(outcome)))
+            store.send(.signIn(InternetAccountSignIn(outcome)), keepingWhile: \.signingIn)
         }
     }
 

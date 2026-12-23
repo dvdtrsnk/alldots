@@ -1,18 +1,6 @@
 import CoreKit
 import Foundation
 
-// MARK: - Opened
-extension CalendarRow {
-
-    /// The row `id` of `rows`, or, when it is gone after a calendar was added to `beforeAdding`, the added one: the
-    /// device gives a new calendar an id until the server answers with the lasting one.
-    static func opened(_ id: String?, in rows: [CalendarRow], beforeAdding: Set<String>?) -> CalendarRow? {
-        guard let id else { return nil }
-        if let row = rows.first(where: { $0.id == id }) { return row }
-        return beforeAdding.flatMap { before in rows.first { $0.group == .own && !before.contains($0.id) } }
-    }
-}
-
 // MARK: - Failure
 extension CalendarListState {
 
@@ -49,7 +37,7 @@ extension CalendarRow {
         case (_, .account) where readOnly:
             String(localized: "calendars.detail.hint.accountReadOnly", bundle: .module)
         case (_, .account): String(localized: "calendars.detail.hint.account", bundle: .module)
-        default: String(localized: "calendars.detail.hint.default", bundle: .module)
+        case (_, .own), (_, .system): String(localized: "calendars.detail.hint.default", bundle: .module)
         }
     }
 }

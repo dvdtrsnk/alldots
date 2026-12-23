@@ -45,6 +45,19 @@ final class SettingsPagesLogicTests: XCTestCase {
         XCTAssertEqual(TrashEntry.entries(of: state).map(\.id), ["d"])
     }
 
+    func testTheArrowsGoIntoTheTrashOfTheSettingsWindowAndBack() {
+        var cursor = MacListCursor<String>()
+        let press = { (key: MacKeyPress) in TrashList.crosses(key, cursor: &cursor, ids: ["a", "b"]) }
+        XCTAssertFalse(press(MacKeyPress(.leftArrow)))
+        XCTAssertFalse(press(MacKeyPress(.rightArrow, isCommand: true)))
+        XCTAssertTrue(press(MacKeyPress(.rightArrow)))
+        XCTAssertEqual(cursor.selected, ["a"])
+        XCTAssertFalse(press(MacKeyPress(.rightArrow)))
+        XCTAssertTrue(press(MacKeyPress(.leftArrow)))
+        XCTAssertEqual(cursor.selected, [])
+        XCTAssertFalse(TrashList.crosses(MacKeyPress(.rightArrow), cursor: &cursor, ids: []))
+    }
+
     // MARK: - Names
     func testANameIsWrittenOnceItChangedAndNeverEmpty() {
         let cases: [(typed: String, change: CommittedTextField.Change?)] = [
@@ -56,18 +69,6 @@ final class SettingsPagesLogicTests: XCTestCase {
     }
 
     // MARK: - Calendars
-    func testTheSettingsFollowANewCalendarToTheIdTheServerGivesIt() {
-        let work = CalendarRow(id: "work", name: "Work", color: "#007AFF")
-        let holidays = CalendarRow(id: "h", name: "Holidays", color: "#007AFF", group: .subscription)
-        let added = CalendarRow(id: "lasting", name: "New", color: "#FF3B30")
-        let rows = [work, holidays, added]
-        XCTAssertEqual(CalendarRow.opened("work", in: rows, beforeAdding: ["work"]), work)
-        XCTAssertEqual(CalendarRow.opened("temporary", in: rows, beforeAdding: ["work"]), added)
-        XCTAssertNil(CalendarRow.opened("temporary", in: rows, beforeAdding: nil))
-        XCTAssertNil(CalendarRow.opened("temporary", in: [work, holidays], beforeAdding: ["work"]))
-        XCTAssertNil(CalendarRow.opened(nil, in: rows, beforeAdding: ["work"]))
-    }
-
     func testDeletingACalendarSaysWhoIsToldAboutIt() {
         let words = { CalendarImpact(calendarId: "c", eventCount: $0, recipientCount: $1, cancellationCount: $2).words }
         XCTAssertEqual(words(0, 0, 0), "The calendar is empty; nothing else is deleted.")
@@ -78,39 +79,30 @@ final class SettingsPagesLogicTests: XCTestCase {
     // MARK: - Refusals
     func testARefusalIsToldOnceAndNotWhenAnotherOneIsDiscarded() {
         let change = { RefusedChange(id: $0, title: nil, kind: .changed, reason: .rejected) }
-        XCTAssertEqual(RefusalAlert.newRefusal(in: [change("a"), change("b")], after: [change("a")])?.id, "b")
-        XCTAssertNil(RefusalAlert.newRefusal(in: [change("a")], after: [change("a"), change("b")]))
-        XCTAssertNil(RefusalAlert.newRefusal(in: [], after: [change("a")]))
+        let told = ToldRefusals()
+        XCTAssertNil(told.next(in: [change("a")]), "refused before the window opened")
+        XCTAssertEqual(told.next(in: [change("a"), change("b")])?.id, "b")
+        XCTAssertNil(told.next(in: [change("a"), change("b")]))
+        XCTAssertNil(told.next(in: [change("b")]))
+        // Two came while another window was in front; the first was discarded there.
+        XCTAssertEqual(told.next(in: [change("b"), change("d")])?.id, "d")
+        XCTAssertTrue(ToldRefusals.hasNew(in: [change("a"), change("b")], after: [change("a")]))
+        XCTAssertFalse(ToldRefusals.hasNew(in: [change("a")], after: [change("a"), change("b")]))
     }
 
     // MARK: - Writes
-    func testCalendarChangesWaitForTheOneBeforeAndForARefusalToBeSeen() {
-        let model = ScriptedCalendarListScreenModel(state: CalendarListState(phase: .content, busy: true))
-        let store = ScreenStore(model)
-        let writes = CalendarWrites()
-        writes.send(.change(.rename(calendarId: "temporary", name: "Work")), to: store)
-        writes.send(.requestDelete(calendarId: "temporary"), to: store)
-        XCTAssertEqual(model.actions, [])
-        model.publish(CalendarListState(phase: .content, problem: true))
-        writes.next(in: store)
-        XCTAssertEqual(model.actions, [])
-        writes.replaced("temporary", with: "lasting")
-        model.publish(CalendarListState(phase: .content))
-        writes.next(in: store)
-        XCTAssertEqual(model.actions, [
-            .change(.rename(calendarId: "lasting", name: "Work")), .requestDelete(calendarId: "lasting")
-        ])
-    }
-
-    func testAWriteOutlivesThePageThatMadeIt() async {
-        var model: ScriptedDevicesScreenModel? = ScriptedDevicesScreenModel(state: DevicesState())
+    func testAWriteOutlivesThePageThatMadeItUntilItIsWritten() async throws {
+        var model: ScriptedDevicesScreenModel? = ScriptedDevicesScreenModel(state: DevicesState(working: true))
         weak var held = model
         do {
-            let store = ScreenStore(model ?? ScriptedDevicesScreenModel(state: DevicesState()))
-            store.write(.confirm)
+            let store = ScreenStore(try XCTUnwrap(model))
+            store.send(.confirm, keepingWhile: \.working)
         }
         model = nil
         await Task.yield()
         XCTAssertEqual(held?.actions, [.confirm])
+        held?.publish(DevicesState())
+        for _ in 0..<100 where held != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(held)
     }
 }

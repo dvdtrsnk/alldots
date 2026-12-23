@@ -1,4 +1,3 @@
-import CoreKit
 import Foundation
 
 /// The copy of the area with values put into it.

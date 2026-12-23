@@ -111,7 +111,8 @@ struct SystemSignIn {
     }
 }
 
-/// The sign-in sheet a view shows, one at a time: a newer one replaces it and it goes with the view.
+/// The sign-in sheet a view shows, one at a time: a newer one replaces it and it goes with the view that owns it,
+/// which owns the model waiting for the outcome too.
 @MainActor
 final class ShownSignIn: ObservableObject {
 

@@ -24,7 +24,7 @@ struct DevicesPage: View {
                 isPresented: Binding(get: { store.state.confirm != nil }, set: { if !$0 { store.send(.cancel) } }),
                 titleVisibility: .visible
             ) {
-                Button(role: .destructive) { store.write(.confirm) } label: {
+                Button(role: .destructive) { store.send(.confirm, keepingWhile: \.working) } label: {
                     Text("devices.signOut", bundle: .module)
                 }
                 .accessibilityIdentifier(MacSettingsIdentifiers.devicesConfirm)

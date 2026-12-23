@@ -5514,13 +5514,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "min audia"
+            "value" : "%@ min audia"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "min of audio"
+            "value" : "%@ min of audio"
           }
         }
       }
@@ -5610,13 +5610,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "tokenů"
+            "value" : "%@ tokenů"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "tokens"
+            "value" : "%@ tokens"
           }
         }
       }

@@ -19,8 +19,11 @@ public struct MacSettingsView: View {
     /// The internet accounts, kept while the window is open: the older mail of an account just added is indexed from
     /// here for as long as the model lives.
     @StateObject private var accounts: InternetAccountsStore
+    /// The browser of a sign-in of `accounts`, which waits for its outcome as long as it lives.
+    @StateObject private var signIn = ShownSignIn()
     /// The changes the server refused after the device had shown them as made.
     @StateObject private var sync: SyncStatusStore
+    @StateObject private var told: ToldRefusals
     @State private var moduleFailure: Failed?
     /// How many times a refusal came, which makes the page that shows the refused value read the stored one.
     @State private var refusals = 0
@@ -33,6 +36,7 @@ public struct MacSettingsView: View {
         _profile = StateObject(wrappedValue: ScreenStore(models.makeProfile()))
         _accounts = StateObject(wrappedValue: ScreenStore(models.makeInternetAccounts()))
         _sync = StateObject(wrappedValue: ScreenStore(models.makeSyncStatus()))
+        _told = StateObject(wrappedValue: ToldRefusals())
         _modules = StateObject(wrappedValue: ScreenStore(models.makeAppModulesSettings()))
     }
 
@@ -63,9 +67,9 @@ public struct MacSettingsView: View {
         }
         .observing(sync)
         .onChange(of: sync.state.refused) { old, new in
-            if RefusalAlert.newRefusal(in: new, after: old) != nil { refusals += 1 }
+            if ToldRefusals.hasNew(in: new, after: old) { refusals += 1 }
         }
-        .modifier(RefusalAlert(sync: sync))
+        .modifier(RefusalAlert(sync: sync, told: told))
         .settingsFailure("profile.failed.title", moduleFailure) { moduleFailure = nil }
         .settingsFailure("profile.failed.title", profile.state.writeFailure) { profile.send(.dismissFailure) }
         .accessibilityElement(children: .contain)
@@ -112,9 +116,9 @@ private extension MacSettingsView {
     @ViewBuilder var page: some View {
         switch selection {
         case .profile: ProfilePage(store: profile) { selection = $0 }
-        case .internetAccounts: InternetAccountsPage(store: accounts) { selection = $0 }
+        case .internetAccounts: InternetAccountsPage(store: accounts, signIn: signIn) { selection = $0 }
         case .internetAccount(let id): InternetAccountPage(accountId: id, models: models) { selection = $0 }
-        case .calendars: CalendarsPage(models: models, sync: sync)
+        case .calendars: CalendarsPage(models: models, sync: sync, told: told)
         case .notifications: NotificationsPage(models: models).id(refusals)
         case .appearance: AppearancePage()
         case .modules: ModulesPage(store: modules) { selection = $0 }

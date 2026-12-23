@@ -50,12 +50,11 @@ enum UsageFormat {
     static func amount(of model: UsageModelItem, locale: Locale = .current) -> String? {
         var parts: [String] = []
         if let input = model.inputTokens, let output = model.outputTokens {
-            parts.append(tokens(input + output, locale: locale) + " " + String(localized: "usage.tokens",
-                                                                               bundle: .module))
+            parts.append(SettingsWords.text("usage.tokens", tokens(input + output, locale: locale)))
         }
         if let seconds = model.audioSeconds {
             let minutes = (seconds / 60).formatted(.number.precision(.fractionLength(0)).locale(locale))
-            parts.append(minutes + " " + String(localized: "usage.minutes", bundle: .module))
+            parts.append(SettingsWords.text("usage.minutes", minutes))
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

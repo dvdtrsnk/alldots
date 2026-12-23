@@ -15,8 +15,9 @@ struct InternetAccountsPage: View {
 
     // MARK: - Dependencies
     @ObservedObject var store: InternetAccountsStore
+    /// The browser of a sign-in, which goes on while another page of the window shows.
+    let signIn: ShownSignIn
     let open: (MacSettingsPage) -> Void
-    @StateObject private var signIn = ShownSignIn()
     @Environment(\.webAuthenticationSession)
     private var webAuthenticationSession
     @Environment(\.authorizationController)
@@ -56,7 +57,7 @@ struct InternetAccountsPage: View {
         signIn.show { [store] in
             let outcome = await system.openBrowser(url)
             guard !Task.isCancelled else { return }
-            store.write(InternetAccountsAction(outcome))
+            store.send(InternetAccountsAction(outcome), keepingWhile: \.signingIn)
         }
     }
 }
@@ -202,5 +203,6 @@ extension InternetAccountsAction {
             accountId: "a1", foldersDone: 2, foldersTotal: 5, messagesUploaded: 1_840
         )
     ))
-    return InternetAccountsPage(store: ScreenStore(model)) { _ in }.frame(width: 600, height: 420)
+    return InternetAccountsPage(store: ScreenStore(model), signIn: ShownSignIn()) { _ in }
+        .frame(width: 600, height: 420)
 }

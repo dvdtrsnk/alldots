@@ -17,7 +17,8 @@ struct TrashPage: View {
 
 /// The things the person deleted, items or databases, kept for 30 days. A row is restored with its own button, and the
 /// rows selected as in any list of the Mac together, with the button above the list, Return or ⌘⌫, Finder's keys for
-/// putting something back.
+/// putting something back. In the Settings window, where the arrows belong to the sidebar, → goes into the list and
+/// ← or Escape back.
 struct TrashList: View {
 
     // MARK: - Dependencies
@@ -100,7 +101,7 @@ private extension TrashList {
     var selection: [String] { cursor.selection(in: rows.map(\.id)) }
 
     func restore(_ ids: [String]) {
-        TrashRestore.actions(ids, in: store.currentState).forEach(store.write)
+        TrashRestore.actions(ids, in: store.currentState).forEach { store.send($0, keepingWhile: \.working) }
         // The list would select the row that takes their place, and a second Return would restore that too.
         if ids == selection { cursor.clear() }
     }
@@ -190,6 +191,11 @@ private extension TrashList {
         .macListKeys(
             $cursor, ids: rows.map(\.id), isEnabled: placement != .window || !selection.isEmpty
         ) { _ in restore(selection) }
+        .onMacKeyDown(isEnabled: placement == .window) { press in
+            // The tabs above the list move with the arrows themselves while they have the keyboard.
+            guard !(NSApp.keyWindow?.firstResponder is NSControl) else { return false }
+            return Self.crosses(press, cursor: &cursor, ids: rows.map(\.id))
+        }
         // The Settings window has no commands of its page in the menu bar.
         .onMacKeyDown { press in
             guard press.key == .delete, press.isCommand, !selection.isEmpty else { return false }
@@ -225,6 +231,24 @@ private extension TrashList {
             .transition(.opacity)
             .accessibilityIdentifier(MacSettingsIdentifiers.trashNotice)
         }
+    }
+}
+
+// MARK: - Keyboard
+extension TrashList {
+
+    /// Goes from the sidebar into the list with →, to its first row, and back with ←, which leaves none selected.
+    static func crosses(_ press: MacKeyPress, cursor: inout MacListCursor<String>, ids: [String]) -> Bool {
+        guard press == MacKeyPress(press.key) else { return false }
+        let isInside = !cursor.selection(in: ids).isEmpty
+        if press.key == .rightArrow, !isInside, let first = ids.first {
+            cursor.select(first)
+        } else if press.key == .leftArrow, isInside {
+            cursor.clear()
+        } else {
+            return false
+        }
+        return true
     }
 }
 

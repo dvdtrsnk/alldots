@@ -10,6 +10,7 @@ struct CalendarDetailSheet: View {
     let calendar: CalendarRow
     @ObservedObject var store: CalendarListStore
     let sync: SyncStatusStore
+    let told: ToldRefusals
     let send: (CalendarListAction) -> Void
     let close: () -> Void
 
@@ -55,8 +56,7 @@ struct CalendarDetailSheet: View {
             presenting: store.state.impact
         ) { _ in
             Button(role: .destructive) {
-                store.write(.confirmDelete)
-                close()
+                send(.confirmDelete)
             } label: {
                 Text("calendars.delete.confirm", bundle: .module)
             }
@@ -66,7 +66,7 @@ struct CalendarDetailSheet: View {
         }
         // The page cannot show them under this sheet.
         .settingsFailure("profile.failed.title", store.state.failedChange) { store.send(.dismissProblem) }
-        .modifier(RefusalAlert(sync: sync))
+        .modifier(RefusalAlert(sync: sync, told: told))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacSettingsIdentifiers.calendarDetail)
     }
