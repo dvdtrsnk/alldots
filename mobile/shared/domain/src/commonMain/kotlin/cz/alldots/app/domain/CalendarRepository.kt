@@ -273,4 +273,10 @@ interface CalendarCatalogRepository {
     suspend fun cancellationImpact(calendarId: String): RepositoryResult<CalendarCancellationImpact>
 
     suspend fun delete(calendarId: String): RepositoryResult<Unit>
+
+    /**
+     * The id the calendar [id] has now. One added without a connection has an id of this device until the server
+     * created it, and is listed under the server's id from then on.
+     */
+    suspend fun lastingId(id: String): String = id
 }

@@ -130,7 +130,8 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
  * alarms. [serverEnvironments] keeps which deployment the sign-in goes to (the user defaults on Apple); the default is
  * production, forgotten with the process. [previewServerUrl] gives the address of a preview build's backend and is
  * called when a request goes there; with it the sign-in goes there until another deployment is chosen, and without it
- * that deployment is not offered.
+ * that deployment is not offered. With [offersSpaces] off, for an app that has no screens of the shared spaces, no
+ * screen of the personal tenant lists, merges in or offers anything of a space ([offeredSpaces]).
  *
  * The sync socket of the window ([sync]) tells the calendar, invitation and mailbox screens of this SDK, and an
  * open event's or task's Podrobnosti sheet, when the server changed what they show; a change of any other item
@@ -153,6 +154,7 @@ class HomeSDK(
     debugAlarms: DebugAlarms? = null,
     serverEnvironments: ServerEnvironmentStorage = InMemoryServerEnvironmentStorage(),
     previewServerUrl: (() -> String)? = null,
+    offersSpaces: Boolean = true,
 ) {
     private val repository = InMemoryPlaceholderRepository()
     private val offline: OfflineLayer? = dataDirectory?.let(OfflineLayer::shared)
@@ -195,8 +197,10 @@ class HomeSDK(
         )
     private val collectionReads = HttpCollectionReads(auth.api)
 
+    private val spacesRepository = auth.api.offeredSpaces(offersSpaces)
+
     // The schema is asked for each time rather than kept for the session, so a changed zone of the person is seen.
-    private val spaceZones = SpaceZones(HttpSpacesRepository(auth.api)::spaces, collectionReads::refreshSchema)
+    private val spaceZones = SpaceZones(spacesRepository::spaces, collectionReads::refreshSchema)
     private val pageChanges = PageChanges(offline?.pages?.changed ?: emptyFlow())
 
     /** The sync socket of this window and the status of its changes. */
@@ -275,7 +279,6 @@ class HomeSDK(
         )
 
     private val inboxRepository = HttpInboxRepository(auth.api, collectionReads)
-    private val spacesRepository = HttpSpacesRepository(auth.api)
 
     /** The Inbox screen: the stack of cards the person approves, edits or discards. */
     val inbox: InboxSDK =
@@ -409,7 +412,7 @@ class HomeSDK(
         calendarChanges,
         work.details,
         undo,
-        HttpSpacesRepository(auth.api),
+        spacesRepository,
         spaceZones,
         { spaceId -> space(spaceId).calendars },
         auth.api.lostSpaces,

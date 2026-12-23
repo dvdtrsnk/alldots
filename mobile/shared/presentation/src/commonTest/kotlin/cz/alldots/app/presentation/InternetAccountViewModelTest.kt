@@ -146,7 +146,9 @@ class InternetAccountViewModelTest : MainDispatcherTest() {
             vm.onAction(InternetAccountAction.Rename("Gmail"))
             vm.onAction(InternetAccountAction.Rename(" Osobní "))
             assertEquals("Osobní", vm.state.value.account?.name)
+            assertTrue(vm.state.value.saving)
             runCurrent()
+            assertFalse(vm.state.value.saving)
             assertEquals(listOf("m1" to "Osobní"), boxes.rename.asked)
             assertFalse(vm.state.value.actionFailed)
             vm.close()
@@ -235,6 +237,7 @@ class InternetAccountViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(listOf("m1"), boxes.remove.asked)
         assertEquals(listOf<InternetAccountEffect>(InternetAccountEffect.Removed), effects)
+        assertEquals(InternetAccountRemovalPhase.IDLE, vm.state.value.removal)
         vm.close()
     }
 
@@ -368,8 +371,10 @@ class InternetAccountViewModelTest : MainDispatcherTest() {
         assertEquals(5, vm.state.value.account?.syncedMessageCount)
         assertEquals(true, vm.state.value.account?.calendarsEnabled)
         assertEquals(InternetServiceStatus.PENDING, vm.state.value.account?.calendars)
+        assertTrue(vm.state.value.saving)
         write.complete(RepositoryResult.Content(Unit))
         runCurrent()
+        assertFalse(vm.state.value.saving)
         assertEquals(InternetServiceStatus.OK, vm.state.value.account?.calendars)
         vm.close()
     }

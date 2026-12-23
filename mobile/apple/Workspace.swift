@@ -2,11 +2,13 @@ import ProjectDescription
 import ProjectDescriptionHelpers
 
 let app = ProjectConfiguration.appName
+let macApp = ProjectConfiguration.macAppTarget
 
 let workspace = Workspace(
     name: app,
     projects: [
         "Projects/App",
+        "Projects/MacApp",
         "Modules/Core/CoreKit",
         "Modules/Core/Dependencies",
         "Modules/Core/DesignSystem",
@@ -26,6 +28,10 @@ let workspace = Workspace(
         "Modules/Features/Sleep",
         "Modules/Features/Spaces",
         "Modules/Features/Tasks",
+        "Modules/Mac/MacKit",
+        "Modules/Mac/MacShell",
+        "Modules/Mac/MacNotes",
+        "Modules/Mac/MacSettings",
     ],
     schemes: [
         .scheme(
@@ -62,8 +68,28 @@ let workspace = Workspace(
             runAction: .runAction(configuration: .debug),
             archiveAction: .archiveAction(configuration: .release)
         ),
-        // The app's XCUITest bundle, on an iOS simulator only (see AlldotsUITests in Projects/App/Project.swift), so
-        // the tests of the scheme above keep running on macOS without the Accessibility permission.
+        // The Mac app with the tests of its modules and of the core modules it shares with the scheme above.
+        .scheme(
+            name: macApp,
+            shared: true,
+            buildAction: .buildAction(targets: [.project(path: "Projects/MacApp", target: macApp)]),
+            testAction: .targets(
+                [
+                    .testableTarget(target: .project(path: "Modules/Core/CoreKit", target: "CoreKitTests")),
+                    .testableTarget(target: .project(path: "Modules/Core/DesignSystem", target: "DesignSystemTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacKit", target: "MacKitTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacShell", target: "MacShellTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacNotes", target: "MacNotesTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacSettings", target: "MacSettingsTests")),
+                    .testableTarget(target: .project(path: "Projects/MacApp", target: "\(macApp)Tests")),
+                ],
+                options: .options(language: "en", region: "US")
+            ),
+            runAction: .runAction(configuration: .debug),
+            archiveAction: .archiveAction(configuration: .release)
+        ),
+        // The app's XCUITest bundle, on an iOS simulator only (see AlldotsUITests in Projects/App/Project.swift), in
+        // a scheme of its own because it needs a booted simulator.
         .scheme(
             name: "\(app)UITests",
             shared: true,

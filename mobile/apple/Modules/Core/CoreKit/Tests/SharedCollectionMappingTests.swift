@@ -124,7 +124,8 @@ final class SharedCollectionMappingTests: XCTestCase {
                     childCount: 1,
                     expanded: true,
                     dimmed: true,
-                    hasParent: false
+                    hasParent: false,
+                    closed: false
                 ),
                 ProjectTreeRow(
                     row: CollectionRow(
@@ -134,7 +135,8 @@ final class SharedCollectionMappingTests: XCTestCase {
                     childCount: 0,
                     expanded: false,
                     dimmed: false,
-                    hasParent: true
+                    hasParent: true,
+                    closed: true
                 )
             ]
         )
@@ -300,7 +302,8 @@ private extension SharedCollectionMappingTests {
                     childCount: 1,
                     expanded: true,
                     dimmed: true,
-                    hasParent: false
+                    hasParent: false,
+                    closed: false
                 ),
                 SharedSDK.ProjectTreeRow(
                     row: treeRow("b", "Child project"),
@@ -308,7 +311,8 @@ private extension SharedCollectionMappingTests {
                     childCount: 0,
                     expanded: false,
                     dimmed: false,
-                    hasParent: true
+                    hasParent: true,
+                    closed: true
                 )
             ]
         )

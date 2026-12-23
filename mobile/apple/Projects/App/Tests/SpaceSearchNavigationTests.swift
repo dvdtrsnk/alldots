@@ -21,8 +21,7 @@ final class SpaceSearchNavigationTests: XCTestCase {
                 itemId: id,
                 threadId: nil,
                 databaseKey: type == .contact ? "people" : nil,
-                journalType: nil,
-                journalPeriod: nil,
+                journalPage: nil,
                 spaceId: space
             )
         }
@@ -69,8 +68,7 @@ final class SpaceSearchNavigationTests: XCTestCase {
                 itemId: "t1",
                 threadId: nil,
                 databaseKey: "tasks",
-                journalType: nil,
-                journalPeriod: nil,
+                journalPage: nil,
                 spaceId: "s1"
             )
         )

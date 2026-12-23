@@ -1,6 +1,6 @@
 ---
 name: mobile-navigation
-description: "Who navigates in the mobile apps and how - a shared ViewModel only emits an effect, the feature maps it to a router it declares, and the app implements the router and owns every tab, stack and sheet: on Android through type-safe routes and the SceneNavigation queue that runs each command once across recreation and process death, on iOS and macOS through NavigationContext and one NavigatorUI stack per tab. Load this BEFORE adding or changing a route, router, tab, sheet, back behaviour or navigation command. Triggers on: any *Router or *Routing, router::handle, route(_:), SceneNavigation, NavigationCommand, QueuedNavigation, acknowledge(, AppSceneState, AppRoutes, DetailRoute, toRoute, launchSingleTop, NavHost, NavHostController, navigate(, popBackStack, BackHandler, AboutSheet, AppTab, NavigationContext, StackNavigating, AppDestination, ManagedNavigationStack, NavigatorUI, onNavigationProvidedView, navigationRoot, a deep link, onOpenURL, onContinueUserActivity, a universal link, associated-domains, PasswordResetLink. Skip only when no navigation changes."
+description: "Who navigates in the mobile apps and how - a shared ViewModel only emits an effect, the feature maps it to a router it declares, and the app implements the router and owns every tab, stack and sheet: on Android through type-safe routes and the SceneNavigation queue that runs each command once across recreation and process death, on iPhone and iPad through NavigationContext and one NavigatorUI stack per tab, on the Mac through MacNavigator, which every page calls itself. Load this BEFORE adding or changing a route, router, tab, sheet, back behaviour or navigation command. Triggers on: any *Router or *Routing, router::handle, route(_:), SceneNavigation, NavigationCommand, QueuedNavigation, acknowledge(, AppSceneState, AppRoutes, DetailRoute, toRoute, launchSingleTop, NavHost, NavHostController, navigate(, popBackStack, BackHandler, AboutSheet, AppTab, NavigationContext, StackNavigating, AppDestination, ManagedNavigationStack, NavigatorUI, onNavigationProvidedView, navigationRoot, MacNavigator, MacDestination, MacAreaPages, a deep link, onOpenURL, onContinueUserActivity, a universal link, associated-domains, PasswordResetLink. Skip only when no navigation changes."
 ---
 
 # The app navigates. Features ask. Shared ViewModels only emit effects.
@@ -14,6 +14,11 @@ rule of `mobile/scripts/architecture.mjs` fails an `androidx.navigation` import
 or a `NavController`/`NavHostController` in any Gradle module but `:android:app`
 and in any ViewModel file there, and a NavigatorUI import in any Apple target
 but the app and its tests (`AlldotsTests`) and in any `*ViewModel.swift`.
+
+On Apple the router and NavigatorUI rules below are the iPhone and iPad app's. The
+Mac app has no router protocols and no NavigatorUI: its pages open other pages with
+the environment's `MacNavigator`, and each window owns its own navigation
+(`apple-swiftui` §0, and "The Mac app" in `mobile/docs/architecture.md`).
 
 ## 1. The chain of one navigation
 
@@ -219,13 +224,15 @@ the OAuth callback `alldots://oauth`, which the browser sign-in's own session
 catches, and the universal link
 `https://alldots.app/?page=password-reset#token=<token>` (Associated Domains
 `applinks:alldots.app` in the iOS entitlements and in the macOS Release
-entitlements `Alldots-Release.entitlements`; the macOS Debug build, signed ad
-hoc without a profile, claims no domain). `PasswordResetLinks`, a
+entitlements `Projects/MacApp/Entitlements/AlldotsMac-Release.entitlements`; the macOS Debug build, signed ad
+hoc without a profile, claims no domain). In the iPhone and iPad app `PasswordResetLinks`, a
 modifier of `AppScene`, reads `onOpenURL` and `onContinueUserActivity`
 (`NSUserActivityTypeBrowsingWeb`) through the strict `PasswordResetLink`
 parser and opens the Auth feature's "Set a new password" sheet over the
 window; every other URL is ignored, and so is a link while the wake guard
-blocks navigation. Another scheme, domain or path is a new entry point and
+blocks navigation. In the Mac app `MacAppDelegate` hands the link to
+`MacAppComposition.openLink`, through the same parser, and `MacWindows` shows
+`MacPasswordResetView` in the window in front, once the windows are open. Another scheme, domain or path is a new entry point and
 needs its own ADR, with the same strict parsing.
 
 Android has no URL scheme, no `VIEW` intent filter, no `deepLink` in a

@@ -56,17 +56,14 @@ private extension SearchViewModel {
 
     func route(_ effect: SearchEffect) {
         switch effect {
-        case .openResult(
-            let type, let itemId, let threadId, let databaseKey, let journalType, let journalPeriod, let spaceId
-        ):
+        case .openResult(let type, let itemId, let threadId, let databaseKey, let journalPage, let spaceId):
             router.showSearchResult(
                 SearchResultLink(
                     type: type,
                     itemId: itemId,
                     threadId: threadId,
                     databaseKey: databaseKey,
-                    journalType: journalType,
-                    journalPeriod: journalPeriod,
+                    journalPage: journalPage,
                     spaceId: spaceId
                 )
             )

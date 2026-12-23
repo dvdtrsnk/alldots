@@ -276,6 +276,113 @@ class CalendarListViewModelTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `changes made while one is written wait for it and are written in their order`() = runTest(dispatcher) {
+        val vm = loaded()
+        val gate = CompletableDeferred<Unit>()
+        catalog.writeGate = gate
+        act(vm, CalendarListAction.Change.Rename("work", "Job"))
+        act(vm, CalendarListAction.Change.SetNotify("work", false))
+        act(vm, CalendarListAction.RequestDelete("work"))
+        assertTrue(vm.state.value.busy)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(
+            listOf("edit work Job null null null", "edit work null null false null", "impact work"),
+            catalog.calls.filter { it != "list" },
+        )
+        act(vm, CalendarListAction.ConfirmDelete)
+        assertTrue("delete work" in catalog.calls)
+        assertFalse(vm.state.value.busy)
+        vm.close()
+    }
+
+    @Test fun `what waits behind a refused change goes on once the problem is dismissed`() = runTest(dispatcher) {
+        val vm = loaded()
+        val gate = CompletableDeferred<Unit>()
+        catalog.writeGate = gate
+        catalog.writeResult = RepositoryResult.Failure(FailureKind.REJECTED)
+        act(vm, CalendarListAction.Change.Rename("work", "Job"))
+        act(vm, CalendarListAction.Change.SetNotify("work", false))
+        gate.complete(Unit)
+        runCurrent()
+        assertTrue(vm.state.value.problem)
+        assertEquals(1, catalog.calls.count { it.startsWith("edit") })
+        catalog.writeResult = RepositoryResult.Content(Unit)
+        act(vm, CalendarListAction.DismissProblem)
+        assertTrue("edit work null null false null" in catalog.calls)
+        assertFalse(vm.state.value.problem)
+        vm.close()
+    }
+
+    @Test fun `a calendar added offline keeps its settings open and its changes when it gets its lasting id`() =
+        runTest(dispatcher) {
+            val vm = loaded()
+            act(vm, CalendarListAction.Add("Trips"))
+            assertEquals("new-cal", vm.state.value.detailId)
+            catalog.calendars = catalog.calendars.map { if (it.id == "new-cal") it.copy(id = "lasting") else it }
+            catalog.lasting["new-cal"] = "lasting"
+            sync.raise(setOf(SyncTopic.CALENDAR))
+            runCurrent()
+            assertEquals("lasting", vm.state.value.detailId)
+            act(vm, CalendarListAction.Change.Rename("new-cal", "Journeys"))
+            act(vm, CalendarListAction.RequestDelete("new-cal"))
+            act(vm, CalendarListAction.ConfirmDelete)
+            assertEquals(
+                listOf("edit lasting Journeys null null null", "impact lasting", "delete lasting"),
+                catalog.calls.filter { it != "list" }.drop(1),
+            )
+            vm.close()
+        }
+
+    @Test fun `each of the calendars added offline keeps its own changes`() = runTest(dispatcher) {
+        val vm = loaded()
+        act(vm, CalendarListAction.Add("Trips"))
+        catalog.calendars = catalog.calendars.map { if (it.id == "new-cal") it.copy(id = "first") else it }
+        act(vm, CalendarListAction.Add("Garden"))
+        catalog.lasting += listOf("first" to "l1", "new-cal" to "l2")
+        catalog.calendars = catalog.calendars.map { it.copy(id = catalog.lasting[it.id] ?: it.id) }.reversed()
+        sync.raise(setOf(SyncTopic.CALENDAR))
+        runCurrent()
+        act(vm, CalendarListAction.Change.Rename("new-cal", "Yard"))
+        assertEquals("edit l2 Yard null null null", catalog.calls.last { it != "list" })
+        vm.close()
+    }
+
+    @Test fun `a change made while a deletion asks what it cancels waits for the answer`() = runTest(dispatcher) {
+        val vm = loaded()
+        val writing = CompletableDeferred<Unit>()
+        val asking = CompletableDeferred<Unit>()
+        catalog.writeGate = writing
+        catalog.impactGate = asking
+        act(vm, CalendarListAction.Change.ToggleHidden("work"))
+        act(vm, CalendarListAction.RequestDelete("work"))
+        act(vm, CalendarListAction.Change.Rename("personal", "Mine"))
+        writing.complete(Unit)
+        runCurrent()
+        sync.raise(setOf(SyncTopic.CALENDAR))
+        runCurrent()
+        assertTrue("impact work" in catalog.calls)
+        assertTrue(catalog.calls.none { "Mine" in it })
+        asking.complete(Unit)
+        runCurrent()
+        assertEquals("work", vm.state.value.impact?.calendarId)
+        assertTrue("edit personal Mine null null null" in catalog.calls)
+        vm.close()
+    }
+
+    @Test fun `an added calendar that is gone does not pass its id to another calendar`() =
+        runTest(dispatcher) {
+            val vm = loaded()
+            act(vm, CalendarListAction.Add("Trips"))
+            catalog.calendars = catalog.calendars.filter { it.id != "new-cal" } + calendarInfo("other")
+            sync.raise(setOf(SyncTopic.CALENDAR))
+            runCurrent()
+            assertNull(vm.state.value.detailId)
+            act(vm, CalendarListAction.Change.Rename("new-cal", "Journeys"))
+            assertTrue(catalog.calls.none { it.startsWith("edit") })
+            vm.close()
+        }
+
     @Test fun `a nameless calendar is not added`() = runTest(dispatcher) {
         val vm = loaded()
         act(vm, CalendarListAction.Add("  "))

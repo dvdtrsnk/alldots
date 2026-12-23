@@ -32,6 +32,8 @@ public protocol UndoModel: AnyObject, Sendable {
     func undo()
     /// Repeats the change that `undo` took back.
     func redo()
+    /// Forgets every change, for a session that ended.
+    func clear()
 }
 
 /// An undo model for previews and tests that records the calls and delivers what the test scripts.
@@ -41,6 +43,7 @@ public final class ScriptedUndoModel: UndoModel {
     // MARK: - Properties
     public private(set) var undoCalls = 0
     public private(set) var redoCalls = 0
+    public private(set) var clearCalls = 0
     private let recorded = EffectQueue<UndoKind>()
     private let failed = EffectQueue<FailureKind>()
 
@@ -64,4 +67,6 @@ public final class ScriptedUndoModel: UndoModel {
     public func undo() { undoCalls += 1 }
 
     public func redo() { redoCalls += 1 }
+
+    public func clear() { clearCalls += 1 }
 }

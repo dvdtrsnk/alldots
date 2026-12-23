@@ -343,4 +343,7 @@ class MergedCalendarCatalogRepository(
         personal.cancellationImpact(calendarId)
 
     override suspend fun delete(calendarId: String): RepositoryResult<Unit> = personal.delete(calendarId)
+
+    /** Only a calendar of the personal tenant is added, so only one has an id of this device for a while. */
+    override suspend fun lastingId(id: String): String = personal.lastingId(id)
 }

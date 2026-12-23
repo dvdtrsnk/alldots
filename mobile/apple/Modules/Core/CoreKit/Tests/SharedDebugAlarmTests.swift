@@ -195,7 +195,8 @@ private extension SharedDebugAlarmTests {
             sleepAlarmLedger: SharedSDK.InMemorySleepAlarmLedger(),
             wakeStorage: DefaultsWakeStorage(defaults: defaults),
             appPreferencesStorage: SharedSDK.InMemoryAppPreferencesStorage(),
-            dataDirectory: nil
+            dataDirectory: nil,
+            offersSpaces: true
         )
         let home = SharedSDK.HomeSDK(
             sessionStorage: SharedSDK.InMemorySessionStorage(),
@@ -209,7 +210,8 @@ private extension SharedDebugAlarmTests {
             sleepAlarms: push.sleepAlarms,
             debugAlarms: push.debugAlarms,
             serverEnvironments: SharedSDK.InMemoryServerEnvironmentStorage(),
-            previewServerUrl: nil
+            previewServerUrl: nil,
+            offersSpaces: true
         )
         return SharedDebugAlarmScreenModel(home.debugAlarmViewModel())
     }

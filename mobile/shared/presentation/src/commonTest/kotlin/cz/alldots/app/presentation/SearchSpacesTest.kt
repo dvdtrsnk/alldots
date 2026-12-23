@@ -86,8 +86,8 @@ class SearchSpacesTest : MainDispatcherTest() {
 
         assertEquals(
             listOf<SearchEffect>(
-                SearchEffect.OpenResult(SearchGroupType.TASK, "f1", null, "tasks", null, null, FAMILY.id),
-                SearchEffect.OpenResult(SearchGroupType.TASK, "p1", null, "tasks", null, null),
+                SearchEffect.OpenResult(SearchGroupType.TASK, "f1", null, "tasks", null, FAMILY.id),
+                SearchEffect.OpenResult(SearchGroupType.TASK, "p1", null, "tasks", null),
             ),
             received,
         )

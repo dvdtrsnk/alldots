@@ -243,6 +243,8 @@ private class ScriptedTenant(
         log += "$owner delete calendar $calendarId"
         return RepositoryResult.Content(Unit)
     }
+
+    override suspend fun lastingId(id: String): String = "$owner lasting $id"
 }
 
 class MergedCalendarsTest {
@@ -264,6 +266,10 @@ class MergedCalendarsTest {
 
     private suspend fun read(): CalendarWindow =
         assertIs<RepositoryResult.Content<CalendarWindow>>(calendar.window(DAY, LATER)).value
+
+    @Test fun `a calendar added without a connection gets the id the personal tenant gave it`() = runTest {
+        assertEquals("personal lasting made", catalog.lastingId("made"))
+    }
 
     @Test fun `the window holds the entries of every tenant in time order each with its tenant`() = runTest {
         own.window = windowOf(

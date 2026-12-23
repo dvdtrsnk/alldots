@@ -122,6 +122,8 @@ public struct InternetAccountState: Equatable, Sendable {
     public var signingIn: Bool
     public var signInFailure: InternetConnectFailure?
     public var passwordSignIn: InternetPasswordSignIn?
+    /// Whether a switch, the name or the connection limit is being written.
+    public var saving: Bool
 
     public init(
         phase: InternetAccountPhase = .loading,
@@ -133,7 +135,8 @@ public struct InternetAccountState: Equatable, Sendable {
         actionFailed: Bool = false,
         signingIn: Bool = false,
         signInFailure: InternetConnectFailure? = nil,
-        passwordSignIn: InternetPasswordSignIn? = nil
+        passwordSignIn: InternetPasswordSignIn? = nil,
+        saving: Bool = false
     ) {
         self.phase = phase
         self.account = account
@@ -145,6 +148,7 @@ public struct InternetAccountState: Equatable, Sendable {
         self.signingIn = signingIn
         self.signInFailure = signInFailure
         self.passwordSignIn = passwordSignIn
+        self.saving = saving
     }
 }
 

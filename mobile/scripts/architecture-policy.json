@@ -24,6 +24,7 @@
   },
   "apple": {
     "systemModules": ["AVFoundation", "AlarmKit", "AppIntents", "AuthenticationServices", "BackgroundTasks", "Combine", "CoreGraphics", "CoreHaptics", "CoreImage", "Foundation", "ImageIO", "MediaPlayer", "MessageUI", "Network", "Observation", "PDFKit", "PhotosUI", "QuickLook", "Security", "SwiftUI", "Synchronization", "UniformTypeIdentifiers", "UserNotifications", "VideoToolbox", "VisionKit", "XCTest"],
+    "macSystemModules": ["AppKit", "Charts", "QuickLookThumbnailing", "QuickLookUI", "WebKit"],
     "externalModules": ["FactoryKit", "NavigatorUI"],
     "kotlinFrameworkTarget": "CoreKit",
     "targets": {
@@ -70,7 +71,17 @@
       "SpacesFeature": { "project": "Modules/Features/Spaces", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
       "SpacesFeatureTests": { "project": "Modules/Features/Spaces", "sources": "Tests", "allowed": ["SpacesFeature", "CoreKit"] },
       "SempFeature": { "project": "Modules/Features/Semp", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"] },
-      "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] }
+      "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] },
+      "MacKit": { "project": "Modules/Mac/MacKit", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem"], "mac": true },
+      "MacKitTests": { "project": "Modules/Mac/MacKit", "sources": "Tests", "allowed": ["MacKit", "CoreKit"], "mac": true },
+      "MacNotes": { "project": "Modules/Mac/MacNotes", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacNotesTests": { "project": "Modules/Mac/MacNotes", "sources": "Tests", "allowed": ["MacNotes", "CoreKit", "MacKit"], "mac": true },
+      "MacSettings": { "project": "Modules/Mac/MacSettings", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacSettingsTests": { "project": "Modules/Mac/MacSettings", "sources": "Tests", "allowed": ["MacSettings", "CoreKit", "MacKit"], "mac": true },
+      "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true },
+      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacKit", "MacNotes", "MacSettings", "MacShell"], "mac": true },
+      "AlldotsMacTests": { "project": "Projects/MacApp", "sources": "Tests", "allowed": ["AlldotsMac", "CoreKit", "DesignSystem", "MacKit", "MacShell"], "mac": true }
     }
   },
   "viewModels": {
@@ -334,10 +345,8 @@
       "apple": "AuthFeature",
       "keys": [],
       "appleOnly": [
-        "login.subtitle",
         "login.email",
         "login.password",
-        "login.password.placeholder",
         "login.signIn",
         "login.signingIn",
         "login.forgot",
@@ -346,7 +355,6 @@
         "login.error.unauthorized",
         "login.error.unavailable",
         "login.error.unexpected",
-        "login.provider.or",
         "login.provider.continue",
         "login.provider.error.notLinked",
         "login.provider.error.unavailable",
@@ -2827,6 +2835,11 @@
         "newItem.repeatEnd.never",
         "newItem.repeatEnd.onDate"
       ]
-    }
+    },
+    { "android": null, "apple": "AlldotsMac", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacKit", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacNotes", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacSettings", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true }
   ]
 }

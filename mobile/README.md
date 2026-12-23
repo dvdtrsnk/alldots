@@ -3,8 +3,8 @@
 The native Alldots apps. Kotlin Multiplatform shares everything from the screen
 ViewModels down (presentation, domain, data and core), and each platform renders
 those ViewModels with its own UI toolkit: Jetpack Compose on Android, and SwiftUI on
-Apple, where one codebase builds both the iOS/iPadOS app and a native macOS app (not
-Mac Catalyst) from the same targets.
+Apple, where the iOS/iPadOS app and the native macOS app (not Mac Catalyst) are two
+targets with user interfaces of their own and one bundle identifier.
 
 The apps hold placeholder screens only. The Home tab lists the five items of
 `InMemoryPlaceholderRepository` and opens an item's detail; the Settings tab has an
@@ -149,8 +149,8 @@ tuist generate
 `tuist install` fetches the Swift packages pinned in
 `apple/Tuist/Package.resolved`, and `tuist generate` writes the Xcode projects and
 `apple/Alldots.xcworkspace` (all ignored) and opens the workspace (`--no-open`
-skips that). Build, run and test the `Alldots` scheme on an iOS simulator or on
-My Mac; the `AlldotsUITests` scheme runs the XCUITest flows of
+skips that). Build, run and test the `Alldots` scheme on an iOS simulator and the
+`AlldotsMac` scheme on My Mac (see The Mac app below); the `AlldotsUITests` scheme runs the XCUITest flows of
 `apple/Projects/App/UITests/` on an iOS simulator only, because XCUITest on macOS
 needs the Accessibility permission.
 
@@ -160,6 +160,40 @@ configuration into `shared/umbrella/build/xcode-frameworks/`, and the app's "Emb
 the Kotlin framework" phase copies it into the app bundle and signs it when Xcode
 signs the app. A change to the shared Kotlin code therefore reaches Swift on the
 next Xcode build.
+
+### The Mac app
+
+The Mac app is the target `AlldotsMac` (`apple/Projects/MacApp`, `apple/Modules/Mac/*`). In
+Xcode choose the `AlldotsMac` scheme and My Mac, and run. From a shell, after `tuist
+generate --no-open` in `mobile/apple`:
+
+```
+xcodebuild build -workspace Alldots.xcworkspace -scheme AlldotsMac -configuration Debug \
+  -destination 'platform=macOS,arch=arm64' -derivedDataPath ~/Library/Caches/alldots/mac \
+  CODE_SIGN_IDENTITY=-
+open ~/Library/Caches/alldots/mac/Build/Products/Debug/Alldots.app
+```
+
+- Keep the derived data on the internal disk. macOS asks for permission when a sandboxed
+  app starts from an external volume, and the app waits for the answer.
+- Debug signs ad hoc and needs no team. The Mac app has its own container and Keychain
+  items, so it starts signed out; it talks to production unless the build carries a preview.
+- Release is signed by a team, because Associated Domains and Sign in with Apple need a
+  provisioning profile. To build and try Release on one Mac without it, build with
+  `-configuration Release CODE_SIGNING_ALLOWED=NO` and sign the result with the entitlements
+  of the Debug build, from `mobile/apple`:
+
+```
+app=~/Library/Caches/alldots/mac/Build/Products/Release/Alldots.app
+codesign --force --deep --sign - "$app"
+codesign --force --sign - --entitlements Projects/MacApp/Entitlements/AlldotsMac.entitlements "$app"
+```
+
+  Password-reset links and Sign in with Apple do not work in such a copy.
+- Launch arguments that help while trying it: `-AppleLanguages '(cs)' -AppleLocale cs_CZ` for the
+  language, `-appearanceColorScheme dark` for the appearance and, in Debug,
+  `-AlldotsDebugOffline YES` for the app without a connection.
+- Its tests run with `mobile/scripts/mac-tests` ([`docs/verify.md`](docs/verify.md)).
 
 ### Java for Xcode builds
 

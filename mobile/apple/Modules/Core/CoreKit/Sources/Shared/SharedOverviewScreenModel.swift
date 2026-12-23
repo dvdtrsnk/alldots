@@ -65,7 +65,7 @@ extension SharedOverviewScreenModel {
             habitsScheduledToday: Int(state.habitsScheduledToday),
             habitsDoneToday: Int(state.habitsDoneToday),
             projects: state.projects.map {
-                OverviewProject(id: $0.id, name: $0.name, color: $0.color, status: $0.status)
+                OverviewProject(id: $0.id, name: $0.name, color: $0.color, status: $0.status, closed: $0.closed)
             },
             collections: state.collections.map {
                 OverviewCollection(

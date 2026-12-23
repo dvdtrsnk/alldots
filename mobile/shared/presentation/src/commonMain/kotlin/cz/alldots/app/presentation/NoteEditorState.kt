@@ -34,6 +34,8 @@ sealed interface NoteEditorMarker {
 /**
  * One block of the note. A [NoteEditorBlockType.PAGE] block has its subpage's title in [runs] and its [pageId]. A
  * heading with [toggle] and a [NoteEditorBlockType.TOGGLE] block fold the blocks under them with a greater indent.
+ * [isCode] says that the block is code and nothing else, a text block all of whose text has the format: Enter goes on
+ * in it.
  */
 data class NoteEditorBlock(
     val id: String,
@@ -44,6 +46,7 @@ data class NoteEditorBlock(
     val pageId: String?,
     val marker: NoteEditorMarker?,
     val toggle: Boolean = false,
+    val isCode: Boolean = false,
 )
 
 /** Where the cursor goes after an edit: [offset] UTF-16 units into the text of [blockId]. */
@@ -66,7 +69,8 @@ enum class NoteEditorProblem { RELOADED, FAILED }
 /**
  * The note editor. [title] is the page's own title (a subpage's is the text of its block in the parent).
  * [lastEditedAt] is an ISO instant, `null` for a page never written. [caret] with its [caretRequest] (counted up
- * on every move) tells the screen where to put the cursor after an edit; `null` ends editing. [working] is set
+ * on every move) tells the screen where to put the cursor after an edit; `null` ends editing. [caretMark] is the
+ * format of what is typed next at that cursor, for a line just made code. [working] is set
  * while a subpage operation runs. [saving] is set while a change waits to be written. [maxIndent] is the deepest
  * indent a block may have. [canUndo] and [canRedo] say whether [NoteEditorAction.Undo] and [NoteEditorAction.Redo]
  * have an edit of this editor to take back or repeat. [path] leads to a subpage from its outermost item and is empty
@@ -86,6 +90,7 @@ data class NoteEditorState(
     val problemFailure: FailureKind? = null,
     val caret: NoteEditorCaret? = null,
     val caretRequest: Int = 0,
+    val caretMark: NoteEditorMark? = null,
     val maxIndent: Int = NOTE_MAX_INDENT,
     /** The member can only read: the page takes no edit, title change or subpage. */
     val readOnly: Boolean = false,
@@ -118,7 +123,7 @@ sealed interface NoteEditorAction {
      * [appliesPrefix] says that it was not just typed. [from] is the text it was typed in, for an editor that holds
      * typing back for a moment: what reached the block from elsewhere meanwhile is kept beside it. [closesMarkAt] is
      * where the cursor stands when one character was just typed, for an editor in which Markdown around a stretch of
-     * text formats it with its closing mark.
+     * text formats it with its closing mark and three back quotes make an empty text block code.
      */
     data class SetRuns(
         val blockId: String,
@@ -154,6 +159,14 @@ sealed interface NoteEditorAction {
         val start: NoteEditorCaret,
         val end: NoteEditorCaret,
         val blocks: List<NoteEditorBlock> = emptyList(),
+    ) : Arrangement
+
+    /** Moves the text [start]..[end], which [blocks] hold as they were copied, to [target] outside of it. */
+    data class MoveRange(
+        val start: NoteEditorCaret,
+        val end: NoteEditorCaret,
+        val target: NoteEditorCaret,
+        val blocks: List<NoteEditorBlock>,
     ) : Arrangement
 
     /**

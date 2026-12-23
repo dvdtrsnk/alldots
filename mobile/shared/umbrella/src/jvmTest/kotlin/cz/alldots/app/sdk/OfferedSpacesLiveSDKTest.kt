@@ -1,0 +1,155 @@
+package cz.alldots.app.sdk
+
+import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.StoredSession
+import cz.alldots.app.presentation.CalendarListPhase
+import cz.alldots.app.presentation.SearchAction
+import cz.alldots.app.presentation.SearchPhase
+import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
+import io.ktor.server.cio.CIO
+import io.ktor.server.engine.EmbeddedServer
+import io.ktor.server.engine.embeddedServer
+import io.ktor.server.request.path
+import io.ktor.server.response.respond
+import io.ktor.server.response.respondText
+import io.ktor.server.routing.route
+import io.ktor.server.routing.routing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withTimeout
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+private const val OFFERED_WAIT_MILLIS = 10_000L
+private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+private const val FAMILY_PREFIX = "/api/spaces/$FAMILY_SPACE"
+private const val FAMILY_LIST =
+    """{"spaces":[{"id":"$FAMILY_SPACE","role":"editor","timezone":"UTC","name":"Family","locale":"en"}]}"""
+private const val DATABASES = """{"tenant":{"timezone":"UTC","today":"2026-12-10"},"databases":[
+    {"databaseId":"calendars-db","key":"calendars"},{"databaseId":"settings-db","key":"sleepSettings"},
+    {"databaseId":"plans-db","key":"sleepPlans"}]}"""
+private const val SLEEP_OFF = """{"items":[{"id":"sleep","version":"1","properties":{"enabled":false,
+    "showInCalendar":false,"muteSemp":false,"alarmSound":"piano","alarmSnooze":false,"goalMinutes":480,
+    "prepReminder":false,"prepReminderMinutes":30}}],"nextCursor":null}"""
+
+private const val NOTHING_STORED = """{"items":[],"nextCursor":null}"""
+
+private fun searchOf(owner: String) = """{"groups":[{"type":"task","total":1,
+    "items":[{"itemId":"$owner-task","databaseKey":"tasks","title":"Roof"}]}]}"""
+
+private fun timelineOf(owner: String) = """{"timezone":"UTC","today":"2026-12-10",
+    "now":{"date":"2026-12-10","time":"08:00"},"from":"2026-12-01","to":"2026-12-31","items":[{"kind":"task",
+    "id":"$owner-task","title":"Roof","date":"2026-12-12","timeFrom":"10:00","allDay":false,
+    "calendarId":"$owner-calendar","status":"notDone","notifications":true,"readOnly":false,"version":"1"}]}"""
+
+private fun calendarsOf(owner: String) = """{"items":[{"id":"$owner-calendar","version":"1","properties":{
+    "name":"$owner","color":"#007AFF","notify":true,"hidden":false,"isDefault":false,"kind":"own"}}],
+    "nextCursor":null}"""
+
+/** One tenant's answers, whose task and calendar are named after [owner]. */
+private fun tenantAnswer(path: String, owner: String): String? = when (path) {
+    "/api/schema" -> DATABASES
+    "/api/notification-preferences", "/api/badge-counts" -> "{}"
+    "/api/search" -> searchOf(owner)
+    "/api/calendar/timeline" -> timelineOf(owner)
+    "/api/databases/calendars-db/query" -> calendarsOf(owner)
+    "/api/databases/settings-db/query" -> SLEEP_OFF
+    "/api/databases/plans-db/query" -> NOTHING_STORED
+    else -> null
+}
+
+/** The personal tenant and one space on the loopback interface; every path asked is recorded in [asked]. */
+private class TwoTenantServer {
+    val asked = CopyOnWriteArrayList<String>()
+    private val port = ServerSocket(0).use { it.localPort }
+    val url = "http://127.0.0.1:$port"
+    private val server: EmbeddedServer<*, *> = embeddedServer(CIO, port = port, host = "127.0.0.1") {
+        routing {
+            route("{path...}") {
+                handle {
+                    val path = call.request.path()
+                    asked += path
+                    val answer = when {
+                        path == "/api/spaces" -> FAMILY_LIST
+                        path.startsWith(FAMILY_PREFIX) -> tenantAnswer(path.removePrefix(FAMILY_PREFIX), "family")
+                        else -> tenantAnswer(path, "own")
+                    }
+                    if (answer == null) {
+                        call.respond(HttpStatusCode.InternalServerError)
+                    } else {
+                        call.respondText(answer, ContentType.Application.Json)
+                    }
+                }
+            }
+        }
+    }.start(wait = false)
+
+    fun stop() = server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
+}
+
+/** What an app that offers the shared spaces and one that has no screens for them get for a member of a space. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class OfferedSpacesLiveSDKTest {
+    private val server = TwoTenantServer()
+    private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
+
+    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+
+    @AfterTest fun tearDown() {
+        Dispatchers.resetMain()
+        server.stop()
+    }
+
+    private suspend fun foundTasks(offersSpaces: Boolean): List<Pair<String?, String?>> {
+        val search = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces).searchViewModel()
+        search.onAction(SearchAction.QueryChanged("roof"))
+        // The wait for more typing is in the virtual time of the test's main dispatcher; a retry searches at once.
+        search.onAction(SearchAction.Retry)
+        val found = withTimeout(OFFERED_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
+        search.close()
+        return found.groups.flatMap { it.results }.map { it.itemId to it.spaceId }
+    }
+
+    private suspend fun calendars(offersSpaces: Boolean): List<Pair<String, String?>> {
+        val list = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces).calendar.calendarListViewModel()
+        val shown = withTimeout(OFFERED_WAIT_MILLIS) { list.state.first { it.phase == CalendarListPhase.CONTENT } }
+        list.close()
+        return shown.calendars.map { it.id to it.spaceId }
+    }
+
+    private suspend fun reminders(offersSpaces: Boolean): List<Pair<String, String?>>? =
+        DevicePushSDK(sessionStorage = storage, offersSpaces = offersSpaces)
+            .notifications.reminders("2026-12-10T08:00:00Z")?.map { it.itemId to it.spaceId }
+
+    @Test fun `an app with the screens of the spaces is offered what is in them with the space it is in`() =
+        runBlocking<Unit> {
+            assertEquals(listOf("own-task" to null, "family-task" to FAMILY_SPACE), foundTasks(offersSpaces = true))
+            assertEquals(
+                listOf("own-calendar" to null, "family-calendar" to FAMILY_SPACE),
+                calendars(offersSpaces = true),
+            )
+            assertEquals(
+                setOf("own-task" to null, "family-task" to FAMILY_SPACE),
+                reminders(offersSpaces = true)?.toSet(),
+            )
+        }
+
+    @Test fun `an app without the screens of the spaces is offered its own items and reads nothing of a space`() =
+        runBlocking<Unit> {
+            assertEquals(listOf("own-task" to null), foundTasks(offersSpaces = false))
+            assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
+            assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
+            assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
+        }
+}

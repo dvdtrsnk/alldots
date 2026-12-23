@@ -19,7 +19,8 @@ public enum ProjectTreeRefusal: Equatable, Sendable, Hashable {
 /// that the same section shows. `childCount` is the number of projects directly below it that the section shows when
 /// it is open, so 0 means nothing to open; `expanded` is whether they are shown now. A `dimmed` project does not match
 /// the quick filter, the search or the filters, and is shown only because a project below it does; it is always open.
-/// `hasParent` is whether the project lies under another project at all, shown in this section or not.
+/// `hasParent` is whether the project lies under another project at all, shown in this section or not; `closed` is
+/// whether the project is over.
 public struct ProjectTreeRow: Equatable, Sendable, Identifiable {
 
     public let row: CollectionRow
@@ -28,6 +29,7 @@ public struct ProjectTreeRow: Equatable, Sendable, Identifiable {
     public let expanded: Bool
     public let dimmed: Bool
     public let hasParent: Bool
+    public let closed: Bool
 
     public var id: String { row.id }
 
@@ -37,7 +39,8 @@ public struct ProjectTreeRow: Equatable, Sendable, Identifiable {
         childCount: Int,
         expanded: Bool,
         dimmed: Bool,
-        hasParent: Bool = false
+        hasParent: Bool = false,
+        closed: Bool = false
     ) {
         self.row = row
         self.depth = depth
@@ -45,6 +48,7 @@ public struct ProjectTreeRow: Equatable, Sendable, Identifiable {
         self.expanded = expanded
         self.dimmed = dimmed
         self.hasParent = hasParent
+        self.closed = closed
     }
 }
 

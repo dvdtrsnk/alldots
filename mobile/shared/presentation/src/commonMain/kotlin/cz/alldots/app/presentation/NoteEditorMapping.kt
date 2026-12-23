@@ -8,6 +8,7 @@ import cz.alldots.app.domain.note.NoteCaret
 import cz.alldots.app.domain.note.NoteMark
 import cz.alldots.app.domain.note.NoteMarker
 import cz.alldots.app.domain.note.NoteMarkers
+import cz.alldots.app.domain.note.isCode
 
 internal fun NoteEditorRun.toDomain() = InlineRun(
     text = text,
@@ -64,6 +65,7 @@ internal fun List<NoteBlock>.toEditor(): List<NoteEditorBlock> = zip(NoteMarkers
         runs = block.runs.map { it.toEditor() },
         pageId = block.pageId,
         toggle = block.toggle,
+        isCode = block.isCode,
         marker = when (marker) {
             is NoteMarker.Bullet -> NoteEditorMarker.Bullet(marker.level)
             is NoteMarker.Number -> NoteEditorMarker.Number(marker.label)

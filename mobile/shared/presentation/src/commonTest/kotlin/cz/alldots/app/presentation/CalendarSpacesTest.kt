@@ -497,6 +497,68 @@ class CalendarSpacesTest : MainDispatcherTest() {
             vm.close()
         }
 
+    @Test fun `a space lost while a change is written keeps the change and the ones that wait behind it`() =
+        runTest(dispatcher) {
+            val vm = listModel()
+            val gate = CompletableDeferred<Unit>()
+            catalog.writeGate = gate
+            vm.onAction(CalendarListAction.Change.Rename("work", "Job"))
+            vm.onAction(CalendarListAction.Change.SetNotify("work", false))
+            runCurrent()
+            catalog.calendars = catalog.calendars.filterNot { it.tenant == IN_FAMILY }
+
+            lost.tryEmit(FAMILY_ID)
+            runCurrent()
+            assertEquals(listOf("work", "shared-team"), vm.state.value.calendars.map { it.id })
+            assertTrue(vm.state.value.busy)
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(
+                listOf("edit work Job null null null", "edit work null null false null"),
+                catalog.calls.filter { it != "list" },
+            )
+            assertFalse(vm.state.value.busy)
+            vm.close()
+        }
+
+    @Test fun `asking for the list again while a calendar is added still opens the new one`() = runTest(dispatcher) {
+        val vm = listModel()
+        val gate = CompletableDeferred<Unit>()
+        catalog.writeGate = gate
+        vm.onAction(CalendarListAction.Add("Job"))
+        runCurrent()
+
+        vm.onAction(CalendarListAction.Retry)
+        runCurrent()
+        assertTrue(vm.state.value.busy)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals("new-cal", vm.state.value.detailId)
+        assertFalse(vm.state.value.busy)
+        vm.close()
+    }
+
+    @Test fun `a space lost while the list is read after a change does not come back with that read`() =
+        runTest(dispatcher) {
+            val vm = listModel()
+            val gate = CompletableDeferred<Unit>()
+            catalog.readGate = gate
+            vm.onAction(CalendarListAction.Change.Rename("work", "Job"))
+            runCurrent()
+            catalog.calendars = catalog.calendars.filterNot { it.tenant == IN_FAMILY }
+
+            lost.tryEmit(FAMILY_ID)
+            runCurrent()
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(listOf("work", "shared-team"), vm.state.value.calendars.map { it.id })
+            assertFalse(vm.state.value.busy)
+            vm.close()
+        }
+
     @Test fun `a lost space leaves the list`() = runTest(dispatcher) {
         val vm = listModel()
         catalog.calendars = catalog.calendars.filterNot { it.tenant == IN_FAMILY }

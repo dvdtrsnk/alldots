@@ -58,6 +58,7 @@ extension SharedNoteEditorScreenModel {
             problem: NoteEditorProblem(state.problem, failure: state.problemFailure),
             caret: state.caret.map { NoteEditorCaret(blockId: $0.blockId, offset: Int($0.offset)) },
             caretRequest: Int(state.caretRequest),
+            caretMark: state.caretMark.map(NoteEditorMark.init),
             maxIndent: Int(state.maxIndent),
             readOnly: state.readOnly,
             canUndo: state.canUndo,
@@ -128,6 +129,10 @@ private extension SharedNoteEditorScreenModel {
         case .replaceRange(let start, let end, let blocks):
             SharedSDK.NoteEditorActionReplaceRange(
                 start: start.shared, end: end.shared, blocks: blocks.map(\.shared)
+            )
+        case .moveRange(let start, let end, let target, let blocks):
+            SharedSDK.NoteEditorActionMoveRange(
+                start: start.shared, end: end.shared, target: target.shared, blocks: blocks.map(\.shared)
             )
         case .toggleMark(let blockId, let start, let end, let mark):
             SharedSDK.NoteEditorActionToggleMark(
