@@ -55,7 +55,22 @@ enum InboxPreviewData {
         type: .task,
         destination: InboxDestination(
             target: InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: garden),
-            omitted: ["People", "Tags"]
+            omitted: ["People", "Tags"],
+            shared: InboxSharedContent(
+                values: [
+                    InboxSharedValue(key: "description", label: "Description", content: .text("Bring the ladder.")),
+                    InboxSharedValue(key: "timeTo", label: "To", content: .clock("10:00")),
+                    InboxSharedValue(key: "recurrence", label: "Repeats", content: .empty)
+                ],
+                items: [
+                    InboxSharedItem(
+                        name: "Jana",
+                        database: "People",
+                        values: [InboxSharedValue(key: "phone", label: "Phone", content: .text("+420 600 000 000"))]
+                    )
+                ],
+                hasUnnamed: true
+            )
         )
     )
 
