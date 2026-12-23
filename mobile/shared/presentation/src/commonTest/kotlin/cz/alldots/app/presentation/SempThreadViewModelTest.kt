@@ -272,14 +272,15 @@ class SempThreadViewModelTest : MainDispatcherTest() {
             )
             val answers = mutableListOf(waiting, waiting, sempFailure(), waiting, working)
             val chats = FakeSempRepository(messageAnswers = answers)
-            var now = Instant.parse(T2) + 59.seconds
+            // The clock of the device is ahead of the server's.
+            var now = Instant.parse(T2) + 600.seconds
             val vm = thread(chats, now = { now })
             fun notTaken() = vm.state.value.entries.last().notTaken
             runCurrent()
             assertFalse(notTaken())
             advanceTimeBy(1_600)
             assertFalse(notTaken())
-            now += 1.seconds
+            now += 60.seconds
             advanceTimeBy(1_600)
             assertFalse(notTaken(), "the server could not be asked")
             advanceTimeBy(1_600)

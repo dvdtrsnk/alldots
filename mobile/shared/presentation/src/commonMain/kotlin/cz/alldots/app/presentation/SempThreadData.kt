@@ -63,8 +63,10 @@ internal data class SempThreadData(
     val actionFailed: Boolean = false,
     val actionFailure: FailureKind? = null,
     val asking: Boolean = false,
-    /** When the server last told about the thread, which tells how long a reply has waited for its turn. */
+    /** When the server last told about the thread, on the clock of the device. */
     val askedAt: Instant? = null,
+    /** When each reply that waits for its turn was first read, on the same clock as [askedAt]; the server's may differ. */
+    val queuedSince: Map<String, Instant> = emptyMap(),
 ) {
     /** The messages a person sees: the newest page over the older pages already read. */
     val messages: List<SempMessage>
@@ -76,9 +78,8 @@ internal data class SempThreadData(
 
     /** Whether the reply [message] has waited for its turn longer than the chat finds usual. */
     fun isNotTaken(message: SempMessage): Boolean {
-        val since = parseInstant(message.createdAt)
-        return message.status == SempMessageStatus.QUEUED &&
-            askedAt != null && since != null && askedAt - since >= TURN_PATIENCE
+        val since = queuedSince[message.id]
+        return askedAt != null && since != null && askedAt - since >= TURN_PATIENCE
     }
 }
 

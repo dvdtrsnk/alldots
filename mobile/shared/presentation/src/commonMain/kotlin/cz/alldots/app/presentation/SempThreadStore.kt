@@ -4,6 +4,7 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempConversation
+import cz.alldots.app.domain.SempMessageStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -59,6 +60,7 @@ internal class SempThreadLoader(
         val known = store.data.approvals
         val read = reader.approvals(conversation.messages, known)
         currentCoroutineContext().ensureActive()
+        val readAt = now()
         store.change {
             copy(
                 phase = SempThreadPhase.READY,
@@ -66,9 +68,11 @@ internal class SempThreadLoader(
                 type = conversation.thread.kind.toType(),
                 thread = conversation.thread,
                 tickRunning = conversation.thread.activeRunId != null,
+                askedAt = readAt,
+                queuedSince = conversation.messages.filter { it.status == SempMessageStatus.QUEUED }
+                    .associate { it.id to (queuedSince[it.id] ?: readAt) },
                 newest = conversation.messages,
                 olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
-                askedAt = now(),
                 // A decision that moved on during the read is newer than what the read found.
                 approvals = read.mapValues { (id, item) -> approvals[id]?.takeIf { it != known[id] } ?: item },
             )

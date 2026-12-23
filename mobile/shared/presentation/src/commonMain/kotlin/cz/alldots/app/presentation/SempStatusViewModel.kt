@@ -136,11 +136,16 @@ class SempStatusViewModel internal constructor(
                     report = result.value
                     publish()
                 }
-                is RepositoryResult.Failure ->
-                    if (!keepShown) update { it.copy(phase = SempStatusPhase.ERROR, failure = result.kind) }
-                null -> if (!keepShown) update { it.copy(phase = SempStatusPhase.ERROR, failure = null) }
+                is RepositoryResult.Failure -> readFailed(result.kind, keepShown)
+                null -> readFailed(null, keepShown)
             }
         }
+    }
+
+    /** A fix that ended before the read is not busy any more, although its problem is still listed. */
+    private fun readFailed(kind: FailureKind?, keepShown: Boolean) = update {
+        val shown = it.copy(issues = it.issues.map { issue -> issue.copy(busy = issue.id in busy) })
+        if (keepShown) shown else shown.copy(phase = SempStatusPhase.ERROR, failure = kind)
     }
 
     private fun publish() {

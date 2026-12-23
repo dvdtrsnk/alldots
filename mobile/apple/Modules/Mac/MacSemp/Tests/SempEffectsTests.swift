@@ -88,12 +88,12 @@ final class SempEffectsTests: XCTestCase {
     }
 
     // MARK: - Writing
-    func testAWriteThatEndsLetsThePageGoBeforeTheLimit() async throws {
+    func testAWriteKeepsThePageUntilTheStateSaysItIsOverWhateverTheLimit() async throws {
         let run = SempRunState(phase: .ready, retrying: true)
         let model = ScriptedSempRunScreenModel(state: run)
         var store: ScreenStore<SempRunState, SempRunAction, SempRunEffect>? = ScreenStore(model)
         weak var kept = store
-        store?.write(.retryRun, while: \.retrying)
+        store?.write(.retryRun, atMost: .milliseconds(20)) { $0.retrying }
         store = nil
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertNotNil(kept)
@@ -110,7 +110,7 @@ final class SempEffectsTests: XCTestCase {
             let items = [SempApprovalItem(id: "a1", decision: decision)]
             XCTAssertEqual(items.isSendingDecision(on: "a1"), isSending, "\(decision)")
         }
-        XCTAssertTrue([SempApprovalItem]().isSendingDecision(on: "a1"), "another tab does not list it")
+        XCTAssertNil([SempApprovalItem]().isSendingDecision(on: "a1"), "another tab does not list it")
     }
 
     func testAFixOutlivesThePageUntilItsProblemIsGoneOrNotBusyAnyMore() async throws {
