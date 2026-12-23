@@ -66,6 +66,22 @@ final class InboxWorkTests: XCTestCase {
         XCTAssertEqual(makeDesk().writing.draft.text, "")
     }
 
+    func testATextRefusedAfterThePageClosedIsLeftForTheNextInbox() async throws {
+        let desk = makeDesk()
+        let edit = InboxDesk.SourceEdit(itemId: "i", original: "Old", hasAttachments: false)
+        desk.write("Changed", in: edit)
+        desk.end(edit, saving: "Changed")
+        let capture = try XCTUnwrap(captures.last)
+        capture.publish(InboxCaptureState(changing: ["i"]))
+        work.close(desk)
+        try await Task.sleep(for: .seconds(1.5))
+        capture.publish(InboxCaptureState(changeFailure: Failed(kind: .unavailable)))
+        try await eventually { !desk.writing.isEmpty && !desk.isSaving }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(makeDesk().writing.sourceDrafts, ["i": "Changed"])
+        XCTAssertEqual(makeDesk().writing.sourceDrafts, [:], "It is left once")
+    }
+
     // MARK: - Quitting
     func testQuittingSendsAFieldWithoutAsking() async {
         work.confirmsLoss = { XCTFail("Everything was saved"); return false }

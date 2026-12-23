@@ -19,7 +19,7 @@ struct MailToolbar: View {
             button(.forward)
             divider
             button(face.isPutAway ? .restore : .archive)
-            button(.trash).disabled(face.isTrash)
+            button(.trash)
             button(.toggleFlag)
             button(.toggleRead)
             divider

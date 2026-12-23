@@ -337,6 +337,22 @@
         }
       }
     },
+    "mail.compose.file.unreadable" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Přiložit jde jen čitelné soubory."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only files that can be read can be attached."
+          }
+        }
+      }
+    },
     "mail.compose.from" : {
       "localizations" : {
         "cs" : {
@@ -685,6 +701,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "New message to %@"
+          }
+        }
+      }
+    },
+    "mail.compose.body" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Text zprávy"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Message text"
           }
         }
       }
@@ -1357,6 +1389,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Drafts from Semp"
+          }
+        }
+      }
+    },
+    "mail.folders.collapsed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sbaleno"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collapsed"
+          }
+        }
+      }
+    },
+    "mail.folders.expanded" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozbaleno"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Expanded"
           }
         }
       }
@@ -2445,6 +2509,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unread"
+          }
+        }
+      }
+    },
+    "mail.row.attachment" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S přílohou"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Has an attachment"
+          }
+        }
+      }
+    },
+    "mail.row.flagged" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "S vlaječkou"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Flagged"
           }
         }
       }

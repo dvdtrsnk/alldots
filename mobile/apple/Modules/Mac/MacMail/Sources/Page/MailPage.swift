@@ -269,7 +269,6 @@ private extension MailPageContent {
         case .character("a") where press.isCommand: workspace.cursor.selectAll(in: ids)
         case .escape where workspace.cursor.selected.count > 1: workspace.cursor.clear()
         case .return where press.isPlain && workspace.targets.count == 1: perform(.openPage)
-        case .delete where !workspace.targets.isEmpty: perform(.trash)
         case .upArrow, .downArrow, .leftArrow, .rightArrow, .return, .escape, .space, .tab, .delete, .home,
              .end, .pageUp, .pageDown, .character: return command(press)
         }

@@ -110,7 +110,7 @@ private extension MailSignalsPage {
                     }
                 }
             }
-            MailSignalInput(field: field, sharedText: state.input(field)) { store.send($0) }
+            MailSignalInput(field: field, text: store.input(field)) { store.sendNow(.add(field)) }
             if state.invalidField == field {
                 Text(field.invalidMessage, bundle: .module)
                     .font(MacTypography.caption)
@@ -171,20 +171,13 @@ private struct MailSignalChip: View {
     }
 }
 
-/// The field that adds a value to one list of the signals. The text lives in the shared state; the field keeps a copy
-/// while the person types. The shared text arrives a moment after each keystroke, so a shared text the field sent
-/// itself is only acknowledged; any other one (an added value empties the field) replaces the copy.
+/// The field that adds a value to one list of the signals; adding it empties the field.
 private struct MailSignalInput: View {
 
     // MARK: - Dependencies
     let field: MailSignalField
-    let sharedText: String
-    let send: (ProjectMailSignalsAction) -> Void
-
-    // MARK: - State
-    @State private var text = ""
-    /// What the field sent and the shared state has not shown yet, oldest first.
-    @State private var unacknowledged: [String] = []
+    @Binding var text: String
+    let add: () -> Void
 
     // MARK: - Body
     var body: some View {
@@ -195,22 +188,17 @@ private struct MailSignalInput: View {
             .frame(maxWidth: 340)
             .frame(height: 28)
             .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: MacMetrics.Radius.small))
-            .onSubmit { send(.add(field)) }
-            .onAppear { text = sharedText }
-            .onChange(of: text) { _, new in
-                guard new != sharedText else { return }
-                unacknowledged.append(new)
-                send(.editInput(field, text: new))
-            }
-            .onChange(of: sharedText) { _, new in
-                if let sent = unacknowledged.firstIndex(of: new) {
-                    unacknowledged.removeFirst(sent + 1)
-                } else {
-                    unacknowledged = []
-                    text = new
-                }
-            }
+            .onSubmit(add)
             .accessibilityIdentifier(MacMailIdentifiers.signalsInputPrefix + field.identifier)
+    }
+}
+
+// MARK: - Input
+extension MailSignalsStore {
+
+    /// The text being typed for `field`, which lives in the shared state and is there as soon as it is written.
+    func input(_ field: MailSignalField) -> Binding<String> {
+        Binding { self.state.input(field) } set: { self.sendNow(.editInput(field, text: $0)) }
     }
 }
 

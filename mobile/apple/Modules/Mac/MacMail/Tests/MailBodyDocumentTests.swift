@@ -31,7 +31,9 @@ final class MailBodyDocumentTests: XCTestCase {
         ] {
             XCTAssertEqual(MailBodyDocument.foldingQuotes(html), html)
         }
-        XCTAssertTrue(folded("<img src=\"data:a\" /><blockquote>A</blockquote>").contains("<details>"))
+        for image in ["img", "IMG"] {
+            XCTAssertTrue(folded("<\(image) src=\"data:a\" /><blockquote>A</blockquote>").contains("<details>"))
+        }
     }
 
     // MARK: - Text

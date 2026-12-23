@@ -70,10 +70,10 @@ struct MailComposeView: View {
                 }
             } message: { Text("mail.drafts.discard.message", bundle: .module) }
             .fileImporter(isPresented: $picksFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) {
-                if case .success(let urls) = $0 { composition.attach(MailFileReader.files(at: urls)) }
+                composition.attach(filesAt: $0)
             }
             .dropDestination(for: URL.self, action: { urls, _ in
-                composition.attach(MailFileReader.files(at: urls))
+                composition.attach(filesAt: .success(urls))
                 return urls.contains(where: \.isFileURL)
             }, isTargeted: { isDropTarget = $0 })
             .accessibilityElement(children: .contain)
@@ -188,7 +188,7 @@ private extension MailComposeView {
                 ForEach(state.senders) { sender in
                     Text(verbatim: "\(sender.name) \u{2013} \(sender.address)").tag(Optional(sender.mailboxId))
                 }
-            } label: { EmptyView() }
+            } label: { Text("mail.compose.from", bundle: .module) }
                 .labelsHidden()
                 .buttonStyle(.borderless)
                 .tint(.primary)
@@ -269,7 +269,7 @@ private extension MailComposeView {
 
     /// Where the message is on its way, or why it did not go.
     var status: some View {
-        MailComposeStatus(state: state, hasFailedFile: state.attachments.contains { $0.phase == .failed })
+        MailComposeStatus(state: state, missesFile: composition.missesFile)
             .accessibilityIdentifier(MacMailIdentifiers.composeStatus)
     }
 

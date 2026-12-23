@@ -3,6 +3,22 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
+/// The text of the card, over the draft it came from.
+struct MailSempReply {
+
+    // MARK: - Properties
+    var text = ""
+    private var draft: MailSempDraft?
+
+    // MARK: - Methods
+    /// Shows `new`. The draft may change in the editor, or Semp may prepare another one; what the person typed here is
+    /// theirs and stays until the draft is sent or gone.
+    mutating func show(_ new: MailSempDraft?) {
+        if let new, draft == nil || text == draft?.body { text = new.body }
+        draft = new
+    }
+}
+
 /// The reply Semp prepared: its text, which the person may change, and the buttons to open it in the editor or send it.
 /// After the send the card says from which account the message went. The text typed here stays in this view and goes to
 /// the shared ViewModel when it is sent or when the editor is opened.
@@ -13,9 +29,7 @@ struct MailSempDraftCard: View {
     let send: (MailThreadAction) -> Void
 
     // MARK: - State
-    @State private var text = ""
-    /// The draft the text came from.
-    @State private var seed: MailSempDraft?
+    @State private var reply = MailSempReply()
 
     // MARK: - Body
     var body: some View {
@@ -46,24 +60,19 @@ struct MailSempDraftCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: MacMetrics.Radius.large).strokeBorder(Theme.Colors.appAccent.opacity(0.2))
         }
-        .onChange(of: state.draft, initial: true) { _, draft in
-            guard let draft else { return }
-            // The draft may change in the editor; what the person typed here is theirs and stays.
-            if seed?.id != draft.id || text == seed?.body { text = draft.body }
-            seed = draft
-        }
+        .onChange(of: state.draft, initial: true) { _, draft in reply.show(draft) }
     }
 
     // MARK: - Subviews
     @ViewBuilder private var editor: some View {
         // The editor has no height of its own; the same text under it gives it one.
-        Text(verbatim: text + "\n")
+        Text(verbatim: reply.text + "\n")
             .font(.system(size: 14))
             .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, minHeight: 70, alignment: .topLeading)
             .hidden()
             .accessibilityHidden(true)
-            .overlay { TextEditor(text: $text).scrollContentBackground(.hidden).scrollDisabled(true) }
+            .overlay { TextEditor(text: $reply.text).scrollContentBackground(.hidden).scrollDisabled(true) }
             .font(.system(size: 14))
             .accessibilityLabel(Text("mail.draft.text", bundle: .module))
             .accessibilityIdentifier(MacMailIdentifiers.draftEditor)
@@ -74,14 +83,14 @@ struct MailSempDraftCard: View {
         }
         HStack(spacing: 8) {
             Spacer(minLength: 0)
-            Button { send(.editDraft(body: text)) } label: { Text("mail.draft.edit", bundle: .module) }
+            Button { send(.editDraft(body: reply.text)) } label: { Text("mail.draft.edit", bundle: .module) }
                 .buttonStyle(.mailOutline)
                 .accessibilityIdentifier(MacMailIdentifiers.draftEdit)
-            Button { send(.sendDraft(body: text)) } label: {
+            Button { send(.sendDraft(body: reply.text)) } label: {
                 Text(state.sendPhase == .sending ? "mail.draft.sending" : "mail.draft.send", bundle: .module)
             }
             .buttonStyle(.macPrimary)
-            .disabled(text.isEmpty)
+            .disabled(reply.text.isEmpty)
             .accessibilityIdentifier(MacMailIdentifiers.draftSend)
         }
         .disabled(state.sendPhase == .sending)

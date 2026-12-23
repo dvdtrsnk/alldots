@@ -36,10 +36,11 @@ struct InboxCaptureField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: MacMetrics.Spacing.tiny) {
             field
-            if let failure = capture.state.failure {
-                notice(text: "\(inboxText("inbox.capture.failed")). \(failure.kind.macMessage)", isProblem: true)
-            } else if let text = draft.notice?.text {
+            // Sending clears the notice, so one that is there is newer than the failure.
+            if let text = draft.notice?.text {
                 notice(text: text, isProblem: draft.notice != .oneFile)
+            } else if let failure = capture.state.failure {
+                notice(text: "\(inboxText("inbox.capture.failed")). \(failure.kind.macMessage)", isProblem: true)
             }
         }
         .captureFilePickers($picking) { take($0) }
@@ -217,11 +218,10 @@ private extension InboxCaptureField {
         isWriting = true
         guard canSend, !capture.state.sending else { return }
         draft.submit()
-        capture.send(.submit(
-            text: draft.text,
-            day: IsoDay.string(from: .now),
-            time: ClockTime.string(from: .now)
-        ))
+        capture.send(
+            .submit(text: draft.text, day: IsoDay.string(from: .now), time: ClockTime.string(from: .now)),
+            keepingWhile: \.sending
+        )
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
@@ -285,14 +285,14 @@ extension CaptureFileProblem {
     }
 }
 
-// MARK: - Attaching
+// MARK: - Sending
 extension InboxCaptureStore {
 
     /// Attaches `file` to the capture being written, once the one being sent, whose end clears the attachment, is gone.
     func attach(_ file: CaptureFile) {
-        guard !state.sending else {
+        guard !currentState.sending else {
             Task {
-                for await state in $state.values where !state.sending { break }
+                await wait(while: \.sending)
                 attach(file)
             }
             return
@@ -302,12 +302,27 @@ extension InboxCaptureStore {
 
     /// Attaches `file` to the item `itemId`, captured before.
     func attach(_ file: CaptureFile, to itemId: String) {
-        send(.attachToItem(
+        change(itemId, with: .attachToItem(
             itemId: itemId,
             filename: file.filename,
             mimeType: file.mimeType,
             base64: file.base64,
             source: file.source
         ))
+    }
+
+    /// Sends `action`, which changes the item `itemId`, after the change of it that is on its way: an item takes one
+    /// at a time.
+    func change(_ itemId: String, with action: InboxCaptureAction) {
+        guard currentState.changing.contains(itemId) else { return send(action) }
+        Task {
+            await wait { $0.changing.contains(itemId) }
+            change(itemId, with: action)
+        }
+    }
+
+    /// Returns once `isBusy` ended. It asks the model, because nobody updates `state` once the page is gone.
+    func wait(while isBusy: (InboxCaptureState) -> Bool) async {
+        while isBusy(currentState) { try? await Task.sleep(for: .milliseconds(50)) }
     }
 }

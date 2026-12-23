@@ -296,7 +296,13 @@ extension InboxDesk {
         writing.sourceDrafts[edit.itemId] = nil
         editing = nil
         guard let text, text != edit.original else { return }
-        capture.send(.editText(itemId: edit.itemId, text: text))
+        writing.save(text, of: edit.itemId)
+    }
+
+    /// Deletes the captured item, and with it what was typed for it and not saved.
+    func delete(_ item: JournalInboxItem) {
+        writing.sourceDrafts[item.id] = nil
+        capture.send(.deleteItem(itemId: item.id))
     }
 }
 
@@ -319,10 +325,11 @@ extension InboxDesk {
             wantedField = card.missing.first?.key
             return
         }
-        deciding = (card, approve)
         outcome = nil
-        inbox.send(.dismissResult)
-        inbox.send(.decide(cardId: cardId, approve: approve))
+        // A state from before the decision, still queued, would read as its end: the desk takes the busy one at once.
+        inbox.sendNow(.dismissResult)
+        deciding = (card, approve)
+        inbox.sendNow(.decide(cardId: cardId, approve: approve))
     }
 
     /// Approves the selected card for a key. Return goes through the list fast, and an approved request of Semp is
@@ -345,7 +352,7 @@ extension InboxDesk {
             guard let self, canUndo else { return }
             outcome = nil
             isUndoing = true
-            inbox.send(.undo)
+            inbox.sendNow(.undo)
         }
     }
 

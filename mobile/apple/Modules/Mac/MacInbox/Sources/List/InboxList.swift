@@ -88,7 +88,7 @@ private extension InboxList {
                     } icon: {
                         Image(systemName: kind.type.symbol)
                     }
-                        .tag(InboxCardType?.some(kind.type))
+                    .tag(InboxCardType?.some(kind.type))
                 }
             } label: {
                 Text("inbox.filter", bundle: .module)

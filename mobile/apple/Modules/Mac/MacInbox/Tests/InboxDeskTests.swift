@@ -26,9 +26,13 @@ final class InboxDeskTests: XCTestCase {
         desk = nil
     }
 
-    private func makeDesk(_ cards: [InboxCard]) async throws -> InboxDesk {
+    /// The desk of `cards`; `answer` is the state the model is in as soon as it was sent an action.
+    private func makeDesk(
+        _ cards: [InboxCard],
+        answer: @escaping (InboxAction) -> InboxState? = { _ in nil }
+    ) async throws -> InboxDesk {
         let models = ScriptedScreenModelFactory()
-        models.inbox = { [inbox] in inbox }
+        models.inbox = { [inbox] in AnsweringInboxModel(scripted: inbox, answer: answer) }
         models.journal = { [day] _ in day }
         models.inboxCapture = { [capture] in capture }
         let desk = InboxDesk(models: models, work: InboxWork())
@@ -123,6 +127,44 @@ final class InboxDeskTests: XCTestCase {
         try await eventually { desk.selection == .card("a") }
     }
 
+    func testARefusedDecisionHasNoOutcomeAndTheNextOneCounts() async throws {
+        let desk = try await makeDesk(cards)
+        desk.decide(approve: true)
+        inbox.publish(.content(InboxContent(cards: cards, busy: true)))
+        try await eventually { desk.content?.busy == true }
+        inbox.publish(.content(InboxContent(cards: cards, problem: .decision)))
+        try await eventually { desk.content?.problem == .decision }
+        XCTAssertNil(desk.outcome)
+        XCTAssertNil(desk.deciding)
+
+        desk.decide(approve: false)
+        inbox.publish(.content(InboxContent(cards: [cards[1], cards[2]], dropped: 1, canUndo: true)))
+        try await eventually { desk.outcome != nil }
+        XCTAssertEqual(desk.outcome?.isApproved, false)
+    }
+
+    func testAStateFromBeforeADecisionOrAnUndoDoesNotEndIt() async throws {
+        let desk = try await makeDesk(cards) { [cards] action in
+            switch action {
+            case .decide, .undo: .content(InboxContent(cards: cards, canUndo: true, busy: true))
+            default: nil
+            }
+        }
+        // Still queued when the decision is sent.
+        inbox.publish(.content(InboxContent(cards: cards, canUndo: true)))
+        desk.decide(approve: true)
+        XCTAssertEqual(desk.content?.busy, true)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNotNil(desk.deciding)
+        inbox.publish(.content(InboxContent(cards: [cards[1], cards[2]], handled: 1, canUndo: true)))
+        try await eventually { desk.outcome?.id == "a" }
+
+        desk.undo()
+        inbox.publish(.content(InboxContent(cards: cards, handled: 1, canUndo: true, problem: .undo)))
+        try await eventually { !desk.isUndoing }
+        XCTAssertEqual(desk.content?.problem, .undo)
+    }
+
     func testACardThatLacksAValueIsNotApprovedAndItsFieldGetsTheKeyboard() async throws {
         let desk = try await makeDesk([InboxSamples.task("a", missing: true)])
         desk.decide(approve: true)
@@ -170,23 +212,6 @@ final class InboxDeskTests: XCTestCase {
         desk.select(.card("b"))
         XCTAssertTrue(inbox.actions.contains(.setText(cardId: "a", key: "name", text: "other")))
         XCTAssertEqual(desk.drafts.text(of: field, in: "a"), "a")
-    }
-
-    func testADraftEqualToTheValueIsNoChangeAndASecretIsSentAsOne() {
-        var sent: [InboxAction] = []
-        let drafts = InboxDrafts { sent.append($0) }
-        let name = InboxField(key: "name", type: .text, text: "same")
-        drafts.write("else", in: name, of: "a")
-        XCTAssertTrue(drafts.hasDraft(in: "a"))
-        drafts.write("same", in: name, of: "a")
-        XCTAssertFalse(drafts.hasDraft(in: "a"))
-        drafts.commit()
-        XCTAssertEqual(sent, [])
-        drafts.write("sk", in: InboxField(key: "key", type: .secret), of: "a")
-        drafts.write("lost", in: name, of: "gone")
-        drafts.keep(cards: ["a"])
-        drafts.commit()
-        XCTAssertEqual(sent, [.setSecret(cardId: "a", text: "sk")])
     }
 
     // MARK: - Filter
@@ -251,6 +276,14 @@ final class InboxDeskTests: XCTestCase {
         XCTAssertNil(desk.editing)
     }
 
+    func testAnItemThatIsDeletedTakesItsDraftWithIt() async throws {
+        let desk = try await makeDesk(cards)
+        desk.write("Typo", in: InboxDesk.SourceEdit(itemId: "i", original: "Tpyo", hasAttachments: false))
+        desk.delete(JournalInboxItem(id: "i", text: "Tpyo", status: .pending))
+        XCTAssertEqual(capture.actions, [.deleteItem(itemId: "i")])
+        XCTAssertTrue(desk.writing.isEmpty)
+    }
+
     func testAPictureAttachedToTheSelectedRowIsFetched() async throws {
         let desk = try await makeDesk([InboxSamples.task("a")])
         let photo = InboxAttachment(id: "photo", mediaType: "image/png")
@@ -258,5 +291,31 @@ final class InboxDeskTests: XCTestCase {
         let opened = InboxAction.openAttachment(cardId: "a", attachmentId: "photo")
         try await eventually { self.inbox.actions.contains(opened) }
         XCTAssertEqual(desk.shownAttachments?.files, [photo])
+    }
+}
+
+/// A model that is in its next state when `send` returns, as the shared ViewModel is.
+@MainActor
+private final class AnsweringInboxModel: ScreenModel {
+
+    // MARK: - Properties
+    private let scripted: ScriptedInboxScreenModel
+    private let answer: (InboxAction) -> InboxState?
+    var state: InboxState { scripted.state }
+
+    // MARK: - Init
+    init(scripted: ScriptedInboxScreenModel, answer: @escaping (InboxAction) -> InboxState?) {
+        self.scripted = scripted
+        self.answer = answer
+    }
+
+    // MARK: - ScreenModel
+    func states() -> AsyncStream<InboxState> { scripted.states() }
+
+    func effects() -> AsyncStream<InboxEffect> { scripted.effects() }
+
+    func send(_ action: InboxAction) {
+        scripted.send(action)
+        if let state = answer(action) { scripted.publish(state) }
     }
 }

@@ -22,6 +22,7 @@ struct MailTextEditor: NSViewRepresentable {
         view.onComposed = { [weak coordinator = context.coordinator, weak view] in
             if let view { coordinator?.composed(in: view) }
         }
+        view.setAccessibilityLabel(mailText("mail.compose.body"))
         view.isRichText = false
         view.allowsUndo = true
         view.isContinuousSpellCheckingEnabled = true

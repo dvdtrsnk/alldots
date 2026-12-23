@@ -39,7 +39,11 @@ final class MailCommandTests: XCTestCase {
             XCTAssertTrue(command.isEnabled(one) && command.isEnabled(several))
             XCTAssertFalse(command.isEnabled(MailFace()))
         }
-        XCTAssertFalse(MailCommand.archive.isEnabled(MailFace(count: 1, isActing: true)))
+        for command in [MailCommand.archive, .trash] {
+            XCTAssertFalse(command.isEnabled(MailFace(count: 1, isActing: true)))
+        }
+        XCTAssertFalse(MailCommand.trash.isEnabled(MailFace(count: 1, isTrash: true)))
+        XCTAssertTrue(MailCommand.restore.isEnabled(MailFace(count: 1, isTrash: true)))
     }
 
     // MARK: - Keys
@@ -50,7 +54,7 @@ final class MailCommandTests: XCTestCase {
             (MacKeyPress(.character("u")), .toggleRead), (MacKeyPress(.character("r")), .reply),
             (MacKeyPress(.character("r"), isShift: true), .replyAll), (MacKeyPress(.character("f")), .forward),
             (MacKeyPress(.character("e"), isCommand: true), nil), (MacKeyPress(.character("x")), nil),
-            (MacKeyPress(.space), nil)
+            (MacKeyPress(.space), nil), (MacKeyPress(.delete), .trash)
         ]
         for (press, command) in keys { XCTAssertEqual(MailKeys.command(press, face: face), command) }
         XCTAssertEqual(MailKeys.command(MacKeyPress(.character("e")), face: MailFace(isPutAway: true)), .restore)

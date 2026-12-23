@@ -53,7 +53,6 @@ enum MacInboxIdentifiers {
     static let itemEditText = "inbox.item.edit.text"
     static let itemEditSave = "inbox.item.edit.save"
     static let itemAttach = "inbox.item.attach"
-    static let itemDelete = "inbox.item.delete"
     static let itemDeleteConfirm = "inbox.item.delete.confirm"
     static let itemTarget = "inbox.item.target"
 }

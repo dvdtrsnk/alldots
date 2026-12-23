@@ -33,7 +33,8 @@ struct MailComposeLabel<Content: View>: View {
 struct MailComposeStatus: View {
 
     let state: MailComposeState
-    let hasFailedFile: Bool
+    /// Whether something the person attached could not be read.
+    let missesFile: Bool
 
     var body: some View {
         Group {
@@ -56,7 +57,8 @@ struct MailComposeStatus: View {
         if state.savePhase == .failed { return state.saveRefusal?.message ?? mailText("mail.compose.saveFailed") }
         if state.discardFailed { return mailText("mail.compose.discardFailed") }
         if state.invalidAddress { return mailText("mail.compose.to.invalid") }
-        return hasFailedFile ? mailText("mail.compose.file.failed") : nil
+        if state.attachments.contains(where: { $0.phase == .failed }) { return mailText("mail.compose.file.failed") }
+        return missesFile ? mailText("mail.compose.file.unreadable") : nil
     }
 
     private var progress: LocalizedStringKey? {

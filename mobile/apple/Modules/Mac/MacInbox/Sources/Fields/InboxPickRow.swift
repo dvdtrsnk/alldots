@@ -56,6 +56,8 @@ private extension InboxPickRow {
             .inboxValue(isActive: picker != nil)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: field.title))
+        .accessibilityValue(Text(verbatim: field.selected.first?.title(in: field.key) ?? inboxText("inbox.pick")))
         .accessibilityIdentifier(field.identifier + ".open")
     }
 
@@ -81,7 +83,7 @@ private extension InboxPickRow {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("inbox.add", bundle: .module))
+            .accessibilityLabel(Text(verbatim: "\(field.title), \(inboxText("inbox.add"))"))
             .accessibilityIdentifier(field.identifier + ".open")
         }
         .padding(.vertical, field.selected.isEmpty ? 0 : 4)

@@ -38,6 +38,8 @@ private extension InboxWhenRow {
             value(InboxFormatting.day(field.date), placeholder: "inbox.pick", isActive: isPickingDay)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: field.title))
+        .accessibilityValue(Text(verbatim: InboxFormatting.day(field.date) ?? inboxText("inbox.pick")))
         .accessibilityIdentifier(field.identifier + ".date")
         .macPopover(isPresented: $isPickingDay, width: 238) {
             InboxDayPicker(day: field.date) { day in
@@ -52,6 +54,8 @@ private extension InboxWhenRow {
             value(InboxFormatting.time(field.time), placeholder: "inbox.pickTime", isActive: isPickingTime)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: field.title))
+        .accessibilityValue(Text(verbatim: InboxFormatting.time(field.time) ?? inboxText("inbox.pickTime")))
         .accessibilityIdentifier(field.identifier + ".time")
         .macPopover(isPresented: $isPickingTime, width: 190) {
             InboxTimeForm(time: field.time ?? Self.morning) { time in

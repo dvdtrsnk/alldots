@@ -33,7 +33,6 @@ struct MailThreadPage: View {
             .macCommands(MailCommand.menuCommands(face) { perform($0) })
             .macSempSubject(subject)
             .onMacKeyDown { press in
-                if press.key == .delete { perform(.trash); return true }
                 guard let command = MailKeys.command(press, face: face), command.isEnabled(face) else { return false }
                 perform(command)
                 return true

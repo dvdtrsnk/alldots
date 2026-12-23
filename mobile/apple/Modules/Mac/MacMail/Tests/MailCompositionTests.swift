@@ -19,10 +19,14 @@ final class MailCompositionTests: XCTestCase {
 
     private func composition(
         _ state: MailComposeState,
-        start: MailComposeStart = .new
+        start: MailComposeStart = .new,
+        savesAtOnce: Bool = false
     ) async -> MailComposition {
         let models = ScriptedScreenModelFactory()
-        models.mailCompose = { [model] _ in model }
+        models.mailCompose = { [model] _ in
+            if savesAtOnce { return SavingComposeModel(scripted: model) }
+            return model
+        }
         let composition = MailComposition(start: start, models: models)
         observation = Task { await composition.store.observe() }
         while model.observations == 0 { await Task.yield() }
@@ -102,6 +106,42 @@ final class MailCompositionTests: XCTestCase {
         XCTAssertTrue(composition.isInDrafts)
         composition.text = "A"
         XCTAssertFalse(composition.losesWriting)
+    }
+
+    func testTheEndOfTheSaveBeforeIsNotTheEndOfOneThatFails() async {
+        let composition = await composition(editing, start: .draft(draftId: "d1"), savesAtOnce: true)
+        composition.text = "A"
+        composition.save()
+        var state = editing
+        state.savePhase = .saved
+        await publish(state, to: composition)
+        XCTAssertFalse(composition.losesWriting)
+        composition.text = "AB"
+        // Still queued when the next save begins.
+        state.suggestions = [MailSuggestion(name: "A", address: "a@x.cz", relationship: nil)]
+        model.publish(state)
+        composition.save()
+        XCTAssertEqual(composition.state.savePhase, .saving)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(composition.losesWriting)
+        state.savePhase = .failed
+        await publish(state, to: composition)
+        XCTAssertTrue(composition.losesWriting)
+    }
+
+    func testAFileThatCannotBeReadIsToldUntilTheNextOne() async throws {
+        let composition = await composition(editing, start: .draft(draftId: "d1"))
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".txt")
+        try Data("a".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        composition.attach(filesAt: .success([file, file.appending(path: "gone")]))
+        XCTAssertTrue(composition.missesFile)
+        XCTAssertEqual(model.actions.count, 1)
+        composition.attach(filesAt: .success([file]))
+        XCTAssertFalse(composition.missesFile)
+        composition.attach(filesAt: .failure(CocoaError(.fileReadNoPermission)))
+        XCTAssertTrue(composition.missesFile)
+        XCTAssertEqual(model.actions.count, 2)
     }
 
     func testARecipientTypedToItsEndIsSentAndHalfOfOneHoldsTheMessageUp() async {
@@ -211,5 +251,32 @@ final class MailCompositionTests: XCTestCase {
         let isKept = await kept.value
         XCTAssertTrue(isKept)
         XCTAssertEqual(model.actions, [])
+    }
+}
+
+/// A model that is saving when `send` returns, as the shared ViewModel is.
+@MainActor
+private final class SavingComposeModel: ScreenModel {
+
+    // MARK: - Properties
+    private let scripted: ScriptedMailComposeScreenModel
+    var state: MailComposeState { scripted.state }
+
+    // MARK: - Init
+    init(scripted: ScriptedMailComposeScreenModel) {
+        self.scripted = scripted
+    }
+
+    // MARK: - ScreenModel
+    func states() -> AsyncStream<MailComposeState> { scripted.states() }
+
+    func effects() -> AsyncStream<MailComposeEffect> { scripted.effects() }
+
+    func send(_ action: MailComposeAction) {
+        scripted.send(action)
+        guard case .saveDraft = action else { return }
+        var saving = scripted.state
+        saving.savePhase = .saving
+        scripted.publish(saving)
     }
 }

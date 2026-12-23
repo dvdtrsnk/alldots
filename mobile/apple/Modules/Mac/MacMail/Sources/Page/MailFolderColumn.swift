@@ -186,6 +186,9 @@ private struct MailAccountHeader: View {
         .buttonStyle(.plain)
         .macHover($isHovering)
         .help([account.address, mailText(account.status.title)].compactMap(\.self).joined(separator: mailSeparator))
+        .accessibilityValue(
+            Text(account.collapsed ? "mail.folders.collapsed" : "mail.folders.expanded", bundle: .module)
+        )
         .accessibilityIdentifier(MacMailIdentifiers.accountTogglePrefix + account.id)
     }
 }

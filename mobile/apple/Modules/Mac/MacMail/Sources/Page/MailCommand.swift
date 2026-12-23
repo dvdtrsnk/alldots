@@ -130,7 +130,8 @@ extension MailCommand {
         case .reply, .replyAll, .forward: face.count == 1 && face.canReply
         case .addTask: face.count == 1 && face.isOpen
         case .openPage, .openTab, .openWindow: face.count == 1
-        case .archive, .restore, .trash: face.hasThreads && !face.isActing
+        case .archive, .restore: face.hasThreads && !face.isActing
+        case .trash: face.hasThreads && !face.isActing && !face.isTrash
         case .toggleFlag, .toggleRead, .askSemp: face.hasThreads
         }
     }
@@ -154,10 +155,12 @@ extension MailCommand {
     }
 }
 
-/// The single keys of mail, without a modifier: E files, L flags, U switches read, R answers.
+/// The single keys of mail, without a modifier: E files, L flags, U switches read, R answers; and Delete, which moves
+/// to the trash.
 enum MailKeys {
 
     static func command(_ press: MacKeyPress, face: MailFace) -> MailCommand? {
+        if press.key == .delete { return .trash }
         guard press.isPlain, case .character(let key) = press.key else { return nil }
         switch key {
         case "e": return face.isPutAway ? .restore : .archive

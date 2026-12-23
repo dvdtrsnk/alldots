@@ -24,6 +24,8 @@ final class MailComposition: ObservableObject {
     @Published private(set) var isSeeded = false
     /// Whether the person may write already. What they write before the quote of a reply comes goes over it.
     @Published private(set) var isWritable = false
+    /// Whether something of what was attached last could not be read.
+    @Published private(set) var missesFile = false
 
     // MARK: - Properties
     /// The message was sent, discarded or closed: nothing of it is left to keep.
@@ -93,7 +95,16 @@ extension MailComposition {
         MailRecipientField.allCases.map { commit($0) }.allSatisfy(\.self)
     }
 
+    /// Attaches the files the person picked or dropped, and says so when one of them could not be read.
+    func attach(filesAt picked: Result<[URL], any Error>) {
+        let urls = try? picked.get()
+        let files = MailFileReader.files(at: urls ?? [])
+        attach(files)
+        missesFile = urls.map { files.count < $0.count } ?? true
+    }
+
     func attach(_ files: [MailComposeFile]) {
+        missesFile = false
         guard !files.isEmpty else { return }
         store.send(.attachFiles(files, subject: subject, body: text))
     }
@@ -107,7 +118,8 @@ extension MailComposition {
     func save(closing: Bool = false) {
         _ = commitAll()
         saving = writing
-        store.send(.saveDraft(subject: subject, body: text, close: closing))
+        // The state after the save before this one, still queued, would read as the end of this one.
+        store.sendNow(.saveDraft(subject: subject, body: text, close: closing))
     }
 
     /// Closes without saving: a draft made only for this message goes, one that was there stays as it was.
@@ -179,10 +191,14 @@ private extension MailComposition {
             letter.copies.forEach { store.send(.addAddress($0, field: .copy)) }
         }
         if state.sendPhase == .sent { isFinished = true }
-        if state.savePhase == .saved, let written = saving {
+        switch state.savePhase {
+        case .saved:
+            guard let written = saving else { return }
             stored = written
             saving = nil
             isInDrafts = true
+        case .failed: saving = nil
+        case .idle, .saving: break
         }
     }
 

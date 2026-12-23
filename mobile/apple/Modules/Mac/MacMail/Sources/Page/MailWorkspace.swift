@@ -68,6 +68,8 @@ final class MailWorkspace: ObservableObject {
     private struct OpenRow {
 
         var thread: MailThreadItem
+        /// The row as it was before a mark of this page that the server has not confirmed.
+        var unmarked: MailThreadItem?
         let index: Int
         let view: [String?]
     }
@@ -176,6 +178,8 @@ final class MailWorkspace: ObservableObject {
     // MARK: - List
     /// The list went from `old` to `new`, by a command of this page, by the person elsewhere or by new mail.
     func listChanged(from old: MailThreadsState, to new: MailThreadsState) {
+        // The list is read again after each change of it, and then the server has the mark.
+        if old.refreshing && !new.refreshing { openRow?.unmarked = nil }
         // While another view loads, the list has no rows to compare with.
         guard new.phase == .content else { return }
         rowsChanged(from: old.threads, to: new.threads, isRead: old.refreshing && !new.refreshing)
@@ -215,8 +219,14 @@ final class MailWorkspace: ObservableObject {
         }
     }
 
-    /// A change of the list did not go through, so the threads it was for stay.
-    func refused() { leaving = [] }
+    /// A change of the list did not go through: the threads it was for stay, as they were.
+    func refused() {
+        leaving = []
+        guard let unmarked = openRow?.unmarked else { return }
+        objectWillChange.send()
+        openRow?.thread = unmarked
+        openRow?.unmarked = nil
+    }
 
     // MARK: - Commands
     func move(_ ids: [String], _ move: MailThreadMove) {
@@ -242,6 +252,7 @@ final class MailWorkspace: ObservableObject {
     private func markOpenRow(_ ids: [String], unread: Bool? = nil, flagged: Bool? = nil) {
         guard let thread = openRow?.thread, ids.contains(thread.id) else { return }
         objectWillChange.send()
+        if openRow?.unmarked == nil { openRow?.unmarked = thread }
         openRow?.thread = thread.marked(unread: unread, flagged: flagged)
     }
 }

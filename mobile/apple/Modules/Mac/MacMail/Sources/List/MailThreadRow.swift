@@ -114,7 +114,10 @@ private extension MailThreadRow {
             thread.unread ? mailText("mail.row.unread") : nil,
             thread.sender,
             thread.subject,
-            MailFormatting.listTime(thread.lastMessageAt)
+            MailFormatting.listTime(thread.lastMessageAt),
+            thread.flagged ? mailText("mail.row.flagged") : nil,
+            thread.hasAttachment ? mailText("mail.row.attachment") : nil,
+            thread.hasSempDraft ? mailText("mail.row.sempDraft") : nil
         ]
         .compactMap(\.self).filter { !$0.isEmpty }.joined(separator: ", ")
     }

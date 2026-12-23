@@ -102,7 +102,7 @@ struct InboxPage: View {
                 isPresented: isPresented(\.deleting),
                 presenting: desk.deleting
             ) { item in
-                Button(role: .destructive) { desk.capture.send(.deleteItem(itemId: item.id)) } label: {
+                Button(role: .destructive) { desk.delete(item) } label: {
                     Text("inbox.item.delete", bundle: .module)
                 }
                 .accessibilityIdentifier(MacInboxIdentifiers.itemDeleteConfirm)
@@ -204,7 +204,7 @@ private extension InboxPage {
             attachmentAnchor: .point(UnitPoint(x: 0.5, y: 0.16)),
             arrowEdge: .bottom
         ) { edit in
-            InboxTextForm(edit: edit, desk: desk).frame(width: 380)
+            InboxTextForm(edit: edit, desk: desk).id(edit.id).frame(width: 380)
         }
     }
 

@@ -89,11 +89,11 @@ private extension InboxItemPane {
             } label: {
                 Image(systemName: "ellipsis")
             }
-                .menuStyle(.button)
-                .buttonStyle(.macIcon)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .macHelp(Text("inbox.more", bundle: .module))
+            .menuStyle(.button)
+            .buttonStyle(.macIcon)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .macHelp(Text("inbox.more", bundle: .module))
         }
     }
 
@@ -140,12 +140,14 @@ private extension InboxItemPane {
         VStack(alignment: .leading, spacing: 1) {
             InboxFieldRow(field: property(inboxText("inbox.item.time"))) {
                 Button { isPickingTime = true } label: {
-                    Text(verbatim: InboxFormatting.time(item.time) ?? inboxText("inbox.pickTime"))
+                    Text(verbatim: timeText)
                         .font(.system(size: 13.5))
                         .monospacedDigit()
                         .inboxValue(isActive: isPickingTime)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Text("inbox.item.time", bundle: .module))
+                .accessibilityValue(Text(verbatim: timeText))
                 .accessibilityIdentifier(MacInboxIdentifiers.itemTime)
                 .macPopover(isPresented: $isPickingTime, width: 190) {
                     InboxTimeForm(time: item.time ?? ClockTime.string(from: .now)) { time in
@@ -180,17 +182,22 @@ private extension InboxItemPane {
             }
             .pickerStyle(.inline)
         } label: {
-            if let type = desk.capture.state.types.first(where: { $0.id == item.typeId }) {
-                Text(verbatim: "\(type.emoji) \(type.label)")
-            } else {
-                Text(verbatim: item.emoji ?? inboxText("inbox.pick"))
-            }
+            Text(verbatim: typeText)
         }
         .menuStyle(.button)
         .buttonStyle(.macQuiet)
         .fixedSize()
         .padding(.leading, -6)
+        .accessibilityLabel(Text("inbox.capture.type", bundle: .module))
+        .accessibilityValue(Text(verbatim: typeText))
         .accessibilityIdentifier(MacInboxIdentifiers.itemType)
+    }
+
+    var timeText: String { InboxFormatting.time(item.time) ?? inboxText("inbox.pickTime") }
+
+    var typeText: String {
+        let type = desk.capture.state.types.first { $0.id == item.typeId }
+        return type.map { "\($0.emoji) \($0.label)" } ?? item.emoji ?? inboxText("inbox.pick")
     }
 
     /// The name of a property as a field of a card has it.

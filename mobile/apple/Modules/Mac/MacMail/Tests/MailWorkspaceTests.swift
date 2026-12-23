@@ -104,6 +104,25 @@ final class MailWorkspaceTests: XCTestCase {
         XCTAssertEqual(workspace.rows.map(\.id), ["a", "c"])
     }
 
+    func testAKeptRowIsAsItWasAfterItsMarkWasRefusedAndNotAfterItWentThrough() async throws {
+        for isRefused in [true, false] {
+            let workspace = workspace(rows)
+            workspace.click("b", modifiers: [])
+            try await publish([rows[0], rows[2]], to: workspace)
+            workspace.setRead(["b"], false)
+            workspace.setFlagged(["b"], true)
+            if !isRefused {
+                try await publish([rows[0], rows[2]], refreshing: true, to: workspace)
+                try await publish([rows[0], rows[2]], to: workspace)
+            }
+            workspace.refused()
+            XCTAssertEqual(workspace.rows[1].unread, !isRefused)
+            XCTAssertEqual(workspace.rows[1].flagged, !isRefused)
+            observations.forEach { $0.cancel() }
+            observations = []
+        }
+    }
+
     func testTheNextThreadOpensInPlaceOfAMovedOne() async throws {
         let workspace = workspace(rows)
         workspace.click("b", modifiers: [])

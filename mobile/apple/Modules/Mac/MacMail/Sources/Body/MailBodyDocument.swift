@@ -97,7 +97,7 @@ extension MailBodyDocument {
         }
         guard depth == 0 else { return html }
         beside += html[rest...]
-        guard beside.contains(/<img\b/) || !visibleText(beside).isEmpty else { return html }
+        guard beside.contains(/<img\b/.ignoresCase()) || !visibleText(beside).isEmpty else { return html }
         return folded + html[rest...]
     }
 
