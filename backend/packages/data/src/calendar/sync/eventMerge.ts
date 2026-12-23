@@ -185,3 +185,12 @@ function assignField<K extends RemoteEventFieldKey>(fields: RemoteEventFields, k
 export function changedEventFields(from: RemoteEventFields, to: RemoteEventFields): RemoteEventFieldKey[] {
   return REMOTE_EVENT_FIELD_KEYS.filter((key) => !isDeepStrictEqual(from[key], to[key]));
 }
+
+/**
+ * What of a change is lost with the version `base` it was made on: the fields it changed, none when that is the zone
+ * alone, which a push gives an Event without one and which is no change of the member's.
+ */
+export function lostEventFields(base: RemoteEventFields, fields: RemoteEventFields): RemoteEventFieldKey[] {
+  const changed = changedEventFields(base, fields);
+  return changed.some((key) => key !== "timeZone") ? changed : [];
+}

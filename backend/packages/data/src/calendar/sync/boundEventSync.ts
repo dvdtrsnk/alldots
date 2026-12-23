@@ -22,6 +22,7 @@ import { getTenantUserId } from "../../auth/usersStore.js";
 import { retryingTransientConflicts, withTransaction } from "../../db/pool.js";
 import { NotFoundError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
+import { getSystemTimezone } from "../../systemSettings.js";
 import type { DatabaseRow, ItemRow } from "../../types.js";
 import { getActiveSpaceMembership, getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import { copyItemMemberValues, lockMembersWithValues } from "../../personalValues/memberPropertyValuesStore.js";
@@ -59,9 +60,11 @@ import {
   deleteBoundEventPush,
   getPendingBoundEventPush,
   isBoundEventPushSent,
+  recordBoundEventPushCancelled,
   recordBoundEventPushIntent,
   type PendingBoundEventPush,
 } from "./boundEventPushStore.js";
+import type { PushedSpaceEvent } from "./boundEventOverwritten.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -232,7 +235,9 @@ export function boundCancellations(
  * occurrence was before the member's change that push carries; the state is stored with it instead of the exception's
  * fields and without an ETag, so that the push reads the exception and merges it with the change. `reset`: the
  * exception's item is a plain occurrence of the series again, by this change with no push state (`done`), or since an
- * `earlier` one, with what a member changed after that.
+ * `earlier` one, with what a member changed after that. `lost` are the cancelled Events whose change was waiting for its
+ * push: the caller tells the member before it deletes their states, and the push queued for each does when it does not
+ * get there.
  */
 export type BoundSpaceOutcome =
   | { kind: "ended" }
@@ -244,6 +249,7 @@ export type BoundSpaceOutcome =
       resumePush?: true;
       mergeBase?: RemoteEventFields;
       reset?: "done" | "earlier";
+      lost?: PushedSpaceEvent[];
     };
 
 const BOUND_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
@@ -585,30 +591,51 @@ async function createException(
 }
 
 /**
- * The provider deleted the Event of a `sourceOfTruth` binding: marks the space Event `cancelled`, and for a series
- * master or a single Event also the exceptions of the series, and ends every binding of the Event. The Events stay; a
- * repeat writes nothing more.
+ * Marks the live Event `cancelled` as the calendar sync acting for the member and answers it as it is with its row held,
+ * `null` when it is gone or trashed. A cancelled one stays as it is.
+ */
+async function cancelItem(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  itemId: string,
+  actingUserId: string,
+): Promise<ItemRow | null> {
+  const item = await liveItem(client, eventsDatabaseId, itemId);
+  if (item === null) return null;
+  if (item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) return lockItemById(client, eventsDatabaseId, itemId);
+  return updateItemWithClient(
+    client,
+    { databaseId: eventsDatabaseId, itemId, propertiesPatch: { [EVENT_CANCELLED_PROPERTY_KEY]: true } },
+    { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: [EVENT_CANCELLED_PROPERTY_KEY], actingUserId },
+  );
+}
+
+/**
+ * The provider deleted the series master or single Event of a `sourceOfTruth` binding: marks the space Event and the
+ * occurrence items of the series `cancelled` and ends every binding of the Event. The Events stay. Answers those with a
+ * change that waited for its push to the source, which is lost: the push is queued to tell it, also that of the push that
+ * brings the deletion.
  */
 async function cancelEvent(
   client: PoolClient,
   eventsDatabaseId: string,
-  change: Extract<BoundChange, { kind: "cancel" }>,
-): Promise<void> {
-  const { row, binding } = change.live;
-  const isException = seriesRemoteIdOf(row) !== null;
-  const ids = isException
-    ? [row.spaceEventId]
-    : [row.spaceEventId, ...(await seriesItemIds(client, eventsDatabaseId, row.spaceEventId))];
-  for (const itemId of ids) {
-    const item = await liveItem(client, eventsDatabaseId, itemId);
-    if (item === null || item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) continue;
-    await updateItemWithClient(
-      client,
-      { databaseId: eventsDatabaseId, itemId, propertiesPatch: { [EVENT_CANCELLED_PROPERTY_KEY]: true } },
-      { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: [EVENT_CANCELLED_PROPERTY_KEY], actingUserId: binding.userId },
-    );
-  }
-  if (!isException) await endAllEventBindings(client, binding.spaceId, binding.masterEventId);
+  { row, binding }: LiveBoundEvent,
+  source: SpaceEventBinding,
+): Promise<PushedSpaceEvent[]> {
+  const spaceZone = await getSystemTimezone(client);
+  const lost: PushedSpaceEvent[] = [];
+  const cancel = async (itemId: string): Promise<void> => {
+    const item = await cancelItem(client, eventsDatabaseId, itemId, binding.userId);
+    if (item === null) return;
+    if (!(await recordBoundEventPushCancelled(client, itemId, source.id))) return;
+    await enqueueCalendarBoundEventPush(client, itemId);
+    lost.push({ item, privateDetails: source.privateDetails, spaceZone });
+  };
+  // The occurrence items are listed with the series row held, which the creation of one takes.
+  await cancel(row.spaceEventId);
+  for (const itemId of await seriesItemIds(client, eventsDatabaseId, row.spaceEventId)) await cancel(itemId);
+  await endAllEventBindings(client, binding.spaceId, binding.masterEventId);
+  return lost;
 }
 
 /**
@@ -675,9 +702,9 @@ async function writeBoundItem(
 async function applyMasterDeletion(
   client: PoolClient,
   eventsDatabaseId: string,
-  change: Extract<BoundChange, { kind: "cancel" }>,
+  { live }: Extract<BoundChange, { kind: "cancel" }>,
 ): Promise<BoundSpaceOutcome> {
-  const { binding, row } = change.live;
+  const { binding, row } = live;
   const { spaceId, masterEventId } = binding;
   const current = await getSpaceEventBindingById(client, spaceId, binding.bindingId);
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
@@ -685,7 +712,8 @@ async function applyMasterDeletion(
     await endSpaceEventBindingsById(client, spaceId, [current.id]);
   } else if (!(await moveSourceToOwnCopy(client, spaceId, masterEventId, current))) {
     await lockActiveEventBindings(client, spaceId, masterEventId);
-    await cancelEvent(client, eventsDatabaseId, change);
+    const lost = await cancelEvent(client, eventsDatabaseId, live, current);
+    return { kind: "applied", spaceEventId: row.spaceEventId, lost };
   }
   return { kind: "applied", spaceEventId: row.spaceEventId };
 }
@@ -798,7 +826,11 @@ async function writeInSpace(
     const deletion = { ...change, live: { ...change.live, row: { ...row, spaceEventId } } };
     const reset = change.isReset ? await resetException(client, events, deletion, current, options) : null;
     if (reset !== null) return reset;
-    await cancelEvent(client, events.id, deletion);
+    if ((await lockLiveItem(client, events, spaceEventId)) === null) return applied;
+    const { mergeOfRevision } = options;
+    if (await leavesToPush(client, current, spaceEventId, { isSource, mergeOfRevision }))
+      return { kind: "pendingPush" };
+    await cancelItem(client, events.id, spaceEventId, binding.userId);
     return applied;
   }
   const mayWrite =

@@ -5,7 +5,7 @@
 import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { ACCOUNT_PUSH_ERROR_CODES } from "./calendarSyncStore.js";
+import { ACCOUNT_PUSH_ERROR_CODES } from "./eventPushStore.js";
 
 const BOUND_EVENT_PUSH_OPERATIONS = ["update", "delete"] as const;
 export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[number];
@@ -13,8 +13,17 @@ export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[numbe
 /** The code of a pending push that waits for the personal tenant of the source's member to be active again. */
 export const MEMBER_SUSPENDED_PUSH_CODE = "memberSuspended";
 
+/**
+ * The code of a pending push that found its remote event deleted: it waits for the sync of the account, which may know
+ * of an event that replaced it or of another copy the member moved it to.
+ */
+export const REMOTE_GONE_PUSH_CODE = "remoteEventGone";
+
+/** The code of a pending change that is lost because the provider's deletion cancelled its Event: the push tells it. */
+export const EVENT_CANCELLED_PUSH_CODE = "eventCancelled";
+
 /** The codes of waiting pushes that the member's next applied sync pass queues again. */
-const RESUMED_PUSH_CODES = [...ACCOUNT_PUSH_ERROR_CODES, MEMBER_SUSPENDED_PUSH_CODE] as const;
+const RESUMED_PUSH_CODES = [...ACCOUNT_PUSH_ERROR_CODES, MEMBER_SUSPENDED_PUSH_CODE, REMOTE_GONE_PUSH_CODE] as const;
 
 /**
  * Records a change for the member's provider: a new row, or the next revision of an existing one, `pending` with no
@@ -58,6 +67,8 @@ export interface PendingBoundEventPush {
 }
 
 const eventItemIdRow = z.object({ event_item_id: z.uuid() });
+
+const cancelledPushRow = eventItemIdRow.extend({ calendar_item_id: z.uuid(), private_details: z.boolean() });
 
 const pendingPushRow = z.object({
   operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
@@ -157,7 +168,7 @@ export async function deleteBoundEventPush(client: Queryable, eventItemId: strin
 
 export type BoundEventPushClaim =
   /** `sourceBindingId` is the binding the claimed revision was recorded under. */
-  | { kind: "claimed"; desiredRevision: number; sourceBindingId: string | null }
+  | { kind: "claimed"; desiredRevision: number; sourceBindingId: string | null; lastErrorCode: string | null }
   /** Another push job of the Event holds the lease until `until`. */
   | { kind: "leased"; until: Date }
   /** No pending push. */
@@ -170,11 +181,15 @@ export async function claimBoundEventPush(
   leaseId: string,
   leaseMs: number,
 ): Promise<BoundEventPushClaim> {
-  const claimed = await client.query<{ desired_revision: string; source_binding_id: string | null }>(
+  const claimed = await client.query<{
+    desired_revision: string;
+    source_binding_id: string | null;
+    last_error_code: string | null;
+  }>(
     `UPDATE bound_event_push_state
         SET lease_id = $2, lease_until = now() + $3 * interval '1 millisecond'
       WHERE event_item_id = $1 AND status = 'pending' AND (lease_until IS NULL OR lease_until <= now())
-      RETURNING desired_revision, source_binding_id`,
+      RETURNING desired_revision, source_binding_id, last_error_code`,
     [eventItemId, leaseId, leaseMs],
   );
   const row = claimed.rows[0];
@@ -183,6 +198,7 @@ export async function claimBoundEventPush(
       kind: "claimed",
       desiredRevision: Number(row.desired_revision),
       sourceBindingId: row.source_binding_id,
+      lastErrorCode: row.last_error_code,
     };
   }
   const { rows } = await client.query<{ lease_until: Date | null }>(
@@ -255,15 +271,61 @@ export async function recordBoundEventPushAttemptFailure(
  * Leaves `desiredRevision` `pending` until the member's next applied sync pass, with no attempt counted; `false`
  * (nothing written) when a newer change was recorded meanwhile.
  */
-export async function recordBoundEventPushSuspended(
+export async function recordBoundEventPushWait(
   client: Queryable,
   eventItemId: string,
   desiredRevision: number,
+  code: typeof MEMBER_SUSPENDED_PUSH_CODE | typeof REMOTE_GONE_PUSH_CODE,
 ): Promise<boolean> {
   const result = await client.query(
     `UPDATE bound_event_push_state SET last_error_code = $3, updated_at = now()
       WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'`,
-    [eventItemId, desiredRevision, MEMBER_SUSPENDED_PUSH_CODE],
+    [eventItemId, desiredRevision, code],
   );
   return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * Leaves the Event's pending change, made under the binding, to the push that tells that it is lost, as a new revision,
+ * so that a push that runs now does not end it. `false` without such a change. The caller holds the Event's row.
+ */
+export async function recordBoundEventPushCancelled(
+  client: Queryable,
+  eventItemId: string,
+  sourceBindingId: string,
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE bound_event_push_state
+        SET desired_revision = desired_revision + 1, last_error_code = $3, updated_at = now()
+      WHERE event_item_id = $1 AND source_binding_id = $2 AND operation = 'update' AND status = 'pending'`,
+    [eventItemId, sourceBindingId, EVENT_CANCELLED_PUSH_CODE],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * The Events among `eventItemIds` whose lost change, made under a binding of the member, waits to be told, each with the
+ * calendar it was for.
+ */
+export async function listCancelledBoundEventPushes(
+  client: Queryable,
+  userId: string,
+  eventItemIds: readonly string[],
+): Promise<{ eventItemId: string; calendarItemId: string; privateDetails: boolean }[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT p.event_item_id, b.calendar_item_id, b.private_details
+       FROM bound_event_push_state p
+       JOIN space_event_bindings b ON b.tenant_id = p.tenant_id AND b.id = p.source_binding_id
+      WHERE p.event_item_id = ANY($1::uuid[]) AND p.status = 'pending' AND p.last_error_code = $2 AND b.user_id = $3
+      ORDER BY p.event_item_id`,
+    [eventItemIds, EVENT_CANCELLED_PUSH_CODE, userId],
+  );
+  return rows.map((raw) => {
+    const row = cancelledPushRow.parse(raw);
+    return {
+      eventItemId: row.event_item_id,
+      calendarItemId: row.calendar_item_id,
+      privateDetails: row.private_details,
+    };
+  });
 }

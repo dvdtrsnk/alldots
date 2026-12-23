@@ -11,7 +11,12 @@ import type { PairableEvent } from "./boundEventPairing.js";
 import type { BoundChange } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import type { NotifiedCalendar } from "./calendarChangeNotifications.js";
-import { getCalendarSyncPassClaim, type CalendarSyncIds, type StoredAccountCalendar } from "./calendarSyncStore.js";
+import {
+  getCalendarSyncPassClaim,
+  type BoundRemoteEvent,
+  type CalendarSyncIds,
+  type StoredAccountCalendar,
+} from "./calendarSyncStore.js";
 
 export interface FetchedCalendar {
   calendar: RemoteCalendar;
@@ -36,6 +41,8 @@ export interface CalendarSyncApplyInput {
   accountItemId: string;
   ids: CalendarSyncIds;
   tracked: TrackedCalendarsSnapshot;
+  /** The database's time before the pass read the first calendar. */
+  readSince: string;
   fetched: readonly FetchedCalendar[];
   /** How long each step waits for the account's guard before the pass is skipped. */
   guardWaitMs: number;
@@ -81,6 +88,8 @@ export interface PreparedPass {
   boundOperations: BoundOperation[];
   /** The bound states the pass read when it was prepared or stored since (`boundStateKey`); any other is newer. */
   knownBoundStates: Set<string>;
+  /** The bound states whose binding had ended when the pass was prepared. */
+  endedBoundStates: BoundRemoteEvent[];
   /** The series (`seriesKey`) whose binding ended during the pass, whose remote events are Event operations now. */
   releasedSeries: Set<string>;
   /**

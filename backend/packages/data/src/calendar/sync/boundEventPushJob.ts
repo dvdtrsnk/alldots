@@ -22,26 +22,24 @@ import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope, errorName } from "@alldots/shared";
-import { getTenantUserId } from "../../auth/usersStore.js";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
-import { writeNotification } from "../../notifications/notify.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../../systemSettings.js";
-import { assertValidTimezone } from "../../timezone.js";
+import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import { hasActivePersonalTenant, inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import type { ItemRow } from "../../types.js";
 import {
   endSpaceEventBindingsById,
   getSourceOfTruthBinding,
+  getSpaceEventBindingById,
   lockActiveEventBindings,
 } from "../calendarBindingStore.js";
 import { boundMasterIdOf } from "../boundEventWriteGuard.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { logger } from "../logger.js";
-import { readEventTimeZone } from "../syncedEventFields.js";
 import {
   CalendarSyncEventConflictError,
   CalendarSyncWriteUnsupportedError,
@@ -58,17 +56,26 @@ import {
   type BoundSpaceOutcome,
   type LiveBoundEvent,
 } from "./boundEventSync.js";
-import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
+import {
+  boundEventFields,
+  deletedVersionOf,
+  notifyOverwritten,
+  tellCancelledChange,
+  type OverwritingCalendar,
+  type PushedSpaceEvent,
+} from "./boundEventOverwritten.js";
 import {
   claimBoundEventPush,
+  EVENT_CANCELLED_PUSH_CODE,
   MEMBER_SUSPENDED_PUSH_CODE,
   recordBoundEventPushAttemptFailure,
   recordBoundEventPushOutcome,
-  recordBoundEventPushSuspended,
+  recordBoundEventPushWait,
   releaseBoundEventPush,
+  REMOTE_GONE_PUSH_CODE,
   type BoundEventPushOutcome,
 } from "./boundEventPushStore.js";
-import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
+import { enqueueCalendarAccountSync, enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import {
   failureRecordOf,
@@ -81,25 +88,29 @@ import {
   deleteBoundEventRemoteStatesOfSeries,
   getBoundEventRemoteStateOfSpaceEvent,
   listBoundEventRemoteStates,
+  markBoundEventGone,
   resolveCalendarSyncIds,
   updateBoundEventRemoteState,
   type BoundRemoteEvent,
   type CalendarSyncIds,
 } from "./calendarSyncStore.js";
-import { changedEventFields, mergeBoundEventFields, type EventMerge, type RemoteEventFieldKey } from "./eventMerge.js";
 import {
-  baseFieldsOf,
+  changedEventFields,
+  lostEventFields,
+  mergeBoundEventFields,
+  type EventMerge,
+  type RemoteEventFieldKey,
+} from "./eventMerge.js";
+import { MAX_EVENT_PUSH_ATTEMPTS, type CalendarEventPushResult } from "./eventPushJob.js";
+import {
   endpointOf,
-  isExceptionReset,
-  localEventFields,
-  MAX_EVENT_PUSH_ATTEMPTS,
+  exceptionFateOf,
   participantsOf,
   readPushedEvent,
   refOf,
-  type CalendarEventPushResult,
   type Endpoint,
-} from "./eventPushJob.js";
-import { snapshotFields, snapshotOf, withoutDerivedEnd } from "./remoteEventPatch.js";
+} from "./eventPushEndpoint.js";
+import { baseFieldsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 
 /** The deadline of every adapter call of one push together. */
 const BOUND_PUSH_TIMEOUT_MS = 2 * 60_000;
@@ -117,16 +128,14 @@ export interface CalendarBoundEventPushOptions {
   timeoutMs?: number;
 }
 
-/** Where the claimed change goes: the Event and the active source of truth binding it was recorded under. */
-interface BoundPushTarget {
-  item: ItemRow;
+/** Where the claimed change goes: the Event and the source of truth binding it was recorded under. */
+interface BoundPushTarget extends PushedSpaceEvent {
   userId: string;
-  privateDetails: boolean;
   masterId: string;
   bindingId: string;
   calendarItemId: string;
-  /** The space's zone: where a timed Event without one of its own is wall clock. */
-  spaceZone: string;
+  /** Whether the binding is the Event's active source: a change of any other reaches no provider. */
+  isSource: boolean;
 }
 
 type Plan =
@@ -151,9 +160,17 @@ type MemberResult =
   | { kind: "deleted" }
   | { kind: "conflict" }
   | { kind: "merge"; plan: Extract<Executable, { kind: "update" }>; remote: RemoteEvent; merge: EventMerge }
-  | { kind: "remoteGone"; plan: Extract<Executable, { kind: "update" }>; isReset: boolean }
-  /** The remote event is gone and the binding has another one with its UID by now. */
-  | { kind: "replaced" };
+  /** `deleted` is the remote event whose deletion the space takes: the plan's, or its series when that is gone too. */
+  | {
+      kind: "remoteGone";
+      plan: Extract<Executable, { kind: "update" }>;
+      deleted: BoundRemoteEvent;
+      isReset: boolean;
+    }
+  /** The remote event is gone and the binding has another one with its UID by now, or the state of it is gone too. */
+  | { kind: "replaced" }
+  /** The remote event is gone, which no sync has seen yet: it may have been replaced or moved. */
+  | { kind: "awaitsSync"; plan: Extract<Executable, { kind: "update" }> };
 
 /** The revision the job claimed. */
 interface ClaimedPush {
@@ -161,6 +178,8 @@ interface ClaimedPush {
   spaceId: string;
   eventItemId: string;
   revision: number;
+  /** The code an earlier run or the Event's cancellation left on the claimed revision. */
+  lastErrorCode: string | null;
   /** The database of the Event when the prologue read a series master or single Event in the trash, `null` otherwise. */
   trashedInDatabaseId: string | null;
 }
@@ -171,10 +190,6 @@ interface PushContext extends ClaimedPush {
   signal: AbortSignal;
   adapters: CalendarSyncAdapterRegistry;
   opened: Map<string, CalendarSyncAdapter>;
-}
-
-function textOf(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
 }
 
 function isSeriesItem(item: ItemRow): boolean {
@@ -207,7 +222,10 @@ export async function handleCalendarBoundEventPushTask(
       return claim;
     }
     const item = await readEvent(client, eventItemId);
-    const target = item === null ? null : await readTarget(client, spaceId, item, claim.sourceBindingId);
+    const target =
+      item === null || claim.sourceBindingId === null
+        ? null
+        : await readTarget(client, spaceId, item, claim.sourceBindingId);
     return { ...claim, item, target };
   });
   if (prologue.kind === "none") return { kind: "nothing" };
@@ -218,6 +236,7 @@ export async function handleCalendarBoundEventPushTask(
     spaceId,
     eventItemId,
     revision: prologue.desiredRevision,
+    lastErrorCode: prologue.lastErrorCode,
     trashedInDatabaseId: item !== null && item.deletedAt !== null && isSeriesItem(item) ? item.databaseId : null,
   };
   try {
@@ -232,16 +251,17 @@ async function readEvent(client: PoolClient, eventItemId: string): Promise<ItemR
   return events === null ? null : getItemById(client, events.id, eventItemId);
 }
 
-/** `null` when the binding the change was recorded under is not the Event's active source of truth. */
+/** `null` when the binding the change was recorded under has no member any more. */
 async function readTarget(
   client: PoolClient,
   spaceId: string,
   item: ItemRow,
-  sourceBindingId: string | null,
+  sourceBindingId: string,
 ): Promise<BoundPushTarget | null> {
   const masterId = boundMasterIdOf(item);
-  const binding = await getSourceOfTruthBinding(client, spaceId, masterId);
-  if (binding?.userId == null || binding.id !== sourceBindingId) return null;
+  const binding = await getSpaceEventBindingById(client, spaceId, sourceBindingId);
+  if (binding === null || binding.userId === null) return null;
+  const source = await getSourceOfTruthBinding(client, spaceId, masterId);
   return {
     item,
     userId: binding.userId,
@@ -250,6 +270,7 @@ async function readTarget(
     bindingId: binding.id,
     calendarItemId: binding.calendarItemId,
     spaceZone: await getSystemTimezone(client),
+    isSource: source?.id === binding.id,
   };
 }
 
@@ -260,14 +281,15 @@ async function runPush(
   options: CalendarBoundEventPushOptions,
 ): Promise<CalendarEventPushResult> {
   const { eventItemId } = claimed;
-  if (target === null) {
+  if (target === null || !target.isSource) {
     logger.info({ eventItemId }, "Calendar bound event push dropped: its binding is not the Event's source of truth");
+    if (target !== null && claimed.lastErrorCode === EVENT_CANCELLED_PUSH_CODE) await tellCancelled(claimed, target);
     return settle(claimed, "sent", null, { kind: "nothing" });
   }
   if (!(await hasActivePersonalTenant(claimed.pool, target.userId))) {
     logger.info({ eventItemId }, "Calendar bound event push waits: the tenant of its source's member is not active");
     const current = await withTransaction(claimed.pool, (client) =>
-      recordBoundEventPushSuspended(client, eventItemId, claimed.revision),
+      recordBoundEventPushWait(client, eventItemId, claimed.revision, MEMBER_SUSPENDED_PUSH_CODE),
     );
     return current ? { kind: "waiting", code: MEMBER_SUSPENDED_PUSH_CODE } : { kind: "superseded" };
   }
@@ -290,6 +312,28 @@ async function runPush(
   } catch (error) {
     return await recordPushFailure(context, accountItemId, error, options.jobId ?? randomUUID());
   }
+}
+
+/**
+ * The change is lost because the provider's deletion cancelled its Event. Whoever cancelled it tells so in the
+ * transaction that deletes the calendar's state of the Event; while the state is there, that did not happen. The
+ * notification names the Event, so a member who left the space gets none.
+ */
+async function tellCancelled({ pool, spaceId }: ClaimedPush, target: BoundPushTarget): Promise<void> {
+  if ((await withTransaction(pool, (c) => getActiveSpaceMembership(c, spaceId, target.userId))) === null) return;
+  await inPersonalTenantScopeOf(pool, target.userId, () =>
+    withTransaction(pool, async (client) => {
+      const ids = await resolveCalendarSyncIds(client);
+      const endpoint = ids === null ? null : await endpointOf(client, ids, target.calendarItemId);
+      if (ids !== null && endpoint !== null) {
+        await tellCancelledChange(client, calendarOf(ids, endpoint, spaceId), target);
+      }
+    }),
+  );
+}
+
+function calendarOf(ids: CalendarSyncIds, endpoint: Endpoint, spaceId: string): OverwritingCalendar {
+  return { ids, calendarItemId: endpoint.calendarItemId, accountItemId: endpoint.account.accountItemId, spaceId };
 }
 
 /** Ends the job's lease and queues the push of a change recorded while it ran. A failure here never replaces the outcome. */
@@ -393,6 +437,8 @@ async function executeInMemberTenant(
       return takeRemoteDeletion(context, first);
     case "replaced":
       return retryReplaced(context);
+    case "awaitsSync":
+      return waitForSync(context, first.plan);
     case "merge":
       return takeRemoteVersion(context, first);
   }
@@ -446,35 +492,8 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
   if (target.item.deletedAt !== null) return { kind: "delete", endpoint, state, ids };
   const calendar = await getItemById(client, ids.calendarsDatabaseId, state.calendarItemId);
   if (calendar?.properties.readOnly === true) return { kind: "failed", code: "calendarNotWritable" };
-  assertValidTimezone(target.spaceZone);
   const fields = boundEventFields(target, state);
   return fields === null ? { kind: "failed", code: "invalidEvent" } : { kind: "update", endpoint, state, ids, fields };
-}
-
-/**
- * The Event as the member's calendar should have it: its content from the space, its personal values and, for a
- * private binding, its description and link as the last snapshot has them. A timed Event without a zone is sent in the
- * space's, an all-day one with the zone the snapshot has. An end that only the Event rules gave an event the provider
- * has without one is not sent.
- */
-function boundEventFields(target: BoundPushTarget, state: BoundRemoteEvent): RemoteEventFields | null {
-  const { item } = target;
-  const isOverride = !isSeriesItem(item);
-  const local = localEventFields(item.properties, target.spaceZone, isOverride);
-  if (local === null) return null;
-  const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
-  const fields: RemoteEventFields = { ...local, alertMinutes: base.alertMinutes };
-  if (target.privateDetails) {
-    for (const key of PRIVATE_DETAIL_KEYS) assignBaseField(fields, base, key);
-  }
-  if (isOverride && fields.recurrenceId === null) fields.recurrenceId = base.recurrenceId;
-  if (fields.timeFrom === null && readEventTimeZone(item.properties) === null) fields.timeZone = base.timeZone;
-  return withoutDerivedEnd(fields, base);
-}
-
-function assignBaseField(fields: RemoteEventFields, base: RemoteEventFields, key: string): void {
-  if (key === "description") fields.description = base.description;
-  if (key === "url") fields.url = base.url;
 }
 
 async function adapterFor(context: PushContext, endpoint: Endpoint): Promise<CalendarSyncAdapter> {
@@ -570,7 +589,12 @@ async function updateRemote(
     const remote = await readRemoteVersion(context, plan, adapter);
     if (remote === null) return remoteGoneOf(context, plan, adapter);
     if (!isStoredVersion(remote, state)) return mergeOf(plan, remote);
-    if (nothingToSend) return { kind: "sent" };
+    if (nothingToSend) {
+      // One that a push found deleted is back: storing it ends the mark.
+      if (state.gone !== undefined)
+        await storeInMemberTenant(context, plan, (client) => storeVersion(client, state, state));
+      return { kind: "sent" };
+    }
   }
   let ref;
   try {
@@ -610,8 +634,11 @@ function isStoredVersion(remote: RemoteEvent, state: BoundRemoteEvent): boolean 
 }
 
 /**
- * What the deletion of the remote event means: nothing for the space Event when a sync pass gave the binding the event
- * that replaced it, the occurrence back as its series has it for an exception the provider reset.
+ * What the deletion of the remote event means. The push decides it for an exception of a series the provider still has:
+ * the occurrence comes back as its series has it, or its day is cancelled. Any other deletion may be a move: it is taken
+ * only when a sync pass read the calendar after a push met it and left the binding with this remote event. That of an
+ * exception whose series is gone too is taken as the series'. When a pass gave the binding the event that replaced it,
+ * or deleted its state, the push starts over with what is there by now.
  */
 async function remoteGoneOf(
   context: PushContext,
@@ -629,8 +656,14 @@ async function remoteGoneOf(
     return { current: state, series: states[0] };
   });
   if (current !== null && current.remoteId !== remoteId) return { kind: "replaced" };
-  const isReset = await isExceptionReset(context, adapter, plan.endpoint, { baseSnapshot }, series);
-  return { kind: "remoteGone", plan, isReset };
+  const fate =
+    seriesRemoteIdOf(plan.state) === null
+      ? "seriesGone"
+      : await exceptionFateOf(context, adapter, plan.endpoint, { baseSnapshot }, series);
+  if (fate !== "seriesGone") return { kind: "remoteGone", plan, deleted: plan.state, isReset: fate === "reset" };
+  if (current === null) return { kind: "replaced" };
+  if (current.gone !== "confirmed") return { kind: "awaitsSync", plan };
+  return { kind: "remoteGone", plan, deleted: series ?? plan.state, isReset: false };
 }
 
 /** The provider's version merged against the base; the provider wins what changed on both sides. */
@@ -661,37 +694,66 @@ async function retryReplaced({ pool, eventItemId }: PushContext): Promise<Calend
 }
 
 /**
+ * Leaves the change waiting for the account's next applied sync pass, which it queues, and marks the remote event, so
+ * that the push after that pass may take its deletion (`confirmBoundEventsGone`). The wait is recorded first: a pass that
+ * ends before the mark queues the push again, which then marks it.
+ */
+async function waitForSync(
+  context: PushContext,
+  plan: Extract<Executable, { kind: "update" }>,
+): Promise<CalendarEventPushResult> {
+  const { pool, eventItemId, revision } = context;
+  const waits = await withTransaction(pool, (client) =>
+    recordBoundEventPushWait(client, eventItemId, revision, REMOTE_GONE_PUSH_CODE),
+  );
+  if (!waits) return { kind: "superseded" };
+  await inPersonalTenantScopeOf(pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, async (client) => {
+      await markBoundEventGone(client, plan.state.calendarItemId, plan.state.remoteId);
+      await enqueueCalendarAccountSync(client, plan.endpoint.account.accountItemId);
+    }),
+  );
+  return { kind: "waiting", code: REMOTE_GONE_PUSH_CODE };
+}
+
+/**
  * The provider deleted the Event while a change was waiting: its deletion wins, as the calendar sync applies it. The
  * member is told when that lost their change. An exception set back to its series keeps a change the member made since
- * the push read it for that change's own push.
+ * the push read it for that change's own push. The changes a cancelled series or single Event loses, this push's own
+ * included, were left to their queued pushes with the cancellation (`recordBoundEventPushCancelled`): those tell them
+ * when this one does not get there, and settle them. A change of an Event whose source moved to the member's other copy
+ * is dropped.
  */
 async function takeRemoteDeletion(
   context: PushContext,
-  { plan, isReset }: Extract<MemberResult, { kind: "remoteGone" }>,
+  { plan, deleted, isReset }: Extract<MemberResult, { kind: "remoteGone" }>,
 ): Promise<CalendarEventPushResult> {
   const { state } = plan;
-  const changed = changedEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), plan.fields);
-  // The zone alone is the space's, which an event without one is sent with, and no change of the member's.
-  const overwritten = changed.some((key) => key !== "timeZone") ? changed : [];
+  const overwritten = lostEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), plan.fields);
   const applied = await applyBoundChangeInSpace(
     context.pool,
-    { kind: "cancel", live: liveOf(context, state), isReset },
+    { kind: "cancel", live: liveOf(context, deleted), isReset },
     { mergeOfRevision: context.revision },
   );
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
   if (applied.kind === "pendingPush") return { kind: "superseded" };
   const reset = applied.kind === "applied" ? applied.reset : undefined;
+  const lost = applied.kind === "applied" ? (applied.lost ?? []) : [];
+  const isWhole = seriesRemoteIdOf(deleted) === null;
+  const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
-      await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
-      if (overwritten.length > 0 && reset !== "earlier") {
-        await notifyOverwritten(client, context, plan, plan.fields.name, `deleted:${state.etag ?? ""}`);
+      for (const event of lost) await tellCancelledChange(client, calendar, event);
+      await deleteBoundEventRemoteStatesOfSeries(client, deleted.calendarItemId, deleted.remoteId);
+      if (!isWhole && overwritten.length > 0 && reset !== "earlier") {
+        await notifyOverwritten(client, calendar, context.eventItemId, plan.fields.name, deletedVersionOf(state));
       }
     }),
   );
   // The occurrence set back to its series has no push state to settle.
   if (reset === "done") return { kind: "merged", overwritten };
-  if (reset === "earlier") return settle(context, "sent", null, { kind: "nothing" });
+  if (lost.some(({ item }) => item.id === context.eventItemId)) return { kind: "merged", overwritten };
+  if (reset === "earlier" || isWhole) return settle(context, "sent", null, { kind: "nothing" });
   return settle(context, "sent", null, { kind: "merged", overwritten });
 }
 
@@ -730,7 +792,9 @@ async function takeRemoteVersion(
         baseSnapshot: snapshotOf(remote),
       });
       if (merge.overwritten.length > 0) {
-        await notifyOverwritten(client, context, plan, merge.fields.name, `overwritten:${remote.etag ?? ""}`);
+        const calendar = calendarOf(plan.ids, endpoint, context.spaceId);
+        const version = `overwritten:${remote.etag ?? ""}`;
+        await notifyOverwritten(client, calendar, context.eventItemId, merge.fields.name, version);
       }
     });
     if (!needsPush) return "sent" as const;
@@ -764,38 +828,4 @@ async function takeRemoteVersion(
   return outcome === "conflict"
     ? settle(context, "conflict", "remoteConflict", { kind: "conflict" })
     : settle(context, "sent", null, { kind: "merged", overwritten: merge.overwritten satisfies RemoteEventFieldKey[] });
-}
-
-/** Tells the binding member, in their personal tenant, that the provider's value replaced their change. */
-async function notifyOverwritten(
-  client: PoolClient,
-  context: PushContext,
-  plan: Executable,
-  eventName: string | null,
-  transitionInstance: string,
-): Promise<void> {
-  const userId = await getTenantUserId(client);
-  if (userId === null) {
-    logger.warn({ eventItemId: context.eventItemId, reason: "no_tenant_user" }, "overwritten change not notified");
-    return;
-  }
-  const calendar = await getItemById(client, plan.ids.calendarsDatabaseId, plan.endpoint.calendarItemId);
-  const account = await getItemById(client, plan.ids.mailboxesDatabaseId, plan.endpoint.account.accountItemId);
-  const calendarName =
-    textOf(calendar?.properties.name) ??
-    textOf(calendar?.properties.remoteName) ??
-    textOf(account?.properties.name) ??
-    "";
-  await writeNotification(client, {
-    userId,
-    kind: "calendar_change_overwritten",
-    titleParams: { calendar: calendarName },
-    bodyKey: "calendarChange.overwritten",
-    bodyParams: { event: eventName === null ? null : Array.from(eventName).slice(0, 120).join("") },
-    linkHref: null,
-    sourceTable: "items",
-    sourceId: context.eventItemId,
-    transitionInstance,
-    payload: { eventId: context.eventItemId, spaceId: context.spaceId, calendarId: plan.endpoint.calendarItemId },
-  });
 }

@@ -22,7 +22,7 @@ import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
 import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { getEventRemoteState, resolveCalendarSyncIds } from "./calendarSyncStore.js";
-import { endpointOf, type Endpoint } from "./eventPushJob.js";
+import { endpointOf, type Endpoint } from "./eventPushEndpoint.js";
 import { occurrenceOf, occurrenceRecurrenceIdSchema } from "./invitationRespondJob.js";
 import { accountOwnAddresses } from "./syncedInvitations.js";
 
