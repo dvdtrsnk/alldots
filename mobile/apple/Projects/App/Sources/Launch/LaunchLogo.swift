@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// One frame of the launch animation without its background: the dots of the paper, the letter that a stroke draws
-/// through nine of them, and the gold dot, which never leaves its place. The logo's square is in the middle of the
+/// through nine of them, and the gold dot, which keeps its place until it leaves the finished logo for `dotTarget`; the
+/// letter fades out behind it then. The logo's square is in the middle of the
 /// frame. At time 0 only the gold dot shows, exactly as on the launch screen of the system. The colours are those of
 /// the app icon in the same appearance.
 struct LaunchLogo: View {
@@ -11,6 +12,8 @@ struct LaunchLogo: View {
     let time: Double
     /// Whether the letter only fades in around a still dot.
     let reducesMotion: Bool
+    /// Where the gold dot goes from the finished logo, in global coordinates; nil while it is a part of the logo.
+    var dotTarget: CGRect?
     @Environment(\.colorScheme)
     private var colorScheme
 
@@ -27,17 +30,16 @@ struct LaunchLogo: View {
                 drawing.drawLetter(in: context, at: time)
             }
         }
+        .opacity(dotTarget == nil ? 1 : 0)
+        .animation(.easeOut(duration: LaunchTimeline.flight * 0.4), value: dotTarget)
         .overlay {
-            Image(decorative: "LaunchDot")
-                .scaleEffect(reducesMotion ? 1 : LaunchTimeline.goldScale(at: time), anchor: Self.goldAnchor)
+            LaunchDot(
+                scale: reducesMotion ? 1 : LaunchTimeline.goldScale(at: time),
+                place: dotTarget,
+                isInButton: dotTarget != nil
+            )
         }
     }
-
-    /// The centre of the gold dot in the square of the logo.
-    private static let goldAnchor = UnitPoint(
-        x: LaunchLetter.gold.x / LaunchLetter.side,
-        y: LaunchLetter.gold.y / LaunchLetter.side
-    )
 }
 
 // MARK: - Drawing

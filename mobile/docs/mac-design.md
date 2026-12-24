@@ -101,7 +101,8 @@ The traffic lights are centred in `tabStripHeight`, the first one 14 from the le
 | `large` | 16 | a floating panel, a bar of more than one line, the slid-in sidebar |
 | `palette` | 24 | the palette, quick create, move project, the sign-in card |
 
-Buttons, search fields, chips, segments, tabs and one-line bars are capsules, a button with only a symbol is a circle.
+Buttons, search fields, chips, segments, tabs and one-line bars are capsules, a button with only a symbol is a circle;
+the system squares segments below `.large`.
 A shape that shares a corner with its container is concentric: its radius is the container's minus the gap
 (`ConcentricRectangle` with `.containerShape` does it). A row that never meets a corner of its container keeps `row`; in
 the palette it is 12.
@@ -235,8 +236,8 @@ public struct MacSearchField: View {
 
 // Style/MacSegments.swift
 extension View {
-    /// Draws a `Picker` as the system's segments, as wide as its texts.
-    public func macSegments(_ size: ControlSize = .large) -> some View
+    /// Draws a `Picker` as the system's segments, as wide as its words or as its place.
+    public func macSegments(_ size: ControlSize = .large, fills: Bool = false) -> some View
 }
 
 // Style/MacButtons.swift
@@ -268,9 +269,12 @@ Rules for them:
   close, open, back and step buttons are a group at the leading edge.
 - `actions` holds buttons with symbols. An action with text stands among them, in its order, as
   `.macButton(.glass).macApart()`. A state such as "Saving" goes into the optional `status:` slot of `macPage`, which
-  stands before the group as plain content. A header has at most three glass shapes.
+  stands before the group as plain content. "Today" between its two arrows is `.macButton(.quiet)` in the group, as the
+  three read as one control. A header has at most three glass shapes.
 - `macButton` stands on the button, the menu or the toggle, or on what holds several. It is a modifier and not a
   `ButtonStyle`, because a `Menu` ignores a style that is not the system's own. It sets no label style.
+  The label of a `Menu` is one image and one text at most, the image first: a shape is not shown, a second image
+  belongs into the text (`Text(Image(…))`), and a symbol keeps a colour only with `.symbolRenderingMode(.palette)`.
 
   | Kind | System style | Height | Use |
   | --- | --- | --- | --- |
@@ -278,15 +282,19 @@ Rules for them:
   | `.rowIcon` | `.accessoryBar`, circle | 24 | a symbol in a row or a tab |
   | `.quiet` | `.accessoryBar`, capsule | 24 | a text action; with a `Toggle` in `.toggleStyle(.button)` a search scope |
   | `.primary` | `.borderedProminent`, accent | 28 | the one primary action |
-  | `.second(tint:)` | `.bordered` | 28 | a second action beside it, or a button on a card |
-  | `.chip(tint:)` | `.bordered`, small | 20 | a `Menu` that changes a value, a day toggle |
+  | `.second(tint:)` | `.bordered` | 28 | a second action beside it, a button on a card, or a `Toggle` that is on in the accent |
+  | `.chip(tint:)` | `.bordered`, small | 20 | a `Menu` that changes a value |
   | `.glass`, `.glassIcon` | `.glass`, capsule or circle | 28 | a button that floats alone over a page |
 
+- The text of a system button stays on one line and is cut where there is no room. A button whose words are a sentence
+  is `.buttonStyle(.plain)` with `macRow()` on its label, which wraps.
+- An `NSTextView` or `NSTextField` on glass writes in `NSColor(Color.primary)`: `labelColor` is paler there.
 - A popover on a button is a `macPopover`: a raw `.popover` hands the button's style, size and tint on to its content.
 - `MacSearchField`, `macSegments`, `macChip` and every kind but the glass ones are fills, so they work on a page, in a
   bar and in a panel. `.glass` and `.glassIcon` never lie on glass.
 - `macSegments` takes a `Picker` whose texts have a `tag`, and an optional selection while nothing is chosen. Where the
-  Czech words do not fit at `.large`, it takes `.regular`.
+  Czech words do not fit at `.large`, it takes `.regular` or `.small`. Several actions that read as one, such as Today
+  between its arrows on a page, are a `ControlGroup`.
 - MacKit draws these itself: the capsule of `MacGlassGroup`, since the system joins buttons on glass only in a window
   toolbar; `MacFloatingBar`, which the system does not have; the raised tab in the strip, since the system's tabs
   belong to whole windows; and the label of `macChip`, which is a value and not a button.
@@ -351,7 +359,7 @@ tokens.
 | Habits | cards and titles take the tokens | `habitCard()` | the marks and their colours |
 | Notes | the format bar and the slash menu are `.bar` and `.panel` glass in their panels; the bar stays below the page header | `noteFloatingCard`, `NoteToolStyle`'s fills | the editor, selection, keys, block handles |
 | Mail | the list's header is a `macPageBar` of its column; the folder drawer is `.sidebar` glass without a dark scrim; the compose window keeps clear of its own bottom bar | `MailOutlineButtonStyle`, `MailNotice`, chip fills, the material of suggestions | columns, row mouse, web views and the colours of mail bodies |
-| Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` with a hairline, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
+| Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` without its rim, with a hairline while text is under it, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
 | Semp | the composer is `.bar` glass, radius 22, in a `macBottomBar`; the jump button is a `.control` circle; the toast a `MacFloatingBar` | `sempCard`, `SempOutlineButtonStyle`, literal radii | the timeline's anchoring, the chat column, approvals |
 | Settings | see The window; the trash notice is a `MacFloatingBar`; the sign-in card is `macCard(radius: Radius.palette)` | own primary button, usage chips, the gradient | forms, sheets, order |
 | Sleep | cards and titles take the tokens | `sleepCard` | the dial and its colours |
@@ -390,8 +398,8 @@ only in MacKit or MacShell.
 Do:
 
 - [ ] A control macOS has is the system's, through `macButton`, `macSegments` or `MacSearchField`.
-- [ ] Every glass shape comes from `macGlass`, `macPanelGlass`, `MacGlassGroup`, `MacFloatingBar` or
-  `.macButton(.glass)`.
+- [ ] Every glass shape comes from `macGlass`, `macPanelGlass`, `MacGlassGroup`, `MacFloatingBar`, `.macButton(.glass)`
+  or `.macButton(.glassIcon)`.
 - [ ] A bar over scrolling content is a `macPageBar` or a `macBottomBar`.
 - [ ] A page with its own headers, two scroll directions or an AppKit scroll view uses `macKeepsClearOfBars()`.
 - [ ] Radii, spacing, fonts, fills and shadows are tokens.
@@ -407,5 +415,5 @@ Do not:
 - [ ] A shadow under glass, or on content at rest.
 - [ ] The accent as a tint of glass, or as the fill of a selected row.
 - [ ] A fixed top padding that repeats the height of a bar.
-- [ ] A text and a symbol button in one glass capsule.
+- [ ] A text and a symbol button in one glass capsule, except "Today" between its two arrows.
 - [ ] A `ButtonStyle`, a segmented control or a search field drawn in an area.

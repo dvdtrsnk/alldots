@@ -176,6 +176,7 @@ private extension InboxItemPane {
         }
         .menuStyle(.button)
         .macButton(.quiet)
+        .menuIndicator(.hidden)
         .fixedSize()
         .padding(.leading, -6)
         .accessibilityLabel(Text("inbox.capture.type", bundle: .module))

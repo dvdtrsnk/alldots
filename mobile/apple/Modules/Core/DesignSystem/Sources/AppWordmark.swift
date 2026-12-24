@@ -19,7 +19,15 @@ public struct AppWordmark: View {
             .background {
                 if let link { AppWordmarkSpace(place: .wordmark, width: Self.width, namespace: link.namespace) }
             }
-            .preference(key: ShowsAppWordmarkKey.self, value: true)
+            .background {
+                GeometryReader { proxy in
+                    let frame = proxy.frame(in: .global)
+                    Color.clear.preference(
+                        key: AppWordmarkDotKey.self,
+                        value: WordmarkMeasures.dot(inWidth: frame.width).offsetBy(dx: frame.minX, dy: frame.minY)
+                    )
+                }
+            }
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: "Alldots"))
     }
@@ -137,6 +145,13 @@ private enum WordmarkMeasures {
         let scale = width / picture.width
         return icon.applying(CGAffineTransform(scaleX: scale, y: scale))
     }
+
+    /// The frame of the gold dot, which the icon has at (512, 698) with a radius of 73 of its 1024 units.
+    static func dot(inWidth width: CGFloat) -> CGRect {
+        let icon = icon(inWidth: width)
+        let unit = icon.width / 1_024
+        return CGRect(x: icon.minX + 439 * unit, y: icon.minY + 625 * unit, width: 146 * unit, height: 146 * unit)
+    }
 }
 
 // MARK: - Link
@@ -162,13 +177,13 @@ public struct LaunchLogoLink: Equatable {
     }
 }
 
-/// Whether the content shows an `AppWordmark`.
-public struct ShowsAppWordmarkKey: PreferenceKey {
+/// The frame of the gold dot in the `AppWordmark` the content shows, in global coordinates; nil when it shows none.
+public struct AppWordmarkDotKey: PreferenceKey {
 
-    public static let defaultValue = false
+    public static let defaultValue: CGRect? = nil
 
-    public static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
+    public static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+        value = value ?? nextValue()
     }
 }
 

@@ -13,6 +13,8 @@ struct TranscriptNotes: View {
     private var navigator
     @Environment(\.macTextScale)
     private var textScale
+    @Environment(\.macPagePlacement)
+    private var placement
 
     // MARK: - Body
     var body: some View {
@@ -28,6 +30,7 @@ struct TranscriptNotes: View {
             .padding(.vertical, 20)
             .frame(maxWidth: .infinity)
         }
+        .macEdgeOnceScrolled()
     }
 }
 
@@ -39,7 +42,7 @@ private extension TranscriptNotes {
     var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: state.title)
-                .font(.system(size: 24, weight: .bold))
+                .font(placement == .tab ? MacTypography.pageTitle : MacTypography.panelTitle)
                 .fixedSize(horizontal: false, vertical: true)
             Text(verbatim: meta).font(MacTypography.body).foregroundStyle(.secondary)
         }

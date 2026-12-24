@@ -68,7 +68,7 @@ private extension SleepNightPage {
                         }
                     }
                     .macButton(.quiet)
-                    .padding(.leading, -6)
+                    .padding(.leading, -8)
                     .accessibilityIdentifier(MacSleepIdentifiers.openPlans)
                 }
             }
@@ -77,7 +77,7 @@ private extension SleepNightPage {
 
     var title: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: name).font(placement == .tab ? MacTypography.pageTitle : .system(size: 21, weight: .bold))
+            Text(verbatim: name).font(placement == .tab ? MacTypography.pageTitle : MacTypography.panelTitle)
             Text(verbatim: SleepFormat.range(of: night) ?? night)
                 .font(MacTypography.body)
                 .foregroundStyle(.secondary)

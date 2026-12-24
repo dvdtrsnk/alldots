@@ -13,7 +13,7 @@ struct HabitsSummary: View {
     var body: some View {
         HStack(spacing: 14) {
             ZStack {
-                Circle().stroke(Color.primary.opacity(0.09), lineWidth: 6)
+                Circle().stroke(Color.primary.opacity(MacMetrics.Fill.selected), lineWidth: 6)
                 Circle()
                     .trim(from: 0, to: scheduled == 0 ? 0 : CGFloat(done) / CGFloat(scheduled))
                     .stroke(Color.green, style: StrokeStyle(lineWidth: 6, lineCap: .round))
@@ -24,7 +24,7 @@ struct HabitsSummary: View {
             .padding(3)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-                Text("habits.title", bundle: .module).font(.system(size: 24, weight: .bold))
+                Text("habits.title", bundle: .module).font(MacTypography.pageTitle)
                 Text(verbatim: progress).font(MacTypography.body).foregroundStyle(.secondary)
             }
         }
@@ -112,8 +112,8 @@ struct HabitSectionHeader: View {
 
     private func column(_ title: LocalizedStringKey) -> some View {
         Text(title, bundle: .module)
-            .font(.system(size: 11))
-            .foregroundStyle(.tertiary)
+            .font(MacTypography.caption)
+            .foregroundStyle(.secondary)
             .lineLimit(1)
             .frame(width: HabitGridLayout.number, alignment: .trailing)
     }

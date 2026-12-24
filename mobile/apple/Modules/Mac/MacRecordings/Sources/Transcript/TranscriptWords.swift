@@ -12,8 +12,17 @@ struct TranscriptWords: View {
     let isSearching: FocusState<Bool>.Binding
 
     // MARK: - State
+    /// What the field shows. The store learns of it a moment later.
+    @State private var query: String
     /// Whether the list goes with the player.
     @State private var isFollowing = true
+
+    // MARK: - Init
+    init(store: TranscriptStore, isSearching: FocusState<Bool>.Binding) {
+        self.store = store
+        self.isSearching = isSearching
+        _query = State(initialValue: store.state.query)
+    }
 
     // MARK: - Body
     var body: some View {
@@ -36,15 +45,11 @@ private extension TranscriptWords {
 
     var search: some View {
         HStack(spacing: 8) {
-            MacSearchField(
-                text: Binding(get: { state.query }, set: { store.send(.search($0)) }),
-                prompt: String(localized: "transcript.search", bundle: .module)
-            )
-            .focused(isSearching)
-            .onExitCommand {
-                if state.query.isEmpty { isSearching.wrappedValue = false } else { store.send(.search("")) }
-            }
-            .accessibilityIdentifier(MacRecordingsIdentifiers.search)
+            MacSearchField(text: $query, prompt: String(localized: "transcript.search", bundle: .module))
+                .focused(isSearching)
+                .onChange(of: query) { _, new in store.send(.search(new)) }
+                .onExitCommand { if query.isEmpty { isSearching.wrappedValue = false } else { query = "" } }
+                .accessibilityIdentifier(MacRecordingsIdentifiers.search)
             if !state.query.isEmpty {
                 Text(state.matchCount, format: .number).monospacedDigit().foregroundStyle(.secondary)
             }
@@ -75,6 +80,7 @@ private extension TranscriptWords {
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity)
             }
+            .macEdgeOnceScrolled()
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting || phase == .tracking { isFollowing = false }
             }

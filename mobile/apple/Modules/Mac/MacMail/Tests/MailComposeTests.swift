@@ -177,7 +177,9 @@ final class MailComposeTests: XCTestCase {
         let color = { (index: Int) in
             view.textStorage?.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
         }
-        XCTAssertEqual(color(0), .labelColor)
+        XCTAssertEqual(color(0), NSColor(Color.primary))
+        XCTAssertNotEqual(color(0), .labelColor)
+        XCTAssertEqual(view.typingAttributes[.foregroundColor] as? NSColor, NSColor(Color.primary))
         XCTAssertEqual(color(6), .secondaryLabelColor)
     }
 }

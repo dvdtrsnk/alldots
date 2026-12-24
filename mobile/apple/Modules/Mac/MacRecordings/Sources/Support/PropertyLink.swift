@@ -19,7 +19,7 @@ struct PropertyLink: View {
         }
         .macButton(.quiet)
         // Its text starts where the text of a value without a link does.
-        .padding(.leading, -6)
+        .padding(.leading, -2)
         .help(isInherited ? Text("transcript.context.inherited", bundle: .module) : Text(verbatim: text))
     }
 }

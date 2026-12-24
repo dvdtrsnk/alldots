@@ -26,8 +26,6 @@ private struct CalendarInvitationsPage: View {
 
     var body: some View {
         CalendarInvitations(model: models.makeInvitations())
-            .frame(maxWidth: 520)
-            .frame(maxWidth: .infinity)
             .macPage(title: String(localized: "invitations.title", bundle: .module), icon: nil)
     }
 }

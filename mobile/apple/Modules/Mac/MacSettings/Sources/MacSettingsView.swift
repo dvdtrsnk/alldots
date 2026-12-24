@@ -50,7 +50,6 @@ public struct MacSettingsView: View {
                 .id(selection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .macPageBar { header }
-                .scrollEdgeEffectStyle(.hard, for: .top)
         }
         .background(MacColors.page)
         .font(MacTypography.body)

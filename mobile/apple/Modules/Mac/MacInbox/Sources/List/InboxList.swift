@@ -102,6 +102,7 @@ private extension InboxList {
         }
         .menuStyle(.button)
         .macButton(.quiet)
+        .menuIndicator(.hidden)
         .fixedSize()
         .help(Text("inbox.filter", bundle: .module))
         .accessibilityIdentifier(MacInboxIdentifiers.filter)

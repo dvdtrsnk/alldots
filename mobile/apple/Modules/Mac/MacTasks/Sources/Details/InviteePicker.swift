@@ -19,7 +19,7 @@ struct InviteePicker: View {
 
     // MARK: - State
     @State private var query = ""
-    @State private var isFocused = true
+    @FocusState private var isFocused: Bool
     @State private var cursor: String?
 
     // MARK: - Init
@@ -73,21 +73,18 @@ private extension InviteePicker {
     var state: InviteePickerState { store.state }
 
     var field: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            WritingField(
-                text: $query,
-                placeholder: String(localized: "invitees.search", bundle: .module),
-                isFocused: $isFocused,
-                keys: .init(onReturn: pickCurrent, onCommandReturn: { store.send(.confirm) }, onArrow: move),
-                identifier: MacTasksIdentifiers.inviteesSearch
-            )
+        MacSearchField(text: $query, prompt: String(localized: "invitees.search", bundle: .module)) {
+            pickCurrent()
+            isFocused = true
         }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
+        .onKeyPress(.return, phases: .down) { press in
+            guard press.modifiers.contains(.command) else { return .ignored }
+            store.send(.confirm)
+            return .handled
+        }
+        .pickerKeys($isFocused, move: move)
+        .accessibilityIdentifier(MacTasksIdentifiers.inviteesSearch)
+        .padding(MacMetrics.Spacing.small)
     }
 
     var picked: some View {
@@ -237,12 +234,11 @@ private extension InviteePicker {
     /// The rows the arrows move over: those that can be picked.
     var pickable: [InviteeRow] { state.rows.filter { $0.address != nil } }
 
-    func move(_ step: Int) -> Bool {
+    func move(_ step: Int) {
         let rows = pickable
-        guard !rows.isEmpty else { return true }
+        guard !rows.isEmpty else { return }
         let index = rows.firstIndex { $0.key == cursor }
         cursor = rows[index.map { min(max($0 + step, 0), rows.count - 1) } ?? (step > 0 ? 0 : rows.count - 1)].key
-        return true
     }
 
     /// Return picks the row the arrows are on, or the first one found that is not picked, and adds what is picked once

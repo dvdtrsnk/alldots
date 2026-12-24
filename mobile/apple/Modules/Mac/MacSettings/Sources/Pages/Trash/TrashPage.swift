@@ -185,6 +185,7 @@ private extension TrashList {
                 .padding(.bottom, 60)
                 .frame(maxWidth: .infinity)
             }
+            .macEdgeOnceScrolled()
             .onChange(of: cursor.current) { _, current in if let current { scroll.scrollTo(current) } }
         }
         .macListKeys(

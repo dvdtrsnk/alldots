@@ -46,8 +46,7 @@ private extension RepeatPatternEditor {
         } label: {
             Text("repeat.editor.pattern", bundle: .module)
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
+        .macSegments(.regular, fills: true)
         .accessibilityIdentifier(MacTasksIdentifiers.repeatMonthPattern)
         switch draft.monthPattern {
         case .days: monthDays
@@ -184,19 +183,11 @@ private struct DayToggle: View {
     let toggle: () -> Void
 
     var body: some View {
-        Button(action: toggle) {
-            Text(verbatim: title)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(isOn ? Color.white : .primary)
-                .frame(maxWidth: .infinity, minHeight: 26)
-                .background(
-                    isOn ? Theme.Colors.appAccent : Color.primary.opacity(0.06),
-                    in: .rect(cornerRadius: MacMetrics.Radius.small)
-                )
-                .contentShape(.rect)
+        Toggle(isOn: Binding(get: { isOn }, set: { _ in toggle() })) {
+            Text(verbatim: title).frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .toggleStyle(.button)
+        .macButton(.second())
         .accessibilityIdentifier(identifier)
     }
 }

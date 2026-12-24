@@ -18,6 +18,7 @@ struct SettingsForm<Content: View>: View {
         Form { content }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .macEdgeOnceScrolled()
             // The form's own margin of 20 leaves more room than the header needs under it.
             .contentMargins(.top, -MacMetrics.Spacing.small, for: .scrollContent)
             // The rows keep their column, and the form scrolls at the edge of the window and under its whole header.

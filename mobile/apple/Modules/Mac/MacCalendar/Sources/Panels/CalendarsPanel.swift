@@ -28,7 +28,7 @@ struct CalendarsPanel: View {
         VStack(spacing: 0) {
             content
             if showsMonth {
-                Divider()
+                CalendarLine()
                 CalendarMiniMonth(day: board.day, today: board.today) { board.reveal($0) }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -115,7 +115,7 @@ private struct CalendarAccountTitle: View {
                 .lineLimit(1)
             if let status = account.status, let words = status.calendarWords {
                 Text(verbatim: words)
-                    .font(.system(size: 10.5))
+                    .font(MacTypography.caption)
                     .foregroundStyle(status.needsCalendarAttention ? Theme.Colors.destructive : .secondary)
             }
         }

@@ -58,9 +58,6 @@ final class RecordingEffectsTests: XCTestCase {
         XCTAssertEqual(model.actions, [.search("")])
         XCTAssertTrue(page.isTyping)
 
-        var state = model.state
-        state.query = ""
-        model.publish(state)
         await page.until { field.stringValue.isEmpty }
         field.currentEditor()?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         await page.until { !page.isTyping }

@@ -92,8 +92,9 @@ private extension MacPalette {
                 }
                 .toggleStyle(.button)
                 .macButton(.quiet)
-                // The names then line up with the icons and headings of the rows.
-                .padding(.horizontal, MacPanelMetrics.rowInset)
+                // The names then line up with the icons and headings of the rows: 8 beside a name are its own, and the
+                // shape reaches 4 further.
+                .padding(.horizontal, MacPanelMetrics.rowInset + 4)
             }
             .onChange(of: selected) { _, scope in reader.scrollTo(scope) }
         }

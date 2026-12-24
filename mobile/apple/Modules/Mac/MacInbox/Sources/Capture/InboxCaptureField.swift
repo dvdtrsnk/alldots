@@ -149,6 +149,7 @@ private extension InboxCaptureField {
         }
         .menuStyle(.button)
         .macButton(.quiet)
+        .menuIndicator(.hidden)
         .fixedSize()
         .disabled(capture.state.sending)
         .help(Text("inbox.capture.type.help", bundle: .module))

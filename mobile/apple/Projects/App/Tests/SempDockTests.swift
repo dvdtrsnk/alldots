@@ -44,6 +44,42 @@ final class SempDockTests: XCTestCase {
         subscription.cancel()
     }
 
+    /// The launch animation covers the button and still has to know where it is.
+    @MainActor
+    func testTheDockKnowsWhereACoveredButtonIs() {
+        let dock = SempDock()
+
+        dock.read(SempDockReading(slot: slot, slotOnTop: false, alertShown: false))
+        XCTAssertEqual(dock.slot, slot)
+        XCTAssertEqual(dock.state, .floating)
+
+        dock.read(.noTabBar)
+        XCTAssertNil(dock.slot)
+    }
+
+    /// A new tab bar reports its button before it is laid out, and nothing may go to that place.
+    @MainActor
+    func testTheSlotIsSettledOnlyOnceItStaysWhereItIs() async {
+        let dock = SempDock()
+        dock.read(SempDockReading(slot: slot.offsetBy(dx: 0, dy: -12), slotOnTop: false, alertShown: false))
+        let settled = Task { await dock.settledSlot(atMost: .seconds(10)) }
+        await Task.yield()
+
+        for _ in 0..<3 { dock.read(SempDockReading(slot: slot, slotOnTop: false, alertShown: false)) }
+
+        let found = await settled.value
+        XCTAssertEqual(found, slot)
+    }
+
+    @MainActor
+    func testATabBarWithoutTheButtonHasNoSettledSlot() async {
+        let dock = SempDock()
+        for _ in 0..<3 { dock.read(.noTabBar) }
+
+        let found = await dock.settledSlot(atMost: .milliseconds(50))
+        XCTAssertNil(found)
+    }
+
     // MARK: - Stepping aside
     @MainActor
     func testTheBubbleStepsAsideWhileAnyPresentationShowsAPanel() {
