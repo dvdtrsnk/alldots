@@ -14,6 +14,7 @@ import { dismissMergeProposal, listMergeProposals } from "../calendar/eventMerge
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { getEventRemoteState } from "../calendar/sync/calendarSyncStore.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
+import { createCalendarTimelineRouteHandler } from "../calendar/timelineRouteHandler.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { itemDeleteWithClient } from "../chokePoint/itemTrash.js";
@@ -43,11 +44,15 @@ import {
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { countBackendsWaitingForLock, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { changeSeriesDay, openSeriesDay, SERIES_DAY_STATES } from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Merge proposals: a personal Event that looks like a space Event but has another UID gets an open proposal, which the
 // member accepts (the Event is paired like a UID match) or dismisses. Found by the sync and by the pairing job.
+
+// The days of two series are compared over a window around the server's day.
+pinServerDay("2026-12-01");
 
 const DAY = "2026-12-10";
 const MERGE_NOTIFICATION = "calendar_merge_proposed";
@@ -90,7 +95,9 @@ const meeting = (
     date?: string;
     timeFrom?: string | null;
     timeTo?: string | null;
+    timeZone?: string;
     recurrenceRule?: string | null;
+    exceptionDates?: string[];
     alertMinutes?: number;
   } = {},
   extra = {},
@@ -390,21 +397,21 @@ describe("proposing a merge at the sync", () => {
   });
 });
 
-/** The source member edits the rule in the app, which stores it as `recurrence` in place of the provider's rule. */
-const editRule = (world: World, eventId: string) =>
+/** The source member edits the series in the app. */
+const editInSpace = (world: World, eventId: string, propertiesPatch: Record<string, unknown>) =>
   runInSpace(world.space, { userId: world.a.userId, role: "editor" }, async () => {
     const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
     return createChokePoint(pool).updateItem(
-      {
-        databaseId: events?.id ?? "",
-        itemId: eventId,
-        propertiesPatch: { recurrence: { kind: "weekdays", days: ["mon", "thu"] } },
-      },
+      { databaseId: events?.id ?? "", itemId: eventId, propertiesPatch },
       world.a.userId,
       world.a.userId,
       { writerKind: "user" },
     );
   });
+
+/** Stored as `recurrence` in place of the provider's rule. */
+const editRule = (world: World, eventId: string) =>
+  editInSpace(world, eventId, { recurrence: { kind: "weekdays", days: ["mon", "thu"] } });
 
 /** A rule of `DAY`, a Thursday. */
 const WEEKLY = "FREQ=WEEKLY;BYDAY=TH";
@@ -478,7 +485,7 @@ describe("look-alikes of which one or both repeat", () => {
     "proposes at the $trigger a series with a provider's rule for a space series with a rule of the app, and accepts",
     async ({ trigger }) => {
       const { world, eventId } = await worldOfClasses({
-        personal: "FREQ=DAILY",
+        personal: "FREQ=WEEKLY;BYDAY=MO,TH",
         space: WEEKLY,
         trigger,
         changeSpaceEvent: editRule,
@@ -502,6 +509,285 @@ describe("look-alikes of which one or both repeat", () => {
       expect(await personalEventCount(world.b, "Class")).toBe(0);
     },
   );
+});
+
+/** One of the two series of a pair, as it is at its member's provider, and what is changed here once it is stored. */
+interface SeriesSide {
+  fields?: Parameters<typeof meeting>[1];
+  /** The provider's exceptions, by the day of the series each stands for. */
+  exceptions?: Record<string, Parameters<typeof meeting>[1]>;
+  change?: (world: World, seriesId: string) => Promise<unknown>;
+}
+
+/** The whole weekly series in the member's calendar until 2027-01-31. */
+const THURSDAYS = [
+  DAY,
+  "2026-12-17",
+  "2026-12-24",
+  "2026-12-31",
+  "2027-01-07",
+  "2027-01-14",
+  "2027-01-21",
+  "2027-01-28",
+];
+
+const timelineBody = z.object({
+  items: z.array(z.looseObject({ seriesId: z.string().nullish(), date: z.string().nullish() })),
+});
+
+/** The days on which the person's own calendar shows the series until 2027-01-31. */
+async function shownDays(person: Person, seriesId: string): Promise<(string | null | undefined)[]> {
+  const { body } = await runInTenant(
+    person.tenantId,
+    () =>
+      createCalendarTimelineRouteHandler(pool)({
+        req: { url: "/api/calendar/timeline?from=2026-12-01&to=2027-01-31" },
+      }),
+    person.userId,
+  );
+  return timelineBody
+    .parse(body)
+    .items.filter((entry) => entry.seriesId === seriesId)
+    .map((entry) => entry.date);
+}
+
+function putSeries(person: Person, remoteId: string, { fields, exceptions = {} }: SeriesSide): void {
+  person.fake.putEvent("work", meeting(remoteId, { name: "Class", recurrenceRule: WEEKLY, ...fields }));
+  for (const [day, changed] of Object.entries(exceptions)) {
+    const exception = meeting(
+      `${remoteId}-${day}`,
+      { name: "Class", date: day, ...changed },
+      { seriesRemoteId: remoteId, icalUid: `${remoteId}@provider.example` },
+    );
+    const fieldsOfDay = { ...exception.fields, recurrenceId: `${day}T12:00` };
+    person.fake.putEvent("work", { ...exception, fields: fieldsOfDay });
+  }
+}
+
+/** `a` attached `class`; `b` has `class-b`, which nothing has looked at yet. Both are weekly from `DAY` by default. */
+async function worldOfSeries({ personal = {}, space = {} }: { personal?: SeriesSide; space?: SeriesSide }) {
+  const world = await newWorld();
+  putSeries(world.a, "class", space);
+  await pass(world.a);
+  const eventId = await attach(world, "class");
+  await space.change?.(world, eventId);
+  putSeries(world.b, "class-b", personal);
+  await syncPass(world.b);
+  const personalId = await personalEventId(world.b, "class-b");
+  await personal.change?.(world, personalId);
+  return { world, eventId, personalId };
+}
+
+/** Raw SQL: what a sync stores for a day its provider cancelled needs a provider that names it so. */
+const setStored = (itemId: string, patch: Record<string, unknown>) =>
+  admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [itemId, JSON.stringify(patch)]);
+
+/** The ways in which the second Thursday, 2026-12-17, is no day of a series. */
+const LOST_DAY = "2026-12-17";
+const storeDay = (world: World, side: "personal" | "space", seriesId: string, day = LOST_DAY) =>
+  side === "personal"
+    ? runInTenant(world.b.tenantId, () => openSeriesDay(pool, seriesId, day, world.b.userId))
+    : runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
+        openSeriesDay(pool, seriesId, day, world.a.userId),
+      );
+const EXCLUDED: SeriesSide = { fields: { exceptionDates: [`${LOST_DAY}T12:00`] } };
+const cancelledDay = (side: "personal" | "space"): SeriesSide => ({
+  change: async (world, seriesId) => setStored(await storeDay(world, side, seriesId), { cancelled: true }),
+});
+const trashedDay = (side: "personal" | "space"): SeriesSide => ({
+  change: async (world, seriesId) =>
+    admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [await storeDay(world, side, seriesId)]),
+});
+const MOVED: SeriesSide = { exceptions: { [LOST_DAY]: { date: "2026-12-18" } } };
+const DAILY = "FREQ=DAILY";
+const UNSUPPORTED: SeriesSide = { fields: { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH;WKST=MO" } };
+const unreadableZone: SeriesSide = { change: (_world, seriesId) => setStored(seriesId, { timeZone: "Nowhere/City" }) };
+const LONG_ENDED: SeriesSide = { fields: { date: "2025-01-02", recurrenceRule: "FREQ=WEEKLY;COUNT=3" } };
+
+interface SeriesPair {
+  what: string;
+  personal?: SeriesSide;
+  space?: SeriesSide;
+}
+
+/** The first four are a weekly series of the member that would lose days to the space series. */
+const LOSING_DAYS: SeriesPair[] = [
+  { what: "a monthly space series", space: { fields: { recurrenceRule: "FREQ=MONTHLY" } } },
+  { what: "a space series that ended", space: { fields: { recurrenceRule: "FREQ=WEEKLY;UNTIL=20261217T235959Z" } } },
+  {
+    what: "a space series with two excluded days",
+    space: { fields: { exceptionDates: ["2026-12-17T12:00", "2026-12-24T12:00"] } },
+  },
+  { what: "a space series with a rule of the app on more days", space: { change: editRule } },
+];
+
+const ON_OTHER_DAYS: SeriesPair[] = [
+  { what: "a personal series with an end", personal: { fields: { recurrenceRule: "FREQ=WEEKLY;UNTIL=20270107" } } },
+  { what: "a personal series with a count", personal: { fields: { recurrenceRule: "FREQ=WEEKLY;COUNT=5" } } },
+  { what: "a space series with a count", space: { fields: { recurrenceRule: "FREQ=WEEKLY;COUNT=5" } } },
+  {
+    what: "a space series with a rule and an end of the app",
+    space: {
+      change: (world, eventId) =>
+        editInSpace(world, eventId, {
+          recurrence: { kind: "weekdays", days: ["thu"] },
+          recurrenceEnd: "2027-06-24",
+        }),
+    },
+  },
+  {
+    what: "a space series that was split at its provider",
+    space: {
+      change: async ({ a }) => {
+        putSeries(a, "class", { fields: { recurrenceRule: "FREQ=WEEKLY;UNTIL=20261231" } });
+        putSeries(a, "class-2", { fields: { date: "2027-01-07" } });
+        await pass(a);
+      },
+    },
+  },
+  { what: "a day excluded in the personal series", personal: EXCLUDED },
+  { what: "a day excluded in the space series", space: EXCLUDED },
+  { what: "a day cancelled in the personal series", personal: cancelledDay("personal") },
+  { what: "a day cancelled in the space series", space: cancelledDay("space") },
+  { what: "a day trashed in the personal series", personal: trashedDay("personal") },
+  { what: "a day trashed in the space series", space: trashedDay("space") },
+  { what: "a day moved in the personal series", personal: MOVED },
+  { what: "a day moved in the space series", space: MOVED },
+  {
+    what: "a day moved onto another one in the space series and excluded in the personal one",
+    personal: EXCLUDED,
+    space: { exceptions: { [LOST_DAY]: { date: "2026-12-24" } } },
+  },
+  { what: "one rule text outside the supported subset", personal: UNSUPPORTED, space: UNSUPPORTED },
+  { what: "time zones that cannot be read", personal: unreadableZone, space: unreadableZone },
+  { what: "an end over a year ago of both", personal: LONG_ENDED, space: LONG_ENDED },
+  {
+    what: "one day's difference after the first hundred",
+    personal: { fields: { recurrenceRule: DAILY } },
+    space: { fields: { recurrenceRule: DAILY, exceptionDates: ["2027-05-01T12:00"] } },
+  },
+];
+
+const ON_THE_SAME_DAYS: SeriesPair[] = [
+  { what: "one rule" },
+  {
+    what: "one set of days written as two rules",
+    personal: { fields: { recurrenceRule: "FREQ=DAILY;BYDAY=TH" } },
+    space: { fields: { recurrenceRule: "FREQ=WEEKLY" } },
+  },
+  {
+    what: "a provider's rule and one of the app",
+    personal: { fields: { recurrenceRule: "FREQ=WEEKLY;BYDAY=MO,TH" } },
+    space: { change: editRule },
+  },
+  { what: "an end after the window", space: { fields: { recurrenceRule: "FREQ=WEEKLY;UNTIL=20310101" } } },
+  { what: "a day excluded in both", personal: EXCLUDED, space: EXCLUDED },
+  { what: "a day excluded here and cancelled in the space", personal: EXCLUDED, space: cancelledDay("space") },
+  { what: "a day trashed here and excluded in the space", personal: trashedDay("personal"), space: EXCLUDED },
+  { what: "a day trashed in both", personal: trashedDay("personal"), space: trashedDay("space") },
+  { what: "a day cancelled here and excluded in the space", personal: cancelledDay("personal"), space: EXCLUDED },
+  { what: "a day moved to one day in both", personal: MOVED, space: MOVED },
+  {
+    what: "a day with another name and time in the space",
+    space: { exceptions: { [LOST_DAY]: { name: "Class outside", timeFrom: "15:00", timeTo: "16:00" } } },
+  },
+  {
+    what: "a stored day with nothing of its own here",
+    personal: { change: (world, seriesId) => storeDay(world, "personal", seriesId) },
+  },
+  {
+    what: "a stored day with nothing of its own in the space",
+    space: { change: (world, eventId) => storeDay(world, "space", eventId) },
+  },
+];
+
+describe("look-alikes that both repeat", () => {
+  const proposalJobs = (person: Person) => runQueuedMergeProposalJobs(admin, pool, person.tenantId);
+
+  /** Both triggers in turn propose nothing, and nothing else changes. */
+  async function expectNotAlike(pair: SeriesPair) {
+    const { world, eventId, personalId } = await worldOfSeries(pair);
+    const before = await shownDays(world.b, personalId);
+
+    for (const run of [() => proposalJobs(world.b), () => runPairing(world, { eventId })]) {
+      await run();
+      expect(await proposalsOf(world.b)).toEqual([]);
+      expect(await mergeNotificationsOf(world.b)).toEqual([]);
+    }
+    expect(await bindingsOf(world, eventId)).toEqual([{ who: "a", role: "sourceOfTruth", state: "active" }]);
+    expect(await shownDays(world.b, personalId)).toEqual(before);
+    return before;
+  }
+
+  it.each(LOSING_DAYS)("keeps a weekly series beside $what, with all its days", async (pair) => {
+    expect(await expectNotAlike(pair)).toEqual(THURSDAYS);
+  });
+
+  it.each(ON_OTHER_DAYS)("proposes nothing for $what", async (pair) => {
+    await expectNotAlike(pair);
+  });
+
+  const alike = ON_THE_SAME_DAYS.flatMap((pair) => TRIGGERS.map((trigger) => ({ ...pair, ...trigger })));
+
+  /** Runs one trigger and answers its proposal, the only one. */
+  async function proposedAt(
+    trigger: "sync" | "pairing job",
+    { world, eventId, personalId }: Awaited<ReturnType<typeof worldOfSeries>>,
+  ) {
+    await (trigger === "sync" ? proposalJobs(world.b) : runPairing(world, { eventId }));
+    const proposals = await proposalsOf(world.b);
+    expect(proposals).toMatchObject([{ event_item_id: personalId, space_event_id: eventId, state: "open" }]);
+    expect(await mergeNotificationsOf(world.b)).toHaveLength(1);
+    return proposals[0]?.id ?? "";
+  }
+
+  it.each(alike)("proposes at the $trigger and merges two series with $what", async ({ trigger, ...pair }) => {
+    const made = await worldOfSeries(pair);
+    const { world, eventId, personalId } = made;
+    const proposalId = await proposedAt(trigger, made);
+
+    expect(await acceptMergeProposal(pool, world.b.userId, proposalId)).toEqual({ spaceId: world.space, eventId });
+
+    expect((await bindingsOf(world, eventId)).map(({ who }) => who)).toEqual(["a", "b"]);
+    expect(await count("SELECT count(*)::int AS n FROM items WHERE id = $1", [personalId])).toBe(0);
+    expect(await proposalsOf(world.b)).toEqual([]);
+  });
+
+  const changedHere = [
+    { what: "another name", changed: { name: "Class outside" } },
+    { what: "another time", changed: { timeFrom: "15:00", timeTo: "16:00" } },
+  ].flatMap((day) => TRIGGERS.map((trigger) => ({ ...day, ...trigger })));
+
+  it.each(changedHere)(
+    "proposes at the $trigger a series with $what on one day of the personal series only, whose accept is refused",
+    async ({ trigger, changed }) => {
+      const made = await worldOfSeries({ personal: { exceptions: { [LOST_DAY]: changed } } });
+      const { world, eventId } = made;
+      const proposalId = await proposedAt(trigger, made);
+
+      await expect(acceptMergeProposal(pool, world.b.userId, proposalId)).rejects.toMatchObject({
+        code: "event_not_mergeable",
+        details: { reason: "notPairable" },
+      });
+
+      expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
+      expect(await bindingsOf(world, eventId)).toHaveLength(1);
+    },
+  );
+
+  it.each(TRIGGERS)("pairs series with one UID at the $trigger, also on other days", async ({ trigger }) => {
+    const { world, eventId } = await worldOfClasses({
+      personal: DAILY,
+      space: WEEKLY,
+      trigger,
+      icalUid: "class@provider.example",
+    });
+
+    expect((await bindingsOf(world, eventId)).map(({ who }) => who)).toEqual(["a", "b"]);
+    expect(await boundRemoteIds(world.b)).toEqual(["class-b"]);
+    expect(await personalEventCount(world.b, "Class")).toBe(0);
+    expect(await proposalsOf(world.b)).toEqual([]);
+  });
 });
 
 describe("the proposal job", () => {
@@ -965,6 +1251,82 @@ describe("listing, accepting and dismissing a proposal", () => {
 
     expect(await stateOf(world, eventId)).toEqual(before);
     expect(await listMergeProposals(pool, world.b.userId, personalId)).toHaveLength(1);
+  });
+
+  /** `b` has an open proposal for their weekly `class-b`, with an alert, and the weekly `class` of the space. */
+  async function worldWithWeeklyProposal() {
+    const made = await worldOfSeries({ personal: { fields: { alertMinutes: 15 } } });
+    await runQueuedMergeProposalJobs(admin, pool, made.world.b.tenantId);
+    const [proposal] = await proposalsOf(made.world.b);
+    if (proposal === undefined) throw new Error("no proposal");
+    return { ...made, proposal };
+  }
+
+  const NOT_PAIRABLE = { status: 409, code: "event_not_mergeable", details: { reason: "notPairable" } };
+
+  it.each([
+    { what: "the space series got another rule", side: "a" as const, fields: { recurrenceRule: "FREQ=MONTHLY" } },
+    { what: "the space series begins a week later", side: "a" as const, fields: { date: "2026-12-17" } },
+    { what: "the personal series got another rule", side: "b" as const, fields: { recurrenceRule: DAILY } },
+  ])("refuses to accept once $what, and accepts once the days agree again", async ({ side, fields }) => {
+    const { world, eventId, proposal } = await worldWithWeeklyProposal();
+    const remotes = { a: "class", b: "class-b" };
+    const put = async (changed: SeriesSide["fields"]) => {
+      putSeries(world[side], remotes[side], { fields: { ...(side === "b" ? { alertMinutes: 15 } : {}), ...changed } });
+      await pass(world[side]);
+    };
+    await put(fields);
+    const before = { member: await stateOf(world, eventId), series: await spaceItem(eventId) };
+    expect(before.member.values).toEqual([]);
+
+    await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toMatchObject(NOT_PAIRABLE);
+
+    expect({ member: await stateOf(world, eventId), series: await spaceItem(eventId) }).toEqual(before);
+    expect(before.member.proposals).toEqual([proposal]);
+
+    await put({});
+    expect(await acceptMergeProposal(pool, world.b.userId, proposal.id)).toEqual({ spaceId: world.space, eventId });
+    expect(await proposalsOf(world.b)).toEqual([]);
+  });
+
+  it("refuses when the personal series loses a day while the accept waits to pair, and keeps only the member's own values", async () => {
+    const { world, eventId, personalId, proposal } = await worldWithWeeklyProposal();
+    const before = await stateOf(world, eventId);
+    const series = await spaceItem(eventId);
+    const held = await holdCalendars(world.b);
+
+    const accepting = outcomeOf(acceptMergeProposal(pool, world.b.userId, proposal.id));
+    let lost: Awaited<ReturnType<typeof stateOf>>;
+    try {
+      await waitForBackendBlockedBy(admin, held.pid);
+      // Raw SQL: a sync pass, which takes the day out in production, waits for the held calendars too.
+      await setStored(personalId, { exceptionDates: [`${LOST_DAY}T12:00`] });
+      lost = await stateOf(world, eventId);
+    } finally {
+      held.release();
+    }
+    await held.done;
+
+    expect(await accepting).toMatchObject(NOT_PAIRABLE);
+    expect(before.values).toEqual([]);
+    expect(lost.values).toMatchObject([{ item_id: eventId, value: 15 }]);
+    expect(await stateOf(world, eventId)).toEqual(lost);
+    expect({ ...lost, events: [], values: [] }).toEqual({ ...before, events: [], values: [] });
+    expect(await spaceItem(eventId)).toEqual(series);
+
+    await setStored(personalId, { exceptionDates: null });
+    expect(await acceptMergeProposal(pool, world.b.userId, proposal.id)).toEqual({ spaceId: world.space, eventId });
+  });
+
+  it("names the page's content, not the days, when both keep a series from being merged", async () => {
+    const { world, eventId, personalId, proposal } = await worldWithWeeklyProposal();
+    await editRule(world, eventId);
+    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, personalId, ["Ask about the budget"]));
+
+    await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toMatchObject({
+      code: "event_not_mergeable",
+      details: { reason: "linkedContent" },
+    });
   });
 
   it("refuses to accept a copy with a transcript edge, and changes nothing", async () => {

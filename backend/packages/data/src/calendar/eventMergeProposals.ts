@@ -1,18 +1,19 @@
 // `event_merge_proposals`: a personal Event of an account calendar that looks like a live Event of one of the member's
-// spaces (the same name, date and start time, and both repeat on the same days or neither repeats) but has another UID gets
-// an `open` proposal and a notification in the member's personal tenant. Nothing merges on its own: the member accepts the proposal
-// (`eventMergeProposalAccept.ts`), which removes the row with the personal Event, or dismisses it here, which keeps the
-// row so the pair is not proposed again. This module is the table's only writer.
+// spaces but has another UID gets an `open` proposal and a notification in the member's personal tenant. Nothing merges on
+// its own: the member accepts the proposal (`eventMergeProposalAccept.ts`), which removes the row with the personal Event,
+// or dismisses it here, which keeps the row so the pair is not proposed again. This module is the table's only writer.
 //
 // Two triggers look for a match, each with no transaction open: the task `calendarMergeProposals`
 // (`calendarMergeProposalsJob.ts`), queued by the calendar sync for the personal Events a batch created, and the pairing
 // job of a space Event, for the member's personal Events. A personal Event in a calendar through which the member already
 // follows the space Event cannot be merged (`sync/spaceEventPairingJob.ts`), so it is not proposed.
-// Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as stored.
-// The `date` of a series is its first day, so by name, date and start alone it would look like a single Event of that day.
-// Two series look alike only when they also take place on the same days (`eventSeriesDays.ts`): an accept removes the
-// personal series as a whole, so the days the space series lacks would be gone from the member's calendar. Their rules are
-// not compared, for one set of days is written in many ways. The days are read for a pair that agrees in everything else.
+// Two Events look alike when they have the same name, date and start time and neither repeats, or both repeat on the same
+// days. Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as
+// stored. The `date` of a series is its first day, so by name, date and start alone it would look like a single Event of
+// that day.
+// An accept removes the personal series as a whole, so a day the space series lacks would be gone from the member's
+// calendar. The days are compared (`eventSeriesDays.ts`) and not the rules, for one set of days is written in many ways,
+// and they are read only for a pair that agrees in everything else.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
