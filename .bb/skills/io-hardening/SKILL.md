@@ -99,11 +99,11 @@ add one soon add the other.
   throw runs between acquiring a resource and entering the `try` that releases
   it, and for each resource (a temp file, a stored
   blob, an event listener) list every later step that can fail and release it
-  at each one. The one exception: stored bytes stay when the `COMMIT` itself
-  failed (`isCommitOutcomeUnknown`), because the committed rows may name them
-  (`docs/architecture/transactions-and-side-effects.md`, *Work that must be
-  durable*). A listener registered per connection is removed when that
-  connection is replaced.
+  at each one. The one exception: stored bytes stay when it is unknown whether
+  the `COMMIT` went through, because the committed rows may name them; how each
+  writer decides that is in `docs/architecture/transactions-and-side-effects.md`,
+  *Work that must be durable*. A listener registered per connection is removed
+  when that connection is replaced.
 - **Every outbound frame goes through one send gate, never `ws.send` directly.**
   A stream that sends straight to the socket has to choose between dropping a
   frame — silent, and invisible to the client — and letting the outgoing buffer

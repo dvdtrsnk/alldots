@@ -1254,7 +1254,9 @@ describe("tenant data export (issue #1043)", () => {
       const exportId = await requestAs(space, owner);
       await runExport(space.id, exportId);
 
-      expect((await exportRow(exportId))?.status).toBe("ready");
+      const row = await exportRow(exportId);
+      expect(row?.status).toBe("ready");
+      expect(row!.expires_at!.getTime() - row!.completed_at!.getTime()).toBe(7 * 24 * 60 * 60 * 1000);
       const entries = readZip(readFileSync(archivePath(space.id, exportId)));
       const linesOf = (table: string): Record<string, unknown>[] => {
         const file = entries.get(`tables/${table}.jsonl`);
