@@ -1254,13 +1254,13 @@ because storing the occurrence is a write of the space. They then cover every oc
 which `ItemDetailsState.ownValuesOfSeries` says and the Apple sheet shows under them; an editor's own value stores the
 occurrence. `SearchEverywhere` (`shared/domain`) sends the query to the personal tenant and to each active space and
 merges the groups; a result carries its tenant and the space's name, opens in its space, and a space that fails is named
-in `SearchState.unavailableSpaces`. The Calendar tab's search asks the same `SearchEverywhere` for events and then for
-tasks and lists the matches with a day by day. A space's match keeps its space in `CalendarAgendaEntry.spaceId` and
-`key` and is moved to the person's clock with the `SpaceZones` clock of its space, so one that ends a day later here
-reads as in the agenda. A space that fails for a kind, or whose clock is not known, is named in
-`CalendarAgendaState.unavailableSpaces`, which holds the search's missing spaces while there is a search and the
-agenda's otherwise; without a known clock its matches are left out. A space's own overview offers no search. The device's reminders read each active
-space's calendar windows too (Notifications).
+in `SearchState.unavailableSpaces`. The Calendar tab's search asks the same `SearchEverywhere`, once for events and once
+for tasks, and lists the matches with a date grouped by day. A space's match keeps its space in
+`CalendarAgendaEntry.spaceId` and `key`, and its day and times are converted with the clock `SpaceZones` gives for the
+space, as the agenda's are. A space that fails for one of the two kinds is named in
+`CalendarAgendaState.unavailableSpaces` and keeps its matches of the other; one whose clock is not known is named and
+left out. While there is a search that list holds the search's missing spaces, otherwise the agenda's. A space's own
+overview offers no search. The device's reminders read each active space's calendar windows too (Notifications).
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`)
 writes them as JSON files under `mail-threads/` of the directory `HomeSDK(cacheDirectory:)` names (Apple: the caches

@@ -774,9 +774,13 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
         personal.finds(match("mine", SEARCHED_DAY))
         family.finds(match("undated", null))
         val vm = loaded()
+        val known = zone
+        zone = RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         search(vm)
         assertEquals(0, zoneReads)
+        assertTrue(vm.state.value.unavailableSpaces.isEmpty(), "Nothing of the space is missing from what is shown")
 
+        zone = known
         team.finds(match("review", SEARCHED_DAY))
         search(vm, "roofs")
         assertEquals(1, zoneReads)
@@ -880,10 +884,83 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
             vm.close()
         }
 
-    @Test fun `a space lost without a search asks none`() = runTest(dispatcher) {
+    @Test fun `a typed text hides the agenda's notice and keeps the last answer until the next one`() =
+        runTest(dispatcher) {
+            agendaMissing("Family")
+            personal.finds(match("mine", SEARCHED_DAY))
+            team.failure = FailureKind.UNAVAILABLE
+            val vm = loaded()
+            assertEquals(listOf("Family"), vm.state.value.unavailableSpaces)
+            vm.onAction(CalendarAgendaAction.Search("roof"))
+            assertEquals(CalendarAgendaSearchPhase.SEARCHING, vm.state.value.searchPhase)
+            assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+            advanceUntilIdle()
+
+            vm.onAction(CalendarAgendaAction.Search("roofs"))
+            assertEquals(CalendarAgendaSearchPhase.SEARCHING, vm.state.value.searchPhase)
+            assertEquals(listOf("mine"), vm.keysByDay().values.flatten())
+            assertEquals(listOf("Team"), vm.state.value.unavailableSpaces)
+            vm.close()
+        }
+
+    @Test fun `a space lost while a typed search is under way does not come back with its answer`() =
+        runTest(dispatcher) {
+            family.finds(match("dinner", SEARCHED_DAY))
+            personal.finds(match("mine", SEARCHED_DAY))
+            // During the wait for more typing, and once every tenant was asked.
+            listOf(false, true).forEach { asked ->
+                active = listOf(FAMILY_SPACE)
+                family.gate = CompletableDeferred()
+                val vm = loaded()
+                vm.onAction(CalendarAgendaAction.Search("roof"))
+                if (asked) advanceUntilIdle()
+
+                active = emptyList()
+                lost.tryEmit(FAMILY_ID)
+                runCurrent()
+                assertEquals(CalendarAgendaSearchPhase.RESULTS, vm.state.value.searchPhase, "Asked again at once")
+                family.gate?.complete(Unit)
+                advanceUntilIdle()
+                assertEquals(listOf("mine"), vm.keysByDay().values.flatten())
+                vm.close()
+            }
+        }
+
+    @Test fun `a space lost after a search found nothing or failed is searched without`() = runTest(dispatcher) {
+        listOf(null, FailureKind.UNAVAILABLE).forEach { personalFailure ->
+            active = listOf(TEAM_SPACE)
+            personal.finds()
+            personal.failure = personalFailure
+            team.failure = FailureKind.UNAVAILABLE
+            val vm = loaded()
+            search(vm)
+            val answered = vm.state.value.searchPhase
+            personal.failure = null
+            personal.finds(match("mine", SEARCHED_DAY))
+            personal.gate = CompletableDeferred()
+
+            active = emptyList()
+            lost.tryEmit(TEAM_ID)
+            runCurrent()
+            assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+            assertEquals(answered, vm.state.value.searchPhase)
+
+            personal.gate?.complete(Unit)
+            personal.gate = null
+            advanceUntilIdle()
+            assertEquals(listOf("mine"), vm.keysByDay().values.flatten())
+            vm.close()
+        }
+    }
+
+    @Test fun `a space lost without a search leaves the agenda's notice and asks no search`() = runTest(dispatcher) {
+        agendaMissing("Family")
         val vm = loaded()
+        assertEquals(listOf("Family"), vm.state.value.unavailableSpaces)
+        agendaMissing()
         lost.tryEmit(FAMILY_ID)
         advanceUntilIdle()
+        assertTrue(vm.state.value.unavailableSpaces.isEmpty())
         assertEquals(CalendarAgendaSearchPhase.IDLE, vm.state.value.searchPhase)
         assertTrue(personal.queries.isEmpty())
         vm.close()

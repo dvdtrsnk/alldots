@@ -143,7 +143,7 @@ class CalendarAgendaViewModel internal constructor(
         }
     }
 
-    /** Publishes the [next] state with the names of the spaces missing from it: the search's, or without one the agenda's. */
+    /** Publishes the [next] state with the names of the spaces missing: the search's, or without one the agenda's. */
     private fun publish(next: (CalendarAgendaState) -> CalendarAgendaState) = update { current ->
         val state = next(current)
         val searching = state.searchPhase != CalendarAgendaSearchPhase.IDLE
