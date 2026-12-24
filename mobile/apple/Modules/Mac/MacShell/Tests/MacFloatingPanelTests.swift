@@ -32,6 +32,7 @@ final class MacFloatingPanelTests: XCTestCase {
         try await wait { try list().frame.height < 200 }
         search.publish(results(3))
         try await wait { try list().frame.height > 200 }
+        try await settle()
         let height = try list().frame.height
         search.publish(SearchState(phase: .searching))
         try await settle()
@@ -51,7 +52,10 @@ final class MacFloatingPanelTests: XCTestCase {
 
     // MARK: - Arrows
     func testTheArrowsBringTheLastRowAboveTheActionsAndTheFirstWithItsHeading() async throws {
-        let palette = try await show(NSSize(width: 900, height: 600))
+        let model = try await show(NSSize(width: 900, height: 600))
+        try await type("zz")
+        search.publish(results(20))
+        try await settle()
         let top = try list().contentView.bounds.minY
         let views = try keys()
         views.handle?(.previous, [])
@@ -62,7 +66,7 @@ final class MacFloatingPanelTests: XCTestCase {
         XCTAssertEqual(shown.contentView.bounds.maxY - end, 64, accuracy: 1)
         views.handle?(.next, [])
         try await wait { try abs(list().contentView.bounds.minY - top) < 1 }
-        XCTAssertTrue(palette.isSearching)
+        XCTAssertTrue(model.isSearching)
     }
 
     // MARK: - Clicks

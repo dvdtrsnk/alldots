@@ -1,5 +1,4 @@
 import AppKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -216,7 +215,11 @@ private extension MacPalette {
             .padding(.horizontal, MacMetrics.Spacing.tiny)
             .frame(height: 36)
             .background(MacColors.actionBar, in: .capsule)
-            .overlay { Capsule().strokeBorder(Color.primary.opacity(contrast == .increased ? 0.4 : 0.12)).allowsHitTesting(false) }
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.4 : 0.12))
+                    .allowsHitTesting(false)
+            }
         }
         .padding(.leading, MacPanelMetrics.margin)
         .padding(.trailing, 10)

@@ -21,6 +21,12 @@ public enum MacColors {
     public static let actionBar = Color(light: 0xEFEDEA, dark: 0x323337)
     /// A hairline between two surfaces.
     public static let separator = Color.primary.opacity(0.09)
+    /// The tint of the glass of panels: `floating`, thinner in light, where dark text stays readable over more of the
+    /// page than light text does in dark.
+    static let panelTint = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return NSColor(floating).withAlphaComponent(isDark ? 0.75 : 0.5)
+    })
     /// `.secondary` inside glass.
     static let secondaryOnGlass = Color.primary.opacity(0.8)
     /// `.tertiary` inside glass, for symbols and hints.

@@ -72,7 +72,7 @@ Accent, today, destructive, sleep and project colours come from `Theme.Colors` a
 | --- | --- | --- |
 | `.control` | `.regular.interactive()` | small shapes with symbols; reacts to a press |
 | `.bar` | `.regular` tinted `floating` at 55 % | text over moving content |
-| `.panel` | `.regular` tinted `floating` at 75 % | long text; stays readable over saturated content |
+| `.panel` | `.regular` tinted `floating` at 50 % in light and 75 % in dark | long text; the thinnest tint at which `.secondary` on a selected row keeps 4.5 to 1 over saturated and black content |
 | `.sidebar` | `.regular` tinted `sidebar` at 65 % | the warm paper of the brand; untinted it is white or grey |
 
 `Glass.clear` is not used. Nothing uses the accent as a glass tint: the one primary action of a form is
