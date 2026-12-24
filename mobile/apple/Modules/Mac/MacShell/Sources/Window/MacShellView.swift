@@ -3,8 +3,9 @@ import DesignSystem
 import MacKit
 import SwiftUI
 
-/// The content of one window of a signed-in person: the sidebar, the tabs over the page with the peek beside it, and
-/// the Semp panel. In a narrow window the peek and the panel float over the page instead of squeezing it.
+/// The content of one window of a signed-in person: the page with the peek and the Semp panel beside it, and over them
+/// the sidebar and the tabs, which the pages scroll under. In a narrow window the peek and the panel float over the page
+/// instead of squeezing it.
 public struct MacShellView: View {
 
     // MARK: - Dependencies
@@ -21,8 +22,6 @@ public struct MacShellView: View {
     /// Whether the hidden sidebar slid in over the page.
     @State private var isSidebarOver = false
     @State private var isFullScreen = false
-    @Environment(\.accessibilityReduceMotion)
-    private var reduceMotion
 
     // MARK: - Init
     public init(window: MacWindowModel, shell: MacShellModel) {
@@ -36,23 +35,15 @@ public struct MacShellView: View {
     public var body: some View {
         GeometryReader { proxy in
             let layout = layout(width: proxy.size.width)
-            HStack(spacing: 0) {
-                if !preferences.isSidebarHidden {
-                    sidebar.frame(width: preferences.sidebarWidth)
-                    MacResizeHandle(
-                        title: "resize.sidebar", width: $preferences.sidebarWidth,
-                        range: MacShellPreferences.sidebarWidths,
-                        standard: MacShellPreferences.sidebarDefault, identifier: MacShellIdentifiers.sidebarEdge
-                    )
-                    .zIndex(1)
-                }
-                VStack(spacing: 0) {
-                    strip
-                    Rectangle().fill(MacColors.separator).frame(height: 1)
-                    content(layout)
+            ZStack(alignment: .topLeading) {
+                content(layout)
+                strip.zIndex(1)
+                if preferences.isSidebarHidden {
+                    slidingSidebar.zIndex(2)
+                } else {
+                    standingSidebar.zIndex(2).transition(.move(edge: .leading))
                 }
             }
-            .overlay(alignment: .leading) { if preferences.isSidebarHidden { slidingSidebar } }
         }
         .overlay { floating }
         .background { MacFocusKeeper(isCovered: window.isCovered) }
@@ -93,7 +84,7 @@ private extension MacShellView {
     static var pageMinimum: CGFloat { 440 }
 
     func layout(width: CGFloat) -> Layout {
-        let content = width - (preferences.isSidebarHidden ? 0 : preferences.sidebarWidth)
+        let content = width - sidebarCover
         let panel = min(preferences.panelWidth, content - 60)
         let panelIsInline = content - panel >= Self.pageMinimum
         let left = window.isSempOpen && panelIsInline ? content - panel : content
@@ -103,9 +94,8 @@ private extension MacShellView {
         )
     }
 
-    func animated(_ change: () -> Void) {
-        withAnimation(reduceMotion ? nil : MacMetrics.animation, change)
-    }
+    /// How far the sidebar reaches over the pages.
+    var sidebarCover: CGFloat { preferences.isSidebarHidden ? 0 : preferences.sidebarWidth }
 }
 
 // MARK: - Sidebar
@@ -113,10 +103,24 @@ private extension MacShellView {
 
     var sidebar: some View {
         MacSidebar(window: window, shell: shell) {
-            animated {
+            withAnimation(MacMetrics.animation) {
                 preferences.isSidebarHidden.toggle()
                 isSidebarOver = false
             }
+        }
+    }
+
+    /// The sidebar in its place, over the leading edge of the page.
+    var standingSidebar: some View {
+        HStack(spacing: 0) {
+            sidebar
+                .frame(width: preferences.sidebarWidth)
+                .macGlass(.sidebar, in: .rect)
+            MacResizeHandle(
+                title: "resize.sidebar", width: $preferences.sidebarWidth,
+                range: MacShellPreferences.sidebarWidths,
+                standard: MacShellPreferences.sidebarDefault, identifier: MacShellIdentifiers.sidebarEdge
+            )
         }
     }
 
@@ -126,27 +130,32 @@ private extension MacShellView {
             Color.clear
                 .frame(width: 6)
                 .contentShape(.rect)
-                .onHover { if $0 { animated { isSidebarOver = true } } }
+                .onHover { if $0 { slide(in: true) } }
                 .padding(.top, MacMetrics.tabStripHeight)
             if isSidebarOver {
                 sidebar
                     .frame(width: preferences.sidebarWidth)
-                    .overlay(alignment: .trailing) { Rectangle().fill(MacColors.separator).frame(width: 1) }
-                    .shadow(color: .black.opacity(0.18), radius: 18, x: 4)
-                    .onHover { if !$0 { animated { isSidebarOver = false } } }
+                    .macGlass(.sidebar, in: .rect(cornerRadius: MacMetrics.Radius.large))
+                    .padding(MacMetrics.Spacing.small)
+                    // With the gap around it: the pointer that called it is at the very edge of the window.
+                    .contentShape(.rect)
+                    .onHover { if !$0 { slide(in: false) } }
                     .transition(.move(edge: .leading))
             }
         }
     }
 
+    func slide(in isIn: Bool) { withAnimation(MacMetrics.panelAnimation) { isSidebarOver = isIn } }
+
     var strip: some View {
         let isHidden = preferences.isSidebarHidden
-        let makesRoom = isHidden && !isFullScreen
         return MacTabStrip(
             window: window,
-            inset: makesRoom ? 68 : 0,
-            showSidebar: isHidden ? { animated { preferences.isSidebarHidden = false } } : nil
+            makesRoomForButtons: isHidden && !isFullScreen,
+            showSidebar: isHidden
+                ? { withAnimation(MacMetrics.animation) { preferences.isSidebarHidden = false } } : nil
         )
+        .padding(.leading, sidebarCover)
     }
 }
 
@@ -163,7 +172,13 @@ private extension MacShellView {
         let beside = panelSqueezes ? layout.panel : 0
         let covered = beside + (peekSqueezes ? layout.peek : 0)
         return ZStack(alignment: .trailing) {
-            MacPagesHost(entry: window.current, keep: window.mounted, swipe: swipe(window.current)) { place($0) }
+            MacPagesHost(
+                entry: window.current, keep: window.mounted,
+                bars: MacBarInsets(top: MacMetrics.tabStripHeight, leading: sidebarCover),
+                swipe: swipe(window.current)
+            ) {
+                place($0)
+            }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.trailing, covered)
             peek(showsPeek ? window.activeTab.peek?.current : nil, layout).padding(.trailing, beside)
@@ -181,9 +196,11 @@ private extension MacShellView {
                 identifier: MacShellIdentifiers.peekEdge
             )
             .zIndex(1)
-            MacPagesHost(entry: entry, keep: window.mounted, swipe: { [window] direction in
-                entry.flatMap { window.swipeAction(direction, on: $0) }
-            }, page: { place($0) })
+            MacPagesHost(
+                entry: entry, keep: window.mounted, bars: MacBarInsets(top: MacMetrics.tabStripHeight),
+                swipe: { [window] direction in entry.flatMap { window.swipeAction(direction, on: $0) } },
+                page: { place($0) }
+            )
             .frame(width: max(layout.peek, 0))
         }
         .modifier(MacSidePlace(isShown: entry != nil, floats: !layout.peekIsInline))
@@ -205,6 +222,7 @@ private extension MacShellView {
                 MacPagesHost(
                     entry: window.isSempOpen ? panel.current : nil,
                     keep: Set(panel.entries.suffix(4).map(\.id)).union([panel.current.id]),
+                    bars: MacBarInsets(top: MacMetrics.tabStripHeight),
                     swipe: swipe(panel.current)
                 ) {
                     place($0)
@@ -277,7 +295,9 @@ private struct MacSidePlace: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background { MacColors.page.shadow(color: .black.opacity(floats ? 0.2 : 0), radius: 16, x: -3) }
+            .background {
+                if floats { MacColors.page.macShadow(.place) } else { MacColors.page }
+            }
             .frame(width: isShown ? nil : 0, alignment: .leading)
             .opacity(isShown ? 1 : 0)
             .allowsHitTesting(isShown)
@@ -344,6 +364,7 @@ private struct MacSempDrop: ViewModifier {
                     RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
                         .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
                         .padding(4)
+                        .padding(.top, MacMetrics.tabStripHeight)
                         .allowsHitTesting(false)
                 }
             }

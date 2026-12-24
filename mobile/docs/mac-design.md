@@ -11,8 +11,6 @@ This is the target, written before the code. Until a line below is gone, the cod
 code that lacks it is not a finding. The pull request that builds something takes its line out; the section goes with
 the last one.
 
-- The bars over the content: `MacBarInsets`, `safeAreaBar`, the glass groups and the `status:` slot in `macPage`,
-  `macKeepsClearOfBars()` on the pages that need it, and the look of the window with a `tabStripHeight` of 42.
 - The palette and the panels.
 - The areas: Calendar, Tasks, Collections, Inbox, Habits, Notes, Mail, Journal, Semp, Settings, Sleep, Recordings.
   They change in parallel, so the round that checks them together takes this line out, not each area.
@@ -148,13 +146,15 @@ This is how content gets under the controls.
 
 - `MacShellView` lays the pages over the whole window. The strip and the sidebar are above them.
 - `MacPagesHost` takes `bars: MacBarInsets` (the height of the strip, and the width of the sidebar where the place
-  touches it) and `MacPagesView` gives them to the front page's hosting view as `additionalSafeAreaInsets`. The hosting
-  view inherits the window's title bar inset, which is 32 in a window and 0 in full screen, so the added top is
-  `max(strip - safeAreaInsets.top, 0)`, computed in `layout()`. The peek and the Semp panel get the top only.
+  touches it) and `MacPagesView` gives them to the front page's hosting view as `additionalSafeAreaInsets`. They are
+  all a page gets: `MacPagesView` answers with no `safeAreaInsets` of its own, because the title bar's inset is 32 in a
+  window and 0 in full screen, and AppKit does not lay the page out when only that changes. The peek and the Semp panel
+  get the top only. A new place that shows pages passes its `bars`; a page never adds the strip or the sidebar itself.
 - `macPage` puts the header in with `safeAreaBar(edge: .top, spacing: 0)` and sets
   `scrollEdgeEffectStyle(.hard, for: .top)` and `(.soft, for: .bottom)` for everything below it. `.hard` is explicit:
   outside a system toolbar `.automatic` draws nothing, and under `.soft` the breadcrumb is not readable. One hard edge
-  covers the strip, the header and the bars under it.
+  covers the strip, the header and the bars under it. `MacReadingPage` draws it only once content is beneath, so that
+  at rest nothing parts the paper from itself.
 - A bar an area pins under the header goes in with `macPageBar`, one at the bottom with `macBottomBar`. Bars stack.
 - Backgrounds reach under the bars. `Color` and other shape styles do so by themselves; a view such as `MacPaper`
   needs `.ignoresSafeArea()`.
@@ -270,9 +270,9 @@ Rules for them:
 
 | Surface | Look | Stays |
 | --- | --- | --- |
-| Sidebar | square `.sidebar` glass from edge to edge of the window's height, the paper beneath it; rows radius `row`, 8 from the edges; selected row semibold | rows, order, counts, drag and drop, widths, resize handle and its identifier |
+| Sidebar | square `.sidebar` glass from edge to edge of the window's height, the paper beneath it; rows radius `row`, 8 from the edges; selected row semibold; the rows fade out over the footer, which has no line | rows, order, counts, drag and drop, widths, resize handle and its identifier |
 | Hidden sidebar | slides in as a `.sidebar` panel, radius `large`, 8 from the window's edges, the traffic lights inside it | the 6 pt edge that calls it, leaving hides it |
-| Tab strip | no fill, no line; three shapes: history capsule, one capsule track with all tabs, a round "+" | widths of `MacTabLayout`, dragging, closing, pinning, middle click, menu, scrolling |
+| Tab strip | no fill, no line; three shapes: history capsule, one capsule track with all tabs on `Fill.hover`, a round "+" | widths of `MacTabLayout`, dragging, closing, pinning, middle click, menu, scrolling |
 | Active tab | a `raised` capsule inside the track, 2 from its edge; others show a hover fill | icon and title |
 | Page header | breadcrumb as text without a fill, the page's own title medium; glass groups at the trailing edge | crumbs, actions, menu, identifiers |
 | Peek, Semp panel | opaque pages under the strip | widths, inline or floating, resize handles, staying mounted |
@@ -315,7 +315,7 @@ tokens.
 | Habits | cards and titles take the tokens | `habitCard()` | the marks and their colours |
 | Notes | the format bar and the slash menu are `.bar` and `.panel` glass in their panels; the bar stays below the page header | `noteFloatingCard`, `NoteToolStyle`'s fills | the editor, selection, keys, block handles |
 | Mail | the list's header is a `macPageBar` of its column; the folder drawer is `.sidebar` glass without a dark scrim; the compose window keeps clear of its own bottom bar | `MailOutlineButtonStyle`, `MailNotice`, chip fills, the material of suggestions | columns, row mouse, web views and the colours of mail bodies |
-| Journal | the diary keeps clear of the page header; the day axis over it is `Rectangle().fill(.bar)` with a hairline, the one bar material outside MacKit, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
+| Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` with a hairline, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
 | Semp | the composer is `.bar` glass, radius 22, in a `macBottomBar`; the jump button is a `.control` circle; the toast a `MacFloatingBar` | `sempCard`, `SempOutlineButtonStyle`, literal radii | the timeline's anchoring, the chat column, approvals |
 | Settings | see The window; the trash notice is a `MacFloatingBar`; the sign-in card is `macCard(radius: Radius.palette)` | own primary button, usage chips, the gradient | forms, sheets, order |
 | Sleep | cards and titles take the tokens | `sleepCard` | the dial and its colours |

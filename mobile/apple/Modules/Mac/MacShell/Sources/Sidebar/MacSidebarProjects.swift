@@ -38,7 +38,7 @@ struct MacSidebarProjects: View {
             }
             .background {
                 if isHeaderTargeted {
-                    RoundedRectangle(cornerRadius: MacMetrics.Radius.small).fill(dropFill).padding(.top, 14)
+                    RoundedRectangle(cornerRadius: MacMetrics.Radius.row).fill(dropFill).padding(.top, 14)
                 }
             }
             .dropDestination(for: MacSempDrag.self) { drags, _ in
@@ -113,19 +113,22 @@ private struct MacProjectRow: View {
 
     // MARK: - Body
     var body: some View {
+        let isSelected = window.current.destination == destination
         Button {
             window.open(destination, MacDisposition.requested ?? .current)
         } label: {
             HStack(spacing: 6) {
                 Color.clear.frame(width: 20, height: 20)
-                Text(verbatim: name).font(MacTypography.body).lineLimit(1)
+                Text(verbatim: name)
+                    .font(MacTypography.body.weight(isSelected ? .semibold : .regular))
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 if isHovering { Color.clear.frame(width: 46) }
             }
             .padding(.leading, 6 + CGFloat(row.depth) * 14)
             .padding(.trailing, 4)
             .frame(height: MacMetrics.rowHeight)
-            .macRow(isSelected: window.current.destination == destination)
+            .macRow(isSelected: isSelected)
             .opacity(row.node.isQuiet ? Theme.Opacity.dimmed : 1)
         }
         .buttonStyle(.plain)
@@ -134,7 +137,7 @@ private struct MacProjectRow: View {
         .overlay(alignment: .trailing) { if isHovering { trailing.padding(.trailing, 2) } }
         .background {
             if isTargeted {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
+                RoundedRectangle(cornerRadius: MacMetrics.Radius.row)
                     .fill(Theme.Colors.appAccent.opacity(Theme.Opacity.selectedFill))
             }
         }
@@ -186,7 +189,9 @@ private extension MacProjectRow {
                     .rotationEffect(.degrees(row.isExpanded ? 90 : 0))
                     .foregroundStyle(.secondary)
                     .frame(width: 20, height: 20)
-                    .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: 4))
+                    .background(
+                        Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.small)
+                    )
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)

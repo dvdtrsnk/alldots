@@ -1,6 +1,15 @@
 import AppKit
 import SwiftUI
 
+/// How far the bars of the window lie over a place, measured from the edges of the window.
+struct MacBarInsets: Equatable {
+
+    /// The height of the tab strip.
+    var top: CGFloat = 0
+    /// The width of the sidebar, where the place reaches under it.
+    var leading: CGFloat = 0
+}
+
 /// Shows one page of a place and keeps the others it showed mounted behind it, each in a hosting view of its own that
 /// is hidden: a page shown again is there at once with its scroll, its selection and what was typed.
 struct MacPagesHost<Page: View>: NSViewRepresentable {
@@ -10,6 +19,8 @@ struct MacPagesHost<Page: View>: NSViewRepresentable {
     let entry: MacPageEntry?
     /// The pages to keep; a page that is not among them is let go.
     let keep: Set<UUID>
+    /// The bars over the place, which its pages scroll under.
+    var bars: MacBarInsets
     /// What two fingers moved to the side do; nil for a direction with nothing there.
     let swipe: (MacSwipe.Direction) -> (() -> Void)?
     @ViewBuilder let page: (MacPageEntry) -> Page
@@ -19,11 +30,22 @@ struct MacPagesHost<Page: View>: NSViewRepresentable {
 
     func updateNSView(_ view: MacPagesView, context: Context) {
         view.swipeAction = swipe
+        view.bars = bars
         view.show(entry, keep: keep) { NSHostingView(rootView: page($0)) }
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: MacPagesView, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions(by: CGSize(width: 400, height: 400))
+    }
+}
+
+// MARK: - Animatable
+/// The page follows the sidebar while it comes and goes.
+extension MacPagesHost: Animatable {
+
+    nonisolated var animatableData: CGFloat {
+        get { bars.leading }
+        set { bars.leading = newValue }
     }
 }
 
@@ -41,6 +63,9 @@ final class MacPagesView: NSView {
     // MARK: - Properties
     private var pages: [UUID: Mounted] = [:]
     private var front: UUID?
+    var bars = MacBarInsets() {
+        didSet { if bars != oldValue { needsLayout = true } }
+    }
     var swipeAction: (MacSwipe.Direction) -> (() -> Void)? = { _ in nil }
     private var swipe: MacSwipe?
     private var arrow: MacSwipeArrow?
@@ -62,11 +87,15 @@ final class MacPagesView: NSView {
     // MARK: - NSView
     override var isFlipped: Bool { true }
 
+    /// The strip stands where the title bar is, so the pages take their insets from `bars` alone. The title bar's own
+    /// would be there in a window and not in full screen, and AppKit does not lay a view out when it changes.
+    override var safeAreaInsets: NSEdgeInsets { NSEdgeInsets() }
+
     override func layout() {
         super.layout()
         // A place that is closing has no width; its page keeps the layout it had.
         guard bounds.width > 1, bounds.height > 1, let front, let view = pages[front]?.view else { return }
-        if view.frame != bounds { view.frame = bounds }
+        place(view)
     }
 
     /// Has the scroll views in the page pass on the moves to the side they do not scroll by themselves.
@@ -120,7 +149,7 @@ final class MacPagesView: NSView {
             self.arrow = arrow
             addSubview(arrow)
         }
-        arrow.show(swipe.progress, in: bounds)
+        arrow.show(swipe.progress, in: clearOfBars)
     }
 
     private func endSwipe(goes: Bool) {
@@ -138,6 +167,21 @@ final class MacPagesView: NSView {
         if goes, let direction = ended?.direction, ended?.progress == 1 { swipeAction(direction)?() }
     }
 
+    // MARK: - Bars
+    /// Lays a page over the whole place and tells it where the bars are.
+    private func place(_ view: NSView) {
+        if view.frame != bounds { view.frame = bounds }
+        let insets = NSEdgeInsets(top: bars.top, left: bars.leading, bottom: 0, right: 0)
+        // Setting them lays the page out, also when they are the same.
+        if !NSEdgeInsetsEqual(view.additionalSafeAreaInsets, insets) { view.additionalSafeAreaInsets = insets }
+    }
+
+    private var clearOfBars: NSRect {
+        NSRect(
+            x: bars.leading, y: bars.top, width: bounds.width - bars.leading, height: bounds.height - bars.top
+        )
+    }
+
     // MARK: - Private
     private func hideFront() {
         guard let front, let page = pages[front] else { return }
@@ -150,12 +194,13 @@ final class MacPagesView: NSView {
 
     private func bringForward(_ entry: MacPageEntry, make: (MacPageEntry) -> NSView) {
         if let page = pages[entry.id] {
+            if bounds.width > 1, bounds.height > 1 { place(page.view) }
             page.view.isHidden = false
             if let responder = page.responder { window?.makeFirstResponder(responder) }
         } else {
             let view = make(entry)
-            view.frame = bounds
             addSubview(view)
+            place(view)
             pages[entry.id] = Mounted(view: view)
         }
         needsLayout = true

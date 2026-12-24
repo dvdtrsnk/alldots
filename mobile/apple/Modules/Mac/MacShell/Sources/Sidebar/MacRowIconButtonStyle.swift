@@ -18,7 +18,8 @@ private struct MacRowIconButtonLabel<Label: View>: View {
             .foregroundStyle(.secondary)
             .frame(width: 22, height: 22)
             .background(
-                Color.primary.opacity(isHovering ? MacMetrics.Fill.selected : 0), in: .rect(cornerRadius: 5)
+                Color.primary.opacity(isHovering ? MacMetrics.Fill.selected : 0),
+                in: .rect(cornerRadius: MacMetrics.Radius.small)
             )
             .contentShape(.rect)
             .onHover { isHovering = $0 }

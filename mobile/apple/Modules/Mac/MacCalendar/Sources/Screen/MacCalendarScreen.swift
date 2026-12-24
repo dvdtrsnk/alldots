@@ -91,7 +91,7 @@ private extension MacCalendarScreen {
         switch board.state.phase {
         case .loading: MacStatusView(.loading)
         case .failure(let failure): MacStatusView(.failure(failure) { board.send(.navigation(.retry)) })
-        case .content: columns
+        case .content: columns.macKeepsClearOfBars()
         }
     }
 

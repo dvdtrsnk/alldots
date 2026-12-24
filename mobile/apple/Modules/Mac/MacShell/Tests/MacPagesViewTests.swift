@@ -54,6 +54,50 @@ final class MacPagesViewTests: XCTestCase {
         XCTAssertEqual(made[second.id]?.frame.width, 300)
     }
 
+    // MARK: - Bars
+    func testThePageIsToldOfTheStripAloneInAWindowAndInFullScreen() {
+        // A window has a title bar over its content, one in full screen has none.
+        let styles: [NSWindow.StyleMask] = [.borderless, [.titled, .fullSizeContentView]]
+        for style in styles {
+            let window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: style, backing: .buffered,
+                defer: true
+            )
+            window.isReleasedWhenClosed = false
+            window.contentView = pages
+            pages.bars = MacBarInsets(top: 42, leading: 240)
+            show(first)
+            XCTAssertEqual(window.contentLayoutRect.height < 400, style.contains(.titled))
+            XCTAssertEqual(made[first.id]?.safeAreaInsets.top, 42)
+            XCTAssertEqual(made[first.id]?.safeAreaInsets.left, 240)
+            XCTAssertEqual(made[first.id]?.frame, pages.bounds, "The page reaches under the bars")
+            window.styleMask = style.contains(.titled) ? .borderless : [.titled, .fullSizeContentView]
+            XCTAssertEqual(made[first.id]?.safeAreaInsets.top, 42)
+        }
+    }
+
+    func testThePageFollowsTheSidebarAndAPlaceBesideItHasNone() {
+        pages.bars = MacBarInsets(top: 42, leading: 240)
+        show(first)
+        pages.bars.leading = 0
+        pages.layoutSubtreeIfNeeded()
+        XCTAssertEqual(made[first.id]?.safeAreaInsets.left, 0)
+        XCTAssertEqual(made[first.id]?.safeAreaInsets.top, 42)
+    }
+
+    func testAPageThatComesForwardHasTheBarsOfNowBeforeItShows() throws {
+        pages.bars = MacBarInsets(top: 42, leading: 240)
+        show(first)
+        show(second)
+        pages.bars.leading = 300
+        pages.layoutSubtreeIfNeeded()
+        let behind = try XCTUnwrap(made[first.id])
+        XCTAssertEqual(behind.additionalSafeAreaInsets.left, 240, "A page behind another one is not laid out")
+        pages.show(first, keep: [first.id, second.id], make: make)
+        XCTAssertFalse(behind.isHidden)
+        XCTAssertEqual(behind.additionalSafeAreaInsets.left, 300)
+    }
+
     func testAWindowModelIsReleasedWithItsWindow() {
         weak var released: MacWindowModel?
         do {

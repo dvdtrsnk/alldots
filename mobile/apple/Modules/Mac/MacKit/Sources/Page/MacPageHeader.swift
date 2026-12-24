@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// The row over a page: the path and the title at the leading edge, the page's actions and its "…" menu at the trailing
-/// one, and what the place adds: the button of Semp in a tab, and in a panel at the side "close", "open as page" and,
-/// once it has a history, "back".
-struct MacPageHeader<Actions: View, MenuContent: View>: View {
+/// The row over a page: the path and the title at the leading edge, the page's actions and its "…" menu on glass at the
+/// trailing one, and what the place adds: the button of Semp in a tab, and in a panel at the side "close", "open as
+/// page" and, once it has a history, "back".
+struct MacPageHeader<Status: View, Actions: View, MenuContent: View>: View {
 
     // MARK: - Dependencies
     let title: String
     let icon: MacPageIcon?
     let breadcrumb: [MacCrumb]
+    let status: Status
     let actions: Actions
     let menu: MenuContent
     @Environment(\.macPagePlacement)
@@ -20,15 +21,19 @@ struct MacPageHeader<Actions: View, MenuContent: View>: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 2) {
-            if placement == .peek || placement == .panel { panelButtons }
-            MacBreadcrumb(crumbs: breadcrumb, title: title, icon: icon)
-            Spacer(minLength: MacMetrics.Spacing.medium)
-            actions
-            if MenuContent.self != EmptyView.self { moreMenu }
-            if placement == .tab { sempButton }
+        GlassEffectContainer(spacing: 0) {
+            HStack(spacing: MacMetrics.Spacing.small) {
+                if placement == .peek || placement == .panel { MacGlassGroup { panelButtons } }
+                MacBreadcrumb(crumbs: breadcrumb, title: title, icon: icon)
+                Spacer(minLength: MacMetrics.Spacing.tiny)
+                status.font(MacTypography.body).foregroundStyle(.secondary)
+                MacGlassGroup {
+                    actions
+                    if MenuContent.self != EmptyView.self { moreMenu }
+                }
+                if placement == .tab { sempButton }
+            }
         }
-        .buttonStyle(.macIcon)
         .padding(.horizontal, 12)
         .frame(height: MacMetrics.pageHeaderHeight)
         .accessibilityElement(children: .contain)
@@ -47,7 +52,6 @@ private extension MacPageHeader {
             .macHelp(Text("header.openAsPage", bundle: .module))
             .accessibilityIdentifier(MacKitIdentifiers.peekExpand)
         if let context { MacPanelMoves(context: context, navigator: navigator) }
-        Color.clear.frame(width: 4, height: 1)
     }
 
     var moreMenu: some View {
@@ -62,7 +66,10 @@ private extension MacPageHeader {
     var sempButton: some View {
         Button { navigator.toggleSemp() } label: { Image(systemName: "sparkles") }
             .macHelp(Text("header.semp", bundle: .module))
+            .buttonStyle(.macIcon)
             .accessibilityIdentifier(MacKitIdentifiers.semp)
+            .frame(width: MacMetrics.Glass.group, height: MacMetrics.Glass.group)
+            .macGlass(.control, in: .circle)
             .sempDropTarget { navigator.showSemp(about: $0) }
     }
 
@@ -153,7 +160,7 @@ private struct MacBreadcrumb: View {
                 if let icon { MacPageIconView(icon, size: 16) }
                 Text(verbatim: title).lineLimit(1).truncationMode(.tail)
             }
-            .font(MacTypography.body)
+            .font(MacTypography.bodyStrong)
             .padding(.horizontal, 6)
             .help(title)
             .accessibilityElement(children: .combine)
