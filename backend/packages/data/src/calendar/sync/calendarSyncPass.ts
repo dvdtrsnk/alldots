@@ -101,7 +101,8 @@ export interface PreparedPass {
   releasedSeries: Set<string>;
   /**
    * The calendars whose cursor stays, so that the next pass fetches their changes again: a change of a bound Event was
-   * left to a push, which may end without it, or met a state a push stored since the pass was prepared.
+   * left to a push, which may end without it, or met a state a push stored since the pass was prepared, or a personal
+   * series was left to its pending push.
    */
   heldCalendars: Set<string>;
   /** Changes of bound space Events that an Event rule refused. */

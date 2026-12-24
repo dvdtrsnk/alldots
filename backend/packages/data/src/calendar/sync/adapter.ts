@@ -97,6 +97,12 @@ export interface RemoteEvent {
    * details yet.
    */
   detailsHidden?: true;
+  /**
+   * Only in an answer of `getEvent` for a series, never stored: its ETag also stands for live overrides that the answer
+   * does not name, for CalDAV keeps a series and its overrides in one resource. Stored with the series, the ETag would
+   * say that they were read.
+   */
+  hasUnreadOverrides?: true;
 }
 
 /** An answer to an invitation, as the account's attendee gives it at the provider. */
@@ -225,7 +231,8 @@ export interface CalendarSyncAdapter {
    * or that it is cancelled, for an exception also when its series is gone, cancelled or no longer a series: callers
    * take it for a deletion while the account lists the calendar. Google's adapter answers an exception as long as Google has it, whatever became of its
    * series. A version the adapter cannot read throws the provider error `invalidResponse`. `window` bounds only the
-   * exception dates of a series master; an Event outside it is answered like any other.
+   * exception dates of a series master; an Event outside it is answered like any other. A series whose ETag also stands
+   * for overrides is marked (`hasUnreadOverrides`).
    */
   getEvent(
     calendar: RemoteCalendar,

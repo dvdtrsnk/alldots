@@ -337,3 +337,16 @@ export function baseFieldsOf(base: Record<string, unknown>): RemoteEventFields {
   if (!parsed.success) throw new Error("The Event's stored base snapshot has invalid fields");
   return parsed.data;
 }
+
+/**
+ * The ETag a push stores with the content it merged with the provider's version `remote`: `etag`, that of the version
+ * read or written, unless it also stands for overrides that nobody read. Then the one stored in `former` stays, so the
+ * next pass reads the resource and a write of one of its days is refused until then.
+ */
+export function mergedEtagOf(
+  remote: Pick<RemoteEvent, "hasUnreadOverrides">,
+  former: { etag: string | null },
+  etag: string | null,
+): string | null {
+  return remote.hasUnreadOverrides === true ? former.etag : etag;
+}

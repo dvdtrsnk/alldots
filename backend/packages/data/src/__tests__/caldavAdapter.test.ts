@@ -642,6 +642,165 @@ describe("CalDAV adapter against a fake server", () => {
     expect(await caldav.getEvent(work, series, options)).toBeNull();
   });
 
+  describe("a write of one day of a series with guests and what the sync does not model", () => {
+    const GUESTS = [
+      "ORGANIZER;CN=Owner:mailto:owner@example.test",
+      "ATTENDEE;CN=Anna;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED:mailto:anna@example.test",
+      "ATTENDEE;CN=Petr;ROLE=OPT-PARTICIPANT;PARTSTAT=TENTATIVE;RSVP=TRUE:mailto:petr@example.test",
+    ];
+    const UNMODELLED = ["SEQUENCE:3", "CLASS:PRIVATE", "X-CUSTOM-FLAG:kept"];
+    const AUDIO_ALARM = ["BEGIN:VALARM", "ACTION:AUDIO", "TRIGGER:-PT1H", "END:VALARM"];
+    const REVIEW = [
+      "BEGIN:VEVENT",
+      "UID:standup-uid",
+      "DTSTAMP:20261101T080000Z",
+      "SUMMARY:Review",
+      "LOCATION:Room 4",
+      "DESCRIPTION:Weekly notes",
+      "URL:https://example.test/review",
+      "DTSTART;TZID=Europe/Prague:20261118T090000",
+      "DTEND;TZID=Europe/Prague:20261118T091500",
+      "RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=10",
+      "RDATE;TZID=Europe/Prague:20261120T090000",
+      EXDATE_LINE,
+      ...GUESTS,
+      ...UNMODELLED,
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:Review",
+      "TRIGGER:-PT15M",
+      "END:VALARM",
+      ...AUDIO_ALARM,
+      "END:VEVENT",
+    ];
+    const reviewIcs = (...vevents: string[][]) =>
+      lines(
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//Example//Calendar//EN",
+        ...PRAGUE_VTIMEZONE,
+        ...vevents.flat(),
+        "END:VCALENDAR",
+      );
+    const options = () => ({ window: WINDOW, signal: signal() });
+
+    /** The VEVENTs the server holds, as unfolded lines. */
+    const vevents = (): string[][] =>
+      (server.resource("work", "standup.ics")?.text ?? "")
+        .replace(/\r\n[ \t]/g, "")
+        .split(/(?=BEGIN:VEVENT\r\n)/)
+        .slice(1)
+        .map((text) => text.slice(0, text.indexOf("END:VEVENT")).trimEnd().split("\r\n"));
+
+    async function review(...events: string[][]) {
+      server.putResource("work", "standup.ics", reviewIcs(...events));
+      const caldav = adapter();
+      const work = await calendarNamed(caldav, "Work");
+      const seriesRef: RemoteEventRef = { remoteId: "standup-uid", href: `${work.url}standup.ics`, etag: null };
+      const series = await caldav.getEvent(work, seriesRef, options());
+      if (series === null) throw new Error("no series");
+      const dayFields = (day: string, changed: Partial<RemoteEventFields>): RemoteEventFields => ({
+        ...series.fields,
+        date: day,
+        recurrenceRule: null,
+        exceptionDates: null,
+        recurrenceId: `${day}T09:00`,
+        ...changed,
+      });
+      const writeNew = (fields: RemoteEventFields) =>
+        caldav.putEvent(work, { ref: null, fields, seriesRef: series, base: series.fields }, signal());
+      return { caldav, work, series, dayFields, writeNew };
+    }
+
+    const EMPTY = { place: null, description: null, url: null, alertMinutes: null };
+
+    it.each<[string, string, Partial<RemoteEventFields>]>([
+      ["renames it", "2026-11-25", { name: "Retro" }],
+      ["moves it", "2026-11-25", { date: "2026-11-26", timeFrom: "14:00", timeTo: "14:30" }],
+      ["makes it all-day and empty", "2026-11-25", { timeFrom: null, timeTo: null, timeZone: null, ...EMPTY }],
+      ["restores it although the series excludes it", "2026-12-02", {}],
+    ])("%s: a new override keeps the rest of the series, which stays as it is", async (_change, day, changed) => {
+      const { caldav, work, series, dayFields, writeNew } = await review(REVIEW);
+      const [seriesBefore] = vevents();
+      const fields = dayFields(day, changed);
+
+      const written = await writeNew(fields);
+
+      const [seriesAfter, override, ...others] = vevents();
+      expect(others).toEqual([]);
+      expect(seriesAfter).toEqual(seriesBefore);
+      expect(override).toEqual(expect.arrayContaining([...GUESTS, ...UNMODELLED, ...AUDIO_ALARM]));
+      expect(propertyLines((override ?? []).join("\r\n"), ["RRULE", "RDATE", "EXDATE"])).toEqual([]);
+      expect(override?.filter((line) => line === "ACTION:DISPLAY")).toHaveLength(fields.alertMinutes === null ? 0 : 1);
+      const read = await caldav.getEvent(work, written, options());
+      expect(read).toMatchObject({
+        seriesRemoteId: "standup-uid",
+        organizer: series.organizer,
+        attendees: series.attendees,
+      });
+      expect(read?.fields).toEqual(fields);
+      expect((await caldav.getEvent(work, { ...series, etag: null }, options()))?.fields).toEqual(series.fields);
+    });
+
+    it("a second change of the day changes only what differs", async () => {
+      const { caldav, work, dayFields, writeNew } = await review(REVIEW);
+      const first = dayFields("2026-11-25", { name: "Retro" });
+      const written = await writeNew(first);
+      const [seriesBefore, before = []] = vevents();
+
+      await caldav.putEvent(work, { ref: written, fields: { ...first, place: "Room 9" }, base: first }, signal());
+
+      const [seriesAfter, after = []] = vevents();
+      expect(seriesAfter).toEqual(seriesBefore);
+      const unstamped = (vevent: string[]) => vevent.filter((line) => !/^(DTSTAMP|LAST-MODIFIED):/.test(line)).sort();
+      expect(unstamped(after)).toEqual(
+        unstamped(before.map((line) => (line === "LOCATION:Room 4" ? "LOCATION:Room 9" : line))),
+      );
+    });
+
+    it("writes a bare override into a resource without the series", async () => {
+      server.putResource(
+        "work",
+        "standup.ics",
+        reviewIcs(REVIEW.map((line) => line.replace(/^RRULE.*/, "RECURRENCE-ID;TZID=Europe/Prague:20261118T090000"))),
+      );
+      const caldav = adapter();
+      const work = await calendarNamed(caldav, "Work");
+      const seriesRef: RemoteEventRef = { remoteId: "standup-uid", href: `${work.url}standup.ics`, etag: null };
+
+      const written = await caldav.putEvent(
+        work,
+        { ref: null, fields: LATE_STANDUP_FIELDS, seriesRef, base: STANDUP_FIELDS },
+        signal(),
+      );
+
+      expect(vevents()).toHaveLength(2);
+      const override = vevents().find((vevent) => vevent.includes("SUMMARY:Standup (late)")) ?? [];
+      expect(propertyLines(override.join("\r\n"), ["ORGANIZER", "ATTENDEE", "SEQUENCE", "CLASS"])).toEqual([]);
+      expect((await caldav.getEvent(work, written, options()))?.fields).toEqual(LATE_STANDUP_FIELDS);
+    });
+  });
+
+  it.each([
+    ["a series next to a live override", "standup-uid", STANDUP_ICS, true],
+    ["a series next to a cancelled override only", "standup-uid", CANCELLED_DAY_ICS, false],
+    ["a series alone", "standup-uid", withoutLastVevent(STANDUP_ICS), false],
+    ["an override", overrideRemoteId("standup-uid", "2026-11-25T09:00"), STANDUP_ICS, false],
+    ["an override alone", overrideRemoteId("standup-uid", "2026-11-25T09:00"), withoutFirstVevent(STANDUP_ICS), false],
+  ])("says of %s whether its ETag stands for days the answer does not name", async (_case, remoteId, text, marked) => {
+    server.putResource("work", "standup.ics", text);
+    const caldav = adapter();
+    const work = await calendarNamed(caldav, "Work");
+    const ref: RemoteEventRef = { remoteId, href: `${work.url}standup.ics`, etag: null };
+
+    const event = await caldav.getEvent(work, ref, { window: WINDOW, signal: signal() });
+
+    expect(event?.remoteId).toBe(remoteId);
+    expect(event?.hasUnreadOverrides).toBe(marked ? true : undefined);
+    const listed = (await caldav.fetchChanges(work, null, fetchOptions())).upserts;
+    expect(listed.filter((upsert) => upsert.hasUnreadOverrides !== undefined)).toEqual([]);
+  });
+
   it("creates with If-None-Match and reports a 412 on a write as a conflict, not a failure", async () => {
     const caldav = adapter();
     const work = await calendarNamed(caldav, "Work");

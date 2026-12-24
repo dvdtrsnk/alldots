@@ -793,8 +793,8 @@ function overrideFor(parts: ResourceParts, recurrenceId: string): ICAL.Component
 
 /**
  * The resource with the series (`fields.recurrenceId` null) or the override of that occurrence set to `fields`; an
- * override the resource does not have yet is added, and what is written is no longer cancelled. Returns the text and
- * the remote id of the Event written.
+ * override the resource does not have yet is added as a copy of the master (`addOverride`), also of an occurrence the
+ * series excludes, and what is written is no longer cancelled. Returns the text and the remote id of the Event written.
  */
 export function updateResource(text: string, fields: RemoteEventFields): { text: string; remoteId: string } {
   const parts = editableParts(text);
@@ -806,6 +806,9 @@ export function updateResource(text: string, fields: RemoteEventFields): { text:
     component =
       overrideFor(parts, fields.recurrenceId) ??
       parts.cancelledOverrides.find((override) => replacedStart(override, parts.zone) === fields.recurrenceId);
+    if (component === undefined && parts.master !== null) {
+      component = addOverride(parts, parts.master, readSeries(parts.master, parts), fields.recurrenceId);
+    }
     if (component === undefined) {
       component = new ICAL.Component("vevent");
       component.addPropertyWithValue("uid", parts.uid);
@@ -820,20 +823,24 @@ export function updateResource(text: string, fields: RemoteEventFields): { text:
   };
 }
 
+function readSeries(master: ICAL.Component, parts: ResourceParts): RemoteEventFields {
+  const series = readFields(master, parts);
+  if (series === null) throw new CalendarResourceUnreadableError();
+  return series;
+}
+
 /**
- * The override of the occurrence `recurrenceId`, added when the resource has none: a copy of the master without its
- * rule, extra dates and exclusions, starting at the occurrence and keeping the master's duration. An occurrence the
- * series leaves out (`readExceptionDates`) throws `CalendarSyncWriteUnsupportedError`.
+ * Adds an override of the occurrence `recurrenceId`: a copy of `master` without its rule, extra dates and exclusions,
+ * starting at the occurrence and keeping the master's duration. An override replaces the series on its day, so what it
+ * does not repeat (guests, alarms, properties the sync does not model) the day would lose. `series` are the master's
+ * fields.
  */
-function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.Component {
-  const existing = overrideFor(parts, recurrenceId);
-  if (existing !== undefined) return existing;
-  const { master } = parts;
-  const series = master === null ? null : readFields(master, parts);
-  if (master === null || series === null) throw new CalendarResourceUnreadableError();
-  if ((series.exceptionDates ?? []).includes(recurrenceId)) {
-    throw new CalendarSyncWriteUnsupportedError("The CalDAV series excludes the occurrence");
-  }
+function addOverride(
+  parts: ResourceParts,
+  master: ICAL.Component,
+  series: RemoteEventFields,
+  recurrenceId: string,
+): ICAL.Component {
   const date = recurrenceId.slice(0, 10);
   const days = DateTime.fromISO(date, { zone: "UTC" }).diff(
     DateTime.fromISO(series.date, { zone: "UTC" }),
@@ -860,6 +867,22 @@ function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.C
   writeRecurrence(override, fields);
   parts.root.addSubcomponent(override);
   return override;
+}
+
+/**
+ * The override of the occurrence `recurrenceId`, added when the resource has none (`addOverride`). An occurrence the
+ * series leaves out (`readExceptionDates`) throws `CalendarSyncWriteUnsupportedError`.
+ */
+function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.Component {
+  const existing = overrideFor(parts, recurrenceId);
+  if (existing !== undefined) return existing;
+  const { master } = parts;
+  if (master === null) throw new CalendarResourceUnreadableError();
+  const series = readSeries(master, parts);
+  if ((series.exceptionDates ?? []).includes(recurrenceId)) {
+    throw new CalendarSyncWriteUnsupportedError("The CalDAV series excludes the occurrence");
+  }
+  return addOverride(parts, master, series, recurrenceId);
 }
 
 /**

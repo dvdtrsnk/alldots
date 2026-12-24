@@ -41,6 +41,7 @@ import {
   CalendarSyncWriteUnsupportedError,
   type CalendarSyncAdapter,
   type CalendarSyncAdapterRegistry,
+  type PutRemoteEventResult,
   type RemoteEvent,
   type RemoteEventFields,
 } from "./adapter.js";
@@ -109,6 +110,7 @@ import {
   baseFieldsOf,
   comparedFields,
   hasUnseenDetails,
+  mergedEtagOf,
   participantsOf,
   snapshotFields,
   snapshotOf,
@@ -678,6 +680,24 @@ async function takeRemoteDeletion(
   return settle(context, "sent", null, { kind: "merged", overwritten });
 }
 
+/** Stores what the merge with `remote` left at the provider, the ETag by `mergedEtagOf`. The caller holds the guard. */
+async function storeMerged(
+  client: PoolClient,
+  state: BoundRemoteEvent,
+  remote: RemoteEvent,
+  { ref, fields }: { ref: PutRemoteEventResult; fields: RemoteEventFields },
+): Promise<void> {
+  const { calendarItemId, remoteId } = state;
+  const [current = state] = await listBoundEventRemoteStates(client, [calendarItemId], [remoteId]);
+  await storeVersion(client, state, {
+    calendarItemId,
+    remoteId: ref.remoteId,
+    href: ref.href ?? remote.href,
+    etag: mergedEtagOf(remote, current, ref.etag),
+    baseSnapshot: snapshotOf({ ...remote, fields }),
+  });
+}
+
 /**
  * Applies the provider's changes to the space Event, then stores the provider's version as the base and sends what the
  * merge keeps of the local change. A conflict on that second write leaves the push `conflict`. When the member changed
@@ -705,13 +725,7 @@ async function takeRemoteVersion(
   const needsPush = changedEventFields(remote.fields, merge.fields).length > 0;
   const outcome = await inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
     await storeInMemberTenant(context, plan, async (client) => {
-      await storeVersion(client, state, {
-        calendarItemId: state.calendarItemId,
-        remoteId: remote.remoteId,
-        href: remote.href,
-        etag: remote.etag,
-        baseSnapshot: snapshotOf(remote),
-      });
+      await storeMerged(client, state, remote, { ref: remote, fields: remote.fields });
       if (merge.overwritten.length > 0) {
         const calendar = calendarOf(plan.ids, endpoint, context.spaceId);
         const version = overwrittenVersionOf(remote);
@@ -737,13 +751,7 @@ async function takeRemoteVersion(
       return "conflict" as const;
     }
     await storeInMemberTenant(context, plan, (client) =>
-      storeVersion(client, state, {
-        calendarItemId: state.calendarItemId,
-        remoteId: ref.remoteId,
-        href: ref.href ?? remote.href,
-        etag: ref.etag,
-        baseSnapshot: snapshotOf({ ...remote, fields: merge.fields }),
-      }),
+      storeMerged(client, state, remote, { ref, fields: merge.fields }),
     );
     return "sent" as const;
   });

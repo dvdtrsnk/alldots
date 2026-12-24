@@ -639,19 +639,22 @@ export async function completeBoundEventSnapshot(
   return result.rowCount ?? 0;
 }
 
-/** A stored version of a bound remote event whose changes the space does not take, and the snapshot to compare it with. */
-export type UntakenVersion = Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag" | "baseSnapshot">;
-
 /**
- * Leaves the version to the next push, which reads the provider first when the state names no ETag, and merges. A state
- * that holds another version by now, or is gone, stays as it is; returns the rows changed.
+ * Leaves a version whose changes the space does not take to the next push, which reads the provider first when the state
+ * names no ETag, and merges it against `mergeBase`. A state that holds another version than the one `read` by now, or is
+ * gone, stays as it is; returns the rows changed. The ETag alone does not tell two versions apart: a merged push of a
+ * series may have kept it.
  */
-export async function leaveVersionToMerge(client: Queryable, version: UntakenVersion): Promise<number> {
-  const { calendarItemId, remoteId, etag, baseSnapshot } = version;
+export async function leaveVersionToMerge(
+  client: Queryable,
+  read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag" | "baseSnapshot">,
+  mergeBase: Record<string, unknown>,
+): Promise<number> {
   const result = await client.query(
-    `UPDATE bound_event_remote_state SET etag = NULL, base_snapshot = $4::jsonb
-      WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3`,
-    [calendarItemId, remoteId, etag, JSON.stringify(baseSnapshot)],
+    `UPDATE bound_event_remote_state SET etag = NULL, base_snapshot = $5::jsonb
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3
+        AND base_snapshot - 'goneSince' - 'goneConfirmed' = $4::jsonb`,
+    [read.calendarItemId, read.remoteId, read.etag, JSON.stringify(read.baseSnapshot), JSON.stringify(mergeBase)],
   );
   return result.rowCount ?? 0;
 }
