@@ -14,7 +14,16 @@ Read against `15a4e7a97`, the implementer's branch, and tried there in throwaway
 
 ### 1. The excluded days of the answer are added to the space's own
 
-**Adopted.** The rule alone stays no change. An excluded day is the deletion of one day, and from here on this calendar is the one
+Options:
+
+- **Keep the wording:** neither the rule nor the excluded days are a change. Rejected: it causes the proved loss.
+- **Let the answer's list replace the space's.** Rejected: the days that only the space excluded come back for its members.
+- **Take the rule and the days as a change.** Rejected: a rule changed in the space is replaced by the old one, and nobody is told.
+- **Add the days of the answer to the space's own, for an `observer`'s copy too.** Rejected for the `observer`: nothing is written to
+  the space Event at pairing, and a day this member alone took off their copy would go for everybody.
+- **Add them for the source only.** **Adopted.**
+
+The rule alone stays no change. An excluded day is the deletion of one day, and from here on this calendar is the one
 the space Event follows.
 
 - **The union.** `mergeExceptionDates` merges day by day. With an empty list as the base it keeps every day of the answer and every
@@ -43,8 +52,13 @@ the space's rule and list. Tried with the stored ETag:
 | the trash of another day | nothing is written, and the push counts as sent |
 | a new time of a personal series first seen hidden | the series has no rule any more |
 
-**Decided:** while the stored version says that the details were hidden, a push reads the provider's version before it writes, and
-takes one whose details it sees for a new version. A push of one day of a bound series then waits for the next pass, which it does
+Options:
+
+- **Name it as a limit**, as for a title. Rejected: a whole series can be lost for every guest, and nobody is told.
+- **Let every push wait for a pass.** Rejected: a push of the Event's own content can merge at once with the version it reads.
+- **Read before the write.** **Adopted.**
+
+While the stored version says that the details were hidden, a push reads the provider's version before it writes, and takes one whose details it sees for a new version. A push of one day of a bound series then waits for the next pass, which it does
 already when the series changed. A push that takes a day off waits also while the rule is still hidden, since its write would
 name none. Tried with a small change of the push files: every row of the table keeps the rule and the cancelled day, the trashed days are
 written after the pass, and the five test files of the bound sync, the move and the two pushes pass.
@@ -57,8 +71,13 @@ that they were hidden since. The record names a title as that limit already, and
 Both adapters take cancelled occurrences for excluded days, also of a series they read no rule of. Google's full listing sends the
 cancelled occurrences, and its incremental listing asks for them only when the series has a rule. So one hidden answer can name the
 days and the next one none. Tried with the fake adapter: the space's own excluded day came back for all members. The days stored that
-way would also keep the union of 1 from adding them. **Decided:** excluded days in a hidden answer without a rule are neither applied
-nor stored. They are read with the rule.
+way would also keep the union of 1 from adding them.
+
+Options:
+
+- **Keep the days that were stored when a later answer names none.** Rejected: the days of a copy that is only an `observer`'s then
+  stay in its stored version, and the union of 1 does not add them later.
+- **Neither apply nor store excluded days of a hidden answer without a rule.** **Adopted.** They are read with the rule.
 
 ### 4. Touches
 
