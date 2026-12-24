@@ -52,7 +52,8 @@ handover of sp-ae90ef97-aab2-4e3d-b95e-da83b04001ff. The decision files of those
 
 Each record was read against the code by a reader who had not written it, and once more after it was corrected.
 
-- **DAY-1**: the reading is not finished; its result is added here.
+- **DAY-1**: three orders of events were missing. A day that the space had trashed would have come back through a copy that may write by then; a trash made between the takeover and the next pass would have been undone; and a restored day fitted two
+  rows with opposite outcomes. The table is ordered now and names each. What a held state names, and what counts as a newer version on a CalDAV server, is said too.
 - **PASS-1**: two orders of events were found in which a pass finishes and clears the mark although the day is still unread. They cost no data once the adapter refuses to write over the day, and are named as limits, because holding the mark for them would read
   every resource in every pass for as long as a server leaves one unanswered. A resource that cannot be read as a whole is not written any more. The trash of an unread day does not wait, as the document says it does.
 - **RESTORE-1**: a push that stopped between the deletion at the provider and that of the state lost the text through a second path (`remoteGoneOf`), and its repeat could lose a newer one. So the push now keeps the values before it deletes anything. Two rules
@@ -74,8 +75,8 @@ free to find a better one.
 
 Neighbouring tests with the repairs in place:
 
-- DAY-1 and PASS-1, 1,575 tests of 28 files: five failed, each as expected, because it names the states that an exception of a following copy leaves (three in `boundEventOccurrences.test.ts`, one in `boundEventPairing.test.ts`, one in `boundObserverContent.test.ts`).
-- RESTORE-1 and RDATE-1: added here when the run ends.
+- DAY-1 and PASS-1, 1,575 tests of 27 files: five failed, each as expected, because it names the states that an exception of a following copy leaves (three in `boundEventOccurrences.test.ts`, one in `boundEventPairing.test.ts`, one in `boundObserverContent.test.ts`).
+- RESTORE-1 and RDATE-1: 449 of 449 tests of nine files passed with an earlier form of the trial change. The run with its last form is added here when it ends.
 
 ### DAY-1 and PASS-1
 
