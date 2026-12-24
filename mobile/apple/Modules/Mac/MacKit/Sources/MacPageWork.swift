@@ -16,6 +16,8 @@ public final class MacPageWork {
     // MARK: - Properties
     private var editings: [Weak] = []
     private var writes = 0
+    /// How many sessions ended, so that work that goes on without its page can tell that its session is over.
+    public private(set) var endedSessions = 0
     /// A write that ended since the end was asked for was refused.
     private var hasRefusal = false
     /// How long the server is waited for before the person is asked.
@@ -89,8 +91,8 @@ extension MacPageWork: MacWorkKeeping {
         return await leaves()
     }
 
-    /// The pages leave the screen by themselves, and their writes end with the session.
-    public func sessionEnded() {}
+    /// The pages leave the screen by themselves. Work that goes on without its page asks `endedSessions`.
+    public func sessionEnded() { endedSessions += 1 }
 }
 
 // MARK: - Editing

@@ -79,6 +79,22 @@ final class UploadQueueTests: XCTestCase {
         XCTAssertTrue(queue.failures[0].contains(Optional(FailureKind.unavailable).macMessage))
     }
 
+    // MARK: - Session
+    func testTheRestIsNotSentOnceTheSessionEnded() async throws {
+        let model = SavingCollectionModel()
+        let queue = UploadQueue()
+        queue.add([try file("a.txt"), try file("b.txt")], to: CollectionStore(model))
+        try await wait { model.uploads == ["a.txt"] }
+        MacPageWork.shared.sessionEnded()
+        model.answer()
+        try await wait { queue.progress == nil }
+        XCTAssertEqual(model.uploads, ["a.txt"])
+        queue.add([try file("c.txt")], to: CollectionStore(model))
+        try await wait { model.uploads == ["a.txt", "c.txt"] }
+        model.answer()
+        try await wait { queue.progress == nil }
+    }
+
     // MARK: - Files
     func testAFileIsReadWithItsNameItsTypeAndItsBytes() throws {
         XCTAssertEqual(
