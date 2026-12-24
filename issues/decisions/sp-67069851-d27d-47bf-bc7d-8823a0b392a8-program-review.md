@@ -19,7 +19,7 @@ of them block the end of the program, and how are they repaired?
 | Issue | Repairs |
 | --- | --- |
 | sp-83e91358-c065-4491-b18f-ad3eeb56ccb3 (20) | B1: the members' values of a stored day of a repeating task, in both writers |
-| sp-f8dbe102-1019-4e6f-b911-815286990e81 (21) | B3: no merge of a repeating event with a single one. It also writes down a limit that follows from decided rules: a merged copy that takes over from the same member's binding shared with details brings its own details into the space |
+| sp-f8dbe102-1019-4e6f-b911-815286990e81 (21) | B3: no merge of a repeating event with a single one. It also wrote down a limit, a merged copy that takes over from the same member's binding shared with details and brings its own details into the space. That limit is withdrawn (see *A merged copy keeps its details*) |
 | sp-bd29d3b4-2f76-4dd6-9bf9-092cd002a830 (22) | B2: the proxy's limit for a space's files, and the operator's step on the host |
 | sp-204c9996-c237-40a4-9e9b-395049ed5881 (23) | B4, and three smaller findings of the app: the times of an event of another zone, the text for an item whose card is in a space, and an event's fields that look editable to a viewer |
 
@@ -77,6 +77,30 @@ Two implementers asked for changes. Both issues were changed and approved again.
   - Sending the `date` alone is no repair. The split shifts the rule by the days of `to`, so `to` has to be a day of the event's zone, which the app learns only by reading the series first. The calendar's own
     move of the following occurrences (`HttpCalendarRepository.rescheduleFollowing`, the same on `develop`) sends the shown day as `to` and has the defect without any change of the day.
     A repair belongs in one place for both, most likely the server's split.
+
+## A merged copy keeps its details
+
+Added on 2026-12-24. The controller withdrew the decision to document this and not repair it, because the owner puts quality before speed. New issue: sp-d3ec0718-51e7-466c-a391-c83222c0ff5d (24).
+
+**The defect.** A member shared an event with its details and accepted the merge of another event of theirs. When that copy takes over as the source of truth it inherits the shared details of the ended binding. Tests at `3f3c73611`
+showed for each of the three ways of a takeover: a moved day of the copy, or a change of its text at the provider, puts the member's own description and link into the space, and any
+change of the event in the space writes the space's over them at the provider. The takeover itself writes nothing.
+
+**No decision asks for it.** `sp-0b0d3493-4777-4609-95c4-58d68e62d518` (section 5) has a successor inherit `private_details` to keep private details out of the space, and sp-7164d8b8-d52e-4e97-a51d-0c27595ebe68 limited that to the same member. Neither spoke
+of a merged copy. This narrows both: a merged copy inherits nothing.
+
+| Question | Decision | Reason |
+| --- | --- | --- |
+| Does the schema remember it? | Yes: `space_event_bindings.merged`, in the baseline | No one transaction reads the UID of the copy, in the member's own tenant, and that of the Event, in the space, and the successor is chosen in either. A comparison of the two was rejected for that |
+| The space's description and link at the takeover | They stay | The member shared them on purpose and other members may have edited them |
+| What the member sees | The space's in the app, their own in their calendar | As with every private binding. No client changes, and no way to share the copy's details is added: the member writes into the space what they want to share |
+| Pairs merged already | Nothing | The backend assumes the first version, so no such data is carried over |
+| A copy with the Event's UID | As today, and the document names the limit | The same loss was measured there when the copy's text differs. But the UID says that it is the event the member shared, a text changed together with a move comes into the space on purpose (sp-d8c4d874-c8de-4f6d-a3ee-6b1547cfe128), and a private successor would end the write of the shared description to a member who sees one calendar through two accounts and disconnects the first |
+
+The planning issue is blocked by it too and is approved again.
+
+**Audit.** One independent reader on `claude-opus-5-6` read the record against the code. No blocking finding, and no further way for the text of a merged copy into the space or for a write over it. Seven advisory corrections were made, among them: the
+table of successors goes by the mark and not by the UID, since an event with the Event's UID can take the place of a merged one in its calendar; the lookup of the merge proposals' job pairs by UID too; and two more sentences of the document change.
 
 ## Actor
 

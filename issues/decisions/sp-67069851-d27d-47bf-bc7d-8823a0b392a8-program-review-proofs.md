@@ -1,8 +1,8 @@
 # Proofs of the program review (sp-67069851-d27d-47bf-bc7d-8823a0b392a8)
 
-The temporary tests behind three findings of the program review. They ran on 2026-12-24 at `43fb64026` with the branch of
+The temporary tests behind the findings of the program review. They ran on 2026-12-24 at `43fb64026` with the branch of
 sp-365b935d-d77d-4987-a797-f7148b433a72 (`271eda6e0`) merged in, as temporary files in
-`backend/packages/data/src/__tests__/`, run with `backend/vitest.integration.config.ts`. None is part of a test suite. Each states what the code did, and a comment says what it
+`backend/packages/data/src/__tests__/`, run with `backend/vitest.integration.config.ts`. None is part of a test suite. Each but the last states what the code did, and a comment says what it
 should do, so a fix turns the marked expectations around. An implementer takes over the setup and the cases, not the file.
 
 | Section | Issue | Result | With the repair tried in a copy |
@@ -10,6 +10,7 @@ should do, so a fix turns the marked expectations around. An implementer takes o
 | B1 | sp-83e91358-c065-4491-b18f-ad3eeb56ccb3 | 3 of 3 passed | the marked expectations fail (3 rows, 1 and 1 instead of 0); 79 of 79 tests of `spaceTaskAndEventSeriesRoutes`, `spaceTaskSeriesAssignees` and `taskOccurrenceRoutes` passed |
 | B3 | sp-f8dbe102-1019-4e6f-b911-815286990e81 | 2 of 2 passed | no proposal is made, so both fail at the marked expectation; 62 of 62 tests of `eventMergeProposals` passed. With the proposals as before and the refusal alone, both accepts of the cases below end with 409 `notPairable` and change nothing, and the same 62 tests passed |
 | Zone | sp-204c9996-c237-40a4-9e9b-395049ed5881 | 1 of 1 passed | the server is right and stays; the repair is in the app and was not tried |
+| Merged | sp-d3ec0718-51e7-466c-a391-c83222c0ff5d | written as it should be: 9 of 9 failed at `3f3c73611` | 9 of 9 passed; of 641 tests of ten neighbouring files three failed, each as expected: the inherited value in `boundEventCalendarMove`, the list of the columns in `calendarBinding` and an insert by SQL in `calendarBindingRoutes` |
 
 What has no test here: the proxy's limit (sp-bd29d3b4-2f76-4dd6-9bf9-092cd002a830) follows from Caddy's documentation of the `path` matcher and was not run, because the host
 has no `caddy`; the three defects of the Apple app in sp-204c9996-c237-40a4-9e9b-395049ed5881 were found by reading the code.
@@ -216,3 +217,111 @@ it("PROOF zone: the four stored values sent back with another end move the start
   });
 });
 ```
+
+## Merged
+
+Added on 2026-12-24 for sp-d3ec0718-51e7-466c-a391-c83222c0ff5d. Unlike the others this file states what the code should do.
+
+```ts
+import "../domainWriteHooks.js";
+import type { Pool } from "pg";
+import { runAsSystem } from "@alldots/shared";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { changeSpaceMemberRole } from "../tenancy/spaceMembers.js";
+import { boundEventWorlds, exceptionOf, weekly, type BoundWorld } from "../testSupport/boundEventWorld.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
+import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+
+pinServerDay("2026-12-01");
+
+let admin: Pool;
+let pool: Pool;
+let worlds: ReturnType<typeof boundEventWorlds>;
+beforeAll(async () => {
+  admin = getTestPool();
+  await resetDatabase(admin);
+  pool = await createRuntimeRolePool(admin, "alldots_data");
+  worlds = boundEventWorlds(admin, pool);
+});
+afterAll(async () => {
+  await pool.end();
+});
+
+const SHARED = { description: "Agenda", url: "https://shared.example/a" };
+const OWN = { description: "Access code 4711", url: "https://own.example/b" };
+const LATER = { description: "Access code 0815", url: "https://own.example/c" };
+const OWN_UID = { icalUid: "own@provider.example" };
+
+const setRole = (world: BoundWorld, role: "editor" | "viewer") =>
+  runAsSystem("test", () =>
+    changeSpaceMemberRole(pool, {
+      spaceId: world.space,
+      actorUserId: world.owner.userId,
+      memberUserId: world.a.userId,
+      role,
+    }),
+  );
+
+describe.each([
+  {
+    ending: "the shared event is deleted at the provider",
+    end: async (world: BoundWorld) => {
+      world.a.fake.deleteEvent("work", "weekly");
+      await worlds.pass(world.a);
+    },
+  },
+  {
+    ending: "the calendar of the shared event is gone",
+    end: async (world: BoundWorld) => {
+      world.a.fake.removeCalendar("work");
+      await worlds.pass(world.a);
+    },
+  },
+  {
+    ending: "the member is a viewer for a while",
+    end: async (world: BoundWorld) => {
+      await setRole(world, "viewer");
+      await setRole(world, "editor");
+    },
+  },
+])("the member's merged copy takes over: $ending", ({ end }) => {
+  async function takenOver() {
+    const world = await worlds.newWorld();
+    const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", SHARED));
+    world.a.fake.putEvent("other", weekly("copy", OWN, OWN_UID));
+    await worlds.pass(world.a);
+    await worlds.acceptMerge(world.a, seriesId);
+    await end(world);
+    const active = (await worlds.bindings(world, seriesId)).filter((binding) => binding.state === "active");
+    expect(active).toMatchObject([{ calendar: "other", role: "sourceOfTruth" }]);
+    expect((await worlds.stored(seriesId)).properties).toMatchObject(SHARED);
+    return { world, a: world.a, seriesId };
+  }
+
+  it("keeps its description and link out of the space, with a moved day", async () => {
+    const { a, seriesId } = await takenOver();
+    a.fake.putEvent("other", exceptionOf("copy", "2026-12-16", OWN, OWN_UID));
+    await worlds.pass(a);
+    const [day] = await worlds.occurrencesOf(seriesId);
+    expect(day?.properties).toMatchObject({ timeFrom: "10:00", ...SHARED });
+  });
+
+  it("keeps its description and link out of the space when they change", async () => {
+    const { a, seriesId } = await takenOver();
+    a.fake.putEvent("other", weekly("copy", { ...LATER, place: "Room B" }, OWN_UID));
+    await worlds.pass(a);
+    expect((await worlds.stored(seriesId)).properties).toMatchObject({ place: "Room B", ...SHARED });
+  });
+
+  it("keeps them at the member's provider when the title changes in the space", async () => {
+    const { world, a, seriesId } = await takenOver();
+    await worlds.edit(world, a, seriesId, { name: "Retro" });
+    expect(await worlds.push(world, a, seriesId)).toEqual({ kind: "sent", operation: "update" });
+    expect(a.fake.event("other", "copy").fields).toMatchObject({ name: "Retro", ...OWN });
+  });
+});
+```
+
+The repair that was tried: the column `merged` of `space_event_bindings`, true only for the binding of an accepted merge, `private_details = s.merged OR …` in `promoteSuccessor` and
+`successor.merged || source.privateDetails` in `moveSourceToOwnCopy`. A second temporary file passed with it: a changed day keeps the copy's text at the provider, whether the provider has an
+exception for it or not; a takeover leaves the version of the series as it is; a merged copy that takes over in the accept is private, and so is the copy with the Event's UID that follows it.
