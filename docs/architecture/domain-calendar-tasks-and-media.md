@@ -105,8 +105,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - An Event's `date`, `timeFrom`, `endDate` and `timeTo` are wall-clock values in its `timeZone` (an IANA name);
   without one, in the tenant's zone (`getCalendarClock`). All-day days are not zoned. A timed Event that a member
   attaches to a space carries its zone there, because the space's may be another (*Calendar bindings*), and so does one
-  an Inbox card creates in a space whose zone is another. The timeline and the subtitle of a global search result name an
-  Event's day and times on the tenant's clock (`scheduleInTenantZone`). A Task has no zone; a card's timed Task is converted to the
+  an Inbox card creates in a space whose zone is another. A Task has no zone; a card's timed Task is converted to the
   space's (*Confirming a card into a space* in `domain-mail-and-inbox.md`).
 - `timeZone`, `recurrenceRule`, `exceptionDates` and `recurrenceId` are the provider fields of a synced Event:
   system-owned with no owner process (the sync writes them together with `seriesId`, and an Events pre-write
@@ -121,10 +120,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank RRULE text, a list of local starts,
   a local start; a raw rule never next to `recurrence` or on an occurrence item, `recurrenceId` only on one. A local
   start is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` in the Event's zone.
-- Readers convert to the tenant's wall clock before they compare or show anything (`scheduleInTenantZone`, applied
-  by `toTimelineItems`): the timeline and its consumers (agenda, agent tool) and the reminders feed. Their candidate
-  reads take one day more on each side for a zoned Event and filter the converted days. A stored zone that is no
-  IANA name leaves the row out with a log line (`property: timeZone`).
+- Readers convert to the tenant's wall clock before they compare or show anything (`scheduleInTenantZone`): the
+  timeline and its consumers (agenda, agent tool) and the reminders feed, where `toTimelineItems` applies it, and the
+  subtitle of a global search result (`buildSubtitleParts`). The candidate reads of the timeline and the feed take one
+  day more on each side for a zoned Event and filter the converted days. There a stored zone that is no IANA name
+  leaves the row out with a log line (`property: timeZone`); the search lists the Event with its stored day and times
+  when it cannot convert them.
 - A user's or agent's edit of `date`, `endDate`, `timeFrom` or `timeTo` is the tenant's wall clock, as every client
   shows it. On a timed Event whose zone differs from the tenant's, the Events pre-write transform
   `zonedEventEditTransform` (`calendar/zonedEventEdit.ts`, after the time transform) lays the edited values over the

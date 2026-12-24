@@ -693,7 +693,7 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
             )
             val found = parts.map { (id, part) -> match(id, SEARCHED_DAY, *listOfNotNull(part).toTypedArray()) }
             team.finds(*found.toTypedArray(), tasks = listOf(match("task", SEARCHED_DAY, at("22:45", "23:30"))))
-            // Before the conversion the team's matches from 15:00 on would come after this one.
+            // On the space's clock the team's match at 15:00 comes before this one, here after it.
             personal.finds(match("mine", SEARCHED_DAY, at("15:30", "15:45")))
             family.finds(match("family", SEARCHED_DAY, at("23:30", "23:45")))
             val vm = loaded()
@@ -710,16 +710,13 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
                         Triple("open-end", "16:00", null),
                         Triple("to-midnight", "23:00", "24:00"),
                         Triple("over-midnight-there", "23:15", "01:30"),
-                        Triple("over-midnight-here", "23:30", "00:30"),
                         Triple("family", "23:30", "23:45"),
+                        Triple("over-midnight-here", "23:30", "00:30"),
                         Triple("task", "23:45", "24:00"),
                     ),
                     "2026-12-22" to listOf(Triple("next-day", "00:30", "00:45")),
                 ),
-                shown.map { (day, entries) ->
-                    // Two entries start at 23:30; their order is that of the tenants.
-                    day to entries.sortedWith(compareBy({ it.second != null }, { it.second }, { it.first == "family" }))
-                },
+                shown,
             )
             assertTrue(vm.state.value.matches.first().entries.first().allDay)
             vm.close()
@@ -852,6 +849,7 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
             advanceUntilIdle()
             assertEquals(mapOf(SEARCHED_DAY to listOf("mine")), vm.keysByDay())
             assertEquals(CalendarAgendaSearchPhase.RESULTS, vm.state.value.searchPhase)
+            assertTrue(vm.state.value.unavailableSpaces.isEmpty())
             assertEquals("roof" to SearchGroupType.TASK, personal.queries.last())
             assertEquals(3, family.queries.size, "A lost space is not asked again")
             vm.close()
@@ -922,6 +920,7 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
                 family.gate?.complete(Unit)
                 advanceUntilIdle()
                 assertEquals(listOf("mine"), vm.keysByDay().values.flatten())
+                assertTrue(vm.state.value.unavailableSpaces.isEmpty())
                 vm.close()
             }
         }

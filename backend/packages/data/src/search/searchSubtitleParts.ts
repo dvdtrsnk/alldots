@@ -2,8 +2,9 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { SearchSubtitlePart } from "@alldots/shared";
 import { getCalendarClock } from "../calendarTime.js";
-import { readEventTimeZone, scheduleInTenantZone } from "../calendar/syncedEventFields.js";
-import { readSchedule } from "../calendar/timelineRead.js";
+import { readEventTimeZone } from "../calendar/syncedEventFields.js";
+import { readZonedSchedule } from "../calendar/timelineRead.js";
+import { ValidationError } from "../errors.js";
 import {
   COMPANIES_MODULE_ID,
   EVENTS_MODULE_ID,
@@ -112,14 +113,17 @@ const isZonedEvent = ({ moduleId, properties }: SubtitleSource): boolean =>
   moduleId === EVENTS_MODULE_ID && typeof readEventTimeZone(properties) === "string";
 
 /**
- * An Event's properties with its day and times on the tenant's clock, as the timeline shows them; they are stored as
- * wall clock in its own `timeZone`. A schedule that cannot be read stays as it is stored.
+ * An Event's properties with its day and times on the tenant's clock. What cannot be read or converted stays as it is
+ * stored, so one such Event never fails the search: `readEventTimeZone` accepts an offset, which the conversion refuses.
  */
 function onTenantClock(properties: Record<string, unknown>, tenantZone: string): Record<string, unknown> {
-  const zone = readEventTimeZone(properties);
-  const schedule = readSchedule("event", properties);
-  if (zone === undefined || "invalidKey" in schedule) return properties;
-  return { ...properties, ...scheduleInTenantZone(schedule, zone, tenantZone) };
+  try {
+    const schedule = readZonedSchedule("event", properties, tenantZone);
+    return "invalidKey" in schedule ? properties : { ...properties, ...schedule };
+  } catch (error) {
+    if (error instanceof ValidationError) return properties;
+    throw error;
+  }
 }
 
 /** The preset when set from one, else the fixed rule's kind, or `floating` for every-n rules. */

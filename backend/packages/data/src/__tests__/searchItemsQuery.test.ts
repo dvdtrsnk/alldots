@@ -837,6 +837,43 @@ describe("global search: the structured subtitle", () => {
     );
   });
 
+  it("shows an event whose zone, day or time cannot be read or converted as stored, next to a converted one", async () => {
+    const newYork = "America/New_York";
+    const stored = { date: "2026-12-21", timeFrom: "19:30", timeTo: "20:30" };
+    const asStored = [
+      { kind: "date", value: "2026-12-21" },
+      { kind: "timeRange", value: "19:30-20:30" },
+    ];
+    const cases: Array<{ unreadable: Record<string, unknown>; parts: unknown[] }> = [
+      {
+        unreadable: { timeZone: newYork },
+        parts: [
+          { kind: "date", value: "2026-12-22" },
+          { kind: "timeRange", value: "01:30-02:30" },
+        ],
+      },
+      { unreadable: { timeZone: "+02:00" }, parts: asStored },
+      { unreadable: { timeZone: "Mars/Olympus" }, parts: asStored },
+      { unreadable: { timeZone: newYork, date: "2026-12" }, parts: [asStored[1]] },
+      { unreadable: { timeZone: newYork, timeTo: "late" }, parts: [asStored[0], { kind: "time", value: "19:30" }] },
+    ];
+    const ids: string[] = [];
+    for (const { unreadable } of cases) {
+      const id = await create("events", { name: "Rozbitý", ...stored });
+      // The write path refuses most of these values, so they are stored directly.
+      await admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [
+        id,
+        JSON.stringify(unreadable),
+      ]);
+      ids.push(id);
+    }
+
+    const items = groupOf(await search("rozbitý", { perGroupLimit: cases.length }), "event").items;
+
+    const partsOf = new Map(items.map((item) => [item.itemId, item.subtitleParts]));
+    expect(ids.map((id) => partsOf.get(id))).toEqual(cases.map(({ parts }) => parts));
+  });
+
   it("shows a project with its status only, not its company", async () => {
     const company = await create("companies", { name: "Domácnost s.r.o." });
     const first = await create("projects", { name: "Domácnost rekonstrukce", status: "inProgress" });
