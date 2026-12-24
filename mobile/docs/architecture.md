@@ -1113,9 +1113,10 @@ is on the page as soon as it is left, so typing on in it is no conflict. White s
 line ends, which the server does not keep, are no difference. The Apple field then shows the text the shared model holds
 after the action. `hasUnsavedInstructions` says that the server lacks something of the text on the page, also while the
 page loads again, and `refusedInstructions` keeps the words of each part that gave way until the person writes that part
-again. The Mac app, which saves while the person writes on, keeps showing those words in the field and asks about them
-before it quits; they are saved over the newer text only once the person left the field and came back to it. A finding is
-answered only while no instructions wait to be saved (`SempProjectAgentState.canAnswerFinding`), and on the page of the
+again. The Mac app, which saves while the person writes on, asks about those words before it quits. A field in which the
+person wrote on still shows them; another one takes the newer text and shows them once the page is opened again. They
+are saved over the newer text only once the person left the field and came back to it. The Mac app saves what was
+written before it answers a finding. A finding is answered only while no instructions wait to be saved (`SempProjectAgentState.canAnswerFinding`), and on the page of the
 iPhone and iPad app only while no field holds a changed draft.
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and

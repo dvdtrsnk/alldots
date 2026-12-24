@@ -170,6 +170,33 @@ class ItemDetailsBindingTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a lock that came with a refused edit is read also when the sheet wrote past the reload`() =
+        runTest(dispatcher) {
+            val vm = sheet()
+            val reload = CompletableDeferred<Unit>()
+            work.onLoad = { _, _ ->
+                reload.await()
+                RepositoryResult.Content(anEvent())
+            }
+            work.onUpdate = { item, change ->
+                if (change is ItemChange.Alert) {
+                    RepositoryResult.Content(item)
+                } else {
+                    RepositoryResult.Failure(FailureKind.UNAVAILABLE)
+                }
+            }
+            vm.onAction(ItemDetailsAction.SetTitle("Moved"))
+            runCurrent()
+            vm.onAction(ItemDetailsAction.SetAlert(5))
+            runCurrent()
+            bindings.answer = bound("u3")
+            reload.complete(Unit)
+            runCurrent()
+
+            assertTrue(vm.state.value.bindingReadOnly)
+            vm.close()
+        }
+
     @Test fun `every active binding is listed with its member and role, the source of truth first`() =
         runTest(dispatcher) {
             bindings.answer = boundTo(

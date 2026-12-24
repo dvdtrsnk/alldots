@@ -54,7 +54,8 @@ private extension SempAgentPage {
 
     func send(_ action: SempProjectAgentAction) {
         switch action {
-        case .setTool, .setTask, .resolveDrift: store.write(action)
+        case .setTool, .setTask: store.write(action)
+        case .resolveDrift(let answer): work.answer(answer)
         // The instructions are kept by `SempInstructionsWork`.
         case .saveSection, .retrySave, .retry, .openTask, .openRun, .dismissFailure: store.send(action)
         // Nothing on this page sends these.
@@ -148,6 +149,7 @@ private extension SempAgentPage {
                     save: { work.flush() },
                     leave: { work.leave(section) }
                 )
+                .onAppear { work.begin(section) }
             }
         }
     }

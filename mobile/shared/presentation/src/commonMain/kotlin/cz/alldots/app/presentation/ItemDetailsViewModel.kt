@@ -406,7 +406,8 @@ class ItemDetailsViewModel internal constructor(
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             ensureActive()
-            if (asOf != revision || silent && pendingWrites > 0) return@launch
+            if (silent && pendingWrites > 0) return@launch
+            if (asOf != revision) return@launch readBeside()
             when (result) {
                 is RepositoryResult.Failure -> update {
                     if (silent) {
@@ -427,17 +428,22 @@ class ItemDetailsViewModel internal constructor(
         item = found
         publish()
         showBindingRefusal()
-        meeting?.load()
+        readBeside()
         habit?.refresh()
         subtasks?.refresh()
+        if (found.onWritableAccountCalendar) share?.loadSpaces()
+    }
+
+    /** Reads what no write of the item brings: the attendance, the calendar bindings and the merge proposals. */
+    private fun readBeside() {
+        meeting?.load()
         calendarBinding?.load()
         merge?.load()
-        if (found.onWritableAccountCalendar) share?.loadSpaces()
     }
 
     /**
      * Reads the item again after a change elsewhere; an answer the sheet wrote past meanwhile is dropped, and only what
-     * no write of the item brings (the attendance, the calendar bindings and the merge proposals) is read again.
+     * stands beside the item is read again.
      */
     private fun reread() {
         if (pendingWrites > 0) return
@@ -448,11 +454,7 @@ class ItemDetailsViewModel internal constructor(
             val result = guardedLoad()
             ensureActive()
             when {
-                asOf != revision -> {
-                    meeting?.load()
-                    calendarBinding?.load()
-                    merge?.load()
-                }
+                asOf != revision -> readBeside()
                 result is RepositoryResult.Content -> show(result.value)
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
