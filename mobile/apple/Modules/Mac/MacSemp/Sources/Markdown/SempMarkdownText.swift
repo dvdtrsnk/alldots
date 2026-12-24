@@ -30,7 +30,7 @@ struct SempMarkdownText {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.2
         return NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.labelColor, .paragraphStyle: style
+            .font: NSFont.systemFont(ofSize: size), .foregroundColor: SempStyle.text, .paragraphStyle: style
         ])
     }
 }
@@ -113,7 +113,7 @@ private extension SempMarkdownText {
         style.textBlocks = textBlocks + [block]
         let font = NSFont.monospacedSystemFont(ofSize: size * 0.88, weight: .regular)
         paragraph(NSMutableAttributedString(string: code, attributes: [
-            .font: font, .foregroundColor: NSColor.labelColor
+            .font: font, .foregroundColor: SempStyle.text
         ]), style)
     }
 
@@ -202,14 +202,14 @@ private extension SempMarkdownText {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard let parsed = try? AttributedString(markdown: line, options: options) else {
             return NSMutableAttributedString(string: line, attributes: [
-                .font: base, .foregroundColor: NSColor.labelColor
+                .font: base, .foregroundColor: SempStyle.text
             ])
         }
         let text = NSMutableAttributedString()
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
             var attributes: [NSAttributedString.Key: Any] = [
-                .font: Self.font(base, for: intent), .foregroundColor: NSColor.labelColor
+                .font: Self.font(base, for: intent), .foregroundColor: SempStyle.text
             ]
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if intent.contains(.code) { attributes[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.07) }

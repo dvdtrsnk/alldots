@@ -98,15 +98,16 @@ private extension MailListHeader {
         .accessibilityIdentifier(MacMailIdentifiers.search)
     }
 
-    /// The largest segments that fit into the column beside the button.
+    /// The largest segments that fit into the column beside the button; a narrow column has them in a menu.
     var quickFilters: some View {
         ViewThatFits(in: .horizontal) {
-            quickFilters(.regular)
-            quickFilters(.small)
+            quickFilterPicker.macSegments(.regular)
+            quickFilterPicker.macSegments(.small)
+            quickFilterPicker.pickerStyle(.menu).labelsHidden().tint(.primary).fixedSize()
         }
     }
 
-    func quickFilters(_ size: ControlSize) -> some View {
+    var quickFilterPicker: some View {
         Picker(selection: Binding(get: { store.state.filter }, set: { store.send(.selectFilter($0)) })) {
             ForEach(MailListFilter.allCases, id: \.self) { filter in
                 Text(filter.title, bundle: .module)
@@ -114,7 +115,6 @@ private extension MailListHeader {
                     .accessibilityIdentifier(MacMailIdentifiers.filterPrefix + filter.identifier)
             }
         } label: { Text("mail.filter.title", bundle: .module) }
-            .macSegments(size)
     }
 
     var filterButton: some View {

@@ -206,7 +206,7 @@ final class SempFieldTextView: NSTextView {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.2
         font = .systemFont(ofSize: size)
-        textColor = .labelColor
+        textColor = SempStyle.text
         defaultParagraphStyle = style
         typingAttributes = attributes
         textStorage?.setAttributes(attributes, range: NSRange(location: 0, length: textStorage?.length ?? 0))
@@ -287,7 +287,7 @@ final class SempFieldTextView: NSTextView {
     private var attributes: [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.2
-        return [.font: NSFont.systemFont(ofSize: size), .foregroundColor: NSColor.labelColor, .paragraphStyle: style]
+        return [.font: NSFont.systemFont(ofSize: size), .foregroundColor: SempStyle.text, .paragraphStyle: style]
     }
 }
 

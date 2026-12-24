@@ -41,6 +41,19 @@ final class MailListBarTests: XCTestCase {
         XCTAssertEqual(opened.count, 1)
     }
 
+    func testTheHeaderIsNeverWiderThanItsColumn() {
+        let model = ScriptedMailThreadsScreenModel(state: MailThreadsState(phase: .content))
+        let range = MailColumns.listRange
+        for language in ["cs", "en"] {
+            for width in [range.lowerBound, 300, MailColumns.listDefault, range.upperBound] {
+                let header = HeaderInColumn(store: ScreenStore(model))
+                    .environment(\.locale, Locale(identifier: language))
+                let size = NSHostingController(rootView: header).sizeThatFits(in: NSSize(width: width, height: 400))
+                XCTAssertLessThanOrEqual(size.width, width, language)
+            }
+        }
+    }
+
     // MARK: - Drawer
     func testEscapeAndAClickOutsideCloseTheDrawerOfTheFolders() async throws {
         try await show(width: 700)
@@ -122,4 +135,15 @@ final class MailListBarTests: XCTestCase {
 private final class KeyWindow: NSWindow {
 
     override var isKeyWindow: Bool { true }
+}
+
+/// The header of the list alone, as wide as it wants to be in the room it is offered.
+private struct HeaderInColumn: View {
+
+    let store: MailThreadsStore
+    @FocusState private var isSearching: Bool
+
+    var body: some View {
+        MailListHeader(store: store, isSearching: $isSearching, narrows: true, toggleFolders: {})
+    }
 }
