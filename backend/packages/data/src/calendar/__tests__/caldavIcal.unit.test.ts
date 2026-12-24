@@ -646,6 +646,13 @@ describe("writing the schedule of a series with lines the Events model cannot ho
       twoDays: "EXDATE;VALUE=DATE:20261205,20261209",
     },
     {
+      gets: "another start time",
+      lines: ["DTSTART:20261202T090000Z", "RDATE:20261205T090000Z", "EXDATE:20261205T090000Z"],
+      change: { timeFrom: "10:00", timeTo: "11:00", exceptionDates: ["2026-12-05T10:00"] },
+      own: "EXDATE:20261205T100000Z",
+      twoDays: "EXDATE:20261205T100000Z,20261209T100000Z",
+    },
+    {
       gets: "a time",
       lines: ["DTSTART;VALUE=DATE:20261202", "RDATE;VALUE=DATE:20261205", "EXDATE;VALUE=DATE:20261205"],
       change: { timeFrom: "09:00", timeTo: "10:00", timeZone: "UTC", exceptionDates: ["2026-12-05T09:00"] },

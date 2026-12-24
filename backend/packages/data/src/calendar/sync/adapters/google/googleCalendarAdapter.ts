@@ -883,7 +883,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       return null;
     }
     const series = seriesOf(schedule);
-    const recurrence = event.recurrence === undefined ? null : googleRecurrence(event.recurrence, series);
+    const recurrence = event.recurrence === undefined ? null : googleRecurrence(event.recurrence, schedule);
     if (recurrence !== null) {
       for (const line of new Set(recurrence.unsupported)) {
         // A fixed tag and the property name only: the line itself can carry dates of the user's calendar.

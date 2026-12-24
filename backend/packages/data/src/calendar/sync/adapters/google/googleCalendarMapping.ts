@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { DateTime } from "luxon";
 import { z } from "zod";
 import { isIanaZoneName } from "../../../../timezone.js";
-import { formatLocalStart } from "../../../syncedEventFields.js";
+import { dayOfStart, formatLocalStart } from "../../../syncedEventFields.js";
 import { shiftDays } from "../../../recurrenceExpansion.js";
 import type { RemoteEvent, RemoteEventFields, RemoteParticipant } from "../../adapter.js";
 import { changedEventFields, SCHEDULE_FIELD_KEYS } from "../../eventMerge.js";
@@ -235,11 +235,11 @@ interface GoogleRecurrence {
 }
 
 /**
- * The `RRULE` (without its prefix) and `EXDATE` values of a master's `recurrence` lines. An `EXDATE` value that is a day
- * in a series with a time, or a start in an all-day one, is no occurrence of the rule; where it names an extra date it is
- * that date's alone, and left out here like the date.
+ * The `RRULE` (without its prefix) and `EXDATE` values of a master's `recurrence` lines. An `EXDATE` value that names an
+ * extra date at another start than the series has on that day is that date's alone, and left out here like the date.
  */
-export function googleRecurrence(lines: string[], series: GoogleSeries): GoogleRecurrence {
+export function googleRecurrence(lines: string[], schedule: Schedule): GoogleRecurrence {
+  const series = seriesOf(schedule);
   const parsed = lines.map(recurrenceLine);
   const firstRule = firstRuleOf(parsed);
   const result: GoogleRecurrence = {
@@ -249,6 +249,7 @@ export function googleRecurrence(lines: string[], series: GoogleSeries): GoogleR
     unreadable: 0,
   };
   const extraDates = startsOf(parsed, "RDATE", asWritten(series));
+  const startOn = (date: string) => formatLocalStart({ date, time: schedule.timeFrom });
   for (const line of parsed) {
     if (line === firstRule) continue;
     if (line.name === "EXDATE") {
@@ -256,7 +257,8 @@ export function googleRecurrence(lines: string[], series: GoogleSeries): GoogleR
         const start = icalValueLocalStart(part, line.zone, series);
         const written = icalValueLocalStart(part, line.zone, asWritten(series));
         if (start === null || written === null) result.unreadable += 1;
-        else if (written.includes("T") !== series.allDay || !extraDates.has(written)) result.exceptionDates.push(start);
+        else if (!extraDates.has(written) || written === startOn(dayOfStart(written)))
+          result.exceptionDates.push(start);
       }
     } else {
       result.unsupported.push(line.name === "" ? "unnamed" : line.name.slice(0, 32));
@@ -283,7 +285,7 @@ export function keptRecurrenceLines(
   const hasRule = written.length > 0;
   const schedule = googleSchedule(event, context);
   const series = schedule === null ? null : seriesOf(schedule);
-  const extraDates = series === null ? new Set() : startsOf(lines, "RDATE", series);
+  const extraDates = series === null ? new Set() : startsOf(lines, "RDATE", asWritten(series));
   const excludedHere = series === null ? new Set() : startsOf(written.map(recurrenceLine), "EXDATE", asWritten(series));
   return lines.flatMap((line) => {
     if (line === firstRule) return [];
@@ -291,9 +293,9 @@ export function keptRecurrenceLines(
     if (line.name !== "EXDATE") return hasRule ? [line.text] : [];
     if (series === null) return [line.text];
     const kept = line.value.split(",").filter((value) => {
-      const start = icalValueLocalStart(value, line.zone, series);
-      if (start === null) return hasRule;
-      return extraDates.has(start) && !excludedHere.has(icalValueLocalStart(value, line.zone, asWritten(series)));
+      const start = icalValueLocalStart(value, line.zone, asWritten(series));
+      if (extraDates.has(start)) return !excludedHere.has(start);
+      return hasRule && icalValueLocalStart(value, line.zone, series) === null;
     });
     return kept.length === 0 ? [] : [`${line.head}:${kept.join(",")}`];
   });

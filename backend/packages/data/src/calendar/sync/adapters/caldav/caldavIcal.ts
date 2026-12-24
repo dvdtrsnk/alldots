@@ -6,6 +6,7 @@
 import ICAL from "ical.js";
 import { DateTime, IANAZone } from "luxon";
 import { ruleText } from "../../../icalRecurrenceRuleText.js";
+import { dayOfStart, formatLocalStart } from "../../../syncedEventFields.js";
 import {
   CalendarSyncWriteUnsupportedError,
   type RemoteEvent,
@@ -207,20 +208,25 @@ function replacedStart(override: ICAL.Component, zone: SeriesZone): string | nul
   return value === null ? null : occurrenceStart(value.time, value.property, zone);
 }
 
-/**
- * The starts a series leaves out: its `EXDATE`s and the occurrences whose override is cancelled. One that is a day in a
- * series with a time, or a start in an all-day one, is no occurrence of the rule; where it names an extra date it is
- * that date's alone, and left out here like the date.
- */
-function readExceptionDates(series: ICAL.Component, parts: ResourceParts): string[] | null {
+/** The starts a series leaves out: its `EXDATE`s and the occurrences whose override is cancelled. */
+function excludedStarts(series: ICAL.Component, parts: ResourceParts): Set<string> {
   const excluded = exdateStarts(series, parts.zone);
   for (const override of parts.cancelledOverrides) {
     const start = replacedStart(override, parts.zone);
     if (start !== null) excluded.add(start);
   }
-  const isAllDay = firstTime(series, "dtstart")?.time.isDate === true;
+  return excluded;
+}
+
+/**
+ * The excluded starts (`excludedStarts`) of a series that starts at `timeFrom`. One that names an extra date at another
+ * start than the series has on that day is that date's alone, and left out here like the date.
+ */
+function readExceptionDates(series: ICAL.Component, parts: ResourceParts, timeFrom: string | null): string[] | null {
   const extraDates = extraDateStarts(series, parts.zone);
-  const ofRule = [...excluded].filter((start) => start.includes("T") !== isAllDay || !extraDates.has(start));
+  const ofRule = [...excludedStarts(series, parts)].filter(
+    (start) => !extraDates.has(start) || start === formatLocalStart({ date: dayOfStart(start), time: timeFrom }),
+  );
   return ofRule.length === 0 ? null : ofRule.sort();
 }
 
@@ -292,7 +298,7 @@ function readFields(component: ICAL.Component, parts: ResourceParts): RemoteEven
     name: textOf(component, "summary"),
     ...times,
     recurrenceRule: recurrenceId === null && rule !== null ? ruleText(rule) : null,
-    exceptionDates: recurrenceId === null ? readExceptionDates(component, parts) : null,
+    exceptionDates: recurrenceId === null ? readExceptionDates(component, parts, times.timeFrom) : null,
     recurrenceId,
     place: textOf(component, "location"),
     description: textOf(component, "description"),
@@ -930,7 +936,7 @@ function addOverride(
 
 /**
  * The override of the occurrence `recurrenceId`, added when the resource has none (`addOverride`). An occurrence the
- * series leaves out (`readExceptionDates`) throws `CalendarSyncWriteUnsupportedError`.
+ * series leaves out (`excludedStarts`) throws `CalendarSyncWriteUnsupportedError`.
  */
 function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.Component {
   const existing = overrideFor(parts, recurrenceId);
@@ -938,7 +944,7 @@ function occurrenceComponent(parts: ResourceParts, recurrenceId: string): ICAL.C
   const { master } = parts;
   if (master === null) throw new CalendarResourceUnreadableError();
   const series = readSeries(master, parts);
-  if ((series.exceptionDates ?? []).includes(recurrenceId)) {
+  if (excludedStarts(master, parts).has(recurrenceId)) {
     throw new CalendarSyncWriteUnsupportedError("The CalDAV series excludes the occurrence");
   }
   return addOverride(parts, master, series, recurrenceId);

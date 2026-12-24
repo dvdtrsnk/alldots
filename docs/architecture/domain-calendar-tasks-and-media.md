@@ -1318,13 +1318,12 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   onto an event Google has, the Google adapter reads the event (a repeated create has read it already) and sends these
   lines as Google has them, after its own (`keptRecurrenceLines`). When the rule was removed here, only the extra dates
   stay, as the others belong to a series. The exclusion of an extra date stays in both cases, also when the series
-  starts at another time; the next fetch then names it in the `exceptionDates` beside the day the push sent. In an
-  event whose times cannot be read every `EXDATE` stays. The write is conditional on the stored ETag, or without one on
-  that of the version read; an event that is gone or cancelled at this read is a conflict. An event that had no rule at
-  the last reading and has none here is sent without the recurrence.
-  An exclusion that is a day in a series with a time, or a start in an all-day one, as after a change between the two,
-  is no occurrence of the rule. Where it names an extra date, the Google and the CalDAV adapter leave it out of the
-  `exceptionDates` like the date itself.
+  starts at another time. In an event whose times cannot be read every `EXDATE` stays. The write is conditional on the
+  stored ETag, or without one on that of the version read; an event that is gone or cancelled at this read is a
+  conflict. An event that had no rule at the last reading and has none here is sent without the recurrence.
+  An exclusion that names an extra date at another start than the series has on that day, as after the series moved to
+  another time or became all-day, takes off no day of the rule. The Google and the CalDAV adapter leave it out of the
+  `exceptionDates` like the date itself, so that the next change of the time does not move it onto a day of the rule.
 - **CalDAV** (`adapters/caldav/`, sync mode `imap`: iCloud and generic accounts). The protocol is `tsdav`'s request
   builders and multistatus parser (calendar-query and calendar-multiget go through its `davRequest`, since its own
   functions for them fail as a whole when one member did); every `tsdav` call gets the session fetch of `caldavHttp.ts`,
@@ -1380,7 +1379,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   exclusion of an extra date (its `EXDATE` or cancelled override) stay. When the rule was removed here, every `RRULE`
   goes. Deleting an override cancels the occurrence in its series' resource. A write of the series leaves a cancelled
   override whose start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no
-  longer name, as when the day is back or the series starts at another time, unless it is the one of an extra date. A new override is a copy of the series without its rule,
+  longer name, as when the day is back or the series starts at another time, unless it is the one of an extra date.
+  A new override is a copy of the series without its rule,
   extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an override replaces the
   series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. Where the
   series has an alert and the day has none, the copy leaves out every `DISPLAY` alarm, as the next one would be read back
