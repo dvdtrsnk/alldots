@@ -14,6 +14,7 @@ import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SearchCalendar
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchResult
@@ -374,8 +375,10 @@ class CalendarSpacesTest : MainDispatcherTest() {
     private fun agendaModel() =
         CalendarAgendaViewModelFactory(
             agenda,
-            SearchEverywhere(SearchEverything(ScriptedCalendarSearch())),
-            SpaceZones({ error("No space is asked for") }, { error("No zone is asked for") }),
+            SearchCalendar(
+                SearchEverywhere(SearchEverything(ScriptedCalendarSearch())),
+                SpaceZones({ error("No space is asked for") }, { error("No zone is asked for") }),
+            ),
             lostSpaces = lost,
         ).calendarAgendaViewModel("2026-10-16")
 
@@ -610,19 +613,20 @@ class CalendarSearchSpacesTest : MainDispatcherTest() {
 
     private fun TestScope.loaded(): CalendarAgendaViewModel {
         val searches = mapOf(FAMILY_ID to family, TEAM_ID to team)
+        val everywhere = SearchEverywhere(
+            SearchEverything(personal),
+            SpaceSearches {
+                listReads += 1
+                active.map { SpaceSearch(it, SearchEverything(searches.getValue(it.id))) }
+            },
+        )
+        val zones = SpaceZones({ RepositoryResult.Content(active) }) {
+            zoneReads += 1
+            zone
+        }
         return CalendarAgendaViewModelFactory(
             agenda,
-            SearchEverywhere(
-                SearchEverything(personal),
-                SpaceSearches {
-                    listReads += 1
-                    active.map { SpaceSearch(it, SearchEverything(searches.getValue(it.id))) }
-                },
-            ),
-            SpaceZones({ RepositoryResult.Content(active) }) {
-                zoneReads += 1
-                zone
-            },
+            SearchCalendar(everywhere, zones),
             changes,
             lost,
         ).calendarAgendaViewModel("2026-12-20").also { runCurrent() }

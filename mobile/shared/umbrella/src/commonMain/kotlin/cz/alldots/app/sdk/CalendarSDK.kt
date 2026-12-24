@@ -13,6 +13,7 @@ import cz.alldots.app.data.MergedCalendarRepository
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.SearchCalendar
 import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
@@ -77,8 +78,7 @@ class CalendarSDK internal constructor(
     )
     private val agenda = CalendarAgendaViewModelFactory(
         MergedCalendarAgendaRepository(HttpCalendarAgendaRepository(api), spaces, zones, spaceOf),
-        search,
-        zones,
+        SearchCalendar(search, zones),
         merge(api.changes.events, sync.changesOfSpaces(SyncTopic.CALENDAR), sync.changesOfSpaces(SyncTopic.ITEMS)),
         lostSpaces,
     )

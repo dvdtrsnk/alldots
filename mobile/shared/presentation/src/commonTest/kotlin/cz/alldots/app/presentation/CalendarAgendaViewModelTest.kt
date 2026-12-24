@@ -10,6 +10,7 @@ import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SearchCalendar
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SearchGroup
@@ -88,12 +89,13 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
 
     /** The person has no space, so a search that asks for a zone fails. */
     private val noZones = SpaceZones({ error("No space is asked for") }, { error("No zone is asked for") })
+    private val searchCalendar = SearchCalendar(SearchEverywhere(SearchEverything(search)), noZones)
 
     private fun viewModel(from: String = "2026-11-16") =
-        CalendarAgendaViewModel(from, agenda, SearchEverywhere(SearchEverything(search)), noZones)
+        CalendarAgendaViewModel(from, agenda, searchCalendar)
 
     private fun followingViewModel(changes: Flow<Unit>) =
-        CalendarAgendaViewModel("2026-11-16", agenda, SearchEverywhere(SearchEverything(search)), noZones, changes)
+        CalendarAgendaViewModel("2026-11-16", agenda, searchCalendar, changes)
 
     @Test fun `the first page shows its events and tasks by day`() = runTest(dispatcher) {
         val vm = viewModel()

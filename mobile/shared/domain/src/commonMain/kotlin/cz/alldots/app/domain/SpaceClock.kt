@@ -67,10 +67,6 @@ class SpaceClock private constructor(private val zones: Pair<TimeZone, TimeZone>
         entry.at(entry.schedule.inZone(entry.kind, space, person)).copy(spaceSchedule = entry.schedule)
     } ?: entry
 
-    /** [schedule] of the space, for an entry of [kind], on the person's clock. */
-    fun shown(schedule: CalendarSchedule, kind: CalendarEntryKind): CalendarSchedule =
-        zones?.let { (space, person) -> schedule.inZone(kind, space, person) } ?: schedule
-
     /** [entry] of the person's calendar with the days and times the space holds. */
     fun stored(entry: CalendarEntry): CalendarEntry = zones?.let {
         entry.at(entry.spaceSchedule ?: stored(entry.schedule, entry.kind)).copy(spaceSchedule = null)

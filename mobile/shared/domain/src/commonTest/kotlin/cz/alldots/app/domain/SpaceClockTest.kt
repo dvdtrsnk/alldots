@@ -111,16 +111,6 @@ class SpaceClockTest {
         }
     }
 
-    @Test fun `a schedule of the space is shown on the person's clock as an entry with it is`() {
-        val stored = scheduleOf("2026-12-21 22:30-23:30")
-        assertEquals(
-            scheduleOf("2026-12-21 23:30-00:30 (2026-12-22)"),
-            clock().shown(stored, CalendarEntryKind.EVENT),
-        )
-        assertEquals(scheduleOf("2026-12-21 23:30-24:00"), clock().shown(stored, CalendarEntryKind.TASK))
-        assertEquals(stored, SpaceClock.Same.shown(stored, CalendarEntryKind.TASK))
-    }
-
     @Test fun `an all-day schedule and a schedule between equal zones are unchanged`() {
         val allDay = CalendarSchedule(day("2026-12-21"), day("2026-12-23"), null, null)
         val timed = scheduleOf("2026-12-21 23:30-00:30 (2026-12-22)")
