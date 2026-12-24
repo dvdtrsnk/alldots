@@ -208,12 +208,14 @@ isolation case.
   B or in the owner's personal tenant answers like a random id.
 - A personal route can name a space too, in its path, its query, its body or a stored row: the space routes themselves,
   the attach of an event, the copies of an MCP server and of a mail attachment, a task from a thread, an inbox proposal
-  for a space. Its case in `ROUTE_CASES` answers a user who is no member 404 `not_found` and every role that may not use
-  it 403 `space_owner_required` or `space_read_only`, with the same comparison over the space and the caller's personal
-  tenant (`expectRolesRefused`). Three answers differ on purpose. The mail view of a space project is empty for
-  everybody but the space's owner. A proposal confirmed into a space that its user no longer owns is reopened, and what
-  it made in the space stays. The owner who leaves gets 409 `space_owner_cannot_leave`. No completeness check asks for
-  the roles of a new personal route that names a space, so whoever adds one adds the case.
+  for a space. When it reads or changes the space for its caller, its case in `ROUTE_CASES` answers a user who is no
+  member 404 `not_found` and every role that may not use it 403 `space_owner_required` or `space_read_only`, with the same
+  comparison over the space and the caller's personal tenant (`expectRefusedUnchanged`). Some answers differ on purpose.
+  The mail view of a space project is empty for everybody but the space's owner. A proposal confirmed into a space that
+  its user no longer owns is reopened, and what it made in the space stays. The owner who leaves gets 409
+  `space_owner_cannot_leave`. A route that acts on the caller's own row alone answers whatever the space is: the merge
+  proposals of an event leave out one whose space the caller is not in, and such a one can still be dismissed. No
+  completeness check asks for the roles of a new personal route that names a space, so whoever adds one adds the case.
 - `tenantIsolationRealtime.test.ts` shows that a write in a space reaches no member's socket and no other tenant's, and
   that a socket opens and updates no doc of a space. `tenantIsolationJobs.test.ts` runs the search, value link and
   heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and

@@ -2046,9 +2046,10 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const [spaceOfA, spaceOfB] = [await spaceWithProject(a.member), await spaceWithProject(b.member)];
     const owner = await newSpaceMember();
     const edited = await spaceWithProject(owner);
-    await addToSpace(owner, edited.spaceId, b.member, "editor");
     const confirmOf = (id: string | undefined, space: Record<string, unknown> = spaceOfB): Request =>
       POST(`/api/proposals/${id}/confirm`, { space });
+    await expectRefusedUnchanged(edited.spaceId, confirmOf(own, edited), NO_MEMBER, "no member");
+    await addToSpace(owner, edited.spaceId, b.member, "editor");
     const cardsOf = async () => [
       await sendOk(b.member, GET(`/api/items/${own}`)),
       await sendOk(a.member, GET(`/api/items/${foreign}`)),
