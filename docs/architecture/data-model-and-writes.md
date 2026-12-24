@@ -320,7 +320,7 @@ empties the write registries.
     value must pass the property's type check; the write is refused for an archived database, a closed app module and a
     trashed item. It holds the item `FOR SHARE`, writes only the member's rows, runs `registerPersonalValueWriteHook`
     hooks in its transaction (the Events reminder ranges, an Event series' stored occurrences that follow its alert and
-    travel time, a Tasks series' open occurrences that follow its current task, the reminders resync, the Projects pin)
+    travel time, a Tasks series' occurrences that follow its current task, the reminders resync, the Projects pin)
     and announces an item invalidation addressed to that member alone after the commit. In a personal tenant the route updates the item itself.
   - A project that becomes done or archived loses every member's `pinned` and `pinnedOrder` rows; a pin without an
     order goes last among the member's own pins.
