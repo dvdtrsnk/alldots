@@ -47,7 +47,7 @@ private extension MacPasswordResetView {
 
     var form: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LoginField(title: "passwordReset.newPassword", isFocused: isNewFocused) {
+            LoginField(title: "passwordReset.newPassword") {
                 SecureField(text: $newPassword, prompt: Text(verbatim: "")) {
                     Text("passwordReset.newPassword", bundle: .module)
                 }
@@ -58,7 +58,7 @@ private extension MacPasswordResetView {
                 .onChange(of: newPassword) { edited() }
                 .accessibilityIdentifier(MacSettingsIdentifiers.resetNewPassword)
             }
-            LoginField(title: "passwordReset.repeat", isFocused: isRepeatFocused) {
+            LoginField(title: "passwordReset.repeat") {
                 SecureField(text: $repeated, prompt: Text(verbatim: "")) {
                     Text("passwordReset.repeat", bundle: .module)
                 }
@@ -93,14 +93,17 @@ private extension MacPasswordResetView {
             Spacer()
             if store.state == .done {
                 Button { dismiss() } label: { Text("passwordReset.signIn", bundle: .module) }
+                    .macButton(.primary)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier(MacSettingsIdentifiers.resetSignIn)
             } else {
                 Button { dismiss() } label: { Text("passwordReset.cancel", bundle: .module) }
+                    .macButton(.second())
                     .keyboardShortcut(.cancelAction)
                     .disabled(store.state == .sending)
                     .accessibilityIdentifier(MacSettingsIdentifiers.resetCancel)
                 Button(action: submit) { Text("passwordReset.submit", bundle: .module) }
+                    .macButton(.primary)
                     .keyboardShortcut(.defaultAction)
                     .disabled(!store.state.canSubmit)
                     .accessibilityIdentifier(MacSettingsIdentifiers.resetSubmit)

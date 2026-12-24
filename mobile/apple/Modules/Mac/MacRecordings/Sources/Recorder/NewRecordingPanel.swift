@@ -19,7 +19,7 @@ struct NewRecordingPanel: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let take = center.take { TakeBar(take: take) } else { Color.clear.frame(height: 56) }
+            if let take = center.take { TakeBar(take: take, style: .panel) } else { Color.clear.frame(height: 56) }
             Text("recorder.panel.hint", bundle: .module)
                 .font(MacTypography.caption)
                 .foregroundStyle(.secondary)

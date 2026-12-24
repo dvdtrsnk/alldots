@@ -25,7 +25,7 @@ struct InboxAreaRow: View {
             .frame(minHeight: 84, maxHeight: 360)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(Text(verbatim: field.title))
-            .inboxWriting(isActive: focus.wrappedValue == field.key)
+            .inboxWriting()
         }
         .onChange(of: focus.wrappedValue) { old, new in
             if old == field.key, new != field.key { drafts.commit(field, of: cardId) }

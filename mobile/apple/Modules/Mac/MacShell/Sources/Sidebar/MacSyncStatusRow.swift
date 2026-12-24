@@ -62,7 +62,7 @@ private extension MacSyncStatusRow {
                 Text("sync.refused.title", bundle: .module).font(MacTypography.bodyStrong)
                 Spacer()
                 Button { store.send(.dismissFailures) } label: { Text("sync.dismiss", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacShellIdentifiers.syncDismiss)
             }
             .padding(12)

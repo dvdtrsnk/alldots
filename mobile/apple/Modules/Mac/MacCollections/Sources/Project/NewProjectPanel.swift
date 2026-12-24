@@ -56,10 +56,10 @@ struct NewProjectPanel: View {
             HStack(spacing: 8) {
                 Spacer()
                 Button { navigator.endCreate() } label: { Text("delete.cancel", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .keyboardShortcut(.cancelAction)
                 Button(action: save) { Text("collection.create", bundle: .module) }
-                    .buttonStyle(.macPrimary)
+                    .macButton(.primary)
                     .disabled(!canCreate)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.newProjectSave)
             }

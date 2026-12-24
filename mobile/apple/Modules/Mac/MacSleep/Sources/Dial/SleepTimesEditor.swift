@@ -92,7 +92,7 @@ private extension SleepTimesEditor {
     var length: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(verbatim: SleepFormat.duration(draft.durationMinutes))
-                .font(.system(size: 24, weight: .semibold).monospacedDigit())
+                .font(.system(.title, weight: .semibold).monospacedDigit())
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: draft.meetsGoal ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
                     .foregroundStyle(draft.meetsGoal ? Color.green : Color.orange)
@@ -126,7 +126,7 @@ struct SleepTimeField: View {
             .labelsHidden()
             .datePickerStyle(.stepperField)
             .controlSize(.large)
-            .font(.system(size: 17, weight: .medium).monospacedDigit())
+            .font(MacTypography.sectionTitle.weight(.medium).monospacedDigit())
             .environment(\.timeZone, .gmt)
             .environment(\.calendar, Self.calendar)
             .environment(\.locale, Self.locale)

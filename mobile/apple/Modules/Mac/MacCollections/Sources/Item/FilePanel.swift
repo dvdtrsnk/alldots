@@ -28,12 +28,8 @@ struct FilePanel: View {
                 Divider()
                 bar(file)
             }
-            .background(Color.primary.opacity(0.03))
             .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
-            .overlay {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 1)
-            }
+            .macCard()
             .quickLookPreview($enlarged)
             .fileExporter(
                 isPresented: $isSaving,
@@ -127,7 +123,7 @@ private extension FilePanel {
                     .macHelp(Text("preview.share", bundle: .module))
             }
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .font(MacTypography.body)
         .padding(.leading, 12)
         .padding(.trailing, 6)

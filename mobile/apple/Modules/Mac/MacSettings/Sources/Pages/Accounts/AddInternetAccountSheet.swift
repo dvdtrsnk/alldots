@@ -54,7 +54,7 @@ struct AddInternetAccountSheet: View {
                                     ? Text("internetAccounts.add.provider.otherHint", bundle: .module) : nil
                             )
                             Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                            Image(systemName: "chevron.right").font(MacTypography.groupHeader)
                                 .foregroundStyle(.tertiary)
                         }
                         .contentShape(.rect)

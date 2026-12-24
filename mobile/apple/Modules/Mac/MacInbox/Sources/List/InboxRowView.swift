@@ -34,8 +34,7 @@ struct InboxRowView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 44)
-        .background(isSelected ? Theme.Colors.appAccent.opacity(0.13) : .clear, in: .rect(cornerRadius: 7))
-        .macRow(radius: 7)
+        .macRow(isSelected: isSelected)
     }
 
     // MARK: - Private

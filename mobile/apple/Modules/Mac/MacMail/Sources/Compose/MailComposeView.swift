@@ -41,7 +41,6 @@ struct MailComposeView: View {
     // MARK: - Body
     var body: some View {
         content
-            .background(MacColors.page)
             .onExitCommand(perform: onEscape)
             .observing(composition.store) { effect in
                 switch effect {
@@ -116,19 +115,19 @@ private extension MailComposeView {
             VStack(spacing: 0) {
                 recipients(.primary, "mail.compose.to", MacMailIdentifiers.composeTo)
                     .overlay(alignment: .topTrailing) { if !showsCopies { copiesButton } }
-                Divider()
+                line
                 if showsCopies {
                     recipients(.copy, "mail.compose.cc", MacMailIdentifiers.composeCc)
-                    Divider()
+                    line
                     recipients(.blindCopy, "mail.compose.bcc", MacMailIdentifiers.composeBcc)
-                    Divider()
+                    line
                 }
                 if state.senders.count > 1 {
                     sender
-                    Divider()
+                    line
                 }
                 subjectRow
-                Divider()
+                line
             }
             .padding(.horizontal, 18)
             // The suggestions of a recipient lie over the rows and the text below it.
@@ -138,12 +137,15 @@ private extension MailComposeView {
             )
                 .accessibilityIdentifier(MacMailIdentifiers.composeBody)
             if !state.attachments.isEmpty { files }
-            Divider()
+            line
             bottomBar
         }
         .overlay { if isDropTarget { dropHint } }
         .disabled(state.sendPhase == .sending || state.sendPhase == .sent)
     }
+
+    /// Between the rows. The system's own is too dark on the glass of the panel that creates a message.
+    var line: some View { MacColors.separator.frame(height: 1) }
 
     func recipients(_ field: MailRecipientField, _ title: LocalizedStringKey, _ identifier: String) -> some View {
         MailRecipientRow(
@@ -176,7 +178,7 @@ private extension MailComposeView {
             showsCopies = true
             focus = .recipients(.copy)
         } label: { Text("mail.compose.copies", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.top, 5)
             .accessibilityIdentifier(MacMailIdentifiers.composeCopies)
     }
@@ -205,7 +207,7 @@ private extension MailComposeView {
         MailComposeLabel("mail.compose.subject") {
             TextField(text: $composition.subject) { EmptyView() }
                 .textFieldStyle(.plain)
-                .font(.system(size: 13, weight: .medium))
+                .font(MacTypography.bodyStrong)
                 .focused($focus, equals: .subject)
                 .onSubmit { textFocus += 1 }
                 .onKeyPress(keys: [.tab]) { press in
@@ -239,18 +241,18 @@ private extension MailComposeView {
             Button(action: composition.send) {
                 Label { Text("mail.compose.send", bundle: .module) } icon: { Image(systemName: "paperplane.fill") }
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(!composition.canSend)
             .keyboardShortcut(.return, modifiers: .command)
             .help(mailText("mail.compose.send") + " \u{2318}\u{21A9}")
             .accessibilityIdentifier(MacMailIdentifiers.composeSend)
             Button { picksFiles = true } label: { Image(systemName: "paperclip") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .macHelp(Text("mail.compose.attach", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.composeAttach)
             Button { composition.save() } label: { Image(systemName: "tray.and.arrow.down") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(state.senderId == nil || !composition.losesWriting)
                 .macHelp(Text("mail.compose.save", bundle: .module))
@@ -258,7 +260,7 @@ private extension MailComposeView {
             status
             Spacer(minLength: 0)
             Button(action: discard) { Image(systemName: "trash") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("mail.compose.discard", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.composeClose)
         }

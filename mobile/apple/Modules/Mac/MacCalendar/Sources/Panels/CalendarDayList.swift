@@ -19,7 +19,7 @@ struct CalendarDayList: View {
                 Button { board.show(.day, day: day) } label: {
                     Text(verbatim: CalendarFormats.longDay(day)).font(MacTypography.bodyStrong)
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .foregroundStyle(.primary)
                 .padding(.horizontal, 6)
                 .padding(.top, 8)

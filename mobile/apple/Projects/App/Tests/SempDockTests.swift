@@ -110,8 +110,13 @@ final class SempDockTests: XCTestCase {
     @MainActor
     func testSelectingAnAreaSelectsItsTab() {
         var tab = AppTab.overview
+        var sempSelected = false
         let chat = SempChatPresenter()
-        let selection = SceneTab.selection(Binding(get: { tab }, set: { tab = $0 }), chat: chat)
+        let selection = SceneTab.selection(
+            Binding(get: { tab }, set: { tab = $0 }),
+            sempSelected: Binding(get: { sempSelected }, set: { sempSelected = $0 }),
+            chat: chat
+        )
 
         selection.wrappedValue = .area(.journal)
 
@@ -123,14 +128,21 @@ final class SempDockTests: XCTestCase {
     @MainActor
     func testSelectingSempsButtonOpensTheChatAndKeepsTheTab() {
         var tab = AppTab.calendar
+        var sempSelected = false
         let chat = SempChatPresenter()
-        let selection = SceneTab.selection(Binding(get: { tab }, set: { tab = $0 }), chat: chat)
+        let selection = SceneTab.selection(
+            Binding(get: { tab }, set: { tab = $0 }),
+            sempSelected: Binding(get: { sempSelected }, set: { sempSelected = $0 }),
+            chat: chat
+        )
 
         selection.wrappedValue = .semp
 
         XCTAssertTrue(chat.isPresented)
         XCTAssertEqual(chat.root, .latest)
         XCTAssertEqual(tab, .calendar)
+        XCTAssertEqual(selection.wrappedValue, .semp, "The selection must change for the tab bar to move back")
+        sempSelected = false
         XCTAssertEqual(selection.wrappedValue, .area(.calendar))
     }
 }

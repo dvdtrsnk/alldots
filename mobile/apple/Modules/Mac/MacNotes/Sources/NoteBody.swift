@@ -187,7 +187,7 @@ struct NoteProblemBanner: View {
             Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(verbatim: message).frame(maxWidth: .infinity, alignment: .leading)
             Button(action: onDismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("notes.problem.dismiss", bundle: .module))
                 .accessibilityIdentifier(MacNotesIdentifiers.problemDismiss)
         }

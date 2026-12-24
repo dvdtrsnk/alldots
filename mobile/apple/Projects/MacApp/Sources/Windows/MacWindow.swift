@@ -54,7 +54,7 @@ final class MacWindow: NSWindow {
         if container.frame != frame { container.frame = frame }
         for (index, kind) in [ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = standardWindowButton(kind) else { continue }
-            let origin = NSPoint(x: 13 + CGFloat(index) * 20, y: (height - button.frame.height) / 2)
+            let origin = NSPoint(x: 14 + CGFloat(index) * 20, y: (height - button.frame.height) / 2)
             if button.frame.origin != origin { button.setFrameOrigin(origin) }
         }
     }

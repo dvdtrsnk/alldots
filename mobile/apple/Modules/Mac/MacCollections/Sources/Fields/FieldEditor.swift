@@ -28,25 +28,28 @@ struct FieldEditor: View {
                 }
             }
         }
-        .frame(width: width, alignment: .leading)
-        .font(MacTypography.body)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorPrefix + field.propertyKey)
         .popoverContent()
     }
 }
 
-// MARK: - Subviews
-private extension FieldEditor {
+// MARK: - Width
+extension FieldEditor {
 
-    var width: CGFloat {
-        switch field.kind {
+    /// How wide the popover is that edits a value of `kind`.
+    static func width(for kind: FieldKind) -> CGFloat {
+        switch kind {
         case .date: 252
         case .longText: 380
         case .relation: 300
         case .text, .number, .select, .multiSelect, .time, .checkbox, .file, .url, .member: 260
         }
     }
+}
+
+// MARK: - Subviews
+private extension FieldEditor {
 
     @ViewBuilder var editor: some View {
         switch field.kind {

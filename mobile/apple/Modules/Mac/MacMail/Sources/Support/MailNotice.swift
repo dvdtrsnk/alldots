@@ -28,18 +28,18 @@ struct MailNotice: View {
             Spacer(minLength: 0)
             if let action {
                 Button(action: perform) { action }
-                    .controlSize(.small)
+                    .macButton(.chip())
                     .accessibilityIdentifier(actionIdentifier)
             }
             if let dismiss {
-                Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                Button(action: dismiss) { Image(systemName: "xmark") }
+                    .macButton(.rowIcon)
                     .macHelp(Text("mail.notice.dismiss", bundle: .module))
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(tint.opacity(0.11), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .background(tint.opacity(0.08), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .macCard()
     }
 }

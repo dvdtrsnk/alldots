@@ -31,7 +31,7 @@ struct MailSignalsPreview: View {
                 Button { send(.assign) } label: {
                     Text(verbatim: mailText("mail.signals.assign", state.preview.threads.count))
                 }
-                .buttonStyle(.mailOutline)
+                .macButton(.second())
                 .disabled(!state.canAssign)
                 .accessibilityIdentifier(MacMailIdentifiers.signalsAssign)
                 if state.unsaved { note(mailText("mail.signals.assign.unsaved")) }

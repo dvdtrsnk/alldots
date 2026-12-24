@@ -11,7 +11,9 @@ final class TaskDragSession: ObservableObject {
 
     // MARK: - Published Properties
     @Published private(set) var ids: [String] = []
-    @Published var place: TaskDropPlace?
+    @Published private(set) var place: TaskDropPlace?
+    /// Whether the dragged tasks are over the list. `ids` stay when they are let go elsewhere, as nothing tells of it.
+    @Published private(set) var isOver = false
 
     // MARK: - Properties
     /// Where each line of the list is, in the space of the list's content.
@@ -25,7 +27,19 @@ final class TaskDragSession: ObservableObject {
     func begin(_ ids: [String]) {
         self.ids = ids
         change = nil
+        leave()
+    }
+
+    /// The tasks are held over the list, where they would go to `found`.
+    func hold(at found: TaskDropPlace?) {
+        if place != found { place = found }
+        if !isOver { isOver = true }
+    }
+
+    /// They left the list, or were let go.
+    func leave() {
         place = nil
+        isOver = false
     }
 
     /// Whether the drag over the list is the one that began in it.
@@ -38,8 +52,8 @@ final class TaskDragSession: ObservableObject {
 
     func end() {
         ids = []
-        place = nil
         change = nil
+        leave()
     }
 }
 
@@ -73,13 +87,13 @@ struct TaskDropDelegate: DropDelegate {
         // The system tells of the pointer once more after the drop, when nothing is dragged any more.
         guard !session.ids.isEmpty else { return nil }
         let found = place(info.location.y)
-        if session.place != found { session.place = found }
+        session.hold(at: found)
         hover(info.location.y)
         return DropProposal(operation: found == nil ? .forbidden : .move)
     }
 
     func dropExited(info: DropInfo) {
-        session.place = nil
+        session.leave()
         hover(nil)
     }
 
