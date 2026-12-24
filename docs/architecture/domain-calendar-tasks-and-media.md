@@ -1132,9 +1132,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     has lost none of them. When that version changed in between, the push reads and keeps once more; a second change is a
     `conflict`. When the provider has no such exception any more, the values of the stored snapshot are kept, unless the
     day is kept already, and nothing is deleted: a day that the member had set back to its series stays in their
-    calendar. Only for a state without an ETag, which the provider could refuse, the deletion is sent all the same and
-    takes that day off too. Nothing is kept when the state or the version read hides its details. The kept values are read by the push of a restore only and go to that member's provider alone: nothing is
-    written from them to the space, a notification or a log.
+    calendar. Only a state without an ETag sends the deletion all the same, which takes that day off too: with a stored
+    ETag the provider could refuse it, without one it cannot. Nothing is kept when the state or the version read hides
+    its details. The kept values are read by the push of a restore only and go to that member's provider alone: nothing
+    is written from them to the space, a notification or a log.
   - A restore of the Event before its trash is settled keeps the bindings; when the remote event was deleted by then, the
     source's binding stays without one, and nothing is sent for it, until a pairing job for the Event ends it. The
     restore of a series master or single Event that has or had a `sourceOfTruth` binding queues that job

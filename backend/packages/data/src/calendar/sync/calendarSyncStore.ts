@@ -714,7 +714,7 @@ export async function readDatabaseTime(client: Queryable): Promise<string> {
 
 /**
  * Keeps what the member has for themselves on `day` with the state of its series, over what is kept of the day already
- * unless `onlyIfMissing`. A series without a state keeps nothing.
+ * unless `onlyIfMissing`; `false` when the series has no state, which keeps nothing.
  */
 export async function keepBoundSeriesDay(
   client: Queryable,
@@ -722,27 +722,29 @@ export async function keepBoundSeriesDay(
   day: string,
   { description, url, alertMinutes }: KeptDay,
   { onlyIfMissing }: { onlyIfMissing: boolean },
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     `UPDATE bound_event_remote_state
         SET kept_days = CASE WHEN $5 THEN jsonb_build_object($3::text, $4::jsonb) || kept_days
                              ELSE kept_days || jsonb_build_object($3::text, $4::jsonb) END
       WHERE calendar_item_id = $1 AND remote_id = $2`,
     [series.calendarItemId, series.remoteId, day, JSON.stringify({ description, url, alertMinutes }), onlyIfMissing],
   );
+  return result.rowCount === 1;
 }
 
-/** Ends what `keepBoundSeriesDay` kept of the day, if anything. */
+/** Ends what `keepBoundSeriesDay` kept of the day; `false` when nothing was. */
 export async function forgetBoundSeriesDay(
   client: Queryable,
   series: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
   day: string,
-): Promise<void> {
-  await client.query(
+): Promise<boolean> {
+  const result = await client.query(
     `UPDATE bound_event_remote_state SET kept_days = kept_days - $3::text
       WHERE calendar_item_id = $1 AND remote_id = $2 AND kept_days ? $3::text`,
     [series.calendarItemId, series.remoteId, day],
   );
+  return result.rowCount === 1;
 }
 
 /**
