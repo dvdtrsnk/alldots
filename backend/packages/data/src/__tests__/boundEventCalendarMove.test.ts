@@ -515,6 +515,16 @@ describe("what changes while the source member moves the event to another of the
       return { world, seriesId };
     }
 
+    /** The pass of another member's copy changes the time in the space, which queues no push. */
+    async function bringOursBySync(world: BoundWorld, seriesId: string): Promise<void> {
+      world.b.fake.putEvent("work", weekly("weekly-b", {}, WEEKLY));
+      await worlds.pass(world.b);
+      world.b.fake.putEvent("work", weekly("weekly-b", { ...OURS }, WEEKLY));
+      await worlds.pass(world.b);
+      expect(await inSpace(seriesId)).toMatchObject(OURS);
+      expect(await worlds.pushes(world)).toEqual([]);
+    }
+
     const sends = async (world: BoundWorld, itemId: string) =>
       expect(await worlds.push(world, world.a, itemId)).toMatchObject({ kind: "sent" });
 
@@ -548,14 +558,7 @@ describe("what changes while the source member moves the event to another of the
       {
         what: "another member's sync changed the time in the space",
         others: [],
-        meanwhile: async (world: BoundWorld, seriesId: string) => {
-          world.b.fake.putEvent("work", weekly("weekly-b", {}, WEEKLY));
-          await worlds.pass(world.b);
-          world.b.fake.putEvent("work", weekly("weekly-b", { ...OURS }, WEEKLY));
-          await worlds.pass(world.b);
-          expect(await inSpace(seriesId)).toMatchObject(OURS);
-          expect(await worlds.pushes(world)).toEqual([]);
-        },
+        meanwhile: bringOursBySync,
       },
     ])("changes nothing in the space when $what", async ({ others, meanwhile }) => {
       const { world, seriesId } = await pairedBeside(others);
@@ -570,6 +573,18 @@ describe("what changes while the source member moves the event to another of the
       expect(await worlds.boundStates(world.a)).toEqual([
         { calendar: "other", remoteId: "copy", spaceEventId: seriesId },
       ]);
+    });
+
+    it("wins over a time another member's sync brought when the push of another change waits to send it too", async () => {
+      const { world, seriesId } = await pairedBeside();
+      await bringOursBySync(world, seriesId);
+      await changeWaiting(world, seriesId, ROOF);
+      move(world, []);
+      await meet(world, BY_PASS, seriesId);
+
+      expect(await inSpace(seriesId)).toEqual({ ...ROOF, ...THEIRS });
+      expect(atProvider(world, "copy")).toEqual({ ...ROOF, ...THEIRS });
+      expect(await noticesOf(seriesId)).toEqual(TOLD);
     });
 
     it("brings its time when both the source's copy and the space are as they were", async () => {

@@ -537,7 +537,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       exceptions, still has the version it had then; otherwise the copies lived side by side and the space keeps its
       values. A field the member changed is written to the space Event unless the space has another value of it than at
       the pairing; while a change of the item waits for its push the two are merged instead as in a conflict, the
-      provider winning a field both changed, with one `calendar_change_overwritten`. The schedule is one field, and
+      provider winning a field both changed, with one `calendar_change_overwritten`. An intent names no fields and its
+      push sends the item as the space has it, so every field the space has another value of waits with it, also one
+      that another member's sync wrote. The schedule is one field, and
       `exceptionDates` merge by day. With `private_details` the new copy's description and link stay out of the space.
     - The exceptions both copies have, matched by the day they stand for, are compared in the same way. One that only
       the new copy has is a new exception of the source. The item of one that only the old copy had goes back to its

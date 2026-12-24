@@ -279,8 +279,9 @@ function withSharedDetails(base: RemoteEventFields, { properties }: ItemRow): Re
 
 /**
  * Brings the member's changes of one item, those by which the provider's version in the new copy differs from `base`,
- * into the space. While a change of the item waits, the two are merged as a push merges them. Otherwise a field the space
- * has another value of than `base` keeps it: that value came by another way than a change that waits for its push.
+ * into the space. While a change of the item waits, the two are merged as a push merges them: that push sends the item as
+ * the space has it, so every field the space has another value of than `base` waits with it, also one a sync wrote. With
+ * nothing waiting such a field keeps the space's value.
  */
 async function carryFields(
   move: Move,
