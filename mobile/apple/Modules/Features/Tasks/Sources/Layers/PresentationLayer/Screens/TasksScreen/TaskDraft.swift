@@ -31,7 +31,20 @@ struct TaskDraft: Equatable {
         flagged = row.flagged
     }
 
+    /// The card of a new task that was refused, holding what was sent.
+    init(refused task: RefusedTask) {
+        title = task.title
+        notes = task.notes
+        date = task.date
+        timeFrom = task.timeFrom
+        projectId = task.projectId
+        flagged = task.flagged
+    }
+
     // MARK: - Values
+    /// Nothing is written in the card; what the list presets does not count.
+    var isEmpty: Bool { isBlank && trimmedNotes.isEmpty }
+
     /// No title: a new task is not created, and an existing one keeps the title it has.
     var isBlank: Bool { trimmedTitle.isEmpty }
 

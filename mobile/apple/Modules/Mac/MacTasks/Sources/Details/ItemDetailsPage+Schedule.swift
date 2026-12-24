@@ -75,7 +75,7 @@ extension ItemDetailsPage {
 
     /// How long the item is, once it has an end.
     @ViewBuilder var lasts: some View {
-        if let minutes = isEvent ? EventSpan.minutes(state) : state.lengthMinutes, state.timeTo != nil {
+        if let minutes = state.lengthMinutes, state.timeTo != nil {
             Text(verbatim: WorkFormatting.length(minutes: minutes))
                 .font(MacTypography.caption)
                 .foregroundStyle(.secondary)

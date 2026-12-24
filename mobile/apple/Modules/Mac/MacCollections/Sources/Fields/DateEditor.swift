@@ -93,7 +93,8 @@ private extension DateEditor {
     }
 
     static var calendar: Calendar {
-        var calendar = Calendar.current
+        var calendar = IsoDay.calendar
+        calendar.locale = .current
         calendar.firstWeekday = 2
         return calendar
     }

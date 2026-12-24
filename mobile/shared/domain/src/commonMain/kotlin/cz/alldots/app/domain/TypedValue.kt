@@ -7,8 +7,8 @@ object TypedValue {
 
     /**
      * The change of a property of [kind] that [text] means: empty clears the value, a link gets the scheme it needs to
-     * open, and a time or a number is read in the usual ways of writing one. `null` when [text] is neither, so nothing
-     * is to be written.
+     * open, a time or a number is read in the usual ways of writing one, and a date is `YYYY-MM-DD`. `null` when [text]
+     * is no value of the kind, so nothing is to be written.
      */
     fun read(kind: PropertyKind, text: String): Typed? {
         val trimmed = text.trim()
@@ -17,6 +17,7 @@ object TypedValue {
             PropertyKind.NUMBER -> number(trimmed)?.let { FieldValue.Number(it) }
             PropertyKind.TIME -> TypedTime.read(trimmed)?.let { FieldValue.Text(it.toString()) }
             PropertyKind.URL -> FieldValue.Text(NoteWords.linkAddress(trimmed))
+            PropertyKind.DATE -> CalendarDay.parse(trimmed)?.let { FieldValue.Text(it.toString()) }
             // A member is chosen, never typed.
             PropertyKind.MEMBER -> null
             PropertyKind.TITLE,
@@ -24,7 +25,6 @@ object TypedValue {
             PropertyKind.LONG_TEXT,
             PropertyKind.SELECT,
             PropertyKind.MULTI_SELECT,
-            PropertyKind.DATE,
             PropertyKind.CHECKBOX,
             PropertyKind.RELATION,
             PropertyKind.FILE,

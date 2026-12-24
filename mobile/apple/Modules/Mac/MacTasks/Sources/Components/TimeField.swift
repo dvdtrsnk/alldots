@@ -58,7 +58,7 @@ struct TimeField: View {
         .contentShape(.rect)
         .onTapGesture { isFocused = true }
         .contextMenu {
-            ForEach(TaskTimeChoice.allCases, id: \.time) { choice in Button(choice.title) { set(choice.time) } }
+            ForEach(TaskTimeChoice.allCases, id: \.time) { choice in Button(choice.title) { pick(choice.time) } }
         }
         .onChange(of: isFocused) { _, focused in if !focused { apply() } }
         .macSavesOnLeaving { if typed == nil { apply() } }
@@ -81,6 +81,12 @@ private extension TimeField {
     func cancel() {
         text.wrappedValue = nil
         isFocused = false
+    }
+
+    /// Sets a usual time, which takes the place of what is typed.
+    func pick(_ time: String) {
+        text.wrappedValue = nil
+        set(time)
     }
 
     func apply() {

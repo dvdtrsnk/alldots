@@ -105,3 +105,7 @@ private fun CollectionDatabase.movedProperty(
 /** A collection that could not be shown: [kind] is `null` for an unexpected failure. */
 internal fun collectionFailure(kind: FailureKind?, database: CollectionDatabase? = null) =
     CollectionState(phase = CollectionPhase.ERROR, failure = kind, header = database?.header())
+
+/** [this] with what [previous] says of the item or the file being added, which a failed read does not end. */
+internal fun CollectionState.adding(previous: CollectionState) =
+    copy(creating = previous.creating, uploadFailure = previous.uploadFailure)

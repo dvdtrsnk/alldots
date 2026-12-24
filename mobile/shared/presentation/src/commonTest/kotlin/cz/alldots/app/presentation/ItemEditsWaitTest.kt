@@ -208,6 +208,7 @@ class ItemEditsWaitTest : MainDispatcherTest() {
         vm.onAction(ItemAction.Edit.ToggleChoice("tags", "a"))
         assertTrue(vm.state.value.saving)
         runCurrent()
+        assertNull(vm.state.value.writeFailure, "The next edit clears the failure although it waits")
         assertEquals("v1", written.last().first, "The item is read again first")
         assertEquals(FieldValue.Choices(listOf("b")), stored.values["tags"])
         assertFalse(vm.state.value.saving)

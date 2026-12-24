@@ -142,6 +142,20 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setTitle("New"), .applyScope(.thisEvent), .setPlace("Home")])
     }
 
+    func testACancelledQuestionDoesNotKeepTheOtherTextFromBeingSent() async {
+        for leaves in [true, false] {
+            let model = AskingScreenModel(state: ItemDetailsState(phase: .content, kind: .event, title: "Old"))
+            model.asks = true
+            let session = ItemDetailsSession(model) { _ in nil }
+            session.type("New", into: .title)
+            session.type("Home", into: .place)
+            if leaves { session.finish() } else { session.save() }
+            await settle()
+            XCTAssertEqual(model.actions, [.setTitle("New"), .cancelScope, .setPlace("Home")])
+            XCTAssertEqual(session.drafts, leaves ? [:] : [.title: "New"])
+        }
+    }
+
     func testTheEndOfTheAppSendsEveryTypedTextAndWaitsUntilItIsWritten() async throws {
         model.asks = true
         model.saves = true

@@ -176,7 +176,11 @@ class ItemViewModel internal constructor(
     private fun take(edit: ItemAction.Edit) {
         if (detail == null || unsettled) {
             waiting.add(edit)
-            update { it.copy(saving = it.phase != ItemPhase.ERROR) }
+            update {
+                val waits = it.copy(saving = it.phase != ItemPhase.ERROR)
+                // While a write runs, its failure is still to come and the ones before it are cleared already.
+                if (writeRuns) waits else waits.copy(writeFailure = null, choiceFailure = null)
+            }
             // The read after the last write failed, so nothing else would let the edit go.
             if (detail != null && !writeRuns && loadJob?.isActive != true) load(quiet = true)
         } else {

@@ -28,8 +28,12 @@ enum FieldDraft {
 
     /// The day a person typed, as `YYYY-MM-DD`: "24. 12.", "24.12.2026", "2026-12-24" or what the locale's own order
     /// writes. A day without a year is the one nearest to today.
-    static func day(_ text: String, calendar: Calendar = .current, locale: Locale = .current, now: Date = Date())
-        -> String? {
+    static func day(
+        _ text: String,
+        calendar: Calendar = IsoDay.calendar,
+        locale: Locale = .current,
+        now: Date = Date()
+    ) -> String? {
         let parts = text.split { !$0.isNumber }.compactMap { Int($0) }
         let year = calendar.component(.year, from: now)
         var components = DateComponents(year: year, hour: 12)

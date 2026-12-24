@@ -54,9 +54,11 @@ final class UploadQueue: ObservableObject {
         progress = nil
     }
 
-    /// Waits until the collection saves nothing; every request of the shared layer ends by a time limit.
+    /// Waits until the collection is read and saves nothing; every request of the shared layer ends by a time limit.
     private func saved(_ store: CollectionStore) async {
-        while store.currentState.creating { try? await Task.sleep(for: .milliseconds(50)) }
+        while store.currentState.creating || store.currentState.phase == .loading {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     private static func sentence(_ key: String.LocalizationValue, _ arguments: String...) -> String {

@@ -30,10 +30,6 @@ internal class CollectionWriteFlow(
         }
     }
 
-    fun cancel() {
-        job?.cancel()
-    }
-
     private fun create(title: String) {
         val target = database() ?: return
         if (title.isEmpty() || job?.isActive == true) return
@@ -63,11 +59,12 @@ internal class CollectionWriteFlow(
     }
 
     private fun upload(action: CollectionAction.Write.Upload) {
-        val target = database()
-        if (target == null || job?.isActive == true) return
+        if (job?.isActive == true) return
         val bytes = decode(action.base64)
-        if (bytes == null) {
-            host.update { it.copy(uploadFailure = Failed(FailureKind.INVALID_DATA)) }
+        // A collection that is not read takes no file, and the person is told that this one is not in it.
+        if (database() == null || bytes == null) {
+            val kind = if (bytes == null) FailureKind.INVALID_DATA else null
+            host.update { it.copy(uploadFailure = Failed(kind)) }
             return
         }
         host.update { it.copy(creating = true, uploadFailure = null) }

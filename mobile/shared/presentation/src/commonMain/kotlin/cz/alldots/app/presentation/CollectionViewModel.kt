@@ -152,12 +152,12 @@ class CollectionViewModel internal constructor(
         loadJob?.cancel()
         moreJob?.cancel()
         sheetJob?.cancel()
-        adding.cancel()
         sections.cancel()
         tree.reset()
         loaded = null
         facets = emptyList()
-        update { CollectionState() }
+        // An item or a file on its way to the server goes on.
+        update { CollectionState(creating = it.creating) }
         loadJob = viewModelScope.launch {
             val opening = answerOnceModulesLoaded(modulesLoaded) {
                 answer { openCollection(config.databaseKey, config.databaseId) }
@@ -166,7 +166,7 @@ class CollectionViewModel internal constructor(
             when (opening) {
                 is Answer.Rejected -> {
                     val gone = opening.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(owner, sinceOpening = true)
-                    if (!gone) update { collectionFailure(opening.kind) }
+                    if (!gone) update { collectionFailure(opening.kind).adding(it) }
                 }
                 is Answer.Done -> {
                     val database = opening.value.database
@@ -285,7 +285,8 @@ class CollectionViewModel internal constructor(
                     finish(CollectionState(), CollectionEffect.Close)
                 page.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true) -> Unit
                 else -> update {
-                    collectionFailure(page.kind, opened.database).copy(saving = it.saving, closeOffer = it.closeOffer)
+                    collectionFailure(page.kind, opened.database).adding(it)
+                        .copy(saving = it.saving, closeOffer = it.closeOffer)
                 }
             }
             // Rows read before the switch, arriving after it, are not shown.

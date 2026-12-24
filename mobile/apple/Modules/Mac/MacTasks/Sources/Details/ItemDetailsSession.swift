@@ -6,7 +6,7 @@ import MacKit
 /// The store of the details of a task or an event with what the person is typing into their fields. A typed text
 /// reaches the shared model when its field is left or the details go away. A change of an occurrence of a repeating
 /// event that the shared model holds back is asked about, also when the details are already closed; the field keeps the
-/// typed text while the question is open and after it was cancelled.
+/// typed text while the question is open and, as long as the details are shown, after it was cancelled.
 @MainActor
 final class ItemDetailsSession: ObservableObject {
 
@@ -150,8 +150,12 @@ private extension ItemDetailsSession {
         )
     }
 
-    /// Sends every typed change in turn and tells whether all of them were written; it stops at one that is held back.
-    func submitAll() -> Bool { Field.allCases.allSatisfy { !submit($0) } }
+    /// Sends every typed change in turn, or those after `last`, and tells whether all of them were written; it stops at
+    /// one that is held back.
+    func submitAll(after last: Field? = nil) -> Bool {
+        let fields = last.map { last in Array(Field.allCases.drop { $0 != last }.dropFirst()) } ?? Field.allCases
+        return fields.allSatisfy { !submit($0) }
+    }
 
     /// Sends the text typed into `field` when it differs from the shared model's and tells whether the model holds it
     /// back to ask whom it is for.
@@ -181,9 +185,9 @@ private extension ItemDetailsSession {
             store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
             let field = waiting
             waiting = nil
-            guard scope != nil else { return }
-            if let field { drafts[field] = nil }
-            if isLeaving || isEnding, !submitAll() { askScope() }
+            if let field, scope != nil || isLeaving { drafts[field] = nil }
+            // A cancelled change is not sent again, and those that waited behind it still go.
+            if isLeaving || isEnding, !submitAll(after: scope == nil ? field : nil) { askScope() }
         }
     }
 }

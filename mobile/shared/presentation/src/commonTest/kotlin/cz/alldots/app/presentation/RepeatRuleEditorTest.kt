@@ -47,6 +47,16 @@ class RepeatRuleEditorTest {
         assertEquals(10, switched(daily.copy(interval = 40), RepeatFrequency.YEARLY).interval)
     }
 
+    @Test fun `a monthly weekday does not carry over to a year`() {
+        val weekday = RepeatRuleEditor.initial(TaskRepeat.MONTHLY, null, DAY)
+            .copy(monthPattern = MonthPattern.WEEKDAY, ordinal = 2)
+        val yearly = RepeatRuleEditor.switched(weekday, RepeatFrequency.YEARLY, DAY)
+        assertEquals(RepeatRule(RepeatFrequency.YEARLY, month = 11, day = 25), saved(yearly))
+
+        val own = RepeatRule(RepeatFrequency.YEARLY, month = 11, ordinal = 4, weekday = 4)
+        assertEquals(own, saved(RepeatRuleEditor.switched(own, RepeatFrequency.YEARLY, DAY)))
+    }
+
     @Test fun `specific days repeat daily once they count after completion`() {
         val dates = RepeatRule(RepeatFrequency.DATES, dates = listOf("2027-12-01"))
         assertEquals(RepeatFrequency.DATES, RepeatRuleEditor.withBasis(dates, false, DAY).frequency)
