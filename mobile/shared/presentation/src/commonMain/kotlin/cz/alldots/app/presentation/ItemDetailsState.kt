@@ -20,6 +20,9 @@ enum class ItemBindingRole { SOURCE_OF_TRUTH, OBSERVER, ATTENDEE }
 /** A calendar a space event is bound to: [member] is the member whose calendar it is, `null` when they cannot be named. */
 data class ItemBinding(val role: ItemBindingRole, val member: MemberView?)
 
+/** Why the repeat of an occurrence of a repeating task cannot be changed from its details. */
+enum class RepeatLock { DONE, SKIPPED, MISSED }
+
 /** Whether the project and people a person can pick are loaded; they load when the first picker opens. */
 enum class ChoicesPhase { IDLE, LOADING, READY, ERROR }
 
@@ -111,8 +114,8 @@ data class ItemDetailsState(
     /** The link of an event. */
     val url: String = "",
     /**
-     * A change, the deletion, an answer to the invitation or a change of the invitees is on its way; without a
-     * connection a change or the deletion only until the device has queued it.
+     * Something the person did in the sheet is being written (a change of the item or its habit, of a subtask or of who
+     * comes, or the deletion); without a connection only until the device has queued it.
      */
     val saving: Boolean = false,
     /** The item is one of a shared space, which offers no habit, attendance or Semp. */
@@ -177,4 +180,17 @@ data class ItemDetailsState(
      * until it is read, and while the person's zone is known to be the same.
      */
     val timezone: String? = null,
-)
+) {
+    /**
+     * A done, skipped or missed occurrence of a repeating task is history: its series is changed from the open one, so
+     * its repeat is shown and cannot be changed here. `null` when it can.
+     */
+    val repeatLock: RepeatLock?
+        get() = when {
+            repeat == TaskRepeat.NONE -> null
+            missed -> RepeatLock.MISSED
+            done -> RepeatLock.DONE
+            skipped -> RepeatLock.SKIPPED
+            else -> null
+        }
+}

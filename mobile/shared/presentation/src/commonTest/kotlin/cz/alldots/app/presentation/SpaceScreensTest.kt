@@ -143,6 +143,39 @@ class SpaceScreensTest : MainDispatcherTest() {
         viewer.close()
     }
 
+    @Test fun `of the edits that wait only the personal ones are written once the member can only read`() =
+        runTest(dispatcher) {
+            val access = accessOf(SpaceRole.EDITOR)
+            val vm = item(access)
+            val answer = collections.updateAnswer
+            val sent = CompletableDeferred<Unit>()
+            collections.updateAnswer = {
+                sent.await()
+                answer()
+            }
+            vm.onAction(ItemAction.Edit.Rename("Renamed"))
+            runCurrent()
+            vm.onAction(ItemAction.Edit.AddTarget("company", "c1"))
+            vm.onAction(ItemAction.Edit.SetText("note", "Draft"))
+            vm.onAction(ItemAction.Edit.SetFlag("pinned", true))
+            collections.calls.clear()
+
+            access.writeRefused()
+            runCurrent()
+            sent.complete(Unit)
+            runCurrent()
+            assertEquals(
+                listOf<Map<String, FieldValue?>>(
+                    mapOf("name" to FieldValue.Text("Renamed")),
+                    mapOf("pinned" to FieldValue.Flag(true)),
+                ),
+                collections.updates.map { it.third },
+            )
+            assertTrue(collections.calls.none { it.startsWith("set:") || it.startsWith("link:") })
+            assertFalse(vm.state.value.saving)
+            vm.close()
+        }
+
     @Test fun `an editor edits every field of an item of a space`() = runTest(dispatcher) {
         val editor = item(accessOf(SpaceRole.EDITOR))
         assertFalse(editor.state.value.readOnly)

@@ -22,7 +22,7 @@ sealed interface CollectionAction {
     data object LoadMore : CollectionAction
     data class OpenItem(val id: String) : CollectionAction
 
-    /** Clears the last failed write and, in the project tree, the last refused move. */
+    /** Clears the last failed write, the last failed upload and, in the project tree, the last refused move. */
     data object DismissWriteFailure : CollectionAction
 
     /**
@@ -92,8 +92,9 @@ sealed interface CollectionAction {
         }
 
         /**
-         * Writes a text-like property (text, long text, link, date, time), an empty text clearing it, or the title,
-         * which a blank text leaves as it is.
+         * Writes what the person typed into a text, long text, link, date, time or number property, read by the
+         * property's kind: an empty text clears it, and one that is no such value changes nothing. Of the title, a
+         * blank text changes nothing.
          */
         data class SetText(override val itemIds: List<String>, val propertyKey: String, val text: String) : Edit
 
@@ -105,8 +106,28 @@ sealed interface CollectionAction {
         data class SetChoices(override val itemIds: List<String>, val propertyKey: String, val keys: List<String>) :
             Edit
 
+        /**
+         * Chooses [added] and takes [removed] away in a select or multi-select, each item keeping the other choices it
+         * holds; a select holds one choice.
+         */
+        data class ChangeChoices(
+            override val itemIds: List<String>,
+            val propertyKey: String,
+            val added: List<String>,
+            val removed: List<String>,
+        ) : Edit
+
         /** Moves the items to the trash. */
         data class Delete(override val itemIds: List<String>) : Edit
+
+        /** The answer to [CollectionState.closeOffer]. */
+        sealed interface Subprojects : Table {
+            /** Sets every active project below the closed one to its status. */
+            data object Close : Subprojects
+
+            /** Leaves them as they are. */
+            data object Leave : Subprojects
+        }
     }
 
     /** The filter sheet. */

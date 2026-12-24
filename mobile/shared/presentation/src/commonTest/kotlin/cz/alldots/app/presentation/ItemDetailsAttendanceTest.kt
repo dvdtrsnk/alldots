@@ -344,4 +344,37 @@ class ItemDetailsAttendanceTest : MainDispatcherTest() {
         assertEquals(1, fake.attendanceReads.size)
         vm.close()
     }
+
+    @Test fun `the sheet is saving until an answer or a change of the invitees is sent`() = runTest(dispatcher) {
+        serving(attendance().copy(canInvite = true, canRemove = true))
+        val vm = sheet()
+        runCurrent()
+        for (refusal in listOf(null, FailureKind.REJECTED)) {
+            val gate = CompletableDeferred<Unit>()
+            suspend fun sent(): RepositoryResult<Unit> {
+                gate.await()
+                return refusal?.let { RepositoryResult.Failure(it) } ?: RepositoryResult.Content(Unit)
+            }
+            fake.onRespond = { _, _, _ -> sent() }
+            fake.onChangeInvitees = { sent() }
+            vm.onAction(ItemDetailsAction.AnswerAttendance(AttendanceReply.ACCEPT, onlyOccurrence = false))
+            vm.onAction(ItemDetailsAction.RemoveAttendee("petr@example.test", onlyOccurrence = false))
+            runCurrent()
+            assertTrue(vm.state.value.saving, "$refusal")
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(vm.state.value.saving, "$refusal")
+        }
+        vm.close()
+    }
+
+    @Test fun `only another attendee with an address of an event that lets people go is removed`() {
+        val me = AttendanceAttendee("Me", "me@example.test", AttendeeStatus.ACCEPTED, isSelf = true)
+        val eva = AttendanceAttendee("Eva", "eva@example.test", AttendeeStatus.ACCEPTED, isSelf = false)
+        val open = ItemAttendance(null, listOf(me, eva), canRespond = true, recurring = false, null, canRemove = true)
+        assertEquals("eva@example.test", open.removableAddress(eva))
+        assertNull(open.removableAddress(me))
+        assertNull(open.removableAddress(eva.copy(address = null)))
+        assertNull(open.copy(canRemove = false).removableAddress(eva))
+    }
 }

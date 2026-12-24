@@ -11,6 +11,7 @@ import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -29,6 +30,7 @@ class CollectionViewModelFactory(
     undo: UndoCenter? = null,
     private val access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,
+    private val modulesLoaded: Flow<Boolean> = flowOf(true),
 ) {
     private val collectionUndo = if (items != null && undo != null) CollectionUndo(reads, writes, items, undo) else null
 
@@ -43,6 +45,7 @@ class CollectionViewModelFactory(
             switchedOff,
             collectionUndo,
             access,
+            modulesLoaded,
         )
 
     /** One new ViewModel per call; the caller owns it. [databaseKeyHint] is the key of the item's database. */
@@ -59,5 +62,6 @@ class CollectionViewModelFactory(
             collectionUndo,
             access,
             directory,
+            modulesLoaded,
         )
 }

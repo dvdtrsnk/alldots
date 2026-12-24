@@ -231,19 +231,23 @@ private fun SempContextRef.toChip() = SempChip(
 )
 
 /** The kind of object the items of a database are, from the canonical key of that database. */
-internal fun targetKindOf(databaseKey: String?): SempTargetKind = when (databaseKey) {
-    "tasks" -> SempTargetKind.TASK
-    "events" -> SempTargetKind.EVENT
-    "projects" -> SempTargetKind.PROJECT
-    "people" -> SempTargetKind.PERSON
-    "companies" -> SempTargetKind.COMPANY
-    "files" -> SempTargetKind.FILE
-    "journal" -> SempTargetKind.JOURNAL
-    "healthRecords" -> SempTargetKind.HEALTH
-    "inbox" -> SempTargetKind.INBOX
-    "transcripts" -> SempTargetKind.RECORDING
-    else -> SempTargetKind.OTHER
-}
+fun targetKindOf(databaseKey: String?): SempTargetKind = TARGET_KINDS[databaseKey] ?: SempTargetKind.OTHER
+
+private val TARGET_KINDS: Map<String?, SempTargetKind> = mapOf(
+    "tasks" to SempTargetKind.TASK,
+    "events" to SempTargetKind.EVENT,
+    "projects" to SempTargetKind.PROJECT,
+    "people" to SempTargetKind.PERSON,
+    "companies" to SempTargetKind.COMPANY,
+    "files" to SempTargetKind.FILE,
+    "journal" to SempTargetKind.JOURNAL,
+    "healthRecords" to SempTargetKind.HEALTH,
+    "inbox" to SempTargetKind.INBOX,
+    "transcripts" to SempTargetKind.RECORDING,
+    "recipes" to SempTargetKind.RECIPE,
+    "books" to SempTargetKind.BOOK,
+    "movies" to SempTargetKind.MOVIE,
+)
 
 internal fun SempThreadKind.toType(): SempThreadType = when (this) {
     SempThreadKind.CHAT -> SempThreadType.CHAT

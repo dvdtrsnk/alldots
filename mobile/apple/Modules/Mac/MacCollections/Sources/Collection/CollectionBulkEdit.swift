@@ -1,0 +1,23 @@
+import CoreKit
+
+// MARK: - Several items at once
+extension CollectionTable {
+
+    func heldKeys(of propertyKey: String, in id: String) -> [String] {
+        if case .choices(let options)? = cells[id]?[propertyKey]?.content { options.map(\.key) } else { [] }
+    }
+
+    /// The write that gives the items `ids` the choices `keys` of a multi-select as they were changed on `edited`: each
+    /// item gains and loses what changed there and keeps its other choices. Nil for any other property.
+    func changing(_ propertyKey: String, to keys: [String], on edited: String, for ids: [String])
+        -> CollectionAction.Table? {
+        guard columns.contains(where: { $0.propertyKey == propertyKey && $0.kind == .multiSelect }) else { return nil }
+        let held = heldKeys(of: propertyKey, in: edited)
+        return .changeChoices(
+            itemIds: ids,
+            propertyKey: propertyKey,
+            added: keys.filter { !held.contains($0) },
+            removed: held.filter { !keys.contains($0) }
+        )
+    }
+}

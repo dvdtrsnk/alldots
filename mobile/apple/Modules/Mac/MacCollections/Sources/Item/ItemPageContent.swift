@@ -1,0 +1,127 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import MacNotes
+import SwiftUI
+
+/// What the page of an item shows from top to bottom.
+struct ItemPageContent: View {
+
+    // MARK: - Dependencies
+    let state: ItemState
+    let header: ItemHeader
+    @ObservedObject var store: ItemStore
+    let isNarrow: Bool
+    let commit: (ItemAction.Edit) -> Void
+    let openRelated: (RelatedView) -> Void
+    let openAgent: () -> Void
+    @Environment(\.screenModels)
+    private var models
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if DatabaseKey.isMedia(header.databaseKey) {
+                MediaHead(state: state, header: header, isNarrow: isNarrow, commit: commit)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let photo {
+                        ItemPictureView(picture: photo) { Color.primary.opacity(0.05) }
+                            .frame(height: isNarrow ? 190 : 280)
+                            .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
+                            .accessibilityIdentifier(MacCollectionsIdentifiers.itemPhoto)
+                    } else {
+                        mark
+                    }
+                    ItemTitleField(title: header.title, size: isNarrow ? 22 : 28, commit: commit)
+                }
+            }
+            if header.databaseKey == DatabaseKey.files { FilePanel(store: store) }
+            PropertyList(
+                fields: PropertyLayout(state.fields, databaseKey: header.databaseKey),
+                all: state.fields,
+                store: store,
+                isNarrow: isNarrow,
+                commit: commit
+            )
+            if let project = state.project {
+                SubprojectsSection(projectId: header.itemId, project: project) { store.write(.project($0)) }
+            }
+            if !related.isEmpty {
+                RelatedCollections(
+                    related: related,
+                    uncounted: state.project == nil ? nil : DatabaseKey.tasks,
+                    openAgent: state.project == nil ? nil : openAgent,
+                    open: openRelated
+                )
+            }
+            Divider()
+            notes
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - Subviews
+private extension ItemPageContent {
+
+    @ViewBuilder var mark: some View {
+        if header.databaseKey == DatabaseKey.projects {
+            MacPageIconView(.project(color: state.project?.color), size: isNarrow ? 34 : 44)
+        } else {
+            ItemBadge(
+                title: header.title,
+                tint: Color(macHex: header.color) ?? Theme.Colors.appAccent,
+                isRound: DatabaseKey.isRound(header.databaseKey),
+                label: fileType,
+                size: isNarrow ? 36 : 46
+            )
+        }
+    }
+
+    /// The photo of an item that has one, such as a recipe, in place of its mark.
+    var photo: HeldPicture? {
+        guard header.databaseKey != DatabaseKey.files else { return nil }
+        return HeldPicture(itemId: header.itemId, picture: state.picture)
+    }
+
+    var fileType: String? {
+        guard header.databaseKey == DatabaseKey.files else { return nil }
+        let type = state.fields.first { $0.propertyKey == "type" }?.firstChoice?.label
+        return ItemBadge.fileLabel(type: type, name: header.title)
+    }
+
+    /// The projects below a project have a section of their own. Its tasks come first; the server does not count them
+    /// here.
+    var related: [RelatedView] {
+        guard state.project != nil else { return state.related }
+        let others = state.related.filter { $0.databaseKey != DatabaseKey.projects }
+        return others.filter { $0.databaseKey == DatabaseKey.tasks }
+            + others.filter { $0.databaseKey != DatabaseKey.tasks }
+    }
+
+    /// A film keeps its notes in a property; every other item has a page of notes.
+    @ViewBuilder var notes: some View {
+        if let field = state.fields.first(where: { $0.propertyKey == PropertyLayout.notes }) {
+            NotesField(field: field, commit: commit)
+        } else if let models {
+            MacNoteView(
+                source: .page(itemId: header.itemId, titleEditable: false),
+                models: models,
+                title: header.title,
+                minHeight: 220,
+                showsHandles: !isNarrow
+            )
+        }
+    }
+}
+
+/// The quiet name over a part of an item's page.
+struct ItemSectionTitle: View {
+
+    let title: Text
+
+    var body: some View {
+        title.font(MacTypography.groupHeader).foregroundStyle(.secondary).accessibilityAddTraits(.isHeader)
+    }
+}

@@ -10,6 +10,7 @@ import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -59,6 +60,57 @@ class MemberAssignmentTest : MainDispatcherTest() {
     ) = work.factory(access, directory).tasksViewModel({ WORK_TODAY }, start).also { runCurrent() }
 
     private fun ItemViewModel.assigneeField() = state.value.fields.first { it.propertyKey == "assignees" }
+
+    @Test fun `edits that waited are not written once the member can only read`() = runTest(dispatcher) {
+        val access = accessAs(SpaceRole.EDITOR)
+        collections.schemaAnswer = { RepositoryResult.Content(memberSchema) }
+        collections.itemAnswer = { RepositoryResult.Content(memberProject(null)) }
+        val vm = CollectionViewModelFactory(collections, collections, access = access, directory = directoryOf())
+            .itemViewModel("p1", "projects")
+        runCurrent()
+        val write = CompletableDeferred<Unit>()
+        collections.updateAnswer = {
+            write.await()
+            RepositoryResult.Content(memberProject(null))
+        }
+
+        vm.onAction(ItemAction.Edit.Rename("Beta"))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.SetMembers("assignees", listOf("u1")))
+        vm.onAction(ItemAction.Edit.AddTarget("person", "u"))
+        vm.onAction(ItemAction.Edit.RemoveTarget("person", "u"))
+        access.writeRefused()
+        write.complete(Unit)
+        runCurrent()
+
+        assertEquals(1, collections.updates.size)
+        assertTrue(collections.calls.none { it.startsWith("link:") || it.startsWith("setRelation:") })
+        assertTrue(collections.calls.none { it.startsWith("unlinkEdge:") })
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
+    @Test fun `members chosen again while they wait are written once`() = runTest(dispatcher) {
+        val vm = item(SpaceRole.EDITOR)
+        val write = CompletableDeferred<Unit>()
+        collections.updateAnswer = {
+            write.await()
+            RepositoryResult.Content(memberProject(null))
+        }
+
+        vm.onAction(ItemAction.Edit.Rename("Beta"))
+        runCurrent()
+        vm.onAction(ItemAction.Edit.SetMembers("assignees", listOf("u1")))
+        vm.onAction(ItemAction.Edit.SetMembers("assignees", listOf("u3")))
+        write.complete(Unit)
+        runCurrent()
+
+        assertEquals(
+            listOf<Map<String, FieldValue?>>(mapOf("assignees" to FieldValue.Members(listOf("u3")))),
+            collections.updates.drop(1).map { it.third },
+        )
+        vm.close()
+    }
 
     @Test fun `an editor assigns two members and removes one of an item`() = runTest(dispatcher) {
         val vm = item(SpaceRole.EDITOR)

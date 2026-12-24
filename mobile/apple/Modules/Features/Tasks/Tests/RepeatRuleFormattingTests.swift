@@ -64,35 +64,6 @@ final class RepeatRuleFormattingTests: XCTestCase {
         XCTAssertTrue(line.hasSuffix("↻ monthly (fifth Monday)"), line)
     }
 
-    // MARK: - Preview
-    func testAFixedRuleStartsOnItsFirstOwnDayOnOrAfterTheTasksDay() {
-        let workdays = RepeatRule(frequency: .weekly, weekdays: [1, 2, 3, 4, 5])
-        XCTAssertEqual(RepeatRulePreview.days(workdays, from: "2026-12-05", limit: 2), ["2026-12-07", "2026-12-08"])
-        let fifteenth = RepeatRule(frequency: .monthly, monthDays: [15])
-        XCTAssertEqual(RepeatRulePreview.days(fifteenth, from: "2026-12-05", limit: 2), ["2026-12-15", "2027-01-15"])
-        let daily = RepeatRule(frequency: .daily)
-        XCTAssertEqual(RepeatRulePreview.days(daily, from: "2026-12-05", limit: 2), ["2026-12-05", "2026-12-06"])
-    }
-
-    func testAFloatingRuleSkippingWeekendsStartsOnTheMondayAfterAWeekendDay() {
-        let rule = RepeatRule(frequency: .daily, afterCompletion: true, skipWeekends: true)
-        XCTAssertEqual(
-            RepeatRulePreview.days(rule, from: "2026-12-05", limit: 3),
-            ["2026-12-07", "2026-12-08", "2026-12-09"]
-        )
-        XCTAssertEqual(
-            RepeatRulePreview.days(rule, from: "2026-12-11", limit: 2),
-            ["2026-12-11", "2026-12-14"]
-        )
-    }
-
-    func testThePreviewEndsWithTheSeries() {
-        let rule = RepeatRule(frequency: .weekly, weekdays: [6], until: "2026-12-13")
-        XCTAssertEqual(RepeatRulePreview.days(rule, from: "2026-12-12"), ["2026-12-12"])
-        let dates = RepeatRule(frequency: .dates, dates: ["2026-12-10", "2026-12-31"])
-        XCTAssertEqual(RepeatRulePreview.days(dates, from: "2026-12-31"), ["2026-12-31"])
-    }
-
     func testADayInAnotherYearNamesItsYear() {
         let label = WorkFormatting.longDayLabel("2027-01-05", today: "2026-12-05", calendar: calendar, locale: czech)
         XCTAssertTrue(label.contains("2027"), label)

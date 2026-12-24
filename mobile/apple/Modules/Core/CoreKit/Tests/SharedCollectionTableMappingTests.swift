@@ -33,6 +33,7 @@ final class SharedCollectionTableMappingTests: XCTestCase {
                     origin: ValueOrigin(kind: .derived, sources: [], brokenBy: nil)
                 )
             ]],
+            pictures: ["p1": ItemPicture(propertyKey: "cover", blobId: "b1")],
             sort: ColumnSort(propertyKey: "status", isDescending: true)
         ))
     }
@@ -42,6 +43,8 @@ final class SharedCollectionTableMappingTests: XCTestCase {
         let action = { SharedCollectionScreenModel.action(.table($0)) as? NSObject }
         let ids = ["p1", "p2"]
         XCTAssertEqual(action(.show), SharedSDK.CollectionActionTableShow.shared)
+        XCTAssertEqual(action(.subprojects(.close)), SharedSDK.CollectionActionTableSubprojectsClose.shared)
+        XCTAssertEqual(action(.subprojects(.leave)), SharedSDK.CollectionActionTableSubprojectsLeave.shared)
         XCTAssertEqual(
             action(.sort(ColumnSort(propertyKey: "date", isDescending: true))),
             SharedSDK.CollectionActionTableSort(propertyKey: "date", descending: true)
@@ -70,6 +73,15 @@ final class SharedCollectionTableMappingTests: XCTestCase {
         XCTAssertEqual(
             action(.setChoices(itemIds: ids, propertyKey: "tags", keys: ["a", "b"])),
             SharedSDK.CollectionActionTableSetChoices(itemIds: ids, propertyKey: "tags", keys: ["a", "b"])
+        )
+        XCTAssertEqual(
+            action(.changeChoices(itemIds: ids, propertyKey: "tags", added: ["a"], removed: ["b"])),
+            SharedSDK.CollectionActionTableChangeChoices(
+                itemIds: ids,
+                propertyKey: "tags",
+                added: ["a"],
+                removed: ["b"]
+            )
         )
         XCTAssertEqual(action(.delete(itemIds: ids)), SharedSDK.CollectionActionTableDelete(itemIds: ids))
     }
@@ -111,11 +123,12 @@ private extension SharedCollectionTableMappingTests {
             editable: false,
             origin: SharedSDK.OriginView(kind: .derived, sources: [], brokenBy: nil)
         )
+        let picture = SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1")
         return SharedSDK.CollectionTable(
             titleKey: "name",
             titleName: "Name",
             columns: [status, file],
-            rows: [SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived])],
+            rows: [SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived], picture: picture)],
             sort: SharedSDK.ColumnSort(propertyKey: "status", descending: true)
         )
     }

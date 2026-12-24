@@ -191,6 +191,13 @@ final class SharedSempActionMappingTests: XCTestCase {
         XCTAssertEqual(Set(SempTargetKind.allCases.map { "\($0.shared)" }).count, shared.count)
     }
 
+    func testTheItemsOfADatabaseHaveTheirKind() {
+        XCTAssertEqual(SempTargetKind(databaseKey: "books"), .book)
+        XCTAssertEqual(SempTargetKind(databaseKey: "projects"), .project)
+        XCTAssertEqual(SempTargetKind(databaseKey: "wines"), .other)
+        XCTAssertEqual(SempTargetKind(databaseKey: nil), .other)
+    }
+
     func testEveryThreadStartMapsToItsKotlinCase() {
         XCTAssertEqual(SempThreadStart.latest.shared, .latest)
         XCTAssertEqual(SempThreadStart.new.shared, .theNew)

@@ -22,14 +22,6 @@ struct MacDiscardQuestion: NSViewRepresentable {
         view.question = question
     }
 
-    static func dismantleNSView(_ view: QuestionView, coordinator: ()) {
-        guard let question = view.question else { return }
-        view.question = nil
-        // The model is not to change while the views are being updated.
-        let answered = view.answered
-        Task { answered(question, false) }
-    }
-
     // MARK: - QuestionView
     final class QuestionView: NSView {
 
@@ -39,7 +31,7 @@ struct MacDiscardQuestion: NSViewRepresentable {
             didSet {
                 guard question != oldValue else { return }
                 asking?.cancel()
-                asking = question.map { question in Task { [weak self] in await self?.ask(question) } }
+                asking = question.map { question in Task { await ask(question) } }
             }
         }
         private var asking: Task<Void, Never>?
@@ -50,6 +42,17 @@ struct MacDiscardQuestion: NSViewRepresentable {
                 confirm: String(localized: "create.discard.confirm", bundle: .module),
                 cancel: String(localized: "create.discard.keep", bundle: .module), isDestructive: true
             )
+        }
+
+        // MARK: - NSView
+        /// Ends the question when the view leaves its window. SwiftUI dismantles a view only once nothing holds it any
+        /// more, and until then the sheet would stay over the window and what asked would wait.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window == nil, let question else { return }
+            self.question = nil
+            // The model is not to change while the views are being updated.
+            Task { answered(question, false) }
         }
 
         // MARK: - Methods

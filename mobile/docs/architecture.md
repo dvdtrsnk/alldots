@@ -85,7 +85,7 @@ InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
 MacShell, MacNotes, MacSettings, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
-MacInbox, MacJournal, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
+MacInbox, MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
 
@@ -189,6 +189,10 @@ iPhone and iPad app; the Mac app differs in this:
   left there, and how work handed off to one ended, whose links open web pages only.
   The number on the Dock icon is the server's count over all of the person's tenants,
   as on every device, so it includes requests of a space.
+- Its sandbox may write a file the person names in a save panel
+  (`com.apple.security.files.user-selected.read-write`), because a file of an item is
+  saved where the person chooses (`FilePanel` in `MacCollections`). The recording ADR
+  asked only to read one, which importing a recording still does.
 - The files of the iPhone app that hold neither UIKit nor an iPhone screen are
   compiled into the Mac app through the `sources` of its manifest, file by file.
 

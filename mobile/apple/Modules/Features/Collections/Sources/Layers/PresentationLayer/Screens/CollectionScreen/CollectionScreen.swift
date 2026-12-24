@@ -149,7 +149,7 @@ private extension CollectionScreen {
             .alert(
                 Text("collection.writeFailed", bundle: .module),
                 isPresented: writeFailureBinding,
-                presenting: state.writeFailure
+                presenting: state.writeFailure ?? state.uploadFailure
             ) { _ in
                 Button { viewModel.send(.dismissWriteFailure) } label: {
                     Text("collection.writeFailed.ok", bundle: .module)
@@ -374,7 +374,7 @@ private extension CollectionScreen {
 
     var writeFailureBinding: Binding<Bool> {
         Binding(
-            get: { viewModel.state.writeFailure != nil },
+            get: { (viewModel.state.writeFailure ?? viewModel.state.uploadFailure) != nil },
             set: { if !$0 { viewModel.send(.dismissWriteFailure) } }
         )
     }

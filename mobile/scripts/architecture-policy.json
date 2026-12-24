@@ -74,6 +74,8 @@
       "SempFeatureTests": { "project": "Modules/Features/Semp", "sources": "Tests", "allowed": ["SempFeature", "CoreKit"] },
       "MacCalendar": { "project": "Modules/Mac/MacCalendar", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacCalendarTests": { "project": "Modules/Mac/MacCalendar", "sources": "Tests", "allowed": ["MacCalendar", "CoreKit", "MacKit"], "mac": true },
+      "MacCollections": { "project": "Modules/Mac/MacCollections", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
+      "MacCollectionsTests": { "project": "Modules/Mac/MacCollections", "sources": "Tests", "allowed": ["MacCollections", "CoreKit", "MacKit"], "mac": true },
       "MacHabits": { "project": "Modules/Mac/MacHabits", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacHabitsTests": { "project": "Modules/Mac/MacHabits", "sources": "Tests", "allowed": ["MacHabits", "CoreKit", "MacKit"], "mac": true },
       "MacInbox": { "project": "Modules/Mac/MacInbox", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
@@ -96,7 +98,9 @@
       "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true },
       "MacSleep": { "project": "Modules/Mac/MacSleep", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacSleepTests": { "project": "Modules/Mac/MacSleep", "sources": "Tests", "allowed": ["MacSleep", "CoreKit", "MacKit"], "mac": true },
-      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacCalendar", "MacHabits", "MacInbox", "MacJournal", "MacKit", "MacMail", "MacNotes", "MacRecordings", "MacSemp", "MacSettings", "MacShell", "MacSleep"], "mac": true },
+      "MacTasks": { "project": "Modules/Mac/MacTasks", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
+      "MacTasksTests": { "project": "Modules/Mac/MacTasks", "sources": "Tests", "allowed": ["MacTasks", "CoreKit", "MacKit"], "mac": true },
+      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacCalendar", "MacCollections", "MacHabits", "MacInbox", "MacJournal", "MacKit", "MacMail", "MacNotes", "MacRecordings", "MacSemp", "MacSettings", "MacShell", "MacSleep", "MacTasks"], "mac": true },
       "AlldotsMacTests": { "project": "Projects/MacApp", "sources": "Tests", "allowed": ["AlldotsMac", "CoreKit", "DesignSystem", "MacKit", "MacRecordings", "MacShell"], "mac": true }
     }
   },
@@ -2856,6 +2860,7 @@
     },
     { "android": null, "apple": "AlldotsMac", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacCalendar", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacCollections", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacHabits", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacInbox", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacJournal", "keys": [], "catalogDefinesKeys": true },
@@ -2866,6 +2871,7 @@
     { "android": null, "apple": "MacSemp", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacSettings", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true },
-    { "android": null, "apple": "MacSleep", "keys": [], "catalogDefinesKeys": true }
+    { "android": null, "apple": "MacSleep", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacTasks", "keys": [], "catalogDefinesKeys": true }
   ]
 }

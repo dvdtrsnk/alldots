@@ -99,6 +99,14 @@ final class WorkFormattingTests: XCTestCase {
         XCTAssertEqual(Set(titles).count, TaskRepeat.allCases.count)
         XCTAssertFalse(titles.contains { $0.hasPrefix("repeat.") })
     }
+
+    func testADayIsGregorianWhateverCalendarTheRegionUses() throws {
+        var buddhist = Calendar(identifier: .buddhist)
+        buddhist.timeZone = calendar.timeZone
+        let day = try XCTUnwrap(WorkFormatting.date("2026-10-16", calendar: buddhist))
+        XCTAssertEqual(day, WorkFormatting.date("2026-10-16", calendar: calendar))
+        XCTAssertEqual(calendar.dateComponents([.year, .month, .day], from: day).year, 2026)
+    }
 }
 
 // MARK: - Helpers

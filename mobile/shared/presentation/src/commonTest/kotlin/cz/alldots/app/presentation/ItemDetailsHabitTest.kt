@@ -142,4 +142,15 @@ class ItemDetailsHabitTest : MainDispatcherTest() {
         assertEquals(emptyList(), fake.habitChanges)
         vm.close()
     }
+
+    @Test fun `the sheet is saving until the habit is`() = runTest(dispatcher) {
+        task(invoice.copy(series = series))
+        val vm = sheet()
+        runCurrent()
+        vm.onAction(ItemDetailsAction.SetHabit(true))
+        assertTrue(vm.state.value.saving)
+        runCurrent()
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
 }

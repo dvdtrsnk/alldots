@@ -71,7 +71,7 @@ final class MailComposition: ObservableObject {
     var losesWriting: Bool {
         guard isWritable, !isFinished else { return false }
         if isReading || !waitingFiles.isEmpty { return true }
-        return !writing.isBlank && (writing != stored || !uncommitted.isEmpty)
+        return !uncommitted.isEmpty || !writing.isBlank && writing != stored
     }
 
     var canSend: Bool {

@@ -46,6 +46,15 @@ extension TasksScreen {
         focus = .title
     }
 
+    /// Shows the oldest refused task in a card again, once no other card is written in and the list offers the card.
+    func reopenUnsaved() {
+        guard controls.canEdit, !searching, !isSearching, let card = viewModel.unsaved.next(over: session) else {
+            return
+        }
+        session = card
+        focus = .title
+    }
+
     /// Sends a new task and keeps it where it was written until the list is settled.
     private func create(_ add: TasksAction, from draft: TaskDraft) {
         creations.expect(title: draft.title.trimmingCharacters(in: .whitespacesAndNewlines), in: viewModel.state.groups)

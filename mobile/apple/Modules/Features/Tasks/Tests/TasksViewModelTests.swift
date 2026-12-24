@@ -75,6 +75,34 @@ final class TasksViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testARefusedTaskIsShownInACardAgainOnceNoneIsWrittenIn() async throws {
+        let model = ScriptedTasksScreenModel(state: TasksState(phase: .content))
+        let viewModel = TasksViewModel(model: model, router: RouterSpy())
+        let observer = Task { await viewModel.observe() }
+        defer { observer.cancel() }
+        let sent = RefusedTask(
+            title: "Koupit", notes: "Mléko", date: "2026-12-24", timeFrom: "09:00", projectId: "p1", flagged: true
+        )
+        model.emit(.addRefused(sent))
+        try await eventually { viewModel.unsaved != UnsavedTasks() }
+
+        var written = TasksScreen.EditSession(target: .new, draft: TaskDraft(date: nil, projectId: nil))
+        written.draft.notes = "Rozepsané"
+        XCTAssertNil(viewModel.unsaved.next(over: written))
+        written.draft.notes = " "
+        let card = viewModel.unsaved.next(over: written)
+        XCTAssertEqual(card?.draft, TaskDraft(refused: sent))
+        XCTAssertEqual(
+            card?.draft.addAction(),
+            .add(
+                title: "Koupit", notes: "Mléko", date: "2026-12-24", timeFrom: "09:00", projectId: "p1",
+                flagged: true, openDetails: false
+            )
+        )
+        XCTAssertNil(viewModel.unsaved.next(over: nil))
+    }
+
+    @MainActor
     func testEffectsRaisedBeforeObservationAreRoutedOnceItStarts() async throws {
         let router = RouterSpy()
         let model = ScriptedTasksScreenModel(

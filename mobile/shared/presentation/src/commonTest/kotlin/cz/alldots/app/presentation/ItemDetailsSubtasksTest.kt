@@ -9,6 +9,7 @@ import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.WorkItem
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -175,6 +176,27 @@ class ItemDetailsSubtasksTest : MainDispatcherTest() {
 
         assertFalse(vm.state.value.subtasks.first { it.id == "a" }.done)
         assertEquals(Failed(null), vm.state.value.notice)
+        vm.close()
+    }
+
+    @Test fun `the sheet is saving until a subtask is written`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(ItemDetailsAction.LoadSubtasks)
+        runCurrent()
+        val created = RepositoryResult.Content(below("new", "p"))
+        for (result in listOf(created, RepositoryResult.Failure(FailureKind.REJECTED))) {
+            val gate = CompletableDeferred<Unit>()
+            fake.onCreate = {
+                gate.await()
+                result
+            }
+            vm.onAction(ItemDetailsAction.AddSubtask("Buy milk"))
+            runCurrent()
+            assertTrue(vm.state.value.saving, "$result")
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(vm.state.value.saving, "$result")
+        }
         vm.close()
     }
 }

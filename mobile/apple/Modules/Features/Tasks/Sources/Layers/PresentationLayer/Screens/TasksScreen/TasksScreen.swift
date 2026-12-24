@@ -74,6 +74,9 @@ struct TasksScreen: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(TasksIdentifiers.screen)
             .task { await viewModel.observe() }
+            .onChange(of: viewModel.unsaved) { _, _ in reopenUnsaved() }
+            .onChange(of: session == nil) { _, closed in if closed { reopenUnsaved() } }
+            .onChange(of: searching || isSearching) { _, _ in reopenUnsaved() }
             .onDisappear {
                 commit()
                 creations.settle()

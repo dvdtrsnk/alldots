@@ -42,7 +42,7 @@ internal fun CollectionAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOn
     screen.isClosed || (readOnly && !allowedWhenReadOnly())
 
 private fun CollectionAction.allowedWhenReadOnly(): Boolean = when (this) {
-    is CollectionAction.Table.Delete -> false
+    is CollectionAction.Table.Delete, CollectionAction.Table.Subprojects.Close -> false
     is CollectionAction.Table -> true
     is CollectionAction.Write, is CollectionAction.SectionChange -> false
     CollectionAction.Retry,

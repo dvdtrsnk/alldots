@@ -30,10 +30,6 @@ internal class CollectionWriteFlow(
         }
     }
 
-    fun cancel() {
-        job?.cancel()
-    }
-
     private fun create(title: String) {
         val target = database() ?: return
         if (title.isEmpty() || job?.isActive == true) return
@@ -42,8 +38,10 @@ internal class CollectionWriteFlow(
             val created = answer { writes.create(target, title, config.relationFor()) }
             ensureActive()
             when (created) {
-                is Answer.Rejected ->
+                is Answer.Rejected -> {
                     host.update { it.copy(creating = false, writeFailure = Failed(created.kind)) }
+                    host.emit(CollectionEffect.CreateRefused)
+                }
                 is Answer.Done -> {
                     undo?.created(created.value.id)
                     host.update { it.copy(creating = false) }
@@ -61,20 +59,21 @@ internal class CollectionWriteFlow(
     }
 
     private fun upload(action: CollectionAction.Write.Upload) {
-        val target = database()
-        if (target == null || job?.isActive == true) return
+        if (job?.isActive == true) return
         val bytes = decode(action.base64)
-        if (bytes == null) {
-            host.update { it.copy(writeFailure = Failed(FailureKind.INVALID_DATA)) }
+        // A collection that is not read takes no file, and the person is told that this one is not in it.
+        if (database() == null || bytes == null) {
+            val kind = if (bytes == null) FailureKind.INVALID_DATA else null
+            host.update { it.copy(uploadFailure = Failed(kind)) }
             return
         }
-        host.update { it.copy(creating = true, writeFailure = null) }
+        host.update { it.copy(creating = true, uploadFailure = null) }
         job = host.scope.launch {
             val saved = answer { writes.upload(action.filename, action.mimeType, bytes, config.relationFor()) }
             ensureActive()
             when (saved) {
                 is Answer.Rejected ->
-                    host.update { it.copy(creating = false, writeFailure = Failed(saved.kind)) }
+                    host.update { it.copy(creating = false, uploadFailure = Failed(saved.kind)) }
                 is Answer.Done -> {
                     host.update { it.copy(creating = false) }
                     onUploaded()

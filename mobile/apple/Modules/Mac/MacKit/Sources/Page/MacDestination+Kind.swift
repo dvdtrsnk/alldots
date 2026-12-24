@@ -96,7 +96,7 @@ private extension MacDestination {
         switch target {
         case .whole(let databaseKey, _, let ownerModuleId): databaseKey ?? ownerModuleId
         case .ofItem(let databaseKey, _, _, _): databaseKey
-        case .matching(let databaseKey, _, _, _): databaseKey
+        case .matching(let databaseKey, _, _, _, _): databaseKey
         }
     }
 

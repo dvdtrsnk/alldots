@@ -90,6 +90,15 @@ extension SharedTasksScreenModel {
     static func effect(_ effect: any SharedSDK.TasksEffect) -> TasksEffect {
         switch onEnum(of: effect) {
         case .openDetails(let openDetails): .openDetails(taskId: openDetails.taskId, spaceId: openDetails.spaceId)
+        case .added: .added
+        case .addRefused(let refused): .addRefused(RefusedTask(
+            title: refused.task.title,
+            notes: refused.task.notes,
+            date: refused.task.date,
+            timeFrom: refused.task.timeFrom,
+            projectId: refused.task.projectId,
+            flagged: refused.task.flagged
+        ))
         }
     }
 

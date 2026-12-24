@@ -65,11 +65,10 @@ internal class ItemChoiceFlow(
         }
     }
 
-    /** The keys a choice property holds once [key] is chosen: a multi-select adds it, a select holds only it. */
+    /** The keys a choice property holds once [key] is chosen. */
     private fun chosenWith(current: ItemDetail, property: CollectionProperty, key: String): List<String> {
-        if (property.kind != PropertyKind.MULTI_SELECT) return listOf(key)
         val held = (current.item.values[property.key] as? FieldValue.Choices)?.keys.orEmpty()
-        return if (key in held) held else held + key
+        return changedChoices(property, held, added = listOf(key), removed = emptyList())
     }
 }
 
