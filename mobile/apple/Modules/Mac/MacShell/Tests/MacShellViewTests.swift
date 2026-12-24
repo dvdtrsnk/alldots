@@ -154,12 +154,14 @@ final class MacShellViewTests: XCTestCase {
         let model = try await show()
         model.create(.project())
         model.creating?.holdsDraft(true)
-        let asked = Task { await model.letDraftGo() }
+        var goes: Bool?
+        Task { goes = await model.letDraftGo() }
         try await wait { window.attachedSheet != nil }
+        // Whatever still holds the views may not keep the question.
+        let held = window.contentViewController
         window.contentViewController = nil
-        let goes = await asked.value
-        XCTAssertFalse(goes)
-        try await wait { !model.isDiscarding && window.attachedSheet == nil }
+        try await wait { goes == false && !model.isDiscarding && window.attachedSheet == nil }
+        withExtendedLifetime(held) {}
     }
 
     func testAWindowEndsItsChoiceOfAParentHoweverItClosesAndLosesItToAnotherWindow() async throws {
