@@ -202,12 +202,24 @@ isolation case.
   one of them 404, like an unknown route. A `read` entry answers its success status to every member of A and the 404
   of an unknown space to the others. A `write` entry succeeds for the owner and the editor, answers a viewer 403
   `space_read_only` and the others that 404. An `owner` entry succeeds for the owner, answers an editor and a viewer
-  403 `space_owner_required` and the others that 404. A refused caller leaves A's rows as they were, compared per table
-  by a digest Postgres computes. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose declared
+  403 `space_owner_required` and the others that 404. A refused caller leaves A's rows as they were, compared in every
+  table with a `tenant_id` by a digest Postgres computes. Every entry that declares `space` needs a case in `SPACE_CASES`; a route whose declared
   `space` differs from the entry fails these cases. For each id such a request names, an id that exists only in space
   B or in the owner's personal tenant answers like a random id.
-- `tenantIsolationRealtime.test.ts` shows that a write in a space reaches no member's socket and no other tenant's, and
-  that a socket opens and updates no doc of a space. `tenantIsolationJobs.test.ts` runs the search, value link and
+- A personal route can name a space too, in its path, its query, its body or a stored row: the space routes themselves,
+  the attach of an event, the copies of an MCP server and of a mail attachment, a task from a thread, an inbox proposal
+  for a space. When it reads or changes the space for its caller, its case in `ROUTE_CASES` answers a user who is no
+  member 404 `not_found` and every role that may not use it 403 `space_owner_required` or `space_read_only`, with the same
+  comparison over the space and the caller's personal tenant (`expectRefusedUnchanged`). Some answers differ on purpose.
+  The mail view of a space project is empty for everybody but the space's owner. A proposal confirmed into a space that
+  its user no longer owns is reopened, and what it made in the space stays. The owner who leaves gets 409
+  `space_owner_cannot_leave`. A route that acts on the caller's own row alone answers whatever the space is: the merge
+  proposals of an event leave out one whose space the caller is not in, and such a one can still be dismissed. No
+  completeness check asks for the roles of a new personal route that names a space, so whoever adds one adds the case.
+- `tenantIsolationRealtime.test.ts` shows that a write in a space reaches the sockets of its members, a member's own
+  values only that member's, and nobody else's; that only members open its docs and a viewer's updates are not stored;
+  that both end with the membership, on an open socket too, and that the space's frames end with the space.
+  `tenantIsolationJobs.test.ts` runs the search, value link and
   heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and
   tenant zero as bystanders. It runs the pairing, reply and merge proposal jobs of the calendars with real work, a copy
   to pair, an answer to send and a look-alike to propose, once in the tenant the work belongs to and once in another; it
