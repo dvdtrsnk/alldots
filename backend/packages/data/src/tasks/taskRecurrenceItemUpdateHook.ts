@@ -21,8 +21,9 @@ const TEMPLATE_KEYS = ["name", "timeFrom", "timeTo", "notifications", "alarm", "
 
 /**
  * Setting a recurring occurrence to `done` or `wontDo` advances its series in the same transaction. The choke
- * point already locked the item; the advance locks what else it needs after it, the series row last. Only the current occurrence
- * advances, so repeated or older transitions create nothing and no date gets a second occurrence.
+ * point already locked the item; the advance locks the series row after it, in a space behind the stored occurrences it
+ * needs. Only the current occurrence advances, so repeated or older transitions create nothing and no date gets a second
+ * occurrence.
  *
  * Before that, a non-system write naming a template key on the current occurrence of an active series copies the
  * occurrence's stored values of those keys into the series template (`TEMPLATE_KEYS`). That locks the series row, so
