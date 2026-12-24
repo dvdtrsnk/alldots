@@ -9,8 +9,8 @@
 // job of a space Event, for the member's personal Events. A personal Event in a calendar through which the member already
 // follows the space Event cannot be merged (`sync/spaceEventPairingJob.ts`), so it is not proposed.
 // Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as stored.
-// The `date` of a series is its first day, so without the last condition a series would look like a single Event of that
-// day. The rules of two series are not compared.
+// The `date` of a series is its first day, so by name, date and start alone it would look like a single Event of that day.
+// The rules of two series are not compared.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";

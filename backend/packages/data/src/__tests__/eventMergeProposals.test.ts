@@ -904,18 +904,19 @@ describe("listing, accepting and dismissing a proposal", () => {
 
   /** What an accept can change: the person's Events and their remote states, and the bindings and values in the space. */
   async function stateOf(world: World, eventId: string) {
-    const events = await admin.query(
+    const events = await admin.query<Record<string, unknown>>(
       `SELECT i.id, i.version, i.deleted_at, i.properties FROM items i JOIN databases d ON d.id = i.database_id
         WHERE i.tenant_id = $1 AND d.owner_module_id = $2 ORDER BY i.id`,
       [world.b.tenantId, EVENTS_MODULE_ID],
     );
-    const states = await admin.query("SELECT * FROM event_remote_state WHERE tenant_id = $1 ORDER BY event_item_id", [
-      world.b.tenantId,
-    ]);
-    const values = await admin.query("SELECT * FROM member_property_values WHERE tenant_id = $1 AND user_id = $2", [
-      world.space,
-      world.b.userId,
-    ]);
+    const states = await admin.query<Record<string, unknown>>(
+      "SELECT * FROM event_remote_state WHERE tenant_id = $1 ORDER BY event_item_id",
+      [world.b.tenantId],
+    );
+    const values = await admin.query<Record<string, unknown>>(
+      "SELECT * FROM member_property_values WHERE tenant_id = $1 AND user_id = $2",
+      [world.space, world.b.userId],
+    );
     return {
       events: events.rows,
       states: states.rows,
@@ -1024,9 +1025,10 @@ describe("listing, accepting and dismissing a proposal", () => {
   });
 
   it("names the page's content, not the repetition, when both keep a copy from being merged", async () => {
-    const { world, proposal, personalId } = await worldWithProposal();
+    const { world, eventId, proposal, personalId } = await worldWithProposal();
     world.a.fake.putEvent("work", meeting("lunch", { recurrenceRule: WEEKLY }));
     await pass(world.a);
+    expect((await spaceItem(eventId)).properties.recurrenceRule).toBe(WEEKLY);
     await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, personalId, ["Ask about the budget"]));
 
     await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toMatchObject({
@@ -1122,6 +1124,13 @@ describe("listing, accepting and dismissing a proposal", () => {
       },
     );
 
+  /** Raw SQL: a sync pass, which brings the rule in production, waits for the held calendars too. */
+  const storeRule = (personalId: string) =>
+    admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [
+      personalId,
+      JSON.stringify({ recurrenceRule: WEEKLY }),
+    ]);
+
   const waiting = (backends: number) =>
     vi.waitFor(async () => expect(await countBackendsWaitingForLock(admin)).toBe(backends), { timeout: 20_000 });
 
@@ -1149,8 +1158,11 @@ describe("listing, accepting and dismissing a proposal", () => {
     expect(await proposalsOf(world.b)).toEqual([]);
   });
 
-  it("answers an accept that meets a dismiss with 404 and pairs nothing", async () => {
-    const { world, eventId, proposal } = await worldWithProposal();
+  it.each([
+    { what: "an accept", becomesSeries: false },
+    { what: "an accept whose personal event became a series", becomesSeries: true },
+  ])("answers $what that meets a dismiss with 404 and pairs nothing", async ({ becomesSeries }) => {
+    const { world, eventId, proposal, personalId } = await worldWithProposal();
     const held = await holdCalendars(world.b);
 
     const accepting = expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toBeInstanceOf(
@@ -1159,6 +1171,7 @@ describe("listing, accepting and dismissing a proposal", () => {
     try {
       await waiting(1);
       await dismissMergeProposal(pool, world.b.userId, proposal.id);
+      if (becomesSeries) await storeRule(personalId);
     } finally {
       held.release();
     }
@@ -1177,11 +1190,7 @@ describe("listing, accepting and dismissing a proposal", () => {
     const accepting = outcomeOf(acceptMergeProposal(pool, world.b.userId, proposal.id));
     try {
       await waitForBackendBlockedBy(admin, held.pid);
-      // Raw SQL: a sync pass, which brings the rule in production, waits for the held calendars too.
-      await admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [
-        personalId,
-        JSON.stringify({ recurrenceRule: WEEKLY }),
-      ]);
+      await storeRule(personalId);
     } finally {
       held.release();
     }
