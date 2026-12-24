@@ -81,6 +81,7 @@ final class LaunchAnimationTests: XCTestCase {
 
     // MARK: - Flight of the gold dot
     /// The dot starts from its place in the logo and covers its target exactly, however large it was drawn.
+    @MainActor
     func testTheGoldDotFliesFromTheLogoOntoItsTarget() {
         let logo = CGRect(x: 0, y: 200, width: 400, height: 480)
         let target = CGRect(x: 340, y: 810, width: 23, height: 23)
@@ -94,6 +95,7 @@ final class LaunchAnimationTests: XCTestCase {
         }
     }
 
+    @MainActor
     func testTheGoldDotStaysInTheLogoWithoutATarget() {
         let flight = LaunchDot.flight(from: CGRect(x: 0, y: 0, width: 400, height: 480), scale: 1.045, to: nil)
         XCTAssertEqual(flight.offset, .zero)
