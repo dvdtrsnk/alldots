@@ -607,6 +607,31 @@ describe("writing the schedule of a series with lines the Events model cannot ho
     expect(rulesOf(written)).toEqual([RULE, ...OTHERS]);
   });
 
+  it("leaves an extra date cancelled by an override when the series starts at another time or loses its rule", () => {
+    const cancelled = (day: string) => [
+      "BEGIN:VEVENT",
+      "UID:event-uid",
+      `RECURRENCE-ID:${day}T090000Z`,
+      `DTSTART:${day}T090000Z`,
+      "STATUS:CANCELLED",
+      "END:VEVENT",
+    ];
+    const overrides = [...cancelled("20261205"), ...cancelled("20261209")];
+    const text = SERIES.replace("END:VCALENDAR", [...overrides, "END:VCALENDAR"].join("\r\n"));
+    const moved = write(text, {
+      timeFrom: "10:00",
+      timeTo: "11:00",
+      exceptionDates: ["2026-12-05T10:00", "2026-12-09T10:00"],
+    });
+    const ended = write(text, { recurrenceRule: null, exceptionDates: null });
+
+    expect(linesOf(moved, "RECURRENCE-ID", "EXDATE")).toEqual([
+      "EXDATE:20261205T100000Z,20261209T100000Z",
+      "RECURRENCE-ID:20261205T090000Z",
+    ]);
+    expect(linesOf(ended, "RECURRENCE-ID", "EXDATE")).toEqual(["RECURRENCE-ID:20261205T090000Z"]);
+  });
+
   it("finds the exclusion of an extra date that is written as a period", () => {
     const extra = "RDATE;VALUE=PERIOD:20261205T090000Z/PT1H";
     const text = resource(...TIMES, RULE, extra, "EXDATE:20261205T090000Z");

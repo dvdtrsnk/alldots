@@ -743,8 +743,9 @@ function differs(
 
 /**
  * Settles the series' cancelled overrides with the `fields` about to be written onto it. One whose start the exception
- * dates name stays as it is, and its start is returned unless the series has an `EXDATE` for it as well. Any other is
- * removed: its occurrence is back, or the series starts at another time, where an `EXDATE` takes its place.
+ * dates or an extra date (`RDATE`) name stays as it is, and its start is returned unless the series has an `EXDATE` for
+ * it as well. Any other is removed: its occurrence is back, or the series starts at another time, where an `EXDATE`
+ * takes its place.
  */
 function settleCancelledOverrides(
   parts: ResourceParts,
@@ -753,11 +754,12 @@ function settleCancelledOverrides(
 ): ReadonlySet<string> {
   const zone = startsZone(fields);
   const excluded = new Set(fields.exceptionDates ?? []);
+  const extraDates = extraDateStarts(series, zone);
   const exdates = exdateStarts(series, zone);
   const cancelledByOverride = new Set<string>();
   for (const override of parts.cancelledOverrides) {
     const start = replacedStart(override, zone);
-    if (start === null || !excluded.has(start)) parts.root.removeSubcomponent(override);
+    if (start === null || !(excluded.has(start) || extraDates.has(start))) parts.root.removeSubcomponent(override);
     else if (!exdates.has(start)) cancelledByOverride.add(start);
   }
   return cancelledByOverride;

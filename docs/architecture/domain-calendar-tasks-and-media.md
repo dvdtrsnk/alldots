@@ -1373,10 +1373,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   after the same local Event, which is read and replaced with the fields, live again if it was cancelled. A write of the
   schedule keeps the lines the Events model cannot hold, whose days the app does not show: the rule replaces the first
   `RRULE` in its place, which is the one a pass reads, and leaves any other behind it; `RDATE`, `EXRULE` and the
-  `EXDATE` of an extra date stay. When the rule was removed here, every `RRULE` goes. Deleting an
-  override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
-  start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
-  as when the day is back or the series starts at another time. A new override is a copy of the series without its rule,
+  exclusion of an extra date (its `EXDATE` or cancelled override) stay. When the rule was removed here, every `RRULE`
+  goes. Deleting an override cancels the occurrence in its series' resource. A write of the series leaves a cancelled
+  override whose start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no
+  longer name, as when the day is back or the series starts at another time, unless it is the one of an extra date. A new override is a copy of the series without its rule,
   extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an override replaces the
   series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. Where the
   series has an alert and the day has none, the copy leaves out every `DISPLAY` alarm, as the next one would be read back
