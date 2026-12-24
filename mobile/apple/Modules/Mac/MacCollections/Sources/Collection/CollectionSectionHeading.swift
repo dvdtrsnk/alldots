@@ -90,7 +90,7 @@ private extension CollectionSectionHeading {
                     .accessibilityIdentifier(MacCollectionsIdentifiers.sectionAddPrefix + section.id)
             }
         }
-        .macButton(.icon)
+        .macButton(.rowIcon)
     }
 
     var title: String { section.title() }

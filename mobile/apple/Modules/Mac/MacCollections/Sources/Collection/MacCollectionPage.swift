@@ -79,7 +79,8 @@ private extension MacCollectionPage {
         case .loading: MacStatusView(.loading)
         case .error: MacStatusView(.failure(state.failure) { store.send(.retry) })
         case .content, .empty:
-            VStack(spacing: 0) {
+            // One bar over every layout, so that the search in it keeps the keyboard whatever it finds.
+            Group { items(state) }.macPageBar {
                 CollectionHeaderView(
                     state: state,
                     title: title ?? "",
@@ -92,7 +93,6 @@ private extension MacCollectionPage {
                     page: page,
                     enterItems: enterItems
                 )
-                items(state)
             }
             .overlay(alignment: .bottom) { selectionBar(state) }
             .modifier(FileDrop(isEnabled: state.canUpload, isTargeted: $isDropping) { urls in
@@ -165,7 +165,7 @@ private extension MacCollectionPage {
         let ids = selectedIds
         if !ids.isEmpty, state.layout == .list {
             CollectionSelectionBar(state: state, ids: ids, page: page) { cursor.clearSelection() }
-                .padding(.bottom, 18)
+                .padding(.bottom, CollectionMetrics.barMargin)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

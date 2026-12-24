@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -15,14 +14,9 @@ struct CollectionSelectionBar: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 2) {
-            Text("collection.selected \(ids.count)", bundle: .module)
-                .font(MacTypography.bodyStrong)
-                .foregroundStyle(Theme.Colors.appAccent)
-                .monospacedDigit()
-                .padding(.leading, 10)
-                .padding(.trailing, 8)
-            Divider().frame(height: 16).padding(.trailing, 4)
+        MacFloatingBar {
+            Text("collection.selected \(ids.count)", bundle: .module).font(MacTypography.bodyStrong).monospacedDigit()
+            Divider().frame(height: 16)
             ForEach(choices) { column in menu(column) }
             ForEach(flags) { column in flagMenu(column) }
             Button { page.delete(ids, "") } label: {
@@ -30,18 +24,10 @@ struct CollectionSelectionBar: View {
             }
             .accessibilityIdentifier(MacCollectionsIdentifiers.selectionDelete)
             Button(action: clear) { Image(systemName: "xmark") }
-                .macButton(.icon)
+                .macButton(.rowIcon)
                 .macHelp(Text("collection.selected.clear", bundle: .module))
         }
         .macButton(.quiet)
-        .padding(.horizontal, 6)
-        .frame(height: 38)
-        .background(.regularMaterial, in: .rect(cornerRadius: MacMetrics.Radius.large))
-        .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.large)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.selectionBar)

@@ -20,7 +20,7 @@ struct MoveUnderPicker: View {
         VStack(alignment: .leading, spacing: 0) {
             EditorSearchField(
                 text: $query,
-                prompt: Text(verbatim: heading),
+                prompt: heading,
                 move: { current = min(max(current + $0, 0), max(picker.candidates.count - 1, 0)) },
                 submit: { if picker.candidates.indices.contains(current) { move(picker.candidates[current]) } }
             )
@@ -55,8 +55,6 @@ struct MoveUnderPicker: View {
                 }
             }
         }
-        .font(MacTypography.body)
-        .frame(width: 330)
         .onChange(of: query) { _, text in
             current = 0
             send(.tree(.searchMovePicker(text)))

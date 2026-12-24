@@ -51,18 +51,8 @@ struct InboxTiles: View {
             }
             .padding(.horizontal, 11)
             .frame(height: 46)
-            .background(
-                option.selected ? Theme.Colors.appAccent.opacity(0.12) : Color.primary.opacity(0.035),
-                in: .rect(cornerRadius: MacMetrics.Radius.medium)
-            )
-            .macRow(radius: MacMetrics.Radius.medium)
-            .overlay {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-                    .strokeBorder(
-                        option.selected ? Theme.Colors.appAccent : MacColors.separator,
-                        lineWidth: option.selected ? 1.5 : 1
-                    )
-            }
+            .macRow(isSelected: option.selected, radius: MacMetrics.Radius.medium)
+            .macCard()
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(option.selected ? .isSelected : [])

@@ -12,7 +12,7 @@ struct InboxOutcomeView: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 8) {
+        MacFloatingBar {
             Image(systemName: outcome.isApproved ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .foregroundStyle(outcome.isApproved ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
                 .accessibilityHidden(true)
@@ -28,11 +28,6 @@ struct InboxOutcomeView: View {
                     .accessibilityIdentifier(MacInboxIdentifiers.toastUndo)
             }
         }
-        .font(MacTypography.body)
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(minHeight: 36)
-        .inboxFloating()
         .macHover($isHovering)
         .task(id: isHovering) {
             guard !isHovering, (try? await Task.sleep(for: .seconds(6))) != nil else { return }

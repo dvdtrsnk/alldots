@@ -28,7 +28,7 @@ struct RelationEditor: View {
             }
             EditorSearchField(
                 text: $query,
-                prompt: Text("picker.search", bundle: .module),
+                prompt: String(localized: "picker.search", bundle: .module),
                 move: { current = min(max(current + $0, 0), max(candidates.count - 1, 0)) },
                 submit: { if candidates.indices.contains(current) { choose(candidates[current]) } }
             )
@@ -63,7 +63,7 @@ private extension RelationEditor {
             Button {
                 save(.removeTarget(propertyKey: field.propertyKey, targetId: target.id))
             } label: { Image(systemName: "xmark") }
-                .macButton(.icon)
+                .macButton(.rowIcon)
                 .macHelp(Text("relation.remove", bundle: .module))
                 .accessibilityIdentifier(MacCollectionsIdentifiers.editorRemovePrefix + target.id)
         }
@@ -102,7 +102,7 @@ private extension RelationEditor {
     func failed(_ message: String, retry: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: message).foregroundStyle(.secondary)
-            Button(action: retry) { Text("picker.retry", bundle: .module) }.controlSize(.small)
+            Button(action: retry) { Text("picker.retry", bundle: .module) }.macButton(.second())
         }
         .padding(12)
     }

@@ -11,7 +11,7 @@ struct TableHeaderView: View {
     let table: CollectionTable
     let columns: [TableColumn]
     let titleWidth: CGFloat
-    /// How far the table is scrolled to the side, which the title's name does not follow.
+    /// How far the title's name has moved to the side with the others, which it makes up for.
     let scrolledX: CGFloat
     @Binding var preferences: TableColumnPreferences
     let databaseKey: String?
@@ -63,7 +63,7 @@ private extension TableHeaderView {
                 }
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 12))
+            .font(MacTypography.caption)
             .foregroundStyle(direction == nil ? .secondary : .primary)
             .padding(.horizontal, TableMetrics.cellPadding)
             .frame(maxHeight: .infinity)
@@ -80,8 +80,7 @@ private extension TableHeaderView {
 
     /// The hairline between two columns with a wider strip around it to take hold of.
     func edge(_ key: String, width: CGFloat) -> some View {
-        Rectangle()
-            .fill(TableMetrics.line)
+        TableMetrics.line
             .frame(width: 1)
             .padding(.leading, 7)
             .contentShape(.rect)
@@ -219,7 +218,7 @@ enum TableMetrics {
     static let cellPadding: CGFloat = 8
     /// How far each level of the tree moves a title to the right.
     static let indent: CGFloat = 20
-    static let line = Color.primary.opacity(0.08)
+    static let line = MacColors.separator
 }
 
 // MARK: - Symbols

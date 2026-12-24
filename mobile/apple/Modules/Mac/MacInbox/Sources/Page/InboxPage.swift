@@ -185,8 +185,7 @@ private extension InboxPage {
     }
 
     func detail(_ content: InboxContent, isAlone: Bool = false) -> some View {
-        VStack(spacing: 0) {
-            if isAlone { backBar }
+        ZStack {
             Group {
                 if let card = desk.card {
                     InboxCardPane(
@@ -206,15 +205,28 @@ private extension InboxPage {
             .transition(.opacity)
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: desk.selection)
-        .overlay(alignment: .bottom) { notes(content) }
-        // The popover belongs to the place of the detail and not to a row, whose card may arrive while it is open.
-        .popover(
-            item: Binding(get: { desk.editing }, set: { desk.editing = $0 }),
-            attachmentAnchor: .point(UnitPoint(x: 0.5, y: 0.16)),
-            arrowEdge: .bottom
-        ) { edit in
-            InboxTextForm(edit: edit, desk: desk).id(edit.id).frame(width: 380)
+        .macPageBar { if isAlone { backBar } }
+        // It stays while the cards change under it: a bar that came with each of them would lose its edge.
+        .macBottomBar {
+            if let card = desk.card {
+                InboxDecisionBar(card: card, content: content, desk: desk, drafts: desk.drafts)
+            }
         }
+        .overlay(alignment: .bottom) { notes(content) }
+        .overlay {
+            GeometryReader { proxy in
+                sourceForm.position(x: proxy.size.width / 2, y: proxy.size.height * 0.16)
+            }
+        }
+    }
+
+    /// The popover belongs to the place of the detail and not to a row, whose card may arrive while it is open.
+    var sourceForm: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .macPopover(item: Binding(get: { desk.editing }, set: { desk.editing = $0 }), width: 380) { edit in
+                InboxTextForm(edit: edit, desk: desk).id(edit.id)
+            }
     }
 
     var backBar: some View {
@@ -226,8 +238,8 @@ private extension InboxPage {
             .accessibilityIdentifier(MacInboxIdentifiers.back)
             Spacer()
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 6)
+        .padding(.horizontal, Self.noteMargin)
+        .padding(.vertical, 6)
     }
 
     func empty(_ content: InboxContent) -> some View {
@@ -259,11 +271,13 @@ private extension InboxPage {
             }
         }
         .padding(.horizontal, 28)
-        .padding(.bottom, showsBar ? 60 : 20)
+        .padding(.bottom, Self.noteMargin + (showsBar ? InboxDecisionBar.height : 0))
         .animation(reduceMotion ? nil : MacMetrics.animation, value: desk.outcome)
         .animation(reduceMotion ? nil : MacMetrics.animation, value: desk.isUndoing)
         .animation(reduceMotion ? nil : MacMetrics.animation, value: content.problem)
     }
+
+    static var noteMargin: CGFloat { 16 }
 
     var actions: some View {
         Button { desk.undo() } label: { Image(systemName: "arrow.uturn.backward") }
