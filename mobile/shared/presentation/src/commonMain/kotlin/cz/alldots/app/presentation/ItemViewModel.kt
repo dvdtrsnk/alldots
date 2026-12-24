@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
  * one is attributed to its app module once its read has answered with it. An item that is not found before the window
  * has learned its app modules ([modulesLoaded]) is read again once it has.
  */
+@Suppress("TooManyFunctions") // The one owner of the item: each way it is read and written is a function.
 class ItemViewModel internal constructor(
     private val itemId: String,
     private val databaseKeyHint: String?,
@@ -204,6 +205,7 @@ class ItemViewModel internal constructor(
         update { it.copy(saving = unsettled) }
     }
 
+    @Suppress("CyclomaticComplexMethod") // One branch per edit.
     private fun edit(action: ItemAction.Edit) {
         // The space may have become read-only while the edit waited.
         if (readOnly && action.editsOthers()) return

@@ -178,24 +178,6 @@ public struct TaskGroup: Equatable, Sendable, Identifiable {
     }
 }
 
-/// The tasks of today one shared space holds in the member's day, listed below the personal ones.
-public struct SpaceTaskGroup: Equatable, Sendable, Identifiable {
-
-    public let spaceId: String
-    public let spaceName: String
-    /// The member can only read the space: its rows do not change.
-    public let readOnly: Bool
-    public let rows: [TaskRow]
-    public var id: String { spaceId }
-
-    public init(spaceId: String, spaceName: String, readOnly: Bool = false, rows: [TaskRow]) {
-        self.spaceId = spaceId
-        self.spaceName = spaceName
-        self.readOnly = readOnly
-        self.rows = rows
-    }
-}
-
 /// One choice of the filter sheet and the number of tasks it leaves.
 public struct TaskFilterOption: Equatable, Sendable, Identifiable {
 
@@ -395,35 +377,6 @@ public enum TasksEffect: Equatable, Sendable {
     case added
     /// A new task that was not stored, for the person to send again.
     case addRefused(RefusedTask)
-}
-
-/// What a new task held that was not stored.
-public struct RefusedTask: Equatable, Sendable {
-
-    // MARK: - Values
-    public var title: String
-    public var notes: String
-    public var date: String?
-    public var timeFrom: String?
-    public var projectId: String?
-    public var flagged: Bool
-
-    // MARK: - Init
-    public init(
-        title: String,
-        notes: String = "",
-        date: String? = nil,
-        timeFrom: String? = nil,
-        projectId: String? = nil,
-        flagged: Bool = false
-    ) {
-        self.title = title
-        self.notes = notes
-        self.date = date
-        self.timeFrom = timeFrom
-        self.projectId = projectId
-        self.flagged = flagged
-    }
 }
 
 public typealias TasksScreenModel = ScreenModel<TasksState, TasksAction, TasksEffect>
