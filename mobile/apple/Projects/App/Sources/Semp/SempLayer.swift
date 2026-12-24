@@ -1,6 +1,5 @@
 #if os(iOS)
 import CoreGraphics
-import DesignSystem
 import SempFeature
 import SwiftUI
 
