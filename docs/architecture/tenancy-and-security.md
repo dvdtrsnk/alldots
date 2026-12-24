@@ -100,8 +100,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   removal of a deleted account's memberships) in the transaction that ends the membership, and the purge of a space
   deletes the rest before it deletes the space's memberships.
 - `space_event_bindings` is a global table (`id`, `tenant_id`, `event_id`, `user_id`, `role`, `calendar_item_id`,
-  `writable`, `private_details`, `state`, `created_at`, `ended_at`) with the primary key `id`: which member's calendar
-  copies follow a space Event, as `sourceOfTruth`, `observer` or `attendee` (see *Calendar bindings* in
+  `writable`, `private_details`, `merged`, `state`, `created_at`, `ended_at`) with the primary key `id`: which member's
+  calendar copies follow a space Event, as `sourceOfTruth`, `observer` or `attendee` (see *Calendar bindings* in
   `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal tenant and has
   no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
   `tenant_memberships`. It holds no content. Only `alldots_data` holds a privilege on it. `endMembership` ends the
