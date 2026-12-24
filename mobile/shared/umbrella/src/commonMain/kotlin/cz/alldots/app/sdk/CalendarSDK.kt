@@ -6,7 +6,6 @@ import cz.alldots.app.data.HttpCalendarCatalogRepository
 import cz.alldots.app.data.HttpCalendarRepository
 import cz.alldots.app.data.HttpInvitationRepository
 import cz.alldots.app.data.HttpMailboxRepository
-import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSleepRepository
 import cz.alldots.app.data.MergedCalendarAgendaRepository
 import cz.alldots.app.data.MergedCalendarCatalogRepository
@@ -14,7 +13,7 @@ import cz.alldots.app.data.MergedCalendarRepository
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.ItemRepository
-import cz.alldots.app.domain.SearchEverything
+import cz.alldots.app.domain.SearchEverywhere
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SpacesRepository
 import cz.alldots.app.domain.SyncChanges
@@ -41,7 +40,8 @@ import kotlinx.coroutines.flow.merge
  *
  * The calendar, its agenda and its list show the personal tenant together with every space the person is an active
  * member of ([spaces]), merged on the device: one request per tenant, each space's through [spaceOf], with its times
- * converted between the [zones] of the space and the person. A space in [lostSpaces] leaves them.
+ * converted between the [zones] of the space and the person. The agenda's [search] asks the same tenants. A space in
+ * [lostSpaces] leaves them.
  */
 @Suppress("LongParameterList") // The composition root hands over each part the calendar shares with the window.
 class CalendarSDK internal constructor(
@@ -52,6 +52,7 @@ class CalendarSDK internal constructor(
     undo: UndoCenter,
     spaces: SpacesRepository,
     zones: SpaceZones,
+    search: SearchEverywhere,
     spaceOf: (String) -> SpaceCalendars,
     lostSpaces: Flow<String>,
 ) {
@@ -76,7 +77,8 @@ class CalendarSDK internal constructor(
     )
     private val agenda = CalendarAgendaViewModelFactory(
         MergedCalendarAgendaRepository(HttpCalendarAgendaRepository(api), spaces, zones, spaceOf),
-        SearchEverything(HttpSearchRepository(api)),
+        search,
+        zones,
         merge(api.changes.events, sync.changesOfSpaces(SyncTopic.CALENDAR), sync.changesOfSpaces(SyncTopic.ITEMS)),
         lostSpaces,
     )

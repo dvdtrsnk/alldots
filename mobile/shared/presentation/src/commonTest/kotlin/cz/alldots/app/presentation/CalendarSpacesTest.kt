@@ -2,24 +2,33 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SearchGroupType
+import cz.alldots.app.core.SearchSubtitleKind
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarSchedule
+import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SearchEverything
-import cz.alldots.app.domain.SearchGroup
-import cz.alldots.app.domain.SearchRepository
+import cz.alldots.app.domain.SearchEverywhere
+import cz.alldots.app.domain.SearchResult
+import cz.alldots.app.domain.SearchSubtitlePart
+import cz.alldots.app.domain.Space
+import cz.alldots.app.domain.SpaceSearch
+import cz.alldots.app.domain.SpaceSearches
+import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -54,6 +63,18 @@ private val TEAM_REVIEW = entry(
     tenant = IN_TEAM,
     memberReadOnly = true,
 )
+
+/** Agenda pages a test answers by cursor, for every tenant together; every read is recorded. */
+private class TenantAgenda : CalendarAgendaRepository {
+    val reads = mutableListOf<String?>()
+    var pages: (String?) -> RepositoryResult<CalendarAgendaPage> =
+        { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) }
+
+    override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
+        reads += cursor
+        return pages(cursor)
+    }
+}
 
 /** The calendar over a personal tenant and two spaces: keys, the notice, a lost space and what a viewer may do. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -346,32 +367,17 @@ class CalendarSpacesTest : MainDispatcherTest() {
         }
     }
 
-    private class NothingToFind : SearchRepository {
-        override suspend fun search(
-            query: String,
-            scope: SearchGroupType?,
-            perGroupLimit: Int,
-        ): RepositoryResult<List<SearchGroup>> = RepositoryResult.Content(emptyList())
-    }
-
     // ---- the agenda
-
-    private class TenantAgenda : CalendarAgendaRepository {
-        val reads = mutableListOf<String?>()
-        var pages: (String?) -> RepositoryResult<CalendarAgendaPage> =
-            { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null)) }
-
-        override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
-            reads += cursor
-            return pages(cursor)
-        }
-    }
 
     private val agenda = TenantAgenda()
 
     private fun agendaModel() =
-        CalendarAgendaViewModelFactory(agenda, SearchEverything(NothingToFind()), lostSpaces = lost)
-            .calendarAgendaViewModel("2026-10-16")
+        CalendarAgendaViewModelFactory(
+            agenda,
+            SearchEverywhere(SearchEverything(ScriptedCalendarSearch())),
+            SpaceZones({ error("No space is asked for") }, { error("No zone is asked for") }),
+            lostSpaces = lost,
+        ).calendarAgendaViewModel("2026-10-16")
 
     @Test fun `the agenda keys the entries of two tenants apart and opens a space entry in its space`() =
         runTest(dispatcher) {
@@ -570,4 +576,337 @@ class CalendarSpacesTest : MainDispatcherTest() {
         assertEquals(listOf(CalendarSpaceSection(TEAM_ID, "Team")), vm.state.value.spaces)
         vm.close()
     }
+}
+
+private const val PRAGUE_ZONE = "Europe/Prague"
+
+/** The two spaces of the search tests: the family reads the person's clock, the team an hour less in winter. */
+private val FAMILY_SPACE = Space(FAMILY_ID, SpaceRole.OWNER, PRAGUE_ZONE, "Family", "en")
+private val TEAM_SPACE = Space(TEAM_ID, SpaceRole.VIEWER, "UTC", "Team", "en")
+
+private const val SEARCHED_DAY = "2026-12-21"
+
+private fun at(from: String, to: String? = null) = if (to == null) {
+    SearchSubtitlePart(SearchSubtitleKind.TIME, from, null)
+} else {
+    SearchSubtitlePart(SearchSubtitleKind.TIME_RANGE, "$from-$to", null)
+}
+
+/** The search of the agenda over a personal tenant and two spaces. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class CalendarSearchSpacesTest : MainDispatcherTest() {
+    private val agenda = TenantAgenda()
+    private val personal = ScriptedCalendarSearch()
+    private val family = ScriptedCalendarSearch()
+    private val team = ScriptedCalendarSearch()
+    private val lost = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
+
+    private var active = listOf(FAMILY_SPACE, TEAM_SPACE)
+    private var listReads = 0
+    private var zoneReads = 0
+    private var zone: RepositoryResult<CollectionSchema> =
+        RepositoryResult.Content(CollectionSchema(SEARCHED_DAY, emptyList(), PRAGUE_ZONE))
+
+    private fun TestScope.loaded(): CalendarAgendaViewModel {
+        val searches = mapOf(FAMILY_ID to family, TEAM_ID to team)
+        return CalendarAgendaViewModelFactory(
+            agenda,
+            SearchEverywhere(
+                SearchEverything(personal),
+                SpaceSearches {
+                    listReads += 1
+                    active.map { SpaceSearch(it, SearchEverything(searches.getValue(it.id))) }
+                },
+            ),
+            SpaceZones({ RepositoryResult.Content(active) }) {
+                zoneReads += 1
+                zone
+            },
+            changes,
+            lost,
+        ).calendarAgendaViewModel("2026-12-20").also { runCurrent() }
+    }
+
+    private fun TestScope.search(vm: CalendarAgendaViewModel, text: String = "roof") {
+        vm.onAction(CalendarAgendaAction.Search(text))
+        advanceUntilIdle()
+    }
+
+    private fun CalendarAgendaViewModel.keysByDay() =
+        state.value.matches.associate { day -> day.day to day.entries.map { it.key } }
+
+    private fun ScriptedCalendarSearch.finds(vararg events: SearchResult, tasks: List<SearchResult> = emptyList()) {
+        groups = mapOf(SearchGroupType.EVENT to events.toList(), SearchGroupType.TASK to tasks)
+    }
+
+    private fun agendaMissing(vararg names: String) {
+        agenda.pages = { RepositoryResult.Content(CalendarAgendaPage(emptyList(), null, names.toList())) }
+    }
+
+    @Test fun `matches of every tenant are listed by day and each opens in its own`() = runTest(dispatcher) {
+        personal.finds(match("same-id", SEARCHED_DAY, at("09:00", "10:00")))
+        family.finds(
+            match("same-id", SEARCHED_DAY, at("08:00", "08:30")),
+            tasks = listOf(match("chore", "2026-12-20"), match("undated", null)),
+        )
+        val vm = loaded()
+        val received = mutableListOf<CalendarAgendaEffect>()
+        backgroundScope.launch { vm.effects.collect { received += it } }
+        search(vm)
+
+        assertEquals(CalendarAgendaSearchPhase.RESULTS, vm.state.value.searchPhase)
+        assertEquals(
+            mapOf("2026-12-20" to listOf("$FAMILY_ID:chore"), SEARCHED_DAY to listOf("$FAMILY_ID:same-id", "same-id")),
+            vm.keysByDay(),
+        )
+        assertEquals(
+            listOf(FAMILY_ID, FAMILY_ID, null),
+            vm.state.value.matches.flatMap { it.entries }.map { it.spaceId },
+        )
+        assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+
+        listOf("$FAMILY_ID:chore", "$FAMILY_ID:same-id", "same-id").forEach {
+            vm.onAction(CalendarAgendaAction.Open(it))
+        }
+        runCurrent()
+        assertEquals(
+            listOf<CalendarAgendaEffect>(
+                CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.TASK, "chore", FAMILY_ID),
+                CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "same-id", FAMILY_ID),
+                CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "same-id", null),
+            ),
+            received,
+        )
+        vm.close()
+    }
+
+    @Test fun `a match of a space in another zone has the day and the times of the person's clock`() =
+        runTest(dispatcher) {
+            val parts = mapOf(
+                "all-day" to null,
+                "open-end" to at("15:00"),
+                "next-day" to at("23:30", "23:45"),
+                "over-midnight-here" to at("22:30", "23:30"),
+                "over-midnight-there" to at("22:15", "00:30"),
+                "to-midnight" to at("22:00", "23:00"),
+            )
+            val found = parts.map { (id, part) -> match(id, SEARCHED_DAY, *listOfNotNull(part).toTypedArray()) }
+            team.finds(*found.toTypedArray(), tasks = listOf(match("task", SEARCHED_DAY, at("22:45", "23:30"))))
+            // Before the conversion the team's matches from 15:00 on would come after this one.
+            personal.finds(match("mine", SEARCHED_DAY, at("15:30", "15:45")))
+            family.finds(match("family", SEARCHED_DAY, at("23:30", "23:45")))
+            val vm = loaded()
+            search(vm)
+
+            val shown = vm.state.value.matches.map { day ->
+                day.day to day.entries.map { Triple(it.id, it.timeFrom, it.timeTo) }
+            }
+            assertEquals(
+                listOf(
+                    SEARCHED_DAY to listOf(
+                        Triple("all-day", null, null),
+                        Triple("mine", "15:30", "15:45"),
+                        Triple("open-end", "16:00", null),
+                        Triple("to-midnight", "23:00", "24:00"),
+                        Triple("over-midnight-there", "23:15", "01:30"),
+                        Triple("over-midnight-here", "23:30", "00:30"),
+                        Triple("family", "23:30", "23:45"),
+                        Triple("task", "23:45", "24:00"),
+                    ),
+                    "2026-12-22" to listOf(Triple("next-day", "00:30", "00:45")),
+                ),
+                shown.map { (day, entries) ->
+                    // Two entries start at 23:30; their order is that of the tenants.
+                    day to entries.sortedWith(compareBy({ it.second != null }, { it.second }, { it.first == "family" }))
+                },
+            )
+            assertTrue(vm.state.value.matches.first().entries.first().allDay)
+            vm.close()
+        }
+
+    @Test fun `a space that does not answer or has no known clock is named once and what it found is left out`() =
+        runTest(dispatcher) {
+            val unavailable = FailureKind.UNAVAILABLE
+            val both = mapOf(SearchGroupType.EVENT to unavailable, SearchGroupType.TASK to unavailable)
+            val noClock = RepositoryResult.Failure(unavailable)
+            data class Case(
+                val name: String,
+                val failures: Map<SearchGroupType, FailureKind>,
+                val clockKnown: Boolean,
+                val teamShows: List<String>,
+            )
+            val known = zone
+            listOf(
+                Case("fails for both kinds", both, true, emptyList()),
+                Case("fails for events", both - SearchGroupType.TASK, true, listOf("$TEAM_ID:t")),
+                Case("fails for tasks", both - SearchGroupType.EVENT, true, listOf("$TEAM_ID:e")),
+                Case("has no known clock", emptyMap(), false, emptyList()),
+                Case("fails for events and has no known clock", both - SearchGroupType.TASK, false, emptyList()),
+            ).forEach { case ->
+                listOf(true, false).forEach { personalFinds ->
+                    agendaMissing("Family")
+                    if (personalFinds) personal.finds(match("mine", SEARCHED_DAY)) else personal.finds()
+                    team.finds(match("e", SEARCHED_DAY), tasks = listOf(match("t", SEARCHED_DAY, at("10:00"))))
+                    team.failures = case.failures
+                    zone = if (case.clockKnown) known else noClock
+                    val vm = loaded()
+                    assertEquals(listOf("Family"), vm.state.value.unavailableSpaces, case.name)
+                    search(vm)
+
+                    val shown = listOf("mine").filter { personalFinds } + case.teamShows
+                    assertEquals(shown, vm.keysByDay().values.flatten(), case.name)
+                    assertEquals(
+                        if (shown.isEmpty()) CalendarAgendaSearchPhase.EMPTY else CalendarAgendaSearchPhase.RESULTS,
+                        vm.state.value.searchPhase,
+                        case.name,
+                    )
+                    assertEquals(listOf("Team"), vm.state.value.unavailableSpaces, case.name)
+
+                    vm.onAction(CalendarAgendaAction.Search(""))
+                    assertEquals(listOf("Family"), vm.state.value.unavailableSpaces, case.name)
+                    vm.close()
+                }
+            }
+        }
+
+    @Test fun `the clock is asked only for a space with a match that has a day`() = runTest(dispatcher) {
+        personal.finds(match("mine", SEARCHED_DAY))
+        family.finds(match("undated", null))
+        val vm = loaded()
+        search(vm)
+        assertEquals(0, zoneReads)
+
+        team.finds(match("review", SEARCHED_DAY))
+        search(vm, "roofs")
+        assertEquals(1, zoneReads)
+        assertEquals(listOf("mine", "$TEAM_ID:review"), vm.keysByDay().values.flatten())
+        vm.close()
+    }
+
+    @Test fun `a failed personal search is an error that names no space`() = runTest(dispatcher) {
+        agendaMissing("Family")
+        family.finds(match("dinner", SEARCHED_DAY))
+        team.failure = FailureKind.UNAVAILABLE
+        val vm = loaded()
+        search(vm)
+        assertEquals(listOf("Team"), vm.state.value.unavailableSpaces)
+
+        listOf(SearchGroupType.EVENT, SearchGroupType.TASK).forEach { kind ->
+            personal.failures = mapOf(kind to FailureKind.UNAUTHORIZED)
+            search(vm, "roof $kind")
+            assertEquals(CalendarAgendaSearchPhase.ERROR, vm.state.value.searchPhase)
+            assertEquals(FailureKind.UNAUTHORIZED, vm.state.value.searchFailure)
+            assertTrue(vm.state.value.matches.isEmpty())
+            assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+        }
+        vm.close()
+    }
+
+    @Test fun `an agenda read again under a search keeps the search's notice until the search ends`() =
+        runTest(dispatcher) {
+            team.failure = FailureKind.UNAVAILABLE
+            val vm = loaded()
+            search(vm)
+            agendaMissing("Family")
+            personal.gate = CompletableDeferred()
+            changes.emit(Unit)
+            runCurrent()
+
+            assertEquals(CalendarAgendaPhase.CONTENT, vm.state.value.phase)
+            assertEquals(listOf("Team"), vm.state.value.unavailableSpaces)
+
+            vm.onAction(CalendarAgendaAction.Search(" "))
+            assertEquals(listOf("Family"), vm.state.value.unavailableSpaces)
+            personal.gate?.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(CalendarAgendaSearchPhase.IDLE, vm.state.value.searchPhase)
+            assertEquals(listOf("Family"), vm.state.value.unavailableSpaces)
+            vm.close()
+        }
+
+    @Test fun `a lost space leaves the matches at once and a late answer does not bring them back`() =
+        runTest(dispatcher) {
+            personal.finds(match("mine", SEARCHED_DAY))
+            family.finds(match("dinner", SEARCHED_DAY), tasks = listOf(match("chore", "2026-12-23")))
+            val vm = loaded()
+            search(vm)
+            assertEquals(3, vm.keysByDay().values.flatten().size)
+            val gate = CompletableDeferred<Unit>()
+            family.gate = gate
+            changes.emit(Unit)
+            runCurrent()
+            assertEquals(3, family.queries.size, "The space is asked again and has not answered")
+
+            active = listOf(TEAM_SPACE)
+            personal.gate = gate
+            lost.tryEmit(FAMILY_ID)
+            runCurrent()
+            assertEquals(mapOf(SEARCHED_DAY to listOf("mine")), vm.keysByDay())
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(mapOf(SEARCHED_DAY to listOf("mine")), vm.keysByDay())
+            assertEquals(CalendarAgendaSearchPhase.RESULTS, vm.state.value.searchPhase)
+            assertEquals("roof" to SearchGroupType.TASK, personal.queries.last())
+            assertEquals(3, family.queries.size, "A lost space is not asked again")
+            vm.close()
+        }
+
+    @Test fun `a lost space leaves the notice at once and one whose matches were the only ones is searched without`() =
+        runTest(dispatcher) {
+            family.finds(match("dinner", SEARCHED_DAY))
+            team.failure = FailureKind.UNAVAILABLE
+            val vm = loaded()
+            search(vm)
+            assertEquals(listOf("Team"), vm.state.value.unavailableSpaces)
+            personal.gate = CompletableDeferred()
+
+            active = listOf(FAMILY_SPACE)
+            lost.tryEmit(TEAM_ID)
+            runCurrent()
+            assertTrue(vm.state.value.unavailableSpaces.isEmpty())
+            assertEquals(CalendarAgendaSearchPhase.RESULTS, vm.state.value.searchPhase)
+
+            active = emptyList()
+            lost.tryEmit(FAMILY_ID)
+            runCurrent()
+            assertTrue(vm.state.value.matches.isEmpty())
+            assertEquals(CalendarAgendaSearchPhase.SEARCHING, vm.state.value.searchPhase)
+
+            personal.gate?.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(CalendarAgendaSearchPhase.EMPTY, vm.state.value.searchPhase)
+            vm.close()
+        }
+
+    @Test fun `a space lost without a search asks none`() = runTest(dispatcher) {
+        val vm = loaded()
+        lost.tryEmit(FAMILY_ID)
+        advanceUntilIdle()
+        assertEquals(CalendarAgendaSearchPhase.IDLE, vm.state.value.searchPhase)
+        assertTrue(personal.queries.isEmpty())
+        vm.close()
+    }
+
+    @Test fun `without a space the personal search is asked for events then for tasks and no zone is read`() =
+        runTest(dispatcher) {
+            active = emptyList()
+            personal.finds(match("mine", SEARCHED_DAY, at("09:00", "10:00")))
+            val vm = loaded()
+            search(vm)
+
+            assertEquals(mapOf(SEARCHED_DAY to listOf("mine")), vm.keysByDay())
+            assertEquals<List<Pair<String, SearchGroupType?>>>(
+                listOf("roof" to SearchGroupType.EVENT, "roof" to SearchGroupType.TASK),
+                personal.queries,
+            )
+            assertEquals(2, listReads)
+            assertEquals(0, zoneReads)
+
+            personal.failure = FailureKind.UNAVAILABLE
+            search(vm, "roofs")
+            assertEquals(3, personal.queries.size, "A failure of the first kind stops the search")
+            vm.close()
+        }
 }
