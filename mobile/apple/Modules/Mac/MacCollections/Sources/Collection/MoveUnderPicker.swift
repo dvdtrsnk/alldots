@@ -22,7 +22,7 @@ struct MoveUnderPicker: View {
                 text: $query,
                 prompt: heading,
                 move: { current = min(max(current + $0, 0), max(picker.candidates.count - 1, 0)) },
-                submit: { if picker.candidates.indices.contains(current) { move(picker.candidates[current]) } }
+                submit: moveToCurrent
             )
             Divider()
             ScrollViewReader { proxy in
@@ -91,6 +91,12 @@ private extension MoveUnderPicker {
         })
         .help(ProjectPath.text(candidate.path))
         .accessibilityIdentifier(MacCollectionsIdentifiers.moveCandidatePrefix + candidate.id)
+    }
+
+    /// Nothing while the candidates are still those of an earlier text.
+    func moveToCurrent() {
+        guard picker.search == query, picker.candidates.indices.contains(current) else { return }
+        move(picker.candidates[current])
     }
 
     func move(_ candidate: MoveCandidate) {

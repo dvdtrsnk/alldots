@@ -30,7 +30,7 @@ struct RelationEditor: View {
                 text: $query,
                 prompt: String(localized: "picker.search", bundle: .module),
                 move: { current = min(max(current + $0, 0), max(candidates.count - 1, 0)) },
-                submit: { if candidates.indices.contains(current) { choose(candidates[current]) } }
+                submit: chooseCurrent
             )
             Divider()
             list
@@ -151,6 +151,12 @@ private extension RelationEditor {
     var candidates: [FieldTarget] {
         let held = Set(targets.map(\.id))
         return (store.state.picker?.candidates ?? []).filter { !held.contains($0.id) }
+    }
+
+    /// Nothing while the candidates are still those of an earlier text.
+    func chooseCurrent() {
+        guard !isSearching, candidates.indices.contains(current) else { return }
+        choose(candidates[current])
     }
 
     func choose(_ target: FieldTarget) {
