@@ -30,7 +30,12 @@ struct RecordingsPage: View {
         content
             .takeBar(for: .noEvent)
             .recordingImport(isPresented: $isImporting, isEnabled: center.take == nil, handle: importFile)
-            .macPage(title: String(localized: "recordings.title", bundle: .module), actions: { actions })
+            .macPage(
+                title: String(localized: "recordings.title", bundle: .module),
+                status: { recordButton },
+                actions: { importButton },
+                menu: { EmptyView() }
+            )
             .macCommands(commands)
             .observing(store) { effect in
                 switch effect {
@@ -97,11 +102,14 @@ private extension RecordingsPage {
         }
     }
 
-    @ViewBuilder var actions: some View {
+    var importButton: some View {
         Button { isImporting = true } label: { Image(systemName: "square.and.arrow.down") }
             .disabled(center.take != nil)
             .macHelp(Text("recordings.import", bundle: .module))
             .accessibilityIdentifier(MacRecordingsIdentifiers.importButton)
+    }
+
+    var recordButton: some View {
         Button(action: record) {
             HStack(spacing: 6) {
                 Circle().fill(Theme.Colors.destructive).frame(width: 9, height: 9)

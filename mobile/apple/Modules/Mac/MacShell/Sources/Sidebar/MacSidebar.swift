@@ -54,12 +54,16 @@ struct MacSidebar: View {
                 .padding(.bottom, Self.fade)
             }
             .scrollIndicators(.never)
-            // The rows fade out over the footer. An edge effect would draw a field of its own on the glass.
+            // The rows are gone a little before the footer, so that no rest of an icon looks like a line over it.
+            // An edge effect would draw a field of its own on the glass.
             .mask {
                 VStack(spacing: 0) {
                     Rectangle()
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                        .frame(height: Self.fade)
+                    LinearGradient(
+                        colors: [.black, .black.opacity(0.4), .black.opacity(0.1), .clear, .clear],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: Self.fade)
                 }
             }
             footer
@@ -77,7 +81,7 @@ struct MacSidebar: View {
 // MARK: - Subviews
 private extension MacSidebar {
 
-    static var fade: CGFloat { 20 }
+    static var fade: CGFloat { 28 }
 
     var collapseButton: some View {
         Button(action: toggle) { Image(systemName: "sidebar.left") }

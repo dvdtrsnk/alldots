@@ -1,10 +1,9 @@
 import AppKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
-/// The top of the window beside the sidebar: back and forward, the tabs and the button for a new one, each on glass over
-/// the page. What is left empty moves the window.
+/// The top of the window beside the sidebar: back and forward, the tabs and the button for a new one, each on glass
+/// over the page. What is left empty moves the window.
 struct MacTabStrip: View {
 
     // MARK: - Dependencies
@@ -228,7 +227,7 @@ private struct MacTabItem: View {
         }
         .padding(.horizontal, 9)
         .frame(width: width, height: 26)
-        .background(Color.primary.opacity(!isActive && isHovering ? MacMetrics.Fill.hover : 0), in: .capsule)
+        .background(Color.primary.opacity(isLit ? MacMetrics.Fill.hover : 0), in: .capsule)
         .macRaised(isActive)
         .overlay { mouse }
         .overlay(alignment: showsOnlyClose ? .center : .trailing) { if showsClose { close } }
@@ -243,6 +242,8 @@ private struct MacTabItem: View {
 private extension MacTabItem {
 
     var isActive: Bool { window.activeTabId == tab.id }
+
+    var isLit: Bool { isHovering && !isActive }
 
     var showsClose: Bool { isHovering && !tab.isPinned && (width >= 70 || isActive) }
 
