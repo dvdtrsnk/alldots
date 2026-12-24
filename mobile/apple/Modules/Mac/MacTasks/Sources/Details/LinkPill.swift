@@ -20,8 +20,8 @@ struct LinkPill: View {
             Image(systemName: symbol)
                 .font(.system(size: 11))
                 .foregroundStyle(link.state == .inherited ? Theme.Colors.appAccent : .secondary)
-                .frame(width: 24, height: 24)
-                .macRow()
+                .macChip(tint: link.state == .inherited ? Theme.Colors.appAccent : nil)
+                .macRow(radius: 11)
         }
         .buttonStyle(.plain)
         .macHelp(Text(verbatim: LinkTexts.title(subject, link)))
@@ -54,6 +54,7 @@ private extension LinkPill {
         } label: {
             Text(title, bundle: .module)
         }
+        .buttonStyle(.macOutline())
         .padding(.top, 2)
         .accessibilityIdentifier(MacTasksIdentifiers.linkAction)
     }
