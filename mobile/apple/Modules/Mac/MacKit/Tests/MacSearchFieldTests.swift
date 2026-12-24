@@ -57,6 +57,30 @@ final class MacSearchFieldCoordinatorTests: XCTestCase {
         XCTAssertEqual(field.stringValue, "plá")
     }
 
+    func testAStoreThatAnswersLateDoesNotTakeLettersBackWhenATextWasTypedTwice() {
+        for text in ["a", "ab", "a"] { type(text) }
+        coordinator.show("a", in: field)
+        type("ax")
+        for text in ["ab", "a", "ax"] {
+            coordinator.show(text, in: field)
+            XCTAssertEqual(field.stringValue, "ax", "after \(text)")
+        }
+        coordinator.show("", in: field)
+        XCTAssertEqual(field.stringValue, "")
+    }
+
+    func testAPageEmptiesTheFieldAfterAStoreSkippedAnswers() async throws {
+        // What the store still tells after "p", an empty field and "p" were typed and the page emptied its text.
+        for answers in [["p", ""], [""], []] {
+            let coordinator = MacSearchFieldCoordinator()
+            let field = NSSearchField()
+            for text in ["p", "", "p"] { type(text, into: field, of: coordinator) }
+            for text in answers { coordinator.show(text, in: field) }
+            for _ in 0..<100 where !field.stringValue.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(field.stringValue, "", "after \(answers)")
+        }
+    }
+
     func testATextOfThePageReplacesWhatWasTyped() {
         type("plan")
         coordinator.show("plan", in: field)
@@ -81,7 +105,9 @@ final class MacSearchFieldCoordinatorTests: XCTestCase {
         XCTAssertEqual(submits, 1)
     }
 
-    private func type(_ text: String) {
+    private func type(_ text: String) { type(text, into: field, of: coordinator) }
+
+    private func type(_ text: String, into field: NSSearchField, of coordinator: MacSearchFieldCoordinator) {
         field.stringValue = text
         coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
     }
