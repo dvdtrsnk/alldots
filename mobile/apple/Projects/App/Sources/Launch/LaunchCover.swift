@@ -5,9 +5,11 @@ import SwiftUI
 /// (`LaunchScreen.storyboard`, with the same paper, grain and gold dot at the same places), plays the launch animation
 /// on it and uncovers the app. The app is built underneath meanwhile. The finished logo waits while the content asks
 /// for it with `holdsLaunchCover(_:)`. When the uncovered screen shows an `AppWordmark`, the logo turns into it: the
-/// letters come out of it, and then it takes its place; otherwise, and with reduced motion, it fades out in the
-/// middle. The picture is light or dark as the device is, not as the app was set to be on this device: the system
-/// draws the launch screen in the device's appearance, and the cover must not change it.
+/// letters come out of it, and then it takes its place. When the screen has a tab bar with Semp's button, as the app
+/// has on an iPhone once someone is signed in, the letter fades out and its gold dot turns into the dot of that
+/// button. Otherwise, and with reduced motion, the logo fades out in the middle. The picture is light or dark as the
+/// device is, not as the app was set to be on this device: the system draws the launch screen in the device's
+/// appearance, and the cover must not change it.
 ///
 /// While it covers the window, the content takes no touch and is hidden from accessibility, and Semp's bubble, which is
 /// in a window of its own above this one, steps aside.
@@ -20,7 +22,8 @@ struct LaunchCover: ViewModifier {
         /// The letters come out of the logo, for a screen with a wordmark.
         case spelling
         case leaving
-        /// The logo is where the screen's own wordmark is, which shows from now on, and fades out over it.
+        /// The logo is where the screen's own wordmark is, or its dot where the one of Semp's button is; that one shows
+        /// from now on, and the logo fades out over it.
         case landed
         case gone
     }
@@ -40,6 +43,12 @@ struct LaunchCover: ViewModifier {
     @State private var isHeld = false
     /// Whether the content shows a wordmark of its own for the logo to turn into.
     @State private var showsWordmark = false
+    /// Whether the content has Semp's button for the logo's dot to turn into.
+    @State private var showsSempButton = false
+    /// The dot of Semp's button, in global coordinates, once the logo's dot is on its way there.
+    @State private var dotTarget: CGRect?
+    /// When the dot set out; it stops breathing then.
+    @State private var dotLeftAt: Date?
     @State private var bubbleSource = UUID()
     @Namespace private var logoSpace
 
@@ -47,8 +56,12 @@ struct LaunchCover: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.launchLogoLink, LaunchLogoLink(namespace: logoSpace, isLogoOnItsWay: isLogoOnItsWay))
-            .onPreferenceChange(ShowsAppWordmarkKey.self) { shows in
-                MainActor.assumeIsolated { showsWordmark = shows }
+            .environment(\.isLaunchDotOnItsWay, isDotOnItsWay)
+            .onPreferenceChange(LandsLaunchDotKey.self) { shows in
+                MainActor.assumeIsolated { showsSempButton = shows }
+            }
+            .onPreferenceChange(AppWordmarkDotKey.self) { dot in
+                MainActor.assumeIsolated { showsWordmark = dot != nil }
             }
             .onPreferenceChange(LaunchCoverHoldKey.self) { held in
                 MainActor.assumeIsolated { isHeld = held }
@@ -83,9 +96,10 @@ private extension LaunchCover {
                 .scaleEffect(fadesInPlace ? 1 : 0.96)
                 .offset(y: fadesInPlace ? 0 : -6)
                 .opacity(showsLogo ? 1 : 0)
-                .animation(.easeInOut(duration: turnsIntoWordmark ? LaunchTimeline.landing : 0.26), value: phase)
+                .animation(.easeInOut(duration: fadesInPlace ? LaunchTimeline.landing : 0.26), value: phase)
         }
         .ignoresSafeArea()
+        .environment(\.launchContentColorScheme, contentColorScheme)
         .environment(\.colorScheme, launchColorScheme)
         .contentShape(Rectangle())
         .allowsHitTesting(coversApp)
@@ -100,8 +114,12 @@ private extension LaunchCover {
                     if turnsIntoWordmark {
                         AppWordmarkLetters(iconSide: proxy.size.width, progress: phase == .covering ? 0 : 1)
                     }
-                    TimelineView(.animation(paused: startedAt == nil)) { timeline in
-                        LaunchLogo(time: time(at: timeline.date), reducesMotion: reduceMotion)
+                    TimelineView(.animation(paused: startedAt == nil || dotLeftAt != nil)) { timeline in
+                        LaunchLogo(
+                            time: time(at: dotLeftAt ?? timeline.date),
+                            reducesMotion: reduceMotion,
+                            dotTarget: dotTarget
+                        )
                     }
                     .frame(width: Self.logoFrame, height: Self.logoFrame)
                     .scaleEffect(proxy.size.width / LaunchDotGrid.logoSide)
@@ -126,14 +144,14 @@ private extension LaunchCover {
         }
     }
 
-    /// Whether the logo shows: until the app is uncovered, or until it has reached the wordmark it turns into.
+    /// Whether the logo shows: until the app is uncovered, or until it, or its dot, has reached what it turns into.
     var showsLogo: Bool {
-        coversApp || (phase == .leaving && turnsIntoWordmark)
+        coversApp || (phase == .leaving && turnsIntoContent)
     }
 
-    /// The screen comes out later under a logo on its way to the wordmark, which is then nearly there.
+    /// The screen comes out later under a logo on its way to a place on it, which is then nearly there.
     var paperFade: Animation {
-        turnsIntoWordmark ? .easeInOut(duration: 0.3).delay(0.25) : .easeInOut(duration: 0.42).delay(0.12)
+        turnsIntoContent ? .easeInOut(duration: 0.3).delay(0.25) : .easeInOut(duration: 0.42).delay(0.12)
     }
 
     /// The width of the wordmark in the middle of the window.
@@ -153,10 +171,10 @@ private extension LaunchCover {
         #endif
     }
 
-    /// Whether the logo keeps its place and size as it fades: a logo without a wordmark to turn into draws back a
-    /// little, except with reduced motion.
+    /// Whether the logo keeps its place and size as it fades: a logo with nothing on the screen to turn into draws back
+    /// a little, except with reduced motion.
     var fadesInPlace: Bool {
-        phase == .covering || reduceMotion || turnsIntoWordmark
+        phase == .covering || reduceMotion || turnsIntoContent
     }
 }
 
@@ -175,7 +193,17 @@ private extension LaunchCover {
 
     /// Whether the logo turns into the wordmark of the screen, which reduced motion does without.
     var turnsIntoWordmark: Bool {
-        showsWordmark && !reduceMotion
+        showsWordmark && !showsSempButton && !reduceMotion
+    }
+
+    /// Whether the logo, or its dot, turns into a part of the screen.
+    var turnsIntoContent: Bool {
+        turnsIntoWordmark || dotTarget != nil
+    }
+
+    /// Whether the logo's dot stands for the one of Semp's button, which is empty meanwhile.
+    var isDotOnItsWay: Bool {
+        !reduceMotion && (coversApp || (phase == .leaving && dotTarget != nil))
     }
 
     /// Whether the logo stands for the wordmark, which stays invisible meanwhile.
@@ -202,6 +230,15 @@ private extension LaunchCover {
         if phase == .covering, turnsIntoWordmark {
             phase = .spelling
             try? await Task.sleep(for: .seconds(LaunchTimeline.flight + LaunchTimeline.reading))
+        }
+        // Also after the letters came out, when someone was signed in meanwhile.
+        if coversApp, showsSempButton, !reduceMotion {
+            let slot = await dock.settledSlot()
+            guard !Task.isCancelled else { return }
+            if let slot {
+                dotLeftAt = .now
+                dotTarget = SempButtonIcon.dot(in: slot)
+            }
         }
         if coversApp {
             phase = .leaving
@@ -240,12 +277,13 @@ private struct LaunchCoverHoldKey: PreferenceKey {
 // MARK: - View
 extension View {
 
-    /// Covers a new window with the launch animation on iOS. macOS has no launch screen to continue, so its windows
+    /// Covers a new window with the launch animation on iOS, and takes the dot of the sign-in screen's wordmark over to
+    /// Semp's button when someone signs in later. macOS has no launch screen to continue, so its windows
     /// open on their content.
     @ViewBuilder
     func launchCover(over dock: SempDock) -> some View {
         #if os(iOS)
-        modifier(LaunchCover(dock: dock))
+        modifier(SignInDot(dock: dock)).modifier(LaunchCover(dock: dock))
         #else
         self
         #endif

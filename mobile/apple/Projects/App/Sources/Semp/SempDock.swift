@@ -50,8 +50,16 @@ final class SempDock: ObservableObject {
     @Published var isSceneActive = true
 
     // MARK: - Properties
+    /// The frame of Semp's button in the tab bar when the window was last read, in global coordinates, also while
+    /// something covers the button; nil when the window shows no such button.
+    private(set) var slot: CGRect?
+    /// How many readings in a row had `slot` where it is. A tab bar that has only just come is still being laid out.
+    private var slotReadings = 0
     /// The presentations whose panel asks the floating controls to step aside now.
     private var panelSources: Set<UUID> = []
+
+    /// The readings are a tenth of a second apart, but the first two of a new tab bar can come right after each other.
+    private static let settledReadings = 3
 
     // MARK: - Methods
     /// Records whether the presentation `source` shows a panel that asks the floating controls to step aside; the
@@ -64,8 +72,20 @@ final class SempDock: ObservableObject {
 
     /// Takes what the window shows now.
     func read(_ reading: SempDockReading) {
+        slotReadings = reading.slot == slot ? slotReadings + 1 : 1
+        slot = reading.slot
         let next = Self.state(for: reading)
         if next != state { state = next }
+    }
+
+    /// The frame of Semp's button once it stays where it is, for which the tab bar may still have to be laid out when
+    /// someone has only just been signed in; what is known of it when that takes longer than `limit`.
+    func settledSlot(atMost limit: Duration = .milliseconds(600)) async -> CGRect? {
+        let deadline = ContinuousClock.now + limit
+        while slot == nil || slotReadings < Self.settledReadings, ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return slot
     }
 
     /// The bubble's place for what the window shows.

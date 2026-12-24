@@ -60,6 +60,9 @@ public enum SempScreenFactory {
     }
 
     // MARK: - Bubble
+    /// The symbol of Semp's button, the same on the bubble and in the place it docks in.
+    public static let buttonSymbol = "circle.fill"
+
     /// The bubble, over the whole area it is placed in. `registry` holds the objects it can be dragged onto, `dock` is
     /// the place it is docked in (in global coordinates) or nil while it floats, `isInFront` says whether the scene
     /// is in the foreground with the chat closed, which is when requests that change the bubble's count are read
