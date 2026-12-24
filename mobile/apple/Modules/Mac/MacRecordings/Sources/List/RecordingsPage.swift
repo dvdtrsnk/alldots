@@ -108,9 +108,10 @@ private extension RecordingsPage {
                 Text("recorder.record", bundle: .module).foregroundStyle(.primary)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.glass)
         .disabled(center.take != nil)
         .accessibilityIdentifier(MacRecordingsIdentifiers.record)
+        .macApart()
     }
 
     @ViewBuilder

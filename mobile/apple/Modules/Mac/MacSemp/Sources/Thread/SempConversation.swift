@@ -160,21 +160,29 @@ private extension SempConversation {
         case .failure(let failure):
             SempFailureView(failure: failure) { store.send(.retry) }
         case .ready:
-            VStack(spacing: 0) {
-                if let notice = state.notice {
-                    SempNoticeBar(notice: notice, send: send).frame(maxWidth: SempStyle.conversationWidth)
+            timeline
+                .macPageBar {
+                    if let notice = state.notice {
+                        SempNoticeBar(notice: notice, send: send).frame(maxWidth: SempStyle.conversationWidth)
+                    }
                 }
-                timeline
-                VStack(spacing: 8) {
-                    if let failure = state.actionFailure { actionFailure(failure) }
-                    SempComposer(state: state, draft: $draft, focus: composerFocus, send: send, attach: attach)
-                        .overlay(alignment: .top) { SempToast(toast: toast).offset(y: -42) }
-                }
-                .frame(maxWidth: SempStyle.conversationWidth)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 14)
+                .macBottomBar { bottomBar }
+        }
+    }
+
+    var bottomBar: some View {
+        GlassEffectContainer(spacing: 0) {
+            VStack(spacing: MacMetrics.Spacing.small) {
+                if let failure = state.actionFailure { actionFailure(failure) }
+                SempComposer(state: state, draft: $draft, focus: composerFocus, send: send, attach: attach)
+                    .overlay(alignment: .top) {
+                        SempToast(toast: toast).offset(y: -MacMetrics.Glass.bar - MacMetrics.Spacing.small)
+                    }
             }
         }
+        .frame(maxWidth: SempStyle.conversationWidth)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
     }
 
     var timeline: some View {
@@ -194,12 +202,14 @@ private extension SempConversation {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentSize.height - geometry.visibleRect.maxY < 120
-            } action: { _, atEnd in isAtEnd = atEnd }
-            // A composer that grows or a window that shrinks does not cover the last message.
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, _ in
-                if isAtEnd { proxy.scrollTo(Self.end, anchor: .bottom) }
+            .macEdgeOnceScrolled()
+            .onScrollGeometryChange(for: SempTimelinePlace.self) { SempTimelinePlace($0) } action: { old, new in
+                if new.followsEnd(since: old, wasAtEnd: isAtEnd, isAnswering: isAnswering) {
+                    // The scroll view takes the new height of the bars only after this.
+                    Task { proxy.scrollTo(Self.end, anchor: .bottom) }
+                } else {
+                    isAtEnd = new.isAtEnd
+                }
             }
             .onChange(of: state.entries.last?.id) {
                 // Somebody who reads further up is not moved by an answer, only by a message of their own.
@@ -225,6 +235,12 @@ private extension SempConversation {
     }
 
     static var end: String { "semp.thread.end" }
+
+    /// Whether the last message is an answer that is still being made.
+    var isAnswering: Bool {
+        guard let last = state.entries.last, last.role == .assistant else { return false }
+        return last.replyPhase == .thinking || last.replyPhase == .working
+    }
 
     var entries: some View {
         let days = SempDays.starts(of: state.entries)
@@ -270,7 +286,7 @@ private extension SempConversation {
                 Text("semp.thread.loadOlder", bundle: .module)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .disabled(state.loadingOlder)
         .frame(maxWidth: .infinity)
         .padding(.bottom, 16)
@@ -280,15 +296,8 @@ private extension SempConversation {
     func toEnd(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "arrow.down")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 30, height: 30)
-                .background(MacColors.floating, in: Circle())
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.12)) }
-                .shadow(color: .black.opacity(0.12), radius: 5, y: 2)
-                .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .macButton(.glassIcon)
         .macHelp(Text("semp.thread.toEnd", bundle: .module))
         .padding(.bottom, 10)
         .accessibilityIdentifier(MacSempIdentifiers.toEnd)
@@ -333,7 +342,7 @@ private struct SempNoticeBar: View {
     }
 }
 
-/// A coloured bar with a message that can be put away.
+/// A bar with a message that can be put away; its symbol has the color of what it is about.
 private struct SempBar<Content: View>: View {
 
     // MARK: - Dependencies
@@ -344,27 +353,23 @@ private struct SempBar<Content: View>: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
+        MacFloatingBar {
             if let open {
                 Button(action: open) { message.contentShape(.rect) }.buttonStyle(.plain)
             } else {
                 message
             }
-            Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
-                .buttonStyle(.macIcon)
+            Button(action: close) { Image(systemName: "xmark") }
+                .macButton(.rowIcon)
                 .macHelp(Text("semp.notice.hide", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.barClose)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .sempCard(tint: color)
         .accessibilityElement(children: .contain)
     }
 
     private var message: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(color)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(color)
             VStack(alignment: .leading, spacing: 1) { content }.fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }

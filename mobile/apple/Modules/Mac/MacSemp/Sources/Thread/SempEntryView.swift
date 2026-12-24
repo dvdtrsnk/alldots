@@ -54,7 +54,10 @@ private extension SempEntryView {
                         .sempHug(maxWidth: 520)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
-                        .background(Color.primary.opacity(0.065), in: .rect(cornerRadius: 14))
+                        .background(
+                            Color.primary.opacity(MacMetrics.Fill.selected),
+                            in: .rect(cornerRadius: MacMetrics.Radius.large)
+                        )
                         .opacity(entry.delivery == .sending ? 0.55 : 1)
                 }
             }
@@ -72,12 +75,12 @@ private extension SempEntryView {
                 Button { send(.resolveUnsent(id: entry.id, retry: false)) } label: {
                     Text("semp.send.discard", bundle: .module)
                 }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
                 .accessibilityIdentifier(MacSempIdentifiers.discardSend)
                 Button { send(.resolveUnsent(id: entry.id, retry: true)) } label: {
                     Text("semp.send.retry", bundle: .module)
                 }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .accessibilityIdentifier(MacSempIdentifiers.retrySend)
             }
         }
@@ -145,10 +148,10 @@ private extension SempEntryView {
                 Button { send(.askAgain(messageId: entry.id, regenerate: false)) } label: {
                     Text("semp.reply.retry", bundle: .module)
                 }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .accessibilityIdentifier(MacSempIdentifiers.retryReply)
                 Button { send(.open(.status)) } label: { Text("semp.reply.details", bundle: .module) }
-                    .buttonStyle(.sempOutline)
+                    .macButton(.second())
                     .accessibilityIdentifier(MacSempIdentifiers.replyDetails)
             }
             .padding(.top, 4)
@@ -198,14 +201,14 @@ private extension SempEntryView {
         HStack(spacing: 0) {
             SempCopyButton(text: text, label: Text("semp.reply.copy", bundle: .module))
             ShareLink(item: text) { Image(systemName: "square.and.arrow.up") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("semp.reply.share", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.share)
             if entry.canRegenerate {
                 Button { send(.askAgain(messageId: entry.id, regenerate: true)) } label: {
                     Image(systemName: "arrow.clockwise")
                 }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("semp.reply.regenerate", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.regenerate)
             }
@@ -282,7 +285,7 @@ struct SempCopyButton: View {
         } label: {
             Image(systemName: showsCopied ? "checkmark" : "square.on.square")
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .macHelp(label)
         .accessibilityIdentifier(MacSempIdentifiers.copy)
         .task(id: copies) {

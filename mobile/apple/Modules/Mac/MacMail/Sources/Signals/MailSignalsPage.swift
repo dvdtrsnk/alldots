@@ -29,7 +29,7 @@ struct MailSignalsPage: View {
                     CollectionTitleHints.itemTitle(id: projectId) ?? mailText("mail.signals.project"),
                     destination: .project(id: projectId)
                 )
-            ], actions: { save })
+            ], status: { save }, actions: { EmptyView() }, menu: { EmptyView() })
             .macCommands([
                 MacCommand(
                     "mail.signals.save", title: mailText("mail.signals.save"), menu: .file, shortcut: MacShortcut("s"),
@@ -48,7 +48,7 @@ private extension MailSignalsPage {
 
     var save: some View {
         Button { store.sendKeeping(.save) } label: { Text("mail.signals.save", bundle: .module) }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(!state.canSave)
             .accessibilityIdentifier(MacMailIdentifiers.signalsSave)
     }
@@ -130,7 +130,7 @@ private struct MailSignalChip: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text(verbatim: text).font(MacTypography.body).lineLimit(1)
+            Text(verbatim: text).font(MacTypography.body)
             if let remove {
                 Button(action: remove) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                     .buttonStyle(.plain)
@@ -138,9 +138,7 @@ private struct MailSignalChip: View {
                     .macHelp(Text(verbatim: mailText("mail.signals.remove", text)))
             }
         }
-        .padding(.horizontal, 9)
-        .frame(height: 24)
-        .background(Color.secondary.opacity(0.12), in: .capsule)
+        .macChip()
         .help(detail ?? text)
     }
 }
@@ -156,12 +154,10 @@ private struct MailSignalInput: View {
     // MARK: - Body
     var body: some View {
         TextField(text: $text) { Text(field.placeholder, bundle: .module) }
-            .textFieldStyle(.plain)
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.large)
             .font(MacTypography.body)
-            .padding(.horizontal, 9)
             .frame(maxWidth: 340)
-            .frame(height: 28)
-            .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: MacMetrics.Radius.small))
             .onSubmit(add)
             .accessibilityIdentifier(MacMailIdentifiers.signalsInputPrefix + field.identifier)
     }

@@ -41,7 +41,7 @@ struct SempRunLine: View {
                         .rotationEffect(.degrees(chip.expanded ? 90 : 0))
                 }
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.leading, -6)
             .accessibilityValue(Text(chip.expanded ? "semp.run.expanded" : "semp.run.collapsed", bundle: .module))
             .accessibilityIdentifier(MacSempIdentifiers.runChipPrefix + chip.messageId)
@@ -87,7 +87,7 @@ private extension SempRunLine {
                 }
                 .foregroundStyle(Theme.Colors.appAccent)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.leading, -6)
             .accessibilityIdentifier(MacSempIdentifiers.wholeRun)
         }

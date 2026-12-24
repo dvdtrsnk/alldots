@@ -65,6 +65,7 @@ private extension InboxDayPicker {
         let isPicked = iso == day
         let isToday = calendar.isDateInToday(date)
         let isStrong = isPicked || isToday
+        let radius = MacMetrics.Radius.small
         let isInMonth = calendar.isDate(date, equalTo: cursor, toGranularity: .month)
         return Button { onPick(iso) } label: {
             Text(verbatim: "\(calendar.component(.day, from: date))")
@@ -72,8 +73,8 @@ private extension InboxDayPicker {
                 .monospacedDigit()
                 .foregroundStyle(color(isPicked: isPicked, isToday: isToday, isInMonth: isInMonth))
                 .frame(width: 30, height: 26)
-                .background(isPicked ? Theme.Colors.selection : .clear, in: .rect(cornerRadius: 6))
-                .macRow(isSelected: calendar.isDate(date, inSameDayAs: cursor) && !isPicked)
+                .background(isPicked ? MacColors.selection : .clear, in: .rect(cornerRadius: radius))
+                .macRow(isSelected: calendar.isDate(date, inSameDayAs: cursor) && !isPicked, radius: radius)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: date.formatted(date: .complete, time: .omitted)))
@@ -90,12 +91,12 @@ private extension InboxDayPicker {
         Button { onPick(IsoDay.string(from: calendar.date(byAdding: .day, value: days, to: .now) ?? .now)) } label: {
             Text(title, bundle: .module)
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
     }
 
     func turn(_ symbol: String, label: LocalizedStringKey, by months: Int) -> some View {
         Button { move(.month, by: months) } label: { Image(systemName: symbol) }
-            .buttonStyle(.macIcon)
+            .macButton(.rowIcon)
             .macHelp(Text(label, bundle: .module))
     }
 

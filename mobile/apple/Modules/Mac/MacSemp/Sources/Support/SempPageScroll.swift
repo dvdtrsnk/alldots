@@ -26,6 +26,7 @@ struct SempPageScroll<Content: View>: View {
                         Color.clear.contentShape(.rect).onTapGesture { NSApp.keyWindow?.makeFirstResponder(nil) }
                     }
             }
+            .macEdgeOnceScrolled()
             .onChange(of: cursor) { _, id in
                 if let id { withAnimation(MacMetrics.animation) { proxy.scrollTo(id) } }
             }

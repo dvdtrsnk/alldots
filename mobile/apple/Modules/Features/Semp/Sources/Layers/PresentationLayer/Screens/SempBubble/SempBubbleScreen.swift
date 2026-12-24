@@ -13,7 +13,6 @@ struct SempBubbleScreen: View {
     @StateObject private var viewModel: SempBubbleViewModel
     private let registry: DropTargetRegistry
     private let dock: CGRect?
-    private let zoom: Namespace.ID?
     private let isInFront: Bool
     private let open: () -> Void
     private let reportFrame: (CGRect) -> Void
@@ -32,15 +31,13 @@ struct SempBubbleScreen: View {
 
     // MARK: - Init
     /// `registry` holds the objects the bubble can be dragged onto; `dock` is the place it is docked in, in global
-    /// coordinates, or nil while it floats; `open` shows the chat; `zoom` is the namespace in which the bubble is the
-    /// source the chat zooms out of (`SempScreenFactory.bubbleTransitionID`); `isInFront` is whether the scene is in
+    /// coordinates, or nil while it floats; `open` shows the chat; `isInFront` is whether the scene is in
     /// the foreground with the chat closed, and the number of requests that wait is read again whenever it becomes
     /// true; `reportFrame` is told the bubble's frame in global coordinates whenever it changes.
     init(
         viewModel: @autoclosure @escaping () -> SempBubbleViewModel,
         registry: DropTargetRegistry,
         dock: CGRect?,
-        zoom: Namespace.ID?,
         isInFront: Bool,
         open: @escaping () -> Void,
         reportFrame: @escaping (CGRect) -> Void = { _ in }
@@ -48,7 +45,6 @@ struct SempBubbleScreen: View {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.registry = registry
         self.dock = dock
-        self.zoom = zoom
         self.isInFront = isInFront
         self.open = open
         self.reportFrame = reportFrame
@@ -63,7 +59,6 @@ struct SempBubbleScreen: View {
             ZStack(alignment: .topLeading) {
                 if let hover = drag.hover { highlight(hover.frame, origin: origin) }
                 if let dock, showsDockedGhost { dockedBacking(dock, origin: origin) }
-                chatSource.position(center)
                 GlassEffectContainer(spacing: SempBubblePlacement.diameter * 0.9) {
                     ZStack(alignment: .topLeading) {
                         if let dock, showsDockedGhost { dockedGhost(dock, origin: origin) }
@@ -127,18 +122,6 @@ private extension SempBubbleScreen {
             .glassEffect(.regular, in: Circle())
             .glassEffectID("dock", in: liquid)
             .position(home)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-
-    /// Where the chat zooms out of and back into. It is behind the bubble and not the bubble itself, because the zoom
-    /// starts in the middle of the screen when its source is in a glass container. It does the same when the source
-    /// draws nothing, so this one is just not seen.
-    var chatSource: some View {
-        Circle()
-            .fill(Color.primary.opacity(0.01))
-            .frame(width: diameter, height: diameter)
-            .zoomSource(SempScreenFactory.bubbleTransitionID, in: zoom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -343,24 +326,4 @@ private struct SempBubbleHover: Equatable {
 
     let frame: CGRect
     let target: SempTarget
-}
-
-// MARK: - Zoom source
-private extension View {
-
-    /// Makes the view the source a presentation zooms out of and back into, on iOS, where the zoom transition exists.
-    @ViewBuilder
-    func zoomSource(_ id: String, in namespace: Namespace.ID?) -> some View {
-        #if os(iOS)
-        if let namespace {
-            matchedTransitionSource(id: id, in: namespace) { source in
-                source.clipShape(RoundedRectangle(cornerRadius: SempBubblePlacement.diameter / 2))
-            }
-        } else {
-            self
-        }
-        #else
-        self
-        #endif
-    }
 }

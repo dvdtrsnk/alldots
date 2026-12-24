@@ -9,25 +9,48 @@ extension TasksPage {
     /// The three lists with the number of open tasks, and under them what narrows the list, each part removable.
     var toolbar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 2) {
-                ForEach(TasksTab.offered, id: \.self) { tab in
-                    TasksTabButton(tab: tab, isSelected: tab == shownTab) { select(tab) }
-                }
-                Spacer(minLength: 8)
-                if state.phase == .content {
-                    Text(verbatim: TasksWords.openCount(state.openCount))
-                        .font(MacTypography.caption)
-                        .foregroundStyle(.tertiary)
-                        .contentTransition(.numericText())
-                        .animation(motion, value: state.openCount)
-                        .accessibilityIdentifier(MacTasksIdentifiers.openCount)
-                }
+            // A narrow page has no room for the largest tabs beside the count.
+            ViewThatFits(in: .horizontal) {
+                tabsAndCount(.large)
+                tabsAndCount(.regular)
+                tabsAndCount(.small)
             }
             if state.filterActive { chips }
         }
         .padding(.top, 4)
         .padding(.bottom, 8)
+        // In line with the circles of the rows.
+        .padding(.horizontal, 10)
         .modifier(TasksColumn(isNarrow: isNarrow))
+        .padding(.trailing, gutter)
+    }
+
+    private func tabsAndCount(_ size: ControlSize) -> some View {
+        HStack(spacing: MacMetrics.Spacing.small) {
+            tabs.macSegments(size)
+            Spacer(minLength: 0)
+            if state.phase == .content {
+                Text(verbatim: TasksWords.openCount(state.openCount))
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentTransition(.numericText())
+                    .animation(motion, value: state.openCount)
+                    .accessibilityIdentifier(MacTasksIdentifiers.openCount)
+            }
+        }
+    }
+
+    private var tabs: some View {
+        Picker(selection: Binding(get: { shownTab }, set: select)) {
+            ForEach(TasksTab.offered, id: \.self) { tab in
+                Text(verbatim: tab.title)
+                    .accessibilityIdentifier(MacTasksIdentifiers.tabPrefix + tab.identifier)
+                    .tag(tab)
+            }
+        } label: {
+            Text("tasks.title", bundle: .module)
+        }
     }
 
     private var chips: some View {
@@ -59,7 +82,7 @@ extension TasksPage {
                 )
             }
             Button { narrow(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .accessibilityIdentifier(MacTasksIdentifiers.clearFilters)
         }
     }
@@ -70,8 +93,11 @@ extension TasksPage {
 
     // MARK: - Header
     @ViewBuilder var headerActions: some View {
-        if isSearching { searchField }
-        if !isSearching {
+        if isSearching {
+            Button { closeSearch() } label: { Image(systemName: "xmark") }
+                .macHelp(Text("tasks.search.close", bundle: .module))
+                .accessibilityIdentifier(MacTasksIdentifiers.searchClose)
+        } else {
             Button { openSearch() } label: { Image(systemName: "magnifyingglass") }
                 .macHelp(Text("tasks.search", bundle: .module))
                 .accessibilityIdentifier(MacTasksIdentifiers.search)
@@ -104,38 +130,21 @@ extension TasksPage {
         )
     }
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            WritingField(
-                text: $query,
-                placeholder: String(localized: "tasks.search", bundle: .module),
-                isFocused: $searchHasFocus,
-                keys: .init(
-                    onReturn: { searchHasFocus = false },
-                    onEscape: closeSearch,
-                    onArrow: { step in
-                        guard step > 0 else { return true }
-                        searchHasFocus = false
-                        cursor.select(rowIds.first)
-                        return true
-                    }
-                ),
-                identifier: MacTasksIdentifiers.searchField
-            )
-            Button { closeSearch() } label: {
-                Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(.tertiary)
-            }
-            .buttonStyle(.plain)
-            .macHelp(Text("tasks.search.close", bundle: .module))
-            .accessibilityIdentifier(MacTasksIdentifiers.searchClose)
+    /// Stands before the glass of the actions, where a button that closes it takes the place of the magnifying glass.
+    var searchField: some View {
+        MacSearchField(text: $query, prompt: String(localized: "tasks.search", bundle: .module)) {
+            searchHasFocus = false
         }
-        .padding(.horizontal, 8)
-        .frame(width: isNarrow ? 150 : 210, height: 26)
-        .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .focused($searchHasFocus)
+        .macInitialFocus($searchHasFocus)
+        .onExitCommand(perform: closeSearch)
+        .onKeyPress(.downArrow) {
+            searchHasFocus = false
+            cursor.select(rowIds.first)
+            return .handled
+        }
+        .accessibilityIdentifier(MacTasksIdentifiers.searchField)
+        .frame(width: isNarrow ? 150 : 210)
         .onChange(of: query) { _, text in store.send(.search(text)) }
     }
 
@@ -178,28 +187,6 @@ struct TasksColumn: ViewModifier {
     }
 }
 
-/// One of the lists over the page.
-private struct TasksTabButton: View {
-
-    let tab: TasksTab
-    let isSelected: Bool
-    let select: () -> Void
-
-    var body: some View {
-        Button(action: select) {
-            Text(verbatim: tab.title)
-                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                .foregroundStyle(isSelected ? Color.primary : .secondary)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .macRow(isSelected: isSelected)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier(MacTasksIdentifiers.tabPrefix + tab.identifier)
-    }
-}
-
 /// A part of the filter with a button that takes it away.
 private struct FilterChipButton<Icon: View>: View {
 
@@ -217,11 +204,8 @@ private struct FilterChipButton<Icon: View>: View {
                 if let detail { Text(verbatim: "· " + detail).foregroundStyle(.secondary) }
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
             }
-            .font(MacTypography.caption)
-            .padding(.horizontal, 8)
-            .frame(height: 22)
-            .background(Color.primary.opacity(0.05), in: .capsule)
-            .contentShape(.capsule)
+            .macChip()
+            .macRow(radius: 11)
         }
         .buttonStyle(.plain)
         .help(Text("tasks.chip.remove", bundle: .module))

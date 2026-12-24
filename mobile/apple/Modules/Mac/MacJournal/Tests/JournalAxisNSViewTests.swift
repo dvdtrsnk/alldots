@@ -9,6 +9,23 @@ final class JournalAxisNSViewTests: XCTestCase {
     // MARK: - Properties
     private let march = JournalSelection(kind: .month, start: "2026-03-01")
 
+    // MARK: - Colors
+    func testTheSelectedTodayIsReadableOnItsCapsuleInBothAppearances() throws {
+        let cell = JournalAxisCell(
+            kind: .day, start: "2026-12-21", year: 2026, quarter: 4, month: 12, day: 21, weekday: 1, onPath: true,
+            current: true, today: true
+        )
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            let face = JournalAxisCellFace()
+            appearance.performAsCurrentDrawingAppearance { face.configure(cell, animated: false) }
+            let string = try XCTUnwrap(face.text.string as? NSAttributedString)
+            let text = try XCTUnwrap(string.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
+            let capsule = try XCTUnwrap(face.pill.backgroundColor.flatMap(NSColor.init(cgColor:)))
+            XCTAssertGreaterThan(try contrast(of: text, on: capsule), 4.5, name.rawValue)
+        }
+    }
+
     // MARK: - Placing
     func testTheRowsRestWithTheSelectedPeriodInTheMiddle() {
         let axis = makeAxis(selection: march)
@@ -145,6 +162,21 @@ final class JournalAxisNSViewTests: XCTestCase {
             colors[start] = string.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
         }
         return colors
+    }
+
+    /// How far `text`, drawn over `back`, stands out from it, from 1 to 21.
+    private func contrast(of text: NSColor, on back: NSColor) throws -> CGFloat {
+        let back = try XCTUnwrap(back.usingColorSpace(.sRGB))
+        let text = try XCTUnwrap(text.usingColorSpace(.sRGB))
+        let drawn = try XCTUnwrap(back.blended(withFraction: text.alphaComponent, of: text.withAlphaComponent(1)))
+        let levels = [drawn, back].map { color in
+            [(color.redComponent, 0.2126), (color.greenComponent, 0.7152), (color.blueComponent, 0.0722)]
+                .reduce(CGFloat.zero) { sum, part in
+                    let level = part.0 <= 0.03928 ? part.0 / 12.92 : pow((part.0 + 0.055) / 1.055, 2.4)
+                    return sum + level * part.1
+                } + 0.05
+        }.sorted()
+        return levels[1] / levels[0]
     }
 
     /// The pointer over the row of years.

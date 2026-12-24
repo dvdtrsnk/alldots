@@ -18,7 +18,7 @@ struct AboutPage: View {
                 HStack(spacing: 16) {
                     AppIconImage(size: 72)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(verbatim: "Alldots").font(.system(size: 22, weight: .semibold))
+                        Text(verbatim: "Alldots").font(.title.weight(.semibold))
                         if let version = Self.version(Bundle.main.infoDictionary ?? [:]) {
                             Text(verbatim: version).foregroundStyle(.secondary).textSelection(.enabled)
                         }

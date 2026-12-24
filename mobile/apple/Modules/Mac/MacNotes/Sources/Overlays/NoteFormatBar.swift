@@ -77,13 +77,17 @@ final class NoteFormatBar: ObservableObject {
         let range = view.selectedRange()
         let start = view.caretRect(at: range.location)
         let end = view.caretRect(at: range.upperBound)
-        guard view.visibleRect.intersects(start.union(end).insetBy(dx: -1, dy: 0)) else { return dropPanel() }
+        let area = view.clearRect
+        guard area.intersects(start.union(end).insetBy(dx: -1, dy: 0)) else { return dropPanel() }
         let left = abs(start.midY - end.midY) < 2 ? start.minX : min(start.minX, end.minX)
-        let top = max(start.minY, view.visibleRect.minY)
+        let top = max(start.minY, area.minY)
         let panel = panel ?? NoteFloatingPanel(NoteFormatBarView(bar: self))
         self.panel = panel
         panel.show(
-            beside: NSRect(x: left - 8, y: top, width: 1, height: max(end.maxY - top, 1)), of: view, prefersAbove: true
+            beside: NSRect(x: left - 8, y: top, width: 1, height: max(end.maxY - top, 1)),
+            of: view,
+            within: area,
+            prefersAbove: true
         )
     }
 
@@ -117,7 +121,7 @@ struct NoteFormatBarView: View {
             }
         }
         .fixedSize()
-        .noteFloatingCard()
+        .macPanelGlass(.bar, in: shape)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacNotesIdentifiers.formatBar)
     }
@@ -126,18 +130,20 @@ struct NoteFormatBarView: View {
 // MARK: - Subviews
 private extension NoteFormatBarView {
 
+    /// A capsule around the tools, the corners of a panel while the colours are open under them.
+    var shape: AnyShape {
+        bar.palette == nil ? AnyShape(.capsule) : AnyShape(.rect(cornerRadius: MacMetrics.Radius.large))
+    }
+
     @ViewBuilder var tools: some View {
         Button { bar.showTypes() } label: {
             HStack(spacing: 4) {
                 Text(verbatim: bar.kind?.title ?? String(localized: "notes.type.mixed", bundle: .module))
                     .font(MacTypography.body)
-                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.down").imageScale(.small).foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 7)
-            .frame(height: 26)
-            .contentShape(.rect)
         }
-        .buttonStyle(NoteToolStyle())
+        .macButton(.quiet)
         .help(Text("notes.menu.turnInto", bundle: .module))
         .accessibilityIdentifier(MacNotesIdentifiers.format("type"))
         divider
@@ -149,7 +155,7 @@ private extension NoteFormatBarView {
         divider
         tool("notes.format.color", "color", isOn: bar.palette == .text) { toggle(.text) } label: {
             Text(verbatim: "A")
-                .font(.system(size: 14, weight: .semibold))
+                .fontWeight(.semibold)
                 .foregroundStyle(bar.format.color.map { Color(nsColor: $0.text) } ?? .primary)
                 .overlay(alignment: .bottom) {
                     Capsule()
@@ -195,48 +201,13 @@ private extension NoteFormatBarView {
         action: @escaping () -> Void,
         @ViewBuilder label: () -> some View
     ) -> some View {
-        Button(action: action) {
-            label()
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 28, height: 26)
-                .contentShape(.rect)
-        }
-        .buttonStyle(NoteToolStyle(isOn: isOn))
-        .help(shortcut.map { Text("\(Text(title, bundle: .module)) \($0)") } ?? Text(title, bundle: .module))
-        .accessibilityLabel(Text(title, bundle: .module))
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityIdentifier(MacNotesIdentifiers.format(name))
-    }
-}
-
-/// A tool of the bar: a soft fill under the pointer, the accent while it is on.
-private struct NoteToolStyle: ButtonStyle {
-
-    var isOn = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        NoteToolBody(isOn: isOn, isPressed: configuration.isPressed) { configuration.label }
-    }
-}
-
-private struct NoteToolBody<Label: View>: View {
-
-    let isOn: Bool
-    let isPressed: Bool
-    @ViewBuilder let label: Label
-    @State private var isHovering = false
-
-    var body: some View {
-        label
-            .foregroundStyle(isOn ? Theme.Colors.appAccent : .primary)
-            .background(fill, in: .rect(cornerRadius: 5))
-            .onHover { isHovering = $0 }
-    }
-
-    private var fill: Color {
-        if isPressed { return .primary.opacity(MacMetrics.Fill.pressed) }
-        if isOn { return Theme.Colors.appAccent.opacity(0.12) }
-        return .primary.opacity(isHovering ? MacMetrics.Fill.hover + 0.02 : 0)
+        Toggle(isOn: Binding { isOn } set: { _ in action() }, label: label)
+            .toggleStyle(.button)
+            .macButton(.icon)
+            .help(shortcut.map { Text("\(Text(title, bundle: .module)) \($0)") } ?? Text(title, bundle: .module))
+            .accessibilityLabel(Text(title, bundle: .module))
+            .accessibilityAddTraits(isOn ? .isSelected : [])
+            .accessibilityIdentifier(MacNotesIdentifiers.format(name))
     }
 }
 
@@ -261,15 +232,15 @@ private struct NotePaletteView: View {
         let current = palette == .text ? format.color : format.highlight
         return Button { onPick(color) } label: {
             Text(verbatim: "A")
-                .font(.system(size: 12, weight: .semibold))
+                .font(MacTypography.bodyStrong)
                 .foregroundStyle(palette == .text ? color.map { Color(nsColor: $0.text) } ?? .primary : .primary)
                 .frame(width: 24, height: 24)
                 .background(
                     palette == .highlight ? color.map { Color(nsColor: $0.highlight) } ?? .clear : .clear,
-                    in: .rect(cornerRadius: 5)
+                    in: .rect(cornerRadius: MacMetrics.Radius.small)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 5)
+                    RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
                         .strokeBorder(current == color ? Theme.Colors.appAccent : Color.primary.opacity(0.15),
                                       lineWidth: current == color ? 1.5 : 0.5)
                 }

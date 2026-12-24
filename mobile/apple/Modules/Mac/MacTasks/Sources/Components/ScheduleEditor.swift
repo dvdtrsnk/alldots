@@ -102,9 +102,9 @@ private extension ScheduleEditor {
     var timeRow: some View {
         HStack(spacing: 6) {
             PopoverSymbol(name: "clock")
-            Text("tasks.editor.time", bundle: .module)
+            Text("tasks.editor.time", bundle: .module).fixedSize()
             usualTimes
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             TimeField(
                 part: .start,
                 time: schedule.timeFrom,

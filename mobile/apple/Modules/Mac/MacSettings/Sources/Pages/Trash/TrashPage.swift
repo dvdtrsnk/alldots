@@ -50,40 +50,38 @@ struct TrashList: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            bar
-            content
-        }
-        .overlay(alignment: .bottom) { noticeView }
-        .animation(MacMetrics.animation, value: notice)
-        .observing(store) { effect in
-            switch effect {
-            case .restored(let restored, let refused, let databaseName):
-                notice = Notice(
-                    words: Self.notice(restored: restored, refused: refused, databaseName: databaseName)
-                )
+        content
+            .macPageBar { bar }
+            .overlay(alignment: .bottom) { noticeView }
+            .animation(MacMetrics.animation, value: notice)
+            .observing(store) { effect in
+                switch effect {
+                case .restored(let restored, let refused, let databaseName):
+                    notice = Notice(
+                        words: Self.notice(restored: restored, refused: refused, databaseName: databaseName)
+                    )
+                }
             }
-        }
-        .onChange(of: store.state, initial: true) { _, new in
-            if new.phase == .content { kept = new }
-        }
-        .onChange(of: selection.isEmpty) { _, isEmpty in hasSelection = !isEmpty }
-        .onDisappear { hasSelection = false }
-        .task(id: notice) {
-            guard notice != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
-            notice = nil
-        }
-        .settingsFailure("trash.failed", store.state.writeFailure) { store.send(.dismissFailure) }
-        .macCommands([
-            MacCommand(
-                "trash.restore", title: String(localized: "trash.restore", bundle: .module), menu: .edit,
-                shortcut: MacShortcut(MacShortcut.delete), isEnabled: !cursor.selected.isEmpty
-            ) {
-                restore(selection)
+            .onChange(of: store.state, initial: true) { _, new in
+                if new.phase == .content { kept = new }
             }
-        ])
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(MacSettingsIdentifiers.trash)
+            .onChange(of: selection.isEmpty) { _, isEmpty in hasSelection = !isEmpty }
+            .onDisappear { hasSelection = false }
+            .task(id: notice) {
+                guard notice != nil, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+                notice = nil
+            }
+            .settingsFailure("trash.failed", store.state.writeFailure) { store.send(.dismissFailure) }
+            .macCommands([
+                MacCommand(
+                    "trash.restore", title: String(localized: "trash.restore", bundle: .module), menu: .edit,
+                    shortcut: MacShortcut(MacShortcut.delete), isEnabled: !cursor.selected.isEmpty
+                ) {
+                    restore(selection)
+                }
+            ])
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacSettingsIdentifiers.trash)
     }
 }
 
@@ -118,9 +116,7 @@ private extension TrashList {
             } label: {
                 Text("trash.title", bundle: .module)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
+            .macSegments()
             .accessibilityIdentifier(MacSettingsIdentifiers.trashTab)
             Spacer(minLength: 0)
             if !selection.isEmpty {
@@ -128,6 +124,7 @@ private extension TrashList {
                     .font(MacTypography.caption)
                     .foregroundStyle(.secondary)
                 Button { restore(selection) } label: { Text("trash.restore", bundle: .module) }
+                    .macButton(.second())
                     .disabled(store.state.working)
                     .help("⌘⌫")
                     .accessibilityIdentifier(MacSettingsIdentifiers.trashRestoreSelected)
@@ -136,7 +133,9 @@ private extension TrashList {
         .frame(height: 28)
         .frame(maxWidth: Self.width)
         .padding(.horizontal, 20)
-        .padding(.vertical, 8)
+        // The header of the Settings window has this room already.
+        .padding(.top, placement == .window ? 0 : 8)
+        .padding(.bottom, 8)
     }
 
     func select(_ tab: TrashTab) {
@@ -186,6 +185,7 @@ private extension TrashList {
                 .padding(.bottom, 60)
                 .frame(maxWidth: .infinity)
             }
+            .macEdgeOnceScrolled()
             .onChange(of: cursor.current) { _, current in if let current { scroll.scrollTo(current) } }
         }
         .macListKeys(
@@ -218,16 +218,13 @@ private extension TrashList {
 
     @ViewBuilder var noticeView: some View {
         if let notice {
-            Label { Text(verbatim: notice.words) } icon: {
-                Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            MacFloatingBar {
+                Label { Text(verbatim: notice.words) } icon: {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                .font(MacTypography.bodyStrong)
             }
-            .font(MacTypography.bodyStrong)
-            .padding(.horizontal, 14)
-            .frame(height: 34)
-            .background(MacColors.floating, in: .capsule)
-            .overlay { Capsule().strokeBorder(MacColors.separator) }
-            .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
-            .padding(.bottom, 20)
+            .padding(16)
             .transition(.opacity)
             .accessibilityIdentifier(MacSettingsIdentifiers.trashNotice)
         }

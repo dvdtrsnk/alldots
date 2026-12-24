@@ -1118,13 +1118,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "zavřít"
+            "value" : "Zavřít"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "close"
+            "value" : "Close"
           }
         }
       }
@@ -1134,13 +1134,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "pohyb"
+            "value" : "Pohyb"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "move"
+            "value" : "Move"
           }
         }
       }
@@ -1150,13 +1150,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "v novém panelu"
+            "value" : "V novém panelu"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "in a new tab"
+            "value" : "New tab"
           }
         }
       }
@@ -1166,13 +1166,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "otevřít"
+            "value" : "Otevřít"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "open"
+            "value" : "Open"
           }
         }
       }
@@ -1182,13 +1182,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "druh"
+            "value" : "Druh"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "kind"
+            "value" : "Kind"
           }
         }
       }

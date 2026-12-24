@@ -5,7 +5,7 @@ extension View {
 
     /// Draws this view as a row the pointer can be over: a soft fill under the pointer and a stronger one while it is
     /// selected. The row is one click target from edge to edge.
-    public func macRow(isSelected: Bool = false, radius: CGFloat = MacMetrics.Radius.small) -> some View {
+    public func macRow(isSelected: Bool = false, radius: CGFloat = MacMetrics.Radius.row) -> some View {
         modifier(MacRowModifier(isSelected: isSelected, radius: radius))
     }
 
