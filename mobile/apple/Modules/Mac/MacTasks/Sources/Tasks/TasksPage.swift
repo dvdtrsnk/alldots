@@ -41,6 +41,7 @@ struct TasksPage: View {
     @State var gutter: CGFloat = 0
     @State var scroll = ScrollPosition()
     @State var viewport = TaskViewport()
+    @State var moves = TaskListScroll()
     @State var edgeScroll: Task<Void, Never>?
     /// The details that will follow the selection once it rests.
     @State var following: Task<Void, Never>?

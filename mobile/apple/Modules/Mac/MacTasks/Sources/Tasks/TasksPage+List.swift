@@ -28,6 +28,7 @@ extension TasksPage {
                 .measuresScrollBarGutter($gutter)
                 .coordinateSpace(.named(Self.contentSpace))
             }
+            .onScrollPhaseChange { _, phase in moves.changed(to: phase) }
             .scrollPosition($scroll)
             .onDisappear { edgeScroll?.cancel() }
             .macEdgeOnceScrolled()
@@ -54,7 +55,8 @@ extension TasksPage {
             ForEach(TaskListEntry.entries(of: groups)) { entry in
                 switch entry {
                 case .header(let group): header(group)
-                case .row(let row, let kind): rowView(row, in: kind)
+                case .row(let row, let kind):
+                    rowView(row, in: kind).modifier(TaskRowRestsInScroll(scroll: moves, drag: drag))
                 }
             }
         }

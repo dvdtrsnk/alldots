@@ -386,6 +386,8 @@ Semp's timeline decides "at the end" by the distance from `visibleRect.maxY` to 
 
 - At most about ten glass shapes in a window. A list of glass shapes is a defect.
 - Do not put glass into a view that is redrawn while it scrolls, and do not animate a blur or a tint.
+- Rows under the bars are drawn too, and every step of a scroll looks for the pointer in each row that is drawn. The
+  task list keeps the pointer from its rows while fingers move it (`TaskListScroll`).
 - `MacPagesView` changes the insets only when they differ: setting them lays the page out.
 - The page behind keeps its hidden hosting view; it gets the insets when it comes forward.
 
