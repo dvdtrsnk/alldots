@@ -44,6 +44,18 @@ This issue stays open, is blocked by the four and is approved again.
   - old: `sp-8051ea4e-ad98-44f3-8544-e1c09cdd8049`
   - new: `sp-8051ea4e-ad98-44f3-8544-e1c09cdd8049, sp-83e91358-c065-4491-b18f-ad3eeb56ccb3, sp-f8dbe102-1019-4e6f-b911-815286990e81, sp-bd29d3b4-2f76-4dd6-9bf9-092cd002a830, sp-204c9996-c237-40a4-9e9b-395049ed5881`
 
+## Audit
+
+Phase 5 of `define-behavior`: two independent auditors on `claude-opus-5-6`, one round, as the controller set it. Each finding was raised by one
+of them and checked against the code before the edit.
+
+- **Blocking**, sp-204c9996-c237-40a4-9e9b-395049ed5881: the projection of a queued change was to drop the item's `timeZone`. `updateFollowing` patches a series with its times and last day
+  only, so the day would have stayed in the event's zone with times in the tenant's. Now the projection converts as the server does, and a criterion covers
+  that edit.
+- **Advisory**, sp-bd29d3b4-2f76-4dd6-9bf9-092cd002a830: no criterion named the operator's step of the handover. Added.
+
+Both issues were approved again. No issue grew by more than 7 %.
+
 ## Actor
 
 `claude-delegated-by-david`, decided by `claude-opus-5-6` on 2026-12-24. The proofs are in

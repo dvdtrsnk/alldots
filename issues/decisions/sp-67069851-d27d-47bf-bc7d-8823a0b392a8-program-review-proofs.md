@@ -8,7 +8,7 @@ should do, so a fix turns the marked expectations around. An implementer takes o
 | Section | Issue | Result | With the repair tried in a copy |
 | --- | --- | --- | --- |
 | B1 | sp-83e91358-c065-4491-b18f-ad3eeb56ccb3 | 3 of 3 passed | the marked expectations fail (3 rows, 1 and 1 instead of 0); 79 of 79 tests of `spaceTaskAndEventSeriesRoutes`, `spaceTaskSeriesAssignees` and `taskOccurrenceRoutes` passed |
-| B3 | sp-f8dbe102-1019-4e6f-b911-815286990e81 | 2 of 2 passed | no proposal is made, so both fail at the marked expectation; 62 of 62 tests of `eventMergeProposals` passed. The refusal of an accept was not tried on its own |
+| B3 | sp-f8dbe102-1019-4e6f-b911-815286990e81 | 2 of 2 passed | no proposal is made, so both fail at the marked expectation; 62 of 62 tests of `eventMergeProposals` passed. With the proposals as before and the refusal alone, both accepts of the cases below end with 409 `notPairable` and change nothing, and the same 62 tests passed |
 | Zone | sp-204c9996-c237-40a4-9e9b-395049ed5881 | 1 of 1 passed | the server is right and stays; the repair is in the app and was not tried |
 
 What has no test here: the proxy's limit (sp-bd29d3b4-2f76-4dd6-9bf9-092cd002a830) follows from Caddy's documentation of the `path` matcher and was not run, because the host
