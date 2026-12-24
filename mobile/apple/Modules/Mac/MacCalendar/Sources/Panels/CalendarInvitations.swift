@@ -18,29 +18,34 @@ struct CalendarInvitations: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            Picker(selection: Binding(get: { state.tab }, set: { store.send(.showTab($0)) })) {
-                Text(verbatim: pendingWords).tag(InvitationsTab.pending)
-                Text("invitations.tab.answered", bundle: .module).tag(InvitationsTab.answered)
-            } label: {
-                Text("invitations.tabs", bundle: .module)
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(10)
-            .accessibilityIdentifier(MacCalendarIdentifiers.invitationTabs)
-            Divider()
-            content
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .macPageBar { tabs }
+            .scrollEdgeEffectStyle(.hard, for: .top)
+            .observing(store)
+            .alert(
+                Text("calendar.problem.title", bundle: .module),
+                isPresented: Binding(get: { state.problem }, set: { if !$0 { store.send(.dismissProblem) } }),
+                actions: { Button { } label: { Text("calendar.problem.dismiss", bundle: .module) } },
+                message: { Text(verbatim: state.problemFailure.macMessage) }
+            )
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacCalendarIdentifiers.invitations)
+    }
+
+    /// The widest the invitations get on a page.
+    private static let width: CGFloat = 520
+
+    private var tabs: some View {
+        Picker(selection: Binding(get: { state.tab }, set: { store.send(.showTab($0)) })) {
+            Text(verbatim: pendingWords).tag(InvitationsTab.pending)
+            Text("invitations.tab.answered", bundle: .module).tag(InvitationsTab.answered)
+        } label: {
+            Text("invitations.tabs", bundle: .module)
         }
-        .observing(store)
-        .alert(
-            Text("calendar.problem.title", bundle: .module),
-            isPresented: Binding(get: { state.problem }, set: { if !$0 { store.send(.dismissProblem) } }),
-            actions: { Button { } label: { Text("calendar.problem.dismiss", bundle: .module) } },
-            message: { Text(verbatim: state.problemFailure.macMessage) }
-        )
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(MacCalendarIdentifiers.invitations)
+        .macSegments(.regular, fills: true)
+        .padding(10)
+        .accessibilityIdentifier(MacCalendarIdentifiers.invitationTabs)
     }
 
     @ViewBuilder private var content: some View {
@@ -61,6 +66,8 @@ struct CalendarInvitations: View {
                     }
                 }
                 .padding(.vertical, 4)
+                .frame(maxWidth: Self.width)
+                .frame(maxWidth: .infinity)
             }
         }
     }
@@ -105,7 +112,7 @@ private struct CalendarInvitationRow: View {
                     Spacer(minLength: 4)
                     if let words = item.statusWords {
                         Text(verbatim: words)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(MacTypography.groupHeader)
                             .foregroundStyle(item.statusTint)
                     }
                 }
@@ -137,7 +144,7 @@ private struct CalendarInvitationRow: View {
 
     private func button(_ reply: InvitationReply, _ title: LocalizedStringKey, id: String) -> some View {
         Button { answer(reply) } label: { Text(title, bundle: .module).frame(maxWidth: .infinity) }
-            .buttonStyle(CalendarChoiceStyle(isChosen: false))
+            .macButton(.second())
             .accessibilityIdentifier(MacCalendarIdentifiers.invitationAnswer(id))
     }
 }

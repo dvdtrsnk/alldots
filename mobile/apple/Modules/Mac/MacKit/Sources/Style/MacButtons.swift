@@ -14,7 +14,8 @@ public enum MacButtonKind: Sendable {
     case quiet
     /// The one main button of a form or a popover, in the app's accent.
     case primary
-    /// A second action beside the primary one, or a button on a card. `tint` colours its label and its fill.
+    /// A second action beside the primary one, or a button on a card. `tint` colours its label and its fill. A `Toggle`
+    /// with `.toggleStyle(.button)` has the app's accent while it is on, which needs no `tint`: with one it is faint.
     case second(tint: Color? = nil)
     /// A small capsule for a `Menu` that changes a value, or for a `Toggle` with `.toggleStyle(.button)`.
     case chip(tint: Color? = nil)
@@ -52,8 +53,10 @@ private struct MacButtonModifier: ViewModifier {
                 .tint(Theme.Colors.appAccent)
         case .second(let tint):
             levels(content).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(tint)
+                .accentColor(Theme.Colors.appAccent)
         case .chip(let tint):
             levels(content).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
+                .accentColor(Theme.Colors.appAccent)
         case .glass:
             content.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large).tint(nil)
         case .glassIcon:

@@ -32,13 +32,16 @@ extension TasksPage {
     }
 
     private var tabs: some View {
-        MacSegmentTrack {
+        Picker(selection: Binding(get: { shownTab }, set: select)) {
             ForEach(TasksTab.allCases, id: \.self) { tab in
-                Button { select(tab) } label: { Text(verbatim: tab.title) }
-                    .buttonStyle(.macSegment(isSelected: tab == shownTab))
+                Text(verbatim: tab.title)
                     .accessibilityIdentifier(MacTasksIdentifiers.tabPrefix + tab.identifier)
+                    .tag(tab)
             }
+        } label: {
+            Text("tasks.title", bundle: .module)
         }
+        .macSegments()
     }
 
     private var chips: some View {
@@ -120,10 +123,11 @@ extension TasksPage {
 
     /// Stands before the glass of the actions, where a button that closes it takes the place of the magnifying glass.
     var searchField: some View {
-        MacSearchField(text: $query, prompt: Text("tasks.search", bundle: .module))
+        MacSearchField(text: $query, prompt: String(localized: "tasks.search", bundle: .module)) {
+            searchHasFocus = false
+        }
             .focused($searchHasFocus)
             .macInitialFocus($searchHasFocus)
-            .onSubmit { searchHasFocus = false }
             .onExitCommand(perform: closeSearch)
             .onKeyPress(.downArrow) {
                 searchHasFocus = false

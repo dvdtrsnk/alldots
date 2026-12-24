@@ -208,7 +208,17 @@ struct AttendanceAnswerBar: View {
     // MARK: - Body
     var body: some View {
         MacFloatingBar {
-            MacSegmentTrack { ForEach(AttendanceReply.allCases, id: \.self) { button($0) } }
+            // The answer that is being asked about is marked already; without a choice the mark goes back.
+            Picker(selection: Binding(get: { asking ?? attendance.answer }, set: answer)) {
+                ForEach(AttendanceReply.allCases, id: \.self) { reply in
+                    Text(verbatim: AttendanceFormatting.replyTitle(reply))
+                        .accessibilityIdentifier(MacTasksIdentifiers.answerPrefix + "\(reply)")
+                        .tag(AttendanceReply?.some(reply))
+                }
+            } label: {
+                EmptyView()
+            }
+            .macSegments()
         }
         .padding(16)
         .occurrenceChoice($asking, title: Text("details.attendance.scope", bundle: .module)) { reply, onlyOccurrence in
@@ -224,22 +234,8 @@ struct AttendanceAnswerBar: View {
         attendance.recurring ? nil : .answerAttendance(reply, onlyOccurrence: false)
     }
 
-    private func button(_ reply: AttendanceReply) -> some View {
-        let isMarked = attendance.answer == reply
-        return Button {
-            if let action = Self.immediateAction(for: reply, in: attendance) { send(action) } else { asking = reply }
-        } label: {
-            HStack(spacing: 5) {
-                if isMarked {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(Theme.Colors.appAccent)
-                }
-                Text(verbatim: AttendanceFormatting.replyTitle(reply))
-            }
-            .frame(minWidth: 72)
-        }
-        .buttonStyle(.macSegment(isSelected: isMarked))
-        .accessibilityIdentifier(MacTasksIdentifiers.answerPrefix + "\(reply)")
+    private func answer(_ reply: AttendanceReply?) {
+        guard let reply else { return }
+        if let action = Self.immediateAction(for: reply, in: attendance) { send(action) } else { asking = reply }
     }
 }

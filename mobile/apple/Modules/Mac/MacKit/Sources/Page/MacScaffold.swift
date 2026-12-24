@@ -10,8 +10,6 @@ public struct MacReadingPage<Content: View>: View {
     private let width: CGFloat
     private let content: Content
     @State private var paper = PaperScroll()
-    /// Whether a part of the content is under the bars.
-    @State private var isScrolled = false
     @Environment(\.macPagePlacement)
     private var placement
 
@@ -32,11 +30,7 @@ public struct MacReadingPage<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .paperScroll(paper)
-        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 1 }
-            action: { _, new in isScrolled = new }
-        // At rest the line under the bars would part the paper from itself; `.automatic` draws none. Hiding the effect
-        // does not take the line away.
-        .scrollEdgeEffectStyle(isScrolled ? .hard : .automatic, for: .top)
+        .macEdgeOnceScrolled()
         .background {
             // Inside another page the paper would start with an edge in the middle of it.
             if placement != .embedded { MacPaper(scroll: paper) }

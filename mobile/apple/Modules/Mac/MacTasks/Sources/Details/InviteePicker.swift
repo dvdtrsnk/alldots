@@ -73,13 +73,16 @@ private extension InviteePicker {
     var state: InviteePickerState { store.state }
 
     var field: some View {
-        MacSearchField(text: $query, prompt: Text("invitees.search", bundle: .module))
+        MacSearchField(text: $query, prompt: String(localized: "invitees.search", bundle: .module)) {
+            pickCurrent()
+            isFocused = true
+        }
             .onKeyPress(.return, phases: .down) { press in
                 guard press.modifiers.contains(.command) else { return .ignored }
                 store.send(.confirm)
                 return .handled
             }
-            .pickerKeys($isFocused, move: move, submit: pickCurrent)
+            .pickerKeys($isFocused, move: move)
             .accessibilityIdentifier(MacTasksIdentifiers.inviteesSearch)
             .padding(MacMetrics.Spacing.small)
     }

@@ -16,13 +16,11 @@ struct JournalFoldHeader: View {
     let isOpen: Bool
     let identifier: String
     let onToggle: () -> Void
-    @Environment(\.accessibilityReduceMotion)
-    private var reduceMotion
 
     // MARK: - Body
     var body: some View {
         Button {
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.22)) { onToggle() }
+            withAnimation(MacMetrics.animation) { onToggle() }
         } label: {
             HStack(spacing: MacMetrics.Spacing.small) {
                 chevron
@@ -69,12 +67,12 @@ struct JournalCount: View {
 
     var body: some View {
         Text(verbatim: String(count))
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(MacTypography.groupHeader)
             .monospacedDigit()
             .foregroundStyle(.secondary)
             .padding(.horizontal, 7)
             .padding(.vertical, 1.5)
-            .background(Color.primary.opacity(0.07), in: .capsule)
+            .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .capsule)
             .contentTransition(.numericText())
     }
 }

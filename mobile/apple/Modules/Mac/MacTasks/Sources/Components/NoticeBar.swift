@@ -25,7 +25,7 @@ struct NoticeBar: View {
                 .help(text)
                 .accessibilityIdentifier(textIdentifier)
             Button(action: run) { action.fontWeight(.semibold).foregroundStyle(Theme.Colors.appAccent) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .accessibilityIdentifier(actionIdentifier)
         }
         .frame(maxWidth: 520)

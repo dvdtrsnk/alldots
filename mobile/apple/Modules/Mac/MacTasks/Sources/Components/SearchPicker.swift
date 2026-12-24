@@ -40,8 +40,11 @@ struct SearchPicker<Item: Identifiable, Label: View>: View {
 private extension SearchPicker {
 
     var field: some View {
-        MacSearchField(text: $search, prompt: Text(verbatim: prompt))
-            .pickerKeys($isFocused, move: move, submit: pickCurrent)
+        MacSearchField(text: $search, prompt: prompt) {
+            pickCurrent()
+            isFocused = true
+        }
+            .pickerKeys($isFocused, move: move)
             .accessibilityIdentifier(fieldIdentifier)
             .padding(MacMetrics.Spacing.small)
     }
@@ -97,13 +100,9 @@ private extension SearchPicker {
 // MARK: - Keys
 extension View {
 
-    /// The keys of a field over a list to pick from: it has the keyboard from the start and keeps it, the arrows `move`
-    /// over the rows by one and Return calls `submit`.
-    func pickerKeys(
-        _ isFocused: FocusState<Bool>.Binding,
-        move: @escaping (Int) -> Void,
-        submit: @escaping () -> Void
-    ) -> some View {
+    /// The keys of a field over a list to pick from: it has the keyboard from the start, and the arrows `move` over the
+    /// rows by one.
+    func pickerKeys(_ isFocused: FocusState<Bool>.Binding, move: @escaping (Int) -> Void) -> some View {
         focused(isFocused)
             .macInitialFocus(isFocused)
             .onKeyPress(.upArrow) {
@@ -113,10 +112,6 @@ extension View {
             .onKeyPress(.downArrow) {
                 move(1)
                 return .handled
-            }
-            .onSubmit {
-                submit()
-                isFocused.wrappedValue = true
             }
     }
 }

@@ -233,8 +233,8 @@ public struct MacSearchField: View {
 
 // Style/MacSegments.swift
 extension View {
-    /// Draws a `Picker` as the system's segments, as wide as its texts.
-    public func macSegments(_ size: ControlSize = .large) -> some View
+    /// Draws a `Picker` as the system's segments, as wide as its words or as its place.
+    public func macSegments(_ size: ControlSize = .large, fills: Bool = false) -> some View
 }
 
 // Style/MacButtons.swift
@@ -266,7 +266,8 @@ Rules for them:
   close, open, back and step buttons are a group at the leading edge.
 - `actions` holds buttons with symbols. An action with text stands among them, in its order, as
   `.macButton(.glass).macApart()`. A state such as "Saving" goes into the optional `status:` slot of `macPage`, which
-  stands before the group as plain content. A header has at most three glass shapes.
+  stands before the group as plain content. "Today" between its two arrows is `.macButton(.quiet)` in the group, as the
+  three read as one control. A header has at most three glass shapes.
 - `macButton` stands on the button, the menu or the toggle, or on what holds several. It is a modifier and not a
   `ButtonStyle`, because a `Menu` ignores a style that is not the system's own. It sets no label style.
 
@@ -276,8 +277,8 @@ Rules for them:
   | `.rowIcon` | `.accessoryBar`, circle | 24 | a symbol in a row or a tab |
   | `.quiet` | `.accessoryBar`, capsule | 24 | a text action; with a `Toggle` in `.toggleStyle(.button)` a search scope |
   | `.primary` | `.borderedProminent`, accent | 28 | the one primary action |
-  | `.second(tint:)` | `.bordered` | 28 | a second action beside it, or a button on a card |
-  | `.chip(tint:)` | `.bordered`, small | 20 | a `Menu` that changes a value, a day toggle |
+  | `.second(tint:)` | `.bordered` | 28 | a second action beside it, a button on a card, or a `Toggle` that is on in the accent |
+  | `.chip(tint:)` | `.bordered`, small | 20 | a `Menu` that changes a value |
   | `.glass`, `.glassIcon` | `.glass`, capsule or circle | 28 | a button that floats alone over a page |
 
 - A popover on a button is a `macPopover`: a raw `.popover` hands the button's style, size and tint on to its content.
@@ -349,7 +350,7 @@ tokens.
 | Habits | cards and titles take the tokens | `habitCard()` | the marks and their colours |
 | Notes | the format bar and the slash menu are `.bar` and `.panel` glass in their panels; the bar stays below the page header | `noteFloatingCard`, `NoteToolStyle`'s fills | the editor, selection, keys, block handles |
 | Mail | the list's header is a `macPageBar` of its column; the folder drawer is `.sidebar` glass without a dark scrim; the compose window keeps clear of its own bottom bar | `MailOutlineButtonStyle`, `MailNotice`, chip fills, the material of suggestions | columns, row mouse, web views and the colours of mail bodies |
-| Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` with a hairline, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
+| Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` without its rim, with a hairline while text is under it, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
 | Semp | the composer is `.bar` glass, radius 22, in a `macBottomBar`; the jump button is a `.control` circle; the toast a `MacFloatingBar` | `sempCard`, `SempOutlineButtonStyle`, literal radii | the timeline's anchoring, the chat column, approvals |
 | Settings | see The window; the trash notice is a `MacFloatingBar`; the sign-in card is `macCard(radius: Radius.palette)` | own primary button, usage chips, the gradient | forms, sheets, order |
 | Sleep | cards and titles take the tokens | `sleepCard` | the dial and its colours |

@@ -124,6 +124,7 @@ struct CalendarEventOptions: View {
             }
             .labelsHidden()
             .buttonStyle(.borderless)
+            .tint(.primary)
             .fixedSize()
             .accessibilityIdentifier(MacCalendarIdentifiers.editorRepeatEnd)
             if let end = state.seriesEnd {
@@ -276,15 +277,16 @@ struct CalendarProjectPicker: View {
     // MARK: - Body
     var body: some View {
         VStack(spacing: 0) {
-            TextField(text: Binding(get: { state.projectSearch }, set: { send(.searchProjects($0)) })) {
-                Text("details.project.search", bundle: .module)
-            }
-            .textFieldStyle(.plain)
+            MacSearchField(
+                text: Binding(get: { state.projectSearch }, set: { send(.searchProjects($0)) }),
+                prompt: String(localized: "details.project.search", bundle: .module),
+                onSubmit: chooseFirst
+            )
             .focused($isSearching)
             .macInitialFocus($isSearching)
-            .onSubmit(chooseFirst)
-            .padding(10)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacCalendarIdentifiers.projectSearch)
+            .padding(10)
             Divider()
             switch state.choices {
             case .idle, .loading: MacStatusView(.loading).frame(height: 120)
