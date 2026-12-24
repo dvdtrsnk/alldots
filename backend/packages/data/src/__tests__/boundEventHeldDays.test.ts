@@ -5,15 +5,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { z } from "zod";
 import { CalendarSyncEventConflictError, type RemoteEvent } from "../calendar/sync/adapter.js";
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
+import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import { FakeCalendarProvider, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import {
+  CALDAV_SERIES_ID,
   calendarResource,
   linesOf,
   movedDay,
+  startCalDavSeries,
   syncedCalDavSeries,
   veventsOf,
   WEEKLY,
@@ -57,7 +60,7 @@ type Series = Awaited<ReturnType<typeof syncedCalDavSeries>>;
 let admin: Pool;
 let pool: Pool;
 let worlds: ReturnType<typeof boundEventWorlds>;
-let calDav: Series | null = null;
+let calDav: Pick<Series, "close"> | null = null;
 beforeAll(async () => {
   admin = getTestPool();
   await resetDatabase(admin);
@@ -320,34 +323,45 @@ describe("a day changed in a copy on a CalDAV server", () => {
   });
 
   it("is not written over unseen when the member left before its merge and changes it here and there", async () => {
-    const { s, put, dayAtServer } = await mergedAtServer(true);
-    const { a, space } = s.bound;
-    put(OWN, movedDay(DAY, "DESCRIPTION:Dentist"));
-    await s.pass();
-    const id = await s.open(DAY);
-    s.server.deleteResource("work", "weekly.ics");
-    await s.pass();
-    await s.edit(id, { name: "Retro" });
-    await s.pass();
-    expect(await s.worlds.exceptionStates(a)).toMatchObject([{ spaceEventId: id, own: false }]);
+    const provider = await startCalDavSeries();
+    calDav = provider;
+    const { adapters } = provider;
+    const world = await worlds.newWorld({ bRole: "viewer" });
+    const { a, b, owner, space } = world;
+    await worlds.writeThrough(world, a, true);
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, { icalUid: CALDAV_SERIES_ID }));
+    const accountItemId = await syncAccountCalendars(pool, b.tenantId, b.userId, { registry: () => adapters });
+    const pass = () =>
+      runInTenant(b.tenantId, () => handleCalendarAccountSyncTask(pool, { accountItemId }, { adapters }));
+    provider.put(WEEKLY, movedDay(DAY, "DESCRIPTION:Dentist"));
+    await pass();
+    const { item } = await worlds.openOccurrence(world, owner, seriesId, DAY);
     await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
-    await s.pass();
+    await makeEditor(world);
+    await worlds.writeThrough(world, b, true);
+    await worlds.edit(world, owner, item.id, { name: "Retro" });
+    await pass();
+    expect(await worlds.exceptionVersions(b)).toMatchObject([{ awaitsMerge: true }]);
+    await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+    await pass();
 
     const { rows } = await admin.query(
       `SELECT id, database_id AS "databaseId" FROM items
         WHERE tenant_id = $1 AND deleted_at IS NULL AND properties->>'recurrenceId' IS NOT NULL`,
-      [a.tenantId],
+      [b.tenantId],
     );
     const { id: itemId, databaseId } = z.object({ id: z.string(), databaseId: z.string() }).parse(rows[0]);
-    put(OWN, [...movedDay(DAY, "DESCRIPTION:Dentist").filter((line) => !line.startsWith("DT")), ...AT_FIVE]);
-    const push = await runInTenant(a.tenantId, async () => {
+    provider.put(WEEKLY, [...movedDay(DAY).filter((line) => !line.startsWith("DT")), ...AT_FIVE]);
+    const push = await runInTenant(b.tenantId, async () => {
       const change = { databaseId, itemId, propertiesPatch: { name: "Mine" } };
-      await createChokePoint(pool).updateItem(change, a.userId, a.userId, { writerKind: "user" });
-      return handleCalendarEventPushTask(pool, { eventItemId: itemId }, { adapters: s.adapters });
+      await createChokePoint(pool).updateItem(change, b.userId, b.userId, { writerKind: "user" });
+      return handleCalendarEventPushTask(pool, { eventItemId: itemId }, { adapters });
     });
 
     expect(push.kind).toBe("merged");
-    expect(dayAtServer()).toEqual(expect.arrayContaining(["SUMMARY:Mine", AT_FIVE[0]]));
+    expect(linesOf(provider.day(DAY), "SUMMARY", "DTSTART")).toEqual(
+      expect.arrayContaining(["SUMMARY:Mine", AT_FIVE[0]]),
+    );
   });
 });
 
