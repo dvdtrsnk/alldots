@@ -19,12 +19,12 @@ step. Is that so, and does the list leave out anything else? Read against the im
    hand holds `triggeredByUserId`. The sync of an MCP server that an owner copies to the space (`mcpServerSync`) holds
    `actingUserId`.
    - *Leave them out, since they are rare.* Rejected: the Task asks for every place. The owner, for example, can hand the space
-     over and delete their account while the job waits or, after a failure, before it is pruned. A sync that runs after the
-     purge also writes the id into the access log that the purge cleared.
+     over and delete their account while the job waits or, after a failure, before it is pruned.
    - *Cancel or rewrite the jobs in the purge.* Rejected: it would be new behavior in a change that corrects a list, the same
      holds for the other jobs in the list, and the id leads to nobody.
-   - *Name both, with what a late sync writes.* Chosen. A late run of a heartbeat writes no id: in a space its
-     actor is the owner.
+   - *Name both.* Chosen. Neither writes the id when it runs only after the purge. The actor of a heartbeat in a space is the
+     owner. The sync finds no connection and no credential: the owner who copied the server can be purged from the space only
+     after handing it over, and the handover removes both from every MCP server of the space.
 3. Text that a member or an agent wrote:
    - *Leave it unsaid.* Rejected: an agent reads the ids in `assignees` and may repeat one in its result, so a list of "every
      place" would not be true.
@@ -73,10 +73,9 @@ New:
    (`views.config`); the values of a `member` property that was deleted before the purge, which stay in `items.properties`;
    and a queued job of the space that names the member (calendar pairing and reply, badge refresh, push dismissal, the run of
    a heartbeat that a member started, the sync of an MCP server copied to the space), until it has run or, once its attempts
-   are used up, is pruned; such a sync that runs only after the purge writes the id into `credential_access_log.actor_id`
-   once more. Beside the list it says that text which a member or an agent wrote, a run's task and result included, is
-   content and stays as written. The paragraph **Assignment.** says that the notification's `payload` holds `assignerUserId`
-   and that the purge of that account deletes it. The paragraph on `member` properties in
+   are used up, is pruned. Beside the list it says that text which a member or an agent wrote, a run's task and result
+   included, is content and stays as written. The paragraph **Assignment.** says that the notification's `payload` holds
+   `assignerUserId` and that the purge of that account deletes it. The paragraph on `member` properties in
    `docs/architecture/data-model-and-writes.md` says that the purge does not reach the values of a deleted property. The
    comments in `spaceMemberErasure.ts` and above "are each classified" in `spaceDeletion.test.ts` say the same as the
    document.
