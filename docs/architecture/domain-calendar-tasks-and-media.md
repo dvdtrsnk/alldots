@@ -965,8 +965,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `sourceOfTruth` binding the change was made under, `desired_revision`, `status`, `attempts`, a lease) in the write's
     transaction and queues `calendarBoundEventPush` (key `calendar-bound-event-push:<item id>`). A later change replaces
     the operation and the binding, but not that the change is the restore of an occurrence (`restoredDay`) or waits for
-    a pass (`seriesChanged`, `seriesRead`), which a later change of the item keeps, and so does the intent a move of the
-    source records under the new binding. With `privateDetails`, a change of
+    a pass (`seriesChanged`, `seriesRead`, `seriesHidden`), which a later change of the item keeps, and so does the intent
+    a move of the source records under the new binding. With `privateDetails`, a change of
     only `description` or `url` records nothing: they are the member's private note and never leave the space. A change
     that no `sourceOfTruth` binding admits, because the Event has none or because a handover committed after the guard's
     check gave it to a member who does not admit the write, records nothing, except that a trash is recorded with no
@@ -1009,16 +1009,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     replaces it without a notification when it runs after the access came back and before the next pass, with the
     provider's ETag still the stored one, or when the provider accepts it while it hides the details.
   - While the state has the mark (*Adapters*), a push that writes the Event's content or a day of the series reads the
-    provider's version first, also when it has an ETag; one that deletes the Event does not. Details that are visible
-    by then make it another version, also with the stored ETag: a push of the Event's own content merges with them by
-    the rule of *The binding's sync*, and a push of one day of a series writes nothing and waits for the next pass. A
-    push that takes a day off a series waits for one also while its state has the mark and no rule, because what the
-    provider has of the series is not known; that wait is no attempt, and only the first one queues a pass. While the
-    provider still hides the details, the push takes the schedule it shows and writes nothing over what it hides
-    (`refuseHiddenWrite`): when anything of the Event's content is left to send, or the push would make a new exception
-    of the series, the attempt fails as a write the provider refused does, and the push ends `failed` with the change
-    kept here. Taking a day off a series whose rule is known is sent, with no other change of the series. No push ends
-    the mark by what it sends.
+    provider's version first, also when it has an ETag; one that deletes the Event does not. Details that are visible by
+    then make it another version, also with the stored ETag: a push of the Event's own content merges with them by the
+    rule of *The binding's sync*, and a push of one day of a series writes nothing and waits for the next pass. A push
+    that takes a day off a series waits for one also while its state has the mark and no rule, because what the provider
+    has of the series is not known; that wait (`seriesHidden`) is no attempt, and only the first one of the change
+    queues a pass. While the provider still hides the details, the push takes the schedule it shows and writes nothing
+    over what it hides (`refuseHiddenWrite`): when anything of the Event's content is left to send, or the push would
+    make a new exception of the series, the attempt fails as a write the provider refused does, and the push ends
+    `failed` with the change kept here. Taking a day off a series whose rule is known is sent, with no other change of
+    the series. No push ends the mark by what it sends.
   - A remote that was deleted meanwhile: when a pass gave the binding another remote event (*Pairing at the sync*), the
     job is queued again and writes to that one, or deletes it when the Event is in the trash. For an exception the job
     reads the provider's series around its day. A series that still has the day sets the exception back to it, unless
@@ -1093,9 +1093,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       A push that read the series before that is run again.
     - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
       change is told as lost with the series' version.
-    - A write the provider refuses because its series, or that day of it, changed there, and one that meets details
-      of the series nobody had seen, waits as `seriesChanged` for a pass, with the limit and the new count per version
-      of the series a personal day has (*Write-back*). A series without a stored ETag is read first and compared, for
+    - A write the provider refuses because its series, or that day of it, changed there, and one whose read shows
+      details of the series nobody had seen, waits as `seriesChanged` for a pass, with the limit and the new count per
+      version of the series a personal day has (*Write-back*). While the provider still hides them, the rule on states
+      with the mark holds (above). A series without a stored ETag is read first and compared, for
       its write is not conditional. A change of a day the provider no longer has waits the same way for one pass,
       which may take the day off here too, and is `failed` when that did not.
     - The change of an item that names no `occurrenceDate` waits as `seriesChanged` too: a pass may still bring the
@@ -1231,17 +1232,18 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   any change; for a bound Event whose state has the mark, *The binding's sync* says which of them are one. A push while
   the stored version has the mark reads the provider's version first (*Writing a bound Event through*): that of a
   personal Event merges it as after a refused write, and that of one day of a personal series waits as `seriesChanged`
-  when the details are visible by then or the series changed, and a trashed day also while no rule is known. While the
-  provider hides the details, a push of such an Event is refused by the same rule as a bound one's. A move that would
-  delete such an Event at the provider, to make it anew in another calendar or because the new calendar is no account's,
-  is `failed` (`unsupported`).
+  when the details are visible by then or the series changed, and a trashed day as `seriesHidden` while no rule is
+  known, with no attempt counted. While the provider hides the details, a push of such an Event is refused by the same
+  rule as a bound one's. A move that would delete such an Event at the provider, to make it anew in another calendar or
+  because the new calendar is no account's, is `failed` (`unsupported`).
   Limits: CalDAV marks nothing, because no server documents what it shows of another person's private event.
   Microsoft's roles that hide the details of events that are not private are not recognized, since the calendar does not
   name the member's role. A `reader` who is a guest of a private Google event may be shown its details, which are
   treated as hidden. A day excluded at the provider while the series' rule is hidden stays on here until a pass or a push
   reads the series with its rule. The other limits are named with the rules of a bound Event; that of a push over a
   detail changed while it was hidden, and that of an exception deleted while nobody has seen its series' rule, hold for a
-  personal Event too.
+  personal Event too. A change of the guests of a hidden Event is not refused: the adapters send back the guest list as
+  they read it, and a hidden answer has none.
 - **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
   reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph

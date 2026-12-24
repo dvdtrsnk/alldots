@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { z } from "zod";
 import { CalendarSyncReauthorizationRequiredError, type RemoteEventFields } from "../calendar/sync/adapter.js";
 import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
-import { SERIES_CHANGED_PUSH_CODE } from "../calendar/sync/eventPushStore.js";
+import { SERIES_CHANGED_PUSH_CODE, SERIES_HIDDEN_PUSH_CODE } from "../calendar/sync/eventPushStore.js";
 import { withTransaction } from "../db/pool.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import {
@@ -1468,7 +1468,7 @@ describe("the details of a copy first seen hidden, once they are seen after the 
         await worlds.trash(world, world.b, occurrence.id);
         const push = () => worlds.push(world, world.b, occurrence.id);
 
-        const WAITS = { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+        const WAITS = { kind: "waiting", code: SERIES_HIDDEN_PUSH_CODE };
         await takeSyncJob(world);
 
         expect(await push()).toEqual(WAITS);
@@ -1513,21 +1513,28 @@ describe("the details of a copy first seen hidden, once they are seen after the 
       expect(world.b.fake.events("work").map(({ remoteId }) => remoteId)).not.toContain("copy");
     });
 
-    it("are awaited by a trashed day with one queued pass, also while a change of the series waits", async () => {
-      const { world, seriesId } = await hiddenSource();
-      const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
-      await worlds.edit(world, world.b, seriesId, { name: "Ours" });
-      await worlds.trash(world, world.b, occurrence.id);
-      await takeSyncJob(world);
+    it.each([{ restored: false }, { restored: true }])(
+      "are awaited by a trashed day with one queued pass while a change of the series waits; restored between: $restored",
+      async ({ restored }) => {
+        const { world, seriesId } = await hiddenSource();
+        const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+        await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+        await worlds.trash(world, world.b, occurrence.id);
+        if (restored) {
+          await worlds.restore(world, world.b, occurrence.id);
+          await worlds.trash(world, world.b, occurrence.id);
+        }
+        await takeSyncJob(world);
 
-      const queued: (number | null)[] = [];
-      for (let wait = 0; wait < 3; wait += 1) {
-        expect(await worlds.push(world, world.b, occurrence.id)).toMatchObject({ kind: "waiting" });
-        queued.push(await takeSyncJob(world));
-        await worlds.pass(world.b);
-      }
-      expect(queued).toEqual([1, 0, 0]);
-    });
+        const queued: (number | null)[] = [];
+        for (let wait = 0; wait < 3; wait += 1) {
+          expect(await worlds.push(world, world.b, occurrence.id)).toMatchObject({ kind: "waiting" });
+          queued.push(await takeSyncJob(world));
+          await worlds.pass(world.b);
+        }
+        expect(queued).toEqual([1, 0, 0]);
+      },
+    );
 
     it("are those of the new copy where the space has them from it, so its next change is told as any other", async () => {
       const { world, seriesId } = await hiddenSource();

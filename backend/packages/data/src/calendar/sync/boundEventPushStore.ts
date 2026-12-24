@@ -13,6 +13,7 @@ import {
   RESTORED_DAY_PUSH_CODES,
   RESTORED_DAY_REFUSED_PUSH_CODE,
   SERIES_CHANGED_PUSH_CODE,
+  SERIES_HIDDEN_PUSH_CODE,
   SERIES_READ_PUSH_CODE,
   SERIES_WAITING_PUSH_CODES,
 } from "./eventPushStore.js";
@@ -83,7 +84,7 @@ export async function recordBoundEventPushIntent(
                        THEN bound_event_push_state.attempts ELSE 0 END,
        last_error_code = CASE
          WHEN $5 THEN $6
-         WHEN bound_event_push_state.status = 'pending' AND bound_event_push_state.last_error_code = $8
+         WHEN bound_event_push_state.status = 'pending' AND bound_event_push_state.last_error_code = ANY($8::text[])
               AND bound_event_push_state.source_binding_id IS DISTINCT FROM EXCLUDED.source_binding_id THEN $9
          WHEN bound_event_push_state.status = 'pending'
               AND ($4 OR bound_event_push_state.last_error_code = ANY($7::text[]))
@@ -102,7 +103,7 @@ export async function recordBoundEventPushIntent(
       restoresDay,
       RESTORED_DAY_PUSH_CODE,
       SERIES_WAITING_PUSH_CODES,
-      SERIES_READ_PUSH_CODE,
+      [SERIES_READ_PUSH_CODE, SERIES_HIDDEN_PUSH_CODE],
       SERIES_CHANGED_PUSH_CODE,
     ],
   );
@@ -482,7 +483,7 @@ export async function recordBoundEventPushWait(
   client: Queryable,
   eventItemId: string,
   desiredRevision: number,
-  code: typeof MEMBER_SUSPENDED_PUSH_CODE | typeof REMOTE_GONE_PUSH_CODE | typeof SERIES_CHANGED_PUSH_CODE,
+  code: typeof MEMBER_SUSPENDED_PUSH_CODE | typeof REMOTE_GONE_PUSH_CODE,
 ): Promise<boolean> {
   const result = await client.query(
     `UPDATE bound_event_push_state
@@ -490,6 +491,23 @@ export async function recordBoundEventPushWait(
             updated_at = CASE WHEN last_error_code = $5 THEN updated_at ELSE now() END
       WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'`,
     [eventItemId, desiredRevision, code, SERIES_WAITING_PUSH_CODES, SERIES_CHANGED_PUSH_CODE],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+/**
+ * Leaves `desiredRevision`, the push of one day, waiting for the hidden rule of its series with no attempt counted;
+ * `false` (nothing written) when a newer change was recorded meanwhile.
+ */
+export async function recordBoundEventPushRuleWait(
+  client: Queryable,
+  eventItemId: string,
+  desiredRevision: number,
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE bound_event_push_state SET last_error_code = $3, updated_at = now()
+      WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'`,
+    [eventItemId, desiredRevision, SERIES_HIDDEN_PUSH_CODE],
   );
   return (result.rowCount ?? 0) > 0;
 }

@@ -80,15 +80,17 @@ import {
   getEventPushState,
   hasExceptionOfDay,
   isRestoredDayCode,
-  isSeriesWaitingCode,
   recordEventPushAttemptFailure,
   recordEventPushOutcome,
   recordEventPushRefusal,
-  recordEventPushSeriesWait,
+  recordEventPushRuleWait,
   releaseEventPush,
   RESTORED_DAY_REFUSED_PUSH_CODE,
   SERIES_CHANGED_PUSH_CODE,
+  SERIES_HIDDEN_PUSH_CODE,
   SERIES_READ_PUSH_CODE,
+  waitedForSeries,
+  wasRefused,
   type CalendarEventPushOperation,
   type EventPushClaim,
 } from "./eventPushStore.js";
@@ -516,16 +518,6 @@ async function planPush(
   };
 }
 
-/** Whether a change of the day, no restore, waits or waited for a pass that brings its series. */
-function waitedForSeries(lastErrorCode: string | null): boolean {
-  return lastErrorCode === SERIES_CHANGED_PUSH_CODE || lastErrorCode === SERIES_READ_PUSH_CODE;
-}
-
-/** Whether the provider refused an earlier write of the day because its series changed there. */
-function wasRefused(lastErrorCode: string | null): boolean {
-  return waitedForSeries(lastErrorCode) || lastErrorCode === RESTORED_DAY_REFUSED_PUSH_CODE;
-}
-
 /**
  * Whether the series lost the day of the occurrence while its push waited for the series. Not for a restore, which
  * brings back a day the series leaves out. A rule that cannot be read loses no day.
@@ -655,9 +647,11 @@ async function deleteRemote(
 async function waitForRule(context: PushContext, endpoint: Endpoint): Promise<CalendarEventPushResult> {
   const { eventItemId, revision, lastErrorCode } = context;
   return withTransaction(context.pool, async (client): Promise<CalendarEventPushResult> => {
-    if (!(await recordEventPushSeriesWait(client, eventItemId, revision))) return { kind: "superseded" };
-    if (!isSeriesWaitingCode(lastErrorCode)) await enqueueCalendarAccountSync(client, endpoint.account.accountItemId);
-    return { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+    if (!(await recordEventPushRuleWait(client, eventItemId, revision))) return { kind: "superseded" };
+    if (lastErrorCode !== SERIES_HIDDEN_PUSH_CODE) {
+      await enqueueCalendarAccountSync(client, endpoint.account.accountItemId);
+    }
+    return { kind: "waiting", code: SERIES_HIDDEN_PUSH_CODE };
   });
 }
 

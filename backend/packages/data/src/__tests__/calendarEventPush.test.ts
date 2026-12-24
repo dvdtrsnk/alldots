@@ -107,6 +107,23 @@ function runPass(accountId: string, fake: FakeCalendarProvider, tenantId = tenan
   );
 }
 
+async function trash(eventItemId: string): Promise<void> {
+  const { eventsDatabaseId } = await ids();
+  await inTenant((client) =>
+    itemDeleteWithClient(client, eventsDatabaseId, eventItemId, {
+      writer: USER,
+      queueAffinity: createActionQueueAffinity(),
+    }),
+  );
+}
+
+async function restore(eventItemId: string): Promise<void> {
+  const { eventsDatabaseId } = await ids();
+  await inTenant((client) =>
+    restoreItemWithClient(client, eventsDatabaseId, eventItemId, createActionQueueAffinity(), undefined, USER),
+  );
+}
+
 function runPush(eventItemId: string, fake: FakeCalendarProvider, tenantId = tenant) {
   return runInTenant(tenantId, () =>
     handleCalendarEventPushTask(runtime, { eventItemId }, { adapters: fake.registry() }),
@@ -912,16 +929,6 @@ describe("the push of a series whose details were hidden when it was first seen"
     return eventId;
   }
 
-  async function trash(eventItemId: string): Promise<void> {
-    const { eventsDatabaseId } = await ids();
-    await inTenant((client) =>
-      itemDeleteWithClient(client, eventsDatabaseId, eventItemId, {
-        writer: USER,
-        queueAffinity: createActionQueueAffinity(),
-      }),
-    );
-  }
-
   async function trashedDay(seriesId: string): Promise<string> {
     const pageId = await openedDay(seriesId);
     await trash(pageId);
@@ -929,6 +936,7 @@ describe("the push of a series whose details were hidden when it was first seen"
   }
 
   const WAITS = { kind: "waiting", code: "seriesChanged" };
+  const RULE_HIDDEN = { kind: "waiting", code: "seriesHidden" };
   const putsOf = (fake: FakeCalendarProvider) => fake.writes.filter(({ kind }) => kind === "put");
 
   it("sends a new time with the rule and the excluded days it reads first, also with the stored ETag", async () => {
@@ -944,34 +952,41 @@ describe("the push of a series whose details were hidden when it was first seen"
     expect(await baseSnapshot(seriesId)).not.toHaveProperty("detailsHidden");
   });
 
-  it("excludes a trashed day once the push of the series has read the rule", async () => {
-    const { fake, accountId, seriesId } = await hiddenSeries();
-    await patchEvent(seriesId, { name: "Weekly", recurrence: { kind: "weekdays", days: ["fri"] } });
-    const pageId = await trashedDay(seriesId);
-    const takeSyncJob = async () =>
-      (
-        await admin.query("DELETE FROM graphile_worker._private_jobs WHERE key = $1", [
-          `calendar-account-sync:${accountId}`,
-        ])
-      ).rowCount;
-    await takeSyncJob();
-    for (let wait = 0; wait <= MAX_EVENT_PUSH_ATTEMPTS; wait += 1) {
-      expect(await runPush(pageId, fake)).toEqual(WAITS);
-      // Only the first wait queues a pass, also while the change of the series waits.
-      expect(await takeSyncJob()).toBe(wait === 0 ? 1 : 0);
-      await runPass(accountId, fake);
-    }
-    fake.putEvent("family", seen({ exceptionDates: ["2026-12-11T08:00"] }));
-    expect(await runPush(pageId, fake)).toEqual(WAITS);
-    expect(putsOf(fake)).toEqual([]);
+  it.each([{ restored: false }, { restored: true }])(
+    "excludes a trashed day once the push of the series has read the rule; restored between: $restored",
+    async ({ restored }) => {
+      const { fake, accountId, seriesId } = await hiddenSeries();
+      await patchEvent(seriesId, { name: "Weekly", recurrence: { kind: "weekdays", days: ["fri"] } });
+      const pageId = await trashedDay(seriesId);
+      if (restored) {
+        await restore(pageId);
+        await trash(pageId);
+      }
+      const takeSyncJob = async () =>
+        (
+          await admin.query("DELETE FROM graphile_worker._private_jobs WHERE key = $1", [
+            `calendar-account-sync:${accountId}`,
+          ])
+        ).rowCount;
+      await takeSyncJob();
+      for (let wait = 0; wait <= MAX_EVENT_PUSH_ATTEMPTS; wait += 1) {
+        expect(await runPush(pageId, fake)).toEqual(RULE_HIDDEN);
+        // Only the first wait queues a pass, also while the change of the series waits.
+        expect(await takeSyncJob()).toBe(wait === 0 ? 1 : 0);
+        await runPass(accountId, fake);
+      }
+      fake.putEvent("family", seen({ exceptionDates: ["2026-12-11T08:00"] }));
+      expect(await runPush(pageId, fake)).toEqual(RULE_HIDDEN);
+      expect(putsOf(fake)).toEqual([]);
 
-    expect(await runPush(seriesId, fake)).toMatchObject({ kind: "merged" });
-    expect(await runPush(pageId, fake)).toEqual({ kind: "sent", operation: "delete" });
-    expect(fake.event("family", "weekly").fields).toMatchObject({
-      recurrenceRule: RULE,
-      exceptionDates: ["2026-12-04T08:00", "2026-12-11T08:00"],
-    });
-  });
+      expect(await runPush(seriesId, fake)).toMatchObject({ kind: "merged" });
+      expect(await runPush(pageId, fake)).toEqual({ kind: "sent", operation: "delete" });
+      expect(fake.event("family", "weekly").fields).toMatchObject({
+        recurrenceRule: RULE,
+        exceptionDates: ["2026-12-04T08:00", "2026-12-11T08:00"],
+      });
+    },
+  );
 
   it.each([{ what: "trashed" }, { what: "renamed" }] as const)(
     "waits with a $what day once the provider shows a day it excluded, also with the stored ETag",
@@ -1414,23 +1429,6 @@ describe("the page of an occurrence of a synced series", () => {
 
   describe("whose write the provider refuses because the series changed there", () => {
     const WAITS = { kind: "waiting", code: "seriesChanged" };
-
-    const trash = async (eventItemId: string) => {
-      const { eventsDatabaseId } = await ids();
-      await inTenant((client) =>
-        itemDeleteWithClient(client, eventsDatabaseId, eventItemId, {
-          writer: USER,
-          queueAffinity: createActionQueueAffinity(),
-        }),
-      );
-    };
-
-    const restore = async (eventItemId: string) => {
-      const { eventsDatabaseId } = await ids();
-      await inTenant((client) =>
-        restoreItemWithClient(client, eventsDatabaseId, eventItemId, createActionQueueAffinity(), undefined, USER),
-      );
-    };
 
     const move = (eventItemId: string) => patchEvent(eventItemId, { timeFrom: "09:00", timeTo: "09:30" });
 

@@ -40,6 +40,12 @@ export const SERIES_CHANGED_PUSH_CODE = "seriesChanged";
 export const SERIES_READ_PUSH_CODE = "seriesRead";
 
 /**
+ * The code of the pending push that takes a day off a series whose rule the provider hides: it waits for a pass that sees
+ * the rule. Its first wait sets it, whatever an earlier change of the day left.
+ */
+export const SERIES_HIDDEN_PUSH_CODE = "seriesHidden";
+
+/**
  * The code of the pending restore of a day of a series: the series there may leave the day out, by a cancellation sent
  * from here or by the provider's own, which is no reason to give up the push.
  */
@@ -63,11 +69,20 @@ export const REFUSED_DAY_PUSH_CODES = [
 ] as const;
 
 /** What a pending push of one day keeps as its code through failed attempts and further changes of the day. */
-export const SERIES_WAITING_PUSH_CODES = [...REFUSED_DAY_PUSH_CODES, RESTORED_DAY_PUSH_CODE] as const;
+export const SERIES_WAITING_PUSH_CODES = [
+  ...REFUSED_DAY_PUSH_CODES,
+  RESTORED_DAY_PUSH_CODE,
+  SERIES_HIDDEN_PUSH_CODE,
+] as const;
 
-/** Whether the code a pending push carries says that it waits for its series, or restores a day the series leaves out. */
-export function isSeriesWaitingCode(code: string | null): boolean {
-  return SERIES_WAITING_PUSH_CODES.some((waiting) => waiting === code);
+/** Whether a change of the day, no restore, waits or waited for a pass that brings its series. */
+export function waitedForSeries(code: string | null): boolean {
+  return code === SERIES_CHANGED_PUSH_CODE || code === SERIES_READ_PUSH_CODE || code === SERIES_HIDDEN_PUSH_CODE;
+}
+
+/** Whether the provider refused an earlier write of the day because its series changed there. */
+export function wasRefused(code: string | null): boolean {
+  return waitedForSeries(code) || code === RESTORED_DAY_REFUSED_PUSH_CODE;
 }
 
 /**
@@ -280,20 +295,18 @@ export async function recordEventPushRefusal(
 }
 
 /**
- * Leaves `desiredRevision`, the push of one day, waiting for its series with no attempt counted; `false` (nothing
- * written) when a newer change was recorded meanwhile. One that waits for it already keeps its code.
+ * Leaves `desiredRevision`, the push of one day, waiting for the hidden rule of its series with no attempt counted;
+ * `false` (nothing written) when a newer change was recorded meanwhile.
  */
-export async function recordEventPushSeriesWait(
+export async function recordEventPushRuleWait(
   client: Queryable,
   eventItemId: string,
   desiredRevision: number,
 ): Promise<boolean> {
   const result = await client.query(
-    `UPDATE calendar_event_push_state
-        SET last_error_code = CASE WHEN last_error_code = ANY($3::text[]) THEN last_error_code ELSE $4 END,
-            updated_at = CASE WHEN last_error_code = $4 THEN updated_at ELSE now() END
+    `UPDATE calendar_event_push_state SET last_error_code = $3, updated_at = now()
       WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'`,
-    [eventItemId, desiredRevision, SERIES_WAITING_PUSH_CODES, SERIES_CHANGED_PUSH_CODE],
+    [eventItemId, desiredRevision, SERIES_HIDDEN_PUSH_CODE],
   );
   return (result.rowCount ?? 0) > 0;
 }

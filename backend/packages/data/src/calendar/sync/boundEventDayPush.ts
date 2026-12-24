@@ -38,7 +38,7 @@ import {
   storeVersion,
   type PushContext,
 } from "./boundEventPushContext.js";
-import { recordBoundEventPushRefusal, recordBoundEventPushWait } from "./boundEventPushStore.js";
+import { recordBoundEventPushRefusal, recordBoundEventPushRuleWait } from "./boundEventPushStore.js";
 import { writeAsSource } from "./boundEventSync.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import {
@@ -53,8 +53,8 @@ import { lostEventFields } from "./eventMerge.js";
 import { MAX_EVENT_PUSH_ATTEMPTS, type CalendarEventPushResult } from "./eventPushJob.js";
 import {
   isRestoredDayCode,
-  isSeriesWaitingCode,
   SERIES_CHANGED_PUSH_CODE,
+  SERIES_HIDDEN_PUSH_CODE,
   SERIES_READ_PUSH_CODE,
 } from "./eventPushStore.js";
 import { endpointOf, readPushedEvent, refOf, refuseHiddenWrite, type Endpoint } from "./eventPushEndpoint.js";
@@ -198,11 +198,9 @@ async function waitForSeries(
 ): Promise<CalendarEventPushResult> {
   const { pool, eventItemId, revision, target } = context;
   if (kind === "awaitRule") {
-    const waits = await withTransaction(pool, (client) =>
-      recordBoundEventPushWait(client, eventItemId, revision, SERIES_CHANGED_PUSH_CODE),
-    );
+    const waits = await withTransaction(pool, (client) => recordBoundEventPushRuleWait(client, eventItemId, revision));
     if (!waits) return { kind: "superseded" };
-    if (isSeriesWaitingCode(context.lastErrorCode)) return { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+    if (context.lastErrorCode === SERIES_HIDDEN_PUSH_CODE) return { kind: "waiting", code: SERIES_HIDDEN_PUSH_CODE };
   } else if (kind !== "awaitException" || context.lastErrorCode !== SERIES_CHANGED_PUSH_CODE) {
     const attempts = await withTransaction(pool, (client) =>
       recordBoundEventPushRefusal(client, eventItemId, revision),
@@ -215,7 +213,7 @@ async function waitForSeries(
   await inPersonalTenantOf(pool, target.userId, (client) =>
     enqueueCalendarAccountSync(client, endpoint.account.accountItemId),
   );
-  return { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+  return { kind: "waiting", code: kind === "awaitRule" ? SERIES_HIDDEN_PUSH_CODE : SERIES_CHANGED_PUSH_CODE };
 }
 
 /** Writes the provider in the member's scope; `null` when it has another version of the series. */
