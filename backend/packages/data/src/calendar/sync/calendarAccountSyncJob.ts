@@ -268,8 +268,8 @@ interface CalendarFetch {
 }
 
 /**
- * What a server compared by ETags answered to refs without them, without the versions that are stored already. With the
- * ETags the pass would not have asked for these, and one could undo here what was changed and sent since it was read.
+ * What a server compared by ETags answered to refs without them, without the versions that are stored already: one could
+ * undo here what was changed and sent since it was read.
  */
 function withoutStoredVersions(changes: CalendarChanges, known: readonly RemoteEventRef[]): CalendarChanges {
   if (changes.full || changes.nextSyncState.syncToken !== null) return changes;

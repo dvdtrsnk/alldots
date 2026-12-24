@@ -613,15 +613,18 @@ describe("CalDAV adapter against a fake server", () => {
         const setBack = () => void server.putResource("work", "standup.ics", withoutLastVevent(STANDUP_ICS));
         const alone = `${MASTER} standup.ics`;
         const sameDayInCopy = () => void server.putResource("work", "copy.ics", STANDUP_ICS);
+        const changedDayInCopy = () =>
+          void server.putResource("work", "copy.ics", STANDUP_ICS.replace("Standup (late)", "Standup (later)"));
         expect(
           await storedAfter([
             { change: removeCopy },
             { change: sameDayInCopy },
             { change: setBack, withoutEtags: true },
-            { withoutEtags: true },
+            { change: changedDayInCopy },
+            { change: changedDayInCopy, withoutEtags: true },
             {},
           ]),
-        ).toEqual([FIRST, FIRST, alone, alone, alone]);
+        ).toEqual([FIRST, FIRST, alone, alone, alone, alone]);
       });
 
       it("come from the first when none is stored", async () => {
@@ -821,13 +824,15 @@ describe("CalDAV adapter against a fake server", () => {
     expect(first.full).toBe(true);
     expect(lunches(first.upserts)).toHaveLength(1);
 
-    server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch"));
-    server.putResource("work", "copy.ics", singleIcs("lunch-uid", "Lunch"));
+    const [storedFrom, other] = lunches(first.upserts)[0]?.href?.endsWith("copy.ics")
+      ? ["copy.ics", "lunch.ics"]
+      : ["lunch.ics", "copy.ics"];
+    server.putResource("work", other, singleIcs("lunch-uid", "Lunch"));
+    server.putResource("work", storedFrom, singleIcs("lunch-uid", "Lunch"));
     const delta = await caldav.fetchChanges(work, first.nextSyncState, fetchOptions(refsOf(first.upserts)));
     expect(delta.full).toBe(false);
     expect(delta.upserts).toMatchObject([{ remoteId: "lunch-uid", href: lunches(first.upserts)[0]?.href }]);
 
-    const other = lunches(first.upserts)[0]?.href?.endsWith("copy.ics") ? "lunch.ics" : "copy.ics";
     server.putResource("work", other, singleIcs("lunch-uid", "Lunch moved"));
     const otherOnly = await caldav.fetchChanges(work, delta.nextSyncState, fetchOptions(refsOf(first.upserts)));
     expect(otherOnly.upserts).toMatchObject([{ remoteId: "lunch-uid", fields: { name: "Lunch moved" } }]);
