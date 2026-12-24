@@ -426,11 +426,12 @@ async function pairCopies(
     userId: string;
     target: SpaceEventTarget;
     source: CopySource;
+    merged: boolean;
     beforePairing: ((client: PoolClient) => Promise<void>) | undefined;
   },
   planned: PersonalCopy[],
 ): Promise<boolean> {
-  const { spaceId, userId, target, source } = input;
+  const { spaceId, userId, target, source, merged } = input;
   const ids = await requireCalendarSyncIds(client);
   // Before any row, the order a purge of the trash takes them in: the copies are purged below.
   await lockTrashPurge(client);
@@ -454,8 +455,10 @@ async function pairCopies(
       role: copy.role,
       calendarItemId: copy.calendarItemId,
       writable: copy.writable,
-      // Only an attach asks the member whether the space gets their description and link.
+      // Only an attach asks the member whether the space gets their description and link. A copy that becomes the source
+      // after the one the member shared takes over that choice, unless it is `merged`.
       privateDetails: true,
+      merged,
     });
     if (!inserted) throw new CalendarAlreadyBoundError();
     const moved = await bindEventRemoteStates(client, spaceId, copy.events);
@@ -477,16 +480,18 @@ async function pairCopies(
 
 /**
  * Pairs the member's copies of the Event that `source` names, in the three transactions above; `false` when nothing was
- * paired because the plan is empty, the Event is gone or the member left the space. `beforePairing` runs in the last
- * transaction, once the plan holds.
+ * paired because the plan is empty, the Event is gone or the member left the space. `merged` says that the copies are
+ * other events than the space Event, which the member merged into it. `beforePairing` runs in the last transaction, once
+ * the plan holds.
  */
 export async function pairMember(
   pool: Pool,
   spaceId: string,
   target: SpaceEventTarget,
   member: Member,
-  options: { source?: CopySource; beforePairing?: (client: PoolClient) => Promise<void> } = {},
+  options: { source?: CopySource; merged?: boolean; beforePairing?: (client: PoolClient) => Promise<void> } = {},
 ): Promise<boolean> {
+  const { merged = false, beforePairing } = options;
   const source = options.source ?? copiesOfUid({ spaceId, userId: member.userId, event: target });
   const planned = await inPersonalTenantOf(pool, member.userId, async (client) =>
     source(client, await requireCalendarSyncIds(client)),
@@ -494,11 +499,7 @@ export async function pairMember(
   if (planned.length === 0) return false;
   if (!(await writeMemberValues(pool, spaceId, target.eventId, member, planned))) return false;
   return inPersonalTenantOf(pool, member.userId, (client) =>
-    pairCopies(
-      client,
-      { spaceId, userId: member.userId, target, source, beforePairing: options.beforePairing },
-      planned,
-    ),
+    pairCopies(client, { spaceId, userId: member.userId, target, source, merged, beforePairing }, planned),
   );
 }
 

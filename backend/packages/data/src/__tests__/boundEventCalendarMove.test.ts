@@ -136,9 +136,33 @@ describe("the source member moves the event to another writable calendar of the 
 
     expect(await worlds.stored(eventId)).toEqual(before);
     expect(await worlds.bindings(world, eventId)).toEqual([
-      { who: "a", calendar: "work", role: "sourceOfTruth", state: "ended", writable: true, privateDetails },
-      { who: "b", calendar: "work", role: "observer", state: "active", writable: true, privateDetails: true },
-      { who: "a", calendar: "other", role: "sourceOfTruth", state: "active", writable: true, privateDetails },
+      {
+        who: "a",
+        calendar: "work",
+        role: "sourceOfTruth",
+        state: "ended",
+        writable: true,
+        privateDetails,
+        merged: false,
+      },
+      {
+        who: "b",
+        calendar: "work",
+        role: "observer",
+        state: "active",
+        writable: true,
+        privateDetails: true,
+        merged: false,
+      },
+      {
+        who: "a",
+        calendar: "other",
+        role: "sourceOfTruth",
+        state: "active",
+        writable: true,
+        privateDetails,
+        merged: false,
+      },
     ]);
     expect(await worlds.boundStates(world.a)).toEqual([
       { calendar: "other", remoteId: "moved", spaceEventId: eventId },
@@ -203,7 +227,7 @@ describe("the source member moves the event to another writable calendar of the 
     expect(await worlds.personalEventCount(world.a, "Weekly")).toBe(0);
   });
 
-  it("makes the oldest of the member's writable copies the source, a merged one with another UID included", async () => {
+  it("makes the oldest of the member's writable copies the source, also a merged one, whose details stay private", async () => {
     const world = await worlds.newWorld();
     const eventId = await worlds.attachRemote(world, world.a, lunch("lunch"));
     world.a.fake.putEvent("other", { ...lunch("merged"), icalUid: "merged@provider.example" });
@@ -217,8 +241,8 @@ describe("the source member moves the event to another writable calendar of the 
 
     expect(await worlds.bindings(world, eventId)).toMatchObject([
       { calendar: "work", role: "sourceOfTruth", state: "ended" },
-      { calendar: "other", role: "sourceOfTruth", state: "active", privateDetails: false },
-      { calendar: "spare", role: "observer", state: "active", privateDetails: true },
+      { calendar: "other", role: "sourceOfTruth", state: "active", privateDetails: true, merged: true },
+      { calendar: "spare", role: "observer", state: "active", privateDetails: true, merged: false },
     ]);
     expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBeNull();
   });

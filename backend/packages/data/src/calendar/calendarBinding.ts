@@ -770,6 +770,7 @@ async function writeSpaceEvents(
     calendarItemId: plan.calendarItemId,
     writable: true,
     privateDetails,
+    merged: false,
   });
   // The job goes on to pair the members itself.
   if (request !== null) await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId: master.spaceEventId });

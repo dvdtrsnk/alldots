@@ -1045,13 +1045,13 @@ describe("listing, accepting and dismissing a proposal", () => {
 
       await acceptMergeProposal(pool, world.b.userId, proposal.id);
 
-      const { rows } = await admin.query<{ role: string; private_details: boolean }>(
-        "SELECT role, private_details FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2 ORDER BY created_at, id",
+      const { rows } = await admin.query<{ role: string; private_details: boolean; merged: boolean }>(
+        "SELECT role, private_details, merged FROM space_event_bindings WHERE tenant_id = $1 AND event_id = $2 ORDER BY created_at, id",
         [world.space, eventId],
       );
       expect(rows).toEqual([
-        { role: "sourceOfTruth", private_details: privateDetails },
-        { role: "observer", private_details: true },
+        { role: "sourceOfTruth", private_details: privateDetails, merged: false },
+        { role: "observer", private_details: true, merged: true },
       ]);
     },
   );
@@ -1247,6 +1247,7 @@ describe("listing, accepting and dismissing a proposal", () => {
           calendarItemId,
           writable: true,
           privateDetails: false,
+          merged: false,
         }),
     );
 

@@ -5,6 +5,7 @@ import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@all
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { createEventBindingsRouteHandler } from "../calendar/calendarBindingRouteHandlers.js";
 import { acceptMergeProposal } from "../calendar/eventMergeProposalAccept.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
@@ -71,6 +72,7 @@ const bindingRow = z.object({
   state: z.string(),
   writable: z.boolean(),
   private_details: z.boolean(),
+  merged: z.boolean(),
   calendar: z.string().nullable(),
 });
 
@@ -410,7 +412,7 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     /** The Event's bindings in the order they were made, by member and the calendar's remote id. */
     async bindings(world: BoundWorld, eventId: string) {
       const { rows } = await admin.query(
-        `SELECT b.user_id, b.role, b.state, b.writable, b.private_details, s.remote_id AS calendar
+        `SELECT b.user_id, b.role, b.state, b.writable, b.private_details, b.merged, s.remote_id AS calendar
            FROM space_event_bindings b
            LEFT JOIN calendar_remote_state s ON s.calendar_item_id = b.calendar_item_id
           WHERE b.tenant_id = $1 AND b.event_id = $2 ORDER BY b.created_at, b.id`,
@@ -428,8 +430,13 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
           state: row.state,
           writable: row.writable,
           privateDetails: row.private_details,
+          merged: row.merged,
         }));
     },
+
+    /** What `GET /api/events/:id/bindings` answers the person. */
+    readBindings: async (world: BoundWorld, person: Person, eventId: string) =>
+      (await as(world, person, () => createEventBindingsRouteHandler(pool)({ params: { id: eventId } }))).body,
 
     /** The person's bound remote states, by calendar and remote id. */
     async boundStates(person: Person) {

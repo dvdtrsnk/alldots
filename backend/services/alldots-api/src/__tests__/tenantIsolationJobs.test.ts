@@ -1535,8 +1535,8 @@ const cases: Record<string, TaskCase> = {
           // Raw, since the case also runs in a personal tenant, where nothing binds an Event. The member has no remote
           // event for it, so the job reaches no provider.
           await client.query(
-            `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state)
-             VALUES ($1, $2, $3, 'sourceOfTruth', $4, true, false, 'active')`,
+            `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged, state)
+             VALUES ($1, $2, $3, 'sourceOfTruth', $4, true, false, false, 'active')`,
             [tenant.tenantId, event.id, tenant.userId, randomUUID()],
           );
           return event.id;
