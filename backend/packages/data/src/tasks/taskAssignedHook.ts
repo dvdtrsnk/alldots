@@ -59,6 +59,8 @@ async function notifyAssigned(
       sourceTable: "items",
       sourceId: task.id,
       transitionInstance: task.version,
+      // The title names the assigner, so the erasure of their account finds the notification by this id.
+      payload: { assignerUserId: writer },
     });
   }
 }

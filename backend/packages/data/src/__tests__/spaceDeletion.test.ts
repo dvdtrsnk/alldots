@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { escapeIdentifier, type Pool, type PoolClient } from "pg";
 import { currentTenantScope, runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
@@ -27,11 +27,16 @@ import { createPendingApprovalRequest, decideApprovalRequest } from "../mcp/appr
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
+import { handleNotificationFanoutTask } from "../notifications/notificationFanoutJob.js";
 import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
 import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
+import { resolveNotificationsBySource, visitNotification } from "../notifications/notificationsStore.js";
 import { writeNotification } from "../notifications/notify.js";
+import { markAllNotificationsReadAcrossTenants } from "../notifications/userNotifications.js";
 import { claimPushDeliveryTargets } from "../push/pushDeliveriesStore.js";
+import type { PushSenders } from "../push/pushSenders.js";
 import { registerPushSubscription } from "../push/pushSubscriptionActions.js";
+import { upsertApnsSubscription } from "../push/pushSubscriptionsStore.js";
 import { publishWithChangeLog } from "../sync/syncChangeLog.js";
 import { LastAdminError, suspendAccount } from "../tenancy/accountsAdminStore.js";
 import {
@@ -40,6 +45,7 @@ import {
   ReauthenticationFailedError,
   SpaceOwnershipPendingError,
 } from "../tenancy/deleteAccount.js";
+import { logger } from "../tenancy/logger.js";
 import {
   getActiveSpaceMembership,
   listActiveSpaceMemberships,
@@ -84,10 +90,16 @@ let adminPool: Pool;
 let pool: Pool;
 let dirs: TenantPurgeDirs;
 
-async function newMember(role: "admin" | "member" = "member"): Promise<Member> {
+async function newMember(role: "admin" | "member" = "member", displayName?: string): Promise<Member> {
   const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
   const email = `${randomUUID()}@example.test`;
-  const user = await createUser(adminPool, { email, passwordHash: await hashPassword(PASSWORD), tenantId, role });
+  const user = await createUser(adminPool, {
+    email,
+    passwordHash: await hashPassword(PASSWORD),
+    tenantId,
+    role,
+    displayName,
+  });
   await provisionTenant(pool, tenantId);
   return { userId: user.id, tenantId, email };
 }
@@ -1154,6 +1166,264 @@ describe("deleting spaces and the accounts of their members", () => {
     });
   });
 
+  describe("the assignments a purged member made", () => {
+    const FRIDAY_NOON = new Date("2026-10-16T12:00:00+02:00");
+
+    async function tasksDatabaseId(spaceId: string): Promise<string> {
+      const tasks = await runInTenant(spaceId, () =>
+        withTransaction(pool, (client) => getDatabaseByModuleId(client, TASKS_MODULE_ID)),
+      );
+      if (!tasks) throw new Error("the space has no Tasks database");
+      return tasks.id;
+    }
+
+    /** A task `assigner` creates for `assignees`, as a member's request does; the hook writes the notifications. */
+    async function assign(spaceId: string, assigner: Member, assignees: readonly Member[]): Promise<string> {
+      const databaseId = await tasksDatabaseId(spaceId);
+      const role = (await membershipOf(spaceId, assigner))?.role === "owner" ? "owner" : "editor";
+      const task = await runInSpace(spaceId, { userId: assigner.userId, role }, () =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(client, {
+            databaseId,
+            properties: { name: "Task", assignees: assignees.map(({ userId }) => userId) },
+          }),
+        ),
+      );
+      return task.id;
+    }
+
+    async function notificationIdsOf(taskId: string, recipient?: Member): Promise<string[]> {
+      const { rows } = await adminPool.query<{ id: string }>(
+        "SELECT id FROM notifications WHERE source_id = $1 AND ($2::uuid IS NULL OR user_id = $2) ORDER BY id",
+        [taskId, recipient?.userId ?? null],
+      );
+      return rows.map(({ id }) => id);
+    }
+
+    async function theNotificationOf(taskId: string, recipient: Member): Promise<string> {
+      const [id, ...others] = await notificationIdsOf(taskId, recipient);
+      if (id === undefined || others.length > 0) throw new Error("expected one notification");
+      return id;
+    }
+
+    async function deliveriesOf(notificationId: string): Promise<number> {
+      return scalar("SELECT count(*) AS n FROM push_deliveries WHERE notification_id = $1", [notificationId]);
+    }
+
+    const giveDevice = (member: Member): Promise<{ id: string }> =>
+      runInTenant(member.tenantId, () =>
+        upsertApnsSubscription(pool, {
+          userId: member.userId,
+          sessionId: null,
+          platform: "ios",
+          deviceToken: randomUUID(),
+          apnsEnvironment: "sandbox",
+        }),
+      );
+
+    /** Runs the push job of the notification and returns the ids of the notifications it sent. */
+    async function pushJob(spaceId: string, notificationId: string): Promise<string[]> {
+      const sent: string[] = [];
+      const send: PushSenders["sendApns"] = (_target, payload) => {
+        sent.push(payload.notificationId);
+        return Promise.resolve({ outcome: "delivered" });
+      };
+      await runInTenant(spaceId, () =>
+        handleNotificationFanoutTask(
+          pool,
+          { notificationId },
+          { sendApns: send, sendWebPush: () => Promise.reject(new Error("no web device")), now: () => FRIDAY_NOON },
+        ),
+      );
+      return sent;
+    }
+
+    it("leave the name, the address and the id in no notification, and the tasks keep their other assignees", async () => {
+      const displayName = `Name ${randomUUID()}`;
+      const owner = await newMember();
+      const other = await newMember();
+      const named = await newMember("member", displayName);
+      const unnamed = await newMember();
+      const spaceId = await newSpace(owner, "Family");
+      for (const member of [other, named, unnamed]) await join_(spaceId, member);
+      const taskIds: string[] = [];
+      for (const assigner of [named, unnamed]) {
+        const unread = await assign(spaceId, assigner, [assigner, owner, other]);
+        const read = await assign(spaceId, assigner, [assigner, owner, other]);
+        const resolved = await assign(spaceId, assigner, [assigner, owner, other]);
+        taskIds.push(unread, read, resolved);
+        await runInTenant(spaceId, () =>
+          withTransaction(pool, async (client) => {
+            for (const recipient of [owner, other]) {
+              await visitNotification(client, recipient.userId, await theNotificationOf(read, recipient));
+            }
+            await resolveNotificationsBySource(client, { sourceTable: "items", sourceId: resolved });
+          }),
+        );
+      }
+      const statesSql = `SELECT count(DISTINCT (read_at IS NULL, resolved_at IS NULL)) AS n FROM notifications
+         WHERE tenant_id = $1 AND kind = 'task_assigned'`;
+      expect(await scalar(statesSql, [spaceId])).toBe(3);
+      for (const text of [displayName, unnamed.email, named.userId, unnamed.userId]) {
+        expect(await tablesContaining(text, spaceId)).toContain("notifications");
+      }
+
+      await deleteWithPassword(named);
+      await deleteWithPassword(unnamed);
+      await purge();
+
+      for (const member of [named, unnamed]) {
+        expect(await userExists(member)).toBe(false);
+        expect(await tablesContaining(member.email, spaceId)).toEqual([]);
+        expect(await tablesContaining(member.userId, spaceId)).toEqual([]);
+      }
+      expect(await tablesContaining(displayName, spaceId)).toEqual([]);
+      const { rows: tasks } = await adminPool.query<{ assignees: unknown }>(
+        "SELECT properties -> 'assignees' AS assignees FROM items WHERE id = ANY($1::uuid[])",
+        [taskIds],
+      );
+      expect(tasks).toEqual(taskIds.map(() => ({ assignees: [owner.userId, other.userId] })));
+    });
+
+    it("go with their push deliveries, and what another member or another kind wrote stays with its own", async () => {
+      const owner = await newMember();
+      const other = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner, "Family");
+      for (const joining of [other, member]) await join_(spaceId, joining);
+      const device = await giveDevice(other);
+      const erased = await theNotificationOf(await assign(spaceId, member, [other]), other);
+      const unsent = await theNotificationOf(await assign(spaceId, member, [other]), other);
+      const byOwner = await theNotificationOf(await assign(spaceId, owner, [other]), other);
+      const otherKind = await runInTenant(spaceId, () =>
+        withTransaction(pool, async (client) => {
+          const id = await writeNotification(client, {
+            userId: other.userId,
+            kind: "agent_run_error",
+            linkHref: null,
+            sourceTable: "agent_runs",
+            sourceId: randomUUID(),
+            transitionInstance: "1",
+            payload: { assignerUserId: member.userId },
+          });
+          for (const notificationId of [erased, byOwner, id]) {
+            await claimPushDeliveryTargets(client, notificationId, [device.id]);
+          }
+          return id;
+        }),
+      );
+      const info = vi.spyOn(logger, "info");
+
+      await deleteWithPassword(member);
+      try {
+        await purge();
+        const steps = info.mock.calls.filter(([, message]) => message === "tenant_purge_step");
+        expect(steps).toContainEqual([
+          expect.objectContaining({
+            step: "spaceMember",
+            counts: expect.objectContaining({
+              assignedNotifications: 2,
+              assignedPushDeliveries: 1,
+              notifications: 0,
+              pushDeliveries: 0,
+            }),
+          }),
+          "tenant_purge_step",
+        ]);
+      } finally {
+        info.mockRestore();
+      }
+
+      expect(await userExists(member)).toBe(false);
+      const { rows } = await adminPool.query<{ id: string }>("SELECT id FROM notifications WHERE tenant_id = $1", [
+        spaceId,
+      ]);
+      expect(rows.map(({ id }) => id).sort()).toEqual([byOwner, otherKind].sort());
+      expect(await deliveriesOf(erased)).toBe(0);
+      expect(await deliveriesOf(byOwner)).toBe(1);
+      expect(await deliveriesOf(otherKind)).toBe(1);
+      expect(await pushJob(spaceId, unsent)).toEqual([]);
+      expect(await deliveriesOf(unsent)).toBe(0);
+      expect(await pushJob(spaceId, byOwner)).toEqual([byOwner]);
+    });
+
+    it("get no delivery from a push job that overlaps the purge, and its retry sends nothing", async () => {
+      const owner = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner, "Family");
+      await join_(spaceId, member);
+      const device = await giveDevice(owner);
+      const notificationId = await theNotificationOf(await assign(spaceId, member, [owner]), owner);
+      await runInTenant(spaceId, () => claimPushDeliveryTargets(pool, notificationId, [device.id]));
+      await giveDevice(owner);
+      await deleteWithPassword(member);
+
+      let purging: Promise<void> | undefined;
+      let pushing: Promise<PromiseSettledResult<string[]>[]> | undefined;
+      try {
+        // The purge stops at the delivery, its lock on the notification taken; the job then claims the second device.
+        await whileHolding(
+          "SELECT 1 FROM push_deliveries WHERE notification_id = $1 FOR UPDATE",
+          [notificationId],
+          async (holderPid) => {
+            purging = purge();
+            const purgePid = await waitForBackendBlockedBy(adminPool, holderPid);
+            pushing = Promise.allSettled([pushJob(spaceId, notificationId)]);
+            await waitForBackendBlockedBy(adminPool, purgePid);
+          },
+        );
+      } finally {
+        await Promise.allSettled([purging, pushing]);
+      }
+      await purging;
+
+      expect(await userExists(member)).toBe(false);
+      // The foreign key refuses the claim once the notification is gone.
+      expect(await pushing).toMatchObject([{ status: "rejected", reason: { code: "23503" } }]);
+      expect(await deliveriesOf(notificationId)).toBe(0);
+      expect(await pushJob(spaceId, notificationId)).toEqual([]);
+    });
+
+    it("are deleted without a deadlock while their recipient marks all notifications as read", async () => {
+      const owner = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner, "Family");
+      await join_(spaceId, member);
+      const notificationIds: string[] = [];
+      for (let made = 0; made < 12; made += 1) {
+        notificationIds.push(await theNotificationOf(await assign(spaceId, member, [owner]), owner));
+      }
+      const [lowest, ...others] = notificationIds.sort();
+      await deleteWithPassword(member);
+
+      let marking: Promise<PromiseSettledResult<unknown>[]> | undefined;
+      let purging: Promise<void> | undefined;
+      try {
+        await whileHolding("SELECT 1 FROM notifications WHERE id = $1 FOR UPDATE", [lowest], async (holderPid) => {
+          marking = Promise.allSettled([markAllNotificationsReadAcrossTenants(pool, owner.userId)]);
+          const markingPid = await waitForBackendBlockedBy(adminPool, holderPid);
+          // It waits for the lowest id and holds no higher one that the purge could wait for.
+          const { rows: free } = await adminPool.query<{ id: string }>(
+            "SELECT id FROM notifications WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE SKIP LOCKED",
+            [others],
+          );
+          expect(free.map(({ id }) => id)).toEqual(others);
+          purging = purge();
+          await waitForBackendBlockedBy(adminPool, markingPid);
+        });
+      } finally {
+        await Promise.allSettled([marking, purging]);
+      }
+      await purging;
+
+      expect(await marking).toMatchObject([{ status: "fulfilled" }]);
+      expect(await userExists(member)).toBe(false);
+      expect(
+        await scalar("SELECT count(*) AS n FROM notifications WHERE id = ANY($1::uuid[])", [notificationIds]),
+      ).toBe(0);
+    });
+  });
+
   describe("replaying deletions", () => {
     it("marks a space and ends the memberships of a replayed account", async () => {
       const owner = await newMember();
@@ -1314,8 +1584,12 @@ describe("deleting spaces and the accounts of their members", () => {
       return rows.map((row) => row.name).sort();
     }
 
-    // Outside the columns ids stay in recorded documents: the payload and the result of a decided approval request, the
-    // steps of a run, and the stored responses of other members until they are swept.
+    // Outside the columns the id of a purged user stays in: the payload of a decided approval request; items (a changed
+    // one with its former values), views and page summaries recorded as the result of a request, of a run's step or of
+    // another member's stored response; the arguments of an approval request or of a run's step that name the member;
+    // the saved filters of a view (`views.config`); the values of a `member` property that was deleted before the
+    // purge; and a queued job of the space that names the member, until it has run or is pruned. Text that a member or
+    // an agent wrote is content and stays as written.
     it("are each classified", async () => {
       expect(await unkeyedUserColumns()).toEqual([...NAMES_A_USER, ...NAMES_NO_USER].sort());
     });
