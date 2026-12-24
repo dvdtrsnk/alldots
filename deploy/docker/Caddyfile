@@ -28,11 +28,11 @@
 
 	header Strict-Transport-Security "max-age=31536000"
 
-	# Everything except `POST /api/files` is capped at 16 MB; only the streamed upload route may
-	# send up to 2 GB.
+	# Everything except `POST /api/files` and `POST /api/spaces/<id>/api/files` is capped at 16 MB; only the streamed
+	# upload route, in a personal tenant or in a space, may send up to 2 GB.
 	@files {
 		method POST
-		path /api/files
+		path /api/files /api/spaces/*/api/files
 	}
 	request_body @files {
 		max_size 2GB
@@ -40,7 +40,7 @@
 	@notfiles {
 		not {
 			method POST
-			path /api/files
+			path /api/files /api/spaces/*/api/files
 		}
 	}
 	request_body @notfiles {

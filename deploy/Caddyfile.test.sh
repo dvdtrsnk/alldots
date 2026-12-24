@@ -2,7 +2,9 @@
 # Hermetic behaviour test of the log filter in deploy/Caddyfile and deploy/docker/Caddyfile: the query string, the
 # Referer and X-Goog-Channel-Token headers and the token of a calendar feed address, however its path is spelled, reach
 # no line of the log, the error entry of a request whose api does not answer and the entry of a redirect to HTTPS
-# included. Also tests how deploy/Caddyfile serves the association file.
+# included. Also tests how deploy/Caddyfile serves the association file, and the request-body limits of both files: a
+# POST of more than 16 MB reaches the api whole at /api/files and at a space's /api/files; one to other paths of the
+# space, or a PUT to its /api/files, does not.
 set -euo pipefail
 
 readonly REPOSITORY_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,11 +17,16 @@ fi
 readonly TEST_ROOT="$(mktemp -d)"
 readonly LOG_FILE="$TEST_ROOT/caddy.log"
 CADDY_PID=""
+UPSTREAM_PID=""
 
 cleanup() {
   if [[ -n "$CADDY_PID" ]]; then
     kill "$CADDY_PID" 2>/dev/null || true
     wait "$CADDY_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$UPSTREAM_PID" ]]; then
+    kill "$UPSTREAM_PID" 2>/dev/null || true
+    wait "$UPSTREAM_PID" 2>/dev/null || true
   fi
   rm -rf "$TEST_ROOT"
 }
@@ -252,4 +259,125 @@ for file in deploy/Caddyfile deploy/docker/Caddyfile; do
   assert_no_secret "$REDIRECT_LOG_FILE"
 done
 
-echo "PASS: association file is 200 application/json, or 404 without it; the log of both Caddyfiles keeps method, path and status, and holds no query string, Referer, feed token in any spelling of its path or channel token, the redirect to HTTPS included"
+# The body limits, against an upstream that reads each body, notes how many bytes of it arrived and answers the number.
+# It serves one request at a time, so once it answers a request, those that reached it before are noted.
+readonly UPSTREAM_PORT="$(free_port)"
+readonly UPSTREAM_LOG_FILE="$TEST_ROOT/upstream.log"
+cat > "$TEST_ROOT/upstream.py" <<'PYTHON'
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+
+class Handler(BaseHTTPRequestHandler):
+    timeout = 10
+
+    def answer(self):
+        length = int(self.headers.get("Content-Length", 0))
+        received = 0
+        try:
+            while received < length:
+                chunk = self.rfile.read1(min(length - received, 1 << 16))
+                if not chunk:
+                    break
+                received += len(chunk)
+        finally:
+            with open(sys.argv[2], "a", encoding="utf-8") as log:
+                log.write(f"{self.command} {self.path} {received}\n")
+        body = str(received).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_PUT = answer
+
+
+HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+PYTHON
+python3 "$TEST_ROOT/upstream.py" "$UPSTREAM_PORT" "$UPSTREAM_LOG_FILE" 2> "$TEST_ROOT/upstream.err" &
+UPSTREAM_PID=$!
+
+# Both are decimal megabytes, as Caddy reads `16MB`.
+readonly LARGE_SIZE=17000000
+readonly SMALL_SIZE=15000000
+head -c "$LARGE_SIZE" /dev/zero > "$TEST_ROOT/large.body"
+head -c "$SMALL_SIZE" /dev/zero > "$TEST_ROOT/small.body"
+
+# Sends the body file $4 with method $2 to path $3 of the site on port $1; sets SENT_STATUS and SENT_ANSWER.
+send_body() {
+  : > "$TEST_ROOT/answer"
+  SENT_STATUS="$(curl -s -o "$TEST_ROOT/answer" -w '%{http_code}' --max-time 30 -X "$2" --data-binary "@$4" \
+    "http://127.0.0.1:$1$3" || true)"
+  SENT_ANSWER="$(cat "$TEST_ROOT/answer")"
+}
+
+fail_limit() {
+  echo "FAIL: $1" >&2
+  cat "$UPSTREAM_LOG_FILE" "$TEST_ROOT/upstream.err" >&2
+  exit 1
+}
+
+# A body of $5 bytes in the file $4 reaches the upstream whole.
+assert_passes() {
+  send_body "$1" "$2" "$3" "$4"
+  if [[ "$SENT_STATUS" != "200" ]] || [[ "$SENT_ANSWER" != "$5" ]]; then
+    fail_limit "$LIMIT_FILE: $2 of $5 bytes to $3 answered $SENT_STATUS, expected 200 with all bytes at the upstream"
+  fi
+}
+
+# The large body is answered with an error and does not reach the upstream whole.
+assert_refused() {
+  : > "$UPSTREAM_LOG_FILE"
+  send_body "$1" "$2" "$3" "$TEST_ROOT/large.body"
+  if [[ ! "$SENT_STATUS" =~ ^[45] ]]; then
+    fail_limit "$LIMIT_FILE: $2 of $LARGE_SIZE bytes to $3 answered $SENT_STATUS, expected an error"
+  fi
+  curl -s -o /dev/null --max-time 30 "http://127.0.0.1:$UPSTREAM_PORT/noted"
+  if ! grep -qx "GET /noted 0" "$UPSTREAM_LOG_FILE" || grep -qx "$2 $3 $LARGE_SIZE" "$UPSTREAM_LOG_FILE"; then
+    fail_limit "$LIMIT_FILE: $2 of $LARGE_SIZE bytes to $3 reached the upstream whole"
+  fi
+}
+
+readonly SPACE_PATH="/api/spaces/$SPACE_ID"
+for file in Caddyfile Caddyfile.docker; do
+  sed "s/127\.0\.0\.1:$CLOSED_PORT\$/127.0.0.1:$UPSTREAM_PORT/" "$TEST_ROOT/$file" > "$TEST_ROOT/$file.limits"
+  if [[ "$file" == "Caddyfile" ]]; then
+    LIMIT_FILE="deploy/Caddyfile"
+    SITE_PORTS=("$PORT")
+  else
+    LIMIT_FILE="deploy/docker/Caddyfile"
+    SITE_PORTS=("$PORT" "$SECOND_PORT")
+  fi
+  LIMIT_LOG_FILE="$TEST_ROOT/$file.limits.log"
+  ALLDOTS_DOMAIN="http://127.0.0.1:$PORT" ALLDOTS_AASA_DIR="$TEST_ROOT/aasa-absent" caddy run \
+    --config "$TEST_ROOT/$file.limits" --adapter caddyfile 2> "$LIMIT_LOG_FILE" &
+  CADDY_PID=$!
+  for site_port in "${SITE_PORTS[@]}"; do
+    ready=0
+    for _ in $(seq 1 100); do
+      if [[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$site_port/healthz" || true)" == "200" ]]; then
+        ready=1
+        break
+      fi
+      sleep 0.1
+    done
+    if [[ "$ready" -ne 1 ]]; then
+      echo "caddy did not reach the upstream with $LIMIT_FILE within 10s" >&2
+      cat "$LIMIT_LOG_FILE" "$TEST_ROOT/upstream.err" >&2
+      exit 1
+    fi
+
+    assert_passes "$site_port" POST /api/files "$TEST_ROOT/large.body" "$LARGE_SIZE"
+    assert_passes "$site_port" POST "$SPACE_PATH/api/files" "$TEST_ROOT/large.body" "$LARGE_SIZE"
+    assert_passes "$site_port" POST "$SPACE_PATH/api/items" "$TEST_ROOT/small.body" "$SMALL_SIZE"
+    assert_refused "$site_port" POST "$SPACE_PATH/api/items"
+    assert_refused "$site_port" POST "$SPACE_PATH/api/files/x"
+    assert_refused "$site_port" POST "$SPACE_PATH/x/api/files"
+    assert_refused "$site_port" PUT "$SPACE_PATH/api/files"
+  done
+  kill "$CADDY_PID"
+  wait "$CADDY_PID" 2>/dev/null || true
+  CADDY_PID=""
+done
+
+echo "PASS: association file is 200 application/json, or 404 without it; the log of both Caddyfiles keeps method, path and status, and holds no query string, Referer, feed token in any spelling of its path or channel token, the redirect to HTTPS included; both take a POST over 16 MB whole at /api/files and at a space's /api/files, and refuse it at the space's other paths"
