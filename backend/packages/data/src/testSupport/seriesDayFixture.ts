@@ -123,15 +123,15 @@ export async function linkFromJournal(client: PoolClient, eventId: string): Prom
   await syncJournalEventLinks(client, entry.id, `[The meeting](alldots://items/${eventId})`);
 }
 
-const SENT_INVITATION = {
-  status: "pending",
+const DECLINED_INVITATION = {
+  status: "declined",
   email: "guest@example.test",
   mailboxId: "00000000-0000-4000-8000-000000000001",
 };
 
 /**
- * Gives the series a project, the member as its organizer and a guest who has its invitation. A day opened later takes
- * all three over, without the invitation.
+ * Gives the series a project, the member as its organizer and a guest who declined its invitation by e-mail, so that the
+ * series may still be a space's. A day opened later takes all three over, without the invitation.
  */
 export const linkSeries = (pool: Pool, seriesId: string): Promise<{ organizer: string; guest: string }> =>
   withTransaction(pool, async (client) => {
@@ -148,16 +148,16 @@ export const linkSeries = (pool: Pool, seriesId: string): Promise<{ organizer: s
       undefined,
       USER_WRITER,
     );
-    const metadata = { invitation: SENT_INVITATION };
+    const metadata = { invitation: DECLINED_INVITATION };
     await createRelationWithClient(client, { ...edge, targetItemId: guest, metadata }, undefined, CALENDAR_SYNC_WRITER);
     return { organizer, guest };
   });
 
-/** Gives the guest an invitation to the one day, as inviting them to it does. */
+/** Gives the guest an invitation to the one day, which they declined. */
 export const inviteGuest = (pool: Pool, itemId: string, personId: string): Promise<void> =>
   withTransaction(pool, async (client) => {
     const relationPropertyId = await propertyIdOf(client, await databaseIdOf(client, EVENTS_MODULE_ID), "people");
-    const metadata = { invitation: SENT_INVITATION };
+    const metadata = { invitation: DECLINED_INVITATION };
     const edge = { relationPropertyId, callerItemId: itemId, targetItemId: personId, metadata };
     await updateRelationWithClient(client, edge, undefined, CALENDAR_SYNC_WRITER);
   });

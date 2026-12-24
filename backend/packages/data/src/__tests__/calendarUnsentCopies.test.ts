@@ -1,40 +1,75 @@
 import "../domainWriteHooks.js";
+import { AsyncResource } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { createInvitationMail, ics, type IcsOptions } from "../calendar/__tests__/invitationMailFixtures.js";
 import {
   createChangeEventInviteesRouteHandler,
   createRespondToEventAttendanceRouteHandler,
 } from "../calendar/eventAttendanceRouteHandlers.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
+import { CALENDAR_SEND_EVENT_INVITATION_TASK } from "../calendar/eventInvitationJob.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
+import {
+  CALENDAR_SEND_INVITATION_REPLY_TASK,
+  handleCalendarSendInvitationReply,
+  setInvitationReplyDelivery,
+} from "../calendar/invitationReplyJob.js";
 import { CalendarSyncProviderError, CalendarSyncWriteUnsupportedError } from "../calendar/sync/adapter.js";
 import { handleCalendarAttendeesChangeTask } from "../calendar/sync/attendeesChangeJob.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { getEventPushState, recordEventPushOutcome } from "../calendar/sync/eventPushStore.js";
 import { handleCalendarInvitationRespondTask } from "../calendar/sync/invitationRespondJob.js";
 import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
+import { createRespondToInvitationRouteHandler } from "../calendar/invitationRouteHandlers.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
+import { ConflictError } from "../errors.js";
+import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { activateMembership, endMembership } from "../tenancy/membershipsStore.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import {
+  remoteEvent,
   runQueuedMergeProposalJobs,
   runQueuedPairingJobs,
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import { guestMails, inviteGuestByEmail, recordGuestAnswer, type Guest } from "../testSupport/eventGuestFixture.js";
+import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
+import { recordingTransport, transportFor } from "../testSupport/mailSendFakes.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
-import { openSeriesDay } from "../testSupport/seriesDayFixture.js";
+import { linkNewItem, openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
-// A member's personal copy of a space Event while their provider has not got something they sent: it stays personal,
-// whichever way it would be paired, and is paired once the provider has it. `b`'s copy is a weekly series with an
-// exception on 9 December; `a` shares the same series.
+// A member's personal copy of a space Event while something would be lost with it: what they sent and the provider or the
+// organizer has not got yet, or the guests who hear of its changes by e-mail. It stays personal, whichever way it would
+// be paired, and is paired once nothing is. `b`'s copy is a weekly series with an exception on 9 December; `a` shares
+// the same series.
+
+const mocks = vi.hoisted((): { beforeLastTransaction: (() => Promise<void>) | null } => ({
+  beforeLastTransaction: null,
+}));
+
+vi.mock("../chokePoint/itemTrash.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../chokePoint/itemTrash.js")>();
+  return {
+    ...original,
+    // The first lock of the transaction that removes the copy, after it was judged.
+    lockTrashPurge: async (...args: Parameters<typeof original.lockTrashPurge>) => {
+      const run = mocks.beforeLastTransaction;
+      mocks.beforeLastTransaction = null;
+      if (run !== null) await run();
+      return original.lockTrashPurge(...args);
+    },
+  };
+});
 
 pinServerDay("2026-12-01");
 
@@ -48,6 +83,7 @@ const ORGANIZER = { email: "boss@example.test", name: "Boss", role: "CHAIR", sta
 const ME = { email: "me@example.test", name: "Me", role: "REQ-PARTICIPANT", status: "NEEDS-ACTION" };
 const INVITED = { organizer: ORGANIZER, attendees: [ORGANIZER, ME] };
 const NOT_PAIRABLE = { status: 409, code: "event_not_mergeable", details: { reason: "notPairable" } };
+const LINKED_CONTENT = { ...NOT_PAIRABLE, details: { reason: "linkedContent" } };
 const UNAVAILABLE = () => new CalendarSyncProviderError("providerUnavailable");
 
 let admin: Pool;
@@ -69,12 +105,20 @@ interface Copy {
   pair: () => Promise<{ eventId: string; refusal: unknown }>;
 }
 
-/** `b`'s copy before it met the space Event by `path`; `extra`: what its provider says of it besides its fields. */
-async function copyFor(path: Path, extra: Partial<typeof INVITED> = {}): Promise<Copy> {
+/**
+ * `b`'s copy before it met the space Event by `path`; `extra`: what its provider says of it besides its fields;
+ * `before` runs before the sync first sees the copy, whose UID it gets.
+ */
+async function copyFor(
+  path: Path,
+  extra: Partial<typeof INVITED> = {},
+  before?: (b: Person, icalUid: string) => Promise<void>,
+): Promise<Copy> {
   const world = await worlds.newWorld();
   const { a, b } = world;
   const isMerge = path === "the member accepts a merge";
   const icalUid = isMerge ? OWN_UID : UID;
+  await before?.(b, icalUid);
   b.fake.putEvent("work", weekly("copy", {}, { icalUid, ...extra }));
   b.fake.putEvent("work", exceptionOf("copy", DAY, {}, { icalUid, ...extra }));
   await worlds.pass(b);
@@ -302,10 +346,14 @@ const proposalStates = async ({ b }: Copy) => {
   return rows.map((row) => row.state);
 };
 
-/** The copy met the space Event and is still the member's own, an accepted merge refused as `notPairable`. */
-async function expectPersonal(copy: Copy, { eventId, refusal }: { eventId: string; refusal: unknown }): Promise<void> {
+/** The copy met the space Event and is still the member's own, an accepted merge refused with `expected`. */
+async function expectPersonal(
+  copy: Copy,
+  { eventId, refusal }: { eventId: string; refusal: unknown },
+  expected: typeof NOT_PAIRABLE = NOT_PAIRABLE,
+): Promise<void> {
   const isMerge = copy.path === "the member accepts a merge";
-  if (isMerge) expect(refusal).toMatchObject(NOT_PAIRABLE);
+  if (isMerge) expect(refusal).toMatchObject(expected);
   else expect(refusal).toBeNull();
   expect(await proposalStates(copy)).toEqual(isMerge ? ["open"] : []);
   expect(await observes(copy, eventId)).toBe(0);
@@ -586,5 +634,255 @@ describe("a copy with something a job is still bringing to the provider", () => 
     if (isRunning) await expectPersonal(copy, met);
     else await expectPaired(copy, met.eventId);
     expect(await lookupsOf(copy)).toHaveLength(isRunning ? 1 : 0);
+  });
+});
+
+describe("a copy whose invitation was answered by e-mail", () => {
+  /** The organizer's invitation reaches a mailbox of `b`'s, who answers it by e-mail. */
+  async function answerByMail(
+    b: Person,
+    invitation: IcsOptions,
+    answer: { response: "accepted" | "declined"; calendarId?: string },
+  ): Promise<void> {
+    await createInvitationMail(pool).deliver(
+      await setupMailAttachmentWorld(pool, b.tenantId),
+      `<${randomUUID()}@example.test>`,
+      ics(invitation),
+    );
+    const { rows } = await admin.query(
+      `SELECT id FROM items WHERE tenant_id = $1
+          AND database_id = (SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = $2)`,
+      [b.tenantId, INVITATIONS_MODULE_ID],
+    );
+    const { id } = z.object({ id: z.uuid() }).parse(rows[0]);
+    const answered = await inTenantOf(b, () =>
+      createRespondToInvitationRouteHandler(pool)({
+        params: { id },
+        body: answer,
+        identity: { user: { id: b.userId } },
+      }),
+    );
+    expect(answered.status).toBe(200);
+  }
+
+  const sent = recordingTransport();
+  let isMailDown = false;
+  const MAIL_DOWN = new Error("The mail server is down");
+
+  /** One attempt to send the reply, as the worker makes it. */
+  async function attemptReply(b: Person): Promise<unknown> {
+    const [job, ...others] = await jobsOf(b, CALENDAR_SEND_INVITATION_REPLY_TASK);
+    if (job === undefined || others.length > 0) throw new Error("There is not one reply on its way");
+    return work(job.id, () => inTenantOf(b, () => handleCalendarSendInvitationReply(job.payload.payload)));
+  }
+
+  beforeAll(() => {
+    setInvitationReplyDelivery({
+      pool,
+      transports: transportFor({
+        send: (message) => (isMailDown ? Promise.reject(MAIL_DOWN) : sent.send(message)),
+      }),
+    });
+  });
+
+  afterEach(() => {
+    isMailDown = false;
+  });
+
+  afterAll(() => {
+    setInvitationReplyDelivery(null);
+  });
+
+  it.each(PATHS)("stays personal when %s before the reply is sent, and is paired then", async (path) => {
+    // The calendar's copy, of the same version, comes after the answer, so its Event gets the answered invitation.
+    const copy = await copyFor(path, INVITED, (b, uid) =>
+      answerByMail(b, { uid, sequence: 3 }, { response: "declined" }),
+    );
+    const { b } = copy;
+    isMailDown = true;
+    expect(await attemptReply(b)).toBe(MAIL_DOWN);
+    isMailDown = false;
+
+    const met = await copy.pair();
+
+    await expectPersonal(copy, met);
+    expect((await worlds.readAs(copy.world, b, met.eventId)).response ?? null).toBeNull();
+    if (path !== "the member accepts a merge") expect((await lookupsOf(copy)).map(isLater)).toEqual([true]);
+
+    const before = sent.sent.length;
+    expect(await attemptReply(b)).toBeUndefined();
+    await pairNow(copy);
+
+    expect(sent.sent.slice(before).map(({ envelope }) => envelope.recipients)).toEqual([[ORGANIZER.email]]);
+    await expectPaired(copy, met.eventId);
+    expect((await worlds.readAs(copy.world, b, met.eventId)).response).toBe("declined");
+  });
+
+  it("keeps an accepted meeting out of a merge until its reply is sent, and the space shows the answer then", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const { rows } = await admin.query(
+      "SELECT calendar_item_id AS id FROM calendar_remote_state WHERE tenant_id = $1 AND remote_id = 'work'",
+      [b.tenantId],
+    );
+    const { id: calendarId } = z.object({ id: z.uuid() }).parse(rows[0]);
+    const atNoon = { uid: "review@boss.example", dtStart: "DTSTART:20261210T110000Z", dtEnd: "DTEND:20261210T120000Z" };
+    await answerByMail(b, atNoon, { response: "accepted", calendarId });
+    const { rows: events } = await admin.query(
+      "SELECT id, properties FROM items WHERE tenant_id = $1 AND properties->>'name' = 'Sprint review' AND properties ? 'timeFrom'",
+      [b.tenantId],
+    );
+    const personal = z
+      .object({ id: z.uuid(), properties: z.object({ date: z.string(), timeFrom: z.string(), timeTo: z.string() }) })
+      .parse(events[0]);
+    expect(await push(b, personal.id)).toEqual({ kind: "sent", operation: "create" });
+    const { date, timeFrom, timeTo } = personal.properties;
+    const eventId = await worlds.attachRemote(
+      world,
+      a,
+      remoteEvent("review", { name: "Sprint review", date, timeFrom, timeTo }, { icalUid: "shared@provider.example" }),
+    );
+    await runQueuedPairingJobs(admin, pool, world.space);
+
+    await expect(worlds.acceptMerge(b, eventId)).rejects.toMatchObject(NOT_PAIRABLE);
+    expect((await worlds.stored(personal.id)).deleted).toBe(false);
+    expect((await worlds.readAs(world, b, eventId)).response ?? null).toBeNull();
+
+    const before = sent.sent.length;
+    expect(await attemptReply(b)).toBeUndefined();
+    await worlds.acceptMerge(b, eventId);
+
+    expect(sent.sent).toHaveLength(before + 1);
+    expect((await worlds.readAs(world, b, eventId)).response).toBe("accepted");
+    expect(await worlds.personalEventCount(b, "Sprint review")).toBe(0);
+  });
+});
+
+describe("a copy with guests invited by e-mail", () => {
+  let mails: ReturnType<typeof guestMails>;
+
+  beforeAll(() => {
+    mails = guestMails(admin, pool);
+  });
+
+  afterAll(() => {
+    mails.close();
+  });
+
+  const invite = ({ b }: Copy, itemId: string): Promise<Guest> =>
+    worlds.inTenant(b.tenantId, (client) => inviteGuestByEmail(client, itemId));
+
+  const answer = ({ b }: Copy, itemId: string, guest: Guest, status: Parameters<typeof recordGuestAnswer>[3]) =>
+    worlds.inTenant(b.tenantId, (client) => recordGuestAnswer(client, itemId, guest, status));
+
+  const invitationJobsOf = ({ b }: Copy) => jobsOf(b, CALENDAR_SEND_EVENT_INVITATION_TASK);
+
+  it.each(
+    PATHS.flatMap((path) => [
+      { path, on: "series", mail: "sent" } as const,
+      { path, on: "exception", mail: "waiting" } as const,
+    ]),
+  )(
+    "stays personal when $path and the invitation to the $on is $mail, and the guest hears of it as before",
+    async (row) => {
+      const copy = await copyFor(row.path);
+      const itemId = row.on === "series" ? copy.seriesId : copy.exceptionId;
+      const guest = await invite(copy, itemId);
+      if (row.mail === "sent") await mails.send();
+
+      const met = await copy.pair();
+
+      await expectPersonal(copy, met, LINKED_CONTENT);
+      expect(await lookupsOf(copy)).toEqual([]);
+      expect(await mails.waitingFor(guest)).toEqual(row.mail === "sent" ? [] : ["REQUEST"]);
+      await mails.send();
+      expect(mails.sentTo(guest)).toEqual(["REQUEST"]);
+      await edit(copy.b, itemId, { timeFrom: "11:00", timeTo: "12:00" });
+      await mails.send();
+      expect(mails.sentTo(guest)).toEqual(["REQUEST", "REQUEST"]);
+    },
+  );
+
+  it.each(PATHS)("is paired once every guest has declined, and tells nobody: %s", async (path) => {
+    const copy = await copyFor(path);
+    const { b, seriesId, exceptionId } = copy;
+    const [guest, guestOfDay] = [await invite(copy, seriesId), await invite(copy, exceptionId)];
+    await mails.send();
+    await answer(copy, seriesId, guest, "declined");
+    await expectPersonal(copy, await copy.pair(), LINKED_CONTENT);
+
+    await answer(copy, exceptionId, guestOfDay, "declined");
+    if (path === "the member accepts a merge") {
+      await pairNow(copy);
+    } else {
+      // A copy with the UID is looked up after its next change is sent.
+      await edit(b, seriesId, { place: "My room" });
+      expect(await push(b, seriesId)).toEqual({ kind: "sent", operation: "update" });
+      await pairNow(copy);
+    }
+
+    expect(await worlds.personalEventCount(b, "Weekly")).toBe(0);
+    expect((await worlds.boundStates(b)).map((state) => state.remoteId)).toContain("copy");
+    expect(await invitationJobsOf(copy)).toEqual([]);
+  });
+
+  it.each(PATHS)("is paired at once when its guests declined or were never invited by e-mail: %s", async (path) => {
+    const copy = await copyFor(path);
+    const guest = await invite(copy, copy.seriesId);
+    await mails.send();
+    await answer(copy, copy.seriesId, guest, "declined");
+    await worlds.inTenant(copy.b.tenantId, (client) => linkNewItem(client, copy.exceptionId, "people"));
+
+    const { eventId, refusal } = await copy.pair();
+
+    expect(refusal).toBeNull();
+    await expectPaired(copy, eventId);
+    expect(await invitationJobsOf(copy)).toEqual([]);
+  });
+
+  it.each(["the member trashes it", "the provider deleted it"] as const)(
+    "tells every guest once that the meeting is cancelled when %s",
+    async (how) => {
+      const copy = await copyFor("another member shares the event");
+      const { b, seriesId } = copy;
+      const guests = [await invite(copy, seriesId), await invite(copy, seriesId)];
+      await mails.send();
+
+      if (how === "the member trashes it") {
+        await trash(b, seriesId);
+      } else {
+        b.fake.deleteEvent("work", `copy-${DAY}`);
+        b.fake.deleteEvent("work", "copy");
+        await worlds.pass(b);
+      }
+
+      expect(await Promise.all(guests.map((guest) => mails.waitingFor(guest)))).toEqual([["CANCEL"], ["CANCEL"]]);
+    },
+  );
+
+  it.each(
+    (["the member joins the space", "the member accepts a merge"] as const).flatMap((path) => [
+      { path, on: "series", status: "accepted" } as const,
+      { path, on: "exception", status: "tentative" } as const,
+    ]),
+  )("stays personal when $path and a declined guest of the $on turns $status after it was judged", async (row) => {
+    const copy = await copyFor(row.path);
+    const itemId = row.on === "series" ? copy.seriesId : copy.exceptionId;
+    const guest = await invite(copy, itemId);
+    await mails.send();
+    await answer(copy, itemId, guest, "declined");
+    // Runs in the test's own async context, not in the scope of the transaction it interrupts.
+    const inTest = AsyncResource.bind(() => answer(copy, itemId, guest, row.status));
+    mocks.beforeLastTransaction = async () => {
+      await inTest();
+    };
+
+    // The pairing fails on the changed plan and its retry judges the copy anew; the merge refuses at once.
+    if (row.path === "the member joins the space") await expect(copy.pair()).rejects.toBeInstanceOf(ConflictError);
+    const met = await copy.pair();
+
+    expect(mocks.beforeLastTransaction).toBeNull();
+    await expectPersonal(copy, met, LINKED_CONTENT);
+    expect(await invitationJobsOf(copy)).toEqual([]);
   });
 });

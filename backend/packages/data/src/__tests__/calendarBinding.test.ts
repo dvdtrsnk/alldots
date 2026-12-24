@@ -12,11 +12,12 @@ import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { createInvitation } from "../calendar/__tests__/invitationFixtures.js";
 import { calendarEventPushJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
+import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { createDatabase, getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
-import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { createRelationWithClient, setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { createDocStore } from "../docs/docStore.js";
 import { readPageMarkdown } from "../docs/pageMarkdown.js";
@@ -38,6 +39,7 @@ import {
   runAccountSyncPass,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
+import { guestMails, inviteGuestByEmail, recordGuestAnswer } from "../testSupport/eventGuestFixture.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { appendPageText, writeFirstPageText, writePageTextBlocks } from "../testSupport/pageFixtures.js";
@@ -670,6 +672,112 @@ describe("attaching an account calendar Event to a space", () => {
     await held.done;
     return attached;
   }
+
+  describe("the guests invited by e-mail", () => {
+    let mails: ReturnType<typeof guestMails>;
+
+    beforeAll(() => {
+      mails = guestMails(admin, pool);
+    });
+
+    afterAll(() => {
+      mails.close();
+    });
+
+    const personalStatesOf = (ids: string[]) =>
+      count("SELECT count(*)::int AS n FROM event_remote_state WHERE event_item_id = ANY($1::uuid[])", [ids]);
+
+    /** The member makes a meeting in a local calendar, invites a guest and moves it to `work`, which takes it over. */
+    async function movedMeeting() {
+      const { editor, fake, accountId, eventsDatabaseId } = world;
+      const eventId = await personal(async () => {
+        const properties = { name: "Review", date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00" };
+        return (await chokePoint.createItem({ databaseId: eventsDatabaseId, properties }, editor.userId)).id;
+      });
+      const guest = await inTenant(editor.tenantId, (client) => inviteGuestByEmail(client, eventId));
+      await mails.send();
+      const { rows } = await admin.query(
+        "SELECT calendar_item_id AS id FROM calendar_remote_state WHERE tenant_id = $1 AND remote_id = 'work'",
+        [editor.tenantId],
+      );
+      const { id: targetItemId } = idRow.parse(rows[0]);
+      await inTenant(editor.tenantId, async (client) => {
+        const calendar = await getPropertyByKey(client, eventsDatabaseId, "calendar");
+        if (calendar === null) throw new Error("no calendar relation");
+        const edge = { relationPropertyId: calendar.id, callerItemId: eventId, targetItemId };
+        await setRelationWithClient(client, edge, USER_WRITER, editor.userId);
+      });
+      const pushed = await personal(() =>
+        handleCalendarEventPushTask(pool, { eventItemId: eventId }, { adapters: fake.registry() }),
+      );
+      expect(pushed).toEqual({ kind: "sent", operation: "create" });
+      await runAccountSyncPass(pool, editor.tenantId, accountId, fake);
+      return { eventId, guest };
+    }
+
+    it.each([
+      { on: "series", mail: "sent" },
+      { on: "exception", mail: "waiting" },
+    ])("refuses a series while a guest of its $on is invited by e-mail, whose mail is $mail", async ({ on, mail }) => {
+      const { master, exception } = await newSeries(`guests of the ${on}`);
+      const itemId = on === "series" ? master : exception;
+      const guest = await inTenant(world.editor.tenantId, (client) => inviteGuestByEmail(client, itemId));
+      if (mail === "sent") await mails.send();
+      const before = await footprint();
+
+      await expect(attach(master)).rejects.toMatchObject({
+        status: 409,
+        code: "event_not_attachable",
+        details: { reason: "linkedContent" },
+      });
+
+      expect(await footprint()).toEqual(before);
+      expect(await mails.waitingFor(guest)).toEqual(mail === "sent" ? [] : ["REQUEST"]);
+      await mails.send();
+      await personal(() => changeSeriesDay(pool, itemId, { timeFrom: "08:00" }));
+      await mails.send();
+      expect(mails.sentTo(guest)).toEqual(["REQUEST", "REQUEST"]);
+
+      await inTenant(world.editor.tenantId, (client) => recordGuestAnswer(client, itemId, guest, "declined"));
+      await attach(master);
+      await mails.send();
+      expect(await personalStatesOf([master, exception])).toBe(0);
+      expect(mails.sentTo(guest)).toEqual(["REQUEST", "REQUEST"]);
+    });
+
+    it.each(["accepted", "tentative"] as const)(
+      "refuses, undone, an Event whose guest had declined and turns %s while it is attached",
+      async (status) => {
+        const { master } = await newSeries(`guest turns ${status}`);
+        const guest = await inTenant(world.editor.tenantId, (client) => inviteGuestByEmail(client, master));
+        await mails.send();
+        await inTenant(world.editor.tenantId, (client) => recordGuestAnswer(client, master, guest, "declined"));
+
+        const answer = await attachDuring(master, (client) => recordGuestAnswer(client, master, guest, status));
+
+        expect(answer).toMatchObject({
+          status: 409,
+          code: "event_not_attachable",
+          details: { reason: "linkedContent" },
+        });
+        expect(await personalStatesOf([master])).toBe(1);
+        const name = `guest turns ${status}`;
+        expect((await spaceEvents(world.space)).filter((event) => event.properties.name === name)).toEqual([]);
+        expect(await mails.waitingFor(guest)).toEqual([]);
+      },
+    );
+
+    it("refuses a meeting made in a local calendar whose guest was invited before it moved to the account's", async () => {
+      const { eventId, guest } = await movedMeeting();
+      const before = await footprint();
+
+      await expect(attach(eventId)).rejects.toMatchObject({ details: { reason: "linkedContent" } });
+
+      expect(await footprint()).toEqual(before);
+      expect(mails.sentTo(guest)).toEqual(["REQUEST"]);
+      expect(await mails.waitingFor(guest)).toEqual([]);
+    });
+  });
 
   describe("the stored days of a series", () => {
     const space = () => spaceEvents(world.space);

@@ -1,13 +1,15 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
 import "../../domainWriteHooks.js";
-import { restoreItemWithClient } from "../../chokePoint/itemTrash.js";
+import { itemDeleteWithClient, restoreItemWithClient } from "../../chokePoint/itemTrash.js";
+import { CALENDAR_BINDING_WRITER, CALENDAR_SYNC_WRITER } from "../../chokePoint/writerKind.js";
 import { withTransaction } from "../../db/pool.js";
 import { ConflictError } from "../../errors.js";
 import { createBadgeCountsRouteHandler } from "../../notifications/badgeCountsRoute.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
+import { guestMails, inviteGuestByEmail } from "../../testSupport/eventGuestFixture.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase, withTenantTransaction } from "../../testSupport/testDb.js";
 import type { MailAttachmentWorld as World } from "../../testSupport/mailAttachmentFixtures.js";
 import { logger } from "../logger.js";
@@ -22,6 +24,8 @@ import {
 let admin: Pool;
 let runtime: Pool;
 let mail: InvitationMail;
+
+const USER_WRITER = { writerKind: "user" } as const;
 
 /** A marker that is the title of the invitations below and must never reach a log line. */
 const SECRET = "CONFIDENTIAL-MARKER";
@@ -456,5 +460,53 @@ describe("an organizer's CANCEL of an invitation (issue gh-2006)", () => {
     );
     expect(loggedText(info, warn)).not.toContain(SECRET);
     expect(loggedText(info, warn)).not.toContain(ORGANIZER_ADDRESS);
+  });
+});
+
+describe("the CANCEL to the guests of an Event that is removed", () => {
+  beforeAll(async () => {
+    admin = getTestPool();
+    runtime = await createRuntimeRolePool(admin, "alldots_data");
+    mail = createInvitationMail(runtime);
+  });
+
+  beforeEach(async () => {
+    await resetDatabase(admin);
+  });
+
+  afterAll(async () => {
+    await runtime.end();
+    await admin.end();
+  });
+
+  it.each([
+    { who: "a person", writer: USER_WRITER, told: true },
+    { who: "an agent", writer: { writerKind: "agent" } as const, told: true },
+    { who: "the calendar sync", writer: CALENDAR_SYNC_WRITER, told: true },
+    {
+      who: "a calendar binding, for which the Event goes on as a space's",
+      writer: CALENDAR_BINDING_WRITER,
+      told: false,
+    },
+  ])("is queued once for each guest when the writer is $who: $told", async ({ writer, told }) => {
+    const { world } = await mail.tenant(admin);
+    const mails = guestMails(admin, runtime);
+    const inTenant = <T>(work: (client: PoolClient) => Promise<T>) =>
+      runInTenant(world.tenantId, () => withTransaction(runtime, work));
+    const databaseId = z.string().parse(world.databases.events);
+    const eventId = await world.newItem("events", { name: "Review", date: "2026-12-10" });
+    const guests = [
+      await inTenant((client) => inviteGuestByEmail(client, eventId)),
+      await inTenant((client) => inviteGuestByEmail(client, eventId)),
+    ];
+    await mails.send();
+
+    await inTenant((client) =>
+      itemDeleteWithClient(client, databaseId, eventId, { queueAffinity: createActionQueueAffinity(), writer }),
+    );
+
+    const waiting = told ? ["CANCEL"] : [];
+    expect([await mails.waitingFor(guests[0]!), await mails.waitingFor(guests[1]!)]).toEqual([waiting, waiting]);
+    mails.close();
   });
 });

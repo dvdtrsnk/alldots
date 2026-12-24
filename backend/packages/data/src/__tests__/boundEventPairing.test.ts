@@ -7,6 +7,7 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { listSpaceEventsInEverySpace } from "../calendar/sync/boundEventPairing.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -464,6 +465,65 @@ describe("pairing a member's copy of a space Event by its UID", () => {
     ).toBe(0);
     expect((await boundRows(world.b)).map((row) => row.remote_id)).toEqual(["weekly-b"]);
     expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
+  });
+});
+
+describe("a member's copy whose UID the Events of two of their spaces have", () => {
+  /** `b` joined the space of `world` first and then `second`, to which `c` may attach the event too. */
+  async function twoSpaces() {
+    const world = await newWorld();
+    const c = await newPerson([lunch("lunch-c")]);
+    const second: World = {
+      ...world,
+      a: c,
+      space: await createSpace(pool, { ownerUserId: c.userId, name: "Club" }),
+    };
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => activateMembership(client, second.space, world.b.userId, "editor")),
+    );
+    return { world, second };
+  }
+
+  const activeOfB = async (world: World, eventId: string) =>
+    summary(world, await bindingsOf(world, eventId)).filter(({ who, state }) => who === "b" && state === "active");
+
+  it("pairs with the Event of the space they joined first while they follow neither", async () => {
+    const { world, second } = await twoSpaces();
+    const inSecond = await attach(second, "lunch-c");
+    const inFirst = await attach(world);
+
+    world.b.fake.putEvent("work", lunch("lunch-b"));
+    await pass(world.b);
+
+    expect(await activeOfB(world, inFirst)).toEqual([{ who: "b", role: "observer", state: "active" }]);
+    expect(await activeOfB(second, inSecond)).toEqual([]);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(0);
+  });
+
+  const organizer = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
+
+  it.each([
+    { role: "observer", invited: {} },
+    { role: "attendee", invited: { organizer, attendees: [organizer], selfStatus: "needsAction" } },
+  ])("pairs with the Event they follow already as an $role through another calendar", async ({ role, invited }) => {
+    const { world, second } = await twoSpaces();
+    const { b } = world;
+    const inSecond = await attach(second, "lunch-c");
+    b.fake.putEvent("work", lunch("lunch-b", {}, invited));
+    await pass(b);
+    expect(await activeOfB(second, inSecond)).toEqual([{ who: "b", role, state: "active" }]);
+    const inFirst = await attach(world);
+
+    expect((await listSpaceEventsInEverySpace(pool, b.userId, [UID])).map((match) => match.eventId)).toEqual([
+      inSecond,
+      inFirst,
+    ]);
+    b.fake.putEvent("other", lunch("lunch-b2"));
+    await pass(b);
+
+    expect(await activeOfB(second, inSecond)).toHaveLength(2);
+    expect(await activeOfB(world, inFirst)).toEqual([]);
+    expect(await personalEventCount(b, "Lunch")).toBe(0);
   });
 });
 
