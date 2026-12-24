@@ -382,7 +382,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `409 event_not_attachable` with
   `details.reason` `notAccountCalendar`, `readOnlyCalendar`, `invitation` or `linkedContent`. A guest counts as invited
   by e-mail while the `people` edge has an `invitation` that is not `declined`, sent or not (`linkedContent`): a
-  later change of the time or place of the personal Event is mailed to them, which a space Event does for nobody. An occurrence item without
+  later change of the time or place of the personal Event is mailed to them, which a space Event does for nobody.
+  An occurrence item without
   a remote state is no reason to refuse while it is a plain day (`readSeriesDays`, `calendar/seriesDays.ts`), as one
   that was only opened or that the provider set back to its series is: it is in the series' calendar, has no push that
   is `pending`, `conflict` or `failed`, its `date` is its `occurrenceDate`, and its `name`, `type`, `place`, `url`,
@@ -628,7 +629,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   that copy gets later, while the Event's active source is another binding of the same member. A copy that became the
   source, or that is beside another member's source or none, is no second copy, whatever its `pairedCopy` says. The
   source's exception of a trashed day goes with that day only while it has the item's content, and is a new occurrence
-  item of the space otherwise. The source's copy is taken as the pass leaves it, with the changes the pass has still to apply. A binding has one remote master, so a remote event whose UID matches a space Event the
+  item of the space otherwise.
+  The source's copy is taken as the pass leaves it, with the changes the pass has still to apply.
+  A binding has one remote master, so a remote event whose UID matches a space Event the
   member's binding already holds a master state for in that calendar stays a personal Event, and of two such events new
   in one pass one is paired. When the pass itself deletes the bound master or single Event of that calendar, a new one
   with its UID takes over the binding instead (`replaceMaster`), whatever the binding's role: in one transaction under
