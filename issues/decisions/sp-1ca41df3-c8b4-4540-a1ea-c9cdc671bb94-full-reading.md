@@ -1,4 +1,4 @@
-# Two resources with one UID in a CalDAV calendar
+# What the full reading after a stopped pass meets
 
 Correction of `sp-1ca41df3-c8b4-4540-a1ea-c9cdc671bb94` ([shared-spaces-10 30/32]): Task 1 and 3, `## Touches`, the scope and the acceptance criteria. Asked by the implementing thread after its isolation pass.
 
@@ -6,6 +6,9 @@ Correction of `sp-1ca41df3-c8b4-4540-a1ea-c9cdc671bb94` ([shared-spaces-10 30/32
 
 1. The full reading after a stopped pass reads every resource. When two of them hold an Event with the same UID, the answer names it twice and `parseCalendarChanges` refuses it. Then the claim stays, and the account is never synced again. Which of the two counts?
 2. The implementing thread proposed for each Event "the resource it is stored from, else the first". Is this choice stable from pass to pass, also when the first resource disappears?
+3. The full reading asks for 50 resources at once. When their answer is over the cap of 10 MiB it is refused, with the same end. The implementing thread asks for it again in halves. What becomes of one resource that is over the cap alone?
+4. The answer can hold an older version of what is stored by now. A series was trashed and restored here while the pass read, both changes were sent, and the older answer bound it again; the next pass found it gone and cancelled it for every member. The implementing thread
+   leaves out a version that is stored already. Can this leave out for good a day that a stopped pass did not read?
 
 ## What was found
 
@@ -14,6 +17,10 @@ Correction of `sp-1ca41df3-c8b4-4540-a1ea-c9cdc671bb94` ([shared-spaces-10 30/32
 - It is not stable while both are there. An ordinary pass reads only the resource the Events are not stored from, because it counts as new. The choice is made among the resources read, so the Events go to the other resource in every such pass, as they do today. A change
   made here and sent to one resource is then taken back by the reading of the other, and nobody is told.
 - Chosen for each Event alone, a day can come from one resource and its series from the other: a day that the member set back came back from the copy.
+- One resource over the cap stops the account, today and with the proposal: `fetchChanges` fails as a whole, also in an ordinary pass and with a sync token. A resource of 12 MiB with an attachment is enough.
+- Leaving out stored versions loses no day. Each Event has a state of its own, and its ETag is stored in one statement with its snapshot (`upsertEventRemoteState`, `insertBoundEventRemoteState`). A stopped pass stored the series with the new ETag of the resource; an
+  unread day has no state, or one with the former ETag, so neither is a stored version. A push writes the ETag into the state of the Event it sent only, and one that merged a series with unread days keeps the former ETag (`mergedEtagOf`). The comparison has to be made for
+  each Event: by the series or the resource it would lose the day.
 
 ## Options considered
 
@@ -23,10 +30,12 @@ Correction of `sp-1ca41df3-c8b4-4540-a1ea-c9cdc671bb94` ([shared-spaces-10 30/32
 4. *All Events of one UID from one resource, the one they are stored from, for as long as the calendar has it.* Chosen.
 5. *The same strictness for a delta of a sync token.* Rejected: such a delta names only what changed, so the Events do not change their
    resource in every pass. An answer there chooses among the resources it read, so none is refused.
+6. For one resource over the cap: *let it stop the account* was rejected, as one attachment would end the sync of every calendar of the account. *Count it as not answered* was rejected, as the cursor would not go on and every pass would load it again. *Treat it as a
+   resource that cannot be read.* Chosen: its stored Events stay, and with a sync token it is asked for again only when it changes.
 
 ## Reason
 
-The change lies in `fetchChanges` of `adapters/caldav/caldavAdapter.ts`, which no other open issue of the epic touches. It is needed for the claim of this issue to end, and it uses what `reconcileByEtags` knows already: which resources are listed, which were read, and
+The change lies in `fetchChanges` of `adapters/caldav/caldavAdapter.ts`, `fetchResources` of `caldavClient.ts` and the answer in `calendarAccountSyncJob.ts`, which no other open issue of the epic touches. It is needed for the claim of this issue to end, and it uses what `reconcileByEtags` knows already: which resources are listed, which were read, and
 where each Event is stored from.
 
 ## Proof
@@ -37,8 +46,9 @@ Temporary tests, on the code of the implementing thread at `d3b0968e3`. "Today" 
 |---|---|---|---|
 | Adapter, 9 cases | 9 fail | 9 fail | 9 pass |
 | A change made here is still there after four passes, personal calendar | not run | fails: the place goes back to the former value and nobody is told | passes |
+| One resource of 12 MiB among others, with and without a sync token, 2 cases | not run; one resource alone is handled as in the next column | 2 fail | 2 pass; the one over the cap was answered as a text that holds no calendar |
 
-The other tests of the two files ran with the chosen change as well; the result is added here before this record lands.
+The implementing thread's own tests cover the older version of a day, the trash and restore during a reading, and the halves.
 
 The change that was tried. It is no part of the issue; an implementer is free to find a better one.
 
@@ -183,6 +193,26 @@ The cases of the adapter, in `caldavAdapter.test.ts`, in the block of the server
     });
 ```
 
+The case of one resource over the cap, in the same block:
+
+```ts
+    it.each([{ syncToken: false }, { syncToken: true }])("one resource over the cap stops nothing ($syncToken)", async ({ syncToken }) => {
+      server.syncTokensSupported = syncToken; server.ctagSupported = syncToken;
+      const caldav = adapter();
+      const first = await caldav.fetchChanges(await calendarNamed(caldav, "Work"), null, fetchOptions());
+      const attachment = `ATTACH;ENCODING=BASE64;VALUE=BINARY:${"QUJD".repeat(3 * 1024 * 1024)}`;
+      server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch").replace("END:VEVENT", `${attachment}\r\nEND:VEVENT`));
+      server.putResource("work", "dinner.ics", singleIcs("dinner-uid", "Dinner"));
+      const work = await calendarNamed(caldav, "Work");
+      const known = refsOf(first.upserts);
+      const change = await caldav.fetchChanges(work, first.nextSyncState, fetchOptions(known)).catch((e: unknown) => String(e));
+      const full = await caldav.fetchChanges(work, null, fetchOptions(known)).catch((e: unknown) => String(e));
+      const short = (c: typeof change) => (typeof c === "string" ? c : { ids: c.upserts.map((e) => e.remoteId).sort(), deletions: c.deletions });
+      expect([short(change), short(full)]).toMatchObject([{ deletions: [] }, { deletions: [] }]);
+      expect(JSON.stringify([short(change), short(full)])).not.toContain("lunch");
+    });
+```
+
 The case of a whole pass, in the new file of the stopped pass:
 
 ```ts
@@ -205,11 +235,11 @@ The case of a whole pass, in the new file of the stopped pass:
 
 `issues/items/sp-1ca41df3-c8b4-4540-a1ea-c9cdc671bb94.md`:
 
-- Task 1: the part "Two resources with one UID" with its table.
-- Task 3: the document names two resources with one UID.
-- Touches: `caldavAdapter.ts` (`putEvent`, and the answers of `fetchChanges` for an Event that two resources hold).
+- Task 1: the parts "The full reading finishes and undoes nothing" and "Two resources with one UID", each with its table.
+- Task 3: the document names the response cap and two resources with one UID.
+- Touches: `caldavAdapter.ts` (`putEvent`, and the answers of `fetchChanges` for an Event that two resources hold), `caldavClient.ts` (`fetchResources`), `caldavHttp.ts` (the error of the cap), and in `calendarAccountSyncJob.ts` the answer of `fetchChanges`.
 - In scope: the pass after a stopped one can finish. Out of scope: showing both resources.
-- Three acceptance criteria.
+- Six acceptance criteria.
 
 ## Actor and model
 
