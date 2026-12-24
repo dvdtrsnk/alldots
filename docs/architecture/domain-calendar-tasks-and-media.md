@@ -543,11 +543,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       the new copy has is a new exception of the source. The item of one that only the old copy had goes back to its
       series, or is `cancelled` when the new copy's series or the space's lacks the day, and a change of it that waited is
       told as lost; one outside the window of the pass that paired the copies stays as it is.
-    - Values an Event rule refuses are not written: the item keeps its own, and its waiting change is dropped, as its
-      push would overwrite the provider's.
+    - Values an Event rule refuses are not written: the item keeps its own, and its waiting change is dropped. The
+      member's transaction that follows leaves the new copy's version to the push of the item's next change, which reads
+      the provider first and merges (`leaveVersionToMerge`), so that push does not overwrite the refused values.
     - The limits: a deletion synced before the new copy was listed cancels the Event; with two other copies of the
-      member the oldest becomes the source, and what differs in the other one is not carried over; a run that stops
-      after the space's transaction loses the notifications.
+      member the oldest becomes the source, and what differs in the other one is not carried over, also when the oldest
+      is deleted next; a run that stops after the space's transaction loses the notifications and does not leave a
+      version with refused values to a merge; when the Event is in the trash at the move and restored before its push
+      ran, what the member changed with the move is not carried over.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
     takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth`, with the `private_details` of the latest
@@ -600,7 +603,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   No Event or Invitations row is made. Nothing is written to the space Event at pairing. An override of a paired series
   becomes a bound state of the space series' occurrence item with the same `recurrenceId`; one with no occurrence item
   is a new exception (below). Beside the member's own source, an override goes with the item the source's exception of
-  that day has, or with the item of a day whose trash waits for its push to the source's calendar. A binding has one remote master, so a remote event whose UID matches a space Event the
+  that day has, or with the item of a day whose trash waits for its push to the source's calendar; so does an exception
+  that copy gets later. The source's copy is taken as the pass leaves it, with the changes the pass has still to apply. A binding has one remote master, so a remote event whose UID matches a space Event the
   member's binding already holds a master state for in that calendar stays a personal Event, and of two such events new
   in one pass one is paired. When the pass itself deletes the bound master or single Event of that calendar, a new one
   with its UID takes over the binding instead (`replaceMaster`), whatever the binding's role: in one transaction under
@@ -822,7 +826,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     notifications. When the pass ends between the two, the queued push, or the next pass before it deletes these states,
     writes the same notification, which is stored once. A member who left the space is told nothing.
   - A pass applies the cancellations of exceptions first, then those of series, then the changed series, then the
-    exceptions set back to their series, then the new and changed exceptions. So a reset takes the series' new content,
+    exceptions set back to their series, then the new and changed exceptions. The deleted exceptions of a binding that
+    only follows the Event, and the new ones of the member's copy beside their own source, come before any series is
+    cancelled, so a move finds the copy's days as the member left them. So a reset takes the series' new content,
     and a day whose exception the provider replaced ends with the new one. The state of a new
     exception replaces another one the calendar has for the same item, and an exception applied to an item that a pass
     cancelled or set back before it ended makes it the provider's exception again. An exception that a stopped push made
