@@ -44,7 +44,7 @@ struct TaskCard: View {
         }
         .padding(.leading, 8)
         .padding([.vertical, .trailing], 10)
-        .background { if hasSurface { surface } }
+        .background { if hasSurface { Color.clear.macCard() } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacTasksIdentifiers.card)
     }
@@ -52,13 +52,6 @@ struct TaskCard: View {
 
 // MARK: - Subviews
 private extension TaskCard {
-
-    var surface: some View {
-        RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-            .fill(Theme.Colors.card)
-            .strokeBorder(Color.primary.opacity(0.1))
-            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-    }
 
     var ring: some View {
         Circle()
@@ -72,7 +65,6 @@ private extension TaskCard {
         WritingField(
             text: $draft.title,
             placeholder: String(localized: isNew ? "tasks.add" : "tasks.row.title", bundle: .module),
-            style: .init(size: 14),
             isFocused: focused(.title),
             keys: .init(
                 onReturn: submit,
@@ -93,7 +85,7 @@ private extension TaskCard {
         WritingField(
             text: $draft.notes,
             placeholder: String(localized: "tasks.editor.notes", bundle: .module),
-            style: .init(size: 12.5, color: .secondaryLabelColor, isProse: true),
+            style: .init(size: 12, color: .secondaryLabelColor, isProse: true),
             isFocused: focused(.notes),
             keys: .init(
                 onCommandReturn: openDetails,
@@ -216,6 +208,8 @@ struct CardProperty: View {
     let identifier: String
     let action: () -> Void
 
+    private static let height: CGFloat = 26
+
     // MARK: - Body
     var body: some View {
         Button(action: action) {
@@ -225,10 +219,9 @@ struct CardProperty: View {
             }
             .font(MacTypography.body)
             .foregroundStyle(tint ?? .secondary)
-            .padding(.horizontal, title == nil ? 6 : 8)
-            .frame(minWidth: 28, minHeight: 26)
-            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.small))
-            .macRow()
+            .frame(minHeight: Self.height)
+            .macChip(tint: tint)
+            .macRow(radius: Self.height / 2)
         }
         .buttonStyle(.plain)
         .macHelp(label)

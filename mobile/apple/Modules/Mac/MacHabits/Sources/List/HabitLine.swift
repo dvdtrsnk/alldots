@@ -22,7 +22,6 @@ struct HabitLine: View {
             HabitCheck(habit: habit, today: today, isCompleting: isCompleting, complete: complete)
                 .frame(width: HabitGridLayout.check)
             Text(verbatim: habit.title)
-                .font(.system(size: 13.5))
                 .lineLimit(1)
                 .help(habit.title)
                 .padding(.trailing, 12)

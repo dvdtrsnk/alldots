@@ -91,7 +91,7 @@ struct AttendeeRow: View {
                         Image(systemName: AttendanceFormatting.symbol(status))
                             .font(.system(size: 10, weight: .bold))
                             .foregroundStyle(AttendanceFormatting.tint(status))
-                            .background(Theme.Colors.card, in: .circle)
+                            .background(MacColors.page, in: .circle)
                             .offset(x: 3, y: 3)
                             .accessibilityHidden(true)
                     }
@@ -193,8 +193,8 @@ extension View {
 }
 
 // MARK: - Answer
-/// The line under an event the person is invited to: accept, maybe and decline, with the current answer marked. For a
-/// recurring event a click first asks whether the answer is for this event only or for all events.
+/// The bar over the end of an event the person is invited to: accept, maybe and decline, with the current answer
+/// marked. For a recurring event a click first asks whether the answer is for this event only or for all events.
 struct AttendanceAnswerBar: View {
 
     // MARK: - Dependencies
@@ -207,14 +207,10 @@ struct AttendanceAnswerBar: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 6) {
-            ForEach(AttendanceReply.allCases, id: \.self) { button($0) }
+        MacFloatingBar {
+            MacSegmentTrack { ForEach(AttendanceReply.allCases, id: \.self) { button($0) } }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 48)
-        .frame(maxWidth: .infinity)
-        .background(.bar)
-        .overlay(alignment: .top) { Divider() }
+        .padding(16)
         .occurrenceChoice($asking, title: Text("details.attendance.scope", bundle: .module)) { reply, onlyOccurrence in
             send(.answerAttendance(reply, onlyOccurrence: onlyOccurrence))
         }
@@ -234,20 +230,16 @@ struct AttendanceAnswerBar: View {
             if let action = Self.immediateAction(for: reply, in: attendance) { send(action) } else { asking = reply }
         } label: {
             HStack(spacing: 5) {
-                if isMarked { Image(systemName: "checkmark").font(.system(size: 10, weight: .bold)) }
+                if isMarked {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Theme.Colors.appAccent)
+                }
                 Text(verbatim: AttendanceFormatting.replyTitle(reply))
             }
-            .font(MacTypography.bodyStrong)
-            .foregroundStyle(isMarked ? Color.white : .primary)
-            .frame(maxWidth: 160, minHeight: 28)
-            .background(
-                isMarked ? Theme.Colors.appAccent : Color.primary.opacity(0.07),
-                in: .rect(cornerRadius: MacMetrics.Radius.small)
-            )
-            .contentShape(.rect)
+            .frame(minWidth: 72)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isMarked ? .isSelected : [])
+        .buttonStyle(.macSegment(isSelected: isMarked))
         .accessibilityIdentifier(MacTasksIdentifiers.answerPrefix + "\(reply)")
     }
 }

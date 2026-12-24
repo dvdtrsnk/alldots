@@ -170,7 +170,8 @@ private struct MiniCalendarDay: View {
 
     private var fill: Color {
         if isSelected { return Theme.Colors.selection }
-        return .primary.opacity(isHovering && isEnabled ? MacMetrics.Fill.hover + 0.02 : 0)
+        guard isHovering, isEnabled else { return .clear }
+        return .primary.opacity(MacMetrics.Fill.hover)
     }
 }
 
