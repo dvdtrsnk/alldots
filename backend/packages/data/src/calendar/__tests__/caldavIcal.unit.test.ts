@@ -632,6 +632,31 @@ describe("writing the schedule of a series with lines the Events model cannot ho
     expect(linesOf(ended, "RECURRENCE-ID", "EXDATE")).toEqual(["RECURRENCE-ID:20261205T090000Z"]);
   });
 
+  it.each<[string, string[], Partial<RemoteEventFields>, string[], string[]]>([
+    [
+      "whole days",
+      [...TIMES, "RDATE:20261205T090000Z", "EXDATE:20261205T090000Z"],
+      { timeFrom: null, timeTo: null, timeZone: null, exceptionDates: ["2026-12-05"] },
+      ["EXDATE:20261205T090000Z", "EXDATE;VALUE=DATE:20261205"],
+      ["EXDATE:20261205T090000Z", "EXDATE;VALUE=DATE:20261205,20261209"],
+    ],
+    [
+      "a time",
+      ["DTSTART;VALUE=DATE:20261202", "RDATE;VALUE=DATE:20261205", "EXDATE;VALUE=DATE:20261205"],
+      { timeFrom: "09:00", timeTo: "10:00", timeZone: "UTC", exceptionDates: ["2026-12-05T09:00"] },
+      ["EXDATE;VALUE=DATE:20261205", "EXDATE:20261205T090000Z"],
+      ["EXDATE;VALUE=DATE:20261205", "EXDATE:20261205T090000Z,20261209T090000Z"],
+    ],
+  ])("never mixes days and starts in an exclusion once the series gets %s", (_case, lines, change, first, second) => {
+    const changed = write(resource(...lines, RULE), change);
+    const read = fieldsOf(changed).exceptionDates ?? [];
+    const cancelled = write(changed, { exceptionDates: [...read, "2026-12-09"] });
+
+    expect(linesOf(changed, "EXDATE")).toEqual(first);
+    expect(read).toEqual(["2026-12-05", "2026-12-05T09:00"]);
+    expect(linesOf(cancelled, "EXDATE")).toEqual(second);
+  });
+
   it("finds the exclusion of an extra date that is written as a period", () => {
     const extra = "RDATE;VALUE=PERIOD:20261205T090000Z/PT1H";
     const text = resource(...TIMES, RULE, extra, "EXDATE:20261205T090000Z");
