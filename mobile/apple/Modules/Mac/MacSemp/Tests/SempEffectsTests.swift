@@ -41,7 +41,7 @@ final class SempEffectsTests: XCTestCase {
     func testARequestOpensItsRunBesideATabAndInPlaceInThePanel() async throws {
         for (placement, disposition) in [(MacPagePlacement.tab, MacDisposition.peek), (.panel, .current)] {
             let model = ScriptedSempApprovalsScreenModel(state: SempApprovalsState(phase: .ready))
-            models.sempApprovals = { _, _ in model }
+            models.sempApprovals = { model }
             let page = try shown(.semp(.approvals), placement)
             await page.check(model, [
                 (.openThread(threadId: "t"), .open(.semp(.thread(id: "t")), .current)),
@@ -53,7 +53,7 @@ final class SempEffectsTests: XCTestCase {
 
     func testARunOfASpaceOpensNothing() async throws {
         let approvals = ScriptedSempApprovalsScreenModel(state: SempApprovalsState(phase: .ready))
-        models.sempApprovals = { _, _ in approvals }
+        models.sempApprovals = { approvals }
         let requests = try shown(.semp(.approvals))
         await requests.until { approvals.observations > 0 }
         approvals.emit(.openRun(runId: "r", spaceId: "s"))

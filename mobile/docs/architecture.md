@@ -184,7 +184,10 @@ iPhone and iPad app; the Mac app differs in this:
   on macOS, and the shared layer then lists no space to the search, the calendar, the
   lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
   effect or a notification that still names a space opens nothing: its item must never
-  open, or be written, as one of the person's own. The number on the Dock icon is the
+  open, or be written, as one of the person's own. What the person's own Inbox and Semp
+  tell of a space is still said in words: that a card was saved into one, what an undo
+  left there, and how work handed off to one ended, whose links open web pages only.
+  The number on the Dock icon is the
   server's count over all of the person's tenants, as on every device, so it includes
   requests of a space.
 - The files of the iPhone app that hold neither UIKit nor an iPhone screen are
