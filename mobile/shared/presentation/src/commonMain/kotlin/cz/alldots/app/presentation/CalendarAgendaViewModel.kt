@@ -2,17 +2,12 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.SearchGroupType
-import cz.alldots.app.core.SearchSubtitleKind
 import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
-import cz.alldots.app.domain.RepositoryResult
-import cz.alldots.app.domain.SearchEverything
-import cz.alldots.app.domain.SearchGroup
-import cz.alldots.app.domain.SearchResult
+import cz.alldots.app.domain.SearchCalendar
 import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.agendaDays
 import kotlinx.coroutines.Job
@@ -32,12 +27,15 @@ import kotlinx.coroutines.launch
  * write in the window reads the agenda again and asks the search again for the same text at once, keeping its matches
  * shown until the new ones come, so a task done from the matches shows as done.
  *
- * A space that [lostSpaces] names leaves the list with its entries at once, and the list is read again.
+ * The [search] asks the personal tenant and every active space. A match of a space opens in its space.
+ *
+ * A space that [lostSpaces] names leaves the list and the matches with its entries and its name at once; the list is
+ * read and the search is asked again.
  */
 class CalendarAgendaViewModel internal constructor(
     from: String,
     private val repository: CalendarAgendaRepository,
-    private val search: SearchEverything,
+    private val search: SearchCalendar,
     changes: Flow<Unit> = emptyFlow(),
     lostSpaces: Flow<String> = emptyFlow(),
 ) : ScreenViewModel<CalendarAgendaState, CalendarAgendaAction, CalendarAgendaEffect>(CalendarAgendaState()) {
@@ -46,7 +44,12 @@ class CalendarAgendaViewModel internal constructor(
     private var searchJob: Job? = null
     private var cursor: String? = null
     private var entries: List<CalendarEntry> = emptyList()
+
+    /** The names of the spaces a page of the agenda could not be read of. */
     private var unavailable: List<String> = emptyList()
+
+    /** The names of the spaces missing from the search's last answer, by their ids. */
+    private var unsearched: Map<String, String> = emptyMap()
 
     /** The text of the search under way or answered; blank when there is none. */
     private var searchText = ""
@@ -54,7 +57,7 @@ class CalendarAgendaViewModel internal constructor(
     init {
         reloadOnChanges(changes) {
             load()
-            if (searchText.isNotBlank()) askSearch(searchText, typed = false)
+            askSearchAgain()
         }
         viewModelScope.launch { lostSpaces.collect(::dropSpace) }
         load()
@@ -77,17 +80,17 @@ class CalendarAgendaViewModel internal constructor(
         unavailable = emptyList()
         val day = first
         if (day == null) {
-            update { it.withAgenda(CalendarAgendaState(CalendarAgendaPhase.ERROR, FailureKind.INVALID_DATA)) }
+            publish { it.withAgenda(CalendarAgendaState(CalendarAgendaPhase.ERROR, FailureKind.INVALID_DATA)) }
             return
         }
-        update { it.withAgenda(CalendarAgendaState()) }
+        publish { it.withAgenda(CalendarAgendaState()) }
         job = viewModelScope.launch {
             val read = answer { repository.page(day, null) }
             ensureActive()
             when (read) {
                 is Answer.Done -> show(read.value)
                 is Answer.Rejected ->
-                    update { it.withAgenda(CalendarAgendaState(CalendarAgendaPhase.ERROR, read.kind)) }
+                    publish { it.withAgenda(CalendarAgendaState(CalendarAgendaPhase.ERROR, read.kind)) }
             }
         }
     }
@@ -113,7 +116,7 @@ class CalendarAgendaViewModel internal constructor(
         cursor = page.nextCursor
         entries = entries + page.entries.filter { it.toAgenda() != null }
         unavailable = (unavailable + page.unavailableSpaces).distinct()
-        update {
+        publish {
             it.copy(
                 phase = CalendarAgendaPhase.CONTENT,
                 failure = null,
@@ -121,28 +124,43 @@ class CalendarAgendaViewModel internal constructor(
                 hasMore = page.nextCursor != null,
                 loadingMore = false,
                 moreFailure = null,
-                unavailableSpaces = unavailable,
             )
         }
     }
 
-    /** The space is gone: its search matches leave the screen and the agenda is read again without it. */
+    /** Publishes the [next] state with the names of the spaces missing: the search's, or without one the agenda's. */
+    private fun publish(next: (CalendarAgendaState) -> CalendarAgendaState) = update { current ->
+        val state = next(current)
+        val searching = state.searchPhase != CalendarAgendaSearchPhase.IDLE
+        state.copy(unavailableSpaces = if (searching) unsearched.values.toList() else unavailable)
+    }
+
+    /**
+     * The space is gone: its search matches and its name leave the screen, and the agenda is read and the search asked
+     * again without it. A search with no match left is shown as under way until it answers.
+     */
     private fun dropSpace(spaceId: String) {
-        update { current ->
+        unsearched = unsearched - spaceId
+        publish { current ->
+            val left = current.matches
+                .map { day -> day.copy(entries = day.entries.filterNot { it.spaceId == spaceId }) }
+                .filter { it.entries.isNotEmpty() }
+            val emptied = current.searchPhase == CalendarAgendaSearchPhase.RESULTS && left.isEmpty()
             current.copy(
-                matches = current.matches
-                    .map { day -> day.copy(entries = day.entries.filterNot { it.spaceId == spaceId }) }
-                    .filter { it.entries.isNotEmpty() },
+                searchPhase = if (emptied) CalendarAgendaSearchPhase.SEARCHING else current.searchPhase,
+                matches = left,
             )
         }
         load()
+        askSearchAgain()
     }
 
     private fun startSearch(text: String) {
         searchText = text
         if (text.isBlank()) {
             searchJob?.cancel()
-            update {
+            unsearched = emptyMap()
+            publish {
                 it.copy(searchPhase = CalendarAgendaSearchPhase.IDLE, searchFailure = null, matches = emptyList())
             }
             return
@@ -150,27 +168,32 @@ class CalendarAgendaViewModel internal constructor(
         askSearch(text, typed = true)
     }
 
+    private fun askSearchAgain() {
+        if (searchText.isNotBlank()) askSearch(searchText, typed = false)
+    }
+
     /**
      * Asks the search for [text], superseding the search before it: a [typed] text a moment after the keystroke, with
-     * the search shown as under way; a search asked again after a write at once, its matches staying until it answers.
+     * the search shown as under way; a search asked again at once, its matches staying until it answers.
      */
     private fun askSearch(text: String, typed: Boolean) {
         searchJob?.cancel()
-        if (typed) update { it.copy(searchPhase = CalendarAgendaSearchPhase.SEARCHING, searchFailure = null) }
+        if (typed) publish { it.copy(searchPhase = CalendarAgendaSearchPhase.SEARCHING, searchFailure = null) }
         searchJob = viewModelScope.launch {
             if (typed) delay(SEARCH_DEBOUNCE_MILLIS)
-            val found = answer { searchCalendar(text) }
+            val found = answer { search(text) }
             ensureActive()
-            update {
+            unsearched = (found as? Answer.Done)?.value?.unavailableSpaces.orEmpty()
+            publish {
                 when (found) {
                     is Answer.Done -> it.copy(
-                        searchPhase = if (found.value.isEmpty()) {
+                        searchPhase = if (found.value.entries.isEmpty()) {
                             CalendarAgendaSearchPhase.EMPTY
                         } else {
                             CalendarAgendaSearchPhase.RESULTS
                         },
                         searchFailure = null,
-                        matches = found.value,
+                        matches = found.value.entries.toDays(),
                     )
                     is Answer.Rejected -> it.copy(
                         searchPhase = CalendarAgendaSearchPhase.ERROR,
@@ -180,24 +203,6 @@ class CalendarAgendaViewModel internal constructor(
                 }
             }
         }
-    }
-
-    /** The events and the tasks that match [text], by day in date order; a match without a day is in no calendar. */
-    private suspend fun searchCalendar(text: String): RepositoryResult<List<CalendarAgendaDay>> {
-        val groups = mutableListOf<SearchGroup>()
-        for (scope in listOf(SearchGroupType.EVENT, SearchGroupType.TASK)) {
-            when (val found = search(text, scope)) {
-                is RepositoryResult.Failure -> return found
-                is RepositoryResult.Content -> groups += found.value
-            }
-        }
-        val byTime = compareBy<CalendarAgendaEntry> { it.timeFrom != null }.thenBy { it.timeFrom }
-        val days = groups.flatMap { it.matchesByDay() }
-            .groupBy({ it.first }, { it.second })
-            .entries
-            .sortedBy { it.key }
-            .map { (day, list) -> CalendarAgendaDay(day, list.sortedWith(byTime)) }
-        return RepositoryResult.Content(days)
     }
 
     private fun open(key: String) {
@@ -218,44 +223,8 @@ private fun List<CalendarEntry>.toDays(): List<CalendarAgendaDay> = agendaDays()
 private fun CalendarAgendaState.withAgenda(agenda: CalendarAgendaState): CalendarAgendaState =
     agenda.copy(searchPhase = searchPhase, searchFailure = searchFailure, matches = matches)
 
-/** Each match of an event or a task group with its day (`YYYY-MM-DD`); one without an item or a day is left out. */
-private fun SearchGroup.matchesByDay(): List<Pair<String, CalendarAgendaEntry>> {
-    val agendaKind = when (type) {
-        SearchGroupType.EVENT -> CalendarAgendaKind.EVENT
-        SearchGroupType.TASK -> CalendarAgendaKind.TASK
-        SearchGroupType.PROJECT, SearchGroupType.CONTACT, SearchGroupType.JOURNAL, SearchGroupType.FILE,
-        SearchGroupType.MAIL, SearchGroupType.CHAT,
-        -> return emptyList()
-    }
-    return results.mapNotNull { it.toAgendaMatch(agendaKind) }
-}
-
-/**
- * A search match as an agenda entry on its day; the server's time range is `HH:mm-HH:mm`, and its status part names
- * a task that is no longer open, of which the agenda marks done and missed as its own entries do.
- */
-private fun SearchResult.toAgendaMatch(kind: CalendarAgendaKind): Pair<String, CalendarAgendaEntry>? {
-    val id = itemId
-    val day = part(SearchSubtitleKind.DATE)?.let(CalendarDay::parse)
-    if (id == null || day == null) return null
-    val range = part(SearchSubtitleKind.TIME_RANGE)?.split('-')
-    val timeFrom = range?.getOrNull(0) ?: part(SearchSubtitleKind.TIME)
-    val status = part(SearchSubtitleKind.STATUS)
-    val entry = CalendarAgendaEntry(
-        id = id,
-        kind = kind,
-        title = title,
-        timeFrom = timeFrom,
-        timeTo = range?.getOrNull(1),
-        allDay = timeFrom == null,
-        done = status == CalendarEntry.STATUS_DONE,
-        place = part(SearchSubtitleKind.PLACE),
-        missed = status == CalendarEntry.STATUS_MISSED,
-    )
-    return day.toString() to entry
-}
-
-private fun SearchResult.part(kind: SearchSubtitleKind): String? = subtitle.firstOrNull { it.kind == kind }?.value
+/** The key of an entry: an item of a space is named with its space, so two tenants' items with one id stay two. */
+private fun agendaKey(spaceId: String?, id: String): String = spaceId?.let { "$it:$id" } ?: id
 
 /** An event or a task as the agenda shows it; the agenda has no derived entries, and any other kind is left out. */
 private fun CalendarEntry.toAgenda(): CalendarAgendaEntry? {
@@ -276,6 +245,6 @@ private fun CalendarEntry.toAgenda(): CalendarAgendaEntry? {
         place = place,
         missed = isMissed,
         spaceId = owner,
-        key = owner?.let { "$it:$id" } ?: id,
+        key = agendaKey(owner, id),
     )
 }

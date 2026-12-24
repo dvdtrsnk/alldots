@@ -3,6 +3,8 @@ package cz.alldots.app.sdk
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.presentation.CalendarAgendaAction
+import cz.alldots.app.presentation.CalendarAgendaSearchPhase
 import cz.alldots.app.presentation.CalendarListPhase
 import cz.alldots.app.presentation.ItemDetailsPhase
 import cz.alldots.app.presentation.ItemDetailsState
@@ -37,6 +39,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val OFFERED_WAIT_MILLIS = 10_000L
+private const val TYPING_WAIT_MILLIS = 1_000L
 private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 private const val FAMILY_PREFIX = "/api/spaces/$FAMILY_SPACE"
 private const val FAMILY_LIST =
@@ -58,7 +61,8 @@ private const val MERGE_PROPOSALS = """[{"id":"proposal","spaceId":"$FAMILY_SPAC
 private const val NOTHING_STORED = """{"items":[],"nextCursor":null}"""
 
 private fun searchOf(owner: String) = """{"groups":[{"type":"task","total":1,
-    "items":[{"itemId":"$owner-task","databaseKey":"tasks","title":"Roof"}]}]}"""
+    "items":[{"itemId":"$owner-task","databaseKey":"tasks","title":"Roof",
+    "subtitleParts":[{"kind":"date","value":"2026-12-12"}]}]}]}"""
 
 private fun timelineOf(owner: String) = """{"timezone":"UTC","today":"2026-12-10",
     "now":{"date":"2026-12-10","time":"08:00"},"from":"2026-12-01","to":"2026-12-31","items":[{"kind":"task",
@@ -68,6 +72,8 @@ private fun timelineOf(owner: String) = """{"timezone":"UTC","today":"2026-12-10
 private fun calendarsOf(owner: String) = """{"items":[{"id":"$owner-calendar","version":"1","properties":{
     "name":"$owner","color":"#007AFF","notify":true,"hidden":false,"isDefault":false,"kind":"own"}}],
     "nextCursor":null}"""
+
+private const val NOTHING_FOUND = """{"groups":[]}"""
 
 /** One tenant's answers, whose task and calendar are named after [owner]. */
 private fun tenantAnswer(path: String, owner: String): String? = when (path) {
@@ -95,6 +101,8 @@ private class TwoTenantServer {
                     val path = call.request.path()
                     asked += path
                     val answer = when {
+                        path.endsWith("/api/search") && call.request.queryParameters["scope"] == "event" ->
+                            NOTHING_FOUND
                         path == "/api/spaces" -> FAMILY_LIST
                         path.startsWith(FAMILY_PREFIX) -> tenantAnswer(path.removePrefix(FAMILY_PREFIX), "family")
                         else -> tenantAnswer(path, "own")
@@ -115,10 +123,11 @@ private class TwoTenantServer {
 /** What an app that offers the shared spaces and one that has no screens for them get for a member of a space. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfferedSpacesLiveSDKTest {
+    private val main = UnconfinedTestDispatcher()
     private val server = TwoTenantServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    @BeforeTest fun installMain() = Dispatchers.setMain(main)
 
     @AfterTest fun tearDown() {
         Dispatchers.resetMain()
@@ -133,6 +142,19 @@ class OfferedSpacesLiveSDKTest {
         val found = withTimeout(OFFERED_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
         search.close()
         return found.groups.flatMap { it.results }.map { it.itemId to it.spaceId }
+    }
+
+    private suspend fun foundInCalendar(offersSpaces: Boolean): List<Pair<String, String?>> {
+        val agenda = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces)
+            .calendar.calendarAgendaViewModel("2026-12-10")
+        agenda.onAction(CalendarAgendaAction.Search("roof"))
+        // The wait for more typing is in the virtual time of the test's main dispatcher.
+        main.scheduler.advanceTimeBy(TYPING_WAIT_MILLIS)
+        val found = withTimeout(OFFERED_WAIT_MILLIS) {
+            agenda.state.first { it.searchPhase == CalendarAgendaSearchPhase.RESULTS }
+        }
+        agenda.close()
+        return found.matches.single { it.day == "2026-12-12" }.entries.map { it.id to it.spaceId }
     }
 
     private suspend fun calendars(offersSpaces: Boolean): List<Pair<String, String?>> {
@@ -161,6 +183,10 @@ class OfferedSpacesLiveSDKTest {
         runBlocking<Unit> {
             assertEquals(listOf("own-task" to null, "family-task" to FAMILY_SPACE), foundTasks(offersSpaces = true))
             assertEquals(
+                listOf("own-task" to null, "family-task" to FAMILY_SPACE),
+                foundInCalendar(offersSpaces = true),
+            )
+            assertEquals(
                 listOf("own-calendar" to null, "family-calendar" to FAMILY_SPACE),
                 calendars(offersSpaces = true),
             )
@@ -173,6 +199,7 @@ class OfferedSpacesLiveSDKTest {
     @Test fun `an app without the screens of the spaces is offered its own items and reads nothing of a space`() =
         runBlocking<Unit> {
             assertEquals(listOf("own-task" to null), foundTasks(offersSpaces = false))
+            assertEquals(listOf("own-task" to null), foundInCalendar(offersSpaces = false))
             assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
             assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
             assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
