@@ -29,7 +29,8 @@ Correction of `sp-1ca41df3-c8b4-4540-a1ea-c9cdc671bb94` ([shared-spaces-10 30/32
 3. *Store both.* Rejected: an Event is stored under its UID, so this is a change of the stored key.
 4. *All Events of one UID from one resource, the one they are stored from, for as long as the calendar has it.* Chosen.
 5. *The same strictness for a delta of a sync token.* Rejected: such a delta names only what changed, so the Events do not change their
-   resource in every pass. An answer there chooses among the resources it read, so none is refused.
+   resource in every pass. An answer there chooses among the resources it read, so none is refused. When it read only the one
+   the Events are not stored from, that one counts and they are stored from it after that, once for each change.
 6. For one resource over the cap: *let it stop the account* was rejected, as one attachment would end the sync of every calendar of the account. *Count it as not answered* was rejected, as the cursor would not go on and every pass would load it again. *Treat it as a
    resource that cannot be read.* Chosen: its stored Events stay, and with a sync token it is asked for again only when it changes.
 
