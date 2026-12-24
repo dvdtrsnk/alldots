@@ -101,7 +101,8 @@ The traffic lights are centred in `tabStripHeight`, the first one 14 from the le
 | `large` | 16 | a floating panel, a bar of more than one line, the slid-in sidebar |
 | `palette` | 24 | the palette, quick create, move project, the sign-in card |
 
-Buttons, search fields, chips, segments, tabs and one-line bars are capsules, a button with only a symbol is a circle.
+Buttons, search fields, chips, segments, tabs and one-line bars are capsules, a button with only a symbol is a circle;
+the system squares segments below `.large`.
 A shape that shares a corner with its container is concentric: its radius is the container's minus the gap
 (`ConcentricRectangle` with `.containerShape` does it). A row that never meets a corner of its container keeps `row`; in
 the palette it is 12.
@@ -285,7 +286,8 @@ Rules for them:
 - `MacSearchField`, `macSegments`, `macChip` and every kind but the glass ones are fills, so they work on a page, in a
   bar and in a panel. `.glass` and `.glassIcon` never lie on glass.
 - `macSegments` takes a `Picker` whose texts have a `tag`, and an optional selection while nothing is chosen. Where the
-  Czech words do not fit at `.large`, it takes `.regular`.
+  Czech words do not fit at `.large`, it takes `.regular` or `.small`. Several actions that read as one, such as Today
+  between its arrows on a page, are a `ControlGroup`.
 - MacKit draws these itself: the capsule of `MacGlassGroup`, since the system joins buttons on glass only in a window
   toolbar; `MacFloatingBar`, which the system does not have; the raised tab in the strip, since the system's tabs
   belong to whole windows; and the label of `macChip`, which is a value and not a button.

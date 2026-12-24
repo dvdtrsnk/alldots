@@ -9,17 +9,11 @@ extension TasksPage {
     /// The three lists with the number of open tasks, and under them what narrows the list, each part removable.
     var toolbar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: MacMetrics.Spacing.small) {
-                tabs
-                Spacer(minLength: 0)
-                if state.phase == .content {
-                    Text(verbatim: TasksWords.openCount(state.openCount))
-                        .font(MacTypography.caption)
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                        .animation(motion, value: state.openCount)
-                        .accessibilityIdentifier(MacTasksIdentifiers.openCount)
-                }
+            // A narrow page has no room for the largest tabs beside the count.
+            ViewThatFits(in: .horizontal) {
+                tabsAndCount(.large)
+                tabsAndCount(.regular)
+                tabsAndCount(.small)
             }
             if state.filterActive { chips }
         }
@@ -29,6 +23,22 @@ extension TasksPage {
         .padding(.horizontal, 10)
         .modifier(TasksColumn(isNarrow: isNarrow))
         .padding(.trailing, gutter)
+    }
+
+    private func tabsAndCount(_ size: ControlSize) -> some View {
+        HStack(spacing: MacMetrics.Spacing.small) {
+            tabs.macSegments(size)
+            Spacer(minLength: 0)
+            if state.phase == .content {
+                Text(verbatim: TasksWords.openCount(state.openCount))
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentTransition(.numericText())
+                    .animation(motion, value: state.openCount)
+                    .accessibilityIdentifier(MacTasksIdentifiers.openCount)
+            }
+        }
     }
 
     private var tabs: some View {
@@ -41,7 +51,6 @@ extension TasksPage {
         } label: {
             Text("tasks.title", bundle: .module)
         }
-        .macSegments()
     }
 
     private var chips: some View {
@@ -126,17 +135,17 @@ extension TasksPage {
         MacSearchField(text: $query, prompt: String(localized: "tasks.search", bundle: .module)) {
             searchHasFocus = false
         }
-            .focused($searchHasFocus)
-            .macInitialFocus($searchHasFocus)
-            .onExitCommand(perform: closeSearch)
-            .onKeyPress(.downArrow) {
-                searchHasFocus = false
-                cursor.select(rowIds.first)
-                return .handled
-            }
-            .accessibilityIdentifier(MacTasksIdentifiers.searchField)
-            .frame(width: isNarrow ? 150 : 210)
-            .onChange(of: query) { _, text in store.send(.search(text)) }
+        .focused($searchHasFocus)
+        .macInitialFocus($searchHasFocus)
+        .onExitCommand(perform: closeSearch)
+        .onKeyPress(.downArrow) {
+            searchHasFocus = false
+            cursor.select(rowIds.first)
+            return .handled
+        }
+        .accessibilityIdentifier(MacTasksIdentifiers.searchField)
+        .frame(width: isNarrow ? 150 : 210)
+        .onChange(of: query) { _, text in store.send(.search(text)) }
     }
 
     func openSearch() {

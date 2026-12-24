@@ -44,9 +44,9 @@ private extension SearchPicker {
             pickCurrent()
             isFocused = true
         }
-            .pickerKeys($isFocused, move: move)
-            .accessibilityIdentifier(fieldIdentifier)
-            .padding(MacMetrics.Spacing.small)
+        .pickerKeys($isFocused, move: move)
+        .accessibilityIdentifier(fieldIdentifier)
+        .padding(MacMetrics.Spacing.small)
     }
 
     @ViewBuilder var list: some View {

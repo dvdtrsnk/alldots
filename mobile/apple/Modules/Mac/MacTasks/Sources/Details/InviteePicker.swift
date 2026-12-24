@@ -77,14 +77,14 @@ private extension InviteePicker {
             pickCurrent()
             isFocused = true
         }
-            .onKeyPress(.return, phases: .down) { press in
-                guard press.modifiers.contains(.command) else { return .ignored }
-                store.send(.confirm)
-                return .handled
-            }
-            .pickerKeys($isFocused, move: move)
-            .accessibilityIdentifier(MacTasksIdentifiers.inviteesSearch)
-            .padding(MacMetrics.Spacing.small)
+        .onKeyPress(.return, phases: .down) { press in
+            guard press.modifiers.contains(.command) else { return .ignored }
+            store.send(.confirm)
+            return .handled
+        }
+        .pickerKeys($isFocused, move: move)
+        .accessibilityIdentifier(MacTasksIdentifiers.inviteesSearch)
+        .padding(MacMetrics.Spacing.small)
     }
 
     var picked: some View {
