@@ -842,7 +842,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     - meets a live item without a waiting change: the item takes the exception's fields when it has only its series'
       content, and stays as it is otherwise. The state names it;
     - meets an item in the trash whose trash waits for its push: the state names the trashed item, and the push deletes
-      the exception;
+      the exception. The state is stored for a merge, as one that meets a waiting change is, so the push of an item that
+      is restored before merges the two;
     - finds no live item, and the space's series is in the trash or leaves the day out, or the day's item is in the
       trash: no item is made and the exception stays held back. The same holds for a copy that may write and still
       follows;

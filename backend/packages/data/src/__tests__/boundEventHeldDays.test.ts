@@ -447,6 +447,26 @@ describe("a day changed in the space between the takeover and the pass", () => {
     expect(await f.states()).toEqual([]);
   });
 
+  it.each([{ passes: 1 }, { passes: 2 }])(
+    "is merged when it was trashed, and restored before that was sent but after $passes passes",
+    async ({ passes }) => {
+      const f = await heldByViewer();
+      const id = await f.open(f.a);
+      await f.takeOver();
+      await worlds.trash(f.world, f.world.owner, id);
+      for (let i = 0; i < passes; i += 1) await f.pass();
+      await worlds.restore(f.world, f.world.owner, id);
+      await worlds.edit(f.world, f.world.owner, id, { name: "Retro" });
+
+      const kinds = await settle(() => f.push(id), f.pass);
+
+      expect(["sent", "merged"]).toContain(kinds.at(-1));
+      expect(f.atProvider()).toEqual({ name: "Retro", timeFrom: "10:00", place: "Room A", description: "Dentist" });
+      await f.pass();
+      expect(await f.shown()).toEqual(["10:00 Retro"]);
+    },
+  );
+
   it("is merged once when it was trashed before the takeover and restored after it", async () => {
     const f = await heldByViewer();
     const id = await f.open(f.a);

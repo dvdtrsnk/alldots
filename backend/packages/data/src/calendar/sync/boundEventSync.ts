@@ -550,22 +550,29 @@ async function takeException(
   };
   dropHeld(marks, item.properties);
   await writeBoundItem(client, events.id, item.id, marks, binding.userId);
-  const mergeBase = seriesFieldsOn(recurrenceId.slice(0, 10), series, fields, {
-    privateDetails: binding.privateDetails,
-    floating: provided.timeFrom !== null && provided.timeZone === null,
-  });
-  return { ...applied, resumePush: true, mergeBase };
+  return { ...applied, resumePush: true, mergeBase: seriesBaseOf({ fields, provided, recurrenceId }, series, binding) };
+}
+
+/** What the series gives the day of an exception, whose fields are `fields` in the zone of the series. */
+function seriesBaseOf(
+  exception: { fields: RemoteEventFields; provided: RemoteEventFields; recurrenceId: string },
+  series: Record<string, unknown>,
+  { privateDetails }: BoundBinding,
+): RemoteEventFields {
+  const { fields, provided, recurrenceId } = exception;
+  const floating = provided.timeFrom !== null && provided.timeZone === null;
+  return seriesFieldsOn(dayOfStart(recurrenceId), series, fields, { privateDetails, floating });
 }
 
 /**
  * The occurrence item of a bound series for a new exception of the provider: the one the space holds for the day
  * (`takeException`); else, for the source or a second copy, the trashed one whose trash waits for its push
  * (`trashedItemOf`); else, when the binding may write, a new one. The exception is held back when the binding may not
- * write, and stays so when the space gave its day up or has the series in the trash. A new item keeps the provider's UID and
- * sequence, has the series' description and link when the binding keeps its own out, all of the series' details when the
- * provider hides those of the exception, and gets every member's own values of the series, except `timelineVisibility`,
- * which a read takes from the series. The series row is locked first, so two members' syncs that meet the same
- * exception, or a sync and a member who opens the occurrence, make one item.
+ * write, and stays so when the space gave its day up or has the series in the trash. A new item keeps the provider's UID
+ * and sequence, has the series' description and link when the binding keeps its own out, all of the series' details when
+ * the provider hides those of the exception, and gets every member's own values of the series, except
+ * `timelineVisibility`, which a read takes from the series. The series row is locked first, so two members' syncs that
+ * meet the same exception, or a sync and a member who opens the occurrence, make one item.
  */
 async function createException(
   client: PoolClient,
@@ -600,7 +607,12 @@ async function createException(
           )
         : null;
     if (trashedId !== null) {
-      return { kind: "applied", spaceEventId: trashedId, ...(writer.isSource ? { resumePush: true } : {}) };
+      const applied = { kind: "applied", spaceEventId: trashedId } as const;
+      if (!writer.isSource) return applied;
+      if (!isHeld) return { ...applied, resumePush: true };
+      // The space never had this version, so the push of an item restored before its trash was sent merges it.
+      const mergeBase = seriesBaseOf({ fields, provided: event.fields, recurrenceId }, master.properties, binding);
+      return { ...applied, resumePush: true, mergeBase };
     }
   }
   if (!writer.mayWrite) return HELD_BACK;
@@ -932,6 +944,10 @@ async function writeInSpace(
   }
   const item = mayWrite ? await lockLiveItem(client, events, row.spaceEventId) : null;
   if (item === null) {
+    // The push of the trash, or of a restore before it, still needs what the state is to be merged with.
+    if (isSource && awaitsMerge(row) && (await pendingPushTo(client, source, row.spaceEventId)) !== null) {
+      return { kind: "pendingPush" };
+    }
     const isException = !isSource && seriesRemoteIdOf(row) !== null;
     return isException && (await isDayWithoutItem(client, events.id, live, source))
       ? { ...HELD_BACK, follows: "stored" }
