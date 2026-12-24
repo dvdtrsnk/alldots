@@ -1802,7 +1802,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `MAX_SWEEP_CHUNKS_PER_TENANT`.
 - Recurring series: a pure SQL predicate preselects due series; the item-then-series transaction recomputes through
   the TypeScript recurrence owner and writes `missed` through a status-only handover; an existing latest occurrence is
-  reserved `FOR UPDATE NOWAIT` (55P03 rolls back the batch for retry).
+  reserved `NOWAIT`, and so is the series' current task before an occurrence is created (55P03 rolls back the occurrence for
+  retry). The series therefore never leaves a task while a member writes own values on it.
 
 ### Manual order
 

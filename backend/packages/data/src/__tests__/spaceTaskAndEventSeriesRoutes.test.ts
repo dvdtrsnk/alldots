@@ -8,7 +8,8 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
-import { lockItemById } from "../chokePoint/itemsStore.js";
+import { lockItemById, lockItemForShare } from "../chokePoint/itemsStore.js";
+import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import { withTransaction } from "../db/pool.js";
 import { createDuplicateCalendarItemRouteHandler } from "../calendar/duplicateCalendarItemRouteHandler.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
@@ -736,6 +737,17 @@ describe("a member's change of their values of a series' task in a space", () =>
   const BEFORE = { notifications: true, alarm: true, timelineVisibility: "shown", privateNote: "before" };
   const AFTER = { notifications: false, alarm: null, timelineVisibility: "hidden", privateNote: "after" };
 
+  /** A series on the 7th with the viewer's note, and an open day after it whose rollover moves the series off the 7th. */
+  async function seriesWithDayToClose() {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const viewer = asMember(space, space.viewer);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    await setPersonal(viewer, id, { privateNote: "before" });
+    const { item } = await materialize(editor, seriesId, "2026-12-08");
+    return { space, viewer, id, seriesId, closed: item.id };
+  }
+
   it("reaches a day stored before it, and holds for the rest of the series once that day is the current one", async () => {
     const space = await newSpace();
     const editor = asMember(space, space.editor);
@@ -839,21 +851,37 @@ describe("a member's change of their values of a series' task in a space", () =>
     expect(await readTask(viewer, stored)).toMatchObject({ privateNote: "after" });
   });
 
-  it("reaches the task that a rollover moves the series to while the member writes", async () => {
-    const space = await newSpace();
-    const editor = asMember(space, space.editor);
-    const viewer = asMember(space, space.viewer);
-    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
-    await setPersonal(viewer, id, { privateNote: "before" });
-    const { item } = await materialize(editor, seriesId, "2026-12-08");
+  it("holds off a rollover that would move the series while the member writes, and is copied by its next run", async () => {
+    const { space, viewer, id, seriesId, closed } = await seriesWithDayToClose();
 
-    await whileHolding(space, (client) => closeMissedOccurrence(client, space.tasksDatabaseId, item.id, "2026-12-10"), [
+    await inScope(viewer.scope, viewer.member, () =>
+      withTransaction(pool, async (client) => {
+        // The write's own first lock: it has read the task and not yet reached the other occurrences.
+        await lockItemForShare(client, space.tasksDatabaseId, id);
+        await expect(rollOver(space, closed, "2026-12-10")).rejects.toMatchObject({ code: "55P03" });
+        await setPersonalValuesWithClient(client, { itemId: id, values: { privateNote: "after" } });
+      }),
+    );
+    expect(await currentTaskId(seriesId)).toBe(id);
+    expect(await storedProperties(closed)).toMatchObject({ status: "notDone" });
+
+    await rollOver(space, closed, "2026-12-10");
+    const current = await currentTaskId(seriesId);
+    expect([id, closed]).not.toContain(current);
+    expect(await readTask(viewer, current)).toMatchObject({ privateNote: "after" });
+  });
+
+  it("waits for a rollover that moves the series and then changes the task the series has left", async () => {
+    const { space, viewer, id, seriesId, closed } = await seriesWithDayToClose();
+
+    await whileHolding(space, (client) => closeMissedOccurrence(client, space.tasksDatabaseId, closed, "2026-12-10"), [
       () => setPersonal(viewer, id, { privateNote: "after" }),
     ]);
 
     const current = await currentTaskId(seriesId);
-    expect([id, item.id]).not.toContain(current);
-    expect(await readTask(viewer, current)).toMatchObject({ privateNote: "after" });
+    expect([id, closed]).not.toContain(current);
+    expect(await readTask(viewer, id)).toMatchObject({ privateNote: "after" });
+    expect(await readTask(viewer, current)).toMatchObject({ privateNote: "before" });
   });
 
   it("goes through for two members who write at once", async () => {

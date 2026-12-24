@@ -39,8 +39,8 @@ async function lockFollowingOccurrences(client: PoolClient, current: CurrentTask
  * can be opened again, takes the new value where the member's value was still the old one.
  *
  * The occurrences are locked before the `task_recurrence` row, under which occurrences are stored, and read again behind
- * it, so one stored meanwhile is not missed. A rollover does not wait for the current task and can have moved the series
- * by then: the task it created is a later occurrence and takes the change too.
+ * it, so one stored meanwhile is not missed. The series stays on the item until the write ends: every move locks the task
+ * it leaves, which the write holds `FOR SHARE`.
  */
 export const seriesTaskFollowPersonalWriteHook: PersonalValueWriteHook = async ({
   client,
