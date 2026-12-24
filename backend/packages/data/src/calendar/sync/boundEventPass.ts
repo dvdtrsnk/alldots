@@ -340,7 +340,7 @@ function takenOver({ gone: _former, ...row }: BoundRemoteEvent, event: RemoteEve
       ...snapshotOf(event),
       fields,
       ...(detailsHidden === true ? { detailsHidden } : {}),
-      ...(awaitsMerge === true ? { awaitsMerge } : {}),
+      ...(awaitsMerge === true ? { awaitsMerge, provided: { fields: event.fields, etag: event.etag } } : {}),
       ...(pairedCopy === undefined ? {} : { pairedCopy }),
     },
   };

@@ -520,6 +520,46 @@ describe("a day changed in the space between the takeover and the pass", () => {
     expect(f.atProvider()).toMatchObject({ timeFrom: "10:00", description: "Dentist" });
   });
 
+  it("keeps the member's version while it waits when the provider gives the whole series new ids", async () => {
+    const f = await heldByViewer();
+    const id = await f.open(f.a);
+    await f.takeOver();
+    await retitle(f, id);
+    await f.pass();
+    f.deleteDay(DAY);
+    f.holder.fake.deleteEvent("work", "copy");
+    const own = { icalUid: SHARED_UID };
+    f.holder.fake.putEvent("work", weekly("again", {}, own));
+    const day = exceptionOf("again", DAY, { timeFrom: "11:00", timeTo: "11:30" }, { ...own, etag: '"again-day"' });
+    f.holder.fake.putEvent("work", day);
+    await f.pass();
+
+    expect(await f.versions()).toMatchObject([
+      { awaitsMerge: true, fields: { timeFrom: "09:00" }, provided: { fields: day.fields, etag: '"again-day"' } },
+    ]);
+    await runAsSystem("test", () => leaveSpace(pool, f.world.space, f.holder.userId));
+    await f.pass();
+    expect(await worlds.personalDays(f.holder, "2026-12-08", "2026-12-10")).toEqual([`${DAY} 11:00`]);
+  });
+
+  it("comes back with its last valid values when a move brought some that an Event rule refuses", async () => {
+    const world = await worlds.newWorld();
+    const { a, space } = world;
+    const own = { icalUid: SHARED_UID };
+    await worlds.attachRemote(world, a, weekly("weekly", {}, own), {
+      others: [exceptionOf("weekly", DAY, { timeFrom: "11:00", timeTo: "12:00" }, own)],
+    });
+    a.fake.putEvent("other", weekly("moved", {}, own));
+    a.fake.putEvent("other", exceptionOf("moved", DAY, { timeFrom: "17:00", timeTo: "16:00" }, own));
+    a.fake.deleteEvent("work", `weekly-${DAY}`);
+    a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(a);
+    await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+    await worlds.pass(a);
+
+    expect(await worlds.personalDays(a, "2026-12-08", "2026-12-10")).toEqual([`${DAY} 11:00`]);
+  });
+
   it.each([{ passes: 1 }, { passes: 2 }])(
     "is merged when it was trashed, and restored before that was sent but after $passes passes",
     async ({ passes }) => {
