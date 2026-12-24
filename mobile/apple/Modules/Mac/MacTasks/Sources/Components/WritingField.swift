@@ -11,7 +11,9 @@ struct WritingField: NSViewRepresentable {
 
         var size: CGFloat = 13
         var weight = NSFont.Weight.regular
-        var color = NSColor.labelColor
+        /// Not `labelColor`: glass gives its AppKit views a vibrant appearance, in which that one is paler.
+        static let textColor = NSColor(Color.primary)
+        var color = textColor
         var isStruckThrough = false
         var alignment = NSTextAlignment.natural
         var hasDigitsOfOneWidth = false

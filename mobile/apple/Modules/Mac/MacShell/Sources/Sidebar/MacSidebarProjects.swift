@@ -82,9 +82,16 @@ private extension MacSidebarProjects {
         }
         if outline.isEmpty, store.state.phase == .error {
             Button { store.send(.retry) } label: {
-                Text("sidebar.projects.failed", bundle: .module).font(MacTypography.caption)
+                // Two lines in most widths: the text of a system button with a shape stays on one.
+                Text("sidebar.projects.failed", bundle: .module)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 24)
+                    .macRow()
             }
-            .macButton(.quiet)
+            .buttonStyle(.plain)
         }
     }
 

@@ -209,6 +209,7 @@ struct AttendanceAnswerBar: View {
     var body: some View {
         MacFloatingBar {
             // The answer that is being asked about is marked already; without a choice the mark goes back.
+            // A click on the marked answer sets it again.
             Picker(selection: Binding(get: { asking ?? attendance.answer }, set: answer)) {
                 ForEach(AttendanceReply.allCases, id: \.self) { reply in
                     Text(verbatim: AttendanceFormatting.replyTitle(reply))

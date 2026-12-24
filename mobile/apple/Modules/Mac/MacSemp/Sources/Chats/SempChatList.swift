@@ -133,6 +133,8 @@ private extension SempChatList {
             .pickerStyle(.inline)
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
+                // The system's menu button gives any other symbol its own colour.
+                .symbolRenderingMode(.palette)
                 .foregroundStyle(state.filter == .all ? Color.secondary : Theme.Colors.appAccent)
         }
         .menuStyle(.button)

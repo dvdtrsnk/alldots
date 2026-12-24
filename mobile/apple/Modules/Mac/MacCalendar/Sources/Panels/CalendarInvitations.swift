@@ -43,7 +43,7 @@ struct CalendarInvitations: View {
         } label: {
             Text("invitations.tabs", bundle: .module)
         }
-        .macSegments(.regular, fills: true)
+        .macSegments(.regular)
         .padding(10)
         .accessibilityIdentifier(MacCalendarIdentifiers.invitationTabs)
     }

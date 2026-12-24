@@ -7,6 +7,8 @@ struct SearchPicker<Item: Identifiable, Label: View>: View {
 
     // MARK: - Dependencies
     @Binding var search: String
+    /// The text that `items` answer, where a store narrows them a moment after it was typed.
+    var answered: String?
     let prompt: String
     let items: [Item]
     /// What the list says when the search leaves nothing.
@@ -28,7 +30,7 @@ struct SearchPicker<Item: Identifiable, Label: View>: View {
             Divider()
             list
         }
-        .onChange(of: search) { cursor = search.isEmpty ? nil : items.first?.id }
+        .onChange(of: answered ?? search) { cursor = search.isEmpty ? nil : items.first?.id }
         .onChange(of: items.map(\.id)) { _, ids in
             guard !search.isEmpty, cursor.map(ids.contains) != true else { return }
             cursor = ids.first
@@ -44,9 +46,9 @@ private extension SearchPicker {
             pickCurrent()
             isFocused = true
         }
-            .pickerKeys($isFocused, move: move)
-            .accessibilityIdentifier(fieldIdentifier)
-            .padding(MacMetrics.Spacing.small)
+        .pickerKeys($isFocused, move: move)
+        .accessibilityIdentifier(fieldIdentifier)
+        .padding(MacMetrics.Spacing.small)
     }
 
     @ViewBuilder var list: some View {
@@ -92,7 +94,9 @@ private extension SearchPicker {
         cursor = items[next].id
     }
 
+    /// Nothing while the rows are still those of an earlier text.
     func pickCurrent() {
+        guard answered ?? search == search else { return }
         if let item = items.first(where: { $0.id == cursor }) { pick(item) }
     }
 }
