@@ -35,6 +35,7 @@ import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } f
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
+import { pairedCopyOf } from "./boundEventCopy.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -421,8 +422,10 @@ async function preparePass(
       const series = event.seriesRemoteId === null ? undefined : liveById.get(event.seriesRemoteId);
       // The series is cancelled in this pass, with its exceptions.
       if (series !== undefined && deleted.has(series.row.remoteId)) continue;
+      const isPairedSeries = series !== undefined && pairedCopyOf(series.row) !== null;
       if (own !== undefined) {
-        if (!isOlderSequence(event, own.row.baseSnapshot)) changes.push({ kind: "update", live: own, event });
+        if (!isOlderSequence(event, own.row.baseSnapshot))
+          changes.push({ kind: "update", live: own, event, isPairedSeries });
       } else if (series !== undefined && seriesRemoteIdOf(series.row) === null && !storedIds.has(event.remoteId)) {
         const master = fetchedUpserts.find(({ remoteId }) => remoteId === series.row.remoteId);
         const version = master === undefined ? series.row.baseSnapshot : snapshotOf(master);

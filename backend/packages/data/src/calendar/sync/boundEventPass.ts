@@ -387,7 +387,8 @@ async function replaceMaster(
         const exception = withStoredDetails(override, row.baseSnapshot);
         const live = { row: takenOver(row, exception), binding };
         stored.push(live.row);
-        changes.push({ kind: "update", live, event: exception });
+        const isPairedSeries = pairedCopyOf(deleted) !== null;
+        changes.push({ kind: "update", live, event: exception, isPairedSeries });
         continue;
       }
       const { gone: _former, ...kept } = row;
@@ -552,11 +553,16 @@ function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: P
  * for its merge comes back as the provider sent it, not with the fields it is to be merged against.
  */
 export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
+  return storedEvent(row).map((event) => ({ ...event, ...providedVersion(row) }));
+}
+
+/** `restoredEvent` with the fields the state stores, which are the merge base of one that waits for its merge. */
+function storedEvent(row: BoundRemoteEvent): RemoteEvent[] {
   if (isLeftBehind(row)) return [];
   const { awaitsMerge: _merge, heldBack: _held, provided: _sent, ...stored } = withoutPairedCopy(row.baseSnapshot);
   const snapshot = baseSnapshotSchema.safeParse(stored);
   const { remoteId, href, etag } = row;
-  return snapshot.success ? [{ ...snapshot.data, remoteId, href, etag, ...providedVersion(row) }] : [];
+  return snapshot.success ? [{ ...snapshot.data, remoteId, href, etag }] : [];
 }
 
 /**
@@ -785,15 +791,21 @@ export async function deleteReplacedCopy(
   await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, remoteId);
 }
 
-/** Stores a version whose details nobody has seen as `complete` makes it; one stored since stays as it is. */
+/**
+ * Stores a version whose details nobody has seen as `complete` makes it; one stored since stays as it is. Of one that
+ * waits for its merge both the merge base and the version the provider sent are completed, each with its own fields.
+ */
 async function completeState(
   client: PoolClient,
   state: BoundRemoteEvent,
   complete: (event: RemoteEvent) => RemoteEvent,
 ): Promise<void> {
   if (!hasUnseenDetails(state)) return;
-  for (const event of restoredEvent(state)) {
-    await completeBoundEventSnapshot(client, state, snapshotOf(complete(event)));
+  const sent = providedVersion(state);
+  for (const event of storedEvent(state)) {
+    const completed = snapshotOf(complete(event));
+    const provided = sent && { ...sent, fields: complete({ ...event, fields: sent.fields }).fields };
+    await completeBoundEventSnapshot(client, state, provided === null ? completed : { ...completed, provided });
   }
 }
 

@@ -193,7 +193,11 @@ export async function endBoundEventBindings(client: PoolClient, rows: readonly B
 
 /** What a provider's answer does to a bound Event; `live` is the state of the remote event the change is about. */
 export type BoundChange =
-  | { kind: "update"; live: LiveBoundEvent; event: RemoteEvent }
+  /**
+   * `isPairedSeries`, of an exception: the state of its series has the record of the member's other copy it was paired
+   * beside (`pairedCopy`). That of the exception has it only for a day which that copy had too.
+   */
+  | { kind: "update"; live: LiveBoundEvent; event: RemoteEvent; isPairedSeries?: boolean }
   /**
    * An exception of a bound series that no state joins to an item of the space; `live` is the series master's.
    * `isHeld`: it is the version of a state that is held back (`isHeldBack`), and no new one of the provider's.
@@ -949,7 +953,8 @@ async function writeInSpace(
       return { kind: "pendingPush" };
     }
     const isException = !isSource && seriesRemoteIdOf(row) !== null;
-    return isException && (await isDayWithoutItem(client, events.id, live, source))
+    return isException &&
+      (await isDayWithoutItem(client, events.id, live, { source, isPairedSeries: change.isPairedSeries }))
       ? { ...HELD_BACK, follows: "stored" }
       : applied;
   }
@@ -987,14 +992,14 @@ async function isDayWithoutItem(
   client: PoolClient,
   eventsDatabaseId: string,
   { row, binding }: LiveBoundEvent,
-  source: SpaceEventBinding | null,
+  { source, isPairedSeries = false }: { source: SpaceEventBinding | null; isPairedSeries?: boolean | undefined },
 ): Promise<boolean> {
   const series = await liveItem(client, eventsDatabaseId, binding.masterEventId);
   const item = await liveItem(client, eventsDatabaseId, row.spaceEventId);
   if (series !== null && item !== null) {
     return hasOnlySeriesContent(item.properties, series.properties, binding.privateDetails);
   }
-  if (row.baseSnapshot.pairedCopy === undefined || source?.userId !== binding.userId) return true;
+  if (!isPairedSeries || source?.userId !== binding.userId) return true;
   return (await pendingPushTo(client, source, row.spaceEventId))?.operation !== "delete";
 }
 
