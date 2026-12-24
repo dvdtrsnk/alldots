@@ -43,7 +43,7 @@ struct MacCalendarScreen: View {
         content
             .macPage(
                 title: String(localized: "calendar.title", bundle: .module),
-                status: { clipboard },
+                status: { cutItem },
                 actions: { headerActions },
                 menu: { EmptyView() }
             )
@@ -216,8 +216,8 @@ private extension MacCalendarScreen {
 // MARK: - Header
 private extension MacCalendarScreen {
 
-    /// The event that was cut and waits to be pasted.
-    @ViewBuilder var clipboard: some View {
+    /// The item that was cut and waits to be pasted.
+    @ViewBuilder var cutItem: some View {
         if let clipboard = board.state.clipboard, clipboard.mode == .cut {
             Text(verbatim: CalendarItem.words("calendar.clipboard.cut", clipboard.title))
                 .font(MacTypography.caption)

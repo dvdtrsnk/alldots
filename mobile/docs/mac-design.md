@@ -373,7 +373,7 @@ Do:
 
 Do not:
 
-- [ ] `glassEffect`, `NSGlassEffectView`, `NSVisualEffectView` or a `Material` in an area, except the journal's axis.
+- [ ] `glassEffect`, `NSGlassEffectView`, `NSVisualEffectView` or a `Material` in an area.
 - [ ] Glass on content: a row, a card, a cell, a chip in a list.
 - [ ] Glass inside glass, or a glass bar over a glass panel at rest.
 - [ ] A background, a shadow or a stroke on a popover, a menu or a sheet.

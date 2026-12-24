@@ -171,9 +171,11 @@ final class MacPagesView: NSView {
     /// Lays a page over the whole place and tells it where the bars are.
     private func place(_ view: NSView) {
         if view.frame != bounds { view.frame = bounds }
-        let insets = NSEdgeInsets(top: bars.top, left: bars.leading, bottom: 0, right: 0)
+        let insets = view.additionalSafeAreaInsets
         // Setting them lays the page out, also when they are the same.
-        if !NSEdgeInsetsEqual(view.additionalSafeAreaInsets, insets) { view.additionalSafeAreaInsets = insets }
+        if (insets.top, insets.left) != (bars.top, bars.leading) {
+            view.additionalSafeAreaInsets = NSEdgeInsets(top: bars.top, left: bars.leading, bottom: 0, right: 0)
+        }
     }
 
     private var clearOfBars: NSRect {
