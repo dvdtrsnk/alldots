@@ -16,6 +16,7 @@ the last one.
   need it, and the look of the window.
 - The palette and the panels.
 - The areas: Calendar, Tasks, Collections, Inbox, Habits, Notes, Mail, Journal, Semp, Settings, Sleep, Recordings.
+  They change in parallel, so the round that checks them together takes this line out, not each area.
 
 ## Principles
 
@@ -287,7 +288,8 @@ Rules for them:
 - The field is 60 high with `paletteField` type and no line under it. The scopes are `.macSegment` capsules.
 - Rows are 40 high (taller with a snippet), icon 26, title `paletteRow`; the selection is a fill of radius 12,
   8 from the edges.
-- The list is 456 high and ends at the panel's bottom edge; there is no footer behind a line. It has a
+- The list is up to 456 high, less where the panel would come closer than 16 to the window's bottom edge (the smallest
+  window is 600 high), and it ends at the panel's bottom edge; there is no footer behind a line. It has a
   `safeAreaPadding(.bottom, 64)`, so the last row and a row the arrows reach stop clear of the actions.
 - Rows fade out before they reach the actions: a mask on the list is opaque down to 64 above the bottom and clear from
   44. The system's soft edge is not used here: inside a panel it draws a line and square corners.
