@@ -162,6 +162,31 @@ class CollectionCloseOffersTest : ProjectSectionsTestBase() {
         vm.close()
     }
 
+    @Test fun `a read that fails ends neither the offer nor a write on its way`() = runTest(dispatcher) {
+        val vm = openWritable()
+        vm.setStatus("done", "p1")
+        runCurrent()
+        val sent = CompletableDeferred<Unit>()
+        fake.updateAnswer = {
+            sent.await()
+            RepositoryResult.Content(write())
+        }
+        vm.onAction(CollectionAction.Table.SetFlag(listOf("p1"), "pinned", true))
+        runCurrent()
+
+        fake.queryAnswer = { _, _ -> failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        assertEquals(CollectionPhase.ERROR, vm.state.value.phase)
+        assertEquals(CloseOffer("done", 1), vm.state.value.closeOffer)
+        assertTrue(vm.state.value.saving)
+
+        sent.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
     @Test fun `a closing that fails says so and is offered again for the projects still active`() =
         runTest(dispatcher) {
             all = everyone + treeProject("p6", "Second child", parentId = "p1", tags = listOf("a"))
