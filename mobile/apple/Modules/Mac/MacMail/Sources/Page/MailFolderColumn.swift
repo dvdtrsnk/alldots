@@ -57,6 +57,7 @@ private extension MailFolderColumn {
             .padding(MacMetrics.Spacing.small)
         }
         .scrollIndicators(.automatic)
+        .macEdgeOnceScrolled()
     }
 
     func smart(_ id: String, _ title: String.LocalizationValue, _ symbol: String, _ box: MailListBox, _ count: Int)

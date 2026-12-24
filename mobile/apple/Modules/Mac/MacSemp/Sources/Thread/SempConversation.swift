@@ -202,6 +202,7 @@ private extension SempConversation {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
+            .macEdgeOnceScrolled()
             .onScrollGeometryChange(for: SempTimelinePlace.self) { SempTimelinePlace($0) } action: { old, new in
                 if new.followsEnd(since: old, wasAtEnd: isAtEnd, isAnswering: isAnswering) {
                     // The scroll view takes the new height of the bars only after this.

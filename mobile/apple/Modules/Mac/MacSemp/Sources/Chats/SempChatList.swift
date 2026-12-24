@@ -119,7 +119,7 @@ private extension SempChatList {
             Image(systemName: "line.3.horizontal.decrease")
                 // The system's menu button gives any other symbol its own colour.
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(state.filter == .all ? Color.secondary : Theme.Colors.appAccent)
+                .foregroundStyle(state.filter == .all ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.Colors.appAccent))
         }
         .menuStyle(.button)
         .macButton(.icon)
@@ -168,6 +168,7 @@ private extension SempChatList {
                 .padding(.horizontal, 6)
                 .padding(.bottom, 12)
             }
+            .macEdgeOnceScrolled()
             .onChange(of: cursor.current) { _, id in
                 if let id, id != selected { proxy.scrollTo(id) }
             }

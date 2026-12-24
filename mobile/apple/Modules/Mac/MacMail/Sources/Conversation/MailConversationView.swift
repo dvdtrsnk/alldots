@@ -115,6 +115,7 @@ private extension MailConversationView {
             .padding(.bottom, 40)
             .frame(maxWidth: .infinity)
         }
+        .macEdgeOnceScrolled()
     }
 
     var replyButtons: some View {

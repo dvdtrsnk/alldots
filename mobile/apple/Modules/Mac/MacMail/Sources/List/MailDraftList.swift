@@ -20,6 +20,7 @@ struct MailDraftList: View {
             ScrollView {
                 MailDraftRows(store: store, drafts: store.state.drafts).padding(6)
             }
+            .macEdgeOnceScrolled()
         }
     }
 }
