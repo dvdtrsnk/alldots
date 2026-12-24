@@ -1,15 +1,11 @@
 import CoreKit
 import Foundation
 
-/// The choices the new item form offers and how it names them: the repeats of an event and of a task, the alert and
-/// travel presets, the words for a number of minutes, and the calendars and task lists by where they come from.
+/// The choices the new item form offers and how it names them: the repeats, the alert and travel presets, the words for
+/// a number of minutes, and the calendars and task lists by where they come from.
 enum NewItemOptions {
 
     // MARK: - Constants
-    /// An event repeats at most monthly; the server builds no yearly rule for it.
-    static let eventRepeats: [NewItemRepeat] = [.never, .daily, .weekdays, .weekly, .monthly]
-    static let taskRepeats: [NewItemRepeat] = NewItemRepeat.allCases
-
     /// Alerts of a timed event, minutes before its start.
     static let timedAlerts = [0, 5, 10, 15, 30, 60, 120, 1440, 2880, 10_080]
     /// Alerts of an all-day event, minutes before nine in the morning of its day.

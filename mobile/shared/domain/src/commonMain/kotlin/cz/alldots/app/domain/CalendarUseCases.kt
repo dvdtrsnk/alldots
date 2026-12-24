@@ -259,17 +259,18 @@ fun CalendarEntry.onCalendarOf(calendars: List<CalendarInfo>): CalendarEntry {
 }
 
 /**
- * An alert and a travel time are an event's, within the server's ranges; an event repeats at most monthly. A task
- * has neither.
+ * An alert and a travel time are an event's, within the server's ranges, and a task has neither; the repeat is one the
+ * kind can have.
  */
 private fun NewCalendarItem.optionsFit(): Boolean {
     val alertFits = alertMinutes == null || alertMinutes in 0..NewCalendarItem.MAX_ALERT_MINUTES
     val travelFits = travelMinutes == null || travelMinutes in NewCalendarItem.TRAVEL_MINUTES
-    return if (kind == CalendarEntryKind.EVENT) {
-        alertFits && travelFits && repeat != CalendarRepeat.YEARLY
+    val optionsFit = if (kind == CalendarEntryKind.EVENT) {
+        alertFits && travelFits
     } else {
         alertMinutes == null && travelMinutes == null
     }
+    return optionsFit && repeat.fits(kind)
 }
 
 /**

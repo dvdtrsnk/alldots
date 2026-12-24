@@ -76,6 +76,7 @@ extension CalendarRow {
             remoteName: row.remoteName,
             remoteColor: row.remoteColor,
             usesRemoteColor: row.usesRemoteColor,
+            takesNewEvents: row.takesNewEvents,
             spaceId: row.spaceId,
             canRecolor: row.canRecolor
         )

@@ -1,8 +1,11 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.CalendarListPhase
+import cz.alldots.app.presentation.ItemDetailsPhase
+import cz.alldots.app.presentation.ItemDetailsState
 import cz.alldots.app.presentation.SearchAction
 import cz.alldots.app.presentation.SearchPhase
 import io.ktor.http.ContentType
@@ -29,6 +32,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val OFFERED_WAIT_MILLIS = 10_000L
@@ -42,6 +47,13 @@ private const val DATABASES = """{"tenant":{"timezone":"UTC","today":"2026-12-10
 private const val SLEEP_OFF = """{"items":[{"id":"sleep","version":"1","properties":{"enabled":false,
     "showInCalendar":false,"muteSemp":false,"alarmSound":"piano","alarmSnooze":false,"goalMinutes":480,
     "prepReminder":false,"prepReminderMinutes":30}}],"nextCursor":null}"""
+
+/** An event on an account's calendar, which can be shared to a space, and its open proposal to merge with one there. */
+private const val ACCOUNT_EVENT = """{"id":"dinner","databaseId":"events-db","version":"1",
+    "properties":{"name":"Dinner"},"relations":{"calendar":[
+    {"id":"work","title":"Work","properties":{"kind":"account","readOnly":false}}]}}"""
+private const val MERGE_PROPOSALS = """[{"id":"proposal","spaceId":"$FAMILY_SPACE","spaceName":"Family",
+    "spaceEventId":"family-dinner","spaceEventName":"Dinner"}]"""
 
 private const val NOTHING_STORED = """{"items":[],"nextCursor":null}"""
 
@@ -66,6 +78,8 @@ private fun tenantAnswer(path: String, owner: String): String? = when (path) {
     "/api/databases/calendars-db/query" -> calendarsOf(owner)
     "/api/databases/settings-db/query" -> SLEEP_OFF
     "/api/databases/plans-db/query" -> NOTHING_STORED
+    "/api/items/dinner" -> ACCOUNT_EVENT
+    "/api/events/dinner/merge-proposals" -> MERGE_PROPOSALS
     else -> null
 }
 
@@ -132,6 +146,17 @@ class OfferedSpacesLiveSDKTest {
         DevicePushSDK(sessionStorage = storage, offersSpaces = offersSpaces)
             .notifications.reminders("2026-12-10T08:00:00Z")?.map { it.itemId to it.spaceId }
 
+    /** The sheet of the event on an account's calendar, once [isShown] holds for it. */
+    private suspend fun eventSheet(offersSpaces: Boolean, isShown: (ItemDetailsState) -> Boolean): ItemDetailsState {
+        val sheet = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces)
+            .itemDetailsViewModel(ItemKind.EVENT, "dinner")
+        val shown = withTimeout(OFFERED_WAIT_MILLIS) {
+            sheet.state.first { it.phase == ItemDetailsPhase.CONTENT && isShown(it) }
+        }
+        sheet.close()
+        return shown
+    }
+
     @Test fun `an app with the screens of the spaces is offered what is in them with the space it is in`() =
         runBlocking<Unit> {
             assertEquals(listOf("own-task" to null, "family-task" to FAMILY_SPACE), foundTasks(offersSpaces = true))
@@ -151,5 +176,15 @@ class OfferedSpacesLiveSDKTest {
             assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
             assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
             assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
+        }
+
+    @Test fun `the sheet of an event offers sharing and merging only in an app with the screens of the spaces`() =
+        runBlocking<Unit> {
+            assertTrue(eventSheet(offersSpaces = true) { it.mergeProposals.isNotEmpty() }.canShare)
+
+            val withoutSpaces = HomeSDK(sessionStorage = storage, offersSpaces = false)
+            assertNull(withoutSpaces.eventSharing)
+            assertNull(withoutSpaces.eventMerges)
+            assertFalse(eventSheet(offersSpaces = false) { true }.canShare)
         }
 }

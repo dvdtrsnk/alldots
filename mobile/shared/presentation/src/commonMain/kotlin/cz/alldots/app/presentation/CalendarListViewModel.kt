@@ -100,7 +100,7 @@ class CalendarListViewModel internal constructor(
             CalendarListAction.Retry -> load()
             CalendarListAction.Refresh -> refresh()
             is CalendarListAction.Change -> writes.send { change(action) }
-            is CalendarListAction.SetAllHidden -> writes.send { setAllHidden(action.hidden) }
+            is CalendarListAction.Visibility -> writes.send { show(action) }
             is CalendarListAction.OpenDetail -> update { it.copy(detailId = action.calendarId) }
             CalendarListAction.CloseDetail -> update { it.copy(detailId = null) }
             is CalendarListAction.Add -> writes.send { add(action.name) }
@@ -189,11 +189,15 @@ class CalendarListViewModel internal constructor(
         }
     }
 
-    private fun setAllHidden(hidden: Boolean) {
-        val targets = infos.filter { it.hidden != hidden }
+    private fun show(action: CalendarListAction.Visibility) {
+        val hidden: (CalendarInfo) -> Boolean = when (action) {
+            is CalendarListAction.SetAllHidden -> { _ -> action.hidden }
+            is CalendarListAction.ShowOnly -> infos.hiddenBut(writes.idOf(action.calendarId))
+        }
+        val targets = infos.filter { it.hidden != hidden(it) }
         if (targets.isEmpty()) return
         run {
-            val results = targets.map { edits.edit(it, CalendarEdit(hidden = hidden)) }
+            val results = targets.map { edits.edit(it, CalendarEdit(hidden = hidden(it))) }
             results.firstOrNull { it is RepositoryResult.Failure } ?: RepositoryResult.Content(Unit)
         }
     }
@@ -265,6 +269,10 @@ private fun CalendarListAction.Change.toEdit(calendar: CalendarInfo): CalendarEd
     is CalendarListAction.Change.UseRemoteColor -> CalendarEdit(useRemoteColor = true)
 }
 
+/** Hides every calendar but [id]; one that is gone changes nothing. */
+private fun List<CalendarInfo>.hiddenBut(id: String): (CalendarInfo) -> Boolean =
+    if (withId(id) == null) CalendarInfo::hidden else { calendar -> calendar.id != id }
+
 private fun List<CalendarInfo>.withId(id: String): CalendarInfo? = firstOrNull { it.id == id }
 
 /** The internet accounts, or `null` when they could not be read; the sections then show no names. */
@@ -319,6 +327,7 @@ private fun CalendarInfo.toRow(): CalendarRow = CalendarRow(
     remoteName = remoteName,
     remoteColor = remoteColor,
     usesRemoteColor = usesRemoteColor,
+    takesNewEvents = takesNewEvents,
     spaceId = (tenant as? Tenant.Space)?.id,
     canRecolor = tenant == Tenant.Personal,
 )

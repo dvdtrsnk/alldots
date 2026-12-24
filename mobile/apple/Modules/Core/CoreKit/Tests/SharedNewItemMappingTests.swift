@@ -102,12 +102,5 @@ final class SharedNewItemMappingTests: XCTestCase {
         XCTAssertEqual(create.alertMinutes?.intValue, 25)
         XCTAssertEqual(create.travelMinutes?.intValue, 45)
         XCTAssertTrue(create.flagged)
-        let repeats: [(CoreKit.NewItemRepeat, SharedSDK.NewItemRepeat)] = [
-            (.never, .never), (.daily, .daily), (.weekdays, .weekdays), (.weekly, .weekly), (.monthly, .monthly),
-            (.yearly, .yearly)
-        ]
-        for (swift, kotlin) in repeats {
-            XCTAssertEqual(swift.shared, kotlin)
-        }
     }
 }

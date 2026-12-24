@@ -32,8 +32,14 @@ public struct MacAlert: Equatable, Sendable {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
-        if let confirm { alert.addButton(withTitle: confirm).hasDestructiveAction = isDestructive }
-        if let cancel { alert.addButton(withTitle: cancel) }
+        if let confirm {
+            let button = alert.addButton(withTitle: confirm)
+            button.hasDestructiveAction = isDestructive
+            // AppKit gives Return to the first button, and what cannot be taken back asks for more than a key.
+            if isDestructive { button.keyEquivalent = "" }
+        }
+        // AppKit gives Escape only to a button called "Cancel".
+        if let cancel { alert.addButton(withTitle: cancel).keyEquivalent = "\u{1b}" }
         guard let window, window.isVisible else { return alert.runModal() == .alertFirstButtonReturn }
         guard !Task.isCancelled else { return false }
         let answer = await withTaskCancellationHandler {

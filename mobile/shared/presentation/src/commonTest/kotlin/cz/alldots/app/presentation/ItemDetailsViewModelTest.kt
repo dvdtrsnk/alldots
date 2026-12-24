@@ -635,11 +635,33 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         fake.onDeleteFollowing = { RepositoryResult.Failure(FailureKind.REJECTED) }
 
         vm.onAction(ItemDetailsAction.DeleteFollowing)
+        assertTrue(vm.state.value.saving)
         runCurrent()
 
+        assertFalse(vm.state.value.saving)
         assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         assertTrue(received.isEmpty())
         collector.cancel()
+        vm.close()
+    }
+
+    @Test fun `a refused delete shows the server's item again after an edit refused beside it`() = runTest(dispatcher) {
+        task()
+        val vm = sheet()
+        runCurrent()
+        val answer = CompletableDeferred<RepositoryResult<Unit>>()
+        fake.onDelete = { _, _ -> answer.await() }
+        fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+
+        vm.onAction(ItemDetailsAction.Delete)
+        vm.onAction(ItemDetailsAction.SetTitle("Refused"))
+        runCurrent()
+        assertEquals("Refused", vm.state.value.title, "The deletion is still on its way")
+
+        answer.complete(RepositoryResult.Failure(FailureKind.REJECTED))
+        runCurrent()
+        assertEquals("Odeslat fakturu", vm.state.value.title)
+        assertEquals(Failed(FailureKind.REJECTED), vm.state.value.notice)
         vm.close()
     }
 

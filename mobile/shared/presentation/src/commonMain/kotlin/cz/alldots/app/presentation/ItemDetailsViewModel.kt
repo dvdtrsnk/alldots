@@ -145,6 +145,12 @@ class ItemDetailsViewModel internal constructor(
     private val writes = ItemDetailsWrites(viewModelScope)
     private var pendingWrites = 0
 
+    /** Grows with every write as it begins and as it is stored; an item read across that is older than the sheet's. */
+    private var revision = 0
+
+    /** Whether anything the sheet sent is still on its way. */
+    private val saving: Boolean get() = pendingWrites > 0 || meeting?.saving == true
+
     /** The refusals of bound events in the space that this sheet shows no message for: from before it, or shown. */
     private var seenRefusals = dependencies.access?.bindingRefusals?.value.orEmpty()
 
@@ -389,6 +395,7 @@ class ItemDetailsViewModel internal constructor(
         readZone()
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = ItemDetailsPhase.LOADING, failure = null) }
+        val asOf = revision
         loadJob = viewModelScope.launch {
             val result = try {
                 // The item's own id, once a write stored an occurrence of a series under one.
@@ -400,6 +407,7 @@ class ItemDetailsViewModel internal constructor(
             }
             ensureActive()
             if (silent && pendingWrites > 0) return@launch
+            if (asOf != revision) return@launch readBeside()
             when (result) {
                 is RepositoryResult.Failure -> update {
                     if (silent) {
@@ -408,37 +416,50 @@ class ItemDetailsViewModel internal constructor(
                         it.copy(phase = ItemDetailsPhase.ERROR, failure = result.kind)
                     }
                 }
-                is RepositoryResult.Content -> show(result.value)
+                is RepositoryResult.Content -> show(result.value, asOf)
             }
         }
     }
 
-    /** Shows [found], the item as it was just read, and reads what the sheet shows beside it. */
-    private suspend fun show(found: WorkItem) {
+    /**
+     * Shows [found], the item as it was read since [asOf], and reads what the sheet shows beside it. An item the sheet
+     * wrote past while the names of its members were read is dropped.
+     */
+    private suspend fun show(found: WorkItem, asOf: Int) {
         names = dependencies.directory?.namesFor(found.mentionedUsers(), names) ?: names
         currentCoroutineContext().ensureActive()
+        if (asOf != revision) return readBeside()
         item = found
         publish()
         showBindingRefusal()
-        meeting?.load()
+        readBeside()
         habit?.refresh()
         subtasks?.refresh()
-        calendarBinding?.load()
-        merge?.load()
         if (found.onWritableAccountCalendar) share?.loadSpaces()
     }
 
-    /** Reads the item again after a change elsewhere; an answer that comes back while the sheet writes is dropped. */
+    /** Reads what no write of the item brings: the attendance, the calendar bindings and the merge proposals. */
+    private fun readBeside() {
+        meeting?.load()
+        calendarBinding?.load()
+        merge?.load()
+    }
+
+    /**
+     * Reads the item again after a change elsewhere; an answer the sheet wrote past meanwhile is dropped, and only what
+     * stands beside the item is read again.
+     */
     private fun reread() {
         if (pendingWrites > 0) return
         readZone()
         loadJob?.cancel()
+        val asOf = revision
         loadJob = viewModelScope.launch {
             val result = guardedLoad()
             ensureActive()
-            if (pendingWrites > 0) return@launch
             when {
-                result is RepositoryResult.Content -> show(result.value)
+                asOf != revision -> readBeside()
+                result is RepositoryResult.Content -> show(result.value, asOf)
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
                     when {
@@ -468,6 +489,7 @@ class ItemDetailsViewModel internal constructor(
     ) {
         item = current.applied(change)
         pendingWrites += 1
+        revision += 1
         publish(asking = asking)
         val shown = current.calendarEdit(change, following)
         shown?.let { dependencies.calendar.edited(CalendarItemEditStep.Made(it)) }
@@ -508,7 +530,7 @@ class ItemDetailsViewModel internal constructor(
                         }
                         is RepositoryResult.Failure -> {
                             habit?.repeatFailed()
-                            update { it.copy(saving = pendingWrites > 0) }
+                            update { it.copy(saving = saving) }
                             failed(result.kind, refusals)
                             load(silent = true)
                         }
@@ -535,6 +557,7 @@ class ItemDetailsViewModel internal constructor(
      */
     private fun accept(written: WorkItem) {
         val latest = item
+        revision += 1
         item = if (pendingWrites == 0 || latest == null) {
             written
         } else {
@@ -547,6 +570,9 @@ class ItemDetailsViewModel internal constructor(
 
     private fun delete(undoable: Boolean, operation: suspend (WorkItem) -> RepositoryResult<Unit>) {
         val current = item ?: return
+        pendingWrites += 1
+        revision += 1
+        update { it.copy(saving = true) }
         viewModelScope.launch {
             val refusals = bindingRefusals()
             val result = try {
@@ -557,6 +583,8 @@ class ItemDetailsViewModel internal constructor(
                 RepositoryResult.Failure(FailureKind.UNAVAILABLE)
             }
             ensureActive()
+            pendingWrites -= 1
+            update { it.copy(saving = saving) }
             when (result) {
                 is RepositoryResult.Content -> {
                     if (undoable) dependencies.undo.deleted(current)
@@ -565,7 +593,8 @@ class ItemDetailsViewModel internal constructor(
                 }
                 is RepositoryResult.Failure -> {
                     failed(result.kind, refusals)
-                    calendarBinding?.load()
+                    // A write refused while the deletion was on its way left the reading to it.
+                    if (pendingWrites == 0) load(silent = true) else calendarBinding?.load()
                 }
             }
         }
@@ -669,7 +698,7 @@ class ItemDetailsViewModel internal constructor(
                 parent = current.parent,
                 canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
                 subtasks = subtasks?.shown.orEmpty(),
-                saving = pendingWrites > 0,
+                saving = saving,
             )
         }
     }

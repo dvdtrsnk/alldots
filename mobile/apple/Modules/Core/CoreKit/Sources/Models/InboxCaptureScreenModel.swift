@@ -90,8 +90,8 @@ public enum InboxCaptureAction: Equatable, Sendable {
     /// Sends `text`, captured on `day` (`YYYY-MM-DD`) at `time` (`HH:mm`).
     case submit(text: String, day: String, time: String)
     case dismissFailure
-    /// Replaces the text of the item `itemId` already captured.
-    case editText(itemId: String, text: String)
+    /// Replaces the text of the item `itemId` already captured, `stored`; the same text is not written.
+    case editText(itemId: String, text: String, stored: String?)
     /// Gives the item `itemId` the type `typeId`, one of the loaded types.
     case changeType(itemId: String, typeId: String)
     /// Moves the item `itemId` to `time` (`HH:mm`) of its day.
