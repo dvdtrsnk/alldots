@@ -43,6 +43,7 @@ import { recordBoundEventPushRefusal, recordBoundEventPushRuleWait } from "./bou
 import { writeAsSource } from "./boundEventSync.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import {
+  forgetBoundSeriesDay,
   getBoundEventRemoteStateOfSpaceEvent,
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
@@ -274,7 +275,11 @@ async function createDay(
       // is one a pass stored since, which leaves the change to its own push.
       const stored = await listBoundEventRemoteStates(client, [calendarItemId], [seriesRemoteId, written.remoteId]);
       const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
-      if (own !== null) return true;
+      // The day has an exception again, so what a trash kept of it is of no use from here on.
+      if (own !== null) {
+        await forgetBoundSeriesDay(client, series, dayOfStart(start));
+        return true;
+      }
       if (stored.length !== 1 || stored[0]?.remoteId !== seriesRemoteId) return false;
       await insertBoundEventRemoteState(client, {
         calendarItemId,
@@ -285,6 +290,7 @@ async function createDay(
         spaceTenantId: spaceId,
         spaceEventId: eventItemId,
       });
+      await forgetBoundSeriesDay(client, series, dayOfStart(start));
       return true;
     }),
   );
@@ -307,7 +313,9 @@ export async function markSentDay(context: PushContext, start: LocalStart): Prom
 
 /**
  * Adds the day to the series' exception dates at the provider, next to what the calendar has of the series: a change of
- * the series that waits has its own push. The space series gets it next to the days it holds by then.
+ * the series that waits has its own push. The space series gets it next to the days it holds by then. The day had no
+ * exception, so what an earlier trash kept of it is forgotten; with nothing to write it stays, for the trash that kept it
+ * may have stopped before this run.
  */
 async function cancelDay(
   context: PushContext,
@@ -325,6 +333,7 @@ async function cancelDay(
   }
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
+      await forgetBoundSeriesDay(client, series, day);
       // Another version is a later one, for the write was accepted on this one. A push of the series that merged has
       // stored its content with the former ETag.
       const [current] = await listBoundEventRemoteStates(client, [series.calendarItemId], [series.remoteId]);

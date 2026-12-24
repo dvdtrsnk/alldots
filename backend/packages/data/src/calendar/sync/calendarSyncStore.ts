@@ -10,7 +10,7 @@ import { requireSingleRow, type Queryable } from "../../db/pool.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { MAILBOXES_MODULE_ID } from "../../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
-import type { RemoteEventRef } from "./adapter.js";
+import type { RemoteEventFields, RemoteEventRef } from "./adapter.js";
 import { restartSeriesDayAttempts } from "./eventPushStore.js";
 
 export const CALENDAR_SYNC_STATUSES = ["ok", "error", "never", "needsReauthorization", "needsConsent"] as const;
@@ -492,6 +492,9 @@ export async function deleteEventRemoteStates(client: Queryable, eventItemIds: r
   return result.rowCount ?? 0;
 }
 
+/** What the source's member has for themselves on one day of a bound series. */
+export type KeptDay = Pick<RemoteEventFields, "description" | "url" | "alertMinutes">;
+
 /** An Event of an account calendar that was attached to a space, as the member's tenant holds its remote state. */
 export interface BoundRemoteEvent {
   calendarItemId: string;
@@ -507,7 +510,18 @@ export interface BoundRemoteEvent {
    * (`markBoundEventGone`); `confirmed` once a sync pass that read the calendar later left it as it is.
    */
   gone?: "met" | "confirmed";
+  /**
+   * On the state of a series, by the original day: what an exception that a trash in the space deleted at the provider
+   * had there. Set only while a day is kept.
+   */
+  keptDays?: Readonly<Record<string, KeptDay>>;
 }
+
+const keptDaySchema = z.object({
+  description: z.string().nullable(),
+  url: z.string().nullable(),
+  alertMinutes: z.number().nullable(),
+}) satisfies z.ZodType<KeptDay>;
 
 const boundRemoteRow = z.object({
   calendar_item_id: z.uuid(),
@@ -517,10 +531,11 @@ const boundRemoteRow = z.object({
   base_snapshot: z.record(z.string(), z.unknown()),
   space_tenant_id: z.uuid(),
   space_event_id: z.uuid(),
+  kept_days: z.record(z.string(), keptDaySchema),
 });
 
 const BOUND_REMOTE_COLUMNS =
-  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id";
+  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days";
 
 function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
   const row = boundRemoteRow.parse(raw);
@@ -534,6 +549,7 @@ function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
     spaceTenantId: row.space_tenant_id,
     spaceEventId: row.space_event_id,
     ...(goneSince === undefined ? {} : { gone: goneConfirmed === true ? ("confirmed" as const) : ("met" as const) }),
+    ...(Object.keys(row.kept_days).length === 0 ? {} : { keptDays: row.kept_days }),
   };
 }
 
@@ -696,13 +712,53 @@ export async function readDatabaseTime(client: Queryable): Promise<string> {
   return requireSingleRow(rows, "now").now;
 }
 
-/** Binds a remote event to a space Event; a state it has already, of that Event or another, is replaced. */
+/**
+ * Keeps what the member has for themselves on `day` with the state of its series, over what is kept of the day already
+ * unless `onlyIfMissing`. Returns the rows changed, none when the series has no state.
+ */
+export async function keepBoundSeriesDay(
+  client: Queryable,
+  series: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
+  day: string,
+  { description, url, alertMinutes }: KeptDay,
+  { onlyIfMissing }: { onlyIfMissing: boolean },
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state
+        SET kept_days = CASE WHEN $5 THEN jsonb_build_object($3::text, $4::jsonb) || kept_days
+                             ELSE kept_days || jsonb_build_object($3::text, $4::jsonb) END
+      WHERE calendar_item_id = $1 AND remote_id = $2`,
+    [series.calendarItemId, series.remoteId, day, JSON.stringify({ description, url, alertMinutes }), onlyIfMissing],
+  );
+  return result.rowCount ?? 0;
+}
+
+/** Returns the rows changed, none when nothing is kept of the day. */
+export async function forgetBoundSeriesDay(
+  client: Queryable,
+  series: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
+  day: string,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET kept_days = kept_days - $3::text
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND kept_days ? $3::text`,
+    [series.calendarItemId, series.remoteId, day],
+  );
+  return result.rowCount ?? 0;
+}
+
+/**
+ * Binds a remote event to a space Event; a state it has already, of that Event or another, is replaced. The days kept
+ * with a state of the same Event stay as they are stored; those of another Event's state go with it.
+ */
 export async function insertBoundEventRemoteState(client: Queryable, input: BoundRemoteEvent): Promise<void> {
   await client.query(
-    `INSERT INTO bound_event_remote_state
-       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+    `INSERT INTO bound_event_remote_state AS s
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb)
      ON CONFLICT (tenant_id, calendar_item_id, remote_id) DO UPDATE SET
+       kept_days = CASE WHEN s.space_tenant_id = EXCLUDED.space_tenant_id AND s.space_event_id = EXCLUDED.space_event_id
+                        THEN s.kept_days ELSE EXCLUDED.kept_days END,
        remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot,
        space_tenant_id = EXCLUDED.space_tenant_id, space_event_id = EXCLUDED.space_event_id`,
     [
@@ -713,6 +769,7 @@ export async function insertBoundEventRemoteState(client: Queryable, input: Boun
       JSON.stringify(input.baseSnapshot),
       input.spaceTenantId,
       input.spaceEventId,
+      JSON.stringify(input.keptDays ?? {}),
     ],
   );
 }
