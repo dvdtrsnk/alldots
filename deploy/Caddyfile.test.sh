@@ -303,10 +303,11 @@ readonly SMALL_SIZE=15000000
 head -c "$LARGE_SIZE" /dev/zero > "$TEST_ROOT/large.body"
 head -c "$SMALL_SIZE" /dev/zero > "$TEST_ROOT/small.body"
 
-# Sends the body file $4 with method $2 to path $3 of the site on port $1; sets SENT_STATUS and SENT_ANSWER.
+# Sends the body file $4 with method $2 to path $3 of the site on port $1; sets SENT_STATUS and SENT_ANSWER. Without
+# `Expect`, because curl may otherwise report the 100 instead of the error that refuses the body.
 send_body() {
   : > "$TEST_ROOT/answer"
-  SENT_STATUS="$(curl -s -o "$TEST_ROOT/answer" -w '%{http_code}' --max-time 30 -X "$2" --data-binary "@$4" \
+  SENT_STATUS="$(curl -s -o "$TEST_ROOT/answer" -w '%{http_code}' --max-time 30 -X "$2" -H 'Expect:' --data-binary "@$4" \
     "http://127.0.0.1:$1$3" || true)"
   SENT_ANSWER="$(cat "$TEST_ROOT/answer")"
 }
@@ -332,10 +333,41 @@ assert_refused() {
   if [[ ! "$SENT_STATUS" =~ ^[45] ]]; then
     fail_limit "$LIMIT_FILE: $2 of $LARGE_SIZE bytes to $3 answered $SENT_STATUS, expected an error"
   fi
-  curl -s -o /dev/null --max-time 30 "http://127.0.0.1:$UPSTREAM_PORT/noted"
+  curl -s -o /dev/null --max-time 30 "http://127.0.0.1:$UPSTREAM_PORT/noted" || true
   if ! grep -qx "GET /noted 0" "$UPSTREAM_LOG_FILE" || grep -qx "$2 $3 $LARGE_SIZE" "$UPSTREAM_LOG_FILE"; then
     fail_limit "$LIMIT_FILE: $2 of $LARGE_SIZE bytes to $3 reached the upstream whole"
   fi
+}
+
+# Each of the $2 sites of the adapted config $1 has two limits, 2 GB for a set of requests and 16 MB for all others: a
+# request that neither matcher takes has no limit at all.
+assert_opposite_limits() {
+  python3 - "$1" "$2" <<'PYTHON'
+import json
+import sys
+
+
+def limits(node):
+    if isinstance(node, list):
+        return [limit for child in node for limit in limits(child)]
+    if not isinstance(node, dict):
+        return []
+    own = [
+        (handler["max_size"], node.get("match"))
+        for handler in node.get("handle", [])
+        if handler.get("handler") == "request_body"
+    ]
+    return own + [limit for child in node.values() for limit in limits(child)]
+
+
+with open(sys.argv[1], encoding="utf-8") as config:
+    found = limits(json.load(config))
+large = [match for size, match in found if size == 2_000_000_000]
+default = [match for size, match in found if size == 16_000_000]
+sites = int(sys.argv[2])
+if len(found) != 2 * sites or len(large) != sites or default != [[{"not": match}] for match in large]:
+    sys.exit(f"the two limits are not each other's opposite: {found}")
+PYTHON
 }
 
 readonly SPACE_PATH="/api/spaces/$SPACE_ID"
@@ -347,6 +379,11 @@ for file in Caddyfile Caddyfile.docker; do
   else
     LIMIT_FILE="deploy/docker/Caddyfile"
     SITE_PORTS=("$PORT" "$SECOND_PORT")
+  fi
+  ALLDOTS_DOMAIN="http://127.0.0.1:$PORT" caddy adapt --config "$TEST_ROOT/$file.limits" --adapter caddyfile \
+    > "$TEST_ROOT/$file.limits.json" 2> /dev/null
+  if ! assert_opposite_limits "$TEST_ROOT/$file.limits.json" "${#SITE_PORTS[@]}"; then
+    fail_limit "$LIMIT_FILE: a request has no body limit or the wrong one"
   fi
   LIMIT_LOG_FILE="$TEST_ROOT/$file.limits.log"
   ALLDOTS_DOMAIN="http://127.0.0.1:$PORT" ALLDOTS_AASA_DIR="$TEST_ROOT/aasa-absent" caddy run \
@@ -370,6 +407,7 @@ for file in Caddyfile Caddyfile.docker; do
     assert_passes "$site_port" POST /api/files "$TEST_ROOT/large.body" "$LARGE_SIZE"
     assert_passes "$site_port" POST "$SPACE_PATH/api/files" "$TEST_ROOT/large.body" "$LARGE_SIZE"
     assert_passes "$site_port" POST "$SPACE_PATH/api/items" "$TEST_ROOT/small.body" "$SMALL_SIZE"
+    assert_refused "$site_port" POST /api/items
     assert_refused "$site_port" POST "$SPACE_PATH/api/items"
     assert_refused "$site_port" POST "$SPACE_PATH/api/files/x"
     assert_refused "$site_port" POST "$SPACE_PATH/x/api/files"
