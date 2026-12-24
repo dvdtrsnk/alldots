@@ -1054,3 +1054,46 @@ describe("a day changed in a copy before the copy followed the space", () => {
     ]);
   });
 });
+
+describe("what the member had on a held day whose trash was sent", () => {
+  const at = (f: Following) => {
+    const found = f.holder.fake.events("work").find(({ fields }) => fields.recurrenceId?.startsWith(DAY) === true);
+    if (found === undefined) return null;
+    const { name, timeFrom, place, description, alertMinutes } = found.fields;
+    return { name, timeFrom, place, description, alertMinutes };
+  };
+  const keptDays = async (f: Following): Promise<unknown[]> => {
+    const { rows } = await admin.query<Record<string, unknown>>(
+      "SELECT kept_days FROM bound_event_remote_state WHERE tenant_id = $1 AND kept_days <> '{}'",
+      [f.holder.tenantId],
+    );
+    return rows;
+  };
+
+  it.each([
+    { how: "as the pass read it", between: null, text: "Dentist" },
+    { how: "changed again before the trash was sent", between: "change", text: "Newer" },
+    { how: "set back before the trash was sent", between: "delete", text: "Dentist" },
+  ])("comes back when the day is restored: $how", async ({ between, text }) => {
+    const f = await following("viewer");
+    await f.change(f.moved(DAY, { alertMinutes: 25, name: "Dentist" }));
+    const id = await f.open(f.a);
+    await f.takeOver();
+    await worlds.trash(f.world, f.world.owner, id);
+    expect(await f.push(id)).toEqual({ kind: "waiting", code: "seriesChanged" });
+    await f.pass();
+    if (between === "change") f.holder.fake.putEvent("work", f.moved(DAY, { alertMinutes: 25, description: "Newer" }));
+    if (between === "delete") f.deleteDay(DAY);
+    expect(await f.push(id)).toEqual({ kind: "sent", operation: "delete" });
+    expect(at(f)).toBeNull();
+    expect(await keptDays(f)).toEqual([{ kept_days: { [DAY]: { alertMinutes: 25, description: text, url: null } } }]);
+    await worlds.restore(f.world, f.world.owner, id);
+    const kinds = await settle(() => f.push(id), f.pass);
+    expect({ last: kinds.at(-1), at: at(f), shown: await f.shown() }).toEqual({
+      last: "sent",
+      at: { name: "Weekly", timeFrom: "09:00", place: "Room A", description: text, alertMinutes: 25 },
+      shown: ["09:00 Weekly"],
+    });
+    expect(await keptDays(f)).toEqual([]);
+  });
+});

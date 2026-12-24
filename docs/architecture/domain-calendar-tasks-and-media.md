@@ -494,9 +494,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     as after any such ending.
 - The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (`remote_id`, `remote_href`,
   `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
-  plus `space_tenant_id` and `space_event_id`; a tenant table). A state whose `space_tenant_id` is the member's own
-  tenant names no space Event of its own, only that of its series, and each pass offers it to the series again. It is of
-  an exception whose series is bound anew while the exception's own change has not been applied
+  plus `space_tenant_id`, `space_event_id` and `kept_days`; a tenant table). `kept_days` is an object on the state of a
+  series: by the original day (`YYYY-MM-DD`), the member's own `description`, `url` and `alertMinutes` of an exception
+  that a trash in the space deleted at the provider (*Writing a bound Event through*). It is `{}` on a new state, but for
+  the event that takes the place of a deleted series in the calendar, which gets the kept days with the state. A later
+  store of the same Event's state leaves it as it is, and it goes with the row. A state whose `space_tenant_id` is the
+  member's own tenant names no space Event of its own, only that of its series, and each pass offers it to the series
+  again. It is of an exception whose series is bound anew while the exception's own change has not been applied
   (`bindEventRemoteStates`, `pairOne`), or of one the space does not have as the member does (*A day that is held
   back*). An exception held back has the mark `heldBack` in the `base_snapshot` of its state, which is no part of the
   provider's version: whatever compares or restores a snapshot leaves it out. In
@@ -1117,7 +1121,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     records the waiting intents under the new binding (*A move between the source member's own calendars*).
   - The job runs as the space's tenant, and carries out the intent as the binding's member in three steps, in sequence,
     one transaction per scope: it reads the space Event and, in the member's personal tenant, the account and the item's
-    `bound_event_remote_state`; it calls the adapter conditionally on the stored etag (outside any transaction); it
+    `bound_event_remote_state`; it calls the adapter conditionally on the stored etag, or for the trash of an exception
+    on the one it reads first (outside any transaction); it
     stores the new etag (after a merge, by the rule on a conflict below) and `base_snapshot` in the member's tenant under
     the account's sync guard and marks the intent done in the space. A retry after a failure between the scopes finds the
     stored base snapshot equal to the Event's current fields, sends nothing a second time, and finishes the bookkeeping.
@@ -1150,7 +1155,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     replaces it without a notification when it runs after the access came back and before the next pass, with the
     provider's ETag still the stored one, or when the provider accepts it while it hides the details.
   - While the state has the mark (*Adapters*), a push that writes the Event's content or a day of the series reads the
-    provider's version first, also when it has an ETag; one that deletes the Event does not. Details that are visible by
+    provider's version first, also when it has an ETag; one that deletes a series or a single Event does not, and one
+    that deletes an exception reads it with and without the mark. Details that are visible by
     then make it another version, also with the stored ETag: a push of the Event's own content merges with them by the
     rule of *The binding's sync*, and a push of one day of a series writes nothing and waits for the next pass. A push
     that takes a day off a series waits for one also while its state has the mark and no rule, because what the provider
@@ -1203,8 +1209,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     binding ended and writes their copy as a personal Event again, and so does the source member's when the deletion was
     given up. The settling transaction locks the Event's bindings (its `sourceOfTruth` rows first, as an ending with its
     handover does, then the active ones in id order), then the Event `FOR SHARE`, and ends the bindings only when the
-    Event is still in the trash and no newer change was recorded. Trashing an exception deletes its remote event and its
-    state only.
+    Event is still in the trash and no newer change was recorded.
+  - Trashing an exception deletes its remote event and its state only, and keeps the member's own values of the day first
+    (`kept_days` of the series' state). The push reads the exception at the provider, stores its `description`, `url`
+    and `alertMinutes` in a transaction of its own, and deletes it at the version it read, so a push that stops anywhere
+    has lost none of them. When that version changed in between, the push reads and keeps once more; a second change is a
+    `conflict`. When the provider has no such exception any more, the values of the stored snapshot are kept, unless the
+    day is kept already, and nothing is deleted: a day that the member had set back to its series stays in their
+    calendar. Only a state without an ETag sends the deletion all the same, which takes that day off too: with a stored
+    ETag the provider could refuse it, without one it cannot. Nothing is kept when the state or the version read hides
+    its details. The kept values are read by the push of a restore only and go to that member's provider alone: nothing
+    is written from them to the space, a notification or a log.
   - A restore of the Event before its trash is settled keeps the bindings; when the remote event was deleted by then, the
     source's binding stays without one, and nothing is sent for it, until a pairing job for the Event ends it. The
     restore of a series master or single Event that has or had a `sourceOfTruth` binding queues that job
@@ -1219,19 +1234,25 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `exceptionDates`. The intent says so (`restoredDay`, `restoredDayRefused` once refused) through failed attempts,
     waits and further changes of the item. When the provider's exception is still known here but gone there, its state
     is deleted and the exception is made again. A provider that cannot bring the day back refuses it, and the push is
-    `failed`.
+    `failed`. What the member keeps for themselves (`alertMinutes`, and with private details the description and the
+    link) comes from the kept day when there is one. The day is forgotten in the transaction that stores the state of the
+    new exception, and also when the restore ends on what the provider has of the day, an exception or the series' own
+    occurrence; a restore that ends as `failed` or `conflict` leaves it for a later one.
   - An occurrence item that has no `bound_event_remote_state` is one the provider has no exception of
     (`boundEventDayPush.ts`). Its push compares it with its series (`boundDayFields`):
     - A live item that equals what the series gives its day, but for the member's own `alertMinutes` and, with private
       details, the description and the link, is settled with nothing sent.
     - One that differs is written as a new exception of the series at the item's original start, with these values from
-      the snapshot of the series. The member's tenant then stores its state, and after that the space clears its
+      the snapshot of the series, or for a restore from the day kept with its state. The member's tenant then stores its
+      state and forgets a kept day, and after that the space clears its
       `occurrenceDate`. A repeat after a stop makes no second exception: it finds the state, or, when that was not
       stored yet, a pass brings the exception first and takes it for the same item.
     - A trashed item becomes an exception date of the series, sent with the fields of the snapshot, so a waiting change
       of the series keeps its own push. The day is added to the `exceptionDates` of the space series and then to the
       snapshot, so neither a pass nor a push of the series gives it back.
-      A push that read the series before that is run again.
+      A push that read the series before that is run again. A kept day is forgotten after that write: it was of an
+      exception the day no longer had. When the provider's series excludes the day already, nothing is sent and the kept
+      day stays.
     - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
       change is told as lost with the series' version.
     - A write the provider refuses because its series, or that day of it, changed there, and one whose read shows
@@ -1306,10 +1327,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 
 - **Adapters.** `adapter.ts` is the contract: `listCalendars`, `fetchChanges(calendar, cursor, { window, known })` →
   `{ full, upserts, deletions, nextSyncState }` (`known`: the calendar's stored remote ids, hrefs and ETags, read with
-  the tracked calendars before the fetch), `putEvent` (a new override names its series' `seriesRef`),
-  `deleteEvent`, `getEvent` (one Event as the provider has it now; a series whose ETag also stands for overrides the
-  answer does not name is marked `hasUnreadOverrides`) and the optional `moveEvent`, each honouring the pass's deadline
-  signal
+  the tracked calendars before the fetch, and without the ETags after a pass that did not finish, see *Pass*),
+  `putEvent` (a new override names its series' `seriesRef`), `deleteEvent`, `getEvent` (one Event as the provider has it
+  now; a series whose ETag also stands for overrides the answer does not name is marked `hasUnreadOverrides`) and the
+  optional `moveEvent`, each honouring the pass's deadline signal
   (5 min for the whole pass). A conditional write the provider refuses (412, a changed ETag), and an update of an
   Event the provider no longer has (404, 410), is the one `CalendarSyncEventConflictError` of every adapter, so the
   push reads the provider's version and a provider deletion wins; a delete of an Event already gone succeeds. A new
@@ -1430,10 +1451,19 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   batches of 50), because sync-collection names addresses only and an override that vanished cannot be named. A
   server without a sync-token (Purelymail answers none, and no ctag either) is never asked to filter: an unchanged ctag
   is no change, otherwise every resource is listed with its ETag by PROPFIND `Depth: 1` (a truncated listing is
-  `invalidResponse`), only a resource that is new or whose ETag differs from `known` is read by calendar-multiget, and
-  a stored Event whose resource is no longer listed, or was read and no longer holds it, is a deletion (an incremental
-  answer, so the window does not bound it); a listed resource that was not answered or cannot be read deletes nothing.
-  A resource that holds no Event is stored nowhere and read again by every pass that compares the ETags. In every
+  `invalidResponse`), only a resource that is new or whose ETag differs from `known` is read by calendar-multiget (every
+  one when `known` has no ETags), and a stored Event whose resource is no longer listed, or was read and no longer holds
+  it, is a deletion (an incremental answer, so the window does not bound it); a listed resource that was not answered or
+  cannot be read deletes nothing. A multiget answer over the body cap is asked for again in halves, and a resource
+  that is over it alone is left out like one that cannot be read, so the cursor goes on. The texts of an answer are
+  read before the next one is asked for and not kept, so the cap also bounds what a fetch holds of them. Events of one
+  calendar that are together over 100 MiB of JSON are `invalidResponse`, like more than 25,000 of them. All Events of
+  one UID, a series and its days, come from one resource, though a calendar can hold two with it: from the one they are
+  stored from as long as it is listed and holds a live Event, so that when only the other one was read the answer names
+  none of them; else from the first other one. A server with a sync token has the choice made among the resources read:
+  a delta that names only the other one moves a single Event there; for a series it leads to a full fetch, which keeps
+  the stored one when it reads it. The other one is stored nowhere and read again by every pass that compares the ETags,
+  like a resource that holds no Event. In every
   listing, delta and multiget only 404 and 410 say that a member is gone. Any other failed member is asked for by
   multiget like a changed one, and when that does not answer its text either, the cursor makes the next pass read it
   again: a delta keeps its old token, a full fetch and an ETag comparison store neither a token nor a ctag to skip by.
@@ -1451,7 +1481,11 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   after the same local Event, which is read and replaced with the fields, live again if it was cancelled. Deleting an
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
-  as when the day is back or the series starts at another time. A new override is a copy of the series without its rule,
+  as when the day is back or the series starts at another time. A new override never replaces a live one: when the
+  resource as just read holds one of that occurrence, nothing is sent and the answer is
+  `CalendarSyncEventConflictError`. This needs no ETag. A resource with an Event that cannot be read does not tell its
+  days, so a new override is not written into it either (`invalidResponse`).
+  A new override is a copy of the series without its rule,
   extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an override replaces the
   series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. Where the
   series has an alert and the day has none, the copy leaves out every `DISPLAY` alarm, as the next one would be read back
@@ -1490,7 +1524,15 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   (`calendar_sync` in `credential_access_log`) and every calendar fetched. A calendar without a cursor is fetched in
   full for one year back to two years ahead (tenant zone); later fetches are incremental, except when the pass stored
   the calendar without a cursor (*Apply*, *Final*) or the adapter cannot go on from the cursor. A full fetch of a
-  tracked calendar is followed by the reads of the stored Events it did not list (*Adapters*).
+  tracked calendar is followed by the reads of the stored Events it did not list (*Adapters*). While the account has the
+  claim of a pass (*Apply*), because the last one stopped, failed or was superseded while it stored or because another
+  is storing now, the fetch gets the stored refs without their ETags: a pass stores a CalDAV series with the ETag of its
+  whole resource before its changed days, so that ETag does not say that the days were read. A CalDAV server without a
+  sync token is then asked for every resource it lists, unless the ctag did not change. Of its answer every version that
+  is stored already, by address and ETag, is left out (`withoutStoredVersions`): it could undo what was changed here and
+  sent since the fetch. The claim is read after the refs, so an ETag of a pass that has not finished is not compared
+  while its claim stands. Of the steps of a pass only *Final* clears the claim, so a second stop leaves it. Every other
+  use of the refs keeps their ETags.
 - **Apply** (`calendarSyncApply.ts`), in bounded transactions with no transaction held between them, each first taking
   the account's calendar sync guard (`calendarAccountSyncGuard.ts`, advisory lock
   `calendar-account-sync:v1:<tenant>:<account>`, at most 5 s, then the pass is skipped). *Prepare*: the account and its
@@ -1590,7 +1632,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   provider, another day of it sent a moment ago included, that on CalDAV a push of the series merged since the last
   pass, or that the day has a change of its own there which no pass
   has read: Google and Microsoft keep a version per occurrence, so their adapters read it before they make an override
-  and refuse to replace one. The attempt is counted, the push stays `pending` as
+  and refuse to replace one, and the CalDAV adapter looks for it in the resource it is about to write (after a pass that
+  stopped between the series and the day, or for a day that an Event rule refuses, the stored ETag is the resource's
+  own). The attempt is counted, the push stays `pending` as
   `seriesChanged` and a sync of the account is queued; the version the refusal shows is not stored, so the pass still
   finds what changed. The next applied pass queues the push again, and the write is built from the series as stored
   then, or merged with the exception the pass brought. A new override, no restore, that the provider cannot write
@@ -1613,7 +1657,19 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   and waits for a pass that reaches the provider. Limits of the days of a series, in a space as well:
   - On CalDAV the days of a series share one version, so several changed days of it are sent one per pass.
   - On CalDAV the trash of a day that has a version of its own there which no pass has read waits for the pass too. That
-    brings the day as a new item, and the trash then ends as `conflict` with nothing sent.
+    brings the day as a new item, and the trash then ends as `conflict` with nothing sent. After a pass that stopped
+    between the series and the day, the stored ETag is the one of the resource, so the trash is sent at once: the
+    override stays there beside the excluded day, and the next pass that reads it brings it as a new item.
+  - On CalDAV a day whose version there no pass can bring, for an Event rule refuses it, keeps that version: a change of
+    the day here ends as `conflict` with nothing sent, or as `failed` (`invalidEvent` in a space, `unexpected` in a
+    personal calendar) when a pass read the version again while the change waited.
+  - On a CalDAV server without a sync token a day that a stopped pass left unread stays unread until its resource
+    changes again, and a change of it here ends as `conflict` with nothing sent, in two orders of events: the server
+    lists the resource and does not answer it in the next pass; or a pass that had fetched before the member changed the
+    day begins to store after the stopped one stored the series, finishes and so clears the claim.
+  - Of two resources with one UID in a CalDAV calendar the app shows one. Without a sync token a change of the other one
+    is not shown while the first is there; with a sync token a change of the other one alone makes the app show that
+    one, for a series only when the full fetch does not read the first. Nothing is removed at the provider.
   - A series with no day in the sync window is read by no pass on a CalDAV server with a sync token. After a push of the
     series that merged, or after the pass that read it alone when the member moved it out of the window, a push of a day
     without a stored version of its own therefore ends as `conflict` with nothing sent, while the resource holds live
