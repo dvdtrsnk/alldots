@@ -62,20 +62,17 @@ struct TableRowView<Editor: View>: View, Equatable {
                 selectionBox
                 titleCell
             }
+            .overlay(alignment: .bottom) { line }
             .stickyTitle(fill: fill)
             ForEach(columns) { column in valueCell(column) }
             Spacer(minLength: 0)
         }
         .frame(height: TableMetrics.rowHeight)
+        // Under the title, which covers the part of the line that is scrolled beneath it.
+        .background(alignment: .bottom) { line }
         .background(fill)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(TableMetrics.line).frame(height: 1).padding(.leading, TableMetrics.gutter)
-        }
         .overlay {
-            if isTargeted {
-                RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.Colors.appAccent, lineWidth: 1.5)
-                    .padding(.leading, TableMetrics.gutter - 4)
-            }
+            if isTargeted { DropMark().padding(.leading, TableMetrics.gutter - 4) }
         }
         .contentShape(.rect)
         .onHover { isHovering = $0 }
@@ -88,8 +85,13 @@ struct TableRowView<Editor: View>: View, Equatable {
 private extension TableRowView {
 
     var fill: Color {
-        if isTargeted || isSelected { return Theme.Colors.appAccent.opacity(0.13) }
-        return Color.primary.opacity(isHovering ? 0.03 : 0)
+        if isSelected { return Color.primary.opacity(MacMetrics.Fill.selected) }
+        return Color.primary.opacity(isHovering ? MacMetrics.Fill.hover : 0)
+    }
+
+    /// The line under the row, which leaves the box free.
+    var line: some View {
+        TableMetrics.line.frame(height: 1).padding(.leading, TableMetrics.gutter)
     }
 
     var selectionBox: some View {
@@ -126,8 +128,8 @@ private extension TableRowView {
         .frame(width: titleWidth, alignment: .leading)
         .frame(maxHeight: .infinity)
         .clipped()
-        .overlay { cursorRing(TableCursor.title) }
-        .overlay(alignment: .trailing) { Rectangle().fill(TableMetrics.line).frame(width: 1) }
+        .keyboardRing(isShown: isCurrent(TableCursor.title))
+        .overlay(alignment: .trailing) { TableMetrics.line.frame(width: 1) }
     }
 
     @ViewBuilder var disclosure: some View {
@@ -187,7 +189,7 @@ private extension TableRowView {
 
     var openButton: some View {
         Button { actions.open(row, .peek) } label: { Image(systemName: "sidebar.right") }
-            .buttonStyle(.macIcon)
+            .macButton(.rowIcon)
             .macHelp(Text("table.openAside", bundle: .module))
             .padding(.trailing, 4)
             .accessibilityIdentifier(MacCollectionsIdentifiers.openPrefix + row.ref.id)
@@ -219,13 +221,16 @@ private extension TableRowView {
         .frame(width: column.width, alignment: .leading)
         .frame(maxHeight: .infinity)
         .clipped()
-        .overlay { cursorRing(column.id) }
-        .overlay(alignment: .trailing) { Rectangle().fill(TableMetrics.line).frame(width: 1) }
+        .keyboardRing(isShown: isCurrent(column.id))
+        .overlay(alignment: .trailing) { TableMetrics.line.frame(width: 1) }
         .contentShape(.rect)
         .onTapGesture { actions.click(row, column.id) }
         .background {
             if editing == column.id, !column.column.kind.isTextual {
-                Color.clear.popover(isPresented: isEditing(column), arrowEdge: .bottom) { editor(column) }
+                Color.clear.macPopover(
+                    isPresented: isEditing(column),
+                    width: FieldEditor.width(for: column.column.kind)
+                ) { editor(column) }
             }
         }
         .help(tooltip(of: cell.content))
@@ -251,14 +256,8 @@ private extension TableRowView {
         }
     }
 
-    @ViewBuilder
-    func cursorRing(_ column: String) -> some View {
-        if cursor == column, editing != column {
-            RoundedRectangle(cornerRadius: 3)
-                .strokeBorder(Theme.Colors.appAccent.opacity(0.75), lineWidth: 1.5)
-                .allowsHitTesting(false)
-        }
-    }
+    /// Whether the keyboard is in the cell of the column without editing it.
+    func isCurrent(_ column: String) -> Bool { cursor == column && editing != column }
 
     func isEditing(_ column: TableColumn) -> Binding<Bool> {
         Binding(
@@ -330,9 +329,9 @@ struct DragPreview: View {
             .font(MacTypography.bodyStrong)
             .lineLimit(1)
             .padding(.horizontal, 10)
-            .frame(height: 28)
+            .frame(height: MacMetrics.rowHeight)
             .frame(maxWidth: 260)
             .fixedSize(horizontal: true, vertical: false)
-            .background(.background, in: .rect(cornerRadius: MacMetrics.Radius.small))
+            .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.row))
     }
 }

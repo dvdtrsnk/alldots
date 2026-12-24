@@ -1,3 +1,4 @@
+import MacKit
 import SwiftUI
 
 /// The cover of a book or a film until Semp finds its picture: a 2:3 card in a colour of its own, with the title set
@@ -12,7 +13,7 @@ struct MediaCover: View {
     // MARK: - Body
     var body: some View {
         let palette = Self.palette(for: title)
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: MacMetrics.Radius.row)
             .fill(LinearGradient(colors: [palette.top, palette.bottom], startPoint: .top, endPoint: .bottom))
             .aspectRatio(2.0 / 3.0, contentMode: .fit)
             .frame(width: width)

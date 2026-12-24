@@ -32,7 +32,7 @@ struct PropertyList: View {
                         }
                     }
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .foregroundStyle(.tertiary)
                 .accessibilityIdentifier(MacCollectionsIdentifiers.moreProperties)
             }
@@ -139,7 +139,7 @@ private extension PropertyRow {
             }
         }
         .onHover { isHovering = $0 }
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+        .macPopover(isPresented: $isOpen, width: FieldEditor.width(for: field.kind)) {
             FieldEditor(field: field, fields: all, store: store, save: commit, commit: commit) { isOpen = false }
         }
         .accessibilityElement(children: .contain)
@@ -206,7 +206,7 @@ private extension PropertyRow {
     @ViewBuilder var trailing: some View {
         if isHovering, let link {
             Button { openURL(link) } label: { Image(systemName: "arrow.up.right.square") }
-                .buttonStyle(.macIcon)
+                .macButton(.rowIcon)
                 .macHelp(Text("field.openLink", bundle: .module))
                 .frame(height: 20)
         }
@@ -253,14 +253,14 @@ private struct TargetButton: View {
     let target: FieldTarget
     let propertyKey: String
     let open: () -> Void
-    @State private var isHovering = false
 
     var body: some View {
-        Button(action: open) { TargetPill(target: target, propertyKey: propertyKey, isHovering: isHovering) }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .onHover { isHovering = $0 }
-            .help(target.title)
-            .accessibilityIdentifier(MacCollectionsIdentifiers.targetPrefix + target.id)
+        Button(action: open) {
+            TargetPill(target: target, propertyKey: propertyKey).macRow(radius: MacMetrics.Radius.medium)
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .help(target.title)
+        .accessibilityIdentifier(MacCollectionsIdentifiers.targetPrefix + target.id)
     }
 }

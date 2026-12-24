@@ -57,9 +57,7 @@ struct MailSempDraftCard: View {
         }
         .padding(14)
         .background(Theme.Colors.appAccent.opacity(0.07), in: .rect(cornerRadius: MacMetrics.Radius.large))
-        .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.large).strokeBorder(Theme.Colors.appAccent.opacity(0.2))
-        }
+        .macCard(radius: MacMetrics.Radius.large)
         .onChange(of: state.draft, initial: true) { _, draft in reply.show(draft) }
     }
 
@@ -84,12 +82,12 @@ struct MailSempDraftCard: View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
             Button { send(.editDraft(body: reply.text)) } label: { Text("mail.draft.edit", bundle: .module) }
-                .buttonStyle(.mailOutline)
+                .macButton(.second())
                 .accessibilityIdentifier(MacMailIdentifiers.draftEdit)
             Button { send(.sendDraft(body: reply.text)) } label: {
                 Text(state.sendPhase == .sending ? "mail.draft.sending" : "mail.draft.send", bundle: .module)
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(reply.text.isEmpty)
             .accessibilityIdentifier(MacMailIdentifiers.draftSend)
         }

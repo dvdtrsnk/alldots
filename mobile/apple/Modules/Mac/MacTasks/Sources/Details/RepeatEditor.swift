@@ -118,14 +118,14 @@ private extension RepeatRuleEditor {
     var header: some View {
         HStack(spacing: 4) {
             Button(action: back) { Image(systemName: "chevron.left") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .padding(.leading, -6)
                 .macHelp(Text("details.repeat", bundle: .module))
                 .accessibilityIdentifier(MacTasksIdentifiers.repeatBack)
             Text("repeat.custom", bundle: .module).font(MacTypography.bodyStrong)
             Spacer()
             Button { save(normalized) } label: { Text("repeat.editor.save", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .disabled(!normalized.isValid)
                 .accessibilityIdentifier(MacTasksIdentifiers.repeatSave)
         }

@@ -13,7 +13,7 @@ struct InboxProblemView: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        MacFloatingBar {
             Image(systemName: "exclamationmark.triangle.fill")
                 .foregroundStyle(Theme.Colors.destructive)
                 .accessibilityHidden(true)
@@ -26,14 +26,10 @@ struct InboxProblemView: View {
             }
             Spacer(minLength: 0)
             Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.rowIcon)
                 .macHelp(Text("inbox.dismiss", bundle: .module))
                 .accessibilityIdentifier(MacInboxIdentifiers.problemDismiss)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 7)
-        .inboxFloating()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacInboxIdentifiers.problem)
     }

@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import MacKit
 @testable import MacMail
 import SwiftUI
 import XCTest
@@ -177,7 +178,8 @@ final class MailComposeTests: XCTestCase {
         let color = { (index: Int) in
             view.textStorage?.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
         }
-        XCTAssertEqual(color(0), .labelColor)
-        XCTAssertEqual(color(6), .secondaryLabelColor)
+        XCTAssertEqual(color(0), MacColors.text)
+        XCTAssertEqual(view.typingAttributes[.foregroundColor] as? NSColor, MacColors.text)
+        XCTAssertEqual(color(6), MacColors.secondaryText)
     }
 }

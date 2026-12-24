@@ -11,6 +11,7 @@ struct InboxDecisionBar: View {
     let content: InboxContent
     @ObservedObject var desk: InboxDesk
     @ObservedObject var drafts: InboxDrafts
+    @State private var margin = InboxCardPane.margin(in: .infinity)
 
     // MARK: - Body
     var body: some View {
@@ -32,17 +33,24 @@ struct InboxDecisionBar: View {
                     .help(missing)
             }
             Button { desk.decide(approve: false) } label: { InboxKeyLabel(title: card.type.rejectTitle, key: "⌫") }
-                .buttonStyle(.inboxOutline)
+                .macButton(.second())
                 .disabled(content.busy)
                 .accessibilityIdentifier(MacInboxIdentifiers.reject)
             Button { desk.decide(approve: true) } label: { InboxKeyLabel(title: card.type.approveTitle, key: "⏎") }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .disabled(!isReady)
                 .accessibilityIdentifier(MacInboxIdentifiers.approve)
         }
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { MacColors.separator.frame(height: 1) }
+        .frame(minHeight: Self.height)
+        // In line with the content of the card.
+        .frame(maxWidth: InboxCardPane.width)
+        .padding(.horizontal, margin)
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { InboxCardPane.margin(in: $0.size.width) } action: { margin = $0 }
     }
+
+    // MARK: - Constants
+    static let height: CGFloat = 48
 
     // MARK: - Private
     /// What is being typed may be the value that is missing; the decision takes it before it judges.

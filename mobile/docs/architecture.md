@@ -127,6 +127,8 @@ name and bundle id as the iPhone app
 What this document says of Apple screens, routers, NavigatorUI and scenes is the
 iPhone and iPad app; the Mac app differs in this:
 
+- Its look is in [`mac-design.md`](mac-design.md): which surface is glass and which is content, the tokens
+  and components of MacKit, and how content scrolls under the bars. Read it before changing a surface.
 - It runs on AppKit's life cycle (`main.swift`, `MacAppDelegate`). `MacWindows`
   makes its windows, `MacMainMenu` its menu bar; SwiftUI draws their content. One
   `MacAppComposition` with one Kotlin SDK serves every window.
@@ -149,7 +151,9 @@ iPhone and iPad app; the Mac app differs in this:
   peek of a tab and the Semp panel. `MacPagesHost` keeps the pages shown last
   mounted, each in a hidden hosting view, so a tab comes back with its scroll and
   drafts; a page behind another one keeps observing and has
-  `macPageIsActive == false`. The screen models a window hands its pages come from
+  `macPageIsActive == false`. Pages lie under the tab strip and the sidebar and learn of
+  both from the safe area alone (`MacBarInsets`; "Bars and the safe area" in
+  [`mac-design.md`](mac-design.md)). The screen models a window hands its pages come from
   `ScreenModelFactory.forWindow()`: the same data, but the objects given to Semp stay in
   that window, and its overview, which the sidebar shows all the time, follows the unread
   mail on the server (`HomeSDK.overviewViewModel(lasting)`). The peek belongs to the page it
@@ -161,7 +165,7 @@ iPhone and iPad app; the Mac app differs in this:
   keys. The commands of a page go with its view (`MacPageContext.removeCommands`), and they
   rest while a panel of the shell, a sheet or another window is in front; ⌘⌫ and ⌘ with an
   arrow are the text's while the person writes in one (`MacTextKeys`). Focus a field that shows in a panel with `.macInitialFocus`.
-- `.macPage(title:icon:breadcrumb:actions:menu:)` tells the tab its title and draws
+- `.macPage(title:icon:breadcrumb:status:actions:menu:)` tells the tab its title and draws
   the page header, `.macCommands(_:)` puts the page's commands into the menu bar,
   `.onMacKeyDown` and `.macListKeys` take single keys, and `.macSempSubject(_:)`
   says what "Ask about this page" is about, and `.macPageOrder(_:)` lists what the page
@@ -1078,4 +1082,5 @@ _Mobile_ section).
 - [`docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-11-27-the-document-scanner-is-the-one-uikit-view-controller-of-the-apple-app.md)
 - [`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`](../../docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md)
 - [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
+- [`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`](../../docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

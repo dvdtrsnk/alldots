@@ -107,7 +107,7 @@ extension ItemDetailsPage {
             }
             if state.canSkipOccurrence {
                 Button { send(.skipOccurrence) } label: { Image(systemName: "forward.end") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("details.skipOccurrence", bundle: .module))
                     .accessibilityIdentifier(MacTasksIdentifiers.detailsSkipOccurrence)
             }
@@ -228,7 +228,7 @@ extension ItemDetailsPage {
         .macRow(isSelected: placeHasFocus)
         if let link = PlaceLink.url(in: state.place) {
             Link(destination: link) { Image(systemName: "arrow.up.right.square") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("details.place.open", bundle: .module))
                 .accessibilityIdentifier(MacTasksIdentifiers.detailsOpenPlace)
         }

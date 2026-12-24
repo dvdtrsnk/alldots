@@ -13,7 +13,7 @@ struct SempEmptyChat: View {
     var body: some View {
         VStack(spacing: 6) {
             MacPageIconView(MacDestination.semp().kindIcon, size: 34).padding(.bottom, 8)
-            Text("semp.empty.title", bundle: .module).font(.system(size: 20, weight: .semibold))
+            Text("semp.empty.title", bundle: .module).font(MacTypography.pageTitle)
             Text("semp.empty.text", bundle: .module)
                 .font(MacTypography.body)
                 .multilineTextAlignment(.center)
@@ -86,7 +86,7 @@ private struct SempSuggestionButton: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 10)
-            .macRow(radius: 10)
+            .macRow(radius: MacMetrics.Radius.medium)
             .sempCard()
         }
         .buttonStyle(.plain)
@@ -151,7 +151,7 @@ struct SempTickHeader: View {
                         }
                     }
                 }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
                 .disabled(tick.running)
                 .accessibilityIdentifier(MacSempIdentifiers.runAgain)
             }
@@ -186,9 +186,9 @@ private struct SempHeaderCard<Title: View, Caption: View, Content: View, Footer:
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(color)
                     .frame(width: 30, height: 30)
-                    .background(color.opacity(0.13), in: .rect(cornerRadius: 8))
+                    .background(color.opacity(0.13), in: .rect(cornerRadius: MacMetrics.Radius.row))
                 VStack(alignment: .leading, spacing: 1) {
-                    title.font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                    title.font(MacTypography.body.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                     caption.font(MacTypography.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)

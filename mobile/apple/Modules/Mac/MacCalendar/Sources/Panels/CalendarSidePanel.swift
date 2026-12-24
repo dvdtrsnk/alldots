@@ -84,7 +84,7 @@ struct CalendarFactView: View {
                 } else {
                     CalendarDot(color: item.color)
                 }
-                Text(verbatim: item.shownTitle).font(.system(size: 15, weight: .semibold))
+                Text(verbatim: item.shownTitle).font(MacTypography.sectionTitle)
             }
             if let day = item.firstDay {
                 Text(verbatim: [CalendarFormats.fullDay(day), item.timeText].compactMap { $0 }.joined(separator: ", "))

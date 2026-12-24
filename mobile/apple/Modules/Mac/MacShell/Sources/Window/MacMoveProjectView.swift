@@ -21,24 +21,24 @@ struct MacMoveProjectView: View {
                 Text(verbatim: String(format: format, locale: .current, picker.title))
             }
             .textFieldStyle(.plain)
-            .font(.system(size: 16))
+            .font(MacTypography.paletteField)
             .focused($isFocused)
             .macInitialFocus($isFocused)
-            .padding(16)
+            .padding(.horizontal, MacPanelMetrics.margin)
+            .frame(height: MacPanelMetrics.fieldHeight)
             .accessibilityIdentifier(MacShellIdentifiers.moveField)
-            Divider()
             ScrollViewReader { reader in
                 ScrollView {
-                    VStack(spacing: 1) {
+                    VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                             button(row, isSelected: index == cursor).id(index).onHover { if $0 { cursor = index } }
                         }
                     }
-                    .padding(8)
+                    .padding(.horizontal, MacPanelMetrics.rowInset)
                 }
                 .onChange(of: cursor) { _, cursor in reader.scrollTo(cursor) }
             }
-            .frame(height: 320)
+            .macPanelList(maximum: 320, endRoom: MacPanelMetrics.rowInset)
         }
         .onChange(of: search) { _, text in
             cursor = 0
@@ -77,16 +77,15 @@ struct MacMoveProjectView: View {
 
     private func button(_ row: Row, isSelected: Bool) -> some View {
         Button { choose(row) } label: {
-            HStack(spacing: 8) {
-                MacPageIconView(MacPageIcon(symbol: row.projectId == nil ? "arrow.up.to.line" : "folder"), size: 18)
-                Text(verbatim: row.title).lineLimit(1)
-                Text(verbatim: row.path).foregroundStyle(.tertiary).lineLimit(1)
+            HStack(spacing: MacPanelMetrics.rowPadding) {
+                MacPanelIcon(icon: MacPageIcon(symbol: row.projectId == nil ? "arrow.up.to.line" : "folder"))
+                Text(verbatim: row.title).font(MacTypography.paletteRow).lineLimit(1).layoutPriority(1)
+                Text(verbatim: row.path).font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .font(MacTypography.body)
-            .padding(.horizontal, 8)
-            .frame(height: 32)
-            .macRow(isSelected: isSelected)
+            .padding(.horizontal, MacPanelMetrics.rowPadding)
+            .frame(height: MacMetrics.paletteRowHeight)
+            .macRow(isSelected: isSelected, radius: MacPanelMetrics.rowRadius)
         }
         .buttonStyle(.plain)
     }

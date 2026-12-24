@@ -12,28 +12,26 @@ struct MailToolbar: View {
     private var composer
 
     // MARK: - Body
-    var body: some View {
-        HStack(spacing: 2) {
-            button(.reply)
-            button(.replyAll)
-            button(.forward)
-            divider
-            button(face.isPutAway ? .restore : .archive)
-            button(.trash)
-            button(.toggleFlag)
-            button(.toggleRead)
-            divider
-            Button { composer() } label: { Image(systemName: "square.and.pencil") }
-                .macHelp(Text("mail.compose", bundle: .module))
-                .accessibilityIdentifier(MacMailIdentifiers.compose)
-        }
-        .buttonStyle(.macIcon)
+    @ViewBuilder var body: some View {
+        button(.reply)
+        button(.replyAll)
+        button(.forward)
+        divider
+        button(face.isPutAway ? .restore : .archive)
+        button(.trash)
+        button(.toggleFlag)
+        button(.toggleRead)
+        divider
+        Button { composer() } label: { Image(systemName: "square.and.pencil") }
+            .macHelp(Text("mail.compose", bundle: .module))
+            .accessibilityIdentifier(MacMailIdentifiers.compose)
     }
 
     private func button(_ command: MailCommand) -> some View {
         Button { perform(command) } label: {
             let isLit = command == .toggleFlag && face.isFlagged
-            Image(systemName: command.symbol(face)).foregroundStyle(isLit ? Color.orange : Color.secondary)
+            Image(systemName: command.symbol(face))
+                .foregroundStyle(isLit ? AnyShapeStyle(.orange) : AnyShapeStyle(.primary))
         }
         .disabled(!command.isEnabled(face))
         .macHelp(Text(verbatim: command.title(face)))

@@ -35,11 +35,13 @@ struct TasksPage: View {
     @State var fresh: Set<String> = []
     @State var isFiltering = false
     @State var isSearching = false
-    @State var searchHasFocus = false
+    @FocusState var searchHasFocus: Bool
     @State var query = ""
     @State var width: CGFloat = 0
+    @State var gutter: CGFloat = 0
     @State var scroll = ScrollPosition()
     @State var viewport = TaskViewport()
+    @State var moves = TaskListScroll()
     @State var edgeScroll: Task<Void, Never>?
     /// The details that will follow the selection once it rests.
     @State var following: Task<Void, Never>?
@@ -56,6 +58,7 @@ struct TasksPage: View {
             .macPage(
                 title: String(localized: "tasks.title", bundle: .module),
                 breadcrumb: breadcrumb,
+                status: { if isSearching { searchField } },
                 actions: { headerActions },
                 menu: { headerMenu }
             )
@@ -104,15 +107,16 @@ private extension TasksPage {
         if case .loading = state.phase {
             MacStatusView(.loading)
         } else {
-            VStack(spacing: 0) {
-                // A list that did not load leaves the way to the other ones.
-                toolbar
+            Group {
                 if case .failure(let failure) = state.phase {
                     MacStatusView(.failure(failure) { store.send(.retry) })
                 } else {
                     list
                 }
             }
+            // A list that did not load leaves the way to the other ones.
+            .macPageBar { toolbar }
+            .holdsScrollBarGutter()
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .onChange(of: state.tab) { _, _ in pendingTab = nil }
         }
@@ -120,7 +124,7 @@ private extension TasksPage {
 
     /// The task deleted last, offered back for a moment, or the change that was not saved.
     var notices: some View {
-        VStack(spacing: -8) {
+        VStack(spacing: MacMetrics.Spacing.small) {
             if let notice = state.notice {
                 NoticeBar(
                     symbol: "exclamationmark.triangle.fill",
@@ -139,6 +143,7 @@ private extension TasksPage {
                 ) { undoManager?.undo() }
             }
         }
+        .padding(16)
         .animation(motion, value: state.deleted)
         .animation(motion, value: state.notice)
     }
@@ -210,12 +215,4 @@ struct TaskPopover: Equatable {
     /// The row it stands at.
     let anchor: String
     let ids: [String]
-}
-
-/// What the scroll of the list shows of its content.
-struct TaskViewport: Equatable {
-
-    var offset: CGFloat = 0
-    var height: CGFloat = 0
-    var contentHeight: CGFloat = 0
 }

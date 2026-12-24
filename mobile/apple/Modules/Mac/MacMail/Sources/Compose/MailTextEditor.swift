@@ -1,4 +1,5 @@
 import AppKit
+import MacKit
 import SwiftUI
 
 /// The text of a message: plain, spell checked, with the quoted lines of a reply in a quiet colour. Files dropped or
@@ -26,7 +27,7 @@ struct MailTextEditor: NSViewRepresentable {
         view.allowsUndo = true
         view.isContinuousSpellCheckingEnabled = true
         view.font = .systemFont(ofSize: 14)
-        view.textColor = .labelColor
+        view.textColor = MacColors.text
         view.drawsBackground = false
         view.textContainerInset = NSSize(width: 13, height: 12)
         view.isVerticallyResizable = true
@@ -178,10 +179,10 @@ final class MailComposeTextView: NSTextView {
         let paragraphs = range.map { text.paragraphRange(for: $0) } ?? NSRange(location: 0, length: text.length)
         storage.beginEditing()
         text.enumerateSubstrings(in: paragraphs, options: .byParagraphs) { line, lineRange, _, _ in
-            let color: NSColor = line?.hasPrefix(">") == true ? .secondaryLabelColor : .labelColor
+            let color = line?.hasPrefix(">") == true ? MacColors.secondaryText : MacColors.text
             storage.addAttribute(.foregroundColor, value: color, range: lineRange)
         }
         storage.endEditing()
-        typingAttributes[.foregroundColor] = NSColor.labelColor
+        typingAttributes[.foregroundColor] = MacColors.text
     }
 }

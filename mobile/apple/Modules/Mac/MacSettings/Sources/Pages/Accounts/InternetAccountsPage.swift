@@ -122,7 +122,7 @@ private extension InternetAccountsPage {
                 .accessibilityIdentifier(MacSettingsIdentifiers.accountSignInAgainPrefix + account.id)
             }
             Button { store.send(.open(accountId: account.id)) } label: {
-                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                Image(systemName: "chevron.right").font(MacTypography.groupHeader)
                     .foregroundStyle(.tertiary)
                     .frame(width: 16, height: 32)
                     .contentShape(.rect)

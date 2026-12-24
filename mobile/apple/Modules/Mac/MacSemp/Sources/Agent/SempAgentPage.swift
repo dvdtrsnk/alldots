@@ -35,7 +35,8 @@ struct SempAgentPage: View {
             }
             .macPage(
                 title: String(localized: "semp.agent.title", bundle: .module), breadcrumb: breadcrumb,
-                actions: { SempSaveLabel(state: state.saveState) { store.send(.retrySave) } }
+                status: { SempSaveLabel(state: state.saveState) { store.send(.retrySave) } },
+                actions: { EmptyView() }, menu: { EmptyView() }
             )
             .macSempSubject(state.projectName.map { SempTarget(kind: .project, title: $0, itemId: projectId) })
             .accessibilityElement(children: .contain)
@@ -90,7 +91,7 @@ private extension SempAgentPage {
         HStack(spacing: 12) {
             MacPageIconView(MacDestination.semp().kindIcon, size: 38)
             VStack(alignment: .leading, spacing: 1) {
-                Text("semp.agent.heading", bundle: .module).font(.system(size: 20, weight: .semibold))
+                Text("semp.agent.heading", bundle: .module).font(MacTypography.sectionTitle)
                 if let name = state.projectName {
                     Text(verbatim: name).font(MacTypography.body).foregroundStyle(.secondary)
                 }
@@ -104,7 +105,7 @@ private extension SempAgentPage {
             SempProblemLabel(String(localized: "semp.agent.changeFailed", bundle: .module))
             Spacer()
             Button { store.send(.dismissFailure) } label: { Text("semp.action.dismiss", bundle: .module) }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
         }
         .padding(12)
         .sempCard(tint: Theme.Colors.destructive)
@@ -117,7 +118,7 @@ private extension SempAgentPage {
             Text("semp.agent.partial", bundle: .module).font(MacTypography.body)
             Spacer()
             Button { store.send(.retry) } label: { Text("semp.action.retry", bundle: .module) }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
         }
         .padding(12)
         .sempCard(tint: Theme.Colors.sempWaiting)
@@ -267,7 +268,7 @@ private struct SempSaveLabel: View {
                 Button(action: retry) {
                     Text("semp.agent.save.failed", bundle: .module).foregroundStyle(Theme.Colors.destructive)
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
             case .conflict: Text("semp.agent.save.conflict", bundle: .module).foregroundStyle(Theme.Colors.sempWaiting)
             }
         }
@@ -302,16 +303,16 @@ private struct SempDriftCard: View {
             HStack(spacing: 8) {
                 if finding.canAllow {
                     Button { send(.resolveDrift(.allow)) } label: { Text("semp.agent.drift.allow", bundle: .module) }
-                        .buttonStyle(.macPrimary)
+                        .macButton(.primary)
                         .accessibilityIdentifier(MacSempIdentifiers.driftAllow)
                 }
                 if finding.canForbid {
                     Button { send(.resolveDrift(.forbid)) } label: { Text("semp.agent.drift.forbid", bundle: .module) }
-                        .buttonStyle(.sempOutline)
+                        .macButton(.second())
                         .accessibilityIdentifier(MacSempIdentifiers.driftForbid)
                 }
                 Button { send(.resolveDrift(.dismiss)) } label: { Text("semp.agent.drift.dismiss", bundle: .module) }
-                    .buttonStyle(.sempOutline)
+                    .macButton(.second())
                     .accessibilityIdentifier(MacSempIdentifiers.driftDismiss)
             }
             .padding(.top, 6)

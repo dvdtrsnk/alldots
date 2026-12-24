@@ -20,7 +20,7 @@ struct SubprojectsSection: View {
             HStack(spacing: 6) {
                 ItemSectionTitle(title: Text("project.subprojects", bundle: .module))
                 Button { navigator.create(.project(parentId: projectId)) } label: { Image(systemName: "plus") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.rowIcon)
                     .macHelp(Text("project.newSubproject", bundle: .module))
                     .accessibilityIdentifier(MacCollectionsIdentifiers.subprojectAdd)
                 if project.closing { ProgressView().controlSize(.mini) }

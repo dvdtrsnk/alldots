@@ -130,7 +130,7 @@ private extension MailFilterPopover {
                 .accessibilityIdentifier(MacMailIdentifiers.filterOnlyThis)
             Spacer(minLength: 0)
             Button { store.send(.clearContext) } label: { Text("mail.filter.clear", bundle: .module) }
-                .controlSize(.small)
+                .macButton(.chip())
                 .accessibilityIdentifier(MacMailIdentifiers.filterClear)
         }
         .padding(MacMetrics.Spacing.medium)

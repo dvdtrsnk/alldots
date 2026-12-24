@@ -17,13 +17,11 @@ struct UsagePage: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            periods
-            content
-        }
-        .observing(store)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(MacSettingsIdentifiers.usage)
+        content
+            .macPageBar { periods }
+            .observing(store)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacSettingsIdentifiers.usage)
     }
 }
 
@@ -42,24 +40,20 @@ private extension UsagePage {
                 }
             }
             .contentMargins(.horizontal, 20, for: .scrollContent)
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .onChange(of: state.periods, initial: true) { scroll.scrollTo(state.period, anchor: .center) }
         }
         .frame(maxWidth: SettingsForm<EmptyView>.width)
-        .padding(.top, 8)
+        .padding(.bottom, 8)
     }
 
     func chip(_ period: UsagePeriod) -> some View {
         let isSelected = period == state.period
-        return Button { store.send(.selectPeriod(period)) } label: {
+        return Toggle(isOn: Binding { isSelected } set: { _ in store.send(.selectPeriod(period)) }) {
             Text(verbatim: UsageFormat.name(of: period))
-                .fontWeight(isSelected ? .medium : .regular)
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .padding(.horizontal, 10)
-                .frame(height: 26)
-                .macRow(isSelected: isSelected)
         }
-        .buttonStyle(.plain)
+        .toggleStyle(.button)
+        .macButton(.quiet)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(MacSettingsIdentifiers.usagePeriodPrefix + period.identifier)
     }
@@ -91,7 +85,7 @@ private extension UsagePage {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: totalTitle).font(MacTypography.caption).foregroundStyle(.secondary)
                 Text(verbatim: AccountFormat.usd(state.totalUsd))
-                    .font(.system(size: 26, weight: .semibold))
+                    .font(.largeTitle.weight(.semibold))
                     .accessibilityIdentifier(MacSettingsIdentifiers.usageTotal)
                 if state.estimated {
                     Text("usage.estimated", bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
@@ -191,7 +185,7 @@ private struct UsageBar: View {
     // MARK: - Body
     var body: some View {
         GeometryReader { geometry in
-            Capsule().fill(.primary.opacity(0.08))
+            Capsule().fill(.primary.opacity(MacMetrics.Fill.selected))
             Capsule()
                 .fill(isWarning ? Theme.Colors.destructive : Theme.Colors.appAccent)
                 .frame(width: max(5, geometry.size.width * min(max(share, 0), 1)))
