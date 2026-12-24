@@ -942,7 +942,7 @@ describe("calendar sync of internet accounts", () => {
     });
   });
 
-  describe("a pass that leaves an Event to its pending push", () => {
+  describe("a pass over a CalDAV series that does not read it as listed", () => {
     type Series = Awaited<ReturnType<typeof syncedCalDavSeries>>;
     let series: Series;
 
@@ -996,6 +996,32 @@ describe("calendar sync of internet accounts", () => {
       await series.push(series.seriesId);
       expect(await series.pass()).toMatchObject({ kind: "applied" });
       expect(await cursor()).not.toBe(before);
+    });
+
+    it("tells each change of a series it read without its days once", async () => {
+      const { seriesId } = series;
+      const { etag: read } = await series.state(seriesId);
+      series.leaveOut();
+      const told = async () => {
+        const { rows } = await admin.query<{ body: string }>(
+          `SELECT body FROM notifications WHERE tenant_id = $1 AND source_id = $2 AND kind = 'calendar_event_changed'
+            ORDER BY created_at, id`,
+          [series.bound.a.tenantId, seriesId],
+        );
+        return rows.map(({ body }) => body);
+      };
+      const bodies: unknown[] = [];
+      for (const name of ["Weekly review", "Weekly retro"]) {
+        const change = WEEKLY.map((line) => line.replace("SUMMARY:Weekly", `SUMMARY:${name}`));
+        series.put(change, movedDay("2026-12-09"));
+        expect(await series.pass()).toMatchObject({ kind: "applied" });
+        bodies.push(expect.stringContaining(name));
+        expect(await told()).toEqual(bodies);
+      }
+
+      expect(await series.pass()).toMatchObject({ kind: "applied" });
+      expect(await told()).toEqual(bodies);
+      expect((await series.state(seriesId)).etag).toBe(read);
     });
 
     it("moves the cursor past a single Event, whose push stores the version it read", async () => {

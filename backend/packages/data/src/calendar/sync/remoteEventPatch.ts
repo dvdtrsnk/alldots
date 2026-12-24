@@ -339,9 +339,9 @@ export function baseFieldsOf(base: Record<string, unknown>): RemoteEventFields {
 }
 
 /**
- * The ETag a push stores with the content it merged with the provider's version `remote`: `etag`, that of the version
- * read or written, unless it also stands for overrides that nobody read. Then the one stored in `former` stays, so the
- * next pass reads the resource and a write of one of its days is refused until then.
+ * The ETag stored with the content of `remote`, an answer of `getEvent`, or with what a push merged with it: `etag`, that
+ * of the version read or written, unless it also stands for overrides that nobody read. Then the one of `former`, the
+ * state stored before, stays, so a write of one of the days is refused until a pass has read the resource.
  */
 export function mergedEtagOf(
   remote: Pick<RemoteEvent, "hasUnreadOverrides">,

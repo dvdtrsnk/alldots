@@ -48,7 +48,7 @@ import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { parseCalendarChanges, parseRemoteCalendars, parseRemoteEvent } from "./calendarSyncSchemas.js";
 import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResult } from "./calendarSyncApply.js";
 import { syncWindow, type FetchedCalendar } from "./calendarSyncPass.js";
-import { snapshotFields, withStoredDetails } from "./remoteEventPatch.js";
+import { mergedEtagOf, snapshotFields, withStoredDetails } from "./remoteEventPatch.js";
 import {
   listBoundEventRemoteStates,
   listCalendarAccountsDueForSync,
@@ -280,9 +280,9 @@ interface UnlistedEvent {
 /**
  * Asks the provider for the stored Events of the window that a full fetch did not list, at most
  * `MAX_UNLISTED_EVENT_READS` picked at random, with no transaction open. An Event the provider answers joins the
- * fetch's `upserts`, one it no longer has its `deletions`; one it failed to answer stays as it is. A refused sign-in or
- * grant, a rate limit and the pass's deadline are thrown, and so is a calendar the account lost since it was listed,
- * whose every Event a provider answers as gone.
+ * fetch's `upserts`, with its former ETag when the answer leaves out overrides (`mergedEtagOf`), one it no longer has its
+ * `deletions`; one it failed to answer stays as it is. A refused sign-in or grant, a rate limit and the pass's deadline
+ * are thrown, and so is a calendar the account lost since it was listed, whose every Event a provider answers as gone.
  *
  * An exception is read after its unlisted series and is left when that read failed: it is answered as gone also when its
  * series moved to another calendar of the member, which cancels none of its exceptions.
@@ -315,7 +315,10 @@ async function resolveUnlistedEvents(fetch: CalendarFetch): Promise<FetchedCalen
     try {
       const remote = await adapter.getEvent(calendar, event.ref, { window, signal });
       if (remote === null) deletions.push(event.ref.remoteId);
-      else answered.push(parseRemoteEvent(remote));
+      else {
+        const answer = parseRemoteEvent(remote);
+        answered.push({ ...answer, etag: mergedEtagOf(answer, event.ref, answer.etag) });
+      }
     } catch (error) {
       const { status, code } = failureRecordOf(error, signal);
       if (status !== "error" || code === "rateLimited" || signal.aborted) throw error;

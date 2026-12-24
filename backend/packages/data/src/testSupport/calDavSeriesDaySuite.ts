@@ -255,6 +255,32 @@ export function describeDaysOfCalDavSeries(place: SeriesPlace, pools: () => { ad
     expect(await s.worlds.stored(dayId)).toMatchObject({ deleted: false, properties: { timeFrom: "09:00" } });
   });
 
+  it(`a day of a CalDAV series the member moved waits when a pass read the series alone (${place})`, async () => {
+    const s = await synced();
+    const dayId = await s.open(DAY);
+    const { etag: read } = await s.state(s.seriesId);
+    s.put([...WEEKLY, "DESCRIPTION:Agenda"], MOVED);
+    s.leaveOut();
+    expect(await s.pass()).toMatchObject({ kind: "applied" });
+    const { etag, base_snapshot } = await s.state(s.seriesId);
+    expect({ etag, base_snapshot }).toMatchObject({ etag: read, base_snapshot: { fields: { description: "Agenda" } } });
+
+    await s.edit(dayId, { place: "Room B" });
+    expect(await s.push(dayId)).toEqual({ kind: "waiting", code: "seriesChanged" });
+    expect(linesOf(s.day(DAY), "DTSTART")).toEqual(["DTSTART;TZID=Europe/Prague:20261209T150000"]);
+
+    s.server.unansweredResources.clear();
+    expect(await s.pass()).toMatchObject({ kind: "applied" });
+    expect(await s.push(dayId)).toMatchObject({ kind: "merged" });
+    expect(await s.properties(dayId)).toMatchObject({ timeFrom: "15:00", place: "Room B" });
+    expect(linesOf(s.day(DAY), "DTSTART", "LOCATION", "DESCRIPTION").sort()).toEqual([
+      "DESCRIPTION:Moved for the dentist",
+      "DTSTART;TZID=Europe/Prague:20261209T150000",
+      "LOCATION:Room B",
+    ]);
+    expect((await s.state(s.seriesId)).etag).not.toBe(read);
+  });
+
   it(`several changed days of a CalDAV series are sent one per pass, a cancelled one of the provider too (${place})`, async () => {
     const cancelled = [...movedDay(OTHER_DAY), "STATUS:CANCELLED"];
     const s = await synced({ vevents: [WEEKLY, movedDay(OTHER_DAY)] });

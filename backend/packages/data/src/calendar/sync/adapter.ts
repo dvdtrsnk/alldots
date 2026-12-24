@@ -99,8 +99,8 @@ export interface RemoteEvent {
   detailsHidden?: true;
   /**
    * Only in an answer of `getEvent` for a series, never stored: its ETag also stands for live overrides that the answer
-   * does not name, for CalDAV keeps a series and its overrides in one resource. Stored with the series, the ETag would
-   * say that they were read.
+   * does not name, for CalDAV keeps a series and its overrides in one resource. Stored with the series, the ETag says
+   * that they were read, so whoever stores the answer keeps the former one (`mergedEtagOf`).
    */
   hasUnreadOverrides?: true;
 }

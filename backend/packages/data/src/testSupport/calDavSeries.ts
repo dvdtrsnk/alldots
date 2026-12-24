@@ -109,6 +109,11 @@ export async function startCalDavSeries(options: { vevents?: readonly string[][]
     put,
     vevents,
     etag: () => stored().etag,
+    /** The next pass fetches in full, and the server lists the resource there but leaves its content out from now on. */
+    leaveOut: (): void => {
+      server.expireSyncTokens("work");
+      server.unansweredResources.add("weekly.ics");
+    },
     /** Runs `act` once, after the next read of one Event was answered and before the reader goes on. */
     afterNextRead: (act: () => Promise<unknown>): void => {
       afterNextRead = act;

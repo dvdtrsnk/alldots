@@ -1196,13 +1196,14 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   or bound, that the fetch was made against (one a push stored since is not), that lies in the window and that it did not
   list. A series lies in the window when its rule has a day there or is outside the subset the expansion reads, so a
   series that ended before the window is neither read nor deleted. `null` is a deletion, an answered Event is applied
-  like a listed one, and a read that fails leaves the Event as it is and is logged with ids and the error's code; a
-  refused sign-in or grant, a rate limit and the pass's deadline fail the pass. One pass reads at most 100 such Events
-  of a calendar, picked at random. An exception is read after its unlisted series, and is left when the read of the
-  series failed: a series that moved to another calendar of the member has its exceptions answered with `null` too, and
-  cancels none of them. When some Events were left and one of those read was gone, or the provider was unavailable for a
-  read, the calendar is stored without a sync token and a ctag, so the next pass fetches it in full again. Whether a
-  deleted exception is set back to its series or cancelled is read from the series the fetch brought. When it brought
+  like a listed one, but a series whose answer is marked `hasUnreadOverrides` keeps its former ETag, and a read that
+  fails leaves the Event as it is and is logged with ids and the error's code; a refused sign-in or grant, a rate limit
+  and the pass's deadline fail the pass. One pass reads at most 100 such Events of a calendar, picked at random. An
+  exception is read after its unlisted series, and is left when the read of the series failed: a series that moved to
+  another calendar of the member has its exceptions answered with `null` too, and cancels none of them. When some Events
+  were left and one of those read was gone, or the provider was unavailable for a read, the calendar is stored without a
+  sync token and a ctag, so the next pass fetches it in full again. Whether a deleted exception is set back to its
+  series or cancelled is read from the series the fetch brought. When it brought
   none, or the exception's original day or the day it was moved to lies outside the window, the pass reads the series
   with `getEvent` around these days, once a series (`readExceptionSeries`); for a bound series whose binding a new one
   takes over it reads the new one. A series that cannot be read counts as one without the day, for a push as well.
@@ -1316,10 +1317,11 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   as the day's alert; where the series has none either, for example as its first one rings at a fixed time, all of them
   stay. A cancelled override of that start is written on instead and is live again; a resource without the series gets a
   bare one.
-  `getEvent` marks a series whose resource also holds live overrides (`hasUnreadOverrides`, never stored): they share its
-  ETag and the answer does not name them, so a push that stored that ETag would say that every day was read. It keeps the
-  former one instead (*Write-back*). The password connect route verifies a body's `caldavUrl` by the same discovery
-  (`caldav_auth_failed`, `caldav_server_unreachable`, `caldav_server_invalid`).
+  `getEvent` marks a series whose resource also holds live overrides (`hasUnreadOverrides`, never stored): they share
+  its ETag and the answer does not name them, so a push or a pass that stored that ETag would say that every day was
+  read. Both keep the former one instead (*Write-back*; the pass for a series that a full fetch did not list). The
+  password connect route verifies a body's `caldavUrl` by the same discovery (`caldav_auth_failed`,
+  `caldav_server_unreachable`, `caldav_server_invalid`).
 - **Microsoft Graph adapter** (`adapters/graph/`). Its only database access is the token refresh through mail's
   `refreshAndPersistAccessToken` (the credential's row lock, the rotated refresh token stored); the pool and the
   Microsoft OAuth client reach it through `setGraphCalendarSyncRuntime`, set by the API queue runtime when
@@ -1471,8 +1473,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   - On CalDAV the days of a series share one version, so several changed days of it are sent one per pass.
   - On CalDAV the trash of a day that has a version of its own there which no pass has read waits for the pass too. That
     brings the day as a new item, and the trash then ends as `conflict` with nothing sent.
-  - A series with no day in the sync window is read by no pass on a CalDAV server with a sync token, so after a push of
-    the series merged next to overrides, a push of one of its days ends as `conflict`.
+  - A series with no day in the sync window is read by no pass on a CalDAV server with a sync token. After a push of the
+    series that merged, or after the pass that read it alone when the member moved it out of the window, a push of a day
+    without a stored version of its own therefore ends as `conflict` with nothing sent, while the resource holds live
+    overrides. The same holds while the server leaves the series out of its answers.
   - A push that stops between the provider's write of a new override and the store of its state leaves the override to
     the next pass. When the day is changed back to its series before that pass, a space sends nothing and the pass
     brings the written change back to the item. When the item is trashed and the push of the trash runs before that
@@ -1486,10 +1490,11 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   or `calendar_event_cancelled` (category `calendarChanges`, preference `calendarChanges`), one per Event, or one
   `calendar_event_changed` summary per calendar when a pass has more than three. A change that leaves those fields as
   the Event already had them locally (the echo of a local edit) is not notified. The copy names the organizer unless
-  it is one of the account's addresses or has no name. The dedupe instance is the kind plus the provider's etag (else
-  a hash of the snapshot; for an exception set back to its series `reset:` and the etag it had), so a replay writes
-  nothing new. The APNs payload carries `event_id` (not for a summary),
-  `calendar_id` and, for a change of a space Event (`calendar_change_overwritten` of the bound push), `space_id`: the
+  it is one of the account's addresses or has no name. The dedupe instance is the kind plus the provider's etag (else, and
+  for a series whose answer is marked `hasUnreadOverrides`, a hash of the snapshot; for an exception set back to its
+  series `reset:` and the etag it had), so a replay writes nothing new. The APNs payload carries `event_id` (not for a
+  summary), `calendar_id` and, for a change of a space Event (`calendar_change_overwritten` of the bound push),
+  `space_id`: the
   notification is in the member's personal tenant, the Event in that space.
 - **Invitations** (`syncedInvitations.ts`, `invitationRespondJob.ts`). In the apply batch that wrote its Event,
   after the batch's Event writes, a master or single Event the pass wrote or whose snapshot changed, whose organizer

@@ -673,7 +673,8 @@ async function applyBatch(
         eventItemId: outcomeOfEvent.eventItemId,
         calendarItemId,
         snapshot: snapshotOf(event),
-        etag: event.etag,
+        // Such an answer has its former ETag, under which an earlier change may have been told: its content names it.
+        etag: event.hasUnreadOverrides === true ? null : event.etag,
       });
     }
   }
