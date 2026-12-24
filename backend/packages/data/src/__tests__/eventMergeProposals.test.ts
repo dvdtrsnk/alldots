@@ -390,11 +390,33 @@ describe("proposing a merge at the sync", () => {
   });
 });
 
+/** The source member edits the rule in the app, which stores it as `recurrence` in place of the provider's rule. */
+const editRule = (world: World, eventId: string) =>
+  runInSpace(world.space, { userId: world.a.userId, role: "editor" }, async () => {
+    const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
+    return createChokePoint(pool).updateItem(
+      {
+        databaseId: events?.id ?? "",
+        itemId: eventId,
+        propertiesPatch: { recurrence: { kind: "weekdays", days: ["mon", "thu"] } },
+      },
+      world.a.userId,
+      world.a.userId,
+      { writerKind: "user" },
+    );
+  });
+
 /** A rule of `DAY`, a Thursday. */
 const WEEKLY = "FREQ=WEEKLY;BYDAY=TH";
 const ONE_REPEATS = [
   { what: "a personal series and a single space event", personal: WEEKLY, space: null },
   { what: "a personal single event and a space series", personal: null, space: WEEKLY },
+  {
+    what: "a personal single event and a space series with a rule of the app",
+    personal: null,
+    space: WEEKLY,
+    changeSpaceEvent: editRule,
+  },
 ];
 const TRIGGERS = [{ trigger: "sync" as const }, { trigger: "pairing job" as const }];
 
@@ -428,27 +450,11 @@ async function worldOfClasses(input: {
   return { world, eventId };
 }
 
-/** The source member edits the rule in the app, which stores it as `recurrence` in place of the provider's rule. */
-const editRule = (world: World, eventId: string) =>
-  runInSpace(world.space, { userId: world.a.userId, role: "editor" }, async () => {
-    const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
-    return createChokePoint(pool).updateItem(
-      {
-        databaseId: events?.id ?? "",
-        itemId: eventId,
-        propertiesPatch: { recurrence: { kind: "weekdays", days: ["mon", "thu"] } },
-      },
-      world.a.userId,
-      world.a.userId,
-      { writerKind: "user" },
-    );
-  });
-
 describe("look-alikes of which one or both repeat", () => {
   const cases = ONE_REPEATS.flatMap((pair) => TRIGGERS.map((trigger) => ({ ...pair, ...trigger })));
 
-  it.each(cases)("proposes nothing for $what at the $trigger", async ({ personal, space, trigger }) => {
-    const { world, eventId } = await worldOfClasses({ personal, space, trigger });
+  it.each(cases)("proposes nothing for $what at the $trigger", async (input) => {
+    const { world, eventId } = await worldOfClasses(input);
 
     expect(await personalEventCount(world.b, "Class")).toBe(1);
     expect(await proposalsOf(world.b)).toEqual([]);
@@ -456,13 +462,8 @@ describe("look-alikes of which one or both repeat", () => {
     expect((await bindingsOf(world, eventId)).map(({ who }) => who)).toEqual(["a"]);
   });
 
-  it.each(cases)("pairs $what with one UID at the $trigger", async ({ personal, space, trigger }) => {
-    const { world, eventId } = await worldOfClasses({
-      personal,
-      space,
-      trigger,
-      icalUid: "class@provider.example",
-    });
+  it.each(cases)("pairs $what with one UID at the $trigger", async (input) => {
+    const { world, eventId } = await worldOfClasses({ ...input, icalUid: "class@provider.example" });
 
     expect(await bindingsOf(world, eventId)).toEqual([
       { who: "a", role: "sourceOfTruth", state: "active" },
@@ -1020,6 +1021,19 @@ describe("listing, accepting and dismissing a proposal", () => {
     expect(await personalEventCount(world.b, "Lunch")).toBe(1);
     expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
     expect((await mergeNotificationsOf(world.b)).map((row) => row.resolved)).toEqual([false]);
+  });
+
+  it("names the page's content, not the repetition, when both keep a copy from being merged", async () => {
+    const { world, proposal, personalId } = await worldWithProposal();
+    world.a.fake.putEvent("work", meeting("lunch", { recurrenceRule: WEEKLY }));
+    await pass(world.a);
+    await runInTenant(world.b.tenantId, () => writePageTextBlocks(pool, personalId, ["Ask about the budget"]));
+
+    await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toMatchObject({
+      code: "event_not_mergeable",
+      details: { reason: "linkedContent" },
+    });
+    expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["open"]);
   });
 
   it.each([{ privateDetails: true }, { privateDetails: false }])(
