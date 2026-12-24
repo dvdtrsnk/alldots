@@ -49,12 +49,8 @@ import {
   enqueueCalendarEventPush,
 } from "./calendarAccountSyncEnqueue.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
-import {
-  failureRecordOf,
-  openCalendarSyncAdapter,
-  recordCalendarAccountFailure,
-  syncWindow,
-} from "./calendarAccountSyncJob.js";
+import { failureRecordOf, openCalendarSyncAdapter, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
+import { syncWindow } from "./calendarSyncPass.js";
 import { lostOccurrenceFields, notifyOverwritten } from "./eventOverwritten.js";
 import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
 import { trashGoneDays } from "./personalSeriesDays.js";

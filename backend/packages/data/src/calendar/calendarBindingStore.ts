@@ -393,7 +393,7 @@ export async function takeOverEndedSource(client: PoolClient, spaceId: string, e
 /**
  * The member of the `sourceOfTruth` binding `source` deleted its copy of the Event and may hold another: ends `source`
  * and makes the member's oldest active, writable `observer` binding of the Event its `sourceOfTruth`, with the
- * `private_details` of `source`. `false`, with nothing changed, when the member holds none. The caller holds
+ * `private_details` of `source`. Answers it, or `null`, with nothing changed, when the member holds none. The caller holds
  * `lockSourceRows` and read `source` as active under it.
  */
 export async function moveSourceToOwnCopy(
@@ -401,16 +401,16 @@ export async function moveSourceToOwnCopy(
   spaceId: string,
   eventId: string,
   source: SpaceEventBinding,
-): Promise<boolean> {
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id FROM space_event_bindings
+): Promise<SpaceEventBinding | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role = 'observer' AND writable
       ORDER BY created_at, id
         FOR UPDATE`,
     [spaceId, eventId, source.userId],
   );
-  const successor = rows[0];
-  if (successor === undefined) return false;
+  if (rows[0] === undefined) return null;
+  const successor = bindingOf(bindingRow.parse(rows[0]));
   // An Event has at most one active source, so the old one ends first.
   requireAffectedRows({ rowCount: await endSpaceEventBindingsById(client, spaceId, [source.id]) }, "ended source");
   const promoted = await client.query(
@@ -418,7 +418,7 @@ export async function moveSourceToOwnCopy(
     [spaceId, successor.id, source.privateDetails],
   );
   requireAffectedRows(promoted, "the member's own successor");
-  return true;
+  return { ...successor, role: "sourceOfTruth", privateDetails: source.privateDetails };
 }
 
 /**

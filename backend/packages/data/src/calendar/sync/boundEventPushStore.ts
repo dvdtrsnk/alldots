@@ -158,6 +158,81 @@ export async function getPendingBoundEventPush(
   };
 }
 
+/** One of the changes of an Event and its occurrence items that wait for their push. */
+export interface WaitingBoundEventPush {
+  eventItemId: string;
+  operation: BoundEventPushOperation;
+  /** Whether it is the restore of a day of a series. */
+  restoresDay: boolean;
+  /** Whether the change is lost with its cancelled Event and only waits to be told. */
+  isCancelled: boolean;
+}
+
+const waitingPushRow = eventItemIdRow.extend({
+  operation: z.enum(BOUND_EVENT_PUSH_OPERATIONS),
+  last_error_code: z.string().nullable(),
+});
+
+/**
+ * The changes of the series master or single Event `masterEventId` and of its occurrence items, live and trashed, made
+ * under the binding, that wait for their push, in id order. Read them with the master's row locked, which a write of an
+ * occurrence item takes too.
+ */
+export async function listWaitingBoundEventPushes(
+  client: Queryable,
+  masterEventId: string,
+  sourceBindingId: string,
+): Promise<WaitingBoundEventPush[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT p.event_item_id, p.operation, p.last_error_code
+       FROM bound_event_push_state p
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+      WHERE (i.id::text = $1 OR i.properties->>$3 = $1) AND p.source_binding_id = $2 AND p.status = 'pending'
+      ORDER BY p.event_item_id`,
+    [masterEventId, sourceBindingId, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return rows.map((raw) => {
+    const row = waitingPushRow.parse(raw);
+    return {
+      eventItemId: row.event_item_id,
+      operation: row.operation,
+      restoresDay: restoresDay(row.last_error_code),
+      isCancelled: isCancelledPushCode(row.last_error_code),
+    };
+  });
+}
+
+/** A trashed occurrence item whose trash waits for its push to the calendar of the binding. */
+export interface WaitingDayTrash {
+  eventItemId: string;
+  sourceBindingId: string | null;
+}
+
+const waitingTrashRow = eventItemIdRow.extend({ source_binding_id: z.uuid().nullable(), day: z.string() });
+
+/** The waiting trashes of the occurrence items of a series, by the day each stands for. */
+export async function listWaitingDayTrashes(
+  client: Queryable,
+  masterEventId: string,
+): Promise<Map<string, WaitingDayTrash>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT p.event_item_id, p.source_binding_id,
+            COALESCE(i.properties->>'occurrenceDate', left(i.properties->>'recurrenceId', 10)) AS day
+       FROM bound_event_push_state p
+       JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+      WHERE i.properties->>$2 = $1 AND i.deleted_at IS NOT NULL AND p.operation = 'delete' AND p.status = 'pending'
+        AND COALESCE(i.properties->>'occurrenceDate', i.properties->>'recurrenceId') IS NOT NULL
+      ORDER BY p.event_item_id`,
+    [masterEventId, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return new Map(
+    rows.map((raw) => {
+      const row = waitingTrashRow.parse(raw);
+      return [row.day, { eventItemId: row.event_item_id, sourceBindingId: row.source_binding_id }];
+    }),
+  );
+}
+
 /**
  * The Events among `eventItemIds` whose trash waits for its push, which ends their bindings once it is settled. For one
  * Event, read it with the Event's bindings held, as the settling push holds them.

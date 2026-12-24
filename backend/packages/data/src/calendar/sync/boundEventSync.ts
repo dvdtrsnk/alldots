@@ -65,7 +65,7 @@ import {
   restartBoundSeriesDayAttempts,
   type PendingBoundEventPush,
 } from "./boundEventPushStore.js";
-import type { PushedSpaceEvent } from "./boundEventOverwritten.js";
+import type { OverwrittenChange, PushedSpaceEvent } from "./boundEventOverwritten.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -238,7 +238,9 @@ export function boundCancellations(
  * exception's item is a plain occurrence of the series again, by this change with no push state (`done`), or since an
  * `earlier` one, with what a member changed after that. `lost` are the cancelled Events whose change was waiting for its
  * push: the caller tells the member before it deletes their states, and the push queued for each does when it does not
- * get there.
+ * get there. After a move to the member's other copy they are the Events that lost their change with it, and
+ * `overwritten` those that got that copy's value instead of theirs, which the caller tells too. `follows` is set for a
+ * change of a copy that is not the Event's source: whether it was `brought` into the space or only `stored`.
  */
 export type BoundSpaceOutcome =
   | { kind: "ended" }
@@ -251,12 +253,14 @@ export type BoundSpaceOutcome =
       mergeBase?: RemoteEventFields;
       reset?: "done" | "earlier";
       lost?: PushedSpaceEvent[];
+      overwritten?: OverwrittenChange[];
+      follows?: "brought" | "stored";
     };
 
 const BOUND_SYSTEM_KEYS = [...SYNCED_EVENT_PROPERTY_KEYS, EVENT_SERIES_ID_PROPERTY_KEY] as const;
 
 /** What the source's exception clears on an item it takes: the item's own day and an earlier cancellation. */
-const CLEARED_BY_EXCEPTION_KEYS = [EVENT_CANCELLED_PROPERTY_KEY, EVENT_OCCURRENCE_DATE_PROPERTY_KEY] as const;
+export const CLEARED_BY_EXCEPTION_KEYS = [EVENT_CANCELLED_PROPERTY_KEY, EVENT_OCCURRENCE_DATE_PROPERTY_KEY] as const;
 
 /** Every key a sync's write of a stored Event may name, for the hooks that lock by the keys of a patch. */
 const ANY_CONTENT_PATCH: Readonly<Record<string, unknown>> = Object.fromEntries(
@@ -282,15 +286,14 @@ function dropUnshared(properties: Record<string, unknown>, privateDetails: boole
 }
 
 /**
- * What to write to the space Event: what the provider changed, its schedule whole and its `exceptionDates` merged with
+ * What to write to the space Event for a version of `row` with `fields`: what the provider changed, its schedule whole and its `exceptionDates` merged with
  * the Event's, that the Event does not hold already.
  */
-function spacePatch(
-  change: Extract<BoundChange, { kind: "update" }>,
+export function spacePatch(
+  { row, binding }: LiveBoundEvent,
+  fields: RemoteEventFields,
   current: Record<string, unknown>,
 ): Record<string, unknown> {
-  const { row, binding } = change.live;
-  const { fields } = change.event;
   const base = snapshotFields(row.baseSnapshot);
   const isException = seriesRemoteIdOf(row) !== null;
   const provided = boundProviderChanges(fields, base, isException);
@@ -304,7 +307,7 @@ function spacePatch(
   return patch;
 }
 
-function dropHeld(patch: Record<string, unknown>, current: Record<string, unknown>): void {
+export function dropHeld(patch: Record<string, unknown>, current: Record<string, unknown>): void {
   for (const key of Object.keys(patch)) {
     if (isDeepStrictEqual(current[key] ?? null, patch[key])) delete patch[key];
   }
@@ -314,13 +317,13 @@ function dropHeld(patch: Record<string, unknown>, current: Record<string, unknow
  * A timed exception without a zone is wall clock in the zone of its series, which the space series names although the
  * provider does not: the space's own zone may be another.
  */
-function inSeriesZone(fields: RemoteEventFields, series: Record<string, unknown>): RemoteEventFields {
+export function inSeriesZone(fields: RemoteEventFields, series: Record<string, unknown>): RemoteEventFields {
   if (fields.timeFrom === null || fields.timeZone !== null) return fields;
   return { ...fields, timeZone: readEventTimeZone(series) ?? null };
 }
 
 /** What makes `current`, the item the space holds for the day, the source's exception with `fields`. */
-function exceptionPatch(
+export function exceptionPatch(
   fields: RemoteEventFields,
   current: Record<string, unknown>,
   privateDetails: boolean,
@@ -341,7 +344,7 @@ async function liveItem(client: PoolClient, eventsDatabaseId: string, itemId: st
  * The live Event as it is while the caller's transaction holds its row; `null` when it is gone or trashed. The locks an
  * update of it takes before the row come first, so the write that may follow keeps their order.
  */
-async function lockLiveItem(client: PoolClient, events: DatabaseRow, itemId: string): Promise<ItemRow | null> {
+export async function lockLiveItem(client: PoolClient, events: DatabaseRow, itemId: string): Promise<ItemRow | null> {
   await runItemUpdatePreLockHooks(EVENTS_MODULE_ID, { client, database: events, itemId, patch: ANY_CONTENT_PATCH });
   const item = await lockItemById(client, events.id, itemId);
   return item === null || item.deletedAt !== null ? null : item;
@@ -438,7 +441,7 @@ const OCCURRENCE_CONTENT_KEYS = [
  * Whether an occurrence item no provider holds has only what its series gives that day. Such an item follows a change
  * of the series, which records a push for it too, but holds no member's change that push would have to carry.
  */
-function hasOnlySeriesContent(
+export function hasOnlySeriesContent(
   occurrence: Record<string, unknown>,
   series: Record<string, unknown>,
   privateDetails: boolean,
@@ -458,7 +461,7 @@ function hasOnlySeriesContent(
  * with `fields`. What the space does not hold of it is the exception's, which makes it no change; neither is the
  * series' zone when the exception is `floating`, timed without a zone at the provider.
  */
-function seriesFieldsOn(
+export function seriesFieldsOn(
   day: string,
   series: Record<string, unknown>,
   fields: RemoteEventFields,
@@ -626,14 +629,14 @@ async function createException(
       );
     }
   }
-  return { kind: "applied", spaceEventId: item.id };
+  return { kind: "applied", spaceEventId: item.id, ...(writer.isSource ? {} : { follows: "brought" }) };
 }
 
 /**
  * Marks the live Event `cancelled` as the calendar sync acting for the member and answers it as it is with its row held,
  * `null` when it is gone or trashed. A cancelled one stays as it is.
  */
-async function cancelItem(
+export async function cancelItem(
   client: PoolClient,
   eventsDatabaseId: string,
   itemId: string,
@@ -702,17 +705,28 @@ async function resetException(
   const applied = { kind: "applied", spaceEventId: item.id } as const;
   if (text(item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY]) === null) return { ...applied, reset: "earlier" };
   if (await leavesToPush(client, source, item.id, { isSource: true, mergeOfRevision })) return { kind: "pendingPush" };
-  const kept = [...PERSONAL_FIELD_KEYS, "travelMinutes", ...(source.privateDetails ? PRIVATE_DETAIL_KEYS : [])];
-  const patch = resetPatch(item.properties, series.properties, dayOfStart(start), kept);
-  // A pass that cancelled the day and ended before it deleted the state: the provider's series has the day by now.
-  if (item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
-  await writeBoundItem(client, events.id, item.id, patch, binding.userId);
-  await deleteBoundEventPush(client, item.id);
+  await setBackToSeries(client, item, series, dayOfStart(start), { ...binding, privateDetails: source.privateDetails });
   return { ...applied, reset: "done" };
 }
 
+/** Makes the exception's item the plain occurrence of the series on `day` and forgets what the provider needed of it. */
+export async function setBackToSeries(
+  client: PoolClient,
+  item: ItemRow,
+  series: ItemRow,
+  day: string,
+  { userId, privateDetails }: Pick<BoundBinding, "userId" | "privateDetails">,
+): Promise<void> {
+  const kept = [...PERSONAL_FIELD_KEYS, "travelMinutes", ...(privateDetails ? PRIVATE_DETAIL_KEYS : [])];
+  const patch = resetPatch(item.properties, series.properties, day, kept);
+  // A pass that cancelled the day and ended before it deleted the state: the provider's series has the day by now.
+  if (item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
+  await writeBoundItem(client, item.databaseId, item.id, patch, userId);
+  await deleteBoundEventPush(client, item.id);
+}
+
 /** Writes `patch` as the calendar sync acting for the member; an empty one writes nothing. */
-async function writeBoundItem(
+export async function writeBoundItem(
   client: PoolClient,
   eventsDatabaseId: string,
   itemId: string,
@@ -733,8 +747,8 @@ async function writeBoundItem(
 
 /**
  * The provider deleted the member's copy of a series master or single Event. Seen through the `sourceOfTruth` it cancels
- * the Event, unless the member holds another writable copy of it: they moved it between their own calendars, and that
- * copy's binding becomes the source. Another member's copy never takes over here, as that would hide a cancellation.
+ * the Event, unless the member holds another writable copy of it: they moved it between their own calendars, that
+ * copy's binding becomes the source, and `carryMove` brings what the member changed on the way. Another member's copy never takes over here, as that would hide a cancellation.
  * Seen through any other binding, only that binding ends.
  *
  * The caller holds the memberships and the Event's `sourceOfTruth` rows (`lockEventSource`). For a cancellation the
@@ -742,8 +756,9 @@ async function writeBoundItem(
  */
 async function applyMasterDeletion(
   client: PoolClient,
-  eventsDatabaseId: string,
+  events: DatabaseRow,
   { live }: Extract<BoundChange, { kind: "cancel" }>,
+  { carryMove }: BoundChangeOptions,
 ): Promise<BoundSpaceOutcome> {
   const { binding, row } = live;
   const { spaceId, masterEventId } = binding;
@@ -751,12 +766,16 @@ async function applyMasterDeletion(
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
   if (current.role !== "sourceOfTruth") {
     await endSpaceEventBindingsById(client, spaceId, [current.id]);
-  } else if (!(await moveSourceToOwnCopy(client, spaceId, masterEventId, current))) {
+    return { kind: "applied", spaceEventId: row.spaceEventId };
+  }
+  const successor = await moveSourceToOwnCopy(client, spaceId, masterEventId, current);
+  if (successor === null) {
     await lockActiveEventBindings(client, spaceId, masterEventId);
-    const lost = await cancelEvent(client, eventsDatabaseId, live, current);
+    const lost = await cancelEvent(client, events.id, live, current);
     return { kind: "applied", spaceEventId: row.spaceEventId, lost };
   }
-  return { kind: "applied", spaceEventId: row.spaceEventId };
+  const moved = await carryMove?.(client, { events, binding, source: current, successor });
+  return { kind: "applied", spaceEventId: row.spaceEventId, ...moved };
 }
 
 /** The Event's source of truth went to another member between its read and its lock; the transaction starts over. */
@@ -843,12 +862,16 @@ async function writeInSpace(
   const lockMode = change.kind === "cancel" ? "update" : "share";
   const { source, admitsMember } = await lockEventSource(client, binding, lockMode);
   if (change.kind === "cancel" && seriesRemoteIdOf(row) === null) {
-    return applyMasterDeletion(client, events.id, change);
+    return applyMasterDeletion(client, events, change, options);
   }
   const current = await getSpaceEventBindingById(client, binding.spaceId, binding.bindingId, { lock: "share" });
   if (current?.state !== "active" || current.userId !== binding.userId) return { kind: "ended" };
   const isSource = current.role === "sourceOfTruth";
-  const applied = { kind: "applied", spaceEventId: row.spaceEventId } as const;
+  const applied: BoundSpaceOutcome = {
+    kind: "applied",
+    spaceEventId: row.spaceEventId,
+    ...(isSource ? {} : { follows: "stored" }),
+  };
   if (change.kind === "cancel") {
     const spaceEventId = isSource ? await deletedExceptionItemId(client, events.id, change.live) : null;
     if (spaceEventId === null) return applied;
@@ -872,7 +895,8 @@ async function writeInSpace(
   // The setting of the binding as it is held here: it changes when the source moves to the member's other copy.
   const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };
   if (change.kind === "create") {
-    return createException(client, events, { ...change, live }, { mayWrite, isSource, source });
+    const outcome = await createException(client, events, { ...change, live }, { mayWrite, isSource, source });
+    return isSource || outcome.kind !== "applied" ? outcome : { follows: "stored", ...outcome };
   }
   const item = mayWrite ? await lockLiveItem(client, events, row.spaceEventId) : null;
   if (item === null) return applied;
@@ -891,14 +915,14 @@ async function writeInSpace(
   const patch =
     isSource && seriesRemoteIdOf(row) !== null && isGivenUp(item.properties)
       ? await retakePatch(client, events.id, { ...change, live }, item.properties)
-      : spacePatch({ ...change, live }, item.properties);
+      : spacePatch(live, change.event.fields, item.properties);
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   if (seriesRemoteIdOf(row) === null && changesDays(change.event.fields, snapshotFields(row.baseSnapshot))) {
     // An observer's exception does not take the item over.
     const keptDays = isSource ? options.exceptionDays : undefined;
     await cancelGoneDays(client, events.id, live.binding, { source, keptDays });
   }
-  return applied;
+  return isSource ? applied : { ...applied, follows: "brought" };
 }
 
 /**
@@ -907,7 +931,7 @@ async function writeInSpace(
  * A change of it that waited for its push is lost, and that push tells it. A waiting restore, whose day the series may lack, goes on. `keptDays` are the days
  * whose item the provider's own exceptions take next.
  */
-async function cancelGoneDays(
+export async function cancelGoneDays(
   client: PoolClient,
   eventsDatabaseId: string,
   { masterEventId, userId }: BoundBinding,
@@ -1003,7 +1027,19 @@ async function inSpaceOfBinding<T>(
   }
 }
 
-interface BoundChangeOptions {
+type AppliedChange = Extract<BoundSpaceOutcome, { kind: "applied" }>;
+
+/** A move of the Event's source from one of the member's calendars to another. */
+export interface CopyMove {
+  events: DatabaseRow;
+  /** The sync's view of `source`, as it was. */
+  binding: BoundBinding;
+  /** The binding that ended, as it was read. */
+  source: SpaceEventBinding;
+  successor: SpaceEventBinding;
+}
+
+export interface BoundChangeOptions {
   /**
    * The provider's version the push of this revision merged: it is written although that change is still pending,
    * unless a newer one is.
@@ -1014,6 +1050,11 @@ interface BoundChangeOptions {
    * the Event's row with no change of it pending; it must read in a transaction of its own that waits for no lock.
    */
   isStoredAnew?: () => Promise<boolean>;
+  /**
+   * Runs in the space's transaction after a deletion made the member's other copy the Event's source, before any item is
+   * locked: writes what the member changed with the move and leaves the waiting changes to that copy's calendar.
+   */
+  carryMove?: (client: PoolClient, move: CopyMove) => Promise<Pick<AppliedChange, "lost" | "overwritten">>;
   /** For a series: the days the same pass brings a new exception of the provider for. */
   exceptionDays?: ReadonlySet<string>;
 }

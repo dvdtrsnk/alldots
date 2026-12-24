@@ -23,6 +23,7 @@ import {
 import type { RemoteEventFields } from "./adapter.js";
 import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
 import {
+  getAccountOfCalendar,
   getBoundEventRemoteStateOfSpaceEvent,
   type BoundRemoteEvent,
   type CalendarSyncIds,
@@ -40,6 +41,16 @@ export interface PushedSpaceEvent {
   spaceZone: string;
   /** Whether the change is the restore of a day of its series. */
   restoresDay: boolean;
+}
+
+/** A change of a space Event a field of which another version of the member's event replaced. */
+export interface OverwrittenChange {
+  /** The calendar that holds the version. */
+  calendarItemId: string;
+  eventItemId: string;
+  name: string | null;
+  /** The version, as `overwrittenVersionOf` names it. */
+  version: string;
 }
 
 /** The calendar of the source's member that a change was for. */
@@ -129,6 +140,11 @@ export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent)
   return { fields: { ...fields, recurrenceId: start }, unchanged: { ...unchanged, recurrenceId: start } };
 }
 
+/** Names the provider's version that won over a change. */
+export function overwrittenVersionOf({ etag }: { etag: string | null }): string {
+  return `overwritten:${etag ?? ""}`;
+}
+
 /** Names the provider's version that deleted a change, so that the push and the pass tell its loss once. */
 export function deletedVersionOf({ etag }: Pick<BoundRemoteEvent, "etag">): string {
   return `deleted:${etag ?? ""}`;
@@ -161,6 +177,24 @@ export async function tellCancelledChange(
     await notifyOverwritten(client, calendar, item.id, fields.name, deletedVersionOf(state));
   }
   return lost;
+}
+
+/**
+ * Tells what the deletion of a bound event in `calendar` took of the waiting changes: the `lost` ones, before the
+ * calendar's states are deleted, and those of which the version in the member's other calendar replaced a field.
+ */
+export async function tellDeletedChanges(
+  client: PoolClient,
+  calendar: OverwritingCalendar,
+  { lost = [], overwritten = [] }: { lost?: readonly PushedSpaceEvent[]; overwritten?: readonly OverwrittenChange[] },
+): Promise<void> {
+  for (const event of lost) await tellCancelledChange(client, calendar, event);
+  for (const { calendarItemId, eventItemId, name, version } of overwritten) {
+    // The other calendar may be of another account of the member.
+    const accountItemId = await getAccountOfCalendar(client, calendar.ids, calendarItemId);
+    if (accountItemId === null) continue;
+    await notifyOverwritten(client, { ...calendar, calendarItemId, accountItemId }, eventItemId, name, version);
+  }
 }
 
 /** Tells the binding member, in their personal tenant, that the provider's value replaced their change. */

@@ -1,12 +1,13 @@
 // What the steps of one sync pass of an internet account share: the fetch it applies, what its prepare step decided and
 // the check each later step starts with. `calendarSyncApply.ts` runs the steps; those of the space Events bound to the
 // account's calendars are in `boundEventPass.ts`.
+import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import type { ValidationError } from "../../errors.js";
 import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
 import type { ItemRow } from "../../types.js";
-import type { CalendarChanges, RemoteCalendar, RemoteEvent, RemoteEventFields } from "./adapter.js";
+import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import type { PairableEvent } from "./boundEventPairing.js";
 import type { BoundChange } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
@@ -17,6 +18,12 @@ import {
   type CalendarSyncIds,
   type StoredAccountCalendar,
 } from "./calendarSyncStore.js";
+
+/** The first sync's days: one year back to two years ahead of today in the tenant's zone. */
+export function syncWindow(zone: string, at: Date): CalendarSyncWindow {
+  const today = DateTime.fromJSDate(at, { zone }).startOf("day");
+  return { start: today.minus({ years: 1 }).toISODate() ?? "", end: today.plus({ years: 2 }).toISODate() ?? "" };
+}
 
 export interface FetchedCalendar {
   calendar: RemoteCalendar;

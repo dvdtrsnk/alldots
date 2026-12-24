@@ -13,6 +13,7 @@ import {
   restartBoundSeriesDayAttempts,
   type BoundEventPushOutcome,
 } from "./boundEventPushStore.js";
+import { withoutPairedCopy } from "./boundEventCopy.js";
 import { seriesRemoteIdOf, type BoundBinding } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
@@ -118,7 +119,9 @@ export async function storeVersion(
 
 /** Whether the provider still holds the version the member's tenant stored; without an ETag its content tells. */
 export function isStoredVersion(remote: RemoteEvent, state: BoundRemoteEvent): boolean {
-  return remote.etag === null ? isDeepStrictEqual(snapshotOf(remote), state.baseSnapshot) : remote.etag === state.etag;
+  return remote.etag === null
+    ? isDeepStrictEqual(snapshotOf(remote), withoutPairedCopy(state.baseSnapshot))
+    : remote.etag === state.etag;
 }
 
 /** The change waits on and is queued again, for what the member's tenant and the space hold by now. */
