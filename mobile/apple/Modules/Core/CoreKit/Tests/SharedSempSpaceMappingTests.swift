@@ -119,7 +119,8 @@ final class SharedSempSpaceMappingTests: XCTestCase {
                     errorCode: "cancelled",
                     canOpenRun: true
                 ),
-                createdAt: nil
+                createdAt: nil,
+                notTaken: false
             )
         )
         XCTAssertEqual(

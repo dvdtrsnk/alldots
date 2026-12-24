@@ -69,7 +69,11 @@ extension SharedSempProjectAgentScreenModel {
             tasks: state.tasks.map(SempTaskRow.init),
             runs: state.runs.map(SempAgentRunRow.init),
             partialFailure: state.partialFailure,
-            changeFailed: state.changeFailed
+            changeFailed: state.changeFailed,
+            hasUnsavedInstructions: state.hasUnsavedInstructions,
+            refusedInstructions: Dictionary(
+                uniqueKeysWithValues: state.refusedInstructions.map { (SempSection($0.key), $0.value) }
+            )
         )
     }
 
@@ -138,6 +142,15 @@ extension SempSaveState {
 
 // MARK: - SempSection
 extension SempSection {
+
+    init(_ section: SharedSDK.SempSection) {
+        switch section {
+        case .purpose: self = .purpose
+        case .allowed: self = .allowed
+        case .notAllowed: self = .notAllowed
+        case .general: self = .general
+        }
+    }
 
     var shared: SharedSDK.SempSection {
         switch self {

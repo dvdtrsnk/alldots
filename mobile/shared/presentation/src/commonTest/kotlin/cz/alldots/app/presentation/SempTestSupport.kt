@@ -70,6 +70,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 
 fun sempContent(): RepositoryResult.Content<Unit> = RepositoryResult.Content(Unit)
 
@@ -606,6 +608,7 @@ fun sempFactory(
     changes: Flow<Unit> = emptyFlow(),
     spaces: FakeSempSpaces = FakeSempSpaces(),
     approvalChanges: Flow<Unit> = emptyFlow(),
+    now: () -> Instant = { Clock.System.now() },
 ) = SempViewModelFactory(
     chats,
     status,
@@ -618,6 +621,7 @@ fun sempFactory(
     spaces::list,
     spaces.lost,
     approvalChanges,
+    now,
 )
 
 /** Makes the page of a project's agent and of a run; [space] for the agent of a space's project. */

@@ -133,11 +133,14 @@ data class SempAgentRunRow(
 )
 
 /**
- * The page of a project's agent. [canEdit] says whether the person may edit the instructions and the automatic tasks
- * and decide a finding, [canManage] whether they manage the tools; [inSpace] marks the agent of a space's project, whose
- * owner also manages its [databases] and the connections of its [servers], none of which is in the state without
- * [canManage]. What the person typed outlasts the right to edit: an open [form] stays until they close it, and
- * instructions that were not saved stay in [sections] with [SempSaveState.FAILED], so that both can be copied.
+ * The page of a project's agent. [sections] are the instructions as the person wrote them here, saved or not, else as the
+ * server has them. [hasUnsavedInstructions] tells that the server lacks something of them. [refusedInstructions] are the
+ * parts written here that newer instructions took the place of; each is kept until it is written again. [canEdit] says
+ * whether the person may edit the instructions and the automatic tasks and decide a finding, [canManage] whether they
+ * manage the tools; [inSpace] marks the agent of a space's project, whose owner also manages its [databases] and the
+ * connections of its [servers], none of which is in the state without [canManage]. What the person typed outlasts the
+ * right to edit: an open [form] stays until they close it, and instructions that were not saved stay in [sections] with
+ * [SempSaveState.FAILED], so that both can be copied.
  */
 data class SempProjectAgentState(
     val phase: SempAgentPhase = SempAgentPhase.LOADING,
@@ -157,6 +160,8 @@ data class SempProjectAgentState(
     val runs: List<SempAgentRunRow> = emptyList(),
     val partialFailure: Boolean = false,
     val changeFailed: Boolean = false,
+    val hasUnsavedInstructions: Boolean = false,
+    val refusedInstructions: Map<SempSection, String> = emptyMap(),
 ) {
     /**
      * An answer that adds its line gives the instructions a new version, so the finding is not answered while a write

@@ -73,7 +73,8 @@ data class SempReplyFailure(val code: String, val message: String?)
 /**
  * One line of the conversation. [text] of an assistant message is Markdown. [systemKey] is the key of a system
  * message, which the app writes in its own words; the one that ends a hand-off also has its [handoff]. [createdAt] is
- * when the server took the message, `null` for one it does not have yet.
+ * when the server took the message, `null` for one it does not have yet. [notTaken] is a reply that has waited for its
+ * turn so long that the chat says nobody took the message up.
  */
 data class SempEntry(
     val id: String,
@@ -92,6 +93,7 @@ data class SempEntry(
     val canRegenerate: Boolean,
     val handoff: SempHandoffCard? = null,
     val createdAt: String? = null,
+    val notTaken: Boolean = false,
 )
 
 /** The automatic task behind a tick thread. */

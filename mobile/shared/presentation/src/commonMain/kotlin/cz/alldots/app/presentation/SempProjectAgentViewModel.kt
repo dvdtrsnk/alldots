@@ -22,8 +22,9 @@ internal class SempProjectAgentCases(
 
 /**
  * The agent of one project: its instructions (saved as the person leaves a part, against the version they were read
- * at), what Semp does that the instructions do not agree with, the tools it may use, its automatic tasks and its
- * latest runs. A switch is shown at once and put back when the server refuses it.
+ * at; a text that could not be saved is kept and shown), what Semp does that the instructions do not agree with, the
+ * tools it may use, its automatic tasks and its latest runs. A switch is shown at once and put back when the server
+ * refuses it.
  *
  * In a shared space ([access]) the page follows the member's role: a viewer only reads, an owner and an editor edit
  * the instructions and the automatic tasks, and the tools, the tool servers and the databases are the owner's. The role
@@ -94,7 +95,7 @@ class SempProjectAgentViewModel internal constructor(
         loadJob?.cancel()
         managedJob?.cancel()
         instructions.loading()
-        update { SempProjectAgentState() }
+        update { instructions.shownIn(SempProjectAgentState()) }
         loadJob = viewModelScope.launch {
             access?.refresh()
             val before = instructions.document
@@ -118,8 +119,7 @@ class SempProjectAgentViewModel internal constructor(
             instructions.loaded(guidance.value, before, findings?.firstOrNull())
             val optional = listOf(drift, listed, runs)
             update {
-                instructions.shownIn(it).copy(
-                    phase = SempAgentPhase.READY,
+                instructions.shownIn(it.copy(phase = SempAgentPhase.READY)).copy(
                     projectName = (name as? RepositoryResult.Content)?.value,
                     tasks = tasks.rows((listed as? RepositoryResult.Content)?.value.orEmpty()),
                     runs = (runs as? RepositoryResult.Content)?.value.orEmpty().map { run -> run.toRow() },

@@ -48,13 +48,17 @@ enum class WakeSettingsFailure {
     DEVICE_FAILED,
 }
 
-/** [loaded] is whether [WakeSettingsAction.Load] read the settings from the server since this screen opened. */
+/**
+ * [loaded] is whether [WakeSettingsAction.Load] read the settings from the server since this screen opened, [saving]
+ * whether a change is being written or the alarms are brought in step with it.
+ */
 data class WakeSettingsState(
     val requiresCode: Boolean = false,
     val codes: List<String> = emptyList(),
     val mode: WakeMode = WakeMode.OFF,
     val failure: WakeSettingsFailure? = null,
     val loaded: Boolean = false,
+    val saving: Boolean = false,
 )
 
 sealed interface WakeSettingsAction {
@@ -99,7 +103,7 @@ class WakeSettingsViewModel internal constructor(
 
     init {
         wake.settings
-            .onEach { settings -> update { stateOf(settings, it.failure, it.loaded) } }
+            .onEach { settings -> update { stateOf(settings, it.failure, it.loaded, it.saving) } }
             .launchIn(viewModelScope)
     }
 
@@ -177,11 +181,12 @@ class WakeSettingsViewModel internal constructor(
         val next = transform(wanted ?: wake.settings.value)
         wanted = next
         wake.changeSettings { next }
-        update { stateOf(next, null, it.loaded) }
+        update { stateOf(next, null, it.loaded, saving = true) }
         if (writing?.isActive != true) {
             writing = viewModelScope.launch {
                 writeAndSync()
                 writing = null
+                update { it.copy(saving = false) }
                 if (loadWaits) {
                     loadWaits = false
                     load()
@@ -213,7 +218,7 @@ class WakeSettingsViewModel internal constructor(
                 return
             }
             wake.changeSettings { pending }
-            update { stateOf(pending, null, it.loaded) }
+            update { stateOf(pending, null, it.loaded, saving = true) }
         }
     }
 
@@ -249,6 +254,7 @@ private fun stateOf(
     settings: WakeSettings,
     failure: WakeSettingsFailure?,
     loaded: Boolean = false,
+    saving: Boolean = false,
 ): WakeSettingsState = WakeSettingsState(
     requiresCode = settings.requiresCode,
     codes = settings.codes,
@@ -259,4 +265,5 @@ private fun stateOf(
     },
     failure = failure,
     loaded = loaded,
+    saving = saving,
 )

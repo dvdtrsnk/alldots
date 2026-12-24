@@ -29,11 +29,12 @@ private fun stats(today: HabitDayState? = HabitDayState.PENDING) =
 private fun habit(
     id: String = "s1",
     ended: Boolean = false,
+    today: HabitDayState? = HabitDayState.PENDING,
     days: List<HabitDay> = listOf(
         HabitDay("2026-10-15", HabitDayState.DONE),
         HabitDay("2026-10-16", HabitDayState.PENDING),
     ),
-) = Habit(id, "Stretch", ended, "2026-10-13", null, "item-$id", stats(), days)
+) = Habit(id, "Stretch", ended, "2026-10-13", null, "item-$id", stats(today), days)
 
 /** Answers `load` from [answers] in turn, repeating the last, and records every write. */
 private class FakeHabits(private val answers: MutableList<RepositoryResult<Habits>?>) : HabitsRepository {
@@ -110,6 +111,39 @@ class HabitsViewModelTest : MainDispatcherTest() {
         assertNull(vm.state.value.habits.single().openDay)
         vm.close()
     }
+
+    @Test fun `a habit done today or with an open day belongs to today and only running ones count as done`() =
+        runTest(dispatcher) {
+            val yesterday = "2026-10-15"
+            val done = listOf(HabitDay("2026-10-16", HabitDayState.DONE))
+            val vm = HabitsViewModel(
+                FakeHabits(
+                    mutableListOf(
+                        content(
+                            habit("free", today = null, days = listOf(HabitDay(yesterday, HabitDayState.DONE))),
+                            habit("open"),
+                            habit("done", today = HabitDayState.DONE, days = done),
+                            habit("late", today = null, days = listOf(HabitDay(yesterday, HabitDayState.PENDING))),
+                            habit("ended", ended = true, today = HabitDayState.DONE, days = done),
+                        ),
+                    ),
+                ),
+            )
+            runCurrent()
+            val sections = vm.state.value.habits.associate { it.seriesId to it.section }
+            assertEquals(
+                mapOf(
+                    "free" to HabitSection.RUNNING,
+                    "open" to HabitSection.TODAY,
+                    "done" to HabitSection.TODAY,
+                    "late" to HabitSection.TODAY,
+                    "ended" to HabitSection.ENDED,
+                ),
+                sections,
+            )
+            assertEquals(1, vm.state.value.doneToday)
+            vm.close()
+        }
 
     @Test fun `a failed first load is an error with its reason and a retry loads again`() = runTest(dispatcher) {
         val repository = FakeHabits(
