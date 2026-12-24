@@ -84,7 +84,8 @@ NoteEditor        -> CoreKit, DesignSystem
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings -> CoreKit, DesignSystem, MacKit
+MacShell, MacNotes, MacSettings, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacInbox, MacJournal, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
 
@@ -93,8 +94,8 @@ DesignSystemTests     -> DesignSystem
 NoteEditorTests       -> NoteEditor, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
-Mac<X>Tests           -> Mac<X>, CoreKit, MacKit
-AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacShell
+Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes)
+AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
 
@@ -1084,8 +1085,12 @@ written over. A field holds its draft until the person leaves it, and `SaveSecti
 from: when the part holds another text by now, a changed draft gives way in the same way. A part that waits to be saved
 is on the page as soon as it is left, so typing on in it is no conflict. White space around a part and the kind of its
 line ends, which the server does not keep, are no difference. The Apple field then shows the text the shared model holds
-after the action. A finding is answered only while no instructions wait to be saved
-(`SempProjectAgentState.canAnswerFinding`), and on the Apple page only while no field holds a changed draft.
+after the action. `hasUnsavedInstructions` says that the server lacks something of the text on the page, also while the
+page loads again, and `refusedInstructions` keeps the words of each part that gave way until the person writes that part
+again. The Mac app, which saves while the person writes on, keeps showing those words in the field and asks about them
+before it quits; they are saved over the newer text only once the person left the field and came back to it. A finding is
+answered only while no instructions wait to be saved (`SempProjectAgentState.canAnswerFinding`), and on the page of the
+iPhone and iPad app only while no field holds a changed draft.
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and
 `interval` (`SempTaskRule`); a rule of another kind keeps the server's label and is not edited. A field the server

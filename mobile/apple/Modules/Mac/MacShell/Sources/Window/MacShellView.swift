@@ -56,16 +56,13 @@ public struct MacShellView: View {
         }
         .overlay { floating }
         .background { MacFocusKeeper(isCovered: window.isCovered) }
+        .background {
+            MacDiscardQuestion(question: window.discardQuestion) { window.answer($0, letsGo: $1) }
+        }
         .onChange(of: window.movingProjectId) { moved, _ in closeMovePicker(of: moved) }
         .onChange(of: projects.state.tree?.picker?.projectId) { _, picked in
             // Another window has begun or ended a choice in the projects they share.
             if window.movingProjectId != picked { window.movingProjectId = nil }
-        }
-        .alert(Text("create.discard.title", bundle: .module), isPresented: isDiscarding) {
-            Button(role: .destructive, action: window.discardDraft) {
-                Text("create.discard.confirm", bundle: .module)
-            }
-            Button(role: .cancel, action: window.keepDraft) { Text("create.discard.keep", bundle: .module) }
         }
         // The rows and buttons of the shell have their keys in the menu bar; a focus ring on one of them after a click
         // would only be noise. The pages keep theirs.
@@ -257,15 +254,6 @@ private extension MacShellView {
                 )
             }
         }
-    }
-}
-
-// MARK: - Quick create
-private extension MacShellView {
-
-    /// The buttons answer; the alert may let go of the binding before their action runs, which is no answer.
-    var isDiscarding: Binding<Bool> {
-        Binding(get: { window.isDiscarding }, set: { _ in })
     }
 }
 

@@ -28,19 +28,23 @@ public struct WakeSettingsState: Equatable, Sendable {
     public var failure: WakeSettingsFailure?
     /// Whether `load` read the settings from the server since the screen opened.
     public var isLoaded: Bool
+    /// A change is being written, or the alarms are brought in step with it.
+    public var saving: Bool
 
     public init(
         requiresCode: Bool = false,
         codes: [String] = [],
         mode: WakeMode = .off,
         failure: WakeSettingsFailure? = nil,
-        isLoaded: Bool = false
+        isLoaded: Bool = false,
+        saving: Bool = false
     ) {
         self.requiresCode = requiresCode
         self.codes = codes
         self.mode = mode
         self.failure = failure
         self.isLoaded = isLoaded
+        self.saving = saving
     }
 }
 

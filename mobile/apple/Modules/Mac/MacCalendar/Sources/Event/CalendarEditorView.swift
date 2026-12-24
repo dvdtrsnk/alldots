@@ -1,0 +1,267 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The details of the selected event or task, edited in place: beside its block in a popover, and in the day view at
+/// the side.
+struct CalendarEditorView: View {
+
+    // MARK: - Dependencies
+    @ObservedObject private var editor: CalendarEditor
+    @ObservedObject private var store: CalendarEditor.Store
+    let item: CalendarItem
+    let board: CalendarBoard
+    /// The calendars an event can be put on.
+    let calendars: [CalendarRow]
+    /// The day view has room for it and lets it grow; a popover scrolls past a height.
+    var isAtSide = false
+    @FocusState private var focus: CalendarEditor.Field?
+
+    // MARK: - Init
+    init(
+        editor: CalendarEditor, item: CalendarItem, board: CalendarBoard, calendars: [CalendarRow],
+        isAtSide: Bool = false
+    ) {
+        self.editor = editor
+        store = editor.store
+        self.item = item
+        self.board = board
+        self.calendars = calendars
+        self.isAtSide = isAtSide
+    }
+
+    // MARK: - Body
+    var body: some View {
+        Group {
+            switch store.state.phase {
+            case .loading:
+                MacStatusView(.loading).frame(height: 150)
+            case .failure(let failure):
+                MacStatusView(.failure(failure) { store.send(.retry) }).frame(height: 170)
+            case .content:
+                content
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MacCalendarIdentifiers.editor)
+    }
+}
+
+// MARK: - Content
+private extension CalendarEditorView {
+
+    var state: ItemDetailsState { store.state }
+    var isEvent: Bool { editor.kind == .event }
+    var canEdit: Bool { item.editable }
+
+    var content: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        heading
+                        Divider()
+                        if isEvent {
+                            CalendarEventSchedule(state: state, send: editor.send)
+                            CalendarEventOptions(state: state, send: editor.send)
+                        } else {
+                            CalendarTaskSchedule(state: state, send: editor.send)
+                        }
+                        CalendarProjectRow(state: state, send: editor.send) { open($0) }
+                        if !state.people.isEmpty || state.company != nil { relations }
+                    }
+                    .disabled(!canEdit)
+                    if let attendance = state.attendance {
+                        Divider()
+                        CalendarAttendanceView(attendance: attendance, editor: editor)
+                    }
+                    Divider()
+                    notes.disabled(!canEdit)
+                    if isEvent { link }
+                }
+                .padding(14)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: isAtSide ? .infinity : 520)
+            .fixedSize(horizontal: false, vertical: !isAtSide)
+            if let attendance = state.attendance, attendance.canRespond {
+                Divider()
+                CalendarAnswerBar(attendance: attendance, send: editor.send)
+            }
+            Divider()
+            footer
+        }
+        .onChange(of: focus) { old, _ in old.map(editor.commit) }
+    }
+
+    // MARK: - Heading
+    var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                if !isEvent { mark }
+                TextField(text: editor.binding(.title), axis: .vertical) {
+                    Text("newItem.name.prompt", bundle: .module)
+                }
+                .textFieldStyle(.plain)
+                .font(.system(size: 16, weight: .semibold))
+                .strikethrough(state.done || state.skipped)
+                .lineLimit(1...4)
+                .focused($focus, equals: .title)
+                .onSubmit { editor.commit(.title) }
+                .accessibilityIdentifier(MacCalendarIdentifiers.editorTitle)
+                if isEvent { calendarMenu }
+            }
+            if isEvent {
+                TextField(text: editor.binding(.place)) { Text("newItem.place.prompt", bundle: .module) }
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .focused($focus, equals: .place)
+                    .onSubmit { editor.commit(.place) }
+                    .accessibilityIdentifier(MacCalendarIdentifiers.editorPlace)
+            }
+            if let note = item.note {
+                Text(verbatim: note)
+                    .font(MacTypography.caption)
+                    .foregroundStyle(item.noteWarns ? Color(nsColor: CalendarPalette.warning) : .secondary)
+            }
+        }
+    }
+
+    var mark: some View {
+        TaskMarkButton(onToggle: { editor.send(.toggleDone) }, onSkip: { editor.send(.skip) }, mark: {
+            Image(systemName: markSymbol)
+                .font(.system(size: 16))
+                .foregroundStyle(Color(calendar: item.color))
+        })
+        .macHelp(Text(item.isClosed ? "calendar.menu.markOpen" : "calendar.menu.markDone", bundle: .module))
+        .accessibilityIdentifier(MacCalendarIdentifiers.editorDone)
+    }
+
+    var markSymbol: String {
+        if state.skipped { return "xmark.circle" }
+        if state.done { return "smallcircle.filled.circle" }
+        return state.missed ? "circle.dashed" : "circle"
+    }
+
+    /// The calendar of the event as a dot in its colour, at the corner as in the system Calendar.
+    var calendarMenu: some View {
+        Menu {
+            ForEach(calendars) { calendar in
+                Button { editor.send(.selectCalendar(calendar.id)) } label: {
+                    Label { Text(verbatim: calendar.name) } icon: { CalendarDot(color: calendar.color).image }
+                }
+                .disabled(calendar.id == state.calendar?.id)
+            }
+        } label: {
+            HStack(spacing: 3) {
+                CalendarDot(color: state.calendar?.color ?? item.color)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(.macQuiet)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(!canEdit)
+        .macHelp(Text(verbatim: CalendarItem.words("calendar.editor.calendar", state.calendar?.title ?? "")))
+        .accessibilityIdentifier(MacCalendarIdentifiers.editorCalendar)
+    }
+
+    // MARK: - Relations
+    @ViewBuilder var relations: some View {
+        if !state.people.isEmpty {
+            CalendarFormRow(label: "details.people") {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(state.people) { person in
+                        Button(person.title) { open(.collectionItem(id: person.id, databaseKey: "people")) }
+                            .buttonStyle(.link)
+                    }
+                }
+            }
+        }
+        if let company = state.company {
+            CalendarFormRow(label: "details.company") {
+                Button(company.title) { open(.collectionItem(id: company.id, databaseKey: "companies")) }
+                    .buttonStyle(.link)
+            }
+        }
+    }
+
+    // MARK: - Notes
+    var notes: some View {
+        TextField(text: editor.binding(.notes), axis: .vertical) { Text("newItem.notes", bundle: .module) }
+            .textFieldStyle(.plain)
+            .lineLimit(1...10)
+            .focused($focus, equals: .notes)
+            .accessibilityIdentifier(MacCalendarIdentifiers.editorNotes)
+    }
+
+    var link: some View {
+        HStack(spacing: 6) {
+            TextField(text: editor.binding(.url)) { Text("newItem.url", bundle: .module) }
+                .textFieldStyle(.plain)
+                .focused($focus, equals: .url)
+                .onSubmit { editor.commit(.url) }
+                .disabled(!canEdit)
+                .accessibilityIdentifier(MacCalendarIdentifiers.editorUrl)
+            if let url = URL(string: editor.text(.url)), url.isOpenable {
+                Link(destination: url) { Image(systemName: "arrow.up.right.square") }
+                    .macHelp(Text("calendar.editor.openLink", bundle: .module))
+            }
+        }
+    }
+
+    // MARK: - Footer
+    var footer: some View {
+        HStack(spacing: 2) {
+            Button { open(.item(kind: editor.kind, id: item.id)) } label: {
+                Text("calendar.menu.showDetails", bundle: .module)
+            }
+            .accessibilityIdentifier(MacCalendarIdentifiers.editorDetails)
+            if isEvent {
+                Button { open(.meeting(eventId: item.id), .current) } label: {
+                    Text("calendar.menu.openMeeting", bundle: .module)
+                }
+                .accessibilityIdentifier(MacCalendarIdentifiers.editorMeeting)
+            }
+            Spacer(minLength: 0)
+            if canEdit {
+                Button { board.delete(item) } label: { Image(systemName: "trash") }
+                    .buttonStyle(.macIcon)
+                    .macHelp(Text("calendar.menu.delete", bundle: .module))
+                    .accessibilityIdentifier(MacCalendarIdentifiers.editorDelete)
+            }
+        }
+        .buttonStyle(.macQuiet)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+
+    func open(_ destination: MacDestination, _ plain: MacDisposition? = nil) {
+        board.isOpen = false
+        board.open(destination, MacDisposition.requested ?? plain)
+    }
+}
+
+/// A round mark in the colour of a calendar.
+struct CalendarDot: View {
+
+    let color: String
+    var size: CGFloat = 11
+
+    var body: some View {
+        Circle().fill(Color(calendar: color)).frame(width: size, height: size)
+    }
+
+    /// The mark as an image, which is all a menu shows of an icon.
+    @MainActor var image: Image {
+        let side = size
+        let tint = CalendarPalette.tint(color)
+        return Image(nsImage: NSImage(size: CGSize(width: side, height: side), flipped: false) { frame in
+            tint.setFill()
+            NSBezierPath(ovalIn: frame.insetBy(dx: 0.5, dy: 0.5)).fill()
+            return true
+        })
+    }
+}

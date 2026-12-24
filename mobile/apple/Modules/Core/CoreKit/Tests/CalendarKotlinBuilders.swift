@@ -130,7 +130,8 @@ enum CalendarKotlin {
         SharedSDK.CalendarRow(
             id: "c1", name: "Work", color: "#007AFF", hidden: true, notify: false, group: group,
             systemKey: systemKey, isDefault: true, canRename: false, canDelete: true, accountId: nil, readOnly: false,
-            remoteName: nil, remoteColor: nil, usesRemoteColor: false, spaceId: nil, canRecolor: true
+            remoteName: nil, remoteColor: nil, usesRemoteColor: false, takesNewEvents: true, spaceId: nil,
+            canRecolor: true
         )
     }
 
@@ -138,7 +139,8 @@ enum CalendarKotlin {
         SharedSDK.CalendarRow(
             id: "g1", name: "Family", color: "#0B8043", hidden: false, notify: true, group: .account,
             systemKey: nil, isDefault: false, canRename: true, canDelete: false, accountId: "m1", readOnly: true,
-            remoteName: "Rodina", remoteColor: "#16A765", usesRemoteColor: true, spaceId: nil, canRecolor: true
+            remoteName: "Rodina", remoteColor: "#16A765", usesRemoteColor: true, takesNewEvents: false, spaceId: nil,
+            canRecolor: true
         )
     }
 
@@ -146,7 +148,8 @@ enum CalendarKotlin {
         SharedSDK.CalendarRow(
             id: "k1", name: "Family", color: "#0B8043", hidden: false, notify: true, group: .space,
             systemKey: nil, isDefault: false, canRename: false, canDelete: false, accountId: nil, readOnly: false,
-            remoteName: nil, remoteColor: nil, usesRemoteColor: false, spaceId: "s1", canRecolor: false
+            remoteName: nil, remoteColor: nil, usesRemoteColor: false, takesNewEvents: true, spaceId: "s1",
+            canRecolor: false
         )
     }
 
@@ -181,7 +184,7 @@ enum CalendarKotlin {
         SharedSDK.InvitationItem(
             id: "i1", kind: kind, status: status, title: "Review", startsAt: "2026-10-22T11:00:00.000Z",
             endsAt: "2026-10-22T12:00:00.000Z", timeZone: "Europe/Prague", allDay: false, place: "Office",
-            organizerName: "Petr"
+            organizerName: "Petr", firstDay: "2026-10-22", lastDay: "2026-10-23"
         )
     }
 

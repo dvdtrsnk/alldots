@@ -17,8 +17,9 @@ import kotlinx.coroutines.flow.emptyFlow
  * change the draft only, and it is written when it is confirmed. A change is written, then the whole overview is read
  * again, because the server moves wake days between plans and resolves the nights. A change of the settings is shown at
  * once and written only by [SleepAction.CommitSettings], or dropped by [SleepAction.DiscardSettings]. While a write
- * runs, a draft that is confirmed and a commit of the settings wait their turn. After [SleepAction.FollowChanges] each
- * event of [changes] reads the overview again. The screen has no effects: the native sheet closes itself.
+ * runs, a draft that is confirmed, a commit of the settings or of the night and the way back to the plan wait their
+ * turn. After [SleepAction.FollowChanges] each event of [changes] reads the overview again. The screen has no effects:
+ * the native sheet closes itself.
  */
 class SleepViewModel internal constructor(
     nightDay: CalendarDay?,

@@ -38,7 +38,8 @@ public struct CalendarSwatch: Equatable, Sendable, Identifiable {
 /// A calendar of the list. `systemKey` is `tasks`, `birthdays`, `sleep` or `holidaysCz` for one Alldots fills. A
 /// calendar of the `account` group belongs to the section `accountId` (empty when the server did not say which
 /// account) and carries the provider's `remoteName` and `remoteColor`; `usesRemoteColor` says its colour is the
-/// provider's. A `readOnly` calendar takes no new events.
+/// provider's. `readOnly` is one the account only lets the person read; `takesNewEvents` is whether a new event can be
+/// put on the calendar.
 public struct CalendarRow: Equatable, Sendable, Identifiable {
 
     public let id: String
@@ -56,6 +57,7 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
     public let remoteName: String?
     public let remoteColor: String?
     public let usesRemoteColor: Bool
+    public let takesNewEvents: Bool
     /// The shared space a `space` calendar belongs to.
     public let spaceId: String?
     public let canRecolor: Bool
@@ -76,6 +78,7 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
         remoteName: String? = nil,
         remoteColor: String? = nil,
         usesRemoteColor: Bool = false,
+        takesNewEvents: Bool = true,
         spaceId: String? = nil,
         canRecolor: Bool = true
     ) {
@@ -94,6 +97,7 @@ public struct CalendarRow: Equatable, Sendable, Identifiable {
         self.remoteName = remoteName
         self.remoteColor = remoteColor
         self.usesRemoteColor = usesRemoteColor
+        self.takesNewEvents = takesNewEvents
         self.spaceId = spaceId
         self.canRecolor = canRecolor
     }
@@ -201,6 +205,8 @@ public enum CalendarListAction: Equatable, Sendable {
     case refresh
     case change(CalendarListChange)
     case setAllHidden(Bool)
+    /// Shows this calendar and hides every other one.
+    case showOnly(calendarId: String)
     case openDetail(calendarId: String)
     case closeDetail
     case add(name: String)

@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import cz.alldots.app.domain.SempDatabaseGrant
 import cz.alldots.app.domain.SempDriftFinding
 import cz.alldots.app.domain.SempDriftKind
-import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempMcpServer
 import cz.alldots.app.domain.SempProjectRun
 import cz.alldots.app.domain.SempProjectTask
@@ -26,15 +25,6 @@ internal fun SempProjectAgentState.allowedBy(access: SpaceAccess?): SempProjectA
         choice = choice.takeIf { mayManage },
         databases = if (mayManage) databases else emptyList(),
     )
-}
-
-internal fun SempGuidance.toSections() = SempSections(purpose, allowed, notAllowed, general)
-
-internal fun SempGuidance.with(section: SempSection, text: String): SempGuidance = when (section) {
-    SempSection.PURPOSE -> copy(purpose = text)
-    SempSection.ALLOWED -> copy(allowed = text)
-    SempSection.NOT_ALLOWED -> copy(notAllowed = text)
-    SempSection.GENERAL -> copy(general = text)
 }
 
 /** A permission finding has no line to add; the person can only close it. */

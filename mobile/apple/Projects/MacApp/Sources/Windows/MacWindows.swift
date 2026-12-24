@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CoreKit
 import MacKit
+import MacRecordings
 import MacSettings
 import MacShell
 import SwiftUI
@@ -50,6 +51,7 @@ final class MacWindows: NSObject {
         super.init()
         composition.openWork.register(self)
         composition.notifications.openTarget = { [weak self] target in self?.show(target) }
+        MacRecordingsPages.openPage = { [weak self] page in self?.show(page, .current) }
         composition.undo.refused = { [weak self] in self?.showUndoRefusal() }
         composition.$shell.dropFirst()
             .sink { [weak self] shell in self?.shellChanged(to: shell) }
@@ -322,18 +324,8 @@ private extension MacWindows {
     }
 }
 
-// MARK: - Notifications and undo
+// MARK: - Undo
 private extension MacWindows {
-
-    /// One of a shared space, about spaces or of an approval opens nothing: this app has no page for it.
-    func show(_ target: NotificationTarget) {
-        switch target {
-        case .event(let id, nil): show(.item(kind: .event, id: id), .peek)
-        case .task(let id, nil): show(.item(kind: .task, id: id), .peek)
-        case .invitations: show(.invitations, .current)
-        case .event, .task, .spaces, .approval: break
-        }
-    }
 
     func showUndoRefusal() {
         let alert = NSAlert()

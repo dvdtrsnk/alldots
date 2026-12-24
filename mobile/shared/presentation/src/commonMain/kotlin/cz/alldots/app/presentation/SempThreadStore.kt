@@ -4,12 +4,14 @@ import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SempConversation
+import cz.alldots.app.domain.SempMessageStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.datetime.Instant
 
 private const val FAST_POLL_MILLIS = 1_500L
 private const val SLOW_POLL_MILLIS = 5_000L
@@ -37,6 +39,7 @@ internal class SempThreadLoader(
     private val store: SempThreadStore,
     private val reader: SempThreadReader,
     private val olderMessages: LoadOlderSempMessages,
+    private val now: () -> Instant,
 ) {
     private var pollJob: Job? = null
     private var olderJob: Job? = null
@@ -108,10 +111,11 @@ internal class SempThreadLoader(
         val found = reader.approvals(conversation.messages, known)
         currentCoroutineContext().ensureActive()
         if (read > shownRead) {
+            val readAt = now()
             store.change {
                 // A decision that moved on during the read is newer than what the read found.
                 val newest = found.mapValues { (id, item) -> approvals[id]?.takeIf { it != known[id] } ?: item }
-                showing(conversation, newest)
+                showing(conversation, newest, readAt)
             }
         }
         shownRead = maxOf(shownRead, read)
@@ -171,12 +175,19 @@ internal class SempThreadLoader(
 internal fun SempThreadData.failedAction(kind: FailureKind?): SempThreadData =
     copy(actionFailed = true, actionFailure = kind)
 
-private fun SempThreadData.showing(conversation: SempConversation, approvals: Map<String, SempApprovalItem>) = copy(
+private fun SempThreadData.showing(
+    conversation: SempConversation,
+    approvals: Map<String, SempApprovalItem>,
+    readAt: Instant,
+) = copy(
     phase = SempThreadPhase.READY,
     failure = null,
     type = conversation.thread.kind.toType(),
     thread = conversation.thread,
     tickRunning = conversation.thread.activeRunId != null,
+    askedAt = readAt,
+    queuedSince = conversation.messages.filter { it.status == SempMessageStatus.QUEUED }
+        .associate { it.id to (queuedSince[it.id] ?: readAt) },
     newest = conversation.messages,
     olderCursor = if (older.isEmpty()) conversation.olderCursor else olderCursor,
     approvals = approvals,

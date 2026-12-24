@@ -33,6 +33,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         )
         XCTAssertEqual(state.writeFailure, Failed(kind: .rejected))
         XCTAssertTrue(state.working)
+        XCTAssertTrue(state.readable)
         XCTAssertTrue(state.inSpace)
         XCTAssertTrue(state.readOnly)
     }
@@ -65,13 +66,14 @@ final class TranscriptMeetingMappingTests: XCTestCase {
                 summary: nil, decisions: [], actionItems: [], tab: .summary, query: "", segments: [], matchCount: 0,
                 speakerMenu: nil, candidates: [], candidatesLoading: false, player: SharedSDK.TranscriptPlayer(
                     available: false, failed: false, playing: false, position: 0, duration: 0, rate: 1
-                ), working: false, writeFailure: nil, inSpace: false, readOnly: false
+                ), working: false, writeFailure: nil, readable: false, inSpace: false, readOnly: false
             )
             let mapped = SharedTranscriptScreenModel.state(state)
             XCTAssertEqual(mapped.phase, expected)
             XCTAssertEqual(mapped.failure, .notFound)
             XCTAssertEqual(mapped.tab, .summary)
             XCTAssertNil(mapped.durationSeconds)
+            XCTAssertFalse(mapped.readable)
         }
         XCTAssertEqual(SharedTranscriptScreenModel.sharedTab(.transcript), .transcript)
         XCTAssertEqual(SharedTranscriptScreenModel.tab(.summary), .summary)
@@ -130,6 +132,7 @@ final class TranscriptMeetingMappingTests: XCTestCase {
         XCTAssertEqual(state.suggestions[0].id, "tr1#4")
         XCTAssertEqual(state.recordings.map(\.id), ["r1"])
         XCTAssertEqual(state.writeFailure, Failed(kind: nil))
+        XCTAssertEqual(state.refusedTask, "Call Eva")
         XCTAssertTrue(state.working)
     }
 
@@ -234,6 +237,7 @@ private func transcriptState() -> SharedSDK.TranscriptState {
         ),
         working: true,
         writeFailure: SharedSDK.Failed(kind: .rejected),
+        readable: true,
         inSpace: true,
         readOnly: true
     )
@@ -297,6 +301,7 @@ private func meetingState(
         working: true,
         writeFailure: SharedSDK.Failed(kind: nil),
         transcriptsEnabled: transcriptsEnabled,
+        refusedTask: "Call Eva",
         inSpace: inSpace,
         readOnly: readOnly,
         pageRefused: pageRefused

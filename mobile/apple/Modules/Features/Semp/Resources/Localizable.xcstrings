@@ -3130,7 +3130,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Odebrat %1$@ %2$@"
+            "value" : "Odebrat ze zprávy: %1$@ %2$@"
           }
         },
         "en" : {
@@ -3194,7 +3194,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Co mám s %@ udělat?"
+            "value" : "Co mám %@ udělat?"
           }
         },
         "en" : {
@@ -3562,7 +3562,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "knihou"
+            "value" : "s knihou"
           }
         },
         "en" : {
@@ -3594,7 +3594,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "firmou"
+            "value" : "s firmou"
           }
         },
         "en" : {
@@ -3626,7 +3626,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "událostí"
+            "value" : "s událostí"
           }
         },
         "en" : {
@@ -3658,7 +3658,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "souborem"
+            "value" : "se souborem"
           }
         },
         "en" : {
@@ -3690,7 +3690,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "platbou"
+            "value" : "s platbou"
           }
         },
         "en" : {
@@ -3722,7 +3722,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "záznamem"
+            "value" : "se záznamem"
           }
         },
         "en" : {
@@ -3754,7 +3754,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "položkou"
+            "value" : "s položkou"
           }
         },
         "en" : {
@@ -3786,7 +3786,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "záznamem"
+            "value" : "se záznamem"
           }
         },
         "en" : {
@@ -3818,7 +3818,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "e-mailem"
+            "value" : "s e-mailem"
           }
         },
         "en" : {
@@ -3850,7 +3850,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "filmem"
+            "value" : "s filmem"
           }
         },
         "en" : {
@@ -3882,7 +3882,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "poznámkou"
+            "value" : "s poznámkou"
           }
         },
         "en" : {
@@ -3914,7 +3914,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "tím"
+            "value" : "s tím"
           }
         },
         "en" : {
@@ -3946,7 +3946,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "člověkem"
+            "value" : "s člověkem"
           }
         },
         "en" : {
@@ -3978,7 +3978,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "projektem"
+            "value" : "s projektem"
           }
         },
         "en" : {
@@ -4010,7 +4010,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "receptem"
+            "value" : "s receptem"
           }
         },
         "en" : {
@@ -4042,7 +4042,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "nahrávkou"
+            "value" : "s nahrávkou"
           }
         },
         "en" : {
@@ -4074,7 +4074,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "během"
+            "value" : "s během"
           }
         },
         "en" : {
@@ -4106,7 +4106,7 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "úkolem"
+            "value" : "s úkolem"
           }
         },
         "en" : {

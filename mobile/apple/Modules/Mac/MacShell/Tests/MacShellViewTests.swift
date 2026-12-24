@@ -90,6 +90,78 @@ final class MacShellViewTests: XCTestCase {
         XCTAssertNil(model.creating)
     }
 
+    func testTheQuestionAboutADraftIsAnsweredByItsButtonsAndClosesWhenNothingAsksAnyLonger() async throws {
+        let model = try await show()
+        for isKept in [true, false] {
+            model.create(.project())
+            model.creating?.holdsDraft(true)
+            model.endCreate()
+            try await wait { window.attachedSheet != nil }
+            let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }.filter { $0.action != nil }
+            XCTAssertEqual(
+                buttons.map(\.keyEquivalent).sorted(), ["", "\u{1b}"], "Escape keeps the draft and Return does nothing"
+            )
+            XCTAssertEqual(buttons.first { $0.keyEquivalent.isEmpty }?.hasDestructiveAction, true)
+            try XCTUnwrap(buttons.first { $0.hasDestructiveAction != isKept }).performClick(nil)
+            try await wait { !model.isDiscarding && window.attachedSheet == nil }
+            XCTAssertEqual(model.creating != nil, isKept)
+        }
+        model.create(.project())
+        let creation = try XCTUnwrap(model.creating)
+        creation.holdsDraft(true)
+        model.endCreate()
+        try await wait { window.attachedSheet != nil }
+        // The panel finished by itself, as when what it was saving is saved.
+        model.endCreate(creation)
+        try await wait { window.attachedSheet == nil }
+        XCTAssertNil(model.creating)
+    }
+
+    func testANewerQuestionTakesThePlaceOfTheOneOnTheScreen() async throws {
+        let model = try await show()
+        model.create(.project())
+        model.creating?.holdsDraft(true)
+        let first = Task { await model.letDraftGo() }
+        try await wait { window.attachedSheet != nil }
+        let sheet = window.attachedSheet
+        let stale = try XCTUnwrap(model.discardQuestion)
+        let second = Task { await model.letDraftGo() }
+        let isFirstLetGo = await first.value
+        XCTAssertFalse(isFirstLetGo)
+        model.answer(stale, letsGo: true)
+        XCTAssertNotNil(model.creating, "An answer to the question before is not one to this")
+        try await wait { window.attachedSheet != nil && window.attachedSheet !== sheet }
+        XCTAssertTrue(model.isDiscarding)
+        let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }
+        try XCTUnwrap(buttons.first(where: \.hasDestructiveAction)).performClick(nil)
+        let isSecondLetGo = await second.value
+        XCTAssertTrue(isSecondLetGo)
+        try await wait { !model.isDiscarding && window.attachedSheet == nil }
+    }
+
+    func testAQuestionWithNoWindowToAskOverIsAnsweredWithNo() async throws {
+        let view = MacDiscardQuestion.QuestionView()
+        var answers: [UUID: Bool] = [:]
+        view.answered = { answers[$0] = $1 }
+        let question = UUID()
+        view.question = question
+        try await wait { !answers.isEmpty }
+        XCTAssertEqual(answers, [question: false])
+        XCTAssertNil(view.question)
+    }
+
+    func testAQuestionThatGoesWithItsViewIsAnsweredWithNo() async throws {
+        let model = try await show()
+        model.create(.project())
+        model.creating?.holdsDraft(true)
+        let asked = Task { await model.letDraftGo() }
+        try await wait { window.attachedSheet != nil }
+        window.contentViewController = nil
+        let goes = await asked.value
+        XCTAssertFalse(goes)
+        try await wait { !model.isDiscarding && window.attachedSheet == nil }
+    }
+
     func testAWindowEndsItsChoiceOfAParentHoweverItClosesAndLosesItToAnotherWindow() async throws {
         let projects = ScriptedCollectionScreenModel(state: CollectionState())
         let model = try await show { $0.collection = { _ in projects } }
@@ -132,12 +204,7 @@ final class MacShellViewTests: XCTestCase {
     }
 
     private var probe: MacDraftProbe.ProbeView? {
-        var views = window.contentView.map { [$0] } ?? []
-        while let view = views.popLast() {
-            if let probe = view as? MacDraftProbe.ProbeView { return probe }
-            views += view.subviews
-        }
-        return nil
+        views(in: window).lazy.compactMap { $0 as? MacDraftProbe.ProbeView }.first
     }
 
     private func key(_ code: UInt16) throws -> NSEvent {
@@ -185,11 +252,16 @@ final class MacShellViewTests: XCTestCase {
     }
 
     private var fields: [NSTextField] {
-        var views = window.contentView.map { [$0] } ?? []
-        var found: [NSTextField] = []
-        while let view = views.popLast() {
-            if let field = view as? NSTextField, field.isEditable { found.append(field) }
-            views += view.subviews
+        views(in: window).compactMap { $0 as? NSTextField }.filter(\.isEditable)
+    }
+
+    /// Every view of the window, the last ones of each view first.
+    private func views(in window: NSWindow?) -> [NSView] {
+        var waiting = window?.contentView.map { [$0] } ?? []
+        var found: [NSView] = []
+        while let view = waiting.popLast() {
+            found.append(view)
+            waiting += view.subviews
         }
         return found
     }

@@ -13,10 +13,11 @@ data class CalendarSwatch(val key: String, val hex: String)
 /**
  * A calendar of the list. [systemKey] is `tasks`, `birthdays`, `sleep` or `holidaysCz` for a calendar Alldots fills.
  * A calendar of the [CalendarGroup.ACCOUNT] group belongs to the section [accountId] (empty when the server did not
- * say which account; `null` for every other group) and carries the provider's [remoteName] and [remoteColor]; [usesRemoteColor] says its colour is the provider's. A
- * [readOnly] calendar takes no new events. A calendar of a space ([CalendarGroup.SPACE]) belongs to the section
- * [spaceId]: the member shows, hides and mutes it for themselves, and it is neither renamed ([canRename]), recoloured
- * ([canRecolor]) nor deleted ([canDelete]).
+ * say which account; `null` for every other group) and carries the provider's [remoteName] and [remoteColor];
+ * [usesRemoteColor] says its colour is the provider's. [readOnly] is a calendar the account only lets the person read;
+ * [takesNewEvents] is whether a new event can be put on the calendar. A calendar of a space ([CalendarGroup.SPACE])
+ * belongs to the section [spaceId]: the member shows, hides and mutes it for themselves, and it is neither renamed
+ * ([canRename]), recoloured ([canRecolor]) nor deleted ([canDelete]).
  */
 data class CalendarRow(
     val id: String,
@@ -34,6 +35,7 @@ data class CalendarRow(
     val remoteName: String?,
     val remoteColor: String?,
     val usesRemoteColor: Boolean,
+    val takesNewEvents: Boolean,
     val spaceId: String? = null,
     val canRecolor: Boolean = true,
 )
@@ -89,7 +91,13 @@ sealed interface CalendarListAction {
     data object Refresh : CalendarListAction
 
     /** Hides every calendar, or shows every calendar. */
-    data class SetAllHidden(val hidden: Boolean) : CalendarListAction
+    data class SetAllHidden(val hidden: Boolean) : Visibility
+
+    /** Shows this calendar and hides every other one. */
+    data class ShowOnly(val calendarId: String) : Visibility
+
+    /** Shows and hides several calendars in one write. */
+    sealed interface Visibility : CalendarListAction
 
     data class OpenDetail(val calendarId: String) : CalendarListAction
 

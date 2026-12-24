@@ -25,6 +25,8 @@ import cz.alldots.app.domain.SendSempMessage
 import cz.alldots.app.domain.Space
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -48,6 +50,7 @@ class SempViewModelFactory(
     private val spaces: suspend () -> RepositoryResult<List<Space>> = { RepositoryResult.Content(emptyList()) },
     private val lostSpaces: Flow<String> = emptyFlow(),
     private val approvalChanges: Flow<Unit> = emptyFlow(),
+    private val now: () -> Instant = { Clock.System.now() },
 ) {
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
@@ -83,8 +86,14 @@ class SempViewModelFactory(
                 title != null || meta != null
             }
         )
-        val services =
-            SempThreadServices(reader, send, LoadOlderSempMessages(chats), LoadSempRunSteps(runs), approvalFlow())
+        val services = SempThreadServices(
+            reader,
+            send,
+            LoadOlderSempMessages(chats),
+            LoadSempRunSteps(runs),
+            approvalFlow(),
+            now,
+        )
         return SempThreadViewModel(origin, session, services, lostSpaces)
     }
 

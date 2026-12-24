@@ -189,7 +189,8 @@ extension SempEntry {
             incomplete: entry.incomplete,
             canRegenerate: entry.canRegenerate,
             handoff: entry.handoff.map(SempHandoffCard.init),
-            createdAt: entry.createdAt
+            createdAt: entry.createdAt,
+            notTaken: entry.notTaken
         )
     }
 }

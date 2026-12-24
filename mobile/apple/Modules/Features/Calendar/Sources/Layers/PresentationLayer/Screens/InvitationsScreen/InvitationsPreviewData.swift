@@ -45,8 +45,8 @@ extension InvitationsState {
                 ),
                 InvitationItem(
                     id: "a3", kind: .sharedCalendarNotice, status: .acknowledged, title: "Státní svátek",
-                    startsAt: "2026-10-27T23:00:00Z", endsAt: "2026-10-28T23:00:00Z", timeZone: "Europe/Prague",
-                    allDay: true, organizerName: "Jana"
+                    startsAt: "2026-10-28T00:00:00Z", timeZone: "Europe/Prague", allDay: true, organizerName: "Jana",
+                    firstDay: "2026-10-28", lastDay: "2026-10-28"
                 )
             ],
             pending: 0

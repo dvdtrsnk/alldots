@@ -16,17 +16,22 @@ import cz.alldots.app.domain.mailAttempt
 import cz.alldots.app.domain.mailWrite
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One mail thread with the reply Semp prepared as a draft. Opening a thread that is unread marks it read. A flag, a move
  * or a task is a request to the server; its failure is state, and a thread that was archived or trashed closes the
  * screen. Sending the draft saves the text first when the person changed it; an agent only proposes a send, so this
  * is always the person's own send.
+ *
+ * A flag shows as set before the server answers, so its one request ends also after [close], and what the server took is
+ * recorded for undo. Everything else ends with the screen.
  *
  * A message the server holds only as an index entry has no body until it is fetched from the mail provider. The screen
  * fetches it when the message is open: the newest message, which the thread opens with, as soon as the thread is shown,
@@ -272,13 +277,15 @@ class MailThreadViewModel internal constructor(
         val flagged = state.value.flagged
         update { it.copy(flagged = !flagged) }
         viewModelScope.launch {
-            val result = mailWrite { mail.setFlagged(threadId, flagged = !flagged) }
+            // The flag shows at once, so it is written also when the thread is closed right after.
+            val result = withContext(NonCancellable) {
+                val result = mailWrite { mail.setFlagged(threadId, flagged = !flagged) }
+                if (result is MailWrite.Done) undo?.flagged(listOf(threadId), flagged = !flagged)
+                result
+            }
             ensureActive()
             when (result) {
-                is MailWrite.Done -> {
-                    update { it.copy(flagged = result.value) }
-                    undo?.flagged(listOf(threadId), flagged = !flagged)
-                }
+                is MailWrite.Done -> update { it.copy(flagged = result.value) }
                 is MailWrite.Failed -> update {
                     it.copy(flagged = flagged).withFailure(failed = true, result.refusal)
                 }
