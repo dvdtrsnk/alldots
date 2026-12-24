@@ -1208,8 +1208,8 @@ decides what is pushed is always their own, read in their personal tenant.
     stays.
   - After that the id alone stays in these places of a space:
     - the payload of a decided approval request, which names its actor and records what was decided;
-    - items, views and page summaries recorded as the result of a request, of a run's step or of another member's stored
-      response;
+    - items (a changed one with its former values), views and page summaries recorded as the result of a request, of a
+      run's step or of another member's stored response;
     - the arguments of an approval request or of a run's step that name the member, for example as an assignee;
     - the saved filters of a view (`views.config`);
     - the values of a `member` property that was deleted before the purge, which stay in `items.properties`;
