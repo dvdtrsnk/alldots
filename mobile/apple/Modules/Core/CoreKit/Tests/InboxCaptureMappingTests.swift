@@ -108,10 +108,10 @@ final class InboxCaptureMappingTests: XCTestCase {
 
     func testChangesOfACapturedItemCarryTheirArguments() throws {
         let text = try XCTUnwrap(
-            SharedInboxCaptureScreenModel.action(.editText(itemId: "i1", text: "New"))
+            SharedInboxCaptureScreenModel.action(.editText(itemId: "i1", text: "New", stored: "Old"))
                 as? SharedSDK.InboxCaptureActionEditText
         )
-        XCTAssertEqual([text.itemId, text.text], ["i1", "New"])
+        XCTAssertEqual([text.itemId, text.text, text.stored], ["i1", "New", "Old"])
         let type = try XCTUnwrap(
             SharedInboxCaptureScreenModel.action(.changeType(itemId: "i1", typeId: "t2"))
                 as? SharedSDK.InboxCaptureActionChangeType

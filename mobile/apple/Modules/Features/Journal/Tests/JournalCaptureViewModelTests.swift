@@ -35,14 +35,14 @@ final class JournalCaptureViewModelTests: XCTestCase {
         let model = ScriptedInboxCaptureScreenModel(state: InboxCaptureState())
         let viewModel = JournalCaptureViewModel(model: model, onCaptured: {})
         let file = CaptureFile(filename: "a.png", mimeType: "image/png", base64: "YWJj")
-        viewModel.editText(of: "i1", to: "New")
+        viewModel.editText(of: JournalInboxItem(id: "i1", text: "Old"), to: "New")
         viewModel.changeType(of: "i1", to: "t2")
         viewModel.changeTime(of: "i1", to: "09:30")
         viewModel.attach(file, source: .files, to: "i1")
         viewModel.removeAttachment("a1", from: "i1")
         viewModel.delete("i2")
         XCTAssertEqual(model.actions, [
-            .editText(itemId: "i1", text: "New"),
+            .editText(itemId: "i1", text: "New", stored: "Old"),
             .changeType(itemId: "i1", typeId: "t2"),
             .changeTime(itemId: "i1", time: "09:30"),
             .attachToItem(itemId: "i1", filename: "a.png", mimeType: "image/png", base64: "YWJj", source: .files),

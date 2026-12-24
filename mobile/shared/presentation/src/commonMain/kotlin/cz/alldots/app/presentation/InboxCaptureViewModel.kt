@@ -54,8 +54,10 @@ class InboxCaptureViewModel internal constructor(
         }
     }
 
+    /** Any edit takes back what the item's processing made, so one that leaves the text as it is must not be written. */
     private fun editText(action: InboxCaptureAction.EditText) {
         val text = action.text.trim()
+        if (text == action.stored.orEmpty().trim()) return
         change(action.itemId) { items.edit(it, InboxItemEdit(text = text)) }
     }
 

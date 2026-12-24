@@ -94,7 +94,8 @@ extension SharedInboxCaptureScreenModel {
         case .removeAttachment: SharedSDK.InboxCaptureActionRemoveAttachment.shared
         case .submit(let text, let day, let time): SharedSDK.InboxCaptureActionSubmit(text: text, day: day, time: time)
         case .dismissFailure: SharedSDK.InboxCaptureActionDismissFailure.shared
-        case .editText(let itemId, let text): SharedSDK.InboxCaptureActionEditText(itemId: itemId, text: text)
+        case .editText(let itemId, let text, let stored):
+            SharedSDK.InboxCaptureActionEditText(itemId: itemId, text: text, stored: stored)
         case .changeType(let itemId, let typeId): SharedSDK.InboxCaptureActionChangeType(itemId: itemId, typeId: typeId)
         case .changeTime(let itemId, let time): SharedSDK.InboxCaptureActionChangeTime(itemId: itemId, time: time)
         case .attachToItem(let itemId, let filename, let mimeType, let base64, let source):

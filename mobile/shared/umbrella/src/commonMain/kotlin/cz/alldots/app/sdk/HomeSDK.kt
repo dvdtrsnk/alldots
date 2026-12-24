@@ -39,6 +39,7 @@ import cz.alldots.app.data.OfflineWarmup
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.CalendarChanges
+import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.InboxSpaces
@@ -315,6 +316,15 @@ class HomeSDK(
     // The calendar data changes of the window, which its calendar and its Podrobnosti sheets share.
     private val calendarChanges = CalendarChanges()
 
+    // What an event's sheet offers of the spaces; the sheet has neither without them.
+    internal val eventSharing: EventSharing? = if (offersSpaces) {
+        EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { space(it).catalog }
+    } else {
+        null
+    }
+    internal val eventMerges: EventMergeRepository? =
+        if (offersSpaces) HttpEventMergeRepository(auth.api) else null
+
     private val workViewModels = WorkViewModelFactory(
         work.tasks,
         work.details,
@@ -333,12 +343,8 @@ class HomeSDK(
         ),
         lostSpaces = auth.api.lostSpaces,
         spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
-        sharing = if (offersSpaces) {
-            EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { space(it).catalog }
-        } else {
-            null
-        },
-        merges = if (offersSpaces) HttpEventMergeRepository(auth.api) else null,
+        sharing = eventSharing,
+        merges = eventMerges,
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */

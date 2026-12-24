@@ -240,7 +240,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
     @Test fun `a captured item's text time attachments and deletion are written and announced`() = runTest(dispatcher) {
         val vm = viewModel()
         val seen = effects(vm)
-        vm.onAction(InboxCaptureAction.EditText("i1", "  New text  "))
+        vm.onAction(InboxCaptureAction.EditText("i1", "  New text  ", "Old text"))
         assertEquals(setOf("i1"), vm.state.value.changing)
         runCurrent()
         vm.onAction(InboxCaptureAction.ChangeTime("i1", "09:30"))
@@ -287,6 +287,20 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a text the item already has is not written and one that empties it is`() = runTest(dispatcher) {
+        val vm = viewModel()
+        for ((typed, stored) in listOf("" to null, " \n" to null, "Milk" to "Milk", "Milk " to " Milk\n")) {
+            vm.onAction(InboxCaptureAction.EditText("i1", typed, stored))
+            runCurrent()
+        }
+        assertTrue(items.edits.isEmpty(), "${items.edits}")
+
+        vm.onAction(InboxCaptureAction.EditText("i1", " ", "Milk"))
+        runCurrent()
+        assertEquals(listOf<String?>(""), items.edits.map { it.second.text })
+        vm.close()
+    }
+
     @Test fun `a refused change shows its failure and a second change of the same item waits for none`() =
         runTest(dispatcher) {
             val gate = CompletableDeferred<RepositoryResult<InboxItemOutcome>>()
@@ -294,7 +308,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
             val vm = viewModel()
             val seen = effects(vm)
             vm.onAction(InboxCaptureAction.DeleteItem("i1"))
-            vm.onAction(InboxCaptureAction.EditText("i1", "Ignored"))
+            vm.onAction(InboxCaptureAction.EditText("i1", "Ignored", null))
             runCurrent()
             assertTrue(items.edits.isEmpty(), "A change asked for while one is written is ignored")
             gate.complete(RepositoryResult.Failure(FailureKind.UNAVAILABLE))
@@ -311,7 +325,7 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
     @Test fun `a change refused over a card in a space says so and the next change forgets it`() =
         runTest(dispatcher) {
             val refusals = listOf(
-                InboxCaptureAction.EditText("i1", "New") to InboxItemRefusal.CARD_IN_SPACE,
+                InboxCaptureAction.EditText("i1", "New", "Old") to InboxItemRefusal.CARD_IN_SPACE,
                 InboxCaptureAction.DeleteItem("i1") to InboxItemRefusal.CARD_ENTERING_SPACE,
             )
             for ((change, refusal) in refusals) {

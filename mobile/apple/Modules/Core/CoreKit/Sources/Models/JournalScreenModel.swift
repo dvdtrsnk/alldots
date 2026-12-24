@@ -218,13 +218,6 @@ public struct JournalInboxItem: Equatable, Sendable, Identifiable {
         self.typeId = typeId
         self.target = target
     }
-
-    /// The text to write once the person leaves `typed`; nil while it says what the item already does. Any edit takes
-    /// back what the item's processing made, so a text that is the same must not be written.
-    public func changedText(from typed: String) -> String? {
-        let new = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        return new == (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) ? nil : new
-    }
 }
 
 /// The diary: the selected period of the time axis with its note and, for a day, its events, birthdays and Inbox.

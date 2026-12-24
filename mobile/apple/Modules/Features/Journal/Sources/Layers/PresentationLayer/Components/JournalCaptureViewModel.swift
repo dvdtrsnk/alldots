@@ -76,8 +76,8 @@ final class JournalCaptureViewModel: ObservableObject {
     }
 
     // MARK: Captured items
-    func editText(of itemId: String, to text: String) {
-        model.send(.editText(itemId: itemId, text: text))
+    func editText(of item: JournalInboxItem, to text: String) {
+        model.send(.editText(itemId: item.id, text: text, stored: item.text))
     }
 
     func changeType(of itemId: String, to typeId: String) {

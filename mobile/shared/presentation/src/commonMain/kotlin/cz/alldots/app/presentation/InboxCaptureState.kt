@@ -60,8 +60,8 @@ sealed interface InboxCaptureAction {
     /** Forgets the failure of the last capture and of the last change. */
     data object DismissFailure : InboxCaptureAction
 
-    /** Replaces the text of the item [itemId] already captured with [text]. */
-    data class EditText(val itemId: String, val text: String) : InboxCaptureAction
+    /** Replaces the text of the item [itemId] already captured, [stored], with [text]; the same text is not written. */
+    data class EditText(val itemId: String, val text: String, val stored: String?) : InboxCaptureAction
 
     /** Gives the item [itemId] the type [typeId], one of [InboxCaptureState.types]. */
     data class ChangeType(val itemId: String, val typeId: String) : InboxCaptureAction

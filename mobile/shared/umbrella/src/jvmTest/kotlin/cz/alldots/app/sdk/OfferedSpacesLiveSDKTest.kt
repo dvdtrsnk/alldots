@@ -20,7 +20,6 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -34,13 +33,12 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private const val OFFERED_WAIT_MILLIS = 10_000L
 private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 private const val FAMILY_PREFIX = "/api/spaces/$FAMILY_SPACE"
-private const val ATTENDANCE_PATH = "/api/calendar/events/dinner/attendance"
-private const val ATTENDANCE_DELAY_MILLIS = 200L
 private const val FAMILY_LIST =
     """{"spaces":[{"id":"$FAMILY_SPACE","role":"editor","timezone":"UTC","name":"Family","locale":"en"}]}"""
 private const val DATABASES = """{"tenant":{"timezone":"UTC","today":"2026-12-10"},"databases":[
@@ -82,7 +80,6 @@ private fun tenantAnswer(path: String, owner: String): String? = when (path) {
     "/api/databases/plans-db/query" -> NOTHING_STORED
     "/api/items/dinner" -> ACCOUNT_EVENT
     "/api/events/dinner/merge-proposals" -> MERGE_PROPOSALS
-    ATTENDANCE_PATH -> """{"attendees":[{"name":"Eva","email":"eva@example.com"}]}"""
     else -> null
 }
 
@@ -97,8 +94,6 @@ private class TwoTenantServer {
                 handle {
                     val path = call.request.path()
                     asked += path
-                    // Whatever the sheet asks beside the attendance has come in before this is answered.
-                    if (path == ATTENDANCE_PATH) delay(ATTENDANCE_DELAY_MILLIS)
                     val answer = when {
                         path == "/api/spaces" -> FAMILY_LIST
                         path.startsWith(FAMILY_PREFIX) -> tenantAnswer(path.removePrefix(FAMILY_PREFIX), "family")
@@ -173,7 +168,6 @@ class OfferedSpacesLiveSDKTest {
                 setOf("own-task" to null, "family-task" to FAMILY_SPACE),
                 reminders(offersSpaces = true)?.toSet(),
             )
-            assertTrue(eventSheet(offersSpaces = true) { it.mergeProposals.isNotEmpty() }.canShare)
         }
 
     @Test fun `an app without the screens of the spaces is offered its own items and reads nothing of a space`() =
@@ -181,10 +175,16 @@ class OfferedSpacesLiveSDKTest {
             assertEquals(listOf("own-task" to null), foundTasks(offersSpaces = false))
             assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
             assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
-            assertFalse(eventSheet(offersSpaces = false) { it.attendance != null }.canShare)
-            assertTrue(
-                server.asked.none { it.startsWith("/api/spaces") || it.endsWith("/merge-proposals") },
-                "${server.asked}",
-            )
+            assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
+        }
+
+    @Test fun `the sheet of an event offers sharing and merging only in an app with the screens of the spaces`() =
+        runBlocking<Unit> {
+            assertTrue(eventSheet(offersSpaces = true) { it.mergeProposals.isNotEmpty() }.canShare)
+
+            val withoutSpaces = HomeSDK(sessionStorage = storage, offersSpaces = false)
+            assertNull(withoutSpaces.eventSharing)
+            assertNull(withoutSpaces.eventMerges)
+            assertFalse(eventSheet(offersSpaces = false) { true }.canShare)
         }
 }

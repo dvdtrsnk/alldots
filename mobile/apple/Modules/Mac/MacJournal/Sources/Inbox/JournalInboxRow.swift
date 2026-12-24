@@ -273,12 +273,12 @@ private extension JournalInboxRow {
     /// The typed text stays until the item has it: a refused change is there again when the text is edited next.
     func endEditing(with text: String?) {
         isEditing = false
-        guard let text = text.flatMap({ item.changedText(from: $0) }) else {
+        guard let text else {
             typed = nil
             return
         }
         typed = text
-        capture.write(.editText(itemId: item.id, text: text))
+        capture.write(.editText(itemId: item.id, text: text, stored: item.text))
     }
 
     func take(_ result: Result<CaptureFile, CaptureFileProblem>) {
