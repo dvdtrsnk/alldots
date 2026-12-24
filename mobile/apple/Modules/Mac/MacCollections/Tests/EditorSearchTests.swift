@@ -34,27 +34,47 @@ final class EditorSearchTests: XCTestCase {
         }
     }
 
-    func testReturnPointsARelationAtAnItemOnlyWhenTheSearchIsOver() async throws {
+    func testReturnPointsARelationAtAnItemOnlyWhenTheSearchFoundIt() async throws {
         let edit = ItemAction.Edit.addTarget(propertyKey: "company", targetId: "c1")
-        for (loading, expected) in [(true, []), (false, [edit])] {
+        let cases: [(loading: Bool, failure: Failed?, expected: [ItemAction.Edit])] = [
+            (true, nil, []), (false, Failed(kind: .unavailable), []), (false, nil, [edit])
+        ]
+        for (loading, failure, expected) in cases {
             var saved: [ItemAction.Edit] = []
-            let target = FieldTarget(id: "c1", databaseKey: "companies", title: "Garden", color: nil)
             var state = ItemState(phase: .content)
-            state.picker = PickerView(
-                propertyKey: "company", name: "Company", loading: loading, failure: nil, candidates: [target]
-            )
-            let editor = RelationEditor(
-                field: FieldView(
-                    propertyKey: "company", name: "Company", kind: .relation, content: .empty, options: [],
-                    editable: true, origin: nil
-                ),
-                store: ItemStore(ScriptedItemScreenModel(state: state)),
-                save: { saved.append($0) },
-                close: {}
-            )
-            try await typeAndReturn("g", in: editor)
-            XCTAssertEqual(saved, expected, "loading \(loading)")
+            state.picker = picker(loading: loading, failure: failure)
+            let store = ItemStore(ScriptedItemScreenModel(state: state))
+            try await typeAndReturn("g", in: editor(store) { saved.append($0) })
+            XCTAssertEqual(saved, expected, "loading \(loading), failure \(String(describing: failure))")
         }
+    }
+
+    func testARelationIsSearchedForWhatWasTypedBeforeTheItemWasRead() async throws {
+        let model = ScriptedItemScreenModel(state: ItemState(phase: .loading))
+        let store = ItemStore(model)
+        try await typeAndReturn("g", in: editor(store) { _ in }.observing(store))
+        model.publish(ItemState(phase: .content))
+        await until { model.actions.count >= 3 }
+        XCTAssertEqual(model.actions.suffix(2), [.picker(.open(propertyKey: "company")), .picker(.search("g"))])
+    }
+
+    // MARK: - Fixture
+    private func picker(loading: Bool, failure: Failed?) -> PickerView {
+        PickerView(
+            propertyKey: "company",
+            name: "Company",
+            loading: loading,
+            failure: failure,
+            candidates: [FieldTarget(id: "c1", databaseKey: "companies", title: "Garden", color: nil)]
+        )
+    }
+
+    private func editor(_ store: ItemStore, save: @escaping (ItemAction.Edit) -> Void) -> RelationEditor {
+        let field = FieldView(
+            propertyKey: "company", name: "Company", kind: .relation, content: .empty, options: [], editable: true,
+            origin: nil
+        )
+        return RelationEditor(field: field, store: store, save: save, close: {})
     }
 
     // MARK: - Helpers

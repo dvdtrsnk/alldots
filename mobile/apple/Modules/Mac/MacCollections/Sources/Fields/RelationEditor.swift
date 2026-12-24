@@ -36,7 +36,7 @@ struct RelationEditor: View {
             list
         }
         .onChange(of: isReady, initial: true) { _, isReady in
-            if isReady { store.send(.picker(.open(propertyKey: field.propertyKey))) }
+            if isReady { search() }
         }
         .onChange(of: query) { _, text in
             current = 0
@@ -76,7 +76,7 @@ private extension RelationEditor {
         if store.state.phase == .error {
             failed(store.state.failure.macMessage) { store.write(.retry) }
         } else if let failure = store.state.picker?.failure {
-            failed(failure.kind.macMessage) { store.send(.picker(.open(propertyKey: field.propertyKey))) }
+            failed(failure.kind.macMessage, retry: search)
         } else if candidates.isEmpty {
             note(isSearching ? Text("picker.searching", bundle: .module) : Text("picker.empty", bundle: .module))
         } else {
@@ -153,9 +153,17 @@ private extension RelationEditor {
         return (store.state.picker?.candidates ?? []).filter { !held.contains($0.id) }
     }
 
-    /// Nothing while the candidates are still those of an earlier text.
+    /// Opens the picker, which finds everything, and narrows it to what was typed by then.
+    func search() {
+        store.send(.picker(.open(propertyKey: field.propertyKey)))
+        if !query.isEmpty { store.send(.picker(.search(query))) }
+    }
+
+    /// Nothing while the candidates are still those of an earlier text, which they also are after a failed search.
     func chooseCurrent() {
-        guard !isSearching, candidates.indices.contains(current) else { return }
+        guard isReady, !isSearching, store.state.picker?.failure == nil, candidates.indices.contains(current) else {
+            return
+        }
         choose(candidates[current])
     }
 
