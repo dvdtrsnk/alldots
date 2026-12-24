@@ -160,11 +160,15 @@ class ItemViewModel internal constructor(
             update { it.copy(saving = false, deleted = true) }
             emit(ItemEffect.Close)
         }
-        // The first read was superseded by this one, so nothing is on screen yet that could stay.
-        state.value.phase == ItemPhase.LOADING -> update { itemFailure(kind) }
+        // Nothing was read yet that could stay on screen, so this fails as the first read does.
+        detail == null -> update { itemFailure(kind) }
         else -> stayUnsettled(kind)
     }
 
+    /**
+     * The first read failed with [kind], or one made in its place. The edits made while the item was awaited go on
+     * waiting: no write changed the item since, and they are written once a read answers.
+     */
     private fun failed(kind: FailureKind?) {
         // The first read of an item whose app module went off meanwhile: the switch is the answer.
         val isSwitchedOff = kind == FailureKind.NOT_FOUND &&

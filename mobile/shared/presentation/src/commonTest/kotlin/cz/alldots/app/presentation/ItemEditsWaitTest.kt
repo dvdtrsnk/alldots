@@ -126,6 +126,11 @@ class ItemEditsWaitTest : MainDispatcherTest() {
         runCurrent()
         assertEquals(ItemPhase.ERROR, vm.state.value.phase)
         assertFalse(vm.state.value.saving)
+        // Another read that fails too does not drop it.
+        vm.onAction(ItemAction.Refresh)
+        runCurrent()
+        assertEquals(ItemPhase.ERROR, vm.state.value.phase)
+        assertNull(vm.state.value.writeFailure)
 
         fake.itemAnswer = { RepositoryResult.Content(stored) }
         vm.onAction(ItemAction.Retry)
