@@ -88,6 +88,8 @@ import {
 import {
   comparedFields,
   hasUnseenDetails,
+  heldBackSnapshot,
+  isHeldBack,
   mergeBaseSnapshot,
   snapshotFields,
   snapshotOf,
@@ -543,12 +545,31 @@ function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: P
   };
 }
 
-/** A bound remote event whose binding ended comes back from its stored snapshot when the provider sent nothing newer. */
+/**
+ * The version a state holds, without what the sync marked it with: a bound remote event whose binding ended comes back
+ * from it, and an exception that is held back is offered again, when the provider sent nothing newer.
+ */
 export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
   if (isLeftBehind(row)) return [];
-  const { awaitsMerge: _mark, ...stored } = withoutPairedCopy(row.baseSnapshot);
+  const { awaitsMerge: _merge, heldBack: _held, ...stored } = withoutPairedCopy(row.baseSnapshot);
   const snapshot = baseSnapshotSchema.safeParse(stored);
   return snapshot.success ? [{ ...snapshot.data, remoteId: row.remoteId, href: row.href, etag: row.etag }] : [];
+}
+
+/**
+ * Whether `event`, an exception of the bound `series` completed with the details of `seriesVersion`, is the version that
+ * its state `row` holds back for that series. Another address or ETag alone is no other version.
+ */
+export function isHeldVersion(
+  row: BoundRemoteEvent | undefined,
+  series: BoundRemoteEvent,
+  event: RemoteEvent,
+  seriesVersion: Record<string, unknown>,
+): boolean {
+  if (row === undefined || !isHeldBack(row) || row.spaceEventId !== series.spaceEventId) return false;
+  return restoredEvent(row).some((held) =>
+    isDeepStrictEqual(snapshotOf(withSeriesDetails(held, seriesVersion)), snapshotOf(event)),
+  );
 }
 
 /**
@@ -805,7 +826,9 @@ async function endGoneMark(
  * pass was prepared, a deletion deletes the state, a series' with its exceptions', and any other change releases the
  * whole series to the personal sync. A change that met a member's own waiting one stores nothing: the push of that one
  * merges both. Neither does one whose state a push stored anew since the pass was prepared, which may be the newer
- * version. In both cases the calendar's cursor stays and the next pass meets what the provider holds then.
+ * version. In both cases the calendar's cursor stays and the next pass meets what the provider holds then. So it does
+ * when the copy, which followed the Event in the space transaction, is the source by the second one: a new exception is
+ * held back then, since a provider that compares versions does not list it again, and any other change stores nothing.
  */
 export async function applyBoundOperation(
   pool: Pool,
@@ -849,10 +872,9 @@ export async function applyBoundOperation(
     await lockItemForShare(client, input.ids.calendarsDatabaseId, target.calendarItemId);
     const { calendarItemId } = target;
     const follows = outcome.kind === "applied" ? outcome.follows : undefined;
-    if (follows !== undefined && !sameSnapshot && (await becameSource(client, change.live.binding))) {
-      pass.heldCalendars.add(calendarItemId);
-      return null;
-    }
+    const isLate = follows !== undefined && !sameSnapshot && (await becameSource(client, change.live.binding));
+    if (isLate) pass.heldCalendars.add(calendarItemId);
+    if (isLate && change.kind !== "create") return null;
     if (change.kind === "cancel") {
       const { accountItemId, ids } = input;
       const calendar = { ids, calendarItemId, accountItemId, spaceId: change.live.binding.spaceId };
@@ -875,7 +897,22 @@ export async function applyBoundOperation(
         follows === undefined ? snapshotOf(event) : await followingSnapshot(client, row, event, follows === "brought");
       const stored = await updateBoundEventRemoteState(client, { ...answer, baseSnapshot });
       if (stored === 0) applyAsPersonal(pass, target, event);
-    } else if (outcome.spaceEventId !== null) {
+    } else if (outcome.spaceEventId === null || isLate) {
+      const snapshot =
+        follows === undefined || isLate
+          ? snapshotOf(event)
+          : await followingExceptionSnapshot(client, change.live, event, false);
+      // The move that made a second copy the source did not carry the day, so the next pass applies it as the source's.
+      const isHeldBackNow = isLate ? outcome.isSecondCopy !== true : outcome.heldBack === true;
+      const state = {
+        ...answer,
+        baseSnapshot: isHeldBackNow ? heldBackSnapshot(snapshot) : snapshot,
+        spaceTenantId: ownTenantId(),
+        spaceEventId: change.live.binding.masterEventId,
+      };
+      await insertBoundEventRemoteState(client, state);
+      pass.knownBoundStates.add(boundStateKey(state));
+    } else {
       const snapshot =
         follows === undefined
           ? snapshotOf(event)
@@ -893,9 +930,6 @@ export async function applyBoundOperation(
       if (former !== null) await deleteBoundEventRemoteStates(client, calendarItemId, [former.remoteId]);
       await insertBoundEventRemoteState(client, state);
       pass.knownBoundStates.add(boundStateKey(state));
-    } else {
-      // The space holds no item for it, and it is no personal Event: what an earlier binding left of it goes.
-      await deleteBoundEventRemoteStates(client, calendarItemId, [event.remoteId]);
     }
     return null;
   });

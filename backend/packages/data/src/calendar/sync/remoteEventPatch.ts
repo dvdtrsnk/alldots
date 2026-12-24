@@ -213,6 +213,19 @@ export function awaitsMerge({ baseSnapshot }: { baseSnapshot: Record<string, unk
   return baseSnapshot.awaitsMerge === true;
 }
 
+/**
+ * The snapshot of a provider's exception that the space does not have: the copy only follows the space series, or the
+ * space gave the day up. The state names the member's own tenant and the space series, and every pass offers it again,
+ * until the space has the day or the exception is gone. The mark is no part of the provider's version.
+ */
+export function heldBackSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
+  return { ...snapshot, heldBack: true };
+}
+
+export function isHeldBack({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.heldBack === true;
+}
+
 export function snapshotFields(snapshot: Record<string, unknown>): Record<string, unknown> {
   const fields = snapshot.fields;
   return typeof fields === "object" && fields !== null && !Array.isArray(fields) ? { ...fields } : {};

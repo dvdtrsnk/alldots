@@ -64,6 +64,7 @@ import {
   boundStateKey,
   deleteSettledBoundStates,
   goneRemoteIds,
+  isHeldVersion,
   pairRemoteEvents,
   restoredEvent,
   resumeWaitingBoundPushes,
@@ -394,12 +395,13 @@ async function preparePass(
     for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
     // personal sync, which treats it as one it does not know, or as deleted when a push and a later pass found it
-    // gone. Its state stays until the batch that handles it.
+    // gone. Its state stays until the batch that handles it. So does one that names this tenant, of an exception the
+    // space has no item of: while its series is live, the pass offers it to the space again.
     const { live, ended } = await classifyBoundEvents(client, boundRows);
     endedBoundStates.push(...ended);
-    const boundVersions = new Map(boundRows.map((row) => [row.remoteId, row.baseSnapshot]));
+    const boundById = new Map(boundRows.map((row) => [row.remoteId, row]));
     const fetchedUpserts = target.changes.upserts.map((event) =>
-      withStoredDetails(event, boundVersions.get(event.remoteId)),
+      withStoredDetails(event, boundById.get(event.remoteId)?.baseSnapshot),
     );
     const fetched = new Set(fetchedUpserts.map((event) => event.remoteId));
     const deleted = new Set(
@@ -424,7 +426,9 @@ async function preparePass(
       } else if (series !== undefined && seriesRemoteIdOf(series.row) === null && !storedIds.has(event.remoteId)) {
         const master = fetchedUpserts.find(({ remoteId }) => remoteId === series.row.remoteId);
         const version = master === undefined ? series.row.baseSnapshot : snapshotOf(master);
-        changes.push({ kind: "create", live: series, event: withSeriesDetails(event, version) });
+        const exception = withSeriesDetails(event, version);
+        const isHeld = isHeldVersion(boundById.get(event.remoteId), series.row, exception, version);
+        changes.push({ kind: "create", live: series, event: exception, isHeld });
       } else {
         personalUpserts.push(event);
       }
