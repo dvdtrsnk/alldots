@@ -17,12 +17,13 @@ final class CalendarItemCopyTests: XCTestCase {
         missed: Bool = false,
         editable: Bool = true,
         trace: CalendarTraceOutcome? = nil,
-        traceNote: String? = nil
+        traceNote: String? = nil,
+        spaceId: String? = nil
     ) -> CalendarItem {
         CalendarItem(
             id: "t1", kind: kind, title: "Invoice", color: "#FF9500", date: "2026-10-16", allDay: start == nil,
             startMinutes: start, endMinutes: end, hasEnd: hasEnd, done: done, missed: missed, editable: editable,
-            trace: trace, traceNote: traceNote
+            trace: trace, traceNote: traceNote, spaceId: spaceId
         )
     }
 
@@ -143,6 +144,20 @@ final class CalendarItemCopyTests: XCTestCase {
         )
         XCTAssertNotNil(moved.carriedDescription)
         XCTAssertNil(item().carriedDescription)
+    }
+
+    // MARK: - Semp
+    func testOnlyAnEventOrATaskOfTheirOwnCanBeGivenToSemp() {
+        XCTAssertEqual(
+            item(kind: .event).sempTarget(meta: "14:00"),
+            SempTarget(kind: .event, title: "Invoice", meta: "14:00", itemId: "t1")
+        )
+        XCTAssertEqual(
+            item(kind: .task).sempTarget(meta: nil),
+            SempTarget(kind: .task, title: "Invoice", meta: nil, itemId: "t1")
+        )
+        XCTAssertNil(item(kind: .event, spaceId: "s1").sempTarget(meta: "14:00"))
+        XCTAssertNil(item(kind: .task, spaceId: "s1").sempTarget(meta: nil))
     }
 
     // MARK: - Geometry

@@ -34,13 +34,16 @@ internal class HttpItemRepository(
     private val onlyReads: suspend () -> Boolean = { false },
     private val today: () -> String = ::localToday,
 ) : ItemRepository {
+    private val clock = EventClock(items)
+
     /**
      * An occurrence of a series not stored yet (`series@YYYY-MM-DD`, as the calendar names it) reads as its series
      * moved to the occurrence's day, under the occurrence's id: it has no row of its own until it is changed. An
      * event series is an item itself; a task series is not, so it reads as one of its stored occurrences, the open
      * one when there is one, open again on a day from today on and missed on an earlier one, as the calendar shows a
      * day the series passed over. A stored occurrence of an event series has no rule of its own and reads its
-     * series' rule and end from the series.
+     * series' rule and end from the series. An event's schedule is on the tenant's clock ([EventClock]), an occurrence's
+     * from its own day; the rule day, the id and the end of its series stay as they are stored.
      */
     override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> {
         val derived = kind == ItemKind.EVENT
@@ -48,7 +51,7 @@ internal class HttpItemRepository(
         return when {
             occurrence == null ->
                 items.get(id, WorkKeys.detailRelations(kind), links = true, derived = derived)
-                    .map { it.toWorkItem(kind) }
+                    .then { onTenantClock(it.toWorkItem(kind), it.properties) }
                     .then { item -> withSeriesRule(item) }
             kind == ItemKind.TASK ->
                 taskSeriesRow(occurrence.seriesId)
@@ -56,9 +59,17 @@ internal class HttpItemRepository(
                     .map { occurrence.of(it.toWorkItem(kind)).copy(status = occurrence.taskStatus(today())) }
             else ->
                 items.get(occurrence.seriesId, WorkKeys.detailRelations(kind), links = true, derived = derived)
-                    .map { occurrence.of(it.toWorkItem(kind)) }
+                    .then { onTenantClock(occurrence.of(it.toWorkItem(kind)), it.properties) }
         }
     }
+
+    /** [item], whose event stores [properties], with its schedule on the tenant's clock; a task is not changed. */
+    private suspend fun onTenantClock(item: WorkItem, properties: JsonObject): RepositoryResult<WorkItem> =
+        if (item.kind == ItemKind.EVENT) {
+            clock.shown(item.schedule, properties.text(WorkKeys.TIME_ZONE)).map { item.copy(schedule = it) }
+        } else {
+            RepositoryResult.Content(item)
+        }
 
     /**
      * A stored occurrence of the task series [seriesId] to read its unstored ones from: one that carries the series'
@@ -161,13 +172,42 @@ internal class HttpItemRepository(
         val split = items.send(HttpMethod.Post, "/api/events/series/${place.seriesId}/split", body = body)
             .decode<CalendarStoredItem>()
         return split.then { series ->
-            writes.patch(series.id, change.seriesProperties(series.properties), series.version).map { series.id }
+            seriesProperties(change, series.properties)
+                .then { writes.patch(series.id, it, series.version) }
+                .map { series.id }
         }.then { seriesId ->
             if (item.isUnstoredOccurrence) {
                 load(item.kind, "$seriesId@$to")
             } else {
                 load(item.kind, item.id).then { occurrence -> update(occurrence, change) }
             }
+        }
+    }
+
+    /**
+     * The properties [change] writes to a series whose row holds [series]: a new schedule keeps the series' first day
+     * (the split already moved it) and gives it the times and the length of the change. The server reads them as the
+     * tenant's clock, so the last day of a timed change counts from the first day there; an all-day change leaves the
+     * stored day in place, and its last day counts from that one.
+     */
+    private suspend fun seriesProperties(change: ItemChange, series: JsonObject): RepositoryResult<JsonObject> {
+        if (change !is ItemChange.Reschedule) return RepositoryResult.Content(change.properties(ItemKind.EVENT))
+        val schedule = change.schedule
+        val length = schedule.endDate?.let { daysBetween(schedule.date, it) } ?: 0
+        val timed = schedule.timeFrom != null
+        val zone = series.text(WorkKeys.TIME_ZONE).takeIf { timed && length > 0 }
+        return clock.shown(series.schedule(), zone).map { first ->
+            val start = first.date?.let(CalendarDay::parse)
+            JsonObject(
+                buildMap {
+                    put(WorkKeys.TIME_FROM, schedule.timeFrom.toJson())
+                    put(WorkKeys.TIME_TO, schedule.timeTo.toJson())
+                    // Without the series' first day its last one cannot be placed; the length then stays as it is.
+                    if (start != null) {
+                        put(WorkKeys.END_DATE, start.plusDays(length).takeIf { length > 0 }?.toString().toJson())
+                    }
+                },
+            )
         }
     }
 
@@ -289,24 +329,6 @@ private fun ItemChange.properties(kind: ItemKind): JsonObject = JsonObject(
     },
 )
 
-/**
- * The properties [this] writes to a series whose row holds [series]: a new schedule keeps the series' first day (the
- * split already moved it) and gives it the times and the length of the change.
- */
-private fun ItemChange.seriesProperties(series: JsonObject): JsonObject {
-    if (this !is ItemChange.Reschedule) return properties(ItemKind.EVENT)
-    val start = series.text(WorkKeys.DATE)?.let(CalendarDay::parse)
-    val length = schedule.endDate?.let { daysBetween(schedule.date, it) } ?: 0
-    return JsonObject(
-        buildMap {
-            put(WorkKeys.TIME_FROM, schedule.timeFrom.toJson())
-            put(WorkKeys.TIME_TO, schedule.timeTo.toJson())
-            // Without the series' first day its last one cannot be placed; the length then stays as it is.
-            if (start != null) put(WorkKeys.END_DATE, start.plusDays(length).takeIf { length > 0 }?.toString().toJson())
-        },
-    )
-}
-
 /** The days from [first] to [last] (`YYYY-MM-DD`), 0 when either is no day. */
 private fun daysBetween(first: String?, last: String?): Int {
     val start = first?.let(CalendarDay::parse)
@@ -314,7 +336,8 @@ private fun daysBetween(first: String?, last: String?): Int {
     return if (start != null && end != null) (end.epochDay - start.epochDay).toInt() else 0
 }
 
-private fun Schedule.properties(kind: ItemKind): Map<String, JsonElement> = buildMap {
+/** The properties that store [this] schedule of an item of [kind]; an end day only exists on an event. */
+internal fun Schedule.properties(kind: ItemKind): Map<String, JsonElement> = buildMap {
     put(WorkKeys.DATE, date.toJson())
     put(WorkKeys.TIME_FROM, timeFrom.toJson())
     put(WorkKeys.TIME_TO, timeTo.toJson())

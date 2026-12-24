@@ -8,7 +8,7 @@ extension ItemDetailsScreen {
     var scheduleSection: some View {
         Section {
             if isEvent {
-                eventRows
+                eventRows.disabled(!controls.canEdit)
             } else {
                 taskRows
             }
