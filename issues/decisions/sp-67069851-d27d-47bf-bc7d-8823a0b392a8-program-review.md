@@ -25,7 +25,7 @@ of them block the end of the program, and how are they repaired?
 
 - **B1.** All personal values are copied, `timelineVisibility` too, because the timeline has no fallback to the series for a task. The values are those of the series' current
   task, also in the rollover that leaves the series on a later task: that is where a series' values live (sp-63df3d36-babe-435b-8689-93c1b0eafe51), and `assignees` come from there too.
-  A value changed on the series later does not follow into a stored day. That is a limit; a task has no such rule for anything else either.
+  A value changed on the series later follows into the stored days (see *Corrections from the implementation*).
 - **B3.** The rule stands in the search for proposals and in the accept, not in the pairing by UID: two copies with one UID are one meeting, and a copy left
   personal would show it twice. The decision sp-0b0d3493-4777-4609-95c4-58d68e62d518 took a wrong proposal to cost nothing; that is true of a dismissed one only. The rules of
   two series are not compared, since a fixed rule and a provider's `RRULE` have no common form: a limit.
@@ -55,6 +55,23 @@ of them and checked against the code before the edit.
 - **Advisory**, sp-bd29d3b4-2f76-4dd6-9bf9-092cd002a830: no criterion named the operator's step of the handover. Added.
 
 Both issues were approved again. No issue grew by more than 7 %.
+
+## Corrections from the implementation
+
+Two implementers asked for changes. Both issues were changed and approved again.
+
+- **sp-83e91358-c065-4491-b18f-ad3eeb56ccb3.** This decision first left a later change of the series out, as a limit. That was wrong: the move of the series keeps the rows a stored day has, so
+  the old copy became the value of the whole rest of the series, and a note that was deleted or a reminder that was turned off came back on every later day. Before the copy they stayed away.
+  - Not copying when the series moves was rejected: a value cleared for one day would then be gone from the whole series.
+  - The proposal reached open occurrences only. A test showed the same return through a day that was closed ahead and opened again (stored `done`, the values changed on the series' task,
+    opened, the occurrence before it completed), so the hook reaches every later occurrence. With that rule the test passed for both.
+- **sp-204c9996-c237-40a4-9e9b-395049ed5881.** The end of a one-day event over midnight belongs to the conversion and is now in the Task. The day of an edit of the following occurrences stays a
+  limit, although an ordinary edit can meet it: a weekly event at 18:00 in New York, moved in Prague from 00:00 to 23:00 of the same day, goes to the day before for the rest of the series, and this week's occurrence is gone.
+  - It takes a repeating event of another zone that no member's calendar holds any more, since a series of an account calendar or one bound to it refuses the split. The wrong day is shown after the save,
+    and a second edit sets it right.
+  - Sending the `date` alone is no repair. The split shifts the rule by the days of `to`, so `to` has to be a day of the event's zone, which the app learns only by reading the series first. The calendar's own
+    move of the following occurrences (`HttpCalendarRepository.rescheduleFollowing`, the same on `develop`) sends the shown day as `to` and has the defect without any change of the day.
+    A repair belongs in one place for both, most likely the server's split.
 
 ## Actor
 
