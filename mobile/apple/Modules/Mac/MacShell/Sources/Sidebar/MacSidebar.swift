@@ -4,7 +4,7 @@ import MacKit
 import SwiftUI
 
 /// The sidebar of a window: the account, the areas of the app, the projects as a tree and the collections, with the
-/// trash and the sync status at the bottom.
+/// trash and the sync status at the bottom. The shell gives it the glass it lies on.
 struct MacSidebar: View {
 
     // MARK: - Dependencies
@@ -51,13 +51,27 @@ struct MacSidebar: View {
                     collections
                 }
                 .padding(.horizontal, 8)
-                .padding(.bottom, 12)
+                .padding(.bottom, Self.fade)
             }
             .scrollIndicators(.never)
+            // The rows are gone a little before the footer, so that no rest of an icon looks like a line over it.
+            // An edge effect would draw a field of its own on the glass.
+            .mask {
+                VStack(spacing: 0) {
+                    Rectangle()
+                    LinearGradient(
+                        colors: [.black, .black.opacity(0.4), .black.opacity(0.1), .clear, .clear],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: Self.fade)
+                }
+            }
             footer
         }
         .frame(maxHeight: .infinity)
-        .background(MacColors.sidebar)
+        // A click beside the rows does not reach the page under the glass.
+        .contentShape(.rect)
+        .onTapGesture {}
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacShellIdentifiers.sidebar)
@@ -66,6 +80,8 @@ struct MacSidebar: View {
 
 // MARK: - Subviews
 private extension MacSidebar {
+
+    static var fade: CGFloat { 28 }
 
     var collapseButton: some View {
         Button(action: toggle) { Image(systemName: "sidebar.left") }
@@ -93,7 +109,6 @@ private extension MacSidebar {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .overlay(alignment: .top) { Rectangle().fill(MacColors.separator).frame(height: 1) }
     }
 }
 
@@ -180,18 +195,21 @@ struct MacSidebarItemRow: View {
 
     // MARK: - Body
     var body: some View {
+        let isSelected = item.destination.isPlace(of: window.current.destination)
         Button {
             window.open(item.destination, MacDisposition.requested ?? .current)
         } label: {
             HStack(spacing: 8) {
                 MacPageIconView(item.icon, size: 18)
-                Text(verbatim: item.title).font(MacTypography.body).lineLimit(1)
+                Text(verbatim: item.title)
+                    .font(MacTypography.body.weight(isSelected ? .semibold : .regular))
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 badge
             }
             .padding(.horizontal, 7)
             .frame(height: MacMetrics.rowHeight)
-            .macRow(isSelected: item.destination.isPlace(of: window.current.destination))
+            .macRow(isSelected: isSelected)
         }
         .buttonStyle(.plain)
         .help(item.title)

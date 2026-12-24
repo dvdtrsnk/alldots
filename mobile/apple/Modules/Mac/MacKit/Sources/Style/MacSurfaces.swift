@@ -16,6 +16,12 @@ extension View {
         modifier(MacChipModifier(tint: tint, isSelected: isSelected))
     }
 
+    /// The raised fill of what is chosen in a track inside glass, for a view that is no button, as a tab whose mouse is
+    /// an `NSView`. A button takes `.macSegment(isSelected:)`.
+    public func macRaised(_ isRaised: Bool, in shape: some InsettableShape = .capsule) -> some View {
+        background(isRaised ? MacColors.raised : .clear, in: shape).macEdge(isDrawn: isRaised, in: shape)
+    }
+
     /// The shadow of something opaque that floats or is dragged.
     public func macShadow(_ shadow: MacMetrics.Shadow) -> some View {
         self.shadow(

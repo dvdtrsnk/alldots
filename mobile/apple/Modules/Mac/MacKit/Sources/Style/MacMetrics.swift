@@ -4,7 +4,7 @@ import SwiftUI
 public enum MacMetrics {
 
     // MARK: - Window
-    public static let tabStripHeight: CGFloat = 38
+    public static let tabStripHeight: CGFloat = 42
     public static let pageHeaderHeight: CGFloat = 40
 
     // MARK: - Rows

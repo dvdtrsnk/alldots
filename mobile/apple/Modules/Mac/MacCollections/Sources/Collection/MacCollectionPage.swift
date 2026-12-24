@@ -123,9 +123,11 @@ private extension MacCollectionPage {
                         panels: $panels,
                         page: page
                     )
+                    .macKeepsClearOfBars()
                 }
             case .gallery: CollectionGalleryView(state: state, cursor: $cursor, page: page)
-            case .board: CollectionBoardView(state: state, dragState: dragState, page: page)
+            case .board:
+                CollectionBoardView(state: state, dragState: dragState, page: page).macKeepsClearOfBars()
             }
         }
     }

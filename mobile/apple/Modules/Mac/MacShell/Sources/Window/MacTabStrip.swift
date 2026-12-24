@@ -1,16 +1,15 @@
 import AppKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
-/// The top of the content: back and forward, the tabs and the button for a new one. What is left empty moves the
-/// window.
+/// The top of the window beside the sidebar: back and forward, the tabs and the button for a new one, each on glass
+/// over the page. What is left empty moves the window.
 struct MacTabStrip: View {
 
     // MARK: - Dependencies
     @ObservedObject var window: MacWindowModel
-    /// The space at the leading edge, for the window's buttons while the sidebar is hidden.
-    let inset: CGFloat
+    /// Whether the window's buttons stand at the leading edge, as they do while the sidebar is hidden.
+    let makesRoomForButtons: Bool
     let showSidebar: (() -> Void)?
 
     // MARK: - State
@@ -27,31 +26,26 @@ struct MacTabStrip: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 2) {
-            Color.clear.frame(width: inset, height: 1)
-            if let showSidebar {
-                Button(action: showSidebar) { Image(systemName: "sidebar.left") }
-                    .macHelp(Text("sidebar.show", bundle: .module))
-                    .accessibilityIdentifier(MacShellIdentifiers.sidebarToggle)
-            }
-            history
-            GeometryReader { proxy in
-                let layout = MacTabLayout(tabs: window.tabs, width: proxy.size.width - 32)
-                HStack(spacing: 2) {
-                    tabs(layout)
-                    Button { window.newTab() } label: { Image(systemName: "plus") }
-                        .macHelp(Text("tab.new", bundle: .module))
-                        .accessibilityIdentifier(MacShellIdentifiers.newTab)
-                    Spacer(minLength: 0)
+        GlassEffectContainer(spacing: 0) {
+            HStack(spacing: MacMetrics.Spacing.small) {
+                history
+                GeometryReader { proxy in
+                    let beside = MacMetrics.Glass.strip + MacMetrics.Spacing.small
+                    let layout = MacTabLayout(tabs: window.tabs, width: proxy.size.width - beside - Self.rim)
+                    HStack(spacing: MacMetrics.Spacing.small) {
+                        track(layout)
+                        newTab
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxHeight: .infinity)
                 }
-                .frame(maxHeight: .infinity)
             }
         }
         .buttonStyle(.macIcon)
-        .padding(.horizontal, 8)
+        .padding(.leading, makesRoomForButtons ? 80 : MacMetrics.Spacing.medium)
+        .padding(.trailing, MacMetrics.Spacing.medium)
         .frame(height: MacMetrics.tabStripHeight)
         .background { MacWindowDragArea() }
-        .background(MacColors.sidebar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacShellIdentifiers.tabStrip)
     }
@@ -60,8 +54,17 @@ struct MacTabStrip: View {
 // MARK: - Subviews
 private extension MacTabStrip {
 
+    /// Between the edge of the track and the tabs in it.
+    static var rim: CGFloat { 2 }
+
+    /// Back and forward, with the button that shows the hidden sidebar in front of them.
     var history: some View {
         HStack(spacing: 0) {
+            if let showSidebar {
+                Button(action: showSidebar) { Image(systemName: "sidebar.left") }
+                    .macHelp(Text("sidebar.show", bundle: .module))
+                    .accessibilityIdentifier(MacShellIdentifiers.sidebarToggle)
+            }
             Button { window.goBack() } label: { Image(systemName: "chevron.left") }
                 .disabled(!window.canGoBack)
                 .macHelp(Text("history.back", bundle: .module))
@@ -71,7 +74,28 @@ private extension MacTabStrip {
                 .macHelp(Text("history.forward", bundle: .module))
                 .accessibilityIdentifier(MacShellIdentifiers.forward)
         }
-        .padding(.trailing, 4)
+        .padding(.horizontal, Self.rim)
+        .frame(height: MacMetrics.Glass.strip)
+        .macGlass(.control)
+    }
+
+    var newTab: some View {
+        Button { window.newTab() } label: { Image(systemName: "plus") }
+            .macHelp(Text("tab.new", bundle: .module))
+            .accessibilityIdentifier(MacShellIdentifiers.newTab)
+            .frame(width: MacMetrics.Glass.strip, height: MacMetrics.Glass.strip)
+            .macGlass(.control, in: .circle)
+    }
+
+    /// The tabs on one piece of glass, which stays in place while they scroll in it. Each has its gap behind it, so the
+    /// last one keeps its distance from the end of the glass by itself.
+    func track(_ layout: MacTabLayout) -> some View {
+        tabs(layout)
+            .padding(.leading, Self.rim)
+            .frame(height: MacMetrics.Glass.strip)
+            .background(Color.primary.opacity(MacMetrics.Fill.hover))
+            .clipShape(.capsule)
+            .macGlass(.control)
     }
 
     func tabs(_ layout: MacTabLayout) -> some View {
@@ -81,7 +105,7 @@ private extension MacTabStrip {
                     item(tab, index: index, layout: layout)
                 }
             }
-            .frame(width: layout.total, height: MacMetrics.tabStripHeight, alignment: .leading)
+            .frame(width: layout.total, height: MacMetrics.Glass.strip, alignment: .leading)
         }
         .scrollIndicators(.never)
         .scrollDisabled(layout.total <= layout.visible)
@@ -167,7 +191,7 @@ struct MacTabLayout {
     func index(at point: CGFloat) -> Int { (0..<count).last { offset(of: $0) <= point } ?? 0 }
 }
 
-/// One tab: its icon and title, a button that closes it under the pointer, and the active one raised to the page.
+/// One tab: its icon and title, a button that closes it under the pointer, and the active one raised out of the track.
 private struct MacTabItem: View {
 
     // MARK: - Dependencies
@@ -202,11 +226,12 @@ private struct MacTabItem: View {
             if showsClose { Color.clear.frame(width: 16) }
         }
         .padding(.horizontal, 9)
-        .frame(width: width, height: 28)
-        .background { shape }
+        .frame(width: width, height: 26)
+        .background(Color.primary.opacity(isLit ? MacMetrics.Fill.hover : 0), in: .capsule)
+        .macRaised(isActive)
         .overlay { mouse }
         .overlay(alignment: showsOnlyClose ? .center : .trailing) { if showsClose { close } }
-        .frame(height: MacMetrics.tabStripHeight)
+        .frame(height: MacMetrics.Glass.strip)
         .onHover { isHovering = $0 }
         .help(context.displayTitle)
         .accessibilityElement(children: .contain)
@@ -218,22 +243,12 @@ private extension MacTabItem {
 
     var isActive: Bool { window.activeTabId == tab.id }
 
+    var isLit: Bool { isHovering && !isActive }
+
     var showsClose: Bool { isHovering && !tab.isPinned && (width >= 70 || isActive) }
 
     /// A tab too narrow for both shows the button in place of the icon.
     var showsOnlyClose: Bool { showsClose && width < 70 }
-
-    var shape: some View {
-        RoundedRectangle(cornerRadius: 7)
-            .fill(isActive ? Self.raised : Color.primary.opacity(isHovering ? MacMetrics.Fill.hover : 0))
-            .shadow(color: .black.opacity(isActive ? 0.12 : 0), radius: 1.5, y: 0.5)
-            .overlay {
-                RoundedRectangle(cornerRadius: 7)
-                    .strokeBorder(Color.primary.opacity(isActive ? 0.07 : 0), lineWidth: 0.5)
-            }
-    }
-
-    static var raised: Color { Color(light: 0xFFFFFF, dark: 0x26272B) }
 
     var close: some View {
         Button { window.close(tab.id) } label: {

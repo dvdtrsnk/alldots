@@ -86,7 +86,6 @@ extension CollectionTableView {
             }
             .clipped()
             .overlay(alignment: .bottom) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
-            .overlay(alignment: .top) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
     }
 
     func scroll(_ lines: [TableLine], rows: [TableRow], columns: [TableColumn]) -> some View {

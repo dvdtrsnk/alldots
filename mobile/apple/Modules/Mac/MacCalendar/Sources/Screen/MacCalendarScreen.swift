@@ -41,7 +41,12 @@ struct MacCalendarScreen: View {
     // MARK: - Body
     var body: some View {
         content
-            .macPage(title: String(localized: "calendar.title", bundle: .module), icon: nil) { headerActions }
+            .macPage(
+                title: String(localized: "calendar.title", bundle: .module),
+                status: { cutItem },
+                actions: { headerActions },
+                menu: { EmptyView() }
+            )
             .macCommands(commands)
             .macSempSubject(board.selectedItem?.sempTarget)
             .onMacKeyDown { press in
@@ -91,7 +96,7 @@ private extension MacCalendarScreen {
         switch board.state.phase {
         case .loading: MacStatusView(.loading)
         case .failure(let failure): MacStatusView(.failure(failure) { board.send(.navigation(.retry)) })
-        case .content: columns
+        case .content: columns.macKeepsClearOfBars()
         }
     }
 
@@ -209,17 +214,19 @@ private extension MacCalendarScreen {
 // MARK: - Header
 private extension MacCalendarScreen {
 
+    /// The item that was cut and waits to be pasted.
+    @ViewBuilder var cutItem: some View {
+        if let clipboard = board.state.clipboard, clipboard.mode == .cut {
+            Text(verbatim: CalendarItem.words("calendar.clipboard.cut", clipboard.title))
+                .font(MacTypography.caption)
+                .lineLimit(1)
+                .frame(maxWidth: 240)
+                .accessibilityIdentifier(MacCalendarIdentifiers.clipboard)
+        }
+    }
+
     var headerActions: some View {
         HStack(spacing: 2) {
-            if let clipboard = board.state.clipboard, clipboard.mode == .cut {
-                Text(verbatim: CalendarItem.words("calendar.clipboard.cut", clipboard.title))
-                    .font(MacTypography.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: 240)
-                    .padding(.trailing, 6)
-                    .accessibilityIdentifier(MacCalendarIdentifiers.clipboard)
-            }
             Button { togglePanel() } label: { Image(systemName: "sidebar.squares.left") }
                 .macHelp(Text("calendar.calendars", bundle: .module))
                 .accessibilityIdentifier(MacCalendarIdentifiers.panelToggle)

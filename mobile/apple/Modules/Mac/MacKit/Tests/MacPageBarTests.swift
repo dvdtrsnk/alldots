@@ -68,6 +68,28 @@ final class MacPageBarTests: XCTestCase {
         XCTAssertEqual(clicked, ["top", "bottom", "content"])
     }
 
+    func testAFoldedPathHasNoBorderAroundItsMenu() async throws {
+        let crumbs = ["One step", "Another step", "A third step"].map { MacCrumb($0) }
+        let page = Color.white.macPage(title: "A title long enough", breadcrumb: crumbs).background(.white)
+        let view = ShownView(page.environment(\.colorScheme, .light), size: CGSize(width: 240, height: 200))
+        shown = view
+        try await Task.sleep(for: .milliseconds(300))
+
+        let picture = try XCTUnwrap(view.host.bitmapImageRepForCachingDisplay(in: view.host.bounds))
+        view.host.cacheDisplay(in: view.host.bounds, to: picture)
+        let scale = CGFloat(picture.pixelsWide) / view.host.bounds.width
+        let middle = MacMetrics.pageHeaderHeight / 2
+        func isPainted(from top: CGFloat, to bottom: CGFloat) -> Bool {
+            (Int(top * scale)..<Int(bottom * scale)).contains { row in
+                (0..<picture.pixelsWide).contains { column in
+                    (picture.colorAt(x: column, y: row)?.usingColorSpace(.genericGray)?.whiteComponent ?? 1) < 0.99
+                }
+            }
+        }
+        XCTAssertTrue(isPainted(from: middle - 6, to: middle + 6), "the path shows")
+        XCTAssertFalse(isPainted(from: middle - 11, to: middle - 8), "nothing is drawn above its line of text")
+    }
+
     private func bar(_ name: String) -> some View {
         HStack(spacing: 0) {
             Button { self.clicked.append(name) } label: { Color.gray.frame(width: 40, height: 40) }

@@ -62,12 +62,14 @@ private extension MacStatusView {
             notice(symbol: symbol, title: title, detail: message) {
                 if let action {
                     Button { action.run() } label: { action.title }
+                        .buttonStyle(.macOutline())
                         .accessibilityIdentifier(MacKitIdentifiers.emptyAction)
                 }
             }
         case .failure(let failure, let retry):
             notice(symbol: "exclamationmark.triangle", title: Text(verbatim: failure.macMessage), detail: nil) {
                 Button { retry() } label: { Text("state.retry", bundle: .module) }
+                    .buttonStyle(.macOutline())
                     .accessibilityIdentifier(MacKitIdentifiers.retry)
             }
         }
