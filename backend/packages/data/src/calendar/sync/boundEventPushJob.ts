@@ -46,7 +46,15 @@ import {
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
-import { boundEventFields, deletedVersionOf, notifyOverwritten, tellCancelledChange } from "./boundEventOverwritten.js";
+import { applyBoundChangeWithMove } from "./boundEventMove.js";
+import {
+  boundEventFields,
+  deletedVersionOf,
+  notifyOverwritten,
+  overwrittenVersionOf,
+  tellCancelledChange,
+  settleDeletedChanges,
+} from "./boundEventOverwritten.js";
 import { markSentDay, planDayPush, pushDay, type DayPlan } from "./boundEventDayPush.js";
 import {
   adapterFor,
@@ -73,7 +81,8 @@ import {
   restoresDay,
 } from "./boundEventPushStore.js";
 import { enqueueCalendarAccountSync, enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
-import { failureRecordOf, recordCalendarAccountFailure, syncWindow } from "./calendarAccountSyncJob.js";
+import { failureRecordOf, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
+import { syncWindow } from "./calendarSyncPass.js";
 import {
   deleteBoundEventRemoteStates,
   deleteBoundEventRemoteStatesOfSeries,
@@ -622,8 +631,8 @@ async function waitForSync(
  * member is told when that lost their change. An exception set back to its series keeps a change the member made since
  * the push read it for that change's own push. The changes a cancelled series or single Event loses, this push's own
  * included, were left to their queued pushes with the cancellation (`recordBoundEventPushCancelled`): those tell them
- * when this one does not get there, and settle them. A change of an Event whose source moved to the member's other copy
- * is dropped.
+ * when this one does not get there, and settle them. When the source moved to the member's other copy, the space's
+ * transaction left the waiting changes, this push's own included, to pushes for that copy's calendar (`carryOverMove`).
  */
 async function takeRemoteDeletion(
   context: PushContext,
@@ -631,7 +640,7 @@ async function takeRemoteDeletion(
 ): Promise<CalendarEventPushResult> {
   const { state } = plan;
   const overwritten = lostEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), plan.fields);
-  const applied = await applyBoundChangeInSpace(
+  const applied = await applyBoundChangeWithMove(
     context.pool,
     { kind: "cancel", live: { row: deleted, binding: sourceBindingOf(context) }, isReset },
     { mergeOfRevision: context.revision },
@@ -644,7 +653,7 @@ async function takeRemoteDeletion(
   const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
-      for (const event of lost) await tellCancelledChange(client, calendar, event);
+      if (applied.kind === "applied") await settleDeletedChanges(client, calendar, applied);
       await deleteBoundEventRemoteStatesOfSeries(client, deleted.calendarItemId, deleted.remoteId);
       if (!isWhole && overwritten.length > 0 && reset !== "earlier") {
         await notifyOverwritten(client, calendar, context.eventItemId, plan.fields.name, deletedVersionOf(state));
@@ -694,7 +703,7 @@ async function takeRemoteVersion(
       });
       if (merge.overwritten.length > 0) {
         const calendar = calendarOf(plan.ids, endpoint, context.spaceId);
-        const version = `overwritten:${remote.etag ?? ""}`;
+        const version = overwrittenVersionOf(remote);
         await notifyOverwritten(client, calendar, context.eventItemId, merge.fields.name, version);
       }
     });

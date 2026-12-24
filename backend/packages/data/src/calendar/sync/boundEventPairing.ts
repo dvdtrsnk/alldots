@@ -13,6 +13,7 @@ import { withTransaction } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import type { RemoteEvent } from "./adapter.js";
+import { listWaitingDayTrashes, type WaitingDayTrash } from "./boundEventPushStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 
 /** A UID to look up, with the starts its remote series overrides, which pair with the series' occurrence items. */
@@ -27,6 +28,8 @@ export interface SpaceEventMatch {
   eventId: string;
   /** The occurrence item of the series that replaces each requested start; a start with no item is absent. */
   occurrences: ReadonlyMap<string, string>;
+  /** The trashed days of the series whose trash waits for its push; none are read without a requested start. */
+  trashedDays: ReadonlyMap<string, WaitingDayTrash>;
 }
 
 const uidRow = z.object({ id: z.uuid(), uid: z.string() });
@@ -96,7 +99,9 @@ async function readMatches(
       recurrenceIds.length === 0
         ? new Map<string, string>()
         : await listSeriesOccurrences(client, events.id, row.id, recurrenceIds);
-    matches.set(row.uid, { spaceId, eventId: row.id, occurrences });
+    const trashedDays =
+      recurrenceIds.length === 0 ? new Map<string, WaitingDayTrash>() : await listWaitingDayTrashes(client, row.id);
+    matches.set(row.uid, { spaceId, eventId: row.id, occurrences, trashedDays });
   }
   return matches;
 }

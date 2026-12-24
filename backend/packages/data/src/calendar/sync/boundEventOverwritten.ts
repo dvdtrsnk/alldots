@@ -23,6 +23,7 @@ import {
 import type { RemoteEventFields } from "./adapter.js";
 import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
 import {
+  getAccountOfCalendar,
   getBoundEventRemoteStateOfSpaceEvent,
   type BoundRemoteEvent,
   type CalendarSyncIds,
@@ -40,6 +41,16 @@ export interface PushedSpaceEvent {
   spaceZone: string;
   /** Whether the change is the restore of a day of its series. */
   restoresDay: boolean;
+}
+
+/** A change of a space Event a field of which another version of the member's event replaced. */
+export interface OverwrittenChange {
+  /** The calendar that holds the version. */
+  calendarItemId: string;
+  eventItemId: string;
+  name: string | null;
+  /** The version, as `overwrittenVersionOf` names it. */
+  version: string;
 }
 
 /** The calendar of the source's member that a change was for. */
@@ -78,15 +89,20 @@ function assignBaseField(fields: RemoteEventFields, base: RemoteEventFields, key
 }
 
 /**
- * The original start of an occurrence item in the series the calendar holds as `state`: the item's own day at the time
- * that series starts, else the start the item names.
+ * The original start of an occurrence item in the series the calendar holds as `state`: its day at the time that series
+ * starts. The start the item names can be that of the series in the calendar that was the source before.
  */
 export function boundStartOf(occurrence: Record<string, unknown>, state: BoundRemoteEvent): LocalStart | null {
-  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
-  if (isCalendarDate(day)) {
-    return formatLocalStart({ date: day, time: textOf(snapshotFields(state.baseSnapshot).timeFrom) });
-  }
-  return textOf(occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+  const start = textOf(occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] ?? (start === null ? null : dayOfStart(start));
+  if (!isCalendarDate(day)) return null;
+  return formatLocalStart({ date: day, time: textOf(snapshotFields(state.baseSnapshot).timeFrom) });
+}
+
+/** What the series with `fields` gives `day`. */
+export function seriesFieldsOnDay(fields: RemoteEventFields, day: string): RemoteEventFields {
+  const endDate = copiedEndDate({ ...fields }, day, undefined) ?? null;
+  return { ...fields, date: day, endDate, recurrenceRule: null, exceptionDates: null };
 }
 
 /** One day of a series as the member's calendar should have it, and as it is there without a change of the day. */
@@ -105,14 +121,7 @@ export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent)
   const start = boundStartOf(item.properties, state);
   if (series === null || start === null) return null;
   const day = dayOfStart(start);
-  const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
-  const onDay: RemoteEventFields = {
-    ...base,
-    date: day,
-    endDate: copiedEndDate({ ...base }, day, undefined) ?? null,
-    recurrenceRule: null,
-    exceptionDates: null,
-  };
+  const onDay = seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day);
   const given: Record<string, unknown> = {
     ...series.properties,
     date: day,
@@ -127,6 +136,11 @@ export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent)
   const unchanged = boundEventFields({ ...event, item: { ...item, properties: given } }, dayState);
   if (fields === null || unchanged === null) return null;
   return { fields: { ...fields, recurrenceId: start }, unchanged: { ...unchanged, recurrenceId: start } };
+}
+
+/** Names the provider's version that won over a change. */
+export function overwrittenVersionOf({ etag }: { etag: string | null }): string {
+  return `overwritten:${etag ?? ""}`;
 }
 
 /** Names the provider's version that deleted a change, so that the push and the pass tell its loss once. */
@@ -161,6 +175,24 @@ export async function tellCancelledChange(
     await notifyOverwritten(client, calendar, item.id, fields.name, deletedVersionOf(state));
   }
   return lost;
+}
+
+/**
+ * Tells what the deletion of a bound event in `calendar` took of the waiting changes: the `lost` ones, before the
+ * calendar's states are deleted, and those of which the version in the member's other calendar replaced a field.
+ */
+export async function settleDeletedChanges(
+  client: PoolClient,
+  calendar: OverwritingCalendar,
+  { lost = [], overwritten = [] }: { lost?: readonly PushedSpaceEvent[]; overwritten?: readonly OverwrittenChange[] },
+): Promise<void> {
+  for (const event of lost) await tellCancelledChange(client, calendar, event);
+  for (const { calendarItemId, eventItemId, name, version } of overwritten) {
+    // The other calendar may be of another account of the member.
+    const accountItemId = await getAccountOfCalendar(client, calendar.ids, calendarItemId);
+    if (accountItemId === null) continue;
+    await notifyOverwritten(client, { ...calendar, calendarItemId, accountItemId }, eventItemId, name, version);
+  }
 }
 
 /** Tells the binding member, in their personal tenant, that the provider's value replaced their change. */

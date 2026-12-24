@@ -170,12 +170,18 @@ Reference implementation: project agent guidance drift
   member does not write over a pending intent of the Event's active source binding (checked under the Event's row lock):
   the source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the
   push, which merges the provider's change in, the pass of an observer that may write stores its state and queues it.
-  The exception is a
+  There are two exceptions. A
   pass that cancels the Event: the transaction that cancels it marks the intent and queues its push, and the change is
   told in the member's transaction that deletes the states, by the pass or, when that ended before, by the push or the
-  next pass. With no intent pending, the source's pass reads the stored state of the event again while it holds that
-  row, in a short transaction of the member's tenant that waits for no lock, and writes nothing when a push stored
-  another version since the pass was prepared. The push writes its own merge only while its revision is current. Every
+  next pass. And a pass, or a push, that moves the source to the member's other copy: the transaction of the space that
+  moves it reads both copies' states in a short transaction of the member's tenant that waits for no lock, writes what
+  the member changed, merged with the intents that wait, and records these under the new binding with their pushes. When
+  an Event rule refuses values of that copy, the transaction rolls back, short transactions of the member's tenant leave
+  those versions to the merge of a later push, and the move is made again without them. It
+  holds the new binding's row, for which the step that stores an observer's change waits, and which then stores nothing
+  and leaves the change to the next pass (`data/calendar/sync/boundEventMove.ts`). With no intent pending, the source's
+  pass reads the stored state of the event again while it holds the Event's row, in a short transaction of the member's
+  tenant that waits for no lock, and writes nothing when a push stored another version since the pass was prepared. The push writes its own merge only while its revision is current. Every
   applied pass queues again the intents that waited for the member's account or for the pass itself. In the same
   transaction it notes that it was applied on each waiting day of a series that waited since before the pass read the
   calendars and whose series has no pending intent of its own. Two kinds of push wait for the pass itself. The push of a

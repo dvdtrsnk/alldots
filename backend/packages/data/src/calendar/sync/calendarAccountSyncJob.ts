@@ -1,7 +1,6 @@
 // One calendar sync pass of an internet account: read the account and its tracked calendars, decrypt the credential,
 // fetch through the adapter of its sync mode with no transaction open, then apply in bounded transactions.
 import { randomInt, randomUUID } from "node:crypto";
-import { DateTime } from "luxon";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { getTenantUserId } from "../../auth/usersStore.js";
@@ -48,7 +47,7 @@ import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calenda
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { parseCalendarChanges, parseRemoteCalendars, parseRemoteEvent } from "./calendarSyncSchemas.js";
 import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResult } from "./calendarSyncApply.js";
-import type { FetchedCalendar } from "./calendarSyncPass.js";
+import { syncWindow, type FetchedCalendar } from "./calendarSyncPass.js";
 import { snapshotFields } from "./remoteEventPatch.js";
 import {
   listBoundEventRemoteStates,
@@ -80,12 +79,6 @@ const MAX_UNLISTED_EVENT_READS = 100;
 export const MANUAL_CALENDAR_SYNC_DEBOUNCE_SECONDS = 15;
 
 const payloadSchema = z.strictObject({ accountItemId: z.uuid() });
-
-/** The first sync's days: one year back to two years ahead of today in the tenant's zone. */
-export function syncWindow(zone: string, at: Date): CalendarSyncWindow {
-  const today = DateTime.fromJSDate(at, { zone }).startOf("day");
-  return { start: today.minus({ years: 1 }).toISODate() ?? "", end: today.plus({ years: 2 }).toISODate() ?? "" };
-}
 
 export interface FailureRecord {
   status: CalendarSyncFailureStatus;
