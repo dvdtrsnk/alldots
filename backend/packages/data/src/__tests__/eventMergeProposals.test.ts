@@ -85,7 +85,14 @@ async function newPerson(): Promise<Person> {
 
 const meeting = (
   remoteId: string,
-  fields: { name?: string; date?: string; timeFrom?: string | null; timeTo?: string | null } = {},
+  fields: {
+    name?: string;
+    date?: string;
+    timeFrom?: string | null;
+    timeTo?: string | null;
+    recurrenceRule?: string | null;
+    alertMinutes?: number;
+  } = {},
   extra = {},
 ) =>
   remoteEvent(
@@ -381,6 +388,119 @@ describe("proposing a merge at the sync", () => {
       expect.objectContaining({ event_item_id: await personalEventId(world.b, "weekly-b"), space_event_id: seriesId }),
     ]);
   });
+});
+
+/** A rule of `DAY`, a Thursday. */
+const WEEKLY = "FREQ=WEEKLY;BYDAY=TH";
+const ONE_REPEATS = [
+  { what: "a personal series and a single space event", personal: WEEKLY, space: null },
+  { what: "a personal single event and a space series", personal: null, space: WEEKLY },
+];
+const TRIGGERS = [{ trigger: "sync" as const }, { trigger: "pairing job" as const }];
+
+/**
+ * `a` attached `class` and `b` has `class-b` with the same name, first day and start, each with its rule. `b`'s copy came
+ * after the attach (the sync looks for a match) or before it (the pairing job does).
+ */
+async function worldOfClasses(input: {
+  personal: string | null;
+  space: string | null;
+  trigger: "sync" | "pairing job";
+  icalUid?: string;
+  changeSpaceEvent?: (world: World, eventId: string) => Promise<unknown>;
+}) {
+  const world = await newWorld();
+  world.a.fake.putEvent("work", meeting("class", { name: "Class", recurrenceRule: input.space }));
+  await pass(world.a);
+  world.b.fake.putEvent(
+    "work",
+    meeting(
+      "class-b",
+      { name: "Class", recurrenceRule: input.personal },
+      input.icalUid === undefined ? {} : { icalUid: input.icalUid },
+    ),
+  );
+  if (input.trigger === "pairing job") await pass(world.b);
+  const eventId = await attach(world, "class");
+  await input.changeSpaceEvent?.(world, eventId);
+  if (input.trigger === "sync") await pass(world.b);
+  else await runPairing(world, { eventId });
+  return { world, eventId };
+}
+
+/** The source member edits the rule in the app, which stores it as `recurrence` in place of the provider's rule. */
+const editRule = (world: World, eventId: string) =>
+  runInSpace(world.space, { userId: world.a.userId, role: "editor" }, async () => {
+    const events = await withTransaction(pool, (client) => getDatabaseByModuleId(client, EVENTS_MODULE_ID));
+    return createChokePoint(pool).updateItem(
+      {
+        databaseId: events?.id ?? "",
+        itemId: eventId,
+        propertiesPatch: { recurrence: { kind: "weekdays", days: ["mon", "thu"] } },
+      },
+      world.a.userId,
+      world.a.userId,
+      { writerKind: "user" },
+    );
+  });
+
+describe("look-alikes of which one or both repeat", () => {
+  const cases = ONE_REPEATS.flatMap((pair) => TRIGGERS.map((trigger) => ({ ...pair, ...trigger })));
+
+  it.each(cases)("proposes nothing for $what at the $trigger", async ({ personal, space, trigger }) => {
+    const { world, eventId } = await worldOfClasses({ personal, space, trigger });
+
+    expect(await personalEventCount(world.b, "Class")).toBe(1);
+    expect(await proposalsOf(world.b)).toEqual([]);
+    expect(await mergeNotificationsOf(world.b)).toEqual([]);
+    expect((await bindingsOf(world, eventId)).map(({ who }) => who)).toEqual(["a"]);
+  });
+
+  it.each(cases)("pairs $what with one UID at the $trigger", async ({ personal, space, trigger }) => {
+    const { world, eventId } = await worldOfClasses({
+      personal,
+      space,
+      trigger,
+      icalUid: "class@provider.example",
+    });
+
+    expect(await bindingsOf(world, eventId)).toEqual([
+      { who: "a", role: "sourceOfTruth", state: "active" },
+      { who: "b", role: "observer", state: "active" },
+    ]);
+    expect(await boundRemoteIds(world.b)).toEqual(["class-b"]);
+    expect(await personalEventCount(world.b, "Class")).toBe(0);
+    expect(await proposalsOf(world.b)).toEqual([]);
+  });
+
+  it.each(TRIGGERS)(
+    "proposes at the $trigger a series with a provider's rule for a space series with a rule of the app, and accepts",
+    async ({ trigger }) => {
+      const { world, eventId } = await worldOfClasses({
+        personal: "FREQ=DAILY",
+        space: WEEKLY,
+        trigger,
+        changeSpaceEvent: editRule,
+      });
+      const { properties } = await spaceItem(eventId);
+      expect(properties.recurrence).toEqual({ kind: "weekdays", days: ["mon", "thu"] });
+      expect(properties.recurrenceRule ?? null).toBeNull();
+
+      const [proposal, ...others] = await proposalsOf(world.b);
+      expect(others).toEqual([]);
+      expect(proposal).toMatchObject({
+        event_item_id: await personalEventId(world.b, "class-b"),
+        space_event_id: eventId,
+        state: "open",
+      });
+      expect(await acceptMergeProposal(pool, world.b.userId, proposal?.id ?? "")).toEqual({
+        spaceId: world.space,
+        eventId,
+      });
+      expect(await boundRemoteIds(world.b)).toEqual(["class-b"]);
+      expect(await personalEventCount(world.b, "Class")).toBe(0);
+    },
+  );
 });
 
 describe("the proposal job", () => {
@@ -781,6 +901,70 @@ describe("listing, accepting and dismissing a proposal", () => {
     },
   );
 
+  /** What an accept can change: the person's Events and their remote states, and the bindings and values in the space. */
+  async function stateOf(world: World, eventId: string) {
+    const events = await admin.query(
+      `SELECT i.id, i.version, i.deleted_at, i.properties FROM items i JOIN databases d ON d.id = i.database_id
+        WHERE i.tenant_id = $1 AND d.owner_module_id = $2 ORDER BY i.id`,
+      [world.b.tenantId, EVENTS_MODULE_ID],
+    );
+    const states = await admin.query("SELECT * FROM event_remote_state WHERE tenant_id = $1 ORDER BY event_item_id", [
+      world.b.tenantId,
+    ]);
+    const values = await admin.query("SELECT * FROM member_property_values WHERE tenant_id = $1 AND user_id = $2", [
+      world.space,
+      world.b.userId,
+    ]);
+    return {
+      events: events.rows,
+      states: states.rows,
+      values: values.rows,
+      bindings: await bindingsOf(world, eventId),
+      bound: await boundRemoteIds(world.b),
+      proposals: await proposalsOf(world.b),
+      notifications: await mergeNotificationsOf(world.b),
+    };
+  }
+
+  it.each([
+    { what: "the space event became a series", side: "a" as const, from: null, to: WEEKLY },
+    { what: "the space event stopped being a series", side: "a" as const, from: WEEKLY, to: null },
+    { what: "the personal event became a series", side: "b" as const, from: null, to: WEEKLY },
+    { what: "the personal event stopped being a series", side: "b" as const, from: WEEKLY, to: null },
+  ])("refuses to accept once $what, changes nothing and keeps the proposal", async ({ side, from, to }) => {
+    const world = await newWorld();
+    const remotes = { a: "class", b: "class-b" };
+    // The alert would become the member's own value in the space.
+    const put = (who: "a" | "b", recurrenceRule: string | null) =>
+      world[who].fake.putEvent("work", meeting(remotes[who], { name: "Class", recurrenceRule, alertMinutes: 15 }));
+    put("a", from);
+    await pass(world.a);
+    const eventId = await attach(world, "class");
+    put("b", from);
+    await pass(world.b);
+    const personalId = await personalEventId(world.b, "class-b");
+    // A stored day of the personal series, which an accept removes with it.
+    if (side === "a" && from !== null) {
+      await runInTenant(world.b.tenantId, () => openSeriesDay(pool, personalId, "2026-12-17", world.b.userId));
+    }
+    put(side, to);
+    await pass(world[side]);
+    const changed = await spaceItem(side === "a" ? eventId : personalId);
+    expect(changed.properties.recurrenceRule ?? null).toBe(to);
+    const before = await stateOf(world, eventId);
+    expect(before.proposals).toMatchObject([{ event_item_id: personalId, space_event_id: eventId, state: "open" }]);
+    expect(before.values).toEqual([]);
+
+    await expect(acceptMergeProposal(pool, world.b.userId, before.proposals[0]?.id ?? "")).rejects.toMatchObject({
+      status: 409,
+      code: "event_not_mergeable",
+      details: { reason: "notPairable" },
+    });
+
+    expect(await stateOf(world, eventId)).toEqual(before);
+    expect(await listMergeProposals(pool, world.b.userId, personalId)).toHaveLength(1);
+  });
+
   it("refuses to accept a copy with a transcript edge, and changes nothing", async () => {
     const { world, eventId, proposal, personalId } = await worldWithProposal();
     await inTenant(world.b.tenantId, async (client) => {
@@ -969,6 +1153,30 @@ describe("listing, accepting and dismissing a proposal", () => {
 
     expect((await proposalsOf(world.b)).map((row) => row.state)).toEqual(["dismissed"]);
     expect(await bindingsOf(world, eventId)).toHaveLength(1);
+    expect(await personalEventCount(world.b, "Lunch")).toBe(1);
+  });
+
+  it("answers 409 when the personal event becomes a series while the accept waits to pair, and pairs nothing", async () => {
+    const { world, eventId, proposal, personalId } = await worldWithProposal();
+    const held = await holdCalendars(world.b);
+
+    const accepting = outcomeOf(acceptMergeProposal(pool, world.b.userId, proposal.id));
+    try {
+      await waitForBackendBlockedBy(admin, held.pid);
+      // Raw SQL: a sync pass, which brings the rule in production, waits for the held calendars too.
+      await admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [
+        personalId,
+        JSON.stringify({ recurrenceRule: WEEKLY }),
+      ]);
+    } finally {
+      held.release();
+    }
+    await held.done;
+
+    expect(await accepting).toMatchObject({ code: "event_not_mergeable", details: { reason: "notPairable" } });
+    expect(await proposalsOf(world.b)).toEqual([proposal]);
+    expect(await bindingsOf(world, eventId)).toHaveLength(1);
+    expect(await boundRemoteIds(world.b)).toEqual([]);
     expect(await personalEventCount(world.b, "Lunch")).toBe(1);
   });
 

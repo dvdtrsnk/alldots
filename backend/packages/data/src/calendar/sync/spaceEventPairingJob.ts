@@ -61,6 +61,7 @@ import {
 } from "../calendarBindingStore.js";
 import { removePersonalItems, settleSpaceEventAttach } from "../calendarBinding.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { isEventSeriesRow } from "../eventSeries.js";
 import { hasWaitingInvitationReply } from "../invitationReplyJob.js";
 import { takeOverSpaceEventSource } from "../calendarSourceTakeover.js";
 import { proposeMergesOfSpaceEvent } from "../eventMergeProposals.js";
@@ -102,6 +103,8 @@ export interface SpaceEventTarget {
   name: string | null;
   date: string | null;
   timeFrom: string | null;
+  /** It is a series master, with either kind of rule. */
+  repeats: boolean;
   /** The live occurrence items of its series, by `recurrenceId`. */
   occurrences: ReadonlyMap<string, string>;
 }
@@ -187,6 +190,7 @@ async function readSpaceEvent(client: PoolClient, eventId: string): Promise<Spac
     name: textOf(item.properties.name),
     date: textOf(item.properties.date),
     timeFrom: textOf(item.properties.timeFrom),
+    repeats: isEventSeriesRow(item.properties),
     occurrences: await listSeriesOccurrences(client, events.id, eventId, null),
   };
 }

@@ -1,14 +1,16 @@
 // `event_merge_proposals`: a personal Event of an account calendar that looks like a live Event of one of the member's
-// spaces (the same name, date and start time) but has another UID gets an `open` proposal and a notification in the
-// member's personal tenant. Nothing merges on its own: the member accepts the proposal (`eventMergeProposalAccept.ts`),
-// which removes the row with the personal Event, or dismisses it here, which keeps the row so the pair is not proposed
-// again. This module is the table's only writer.
+// spaces (the same name, date and start time, and both repeat or neither does) but has another UID gets an `open`
+// proposal and a notification in the member's personal tenant. Nothing merges on its own: the member accepts the proposal
+// (`eventMergeProposalAccept.ts`), which removes the row with the personal Event, or dismisses it here, which keeps the
+// row so the pair is not proposed again. This module is the table's only writer.
 //
 // Two triggers look for a match, each with no transaction open: the task `calendarMergeProposals`
 // (`calendarMergeProposalsJob.ts`), queued by the calendar sync for the personal Events a batch created, and the pairing
 // job of a space Event, for the member's personal Events. A personal Event in a calendar through which the member already
 // follows the space Event cannot be merged (`sync/spaceEventPairingJob.ts`), so it is not proposed.
 // Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as stored.
+// The `date` of a series is its first day, so without the last condition a series would look like a single Event of that
+// day. The rules of two series are not compared.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
@@ -22,6 +24,7 @@ import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../tenancy
 import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { listActiveMemberBindings, memberBindingKey, type MemberBindingKey } from "./calendarBindingStore.js";
+import { isEventSeriesRow } from "./eventSeries.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { getEventRemoteState } from "./sync/calendarSyncStore.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "./syncedEventKeys.js";
@@ -29,11 +32,13 @@ import { EVENT_CANCELLED_PROPERTY_KEY } from "./syncedEventKeys.js";
 export const MERGE_PROPOSAL_SOURCE_TABLE = "event_merge_proposals";
 const NAME_MAX_CHARACTERS = 120;
 
-/** What identifies an Event as the same occasion: its name, day and start time. */
+/** What identifies an Event as the same occasion: its name, day and start time, and whether it repeats. */
 interface EventSlot {
   name: string | null;
   date: string | null;
   timeFrom: string | null;
+  /** It is the row of a series, with either kind of rule. */
+  repeats: boolean;
 }
 
 /** A personal Event of an account calendar with the UID its provider gave it. */
@@ -59,6 +64,7 @@ const slotRow = z.object({
   date: z.string().nullable(),
   time_from: z.string().nullable(),
   uid: z.string().nullable(),
+  properties: z.record(z.string(), z.unknown()),
 });
 const personalSlotRow = slotRow.extend({ calendar_item_id: z.uuid() });
 
@@ -75,6 +81,7 @@ function looksAlike(personal: PersonalEventSlot, space: EventSlot & { uid: strin
     personal.date !== null &&
     personal.date === space.date &&
     personal.timeFrom === space.timeFrom &&
+    personal.repeats === space.repeats &&
     (personal.uid === null || personal.uid !== space.uid)
   );
 }
@@ -82,7 +89,7 @@ function looksAlike(personal: PersonalEventSlot, space: EventSlot & { uid: strin
 /** A series master or single Event the sync created in an account calendar: it has a remote state and is no exception. */
 const PERSONAL_SLOT_SELECT = `SELECT i.id, i.properties->>'name' AS name, i.properties->>'date' AS date,
          NULLIF(i.properties->>'timeFrom', '') AS time_from, s.base_snapshot->>'icalUid' AS uid,
-         s.calendar_item_id
+         s.calendar_item_id, i.properties
     FROM items i
     JOIN event_remote_state s ON s.tenant_id = i.tenant_id AND s.event_item_id = i.id
    WHERE i.database_id = $1 AND i.deleted_at IS NULL
@@ -99,6 +106,7 @@ function personalSlotsOf(rows: readonly unknown[]): PersonalEventSlot[] {
       name: row.name,
       date: row.date,
       timeFrom: row.time_from,
+      repeats: isEventSeriesRow(row.properties),
       uid: row.uid,
     };
   });
@@ -130,7 +138,7 @@ async function readSpaceSlots(
   if (events === null) return [];
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT id, properties->>'name' AS name, properties->>'date' AS date, NULLIF(properties->>'timeFrom', '') AS time_from,
-            properties->>'icalUid' AS uid
+            properties->>'icalUid' AS uid, properties
        FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>'date' = ANY($2::text[])
         AND properties->>'${EVENT_SERIES_ID_PROPERTY_KEY}' IS NULL
@@ -140,7 +148,14 @@ async function readSpaceSlots(
   );
   return rows.map((raw) => {
     const row = slotRow.parse(raw);
-    return { id: row.id, name: row.name, date: row.date, timeFrom: row.time_from, uid: row.uid };
+    return {
+      id: row.id,
+      name: row.name,
+      date: row.date,
+      timeFrom: row.time_from,
+      repeats: isEventSeriesRow(row.properties),
+      uid: row.uid,
+    };
   });
 }
 
