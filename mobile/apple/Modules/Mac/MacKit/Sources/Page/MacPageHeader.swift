@@ -151,6 +151,7 @@ private struct MacBreadcrumb: View {
                     Text(verbatim: "…")
                 }
                 .menuStyle(.button)
+                .buttonStyle(.macQuiet)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .macHelp(Text("header.path", bundle: .module))

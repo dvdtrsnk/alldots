@@ -29,7 +29,7 @@ struct MailSignalsPage: View {
                     CollectionTitleHints.itemTitle(id: projectId) ?? mailText("mail.signals.project"),
                     destination: .project(id: projectId)
                 )
-            ], actions: { save })
+            ], status: { save }, actions: { EmptyView() }, menu: { EmptyView() })
             .macCommands([
                 MacCommand(
                     "mail.signals.save", title: mailText("mail.signals.save"), menu: .file, shortcut: MacShortcut("s"),

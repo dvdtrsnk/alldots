@@ -1,5 +1,4 @@
 import AppKit
-import DesignSystem
 import MacKit
 import SwiftUI
 

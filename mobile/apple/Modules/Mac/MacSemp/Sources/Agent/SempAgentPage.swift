@@ -35,7 +35,8 @@ struct SempAgentPage: View {
             }
             .macPage(
                 title: String(localized: "semp.agent.title", bundle: .module), breadcrumb: breadcrumb,
-                actions: { SempSaveLabel(state: state.saveState) { store.send(.retrySave) } }
+                status: { SempSaveLabel(state: state.saveState) { store.send(.retrySave) } },
+                actions: { EmptyView() }, menu: { EmptyView() }
             )
             .macSempSubject(state.projectName.map { SempTarget(kind: .project, title: $0, itemId: projectId) })
             .accessibilityElement(children: .contain)
