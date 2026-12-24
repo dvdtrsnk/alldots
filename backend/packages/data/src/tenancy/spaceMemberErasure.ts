@@ -41,7 +41,7 @@ async function deleteAssignedNotifications(
   userId: string,
 ): Promise<{ assignedPushDeliveries: number; assignedNotifications: number }> {
   const { rows } = await client.query<{ id: string }>(
-    "SELECT id FROM notifications WHERE kind = 'task_assigned' AND payload ->> 'assignerUserId' = $1 FOR UPDATE",
+    "SELECT id FROM notifications WHERE kind = 'task_assigned' AND payload ->> 'assignerUserId' = $1 ORDER BY id FOR UPDATE",
     [userId],
   );
   const ids = rows.map((row) => row.id);
@@ -72,10 +72,10 @@ async function deleteAssignedNotifications(
  *   files.
  * `mail_oauth_states` cascades with the membership.
  *
- * The id alone stays in: the payload of a decided approval request; items recorded as the result of a request, of a
- * run's step or of another member's stored response; the arguments of an approval request or of a run's step that name
- * the member; the saved filters of a view (`views.config`); the values of a `member` property that was deleted before
- * the purge; and a queued job of the space that names the member, until it has run or is pruned.
+ * The id alone stays in: the payload of a decided approval request; items and views recorded as the result of a
+ * request, of a run's step or of another member's stored response; the arguments of an approval request or of a run's
+ * step that name the member; the saved filters of a view (`views.config`); the values of a `member` property that was
+ * deleted before the purge; and a queued job of the space that names the member, until it has run or is pruned.
  *
  * Runs from the purge, in system scope, one transaction per space in that space's scope. A space that is being deleted
  * is left to its own purge.
