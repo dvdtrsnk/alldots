@@ -57,7 +57,7 @@ import { getMailServerSettings, upsertMailServerSettings } from "../mail/mailSer
 import type { OutboundAddressPolicy } from "../net/outboundAddressPolicy.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
-import { veventsOf } from "../testSupport/calDavSeries.js";
+import { calendarResource, veventsOf } from "../testSupport/calDavSeries.js";
 import { FakeCalDavServer } from "../testSupport/fakeCalDavServer.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -874,6 +874,29 @@ describe("CalDAV adapter against a fake server", () => {
       });
     },
   );
+
+  it("refuses a calendar whose Events are together larger than a fetch keeps, before it has read all", async () => {
+    server.behaveLikePurelymail();
+    const days = Array.from({ length: 90 }, (_, day) => [
+      `RECURRENCE-ID:${20260101 + Math.floor(day / 28) * 100 + (day % 28)}T110000Z`,
+      "DTSTART:20261126T110000Z",
+      `DESCRIPTION:${"a".repeat(99_000)}`,
+    ]);
+    // Each a little under the response cap, so that every one is read by a request of its own.
+    for (let index = 0; index < 13; index += 1) {
+      server.putResource("work", `big-${index}.ics`, calendarResource(`big-${index}`, ...days));
+    }
+    const caldav = adapter();
+    const work = await calendarNamed(caldav, "Work");
+
+    await expect(caldav.fetchChanges(work, null, fetchOptions())).rejects.toMatchObject({
+      code: "invalidResponse",
+      message: "The CalDAV calendar's Events are too large",
+    });
+
+    const last = server.requests.flatMap(({ hrefs }) => (hrefs.length === 1 ? hrefs : [])).at(-1);
+    expect(last).toMatch(/big-11\.ics$/);
+  });
 
   it("gives up the connection of an answer over the response cap while the session goes on", async () => {
     server.putResource("work", "big.ics", "a".repeat(20 * 1024 * 1024));

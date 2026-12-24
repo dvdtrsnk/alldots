@@ -81,6 +81,12 @@ function eventHref(ref: RemoteEventRef): URL {
   return new URL(ref.href);
 }
 
+/**
+ * The characters of the Events, as JSON, that one fetch of a calendar keeps: 4 KiB for each of the 25,000 Events that a
+ * pass takes of a calendar.
+ */
+const MAX_KEPT_EVENT_CHARACTERS = 100 * 1024 * 1024;
+
 interface ReadResource {
   address: string;
   /** `null` for a resource that is no Event of the calendar: a task, a journal or one ical.js cannot read. */
@@ -101,14 +107,21 @@ function readResource({ href, etag, text }: CalendarResourceText): ReadResource 
 
 /**
  * The resources at `hrefs` that hold Events, cancelled ones included. `read` has the addresses of all that were read
- * whole, those without an Event too; `unread` counts the ones the server did not answer.
+ * whole, those without an Event too; `unread` counts the ones the server did not answer. Events larger together than a
+ * fetch may keep are refused as soon as they are.
  */
 async function readResources(
   session: CalDavSession,
   url: URL,
   hrefs: readonly URL[],
 ): Promise<{ resources: ParsedResource[]; read: Set<string>; unread: number }> {
-  const { resources: answers, unread } = await fetchResources(session, url, hrefs, readResource);
+  let kept = 0;
+  const { resources: answers, unread } = await fetchResources(session, url, hrefs, (resource) => {
+    const answer = readResource(resource);
+    kept += JSON.stringify(answer.parsed).length;
+    if (kept > MAX_KEPT_EVENT_CHARACTERS) throw invalidResponse("The CalDAV calendar's Events are too large");
+    return answer;
+  });
   const resources = answers.flatMap(({ parsed }) => parsed ?? []);
   const leftOut = answers.length - resources.length;
   if (leftOut > 0) logger.info({ unreadable: leftOut }, "CalDAV resources left out of the calendar sync");
