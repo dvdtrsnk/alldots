@@ -30,9 +30,15 @@ extension TasksPage {
             }
             .onScrollPhaseChange { _, phase in moves.changed(to: phase) }
             .scrollPosition($scroll)
-            .onDisappear { edgeScroll?.cancel() }
+            .onDisappear {
+                edgeScroll?.cancel()
+                moves.changed(to: .idle)
+            }
             .macEdgeOnceScrolled()
-            .onScrollGeometryChange(for: TaskViewport.self) { TaskViewport($0) } action: { _, new in viewport = new }
+            .onScrollGeometryChange(for: TaskViewport.self) { TaskViewport($0) } action: { _, new in
+                if new.offset != viewport.offset { moves.moved() }
+                viewport = new
+            }
             .opacity(state.switching ? Theme.Opacity.dimmed : 1)
             .animation(motion, value: state.switching)
             .background { Color.clear.contentShape(.rect).onTapGesture { clickBeside() } }
