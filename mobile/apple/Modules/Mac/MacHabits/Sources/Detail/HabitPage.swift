@@ -87,7 +87,7 @@ private extension HabitPage {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: habit.title)
-                    .font(placement == .tab ? MacTypography.pageTitle : .system(size: 21, weight: .bold))
+                    .font(placement == .tab ? MacTypography.pageTitle : MacTypography.panelTitle)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 5) {

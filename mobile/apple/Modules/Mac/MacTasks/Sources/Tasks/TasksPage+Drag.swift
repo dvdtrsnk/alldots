@@ -47,6 +47,8 @@ extension TasksPage {
     }
 
     private func dropPlace(at height: CGFloat) -> TaskDropPlace? {
+        // A drag over the bars reaches the list under them, where nobody sees what the task would go beside.
+        guard viewport.shows(height + (drag.listTop ?? 0)) else { return nil }
         let dragged = Set(drag.ids)
         let nestTargets = rows.filter { dragged.contains($0.id) }.map { Set($0.nestTargets) }
         let late = groups.first { $0.kind == .late }?.rows.map(\.id) ?? []
@@ -102,9 +104,9 @@ extension TasksPage {
     @ViewBuilder
     func dropFill(_ row: TaskRow) -> some View {
         if drag.place?.onto == row.id {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
-                .fill(Theme.Colors.appAccent.opacity(0.12))
-                .strokeBorder(Theme.Colors.appAccent, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: MacMetrics.Radius.row)
+                .fill(Theme.Colors.appAccent.opacity(0.08))
+                .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
         }
     }
 
@@ -114,14 +116,10 @@ extension TasksPage {
         edgeScroll?.cancel()
         edgeScroll = nil
         guard let pointer, let top = drag.listTop else { return }
-        let height = pointer + top - viewport.offset
-        let speed: CGFloat = if height < 36 { -9 } else if height > viewport.height - 36 { 9 } else { 0 }
-        guard speed != 0 else { return }
+        // The pointer rests on the screen while the content moves under it.
+        let place = pointer + top - viewport.offset
         edgeScroll = Task {
-            while !Task.isCancelled {
-                let limit = max(viewport.contentHeight - viewport.height, 0)
-                let next = min(max(viewport.offset + speed, 0), limit)
-                guard next != viewport.offset else { return }
+            while !Task.isCancelled, let next = viewport.edgeStep(pointer: viewport.offset + place) {
                 scroll.scrollTo(y: next)
                 try? await Task.sleep(for: .milliseconds(16))
             }
@@ -142,10 +140,10 @@ struct TaskDragPreview: View {
             Circle()
                 .strokeBorder(Color(macHex: row.projectColor) ?? .secondary, lineWidth: 1.25)
                 .frame(width: 15, height: 15)
-            Text(verbatim: row.title).font(.system(size: 13)).lineLimit(1).widthCapped(260)
+            Text(verbatim: row.title).font(MacTypography.body).lineLimit(1).widthCapped(260)
             if count > 1 {
                 Text(verbatim: count.formatted())
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(MacTypography.groupHeader)
                     .foregroundStyle(.white)
                     .padding(.horizontal, 6)
                     .frame(minWidth: 18, minHeight: 18)
@@ -154,6 +152,9 @@ struct TaskDragPreview: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 32)
-        .background(Theme.Colors.card, in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .macCard(radius: MacMetrics.Radius.row)
+        .macShadow(.drag)
+        // The picture the pointer holds ends at the edge of the view, which would cut the shadow.
+        .padding(MacMetrics.Spacing.medium)
     }
 }

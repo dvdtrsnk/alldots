@@ -26,7 +26,7 @@ struct MailTextEditor: NSViewRepresentable {
         view.allowsUndo = true
         view.isContinuousSpellCheckingEnabled = true
         view.font = .systemFont(ofSize: 14)
-        view.textColor = MailComposeTextView.written
+        view.textColor = MailComposeTextView.writing
         view.drawsBackground = false
         view.textContainerInset = NSSize(width: 13, height: 12)
         view.isVerticallyResizable = true
@@ -103,9 +103,8 @@ struct MailTextEditor: NSViewRepresentable {
 final class MailComposeTextView: NSTextView {
 
     // MARK: - Properties
-    /// What the person writes. `labelColor` is a third paler in a text view that lies on glass, as in the panel that
-    /// creates a message.
-    static let written = NSColor(Color.primary)
+    /// Not `labelColor`: the panel of a new message is glass, on which that one is paler.
+    static let writing = NSColor(Color.primary)
 
     var onFiles: (MailFileSource) -> Void = { _ in }
     var onEscape: (() -> Void)?
@@ -182,10 +181,10 @@ final class MailComposeTextView: NSTextView {
         let paragraphs = range.map { text.paragraphRange(for: $0) } ?? NSRange(location: 0, length: text.length)
         storage.beginEditing()
         text.enumerateSubstrings(in: paragraphs, options: .byParagraphs) { line, lineRange, _, _ in
-            let color: NSColor = line?.hasPrefix(">") == true ? .secondaryLabelColor : Self.written
+            let color: NSColor = line?.hasPrefix(">") == true ? .secondaryLabelColor : Self.writing
             storage.addAttribute(.foregroundColor, value: color, range: lineRange)
         }
         storage.endEditing()
-        typingAttributes[.foregroundColor] = Self.written
+        typingAttributes[.foregroundColor] = Self.writing
     }
 }

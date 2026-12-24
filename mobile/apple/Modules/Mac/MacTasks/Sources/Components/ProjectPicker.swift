@@ -43,6 +43,8 @@ struct ProjectPicker: View {
 
     // MARK: - Dependencies
     @Binding var search: String
+    /// See `SearchPicker`.
+    var answered: String?
     let choices: [ProjectChoice]
     /// Whether the choice with the id is the one that is set; none is for tasks of different projects.
     let isPicked: (String?) -> Bool
@@ -52,6 +54,7 @@ struct ProjectPicker: View {
     var body: some View {
         SearchPicker(
             search: $search,
+            answered: answered,
             prompt: String(localized: "details.project.search", bundle: .module),
             items: choices,
             emptyText: Text("details.project.noMatch", bundle: .module),

@@ -63,6 +63,7 @@ struct SempBubbleScreen: View {
             ZStack(alignment: .topLeading) {
                 if let hover = drag.hover { highlight(hover.frame, origin: origin) }
                 if let dock, showsDockedGhost { dockedBacking(dock, origin: origin) }
+                chatSource.position(center)
                 GlassEffectContainer(spacing: SempBubblePlacement.diameter * 0.9) {
                     ZStack(alignment: .topLeading) {
                         if let dock, showsDockedGhost { dockedGhost(dock, origin: origin) }
@@ -119,13 +120,25 @@ private extension SempBubbleScreen {
     /// The drop left in the dock, exactly over the button the system draws there.
     func dockedGhost(_ dock: CGRect, origin: CGPoint) -> some View {
         let home = CGPoint(x: dock.midX - origin.x, y: dock.midY - origin.y)
-        return Image(systemName: "sparkles")
+        return Image(systemName: SempScreenFactory.buttonSymbol)
             .font(.title2.weight(.semibold))
             .foregroundStyle(.primary)
             .frame(width: dock.width, height: dock.height)
             .glassEffect(.regular, in: Circle())
             .glassEffectID("dock", in: liquid)
             .position(home)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// Where the chat zooms out of and back into. It is behind the bubble and not the bubble itself, because the zoom
+    /// starts in the middle of the screen when its source is in a glass container. It does the same when the source
+    /// draws nothing, so this one is just not seen.
+    var chatSource: some View {
+        Circle()
+            .fill(Color.primary.opacity(0.01))
+            .frame(width: diameter, height: diameter)
+            .zoomSource(SempScreenFactory.bubbleTransitionID, in: zoom)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -144,7 +157,7 @@ private extension SempBubbleScreen {
 
     func bubble(_ placement: SempBubblePlacement, center: CGPoint) -> some View {
         ZStack {
-            Image(systemName: "sparkles")
+            Image(systemName: SempScreenFactory.buttonSymbol)
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.primary)
                 .opacity(showsFace ? 1 : 0)
@@ -155,7 +168,6 @@ private extension SempBubbleScreen {
         .contentShape(Circle())
         .glassEffect(showsFace ? .regular.interactive() : .identity, in: Circle())
         .glassEffectID("bubble", in: liquid)
-        .zoomSource(SempScreenFactory.bubbleTransitionID, in: zoom)
         .overlay(Circle().stroke(Theme.Colors.accent, lineWidth: drag.armed ? 3 : 0))
         .scaleEffect(drag.armed ? 1.1 : (drag.moved ? 1.06 : 1))
         .animation(.spring(duration: 0.3, bounce: 0.4), value: drag.armed)

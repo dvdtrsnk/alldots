@@ -161,16 +161,18 @@ struct CalendarAnswerBar: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 6) {
+        // The answer that is being asked about is marked already; without a choice the mark goes back.
+        // A click on the marked answer sets it again.
+        Picker(selection: Binding(get: { asking ?? attendance.answer }, set: answer)) {
             ForEach(AttendanceReply.allCases, id: \.self) { reply in
-                Button { answer(reply) } label: {
-                    Text(verbatim: Self.title(reply)).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(CalendarChoiceStyle(isChosen: attendance.answer == reply))
-                .accessibilityAddTraits(attendance.answer == reply ? .isSelected : [])
-                .accessibilityIdentifier(MacCalendarIdentifiers.answer(reply))
+                Text(verbatim: Self.title(reply))
+                    .accessibilityIdentifier(MacCalendarIdentifiers.answer(reply))
+                    .tag(AttendanceReply?.some(reply))
             }
+        } label: {
+            EmptyView()
         }
+        .macSegments(fills: true)
         .padding(10)
         .confirmationDialog(
             Text("details.attendance.scope", bundle: .module),
@@ -186,7 +188,8 @@ struct CalendarAnswerBar: View {
         }
     }
 
-    private func answer(_ reply: AttendanceReply) {
+    private func answer(_ reply: AttendanceReply?) {
+        guard let reply else { return }
         if attendance.recurring {
             asking = reply
         } else {
@@ -200,24 +203,5 @@ struct CalendarAnswerBar: View {
         case .tentative: String(localized: "details.attendance.tentative", bundle: .module)
         case .decline: String(localized: "details.attendance.decline", bundle: .module)
         }
-    }
-}
-
-/// One of a few answers beside each other, the chosen one in the app's accent.
-struct CalendarChoiceStyle: ButtonStyle {
-
-    let isChosen: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(MacTypography.bodyStrong)
-            .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .padding(.horizontal, 8)
-            .frame(minHeight: 26)
-            .background(
-                isChosen ? Theme.Colors.appAccent : Color.primary.opacity(configuration.isPressed ? 0.14 : 0.07),
-                in: .rect(cornerRadius: MacMetrics.Radius.small)
-            )
-            .contentShape(.rect)
     }
 }

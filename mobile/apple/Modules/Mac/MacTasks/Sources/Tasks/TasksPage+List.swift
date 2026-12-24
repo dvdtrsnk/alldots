@@ -25,17 +25,13 @@ extension TasksPage {
                         .accessibilityHidden(true)
                 }
                 .modifier(TasksColumn(isNarrow: isNarrow))
+                .measuresScrollBarGutter($gutter)
                 .coordinateSpace(.named(Self.contentSpace))
             }
             .scrollPosition($scroll)
             .onDisappear { edgeScroll?.cancel() }
-            .onScrollGeometryChange(for: TaskViewport.self) { geometry in
-                TaskViewport(
-                    offset: geometry.contentOffset.y + geometry.contentInsets.top,
-                    height: geometry.containerSize.height,
-                    contentHeight: geometry.contentSize.height
-                )
-            } action: { _, new in viewport = new }
+            .macEdgeOnceScrolled()
+            .onScrollGeometryChange(for: TaskViewport.self) { TaskViewport($0) } action: { _, new in viewport = new }
             .opacity(state.switching ? Theme.Opacity.dimmed : 1)
             .animation(motion, value: state.switching)
             .background { Color.clear.contentShape(.rect).onTapGesture { clickBeside() } }
@@ -162,7 +158,8 @@ extension TasksPage {
     private var newTask: some View {
         Group {
             if session?.target == .new {
-                card
+                // Its edge stands as far from the tabs as the words of the closed row.
+                card.padding(.top, 4)
             } else {
                 NewTaskRow { beginNew() }
             }
@@ -259,7 +256,7 @@ private struct TaskGroupHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(verbatim: group.kind.title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(MacTypography.sectionTitle)
                 .foregroundStyle(group.kind == .late ? Theme.Colors.destructive : .primary)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityActions {
@@ -267,8 +264,8 @@ private struct TaskGroupHeader: View {
                 }
             if !group.rows.isEmpty {
                 Text(verbatim: group.rows.count { !$0.done && !$0.skipped }.formatted())
-                    .font(.system(size: 12).monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .font(MacTypography.body.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
             if let add {
                 Button(action: add) { Image(systemName: "plus") }
@@ -303,7 +300,7 @@ private struct NewTaskRow: View {
                     .strokeBorder(Color.secondary.opacity(0.75), style: StrokeStyle(lineWidth: 1.25, dash: [2, 2.5]))
                     .frame(width: 17, height: 17)
                     .padding(4)
-                Text("tasks.add", bundle: .module).font(.system(size: 14)).foregroundStyle(.tertiary)
+                Text("tasks.add", bundle: .module).font(MacTypography.body).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
             .padding(.leading, 6)

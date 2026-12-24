@@ -26,7 +26,10 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
 
     // MARK: - Body
     var body: some View {
-        content
+        // A stack keeps the screen that goes and the one that comes in place while they fade into each other.
+        ZStack { content }
+            // Only into the app: signing out clears up after the tabs, which must be gone by then.
+            .animation(isSignedIn ? .easeInOut(duration: 0.35) : nil, value: isSignedIn)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AppIdentifiers.sessionGate)
             .holdsLaunchCover(viewModel.state == .restoring)
@@ -36,6 +39,11 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
 
 // MARK: - Subviews
 private extension SessionGate {
+
+    var isSignedIn: Bool {
+        if case .signedIn = viewModel.state { return true }
+        return false
+    }
 
     @ViewBuilder var content: some View {
         switch viewModel.state {

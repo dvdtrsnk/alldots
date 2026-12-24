@@ -55,8 +55,8 @@ struct JournalInboxRow: View {
         }
         .padding(.horizontal, MacMetrics.Spacing.small)
         .frame(minHeight: MacMetrics.tallRowHeight)
-        .background(isDropTarget ? Theme.Colors.appAccent.opacity(0.12) : .clear, in: .rect(cornerRadius: 6))
         .macRow()
+        .journalDropTarget(isDropTarget, radius: MacMetrics.Radius.row)
         .macHover($isHovering)
         .contextMenu { if isEditable { menu } }
         .onDrop(of: isEditable ? CaptureFile.droppedTypes : [], isTargeted: $isDropTarget) { providers in
@@ -105,7 +105,10 @@ private extension JournalInboxRow {
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .background(Color.primary.opacity(isPickingTime ? MacMetrics.Fill.selected : 0), in: .rect(cornerRadius: 5))
+        .background(
+            Color.primary.opacity(isPickingTime ? MacMetrics.Fill.selected : 0),
+            in: .rect(cornerRadius: MacMetrics.Radius.small)
+        )
         .disabled(!isEditable)
         .accessibilityLabel(Text("journal.inbox.time", bundle: .module))
         .accessibilityValue(Text(verbatim: item.time ?? ""))
@@ -166,7 +169,7 @@ private extension JournalInboxRow {
             Button { navigator.follow(.item(id: target.itemId, databaseKey: target.databaseKey)) } label: {
                 Text(verbatim: text)
                     .underline(color: .secondary)
-                    .font(.system(size: 13.5))
+                    .font(MacTypography.body)
                     .multilineTextAlignment(.leading)
             }
             .buttonStyle(.plain)
@@ -175,7 +178,7 @@ private extension JournalInboxRow {
             .accessibilityIdentifier(MacJournalIdentifiers.inboxTargetPrefix + item.id)
         } else {
             Text(verbatim: text)
-                .font(.system(size: 13.5))
+                .font(MacTypography.body)
                 .fixedSize(horizontal: false, vertical: true)
                 .onTapGesture(count: 2) { if isEditable { isEditing = true } }
         }
@@ -285,6 +288,22 @@ private extension JournalInboxRow {
         switch result {
         case .success(let file): capture.attach(file, to: item.id)
         case .failure(let problem): self.problem = problem
+        }
+    }
+}
+
+// MARK: - Drop target
+extension View {
+
+    /// Marks this view, a shape with corners of `radius`, while a file is held over it.
+    func journalDropTarget(_ isTargeted: Bool, radius: CGFloat) -> some View {
+        overlay {
+            if isTargeted {
+                RoundedRectangle(cornerRadius: radius)
+                    .fill(Theme.Colors.appAccent.opacity(0.08))
+                    .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
         }
     }
 }

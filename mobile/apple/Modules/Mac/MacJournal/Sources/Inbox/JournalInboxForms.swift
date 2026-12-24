@@ -55,13 +55,15 @@ struct JournalInboxTextForm: View {
         VStack(alignment: .leading, spacing: MacMetrics.Spacing.small) {
             Text("journal.inbox.edit.title", bundle: .module).font(MacTypography.bodyStrong)
             TextEditor(text: $text)
-                .font(.system(size: 13.5))
+                .font(MacTypography.body)
                 .scrollContentBackground(.hidden)
                 .focused($isFocused)
                 .frame(minHeight: 72, maxHeight: 220)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(6)
-                .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.small))
+                .background(
+                    Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.small)
+                )
                 .accessibilityIdentifier(MacJournalIdentifiers.inboxEditText)
             Text("journal.inbox.edit.message", bundle: .module)
                 .font(MacTypography.caption)

@@ -50,7 +50,7 @@ private extension HabitNumbers {
         }
         .padding(14)
         .frame(minWidth: 330, maxWidth: .infinity, alignment: .leading)
-        .habitCard()
+        .macCard()
     }
 
     func number(_ value: String, _ title: LocalizedStringKey, _ symbol: String? = nil, _ tint: Color = .clear)
@@ -60,24 +60,12 @@ private extension HabitNumbers {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: 13)).foregroundStyle(tint).accessibilityHidden(true)
                 }
-                Text(verbatim: value).font(.system(size: 20, weight: .semibold).monospacedDigit())
+                Text(verbatim: value).font(MacTypography.sectionTitle.monospacedDigit())
             }
             Text(title, bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
         }
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: - Card
-extension View {
-
-    /// The surface of a group on the page of a habit.
-    func habitCard() -> some View {
-        background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.medium))
-            .overlay {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium).strokeBorder(MacColors.separator, lineWidth: 1)
-            }
     }
 }

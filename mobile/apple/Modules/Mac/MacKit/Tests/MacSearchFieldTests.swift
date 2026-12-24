@@ -35,6 +35,45 @@ final class MacSearchFieldTests: XCTestCase {
         await view.until { view.isTyping }
         XCTAssertTrue(view.isTyping)
     }
+
+    func testTheFieldTellsWhatIsTypedAndShowsWhatThePageWrites() async throws {
+        let (search, view) = await typing()
+        defer { view.close() }
+        let editor = try XCTUnwrap(view.textField?.currentEditor() as? NSTextView)
+        editor.insertText("plan", replacementRange: NSRange(location: 0, length: 7))
+        XCTAssertEqual(search.text, "plan")
+        for text in ["", "budget"] {
+            search.text = text
+            await view.until { view.textField?.stringValue == text }
+            XCTAssertEqual(view.textField?.stringValue, text)
+        }
+        XCTAssertTrue(view.isTyping)
+    }
+
+    func testAPageThatChangesLeavesACharacterThatIsBeingComposed() async throws {
+        let (search, view) = await typing()
+        defer { view.close() }
+        let editor = try XCTUnwrap(view.textField?.currentEditor() as? NSTextView)
+        let end = NSRange(location: NSNotFound, length: 0)
+        editor.setSelectedRange(NSRange(location: 7, length: 0))
+        editor.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: end)
+        search.prompt = "Results"
+        await view.until { view.textField?.placeholderString == "Results" }
+        XCTAssertTrue(editor.hasMarkedText())
+        editor.insertText("ý", replacementRange: end)
+        XCTAssertEqual(view.textField?.stringValue, "Alldotsý")
+        XCTAssertEqual(search.text, "Alldotsý")
+    }
+
+    /// A page whose field has the keyboard.
+    private func typing() async -> (Search, ShownView) {
+        let search = Search()
+        let view = ShownView(SearchPage(search: search), size: CGSize(width: 200, height: 60))
+        await view.until { view.textField != nil }
+        search.isAsked = true
+        await view.until { view.isTyping }
+        return (search, view)
+    }
 }
 
 /// What the field does for a page, without a window.
@@ -43,28 +82,6 @@ final class MacSearchFieldCoordinatorTests: XCTestCase {
 
     private let coordinator = MacSearchFieldCoordinator()
     private let field = NSSearchField()
-
-    func testAStoreThatAnswersLateDoesNotTakeLettersBack() {
-        var sent: [String] = []
-        coordinator.onChange = { sent.append($0) }
-        for text in ["p", "pl", "plá"] { type(text) }
-        XCTAssertEqual(sent, ["p", "pl", "plá"])
-
-        coordinator.show("p", in: field)
-        coordinator.show("pl", in: field)
-        XCTAssertEqual(field.stringValue, "plá")
-        coordinator.show("plá", in: field)
-        XCTAssertEqual(field.stringValue, "plá")
-    }
-
-    func testATextOfThePageReplacesWhatWasTyped() {
-        type("plan")
-        coordinator.show("plan", in: field)
-        coordinator.show("", in: field)
-        XCTAssertEqual(field.stringValue, "")
-        coordinator.show("budget", in: field)
-        XCTAssertEqual(field.stringValue, "budget")
-    }
 
     func testReturnSubmitsAndEscapeBelongsToThePlaceAround() {
         var submits = 0
@@ -79,11 +96,6 @@ final class MacSearchFieldCoordinatorTests: XCTestCase {
         XCTAssertEqual(around.escapes, 1)
         XCTAssertEqual(field.stringValue, "plan")
         XCTAssertEqual(submits, 1)
-    }
-
-    private func type(_ text: String) {
-        field.stringValue = text
-        coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
     }
 
     private func command(_ selector: Selector) -> Bool {
@@ -103,6 +115,7 @@ private final class Around: NSView {
 private final class Search: ObservableObject {
 
     @Published var text = "Alldots"
+    @Published var prompt = "Search"
     /// The person pressed the shortcut of the search.
     @Published var isAsked = false
 }
@@ -113,7 +126,7 @@ private struct SearchPage: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        MacSearchField(text: $search.text, prompt: "Search")
+        MacSearchField(text: $search.text, prompt: search.prompt)
             .focused($isFocused)
             .onChange(of: search.isAsked) { isFocused = true }
     }

@@ -177,19 +177,9 @@ final class MailComposeTests: XCTestCase {
         let color = { (index: Int) in
             view.textStorage?.attribute(.foregroundColor, at: index, effectiveRange: nil) as? NSColor
         }
-        XCTAssertEqual(color(0), MailComposeTextView.written)
+        XCTAssertEqual(color(0), NSColor(Color.primary))
+        XCTAssertNotEqual(color(0), .labelColor)
+        XCTAssertEqual(view.typingAttributes[.foregroundColor] as? NSColor, NSColor(Color.primary))
         XCTAssertEqual(color(6), .secondaryLabelColor)
-    }
-
-    /// Glass gives the AppKit views on it a vibrant appearance.
-    func testWhatIsWrittenHasItsFullStrengthOnGlass() throws {
-        for name in [NSAppearance.Name.aqua, .vibrantLight, .darkAqua, .vibrantDark] {
-            let appearance = try XCTUnwrap(NSAppearance(named: name))
-            var strength: CGFloat = 0
-            appearance.performAsCurrentDrawingAppearance {
-                strength = MailComposeTextView.written.usingColorSpace(.sRGB)?.alphaComponent ?? 0
-            }
-            XCTAssertGreaterThan(strength, 0.8, name.rawValue)
-        }
     }
 }

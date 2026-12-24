@@ -14,7 +14,8 @@ public enum MacButtonKind: Sendable {
     case quiet
     /// The one main button of a form or a popover, in the app's accent.
     case primary
-    /// A second action beside the primary one, or a button on a card. `tint` colours its label and its fill.
+    /// A second action beside the primary one, or a button on a card. `tint` colours its label and its fill. A `Toggle`
+    /// with `.toggleStyle(.button)` has the app's accent while it is on, which needs no `tint`: with one it is faint.
     case second(tint: Color? = nil)
     /// A small capsule for a `Menu` that changes a value, or for a `Toggle` with `.toggleStyle(.button)`.
     case chip(tint: Color? = nil)
@@ -46,14 +47,19 @@ private struct MacButtonModifier: ViewModifier {
         case .rowIcon:
             levels(content).buttonStyle(.accessoryBar).buttonBorderShape(.circle).controlSize(.regular).tint(nil)
         case .quiet:
+            // The system keeps 12 beside the text. In a layout the button takes 8, as beside the text of a row, and the
+            // shape under the pointer reaches over that.
             levels(content).buttonStyle(.accessoryBar).buttonBorderShape(.capsule).controlSize(.regular).tint(nil)
+                .padding(.horizontal, -4)
         case .primary:
             content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
                 .tint(Theme.Colors.appAccent)
         case .second(let tint):
             levels(content).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(tint)
+                .accentColor(Theme.Colors.appAccent)
         case .chip(let tint):
             levels(content).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
+                .accentColor(Theme.Colors.appAccent)
         case .glass:
             content.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large).tint(nil)
         case .glassIcon:
