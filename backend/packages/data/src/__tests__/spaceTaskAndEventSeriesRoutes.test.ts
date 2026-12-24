@@ -261,16 +261,22 @@ async function whileHolding(
   hold: (client: PoolClient) => Promise<unknown>,
   contenders: readonly (() => Promise<unknown>)[],
 ): Promise<void> {
-  const held = Promise.withResolvers<void>();
-  const released = Promise.withResolvers<void>();
+  let holding: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    holding = resolve;
+  });
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const holder = inScope(space, null, () =>
     withTransaction(pool, async (client) => {
       await hold(client);
-      held.resolve();
-      await released.promise;
+      holding();
+      await released;
     }),
   );
-  await Promise.race([held.promise, holder]);
+  await Promise.race([held, holder]);
   const running: Promise<unknown>[] = [];
   try {
     for (const contender of contenders) {
@@ -280,7 +286,7 @@ async function whileHolding(
       });
     }
   } finally {
-    released.resolve();
+    release();
     await Promise.allSettled([holder, ...running]);
   }
   await Promise.all([holder, ...running]);
@@ -685,7 +691,7 @@ describe("an occurrence stored while the series stays on another task in a space
     const space = await newSpace();
     const editor = asMember(space, space.editor);
     const viewer = asMember(space, space.viewer);
-    const { id, seriesId } = await seriesWithValues(space);
+    const { seriesId } = await seriesWithValues(space);
     const { item } = await materialize(editor, seriesId, "2026-12-09");
     await setPersonal(viewer, item.id, { alarm: false, privateNote: null });
 
