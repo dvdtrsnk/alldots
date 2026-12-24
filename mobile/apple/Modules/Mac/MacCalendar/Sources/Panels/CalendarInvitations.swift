@@ -37,19 +37,16 @@ struct CalendarInvitations: View {
     private static let width: CGFloat = 520
 
     private var tabs: some View {
-        MacSegmentTrack {
-            tab(.pending, Text(verbatim: pendingWords))
-            tab(.answered, Text("invitations.tab.answered", bundle: .module))
+        Picker(selection: Binding(get: { state.tab }, set: { store.send(.showTab($0)) })) {
+            Text(verbatim: pendingWords).tag(InvitationsTab.pending)
+            Text("invitations.tab.answered", bundle: .module).tag(InvitationsTab.answered)
+        } label: {
+            Text("invitations.tabs", bundle: .module)
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .padding(10)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("invitations.tabs", bundle: .module))
         .accessibilityIdentifier(MacCalendarIdentifiers.invitationTabs)
-    }
-
-    private func tab(_ tab: InvitationsTab, _ words: Text) -> some View {
-        Button { store.send(.showTab(tab)) } label: { words }
-            .buttonStyle(.macSegment(isSelected: state.tab == tab))
     }
 
     @ViewBuilder private var content: some View {

@@ -67,7 +67,7 @@ final class JournalAxisCellFace {
     }
 
     private static func color(of cell: JournalAxisCell) -> NSColor {
-        if cell.current { return .white }
+        if cell.current { return cell.today ? onGold : .white }
         if cell.today { return NSColor(Theme.Colors.today) }
         return cell.isWeekend ? .secondaryLabelColor : .labelColor
     }
@@ -143,6 +143,8 @@ final class JournalAxisCellFace {
     }
 
     // MARK: - Constants
+    /// White does not stand out from the gold in either appearance.
+    private static let onGold = NSColor.black.withAlphaComponent(0.85)
     /// The space between two neighbouring capsules, and over and under one.
     private static let gap: CGFloat = 6
     private static let verticalGap: CGFloat = 4

@@ -95,32 +95,17 @@ struct CalendarTitleBar: View {
     }
 
     private var modeMenu: some View {
-        MacSegmentTrack {
-            Menu {
-                Picker(selection: Binding(get: { board.mode }, set: { board.show($0) })) {
-                    ForEach(CalendarBoard.Mode.allCases, id: \.self) { mode in
-                        Text(verbatim: mode.words).tag(mode)
-                    }
-                } label: {
-                    Text("calendar.view", bundle: .module)
-                }
-                .pickerStyle(.inline)
-                .labelsHidden()
-            } label: {
-                HStack(spacing: 5) {
-                    Text(verbatim: board.mode.words)
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
-                }
+        Picker(selection: Binding(get: { board.mode }, set: { board.show($0) })) {
+            ForEach(CalendarBoard.Mode.allCases, id: \.self) { mode in
+                Text(verbatim: mode.words).tag(mode)
             }
-            .menuStyle(.button)
-            .buttonStyle(.macSegment(isSelected: true))
-            .menuIndicator(.hidden)
-            .accessibilityRemoveTraits(.isSelected)
-            .accessibilityLabel(Text("calendar.view", bundle: .module))
-            .accessibilityValue(Text(verbatim: board.mode.words))
-            .accessibilityIdentifier(MacCalendarIdentifiers.modes)
+        } label: {
+            Text("calendar.view", bundle: .module)
         }
+        .pickerStyle(.menu)
+        .labelsHidden()
         .fixedSize()
+        .accessibilityIdentifier(MacCalendarIdentifiers.modes)
     }
 
     // MARK: - Turning

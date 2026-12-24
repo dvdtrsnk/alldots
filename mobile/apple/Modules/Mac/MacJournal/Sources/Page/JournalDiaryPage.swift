@@ -119,7 +119,7 @@ private extension JournalDiaryPage {
     }
 
     var header: some View {
-        JournalHeader {
+        JournalHeader(paper: paper) {
             JournalAxis(
                 link: axis,
                 rows: diary.state.axis,

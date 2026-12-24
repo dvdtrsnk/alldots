@@ -60,20 +60,17 @@ struct CalendarNewItemView: View {
 private extension CalendarNewItemView {
 
     var kindPicker: some View {
-        MacSegmentTrack {
-            kind(.event, "newItem.kind.event")
-            kind(.task, "newItem.kind.task")
+        Picker(selection: $form.kind) {
+            Text("newItem.kind.event", bundle: .module).tag(NewItemKind.event)
+            Text("newItem.kind.task", bundle: .module).tag(NewItemKind.task)
+        } label: {
+            Text("newItem.kind", bundle: .module)
         }
-        .fixedSize()
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("newItem.kind", bundle: .module))
         .accessibilityIdentifier(MacCalendarIdentifiers.newItemKind)
-    }
-
-    func kind(_ kind: NewItemKind, _ title: LocalizedStringKey) -> some View {
-        Button { form.kind = kind } label: { Text(title, bundle: .module) }
-            .buttonStyle(.macSegment(isSelected: form.kind == kind))
     }
 
     var heading: some View {
