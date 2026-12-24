@@ -36,4 +36,29 @@ final class SempWordsTests: XCTestCase {
         XCTAssertNil(SempSystemMessage.text("approval.outcome.later"))
         XCTAssertNil(SempSystemMessage.text(nil))
     }
+
+    func testAHandedOffWorkSaysHowItEndedAndWhereItRan() {
+        for (state, key) in [(SempHandoffState.done, "semp.handoff.done"), (.failed, "semp.handoff.failed")] {
+            XCTAssertNotEqual(words(key), key, "The catalog has no \(key)")
+            XCTAssertEqual(card(state).title, words(key))
+        }
+        for code in ["budgetExceeded", "modelError", "cancelled", "interrupted"] {
+            let key = "semp.handoff.error.\(code)"
+            XCTAssertNotEqual(words(key), key, "The catalog has no \(key)")
+            XCTAssertEqual(card(.failed, errorCode: code).failureReason, words(key))
+        }
+        XCTAssertNil(card(.failed, errorCode: "later").failureReason)
+        XCTAssertNil(card(.done).failureReason)
+        XCTAssertEqual(card(.done, space: "Family", project: "Holiday").place, "Family \u{00B7} Holiday")
+        XCTAssertEqual(card(.done, project: "Holiday").place, "Holiday")
+        XCTAssertNil(card(.done).place)
+    }
+
+    private func card(
+        _ state: SempHandoffState, space: String? = nil, project: String? = nil, errorCode: String? = nil
+    ) -> SempHandoffCard {
+        SempHandoffCard(
+            state: state, spaceId: "s", spaceName: space, projectName: project, runId: "r", errorCode: errorCode
+        )
+    }
 }
