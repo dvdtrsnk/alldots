@@ -102,7 +102,9 @@ public enum MacMetrics {
 /// `@Environment(\.macTextScale)`.
 public enum MacTypography {
 
-    public static let pageTitle = Font.system(size: 28, weight: .bold)
+    public static let pageTitle = Font.system(size: pageTitleSize, weight: .bold)
+    /// The title of a page in the peek or in another panel at the side.
+    public static let panelTitle = Font.system(size: panelTitleSize, weight: .bold)
     public static let sectionTitle = Font.system(size: 17, weight: .semibold)
     public static let body = Font.system(size: 13)
     public static let bodyStrong = Font.system(size: 13, weight: .medium)
@@ -114,6 +116,10 @@ public enum MacTypography {
     public static let paletteField = Font.system(size: 22)
     /// The title of a result in the palette.
     public static let paletteRow = Font.system(size: 14)
+
+    /// The sizes of the titles for a title that is edited in an AppKit field.
+    public static let pageTitleSize: CGFloat = 28
+    public static let panelTitleSize: CGFloat = 21
 
     public static let readingSize: CGFloat = 15
 
