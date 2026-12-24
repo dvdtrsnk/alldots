@@ -95,7 +95,7 @@ class SempProjectAgentViewModel internal constructor(
         loadJob?.cancel()
         managedJob?.cancel()
         instructions.loading()
-        update { instructions.shownIn(SempProjectAgentState(), loading = true) }
+        update { instructions.shownIn(SempProjectAgentState()) }
         loadJob = viewModelScope.launch {
             access?.refresh()
             val before = instructions.document
@@ -119,8 +119,7 @@ class SempProjectAgentViewModel internal constructor(
             instructions.loaded(guidance.value, before, findings?.firstOrNull())
             val optional = listOf(drift, listed, runs)
             update {
-                instructions.shownIn(it).copy(
-                    phase = SempAgentPhase.READY,
+                instructions.shownIn(it.copy(phase = SempAgentPhase.READY)).copy(
                     projectName = (name as? RepositoryResult.Content)?.value,
                     tasks = tasks.rows((listed as? RepositoryResult.Content)?.value.orEmpty()),
                     runs = (runs as? RepositoryResult.Content)?.value.orEmpty().map { run -> run.toRow() },

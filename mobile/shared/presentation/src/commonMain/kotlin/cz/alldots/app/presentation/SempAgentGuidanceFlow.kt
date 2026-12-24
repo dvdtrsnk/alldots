@@ -65,18 +65,15 @@ internal class SempAgentGuidanceFlow(
         this.finding = finding
     }
 
-    /**
-     * [state] with the instructions, how their saving stands, and the finding. A page that is [loading] shows no finding,
-     * which is then not answered either.
-     */
-    fun shownIn(state: SempProjectAgentState, loading: Boolean = false): SempProjectAgentState = state.showing(
+    /** [state] with the instructions, how their saving stands, and the finding. */
+    fun shownIn(state: SempProjectAgentState): SempProjectAgentState = state.showing(
         when {
             writing?.isActive == true -> SempSaveState.SAVING
             unsaved != null -> SempSaveState.FAILED
             conflicted -> SempSaveState.CONFLICT
             else -> SempSaveState.IDLE
         },
-    ).copy(finding = finding?.takeUnless { loading }?.toFinding())
+    )
 
     /**
      * Saves a part the person changed from [from] to [text]. It gives way when the part holds another text by now, as
@@ -133,7 +130,7 @@ internal class SempAgentGuidanceFlow(
         val nothingToSay = content == null && unsaved == null && !conflicted
         host.update {
             it.showing(if (nothingToSay) SempSaveState.IDLE else written)
-                .copy(finding = finding?.toFinding(), changeFailed = it.changeFailed || content == null)
+                .copy(changeFailed = it.changeFailed || content == null)
         }
     }
 
@@ -170,11 +167,13 @@ internal class SempAgentGuidanceFlow(
         document = newer
     }
 
+    /** The finding is shown, and so can be answered, only on a page that is loaded. */
     private fun SempProjectAgentState.showing(saveState: SempSaveState) = copy(
         sections = shown?.toSections() ?: sections,
         saveState = saveState,
         hasUnsavedInstructions = unsaved != null,
         refusedInstructions = refused,
+        finding = this@SempAgentGuidanceFlow.finding?.takeIf { phase == SempAgentPhase.READY }?.toFinding(),
     )
 }
 

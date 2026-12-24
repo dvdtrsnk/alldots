@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val finding = SempDriftFinding("f1", SempDriftKind.BEHAVIOR, "Creates tasks", false, "Create tasks", null)
@@ -107,4 +108,36 @@ class SempWaitingInstructionsTest : MainDispatcherTest() {
         assertEquals(mapOf(SempSection.ALLOWED to "- read\n- mine"), vm.state.value.refusedInstructions)
         vm.close()
     }
+
+    @Test fun `a page that loads again shows no finding also when an answer to it fails meanwhile`() =
+        runTest(dispatcher) {
+            val fake = FakeSempProjectAgentRepository()
+            fake.driftAnswer = RepositoryResult.Content(SempDrift("v1", listOf(finding)))
+            fake.resolveAnswer = sempFailure()
+            val vm = sempAgentFactory(fake).projectAgentViewModel("p1")
+            runCurrent()
+            assertTrue(vm.state.value.canAnswerFinding)
+
+            val rest = CompletableDeferred<Unit>()
+            fake.beforeTasks = { rest.await() }
+            fake.resolveGate = CompletableDeferred()
+            vm.onAction(SempProjectAgentAction.ResolveDrift(SempDriftAnswer.ALLOW))
+            runCurrent()
+            vm.onAction(SempProjectAgentAction.Retry)
+            assertEquals(SempAgentPhase.LOADING, vm.state.value.phase)
+            assertNull(vm.state.value.finding)
+
+            fake.resolveGate?.complete(Unit)
+            runCurrent()
+            assertEquals(SempAgentPhase.LOADING, vm.state.value.phase)
+            assertTrue(vm.state.value.changeFailed)
+            assertNull(vm.state.value.finding)
+            assertFalse(vm.state.value.canAnswerFinding)
+
+            rest.complete(Unit)
+            runCurrent()
+            assertEquals("f1", vm.state.value.finding?.id)
+            assertTrue(vm.state.value.canAnswerFinding)
+            vm.close()
+        }
 }
