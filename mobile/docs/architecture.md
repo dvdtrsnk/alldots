@@ -84,8 +84,8 @@ NoteEditor        -> CoreKit, DesignSystem
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
-MacJournal, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
+MacShell, MacNotes, MacSettings, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacInbox, MacJournal, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
 
@@ -94,7 +94,7 @@ DesignSystemTests     -> DesignSystem
 NoteEditorTests       -> NoteEditor, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
-Mac<X>Tests           -> Mac<X>, CoreKit, MacKit
+Mac<X>Tests           -> Mac<X>, CoreKit, MacKit   (MacInboxTests also MacNotes)
 AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
@@ -184,10 +184,11 @@ iPhone and iPad app; the Mac app differs in this:
   on macOS, and the shared layer then lists no space to the search, the calendar, the
   lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
   effect or a notification that still names a space opens nothing: its item must never
-  open, or be written, as one of the person's own. How work that the
-  person's own Semp handed off to a space ended is still said in words, and links in
-  it open web pages only. The number on the Dock icon is the server's count over all of
-  the person's tenants, as on every device, so it includes requests of a space.
+  open, or be written, as one of the person's own. What the person's own Inbox and Semp
+  tell of a space is still said in words: that a card was saved into one, what an undo
+  left there, and how work handed off to one ended, whose links open web pages only.
+  The number on the Dock icon is the server's count over all of the person's tenants,
+  as on every device, so it includes requests of a space.
 - The files of the iPhone app that hold neither UIKit nor an iPhone screen are
   compiled into the Mac app through the `sources` of its manifest, file by file.
 

@@ -83,7 +83,7 @@ private extension MacSyncStatusRow {
     func row(_ change: RefusedChange) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: Self.title(of: change)).fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: Self.reason(of: change.reason)).font(MacTypography.caption).foregroundStyle(.secondary)
+            Text(verbatim: Self.reason(of: change)).font(MacTypography.caption).foregroundStyle(.secondary)
             HStack(spacing: 8) {
                 Button { store.send(.retry(change.id)) } label: { Text("sync.refused.retry", bundle: .module) }
                 Button(role: .destructive) { store.send(.discard(change.id)) } label: {
@@ -122,8 +122,14 @@ extension MacSyncStatusRow {
         )
     }
 
-    static func reason(of failure: FailureKind) -> String {
-        switch failure {
+    /// Why the server refused the change; for a captured item, what its card in a space keeps from happening.
+    static func reason(of change: RefusedChange) -> String {
+        switch change.inboxItem {
+        case .cardInSpace: return String(localized: "sync.reason.inboxCardInSpace", bundle: .module)
+        case .cardEnteringSpace: return String(localized: "sync.reason.inboxCardEnteringSpace", bundle: .module)
+        case nil: break
+        }
+        return switch change.reason {
         case .unavailable: String(localized: "sync.reason.unavailable", bundle: .module)
         case .invalidData: String(localized: "sync.reason.invalidData", bundle: .module)
         case .unauthorized: String(localized: "sync.reason.unauthorized", bundle: .module)

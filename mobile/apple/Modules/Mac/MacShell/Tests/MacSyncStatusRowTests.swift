@@ -19,8 +19,12 @@ final class MacSyncStatusRowTests: XCTestCase {
 
     func testEveryReasonHasItsOwnWords() {
         let failures: [FailureKind] = [.unavailable, .invalidData, .unauthorized, .notFound, .rejected]
-        let words = failures.map(MacSyncStatusRow.reason)
-        XCTAssertEqual(Set(words).count, failures.count)
+        let changes = failures.map { RefusedChange(id: "1", title: nil, kind: .changed, reason: $0) }
+            + [InboxItemRefusal.cardInSpace, .cardEnteringSpace].map {
+                RefusedChange(id: "1", title: nil, kind: .changed, reason: .rejected, inboxItem: $0)
+            }
+        let words = changes.map { MacSyncStatusRow.reason(of: $0) }
+        XCTAssertEqual(Set(words).count, changes.count)
         XCTAssertFalse(words.contains { $0.hasPrefix("sync.") })
     }
 
