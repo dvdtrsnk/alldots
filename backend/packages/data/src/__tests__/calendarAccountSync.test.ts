@@ -942,7 +942,7 @@ describe("calendar sync of internet accounts", () => {
     });
   });
 
-  describe("a pass over a CalDAV series that does not read it as listed", () => {
+  describe("a pass over a CalDAV calendar that leaves an Event to its push or reads a series without its days", () => {
     type Series = Awaited<ReturnType<typeof syncedCalDavSeries>>;
     let series: Series;
 
