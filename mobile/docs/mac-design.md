@@ -1,0 +1,352 @@
+# The look of the Mac app
+
+This is the design of `mobile/apple/Modules/Mac/*` and `mobile/apple/Projects/MacApp`. It says which surface is
+glass, which is content, the values both use, and what MacKit offers for them. A change to a surface brings it to
+the state described here. The decision behind it is
+[`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`](../../docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md);
+how the app is built is in [`architecture.md`](architecture.md) (The Mac app).
+
+## Principles
+
+1. **Glass is the control layer.** The sidebar, the tab strip, header buttons, the palette, menus, popovers and bars
+   that float are glass. Lists, notes, tables, the calendar grid, cards and mail bodies are not.
+2. **Content runs under the controls.** A page that scrolls fills the window's height. The controls are laid over it
+   and the page is told, through the safe area, where they are.
+3. **No glass on glass.** Inside glass a selection, a chip or a field is a fill, never another glass shape.
+4. **One look, in MacKit.** An area composes MacKit's components. It has no material, shadow, floating capsule or
+   button style of its own.
+5. **The look changes, the app does not.** Places, order, copy, shortcuts, accessibility identifiers, focus, drag and
+   drop and window restoring are the same in every appearance.
+6. **The brand stays.** Warm paper, near-black dark mode, `Theme.Colors.appAccent` for what is chosen or primary and
+   `Theme.Colors.today` for today. Glass is tinted with these colours, never with the accent.
+
+## Layers
+
+From the back to the front:
+
+| Layer | What is in it | Material |
+| --- | --- | --- |
+| 0 Page | `MacColors.page`, `MacPaper` | opaque, reaches under every bar and the sidebar |
+| 1 Content | text, rows, cards, tables, grids, web views | opaque or no fill; cards are `macCard` |
+| 2 Bars | tab strip, page header, a page's own bar | no fill; the scroll edge effect of the page separates them |
+| 2 Controls in bars | history, tab track, header actions, Semp button | glass, `.control` |
+| 2 Sidebar | the sidebar of the main window and of Settings | glass, `.sidebar` |
+| 3 Floating bars | notices, selection bar, toasts, take bar, composer | glass, `.bar` |
+| 4 Panels | palette, quick create, move project, slash menu, floating calendar columns, slid-in sidebar | glass, `.panel` or `.sidebar` |
+| 4 System | popovers, menus, sheets, alerts | the system's glass; no background of ours |
+
+The peek and the Semp panel are pages. They are opaque in both forms: a hairline separates them while they stand beside
+the page, a shadow while they float over it. Their buttons are glass like those of any page header.
+
+## Tokens
+
+Every value lives in `MacKit/Sources/Style`. A literal colour, radius, shadow or font size in an area is a defect
+unless the table of the area names it.
+
+### Colours (`MacColors`)
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `page` | `#FDFCFB` | `#151618` | behind a page |
+| `sidebar` | `#F4F2EE` | `#0E0F10` | the tint of sidebar glass |
+| `floating` | `#FFFFFF` | `#232427` | a card, a field on a page, the tint of panel and bar glass |
+| `raised` | white, 95 % | white, 16 % | the active tab, the selected segment |
+| `separator` | primary, 9 % | primary, 9 % | hairlines |
+
+Accent, today, destructive, sleep and project colours come from `Theme.Colors` and `MacProjectColors`.
+
+### Glass (`MacGlassRole`)
+
+| Role | Glass | Why |
+| --- | --- | --- |
+| `.control` | `.regular.interactive()` | small shapes with symbols; reacts to a press |
+| `.bar` | `.regular` tinted `floating` at 55 % | text over moving content |
+| `.panel` | `.regular` tinted `floating` at 75 % | long text; stays readable over saturated content |
+| `.sidebar` | `.regular` tinted `sidebar` at 65 % | the warm paper of the brand; untinted it is white or grey |
+
+`Glass.clear` is not used. Nothing uses the accent as a glass tint: the one primary action of a form is
+`.macPrimary`, which is opaque.
+
+### Measures (`MacMetrics`)
+
+| Token | Value | |
+| --- | --- | --- |
+| `tabStripHeight` | 42 | glass inside is 30 high |
+| `pageHeaderHeight` | 40 | glass inside is 28 high |
+| `rowHeight`, `tallRowHeight` | 28, 32 | |
+| `paletteRowHeight` | 40 | |
+| `readingWidth`, `readingMargin` | 760, 40 | |
+| `Glass.strip`, `Glass.group`, `Glass.bar` | 30, 28, 40 | heights of glass shapes |
+| `Spacing.tiny`, `.small`, `.medium`, `.large` | 4, 8, 12, 24 | |
+
+The traffic lights are centred in `tabStripHeight`, the first one 14 from the leading edge.
+
+### Radii (`MacMetrics.Radius`)
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `small` | 6 | a field in a row, a key cap, a fill inside a card |
+| `row` | 8 | a row of a list or of the sidebar, a text button |
+| `medium` | 10 | a card |
+| `large` | 16 | a floating panel, a bar of more than one line, the slid-in sidebar |
+| `palette` | 24 | the palette, quick create, move project, the sign-in card |
+
+Buttons with a symbol, search fields, chips, segments, tabs and one-line bars are capsules. A shape that shares a
+corner with its container is concentric: its radius is the container's minus the gap (`ConcentricRectangle` with
+`.containerShape` does it). A row that never meets a corner of its container keeps `row`; in the palette it is 12.
+
+### Type (`MacTypography`)
+
+`pageTitle` 28 bold, `sectionTitle` 17 semibold, `body` 13, `bodyStrong` 13 medium, `caption` 11.5, `groupHeader`
+11.5 semibold, `paletteField` 22 regular, `paletteRow` 14, `reading(scale:)`. The selected row of a sidebar is
+semibold. Text on glass is `.primary` or `.secondary`; `.tertiary` is for symbols and hints only.
+
+### States
+
+| State | Look |
+| --- | --- |
+| hover | primary, 5 % (`Fill.hover`) |
+| selected | primary, 9 % (`Fill.selected`) |
+| pressed | primary, 12 % (`Fill.pressed`); glass of role `.control` adds its own reaction |
+| active tab, selected segment | `raised` |
+| keyboard focus | the system's focus ring; `MacSearchField` draws it as an accent ring of 2 at 50 % |
+| drop target | accent stroke of 2, accent fill of 8 % |
+| disabled | 40 % opacity |
+
+A selection is neutral in every list, also in the inbox and in tables. The accent marks a checked box, a chosen day,
+the table cell the keyboard is in, a link and the primary action.
+
+### Motion
+
+`MacMetrics.animation` (ease out, 0.16 s) moves everything. `MacMetrics.panelAnimation` (spring, 0.22 s, no bounce)
+opens panels and the slid-in sidebar: a panel scales from 0.96 at its top edge while it fades in. Both are nil with
+Reduce Motion, and a panel then appears without scaling. Glass is not held at partial opacity: it loses its blur
+until the fade ends, so a fade is never longer than these.
+
+### Shadows
+
+Glass has the shadow the system gives it and gets no other. An opaque place that floats (the peek, the Semp panel)
+has `MacMetrics.Shadow.place`: black 20 %, radius 16, x -3. A dragged row or card has `Shadow.drag`: black 18 %,
+radius 8, y 3. Content at rest has none.
+
+## Bars and the safe area
+
+This is how content gets under the controls.
+
+- `MacShellView` lays the pages over the whole window. The strip and the sidebar are above them.
+- `MacPagesHost` takes `bars: MacBarInsets` (the height of the strip, and the width of the sidebar where the place
+  touches it) and `MacPagesView` gives them to the front page's hosting view as `additionalSafeAreaInsets`. The hosting
+  view inherits the window's title bar inset, which is 32 in a window and 0 in full screen, so the added top is
+  `max(strip - safeAreaInsets.top, 0)`, computed in `layout()`. The peek and the Semp panel get the top only.
+- `macPage` puts the header in with `safeAreaBar(edge: .top, spacing: 0)` and sets
+  `scrollEdgeEffectStyle(.hard, for: .top)` and `(.soft, for: .bottom)` for everything below it. `.hard` is explicit:
+  outside a system toolbar `.automatic` draws nothing, and under `.soft` the breadcrumb is not readable. One hard edge
+  covers the strip, the header and the bars under it.
+- A bar an area pins under the header goes in with `macPageBar`, one at the bottom with `macBottomBar`. Bars stack.
+- Backgrounds reach under the bars. `Color` and other shape styles do so by themselves; a view such as `MacPaper`
+  needs `.ignoresSafeArea()`.
+
+What SwiftUI does with this:
+
+| Content | Behaviour |
+| --- | --- |
+| `ScrollView`, `List` | full height, content inset by every bar, also at the leading edge |
+| `scrollTo`, `ScrollPosition`, `defaultScrollAnchor` | land beside the bars; nothing to correct |
+| `onScrollGeometryChange` | `containerSize` is without the bars, `visibleRect` with what is under them, `contentOffset.y` starts at `-contentInsets.top` |
+| a `ScrollView` in a column of an `HStack` | insets for its own column |
+| `NSScrollView`, `NSTableView`, `WKWebView` in a representable | no insets and no edge effect; laid out between the bars |
+
+Auto-scroll while dragging measures from `contentInsets.top`, not from the top of the viewport.
+
+**Pages that stay between the bars.** A view that scrolls in two directions, has headers of its own, or is AppKit
+takes `macKeepsClearOfBars()`: a hairline under the bars, and no content beneath the strip or the sidebar.
+
+| Page | Edge |
+| --- | --- |
+| start, tasks, task and event details, habits, notes, sleep, recordings, transcript, Semp, mail, inbox, invitations, trash, settings | content flows under the bars |
+| collection as gallery, item page | flows |
+| collection as table or board, calendar (all four views), journal diary, the message editor | keeps clear |
+
+**Hit testing.** A bar is one hit target from edge to edge (`macPageBar` and the header do this), so a click in an
+empty part of it never reaches a row beneath, also when the row's mouse is an `NSView` (`MailRowMouse`).
+`MacWindowDragArea` stays behind the strip's glass; `MacTabMouse` stays over each tab inside it.
+
+## Components
+
+MacKit offers these. The signatures are the contract between the foundation and the areas.
+
+```swift
+// Style/MacGlass.swift
+public enum MacGlassRole: Sendable { case control, bar, panel, sidebar }
+
+extension View {
+    /// The one way to draw glass in the Mac app.
+    public func macGlass(_ role: MacGlassRole, in shape: some Shape = .capsule) -> some View
+}
+
+/// A capsule of `.macIcon` buttons. Nothing shows while it has no content.
+public struct MacGlassGroup<Content: View>: View {
+    public init(@ViewBuilder content: () -> Content)
+}
+
+/// The bar that floats over a page: a notice, a selection, a toast, a jump button with text.
+public struct MacFloatingBar<Content: View>: View {
+    public init(@ViewBuilder content: () -> Content)
+}
+
+// Page/MacPageBar.swift
+extension View {
+    /// Pins `bar` under the page header; the content scrolls beneath it.
+    public func macPageBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View
+    /// Pins `bar` at the bottom of the page; the content scrolls beneath it.
+    public func macBottomBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View
+    /// Lays the view out between the bars, with a hairline under them.
+    public func macKeepsClearOfBars() -> some View
+}
+
+// Style/MacSearchField.swift
+public struct MacSearchField: View {
+    public init(text: Binding<String>, prompt: Text)
+}
+
+// Style/MacSegments.swift
+/// Tabs of a page or a choice of a view. The buttons in it take `.macSegment(isSelected:)`.
+public struct MacSegmentTrack<Content: View>: View {
+    public init(@ViewBuilder content: () -> Content)
+}
+extension ButtonStyle where Self == MacSegmentButtonStyle {
+    public static func macSegment(isSelected: Bool) -> MacSegmentButtonStyle
+}
+
+// Style/MacButtons.swift, beside .macIcon, .macQuiet and .macPrimary
+extension ButtonStyle where Self == MacOutlineButtonStyle {
+    /// A second action beside the primary one, or a button on a card. `tint` colours its label.
+    public static func macOutline(tint: Color? = nil) -> MacOutlineButtonStyle
+}
+
+// Style/MacSurfaces.swift
+extension View {
+    /// A card of the content: `floating`, a hairline, no shadow.
+    public func macCard(radius: CGFloat = MacMetrics.Radius.medium) -> some View
+    /// A chip: a value, a filter, a person, a file.
+    public func macChip(tint: Color? = nil, isSelected: Bool = false) -> some View
+}
+/// A key in the footer of a panel.
+public struct MacKeyCap: View {
+    public init(_ key: String)
+}
+```
+
+Rules for them:
+
+- `macPage`, `macNotice`, `macPopover`, `macRow` and `MacReadingPage` keep their signatures. `macPage` wraps `actions`
+  and the "…" menu in one `MacGlassGroup` and draws the Semp button as a circle beside it. In a panel at the side the
+  close, open, back and step buttons are a group at the leading edge.
+- `actions` holds buttons with symbols. An action with text, or a state such as "Saving", stands before the group as
+  plain content. A header has at most three glass shapes.
+- `.macIcon` fills a circle and `.macQuiet` a capsule under the pointer, so both sit inside a glass capsule.
+- `MacSearchField`, `MacSegmentTrack` and `macChip` are fills, so they work on a page, in a bar and in a panel.
+- `MacFloatingBar` is a capsule for one line and has radius `large` for more. The caller places it: an overlay at the
+  bottom with 16 around it when it comes and goes, `macBottomBar` when it stays.
+- Glass shapes next to each other (the strip, a header) share one `GlassEffectContainer`.
+- `macGlass` is not on a view in a `ForEach` of a list, nor on anything a scroll view moves.
+- A panel in a window of its own (`NSPanel`, transparent, borderless) uses `macGlass` too: glass there samples the
+  window behind it. The panel's own `hasShadow` is off.
+
+## The window
+
+| Surface | Look | Stays |
+| --- | --- | --- |
+| Sidebar | square `.sidebar` glass from edge to edge of the window's height, the paper beneath it; rows radius `row`, 8 from the edges; selected row semibold | rows, order, counts, drag and drop, widths, resize handle and its identifier |
+| Hidden sidebar | slides in as a `.sidebar` panel, radius `large`, 8 from the window's edges, the traffic lights inside it | the 6 pt edge that calls it, leaving hides it |
+| Tab strip | no fill, no line; three shapes: history capsule, one capsule track with all tabs, a round "+" | widths of `MacTabLayout`, dragging, closing, pinning, middle click, menu, scrolling |
+| Active tab | a `raised` capsule inside the track, 2 from its edge; others show a hover fill | icon and title |
+| Page header | breadcrumb as text without a fill, the page's own title medium; glass groups at the trailing edge | crumbs, actions, menu, identifiers |
+| Peek, Semp panel | opaque pages under the strip | widths, inline or floating, resize handles, staying mounted |
+| Full screen | the same; the strip starts at the leading edge | |
+| Unfocused window | the system dims glass and traffic lights; nothing is done by hand | |
+| Settings window | the same sidebar glass; the detail's header is a `macPageBar`; no gradient drawn by hand | size, order, search |
+
+### The palette
+
+- 720 wide, radius `palette`, `.panel` glass, at 12 % of the window's height. The scrim is black at 5 %: it takes the
+  click that closes, it does not hide the page.
+- The field is 60 high with `paletteField` type and no line under it. The scopes are `.macSegment` capsules.
+- Rows are 40 high (taller with a snippet), icon 26, title `paletteRow`; the selection is a fill of radius 12,
+  8 from the edges.
+- The list keeps its height of 400 and fades at both ends with the soft edge.
+- The footer is 44 high over a hairline: what Return does stands at the trailing end in `.primary` with its key, the
+  other hints are `.secondary`, each key a `MacKeyCap`.
+- Sections, scopes, keys, recents and identifiers stay. The field takes the keyboard while the panel opens, so the
+  panel starts at an opacity of 0.01, never 0.
+- Quick create (560) and move project (520) use the same panel.
+
+## The areas
+
+"Replaced by" names the private look that goes away. What a row does not name keeps its layout and only takes the
+tokens.
+
+| Area | Changes | Replaced by MacKit | Stays |
+| --- | --- | --- | --- |
+| Calendar | the title bar is the first row of the page, between the bars; calendars and search columns are plain columns beside the grid and `.panel` glass over it in a narrow window | the segmented control and search field drawn by hand | the grid, its AppKit views, colours of calendars, badge, popover anchors, dragging out to Semp |
+| Tasks | tabs, count and filters are a `macPageBar`; the answer bar is a `macBottomBar` | `NoticeBar`, tabs built from `macRow`, `.bar` and material fills | the list, dragging, sections |
+| Collections | title, filters and controls stand over the items; the gallery flows, table and board keep clear; the selection bar is a `MacFloatingBar` | `CollectionSelectionBar`'s material, `ValuePill`, `RelatedButtonStyle`, raw `.popover` | table columns, sticky titles, the cursor, colours of values |
+| Inbox | the capture box and counter are a `macPageBar` of the list column; the decision bar is a `macBottomBar` of the detail | `inboxFloating()`, `InboxOutlineButtonStyle`, the accent selection | list and detail side by side, the keyboard keeper |
+| Habits | cards and titles take the tokens | `habitCard()` | the marks and their colours |
+| Notes | the format bar and the slash menu are `.bar` and `.panel` glass in their panels; the bar stays below the page header | `noteFloatingCard`, `NoteToolStyle`'s fills | the editor, selection, keys, block handles |
+| Mail | the list's header is a `macPageBar` of its column; the folder drawer is `.sidebar` glass without a dark scrim; the compose window keeps clear of its own bottom bar | `MailOutlineButtonStyle`, `MailNotice`, chip fills, the material of suggestions | columns, row mouse, web views and the colours of mail bodies |
+| Journal | the diary keeps clear of the page header; the day axis over it is `Rectangle().fill(.bar)` with a hairline, the one bar material outside MacKit, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
+| Semp | the composer is `.bar` glass, radius 22, in a `macBottomBar`; the jump button is a `.control` circle; the toast a `MacFloatingBar` | `sempCard`, `SempOutlineButtonStyle`, literal radii | the timeline's anchoring, the chat column, approvals |
+| Settings | see The window; the trash notice is a `MacFloatingBar`; the sign-in card is `macCard(radius: Radius.palette)` | own primary button, usage chips, the gradient | forms, sheets, order |
+| Sleep | cards and titles take the tokens | `sleepCard` | the dial and its colours |
+| Recordings | the take bar in the window and in its panel, the player bar and the follow button are `.bar` glass | `TintedButtonStyle`, three capsule recipes | wave, transcript, panel behaviour |
+
+Semp's timeline decides "at the end" by the distance from `visibleRect.maxY` to the content's end. With a
+`macBottomBar` the rect includes what is under the composer, so the bar's height belongs into the comparison.
+
+## Accessibility
+
+- Reduce Transparency and Increase Contrast: the system makes glass opaque and outlines it. Never replace glass by hand
+  for them. A fill inside glass keeps a visible edge: with `colorSchemeContrast == .increased`, `raised`, `macCard` and
+  `macChip` add a primary stroke of 1 at 40 %.
+- Show Borders: `.macIcon` and `.macQuiet` draw a hairline outline
+  (`accessibilityShowButtonShapes`, whose macOS 27 name is `accessibilityShowBorders`).
+- Reduce Motion: `MacMetrics.animation` and `panelAnimation` are nil. No other animation is written by hand.
+- A selection is never shown by colour alone: rows have a fill, segments the raised shape, both the `.isSelected` trait.
+- A control that shows on hover has a second way: a menu, a key or an accessibility action.
+- Text on glass has a contrast of at least 4.5 to 1 over the page, a white mail and a saturated calendar.
+
+## Performance
+
+- At most about ten glass shapes in a window. A list of glass shapes is a defect.
+- Do not put glass into a view that is redrawn while it scrolls, and do not animate a blur or a tint.
+- `MacPagesView` changes the insets only when they differ: setting them lays the page out.
+- The page behind keeps its hidden hosting view; it gets the insets when it comes forward.
+
+## macOS 26 and 27
+
+The app has one geometry on both: a sidebar at the window's edge, as macOS 27 has it. Everything above exists in
+macOS 26.0. An API of macOS 27 goes behind `if #available(macOS 27, *)` with the look of 26 as the other branch, and
+only in MacKit or MacShell.
+
+## Checklist for a review
+
+Do:
+
+- [ ] Every glass shape comes from `macGlass`, `MacGlassGroup` or `MacFloatingBar`.
+- [ ] A bar over scrolling content is a `macPageBar` or a `macBottomBar`.
+- [ ] A page with its own headers, two scroll directions or an AppKit scroll view uses `macKeepsClearOfBars()`.
+- [ ] Radii, spacing, fonts, fills and shadows are tokens.
+- [ ] Identifiers, shortcuts, focus and copy are unchanged in the diff.
+- [ ] Screens were looked at in light and dark, and with a full scroll at the top edge.
+
+Do not:
+
+- [ ] `glassEffect`, `NSGlassEffectView`, `NSVisualEffectView` or a `Material` in an area, except the journal's axis.
+- [ ] Glass on content: a row, a card, a cell, a chip in a list.
+- [ ] Glass inside glass, or a glass bar over a glass panel at rest.
+- [ ] A background, a shadow or a stroke on a popover, a menu or a sheet.
+- [ ] A shadow under glass, or on content at rest.
+- [ ] The accent as a tint of glass, or as the fill of a selected row.
+- [ ] A fixed top padding that repeats the height of a bar.
+- [ ] A text and a symbol button in one glass group.
