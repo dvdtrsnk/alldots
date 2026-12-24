@@ -25,10 +25,8 @@ import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
 import {
   getAccountOfCalendar,
   getBoundEventRemoteStateOfSpaceEvent,
-  leaveVersionToMerge,
   type BoundRemoteEvent,
   type CalendarSyncIds,
-  type UntakenVersion,
 } from "./calendarSyncStore.js";
 import { lostEventFields, type RemoteEventFieldKey } from "./eventMerge.js";
 import { baseFieldsOf, localEventFields, snapshotFields, textOf, withoutDerivedEnd } from "./remoteEventPatch.js";
@@ -101,6 +99,12 @@ export function boundStartOf(occurrence: Record<string, unknown>, state: BoundRe
   return formatLocalStart({ date: day, time: textOf(snapshotFields(state.baseSnapshot).timeFrom) });
 }
 
+/** What the series with `fields` gives `day`. */
+export function seriesFieldsOnDay(fields: RemoteEventFields, day: string): RemoteEventFields {
+  const endDate = copiedEndDate({ ...fields }, day, undefined) ?? null;
+  return { ...fields, date: day, endDate, recurrenceRule: null, exceptionDates: null };
+}
+
 /** One day of a series as the member's calendar should have it, and as it is there without a change of the day. */
 export interface BoundDayFields {
   fields: RemoteEventFields;
@@ -117,14 +121,7 @@ export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent)
   const start = boundStartOf(item.properties, state);
   if (series === null || start === null) return null;
   const day = dayOfStart(start);
-  const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
-  const onDay: RemoteEventFields = {
-    ...base,
-    date: day,
-    endDate: copiedEndDate({ ...base }, day, undefined) ?? null,
-    recurrenceRule: null,
-    exceptionDates: null,
-  };
+  const onDay = seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day);
   const given: Record<string, unknown> = {
     ...series.properties,
     date: day,
@@ -182,23 +179,13 @@ export async function tellCancelledChange(
 
 /**
  * Tells what the deletion of a bound event in `calendar` took of the waiting changes: the `lost` ones, before the
- * calendar's states are deleted, and those of which the version in the member's other calendar replaced a field. The
- * versions of that calendar the space has not taken are left to the next push.
+ * calendar's states are deleted, and those of which the version in the member's other calendar replaced a field.
  */
 export async function settleDeletedChanges(
   client: PoolClient,
   calendar: OverwritingCalendar,
-  {
-    lost = [],
-    overwritten = [],
-    untaken = [],
-  }: {
-    lost?: readonly PushedSpaceEvent[];
-    overwritten?: readonly OverwrittenChange[];
-    untaken?: readonly UntakenVersion[];
-  },
+  { lost = [], overwritten = [] }: { lost?: readonly PushedSpaceEvent[]; overwritten?: readonly OverwrittenChange[] },
 ): Promise<void> {
-  for (const version of untaken) await leaveVersionToMerge(client, version);
   for (const event of lost) await tellCancelledChange(client, calendar, event);
   for (const { calendarItemId, eventItemId, name, version } of overwritten) {
     // The other calendar may be of another account of the member.

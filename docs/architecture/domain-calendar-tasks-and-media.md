@@ -543,14 +543,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       the new copy has is a new exception of the source. The item of one that only the old copy had goes back to its
       series, or is `cancelled` when the new copy's series or the space's lacks the day, and a change of it that waited is
       told as lost; one outside the window of the pass that paired the copies stays as it is.
-    - Values an Event rule refuses are not written: the item keeps its own, and its waiting change is dropped. The
-      member's transaction that follows leaves the new copy's version to the push of the item's next change, which reads
-      the provider first and merges (`leaveVersionToMerge`), so that push does not overwrite the refused values.
+    - Values an Event rule refuses are not written, and the item keeps its own. The space's transaction rolls back, the
+      member's tenant leaves the new copy's version to a merge (`leaveVersionToMerge`), and the move is made again
+      (`applyBoundChangeWithMove`). So the push of the item's waiting or next change reads the provider first and
+      merges, wherever a run stopped, and does not overwrite the refused values.
     - The limits: a deletion synced before the new copy was listed cancels the Event; with two other copies of the
       member the oldest becomes the source, and what differs in the other one is not carried over, also when the oldest
-      is deleted next; a run that stops after the space's transaction loses the notifications and does not leave a
-      version with refused values to a merge; when the Event is in the trash at the move and restored before its push
-      ran, what the member changed with the move is not carried over.
+      is deleted next; a run that stops after the space's transaction loses the notifications; for one that stops
+      between leaving a refused version to a merge and making the move again, that version has the values it was compared
+      with, so a day only one copy has an exception of can go back to its series; when the Event is in the trash at
+      the move and restored before its push ran, what the member changed with the move is not carried over.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
     takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
     oldest `observer` binding that qualifies as above becomes `sourceOfTruth`, with the `private_details` of the latest
@@ -598,7 +600,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   with its provider snapshot. When another calendar of the member is the Event's source of truth, the state of an
   `observer` copy also keeps in its `base_snapshot` (`pairedCopy`, `calendar/sync/boundEventCopy.ts`) what a later move
   needs: the fields the source's copy has, moved on by each value a sync of this copy brings into the space, a hash that
-  names the version of that copy with all its exceptions, and the window of the pass. The record is no part of the provider's
+  names the version of that copy with all its exceptions, and the window of the pass. An exception of the copy, also one
+  it gets later, keeps only such fields: those of the source's exception of that day, or its own when the sync made it an
+  item of the space. One of a day the source's copy has no exception of gets them, from the series' record, with the
+  first value a sync of it brings into the space; until then a move compares it with the space's series. The record is
+  no part of the provider's
   version, stays while the copy follows the Event and is left out when the copy becomes a personal Event again.
   No Event or Invitations row is made. Nothing is written to the space Event at pairing. An override of a paired series
   becomes a bound state of the space series' occurrence item with the same `recurrenceId`; one with no occurrence item

@@ -46,7 +46,7 @@ import {
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
-import { carryOverMove } from "./boundEventMove.js";
+import { applyBoundChangeWithMove } from "./boundEventMove.js";
 import {
   boundEventFields,
   deletedVersionOf,
@@ -640,13 +640,10 @@ async function takeRemoteDeletion(
 ): Promise<CalendarEventPushResult> {
   const { state } = plan;
   const overwritten = lostEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), plan.fields);
-  const applied = await applyBoundChangeInSpace(
+  const applied = await applyBoundChangeWithMove(
     context.pool,
     { kind: "cancel", live: { row: deleted, binding: sourceBindingOf(context) }, isReset },
-    {
-      mergeOfRevision: context.revision,
-      carryMove: (client, move) => carryOverMove(context.pool, client, move),
-    },
+    { mergeOfRevision: context.revision },
   );
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
   if (applied.kind === "pendingPush") return { kind: "superseded" };

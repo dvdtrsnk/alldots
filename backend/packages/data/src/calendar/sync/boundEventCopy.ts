@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { dayOfStart } from "../syncedEventFields.js";
 import type { CalendarSyncWindow, RemoteEvent, RemoteEventFields } from "./adapter.js";
+import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
 import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -88,6 +89,22 @@ export function pairedBeside(source: EventCopy, window: CalendarSyncWindow): Pai
   };
 }
 
+/** The record of an exception of such a copy whose day the source's copy has as `exception`. */
+export function pairedWithException(exception: BoundRemoteEvent): PairedCopy {
+  return { base: fieldsOf(exception), source: null };
+}
+
+/**
+ * The record of an exception that `former` is a version of, for a day the source's copy had none of: what its series
+ * `master` had there, with what a sync of this copy has brought into the space since. `null` without a record of that.
+ */
+export function pairedWithSeriesDay(master: BoundRemoteEvent, former: BoundRemoteEvent): PairedCopy | null {
+  const series = pairedCopyOf(master);
+  const { recurrenceId } = fieldsOf(former);
+  if (series === null || recurrenceId === null) return null;
+  return { base: { ...seriesFieldsOnDay(series.base, dayOfStart(recurrenceId)), recurrenceId }, source: null };
+}
+
 export function pairedCopyOf({ baseSnapshot }: Pick<BoundRemoteEvent, "baseSnapshot">): PairedCopy | null {
   return baseSnapshot.pairedCopy === undefined ? null : pairedCopySchema.parse(baseSnapshot.pairedCopy);
 }
@@ -102,16 +119,15 @@ export function withoutPairedCopy({ pairedCopy: _record, ...snapshot }: Record<s
 }
 
 /**
- * The snapshot of `event`, the provider's next version of the copy `former` that follows the Event. `isBrought`: the
- * sync wrote into the space what the provider changed, without the description and the link, so that these fields are no
- * change of the member's that the space has not got.
+ * The snapshot of `event`, the provider's next version of the copy `former` that follows the Event and has the record
+ * `pairedCopy`. `isBrought`: the sync wrote into the space what the provider changed, without the description and the
+ * link, so that these fields are no change of the member's that the space has not got.
  */
 export function snapshotOfFollowing(
   former: BoundRemoteEvent,
   event: RemoteEvent,
-  isBrought: boolean,
+  { pairedCopy, isBrought }: { pairedCopy: PairedCopy | null; isBrought: boolean },
 ): Record<string, unknown> {
-  const pairedCopy = pairedCopyOf(former);
   if (pairedCopy === null) return snapshotOf(event);
   const { base } = pairedCopy;
   if (!isBrought) return withPairedCopy(snapshotOf(event), pairedCopy);

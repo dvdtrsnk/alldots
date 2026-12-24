@@ -620,11 +620,8 @@ export async function updateBoundEventRemoteState(
   return result.rowCount ?? 0;
 }
 
-/** A stored version of a bound remote event whose changes the space has not taken, and the fields to compare it with. */
-export interface UntakenVersion extends Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag"> {
-  /** The version's snapshot with the fields the space has taken instead of its own. */
-  baseSnapshot: Record<string, unknown>;
-}
+/** A stored version of a bound remote event whose changes the space does not take, and the snapshot to compare it with. */
+export type UntakenVersion = Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag" | "baseSnapshot">;
 
 /**
  * Leaves the version to the next push, which reads the provider first when the state names no ETag, and merges. A state

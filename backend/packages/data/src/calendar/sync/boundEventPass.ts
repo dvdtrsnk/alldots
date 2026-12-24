@@ -35,15 +35,16 @@ import {
 import {
   copyIn,
   exceptionsByDay,
-  fieldsOf,
   pairedBeside,
   pairedCopyOf,
+  pairedWithException,
+  pairedWithSeriesDay,
   snapshotOfFollowing,
   withoutPairedCopy,
   withPairedCopy,
   type EventCopy,
 } from "./boundEventCopy.js";
-import { carryOverMove } from "./boundEventMove.js";
+import { applyBoundChangeWithMove } from "./boundEventMove.js";
 import { tellCancelledChange, settleDeletedChanges, type PushedSpaceEvent } from "./boundEventOverwritten.js";
 import {
   listAccountWaitingBoundEventPushes,
@@ -51,7 +52,6 @@ import {
   markSeriesRead,
 } from "./boundEventPushStore.js";
 import {
-  applyBoundChangeInSpace,
   isLeftBehind,
   leftBehindSnapshot,
   restartDayAttempts,
@@ -458,7 +458,7 @@ async function pairOne(
           ? newState(target.calendarItemId, override, ownTenant, match.eventId)
           : newState(target.calendarItemId, override, match.spaceId, occurrenceId);
       if (former !== undefined) {
-        state.baseSnapshot = withPairedCopy(state.baseSnapshot, { base: fieldsOf(former), source: null });
+        state.baseSnapshot = withPairedCopy(state.baseSnapshot, pairedWithException(former));
       }
       stored.push(state);
     }
@@ -611,11 +611,10 @@ async function applyUnlessRefused(
   change: BoundChange,
 ): Promise<BoundSpaceOutcome | null> {
   try {
-    return await applyBoundChangeInSpace(pool, change, {
+    return await applyBoundChangeWithMove(pool, change, {
       isStoredAnew: () =>
         inPersonalTenantOf(pool, change.live.binding.userId, (client) => isStoredAnew(client, change.live)),
       exceptionDays: newExceptionDays(pass, change.live.row),
-      carryMove: (client, move) => carryOverMove(pool, client, move),
     });
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
@@ -651,10 +650,46 @@ function isNewSeriesVersion(row: BoundRemoteEvent, event: RemoteEvent): boolean 
   return seriesRemoteIdOf(row) === null && event.fields.recurrenceRule !== null && row.etag !== event.etag;
 }
 
-/** The snapshot of a new exception of `series`; the space has all of one that `isBrought` made an item of its own. */
-function newExceptionSnapshot(series: LiveBoundEvent, event: RemoteEvent, isBrought: boolean): Record<string, unknown> {
-  if (!isBrought || pairedCopyOf(series.row) === null) return snapshotOf(event);
-  return withPairedCopy(snapshotOf(event), { base: event.fields, source: null });
+/**
+ * The snapshot of a new exception of the series `row`, a copy that follows the Event. The space has all of one that
+ * became an item of its own (`isBrought`); any other is compared with the exception the source's copy has that day.
+ */
+async function followingExceptionSnapshot(
+  client: PoolClient,
+  { row, binding }: LiveBoundEvent,
+  event: RemoteEvent,
+  isBrought: boolean,
+): Promise<Record<string, unknown>> {
+  const snapshot = snapshotOf(event);
+  const source = pairedCopyOf(row)?.source;
+  const { recurrenceId } = event.fields;
+  if (source == null || recurrenceId === null) return snapshot;
+  if (isBrought) return withPairedCopy(snapshot, { base: event.fields, source: null });
+  // The pairing may have stored the exception with its record before it had an item.
+  const [stored] = await listBoundEventRemoteStates(client, [row.calendarItemId], [event.remoteId]);
+  const paired = stored === undefined ? null : pairedCopyOf(stored);
+  if (paired !== null) return withPairedCopy(snapshot, paired);
+  const { spaceId, masterEventId: eventId } = binding;
+  const { calendarItemId } = source;
+  const copy = copyIn(await listBoundEventRemoteStates(client, [calendarItemId]), { calendarItemId, spaceId, eventId });
+  const former = exceptionsByDay(copy?.exceptions ?? []).get(dayOfStart(recurrenceId));
+  return former === undefined ? snapshot : withPairedCopy(snapshot, pairedWithException(former));
+}
+
+/** The snapshot of `event`, the next version of the state `row` of a copy that follows the Event. */
+async function followingSnapshot(
+  client: PoolClient,
+  row: BoundRemoteEvent,
+  event: RemoteEvent,
+  isBrought: boolean,
+): Promise<Record<string, unknown>> {
+  let pairedCopy = pairedCopyOf(row);
+  const seriesRemoteId = seriesRemoteIdOf(row);
+  if (pairedCopy === null && isBrought && seriesRemoteId !== null) {
+    const [master] = await listBoundEventRemoteStates(client, [row.calendarItemId], [seriesRemoteId]);
+    pairedCopy = master === undefined ? null : pairedWithSeriesDay(master, row);
+  }
+  return snapshotOfFollowing(row, event, { pairedCopy, isBrought });
 }
 
 /**
@@ -756,14 +791,18 @@ export async function applyBoundOperation(
         return null;
       }
       const baseSnapshot =
-        follows === undefined ? snapshotOf(event) : snapshotOfFollowing(row, event, follows === "brought");
+        follows === undefined ? snapshotOf(event) : await followingSnapshot(client, row, event, follows === "brought");
       const stored = await updateBoundEventRemoteState(client, { ...answer, baseSnapshot });
       if (stored === 0) applyAsPersonal(pass, target, event);
     } else if (outcome.spaceEventId !== null) {
+      const snapshot =
+        follows === undefined
+          ? snapshotOf(event)
+          : await followingExceptionSnapshot(client, change.live, event, follows === "brought");
       const state = {
         ...answer,
         ...(mergeBase === undefined
-          ? { baseSnapshot: newExceptionSnapshot(change.live, event, follows === "brought") }
+          ? { baseSnapshot: snapshot }
           : { etag: null, baseSnapshot: mergeBaseSnapshot(event, mergeBase) }),
         spaceTenantId: change.live.binding.spaceId,
         spaceEventId: outcome.spaceEventId,

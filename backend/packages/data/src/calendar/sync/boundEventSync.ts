@@ -68,11 +68,7 @@ import {
 import type { OverwrittenChange, PushedSpaceEvent } from "./boundEventOverwritten.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
-import {
-  deleteBoundEventRemoteStatesOfCalendars,
-  type BoundRemoteEvent,
-  type UntakenVersion,
-} from "./calendarSyncStore.js";
+import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
   awaitsMerge,
   boundProviderChanges,
@@ -243,8 +239,7 @@ export function boundCancellations(
  * `earlier` one, with what a member changed after that. `lost` are the cancelled Events whose change was waiting for its
  * push: the caller tells the member before it deletes their states, and the push queued for each does when it does not
  * get there. After a move to the member's other copy they are the Events that lost their change with it, and
- * `overwritten` those that got that copy's value instead of theirs, which the caller tells too, and `untaken` the
- * versions of that copy the space could not take, which the caller leaves to the next push. `follows` is set for a
+ * `overwritten` those that got that copy's value instead of theirs, which the caller tells too. `follows` is set for a
  * change of a copy that is not the Event's source: whether it was `brought` into the space or only `stored`.
  */
 export type BoundSpaceOutcome =
@@ -259,7 +254,6 @@ export type BoundSpaceOutcome =
       reset?: "done" | "earlier";
       lost?: PushedSpaceEvent[];
       overwritten?: OverwrittenChange[];
-      untaken?: UntakenVersion[];
       follows?: "brought" | "stored";
     };
 
@@ -1074,7 +1068,7 @@ export interface BoundChangeOptions {
    * Runs in the space's transaction after a deletion made the member's other copy the Event's source, before any item is
    * locked: writes what the member changed with the move and leaves the waiting changes to that copy's calendar.
    */
-  carryMove?: (client: PoolClient, move: CopyMove) => Promise<Pick<AppliedChange, "lost" | "overwritten" | "untaken">>;
+  carryMove?: (client: PoolClient, move: CopyMove) => Promise<Pick<AppliedChange, "lost" | "overwritten">>;
   /** For a series: the days the same pass brings a new exception of the provider for. */
   exceptionDays?: ReadonlySet<string>;
 }

@@ -462,17 +462,22 @@ describe("what changes while the source member moves the event to another of the
     expect({ timeFrom, timeZone }).toEqual({ timeFrom: null, timeZone: null });
   });
 
-  it.each([{ waits: true }, { waits: false }])(
-    "keeps the space's values when an Event rule refuses the member's, and never overwrites those; change waits: $waits",
-    async ({ waits }) => {
+  it.each(each([{ waits: true }, { waits: false }], PASS_WAYS))(
+    "keeps the space's values when an Event rule refuses the member's, met by $way, and never overwrites those; change waits: $waits",
+    async ({ waits, stops }) => {
       const { world, eventId } = await shared();
       if (waits) await changeWaiting(world, eventId, ROOF);
       const refused = { timeFrom: "17:00", timeTo: "16:00" };
       move(world, [lunch("moved", { ...ROOM, ...refused })]);
+      mocks.stopsAfterMove = stops;
+      if (stops) await worlds.pass(world.a).catch(() => undefined);
+      expect(mocks.stopsAfterMove).toBe(false);
       await worlds.pass(world.a);
 
       await expectSource(world, eventId);
-      expect(await worlds.push(world, world.a, eventId)).toEqual({ kind: "nothing" });
+      expect(await worlds.push(world, world.a, eventId)).toEqual(
+        waits ? { kind: "failed", code: "invalidEvent" } : { kind: "nothing" },
+      );
       const kept = { ...(waits ? ROOF : ROOM), ...OLD };
       expect(await inSpace(eventId)).toEqual(kept);
       await worlds.edit(world, world.b, eventId, { name: "Ours" });
@@ -758,6 +763,95 @@ describe("what changes while the source member moves the event to another of the
         expect(await noticesOf(itemId)).toEqual([]);
       },
     );
+
+    it.each([
+      { what: "both copies have an exception of", others: [exceptionOf("weekly", DAY)] },
+      { what: "only the new copy has an exception of", others: [] },
+    ])(
+      "sends a waiting change of a day $what over a value a sync brought after the new copy got the exception",
+      async ({ others }) => {
+        const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), { others });
+        const itemId = others.length > 0 ? (await dayItem(seriesId, DAY)).id : await openDay(world, seriesId, DAY);
+        for (const event of COPY) world.a.fake.putEvent("other", event);
+        await worlds.pass(world.a);
+        // The item is there already, so the exception itself brings nothing; its later change does.
+        world.a.fake.putEvent("other", moved(DAY, { timeFrom: "11:00", timeTo: "12:00" }));
+        await worlds.pass(world.a);
+        const before = await inSpace(itemId);
+        expect(before).not.toMatchObject({ timeFrom: "11:00" });
+        world.a.fake.putEvent("other", { ...moved(DAY, THEIRS), etag: `moved-${DAY}-2` });
+        await worlds.pass(world.a);
+        expect(await inSpace(itemId)).toEqual({ ...before, ...THEIRS });
+        await changeWaiting(world, itemId, OURS);
+        move(world, []);
+        await meet(world, BY_PASS, itemId);
+
+        expect(await inSpace(itemId)).toEqual({ ...before, ...OURS });
+        expect(atProvider(world, `moved-${DAY}`)).toEqual({ ...before, ...OURS });
+        expect(await noticesOf(itemId)).toEqual([]);
+      },
+    );
+
+    it.each([
+      { what: "both copies have", others: [exceptionOf("weekly", DAY)] },
+      { what: "only the new copy has", others: [] },
+    ])("moves the source without the values an Event rule refuses of an exception $what", async ({ others }) => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), { others });
+      const itemId = others.length > 0 ? (await dayItem(seriesId, DAY)).id : await openDay(world, seriesId, DAY);
+      const before = await inSpace(itemId);
+      const refused = { timeFrom: "17:00", timeTo: "16:00" };
+      move(world, [...COPY, moved(DAY, refused), moved(SECOND_DAY, THEIRS)]);
+      await worlds.pass(world.a);
+
+      await expectSource(world, seriesId);
+      expect(await inSpace(itemId)).toEqual(before);
+      expect(await shown(world)).toContain(`${SECOND_DAY} 16:00`);
+      await worlds.edit(world, world.b, itemId, { name: "Ours" });
+      expect(await worlds.push(world, world.a, itemId)).toEqual({ kind: "failed", code: "invalidEvent" });
+      expect(atProvider(world, `moved-${DAY}`)).toMatchObject(refused);
+      expect(putsOf(world)).toBe(0);
+    });
+
+    it("sends a waiting change of a day over the time a sync of the new copy's series had brought before", async () => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY));
+      for (const event of COPY) world.a.fake.putEvent("other", event);
+      await worlds.pass(world.a);
+      world.a.fake.putEvent("other", { ...weekly("moved", THEIRS, WEEKLY), etag: "moved-2" });
+      await worlds.pass(world.a);
+      const itemId = await openDay(world, seriesId, DAY);
+      expect(await inSpace(itemId)).toEqual({ ...ROOM, ...THEIRS });
+      world.a.fake.putEvent("other", moved(DAY, { ...THEIRS, ...ROOF }));
+      await worlds.pass(world.a);
+      await changeWaiting(world, itemId, OURS);
+      move(world, []);
+      await meet(world, BY_PASS, itemId);
+
+      expect(await inSpace(itemId)).toEqual({ ...ROOF, ...OURS });
+      expect(atProvider(world, `moved-${DAY}`)).toEqual({ ...ROOF, ...OURS });
+      expect(await noticesOf(itemId)).toEqual([]);
+    });
+
+    it("sets a day back to its series when the member takes off the exception an Event rule refused", async () => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY));
+      const itemId = await openDay(world, seriesId, DAY);
+      move(world, [...COPY, moved(DAY, { timeFrom: "17:00", timeTo: "16:00" })]);
+      await worlds.pass(world.a);
+      world.a.fake.deleteEvent("other", `moved-${DAY}`);
+      await worlds.pass(world.a);
+      expect((await worlds.stored(itemId)).properties.cancelled ?? false).toBe(false);
+    });
+
+    it("cancels a day the new copy's series does not have although an Event rule refuses that series", async () => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), {
+        others: [exceptionOf("weekly", DAY)],
+      });
+      const { id } = await dayItem(seriesId, DAY);
+      const refused = { timeFrom: "17:00", timeTo: "16:00", exceptionDates: [`${DAY}T17:00`] };
+      move(world, [weekly("moved", refused, WEEKLY)]);
+      await worlds.pass(world.a);
+      await expectSource(world, seriesId);
+      expect((await worlds.stored(id)).properties.cancelled).toBe(true);
+    });
 
     it("brings the description the member changed on the series and on a day only the new copy has", async () => {
       const { world, eventId: seriesId } = await shared(weekly("weekly", { description: "Old agenda" }, WEEKLY));
