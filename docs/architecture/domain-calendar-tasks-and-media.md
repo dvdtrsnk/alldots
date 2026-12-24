@@ -1180,7 +1180,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `failed`. What the member keeps for themselves (`alertMinutes`, and with private details the description and the
     link) comes from the kept day when there is one. The day is forgotten in the transaction that stores the state of the
     new exception, and also when the restore ends on what the provider has of the day, an exception or the series' own
-    occurrence; a restore that ends as `failed` or `conflict` leaves it for a later one.
+    occurrence; a restore that ends as `failed` or `conflict` leaves it for a later one. The series' own occurrence ends
+    no restore of an exception that had another start than the series, as that of an extra date has: it is made again as
+    an exception of that occurrence.
   - An occurrence item that has no `bound_event_remote_state` is one the provider has no exception of
     (`boundEventDayPush.ts`). Its push compares it with its series (`boundDayFields`):
     - A live item that equals what the series gives its day, but for the member's own `alertMinutes` and, with private

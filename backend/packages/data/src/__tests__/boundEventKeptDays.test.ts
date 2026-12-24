@@ -683,7 +683,12 @@ describe("on a CalDAV server", () => {
       await sendRestore(s, id);
       await s.pass();
 
-      expect(linesOf(s.day(DAY), "SUMMARY", "LOCATION")).toEqual(["SUMMARY:Extra lesson", "LOCATION:Room X"]);
+      // As every restored day it is an override of the regular occurrence; the extra date stays excluded.
+      expect(linesOf(s.day(DAY), "SUMMARY", "LOCATION", "RECURRENCE-ID")).toEqual([
+        "SUMMARY:Extra lesson",
+        "LOCATION:Room X",
+        "RECURRENCE-ID;TZID=Europe/Prague:20261209T090000",
+      ]);
       expect(await s.properties(id)).toMatchObject({ name: "Extra lesson", place: "Room X", timeFrom: "15:00" });
     } finally {
       await s.close();
