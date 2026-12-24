@@ -156,6 +156,7 @@ internal class HttpItemRepository(
      * it on by as many days as [change] moves the occurrence, writes [change] to the series that answers (the series
      * itself for its first occurrence), and then to the occurrence too when it is stored, so that a value it had
      * changed on its own takes the change as well. Answers the occurrence, which a split may have put in a new series.
+     * What the change needs to know of the zones is read before the split, which cannot be taken back.
      */
     override suspend fun updateFollowing(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
         val place = item.series
@@ -169,12 +170,14 @@ internal class HttpItemRepository(
             put("from", from.toString())
             if (shift != 0) put("to", to.toString())
         }
-        val split = items.send(HttpMethod.Post, "/api/events/series/${place.seriesId}/split", body = body)
-            .decode<CalendarStoredItem>()
-        return split.then { series ->
-            seriesProperties(change, series.properties)
-                .then { writes.patch(series.id, it, series.version) }
-                .map { series.id }
+        return zonesToPlace(change, place.seriesId).then { zones ->
+            items.send(HttpMethod.Post, "/api/events/series/${place.seriesId}/split", body = body)
+                .decode<CalendarStoredItem>()
+                .then { series ->
+                    seriesProperties(change, series.properties, zones)
+                        .then { writes.patch(series.id, it, series.version) }
+                        .map { series.id }
+                }
         }.then { seriesId ->
             if (item.isUnstoredOccurrence) {
                 load(item.kind, "$seriesId@$to")
@@ -185,18 +188,33 @@ internal class HttpItemRepository(
     }
 
     /**
+     * The zones [seriesProperties] places the last day of the series [seriesId] with; `null` for a [change] that needs
+     * none: only a timed one over several days counts its last day from the series' first day on the tenant's clock.
+     */
+    private suspend fun zonesToPlace(change: ItemChange, seriesId: String): RepositoryResult<EventZones?> {
+        val schedule = (change as? ItemChange.Reschedule)?.schedule
+        return if (schedule?.timeFrom == null || daysBetween(schedule.date, schedule.endDate) == 0) {
+            RepositoryResult.Content(null)
+        } else {
+            items.get(seriesId).then { clock.zones(it.properties.schedule(), it.properties.text(WorkKeys.TIME_ZONE)) }
+        }
+    }
+
+    /**
      * The properties [change] writes to a series whose row holds [series]: a new schedule keeps the series' first day
      * (the split already moved it) and gives it the times and the length of the change. The server reads them as the
-     * tenant's clock, so the last day of a timed change counts from the first day there; an all-day change leaves the
-     * stored day in place, and its last day counts from that one.
+     * tenant's clock, so the last day of a timed change counts from the first day there ([zones]); an all-day change
+     * leaves the stored day in place, and its last day counts from that one.
      */
-    private suspend fun seriesProperties(change: ItemChange, series: JsonObject): RepositoryResult<JsonObject> {
+    private fun seriesProperties(
+        change: ItemChange,
+        series: JsonObject,
+        zones: EventZones?,
+    ): RepositoryResult<JsonObject> {
         if (change !is ItemChange.Reschedule) return RepositoryResult.Content(change.properties(ItemKind.EVENT))
         val schedule = change.schedule
-        val length = schedule.endDate?.let { daysBetween(schedule.date, it) } ?: 0
-        val timed = schedule.timeFrom != null
-        val zone = series.text(WorkKeys.TIME_ZONE).takeIf { timed && length > 0 }
-        return clock.shown(series.schedule(), zone).map { first ->
+        val length = daysBetween(schedule.date, schedule.endDate)
+        return series.schedule().shownIn(zones).map { first ->
             val start = first.date?.let(CalendarDay::parse)
             JsonObject(
                 buildMap {

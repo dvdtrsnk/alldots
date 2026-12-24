@@ -26,10 +26,18 @@ internal class EventClock(private val items: ItemsApi) {
      * since the owner of a space can change it. A read of it that fails, or an answer without one, is the failure.
      */
     suspend fun shown(stored: Schedule, timeZone: String?): RepositoryResult<Schedule> =
+        zones(stored, timeZone).then { stored.shownIn(it) }
+
+    /**
+     * What [shown] converts [stored] between, `null` when it is shown as it is stored. Content tells that [stored] can be
+     * converted, so that a write of several steps can ask before the first one.
+     */
+    suspend fun zones(stored: Schedule, timeZone: String?): RepositoryResult<EventZones?> =
         if (timeZone == null || stored.timeFrom == null) {
-            RepositoryResult.Content(stored)
+            RepositoryResult.Content(null)
         } else {
-            tenantZone().then { stored.inZone(from = timeZone, to = it) }
+            tenantZone().map { EventZones(event = timeZone, tenant = it) }
+                .then { zones -> stored.shownIn(zones).map { zones } }
         }
 
     private suspend fun tenantZone(): RepositoryResult<String> =
@@ -38,6 +46,13 @@ internal class EventClock(private val items: ItemsApi) {
                 ?: RepositoryResult.Failure(FailureKind.INVALID_DATA)
         }
 }
+
+/** The names of the zone an event stores its times in and of its tenant's. */
+internal class EventZones(val event: String, val tenant: String)
+
+/** [this] schedule, stored in the event's zone, on the tenant's clock; as it is without [zones]. */
+internal fun Schedule.shownIn(zones: EventZones?): RepositoryResult<Schedule> =
+    if (zones == null) RepositoryResult.Content(this) else inZone(from = zones.event, to = zones.tenant)
 
 private val SCHEDULE_KEYS = setOf(WorkKeys.DATE, WorkKeys.END_DATE, WorkKeys.TIME_FROM, WorkKeys.TIME_TO)
 

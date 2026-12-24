@@ -3,7 +3,6 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TimelineVisibility
-import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.EventSpanRules
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.NewCalendarItem
@@ -152,12 +151,7 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetEnded ->
                 if (action.ended) ScheduleRules.withDefaultEnd(current) else ScheduleRules.withTimeTo(current, null)
             is ItemDetailsAction.SetTimeFrom -> withTimeFrom(item, action.time)
-            is ItemDetailsAction.SetTimeTo ->
-                if (item.lastsOneNight) {
-                    EventSpanRules.withEndTime(current, action.time)
-                } else {
-                    ScheduleRules.withTimeTo(current, action.time)
-                }
+            is ItemDetailsAction.SetTimeTo -> withTimeTo(item, action.time)
             is ItemDetailsAction.SetAllDay ->
                 ScheduleRules.withAllDay(current, action.allDay).takeIf { item.kind == ItemKind.EVENT }
             is ItemDetailsAction.SetStart ->
@@ -200,31 +194,24 @@ internal object ItemDetailsChanges {
         return ItemChange.SeriesEnd(date).takeIf { possible && (date == null || day == null || date >= day) }
     }
 
-    private fun withTimeFrom(item: WorkItem, time: String): Schedule {
-        val day = item.schedule.date?.takeIf { item.lastsOneNight }
-        return if (day == null) {
-            ScheduleRules.withTimeFrom(item.schedule, time)
-        } else {
-            EventSpanRules.withStart(item.schedule, day, time)
-        }
+    private fun withTimeFrom(item: WorkItem, time: String): Schedule = when (item.kind) {
+        ItemKind.EVENT -> EventSpanRules.withStartAlone(item.schedule, time)
+        ItemKind.TASK -> ScheduleRules.withTimeFrom(item.schedule, time)
+    }
+
+    private fun withTimeTo(item: WorkItem, time: String): Schedule = when (item.kind) {
+        ItemKind.EVENT -> EventSpanRules.withEndAlone(item.schedule, time)
+        ItemKind.TASK -> ScheduleRules.withTimeTo(item.schedule, time)
     }
 
     /** An event always has a day, so only a task loses it. */
     private fun withDate(item: WorkItem, date: String?): Schedule? = when {
-        date != null && item.lastsOneNight -> EventSpanRules.withStart(item.schedule, date, null)
+        date != null && item.kind == ItemKind.EVENT -> EventSpanRules.withDayAlone(item.schedule, date)
         date != null -> ScheduleRules.withDate(item.schedule, date)
         item.kind == ItemKind.TASK -> ScheduleRules.withDate(item.schedule, null)
         else -> null
     }
 }
-
-/**
- * Whether the event runs past midnight and lasts less than a day. A sheet that edits its day and times without an end
- * day then moves the end with the start, and takes an end time as the first one after the start.
- */
-private val WorkItem.lastsOneNight: Boolean
-    get() = kind == ItemKind.EVENT && schedule.endDate.orEmpty() > schedule.date.orEmpty() &&
-        ScheduleRules.lengthMinutes(schedule)?.let { it < ClockTime.DAY_MINUTES } == true
 
 /** [this] as it looks while the write of [change] is on its way. */
 internal fun WorkItem.withOwnValue(change: ItemChange.OwnValue): WorkItem = when (change) {

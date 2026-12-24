@@ -158,6 +158,25 @@ class EventZoneTest {
             }
         }
 
+    @Test fun `a change of the later occurrences splits nothing when the zones cannot be told`() = runTest {
+        val zoned = { zone: String -> times("2026-12-10", "20:00", "21:00", zone) + "," + DAILY }
+        val cases = listOf(
+            server(zoned("America/New_York"), "{}", HttpStatusCode.ServiceUnavailable) to FailureKind.UNAVAILABLE,
+            server(zoned("Mars/Olympus")) to FailureKind.INVALID_DATA,
+        )
+        val change = ItemChange.Reschedule(Schedule("2026-12-11", "23:00", "01:00", "2026-12-12"))
+        cases.forEach { (recorder, kind) ->
+            val shown = Schedule("2026-12-11", "02:00", "03:00")
+            val occurrence = WorkItem(ItemKind.EVENT, "e1@2026-12-10", "3", "Call", shown)
+                .copy(series = SeriesPlace("e1", "2026-12-10"))
+
+            val failed = WorkData(recorder.api).details.updateFollowing(occurrence, change)
+
+            assertEquals(kind, assertIs<RepositoryResult.Failure>(failed).kind)
+            assertEquals(setOf("GET"), recorder.requests.map { it.method.value }.toSet())
+        }
+    }
+
     private fun parsed(json: String): JsonObject = Json.parseToJsonElement(json).obj()
 
     /** The properties of the one patch that was sent. */

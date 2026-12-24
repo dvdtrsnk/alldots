@@ -48,6 +48,22 @@ class EventSpanRulesTest {
         assertEquals(allDay, EventSpanRules.withEndTime(allDay, "09:00"))
     }
 
+    @Test fun `without an end day only an event of one night takes its end along`() {
+        val night = Schedule("2026-12-10", "23:30", "00:30", "2026-12-11")
+        assertEquals(night.copy("2026-12-14", endDate = "2026-12-15"), EventSpanRules.withDayAlone(night, "2026-12-14"))
+        assertEquals(Schedule("2026-12-10", "20:00", "21:00"), EventSpanRules.withStartAlone(night, "20:00"))
+        assertEquals(night.copy(timeTo = "00:45"), EventSpanRules.withEndAlone(night, "00:45"))
+
+        val evening = Schedule("2026-12-10", "20:00", "21:00")
+        val wholeDay = Schedule("2026-12-10", "10:00", "10:00", "2026-12-11")
+        val allDay = Schedule("2026-12-10", null, null, "2026-12-12")
+        for (other in listOf(evening, wholeDay, allDay)) {
+            assertEquals(ScheduleRules.withDate(other, "2026-12-11"), EventSpanRules.withDayAlone(other, "2026-12-11"))
+            assertEquals(ScheduleRules.withTimeFrom(other, "09:00"), EventSpanRules.withStartAlone(other, "09:00"))
+            assertEquals(ScheduleRules.withTimeTo(other, "08:00"), EventSpanRules.withEndAlone(other, "08:00"))
+        }
+    }
+
     private fun end(schedule: Schedule, date: String, time: String?): Schedule =
         EventSpanRules.withEnd(schedule, date, time)
 }
