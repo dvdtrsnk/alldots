@@ -780,9 +780,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     has out of their calendar. And when a member's copy with the Event's UID and another text takes over from their
     `sourceOfTruth` binding that was shared with its details (*Handover*), that copy brings its own description and link
     into the space: with a move that carries over what the copies differ in (*A move between the source member's own
-    calendars*), else each once it changes there and both with a day of a series that is changed there. A change made in
-    the space replaces them at the member's provider. The UID says that it is the event the member shared.
-  - In two cases the details of a copy with the Event's UID stay private, although the member shared the Event with its
+    calendars*), else each once it changes there and both with a day of a series that is first changed there. A change
+    made in the space replaces them at the member's provider. The UID says that it is the event the member shared.
+  - A merge can keep the details of a copy with the Event's UID private too, although the member shared the Event with its
     details: an event that took the place of a deleted merged one in its calendar (`replaceMaster`) has its binding, which
     stays `merged`; and a copy that takes over from a merged source takes the private details of that one, which no longer
     tells what the member had chosen before. The space keeps the description and link it has, and the copy's go neither
@@ -1020,7 +1020,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the operation and the binding, but not that the change is the restore of an occurrence (`restoredDay`) or waits for
     a pass (`seriesChanged`, `seriesRead`, `seriesHidden`), which a later change of the item keeps, and so does the intent
     a move of the source records under the new binding. With `privateDetails`, a change of
-    only `description` or `url` records nothing: the two never leave the space. A change
+    only `description` or `url` records nothing: no push sends the two. A change
     that no `sourceOfTruth` binding admits, because the Event has none or because a handover committed after the guard's
     check gave it to a member who does not admit the write, records nothing, except that a trash is recorded with no
     binding while any binding of the Event is active.
