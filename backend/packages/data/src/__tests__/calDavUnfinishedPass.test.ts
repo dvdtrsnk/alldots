@@ -381,7 +381,8 @@ describe.each([{ place: "space" }, { place: "personal" }] as const)(
         await s.trash(s.seriesId);
         expect(await s.push(s.seriesId)).toMatchObject({ kind: "sent" });
         await s.restore(s.seriesId);
-        expect(await s.push(s.seriesId)).toMatchObject({ kind: "sent" });
+        // The trash ended the binding of a space's series, so its restore has no provider to go to.
+        expect(await s.push(s.seriesId)).toMatchObject({ kind: place === "space" ? "nothing" : "sent" });
       });
 
       expect(await s.pass()).toMatchObject({ kind: "applied", added: [], changed: [], cancelled: [] });
