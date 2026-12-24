@@ -36,7 +36,7 @@ struct MailSelectionView: View {
             Button { perform(command) } label: {
                 Label { Text(verbatim: command.title(face)) } icon: { Image(systemName: command.symbol(face)) }
             }
-            .buttonStyle(.mailOutline)
+            .macButton(.second())
             .disabled(!command.isEnabled(face))
         }
         .fixedSize()

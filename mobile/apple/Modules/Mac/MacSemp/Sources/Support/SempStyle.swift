@@ -1,4 +1,3 @@
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -14,56 +13,15 @@ enum SempStyle {
     static let listWidth: CGFloat = 264
     /// A page narrower than this shows the conversation alone and the chats in a popover.
     static let splitWidth: CGFloat = 680
+    /// Round enough for the send button in its corner.
+    static let composerRadius: CGFloat = 22
 }
 
 // MARK: - Card
 extension View {
 
-    /// The quiet box around a request, the steps of a run or an item that changed.
+    /// The box around a request, the steps of a run or an item that changed. `tint` marks one that needs attention.
     func sempCard(tint: Color? = nil) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
-        return background((tint ?? .primary).opacity(tint == nil ? 0.025 : 0.06), in: shape)
-            .overlay { shape.strokeBorder((tint ?? .primary).opacity(tint == nil ? 0.09 : 0.2)) }
+        background((tint ?? .clear).opacity(0.07), in: .rect(cornerRadius: MacMetrics.Radius.medium)).macCard()
     }
-}
-
-/// A button with a hairline around it, beside the main one of a card.
-struct SempOutlineButtonStyle: ButtonStyle {
-
-    func makeBody(configuration: Configuration) -> some View {
-        OutlinedLabel(configuration: configuration)
-    }
-
-    private struct OutlinedLabel: View {
-
-        let configuration: ButtonStyleConfiguration
-        @State private var isHovering = false
-        @Environment(\.isEnabled)
-        private var isEnabled
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
-            configuration.label
-                .font(MacTypography.bodyStrong)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 28)
-                .background(Color.primary.opacity(fill), in: shape)
-                .overlay { shape.strokeBorder(Color.primary.opacity(0.14)) }
-                .opacity(isEnabled ? 1 : 0.45)
-                .contentShape(.rect)
-                .onHover { isHovering = $0 }
-        }
-
-        private var fill: Double {
-            if configuration.isPressed { return MacMetrics.Fill.pressed }
-            guard isEnabled else { return 0 }
-            return isHovering ? MacMetrics.Fill.hover : 0
-        }
-    }
-}
-
-// MARK: - Styles
-extension ButtonStyle where Self == SempOutlineButtonStyle {
-
-    static var sempOutline: SempOutlineButtonStyle { SempOutlineButtonStyle() }
 }

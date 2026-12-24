@@ -112,7 +112,7 @@ private extension MailFolderColumn {
             }
             .accessibilityIdentifier(MacMailIdentifiers.foldersAccounts)
             Text("mail.folders.footer", bundle: .module)
-                .font(.system(size: 10.5))
+                .font(MacTypography.caption)
                 .foregroundStyle(.tertiary)
                 .padding(.horizontal, MacMetrics.Spacing.small)
         }
@@ -201,7 +201,7 @@ private struct MailStatusLabel: View {
     var body: some View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(verbatim: mailText(status.title)).font(.system(size: 10.5)).foregroundStyle(color).lineLimit(1)
+            Text(verbatim: mailText(status.title)).font(MacTypography.caption).foregroundStyle(color).lineLimit(1)
         }
     }
 

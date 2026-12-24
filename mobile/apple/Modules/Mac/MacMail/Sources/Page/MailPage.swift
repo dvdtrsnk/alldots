@@ -112,7 +112,7 @@ private extension MailPageContent {
         .overlay(alignment: .leading) {
             if floatsFolders && columns.folders == nil { floatingFolders }
         }
-        .animation(MacMetrics.animation, value: floatsFolders)
+        .animation(MacMetrics.panelAnimation, value: floatsFolders)
     }
 
     var folderList: some View {
@@ -123,20 +123,32 @@ private extension MailPageContent {
 
     var floatingFolders: some View {
         ZStack(alignment: .leading) {
-            Color.black.opacity(0.12)
-                .contentShape(.rect)
-                .onTapGesture { floatsFolders = false }
+            Button { floatsFolders = false } label: { Color.clear.contentShape(.rect) }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityHidden(true)
             folderList
                 .frame(width: 230)
-                .background(MacColors.floating)
-                .overlay(alignment: .trailing) { Divider() }
-                .shadow(color: .black.opacity(0.18), radius: 12, x: 4)
+                .clipShape(.rect(cornerRadius: MacMetrics.Radius.large))
+                .macGlass(.sidebar, in: .rect(cornerRadius: MacMetrics.Radius.large))
+                .padding(MacMetrics.Spacing.small)
                 .transition(.move(edge: .leading))
         }
     }
 
     var listColumn: some View {
-        VStack(spacing: 0) {
+        Group {
+            if workspace.place.isDrafts {
+                MailDraftList(store: drafts)
+            } else {
+                MailThreadList(
+                    workspace: workspace, folderPurpose: folderPurpose, drafts: folderDrafts,
+                    addAccount: addAccount, perform: perform
+                )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .macPageBar {
             MailListHeader(
                 store: threads,
                 isSearching: $isSearching,
@@ -144,18 +156,6 @@ private extension MailPageContent {
                 toggleFolders: toggleFolders
             )
             .id(workspace.place)
-            Divider()
-            Group {
-                if workspace.place.isDrafts {
-                    MailDraftList(store: drafts)
-                } else {
-                    MailThreadList(
-                        workspace: workspace, folderPurpose: folderPurpose, drafts: folderDrafts,
-                        addAccount: addAccount, perform: perform
-                    )
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacMailIdentifiers.list)
@@ -163,20 +163,7 @@ private extension MailPageContent {
 
     @ViewBuilder
     func conversation(goesBack: Bool) -> some View {
-        VStack(spacing: 0) {
-            if goesBack {
-                HStack {
-                    Button { workspace.clearSelection() } label: {
-                        Label { Text("mail.back", bundle: .module) } icon: { Image(systemName: "chevron.left") }
-                    }
-                    .macButton(.quiet)
-                    .accessibilityIdentifier(MacMailIdentifiers.back)
-                    Spacer()
-                }
-                .padding(.horizontal, MacMetrics.Spacing.small)
-                .frame(height: 34)
-                Divider()
-            }
+        Group {
             let selected = workspace.cursor.selected.count
             if selected > 1 {
                 MailSelectionView(count: selected, face: face, perform: { perform($0) })
@@ -191,7 +178,18 @@ private extension MailPageContent {
                 MacStatusView(.empty(title: Text("mail.pick", bundle: .module), symbol: "envelope"))
             }
         }
-        .background(MacColors.page)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .macPageBar {
+            if goesBack {
+                Button { workspace.clearSelection() } label: {
+                    Label { Text("mail.back", bundle: .module) } icon: { Image(systemName: "chevron.left") }
+                }
+                .macButton(.quiet)
+                .accessibilityIdentifier(MacMailIdentifiers.back)
+                .padding(.horizontal, MacMetrics.Spacing.small)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            }
+        }
     }
 }
 
@@ -258,6 +256,10 @@ private extension MailPageContent {
 
     /// The keys of a Mac list and the single keys of mail. Escape is the peek's while one thread is selected.
     func handle(_ press: MacKeyPress) -> Bool {
+        if floatsFolders, press.key == .escape {
+            floatsFolders = false
+            return true
+        }
         guard !workspace.place.isDrafts else { return false }
         let ids = workspace.rows.map(\.id)
         if let step = MailKeys.step(press, count: ids.count) {

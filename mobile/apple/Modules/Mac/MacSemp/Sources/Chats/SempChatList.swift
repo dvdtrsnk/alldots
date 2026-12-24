@@ -47,10 +47,9 @@ struct SempChatList: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            controls
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .macPageBar { controls }
         .observing(store) { effect in
             if case .openThread(let row) = effect { follow(row) } else { route(effect) }
         }
@@ -93,26 +92,11 @@ private extension SempChatList {
     }
 
     var controls: some View {
-        HStack(spacing: 2) {
-            HStack(spacing: 5) {
-                Image(systemName: "magnifyingglass").font(.system(size: 11.5)).foregroundStyle(.secondary)
-                TextField(text: $query) { Text("semp.chats.search", bundle: .module) }
-                    .textFieldStyle(.plain)
-                    .font(MacTypography.body)
-                    .focused($isSearching)
-                    .onExitCommand { if query.isEmpty { isSearching = false } else { query = "" } }
-                    .accessibilityIdentifier(MacSempIdentifiers.chatsSearch)
-                if !query.isEmpty {
-                    Button { query = "" } label: {
-                        Image(systemName: "xmark.circle.fill").font(.system(size: 11)).foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .macHelp(Text("semp.chats.search.clear", bundle: .module))
-                }
-            }
-            .padding(.horizontal, 7)
-            .frame(height: 26)
-            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        HStack(spacing: MacMetrics.Spacing.tiny) {
+            MacSearchField(text: $query, prompt: String(localized: "semp.chats.search", bundle: .module))
+                .focused($isSearching)
+                .onExitCommand { if query.isEmpty { isSearching = false } else { query = "" } }
+                .accessibilityIdentifier(MacSempIdentifiers.chatsSearch)
             filter
         }
         .padding(.leading, 10)
@@ -216,11 +200,11 @@ private extension SempChatList {
         HStack(spacing: 5) {
             header(Text("semp.chats.approvals", bundle: .module))
             Text(verbatim: String(state.approvalCount))
-                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .font(MacTypography.groupHeader.monospacedDigit())
                 .foregroundStyle(Theme.Colors.sempWaiting)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 1)
-                .background(Theme.Colors.sempWaiting.opacity(0.14), in: .rect(cornerRadius: 4))
+                .background(Theme.Colors.sempWaiting.opacity(0.14), in: .capsule)
                 .padding(.leading, -8)
                 .padding(.top, 8)
             Spacer()

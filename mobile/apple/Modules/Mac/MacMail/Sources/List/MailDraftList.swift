@@ -87,7 +87,7 @@ private struct MailDraftRow: View {
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
                 .frame(width: 30, height: 30)
-                .background(Color.secondary.opacity(0.13), in: .circle)
+                .background(Color.primary.opacity(MacMetrics.Fill.selected), in: .circle)
                 .padding(.leading, 15)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline) {
@@ -100,7 +100,7 @@ private struct MailDraftRow: View {
                 }
                 HStack {
                     Text(verbatim: draft.subject.isEmpty ? mailText("mail.drafts.noSubject") : draft.subject)
-                        .font(.system(size: 12.5))
+                        .font(MacTypography.body)
                     Spacer(minLength: 4)
                     if draft.hasAttachment {
                         Image(systemName: "paperclip").font(.system(size: 10.5)).foregroundStyle(.secondary)

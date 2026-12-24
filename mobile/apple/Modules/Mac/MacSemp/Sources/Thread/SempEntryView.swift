@@ -54,7 +54,10 @@ private extension SempEntryView {
                         .sempHug(maxWidth: 520)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
-                        .background(Color.primary.opacity(0.065), in: .rect(cornerRadius: 14))
+                        .background(
+                            Color.primary.opacity(MacMetrics.Fill.selected),
+                            in: .rect(cornerRadius: MacMetrics.Radius.large)
+                        )
                         .opacity(entry.delivery == .sending ? 0.55 : 1)
                 }
             }
@@ -72,7 +75,7 @@ private extension SempEntryView {
                 Button { send(.resolveUnsent(id: entry.id, retry: false)) } label: {
                     Text("semp.send.discard", bundle: .module)
                 }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
                 .accessibilityIdentifier(MacSempIdentifiers.discardSend)
                 Button { send(.resolveUnsent(id: entry.id, retry: true)) } label: {
                     Text("semp.send.retry", bundle: .module)
@@ -148,7 +151,7 @@ private extension SempEntryView {
                 .macButton(.primary)
                 .accessibilityIdentifier(MacSempIdentifiers.retryReply)
                 Button { send(.open(.status)) } label: { Text("semp.reply.details", bundle: .module) }
-                    .buttonStyle(.sempOutline)
+                    .macButton(.second())
                     .accessibilityIdentifier(MacSempIdentifiers.replyDetails)
             }
             .padding(.top, 4)
