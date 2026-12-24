@@ -273,11 +273,15 @@ export function googleRecurrence(lines: string[], schedule: Schedule): GoogleRec
 
 /**
  * The lines of `event` that a write of the schedule with the lines `written` has to repeat, as Google has them, since
- * Google replaces the whole list and the Events model does not hold them. While `written` has a rule these are all but
- * the first `RRULE` and the readable `EXDATE` values; without one, the extra dates (`RDATE`) alone, as the other lines
- * belong to a series. In both cases the exclusion of an extra date stays unless `written` excludes that start too:
- * `written` names the excluded days at the start time the series has here, an extra date keeps its own. With times that
- * cannot be read, no `EXDATE` can be told from another, so each of them stays.
+ * Google replaces the whole list and the Events model does not hold them:
+ *
+ * - While `written` has a rule, all but the first `RRULE` and the readable `EXDATE` values.
+ * - Without one, the extra dates (`RDATE`) alone. The other lines, an `EXDATE` value that cannot be read among them,
+ *   belong to the series that is over.
+ * - In both cases the exclusion of an extra date, unless `written` excludes that start too: `written` names the excluded
+ *   days at the start time the series has here, an extra date keeps its own. It stays also when a new rule cleared the
+ *   Event's excluded days, so that no cancelled extra date comes back.
+ * - Every `EXDATE` line of an event whose times cannot be read, as no value can be told from another there.
  */
 export function keptRecurrenceLines(
   event: GoogleEvent,
