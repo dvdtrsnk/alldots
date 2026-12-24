@@ -194,8 +194,7 @@ private extension MailRecipientRow {
     }
 
     func add(_ person: MailSuggestion) {
-        store.send(.addRecipient(name: person.name, address: person.address, field: field))
-        typed = ""
+        composition.add(person, to: field)
     }
 
     /// An address typed to its end counts also when the person goes on with the mouse.

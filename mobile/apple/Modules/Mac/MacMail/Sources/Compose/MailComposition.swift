@@ -101,6 +101,14 @@ extension MailComposition {
         return typed[field, default: ""].isEmpty
     }
 
+    /// Adds a person suggested for `field` in the place of what is typed there. Before the editor is ready the typed
+    /// text waits, as in `commit`.
+    func add(_ person: MailSuggestion, to field: MailRecipientField) {
+        guard store.currentState.phase == .editing else { return }
+        store.send(.addRecipient(name: person.name, address: person.address, field: field))
+        typed[field] = ""
+    }
+
     private func commitAll() -> Bool {
         MailRecipientField.allCases.map { commit($0) }.allSatisfy(\.self)
     }

@@ -67,6 +67,19 @@ final class MailCompositionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.addAddress("a@x.cz", field: .primary), .send(subject: "", body: "Ahoj")])
     }
 
+    func testAPersonSuggestedWhileTheAccountsAreReadWaitsAsTyped() async {
+        let jana = MailSuggestion(name: "Jana", address: "j@x.cz", relationship: nil)
+        let composition = await composition(MailComposeState())
+        composition.typed[.copy] = "Jan"
+        composition.add(jana, to: .copy)
+        XCTAssertEqual(composition.typed[.copy], "Jan")
+        XCTAssertEqual(model.actions, [])
+        await publish(MailComposeState(phase: .editing, senderId: "m1"), to: composition)
+        composition.add(jana, to: .copy)
+        XCTAssertEqual(composition.typed[.copy], "")
+        XCTAssertEqual(model.actions, [.addRecipient(name: "Jana", address: "j@x.cz", field: .copy)])
+    }
+
     func testALinkFillsTheMessageAndItsRecipientsComeWithTheAccounts() {
         let models = ScriptedScreenModelFactory()
         models.mailCompose = { [model] _ in model }
