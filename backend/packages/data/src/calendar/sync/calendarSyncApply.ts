@@ -216,9 +216,9 @@ interface BatchOutcome {
  * nothing; one whose address alone changed updates only its remote state. Each Event is written in a savepoint: an
  * Event rule refusing a value (`ValidationError`) skips that Event, which keeps no remote state and is offered again by
  * a later full fetch. An Event with a pending push is left to its push, which is re-queued; when it is a series, its
- * calendar keeps the cursor, for the push may keep the former ETag (`mergedEtagOf`), which only another read of the
- * resource replaces. After its Event writes, the Events that invite the account (`syncedInvitations.ts`) get or update
- * their Invitations row, and an Event the provider deleted cancels its invitation.
+ * calendar keeps the cursor, for a push that merges may keep the former ETag (`mergedEtagOf`), which only another read
+ * of the resource replaces. After its Event writes, the Events that invite the account (`syncedInvitations.ts`) get or
+ * update their Invitations row, and an Event the provider deleted cancels its invitation.
  *
  * The final step stores the cursors, except of a calendar whose changes the next pass has to see again (it keeps the
  * old cursor, or has none when it is to be fetched in full: `refetch`), confirms the deletions of bound events that

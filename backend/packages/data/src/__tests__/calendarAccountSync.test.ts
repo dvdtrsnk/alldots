@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { createUser } from "../auth/usersStore.js";
 import {
@@ -37,7 +37,7 @@ import { createCalendarTimelineRouteHandler } from "../calendar/timelineRouteHan
 import type { CalendarSyncApplyResult } from "../calendar/sync/calendarSyncApply.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { getProfileAccountSummary } from "../tenancy/profileAccountSummary.js";
-import { movedDay, syncedCalDavSeries, WEEKLY } from "../testSupport/calDavSeries.js";
+import { calendarResource, movedDay, syncedCalDavSeries, WEEKLY } from "../testSupport/calDavSeries.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -948,10 +948,7 @@ describe("calendar sync of internet accounts", () => {
 
     beforeEach(async () => {
       series = await syncedCalDavSeries(admin, runtime, "personal", { vevents: [WEEKLY, movedDay("2026-12-09")] });
-    });
-
-    afterEach(async () => {
-      await series.close();
+      return () => series.close();
     });
 
     const cursor = async (): Promise<string | null> => {
@@ -1003,20 +1000,7 @@ describe("calendar sync of internet accounts", () => {
 
     it("moves the cursor past a single Event, whose push stores the version it read", async () => {
       const single = (name: string) =>
-        [
-          "BEGIN:VCALENDAR",
-          "VERSION:2.0",
-          "PRODID:-//Example//Calendar//EN",
-          "BEGIN:VEVENT",
-          "UID:lunch-uid",
-          "DTSTAMP:20261101T080000Z",
-          `SUMMARY:${name}`,
-          "DTSTART:20261210T110000Z",
-          "DTEND:20261210T120000Z",
-          "END:VEVENT",
-          "END:VCALENDAR",
-          "",
-        ].join("\r\n");
+        calendarResource("lunch-uid", [`SUMMARY:${name}`, "DTSTART:20261210T110000Z", "DTEND:20261210T120000Z"]);
       series.server.putResource("work", "lunch.ics", single("Lunch"));
       expect(await series.pass()).toMatchObject({ kind: "applied" });
       const { rows } = await admin.query<{ id: string }>(

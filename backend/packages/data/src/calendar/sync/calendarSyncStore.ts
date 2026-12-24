@@ -449,7 +449,7 @@ export async function listEventRemoteStatesByRemoteIds(
 }
 
 /**
- * Stores what the provider holds of an Event. A newer version of a series starts the count of the refused writes of its
+ * Stores what the provider holds of an Event. Another ETag of a series starts the count of the refused writes of its
  * days again: the next one is built from that version.
  */
 export async function upsertEventRemoteState(

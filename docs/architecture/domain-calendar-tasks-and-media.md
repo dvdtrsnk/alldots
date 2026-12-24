@@ -981,11 +981,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     one transaction per scope: it reads the space Event and, in the member's personal tenant, the account and the item's
     `bound_event_remote_state`; it calls the adapter conditionally on the stored etag (outside any transaction); it
     stores the new etag (after a merge, by the rule on a conflict below) and `base_snapshot` in the member's tenant under
-    the account's sync guard and marks the intent done in the space. A retry after a failure between the scopes finds the stored base snapshot equal to the Event's
-    current fields, sends nothing a second time, and finishes the bookkeeping. A job with nothing to send first reads
-    the provider's version (`getEvent`), because a pass that met the waiting change left the provider's own to it: a
-    version that is not the stored one is merged, and a deletion is handled as in a conflict. A job
-    whose stored state has no ETag reads it first too, for its write is not conditional. An end the Event rules derived for an event the provider
+    the account's sync guard and marks the intent done in the space. A retry after a failure between the scopes finds the
+    stored base snapshot equal to the Event's current fields, sends nothing a second time, and finishes the bookkeeping.
+    A job with nothing to send first reads the provider's version (`getEvent`), because a pass that met the waiting
+    change left the provider's own to it: a version that is not the stored one is merged, and a deletion is handled as
+    in a conflict. A job whose stored state has no ETag reads it first too, for its write is not conditional. An end the
+    Event rules derived for an event the provider
     has without one is not sent. The fields sent are the Event's, with the member's own `alertMinutes` from the
     snapshot, and `description` and `url` from the snapshot when the binding has private details. A timed Event without
     a `timeZone` is sent in the space's zone, read with the Event, never in the member's or the snapshot's; an all-day
@@ -998,9 +999,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting for the member, unless the Event
     was changed again since the job read it, when that change's own push merges; the merged result is pushed when it
     still differs from the remote, both are stored with the ETag a personal push stores (*Internet account calendar
-    sync*, *Write-back*: the former one while a CalDAV resource holds overrides of the series), and the member gets a `calendar_change_overwritten` notification in their personal
-    tenant when a change of theirs was lost. A provider's version an Event rule refuses settles the intent as `failed`
-    (`invalidEvent`) at once, with nothing written on either side.
+    sync*, *Write-back*: the former one while a CalDAV resource holds overrides of the series), and the member gets a
+    `calendar_change_overwritten` notification in their personal tenant when a change of theirs was lost. A provider's
+    version an Event rule refuses settles the intent as `failed` (`invalidEvent`) at once, with nothing written on
+    either side.
   - A provider's version whose details are hidden from the member (*Adapters*) is completed with the stored version
     before the merge, and so is the series read for a deleted exception. A waiting change of the title therefore stays
     in the space, is sent unless nobody has seen the details (below), and is never told as overwritten.
@@ -1107,8 +1109,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       counts as an attempt. When the pass brought no exception,
       the item was held by a former source's calendar, and is written as a new exception.
     - Nothing is sent and the push is a `conflict` when another space Event holds the provider's exception of the day.
-  - Not pushed: participants and replies. The guests of a day stay as the series has them. A day on the `exceptionDates` of the series, one the attach or a purge put
-    there included, goes with the next push of the series.
+  - Not pushed: participants and replies. The guests of a day stay as the series has them. A day on the `exceptionDates`
+    of the series, one the attach or a purge put there included, goes with the next push of the series.
 
 ### Subscribed events
 
@@ -1456,11 +1458,11 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   series gone it is told and settled as a change is, also when the day differs from its series in nothing. A
   cancellation recorded while the restore waits takes its place, and nothing is sent when the series lacks the day. A
   cancellation or a new override is a `conflict`, with nothing sent, when another live Event here holds the provider's
-  exception of that day, which it would delete or replace. A newer version stored for the series starts the count of its waiting days again, so any
-  number of them gets through; the fifth refusal without one is a `conflict`, and a provider failure since the first
-  refusal counts as one of the five. A provider or unexpected failure is retried by the queue and is `failed` after 5
-  attempts; any other write the
-  provider cannot represent is `failed` (`unsupported`) at once; a refused credential or grant keeps the push pending,
+  exception of that day, which it would delete or replace. A new ETag stored for the series, and in a space each push that
+  stores the series, starts the count of its waiting days again, so any number of them gets through; the fifth refusal
+  without one is a `conflict`, and a provider failure since the first refusal counts as one of the five. A provider or
+  unexpected failure is retried by the queue and is `failed` after 5 attempts; any other write the provider cannot
+  represent is `failed` (`unsupported`) at once; a refused credential or grant keeps the push pending,
   records the account's status and Semp problem as a failed pass does,
   and waits for a pass that reaches the provider. Limits of the days of a series, in a space as well:
   - On CalDAV the days of a series share one version, so several changed days of it are sent one per pass.

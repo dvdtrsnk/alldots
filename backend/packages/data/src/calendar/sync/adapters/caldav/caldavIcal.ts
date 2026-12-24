@@ -807,7 +807,14 @@ export function updateResource(text: string, fields: RemoteEventFields): { text:
       overrideFor(parts, fields.recurrenceId) ??
       parts.cancelledOverrides.find((override) => replacedStart(override, parts.zone) === fields.recurrenceId);
     if (component === undefined && parts.master !== null) {
-      component = addOverride(parts, parts.master, readSeries(parts.master, parts), fields.recurrenceId);
+      const series = readSeries(parts.master, parts);
+      component = addOverride(parts, parts.master, series, fields.recurrenceId);
+      // A day without an alert has none of the series' display alarms: the next one would be read as its alert.
+      if (fields.alertMinutes === null && series.alertMinutes !== null) {
+        for (const alarm of component.getAllSubcomponents("valarm").filter(isDisplayAlarm)) {
+          component.removeSubcomponent(alarm);
+        }
+      }
     }
     if (component === undefined) {
       component = new ICAL.Component("vevent");

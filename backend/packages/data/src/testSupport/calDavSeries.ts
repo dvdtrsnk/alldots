@@ -45,18 +45,13 @@ export const movedDay = (day: string, ...lines: string[]): string[] => {
   ];
 };
 
-const resourceOf = (vevents: readonly (readonly string[])[]): string =>
+/** A resource with these VEVENTs of the UID. */
+export const calendarResource = (uid: string, ...vevents: readonly (readonly string[])[]): string =>
   [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Example//Calendar//EN",
-    ...vevents.flatMap((lines) => [
-      "BEGIN:VEVENT",
-      `UID:${CALDAV_SERIES_ID}`,
-      "DTSTAMP:20261101T080000Z",
-      ...lines,
-      "END:VEVENT",
-    ]),
+    ...vevents.flatMap((lines) => ["BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20261101T080000Z", ...lines, "END:VEVENT"]),
     "END:VCALENDAR",
     "",
   ].join("\r\n");
@@ -64,6 +59,12 @@ const resourceOf = (vevents: readonly (readonly string[])[]): string =>
 /** The lines of a VEVENT with one of these properties. */
 export const linesOf = (vevent: readonly string[] | undefined, ...names: string[]): string[] =>
   (vevent ?? []).filter((line) => names.some((name) => line.startsWith(`${name}:`) || line.startsWith(`${name};`)));
+
+/** The VEVENTs of a resource, as unfolded lines. */
+export const veventsOf = (text: string): string[][] =>
+  [...text.replace(/\r\n[ \t]/g, "").matchAll(/BEGIN:VEVENT\r\n(.*?)END:VEVENT/gs)].map(([, body = ""]) =>
+    body.trimEnd().split("\r\n"),
+  );
 
 /** A CalDAV server whose calendar `work` holds the series, and the adapters that reach it. */
 export async function startCalDavSeries(options: { vevents?: readonly string[][]; syncToken?: boolean } = {}) {
@@ -73,26 +74,34 @@ export async function startCalDavSeries(options: { vevents?: readonly string[][]
   await server.start();
   server.addCalendar("work", { displayName: "Work", color: null, privileges: ["all"], components: ["VEVENT"] });
   /** The provider's change of the resource: the series first, then its overrides. */
-  const put = (...vevents: readonly string[][]) => server.putResource("work", "weekly.ics", resourceOf(vevents));
+  const put = (...vevents: readonly string[][]) =>
+    server.putResource("work", "weekly.ics", calendarResource(CALDAV_SERIES_ID, ...vevents));
   put(...(options.vevents ?? [WEEKLY]));
   const stored = () => {
     const resource = server.resource("work", "weekly.ics");
     if (resource === undefined) throw new Error("The server lost the series");
     return resource;
   };
-  /** The VEVENTs the server holds as unfolded lines, the series first. */
-  const vevents = (): string[][] =>
-    [
-      ...stored()
-        .text.replace(/\r\n[ \t]/g, "")
-        .matchAll(/BEGIN:VEVENT\r\n(.*?)END:VEVENT/gs),
-    ].map(([, body = ""]) => body.trimEnd().split("\r\n"));
+  /** The VEVENTs the server holds, the series first. */
+  const vevents = () => veventsOf(stored().text);
+  let afterNextRead: (() => Promise<unknown>) | null = null;
   const adapters: CalendarSyncAdapterRegistry = {
-    imap: (account) =>
-      createCalDavAdapter({
+    imap: (account) => {
+      const adapter = createCalDavAdapter({
         ...account,
         serverSettings: { username: LOGIN.username, caldavUrl: `${server.origin}/.well-known/caldav` },
-      }),
+      });
+      return {
+        ...adapter,
+        getEvent: async (...args) => {
+          const event = await adapter.getEvent(...args);
+          const act = afterNextRead;
+          afterNextRead = null;
+          await act?.();
+          return event;
+        },
+      };
+    },
   };
   return {
     server,
@@ -100,6 +109,10 @@ export async function startCalDavSeries(options: { vevents?: readonly string[][]
     put,
     vevents,
     etag: () => stored().etag,
+    /** Runs `act` once, after the next read of one Event was answered and before the reader goes on. */
+    afterNextRead: (act: () => Promise<unknown>): void => {
+      afterNextRead = act;
+    },
     /** The override of the occurrence of `day`. */
     day: (day: string): string[] | undefined =>
       vevents().find((vevent) =>
@@ -126,10 +139,24 @@ export async function syncedCalDavSeries(
   place: SeriesPlace,
   options: Parameters<typeof startCalDavSeries>[0] = {},
 ) {
+  const provider = await startCalDavSeries(options);
+  try {
+    return await syncSeries(admin, pool, place, provider);
+  } catch (error) {
+    await provider.close();
+    throw error;
+  }
+}
+
+async function syncSeries(
+  admin: Pool,
+  pool: Pool,
+  place: SeriesPlace,
+  provider: Awaited<ReturnType<typeof startCalDavSeries>>,
+) {
   const worlds = boundEventWorlds(admin, pool);
   const bound: BoundWorld = await worlds.newWorld();
   const { a: member, b: editor } = bound;
-  const provider = await startCalDavSeries(options);
   const { adapters } = provider;
   const accountId = await syncAccountCalendars(pool, member.tenantId, member.userId, { registry: () => adapters });
   const { rows } = await admin.query(

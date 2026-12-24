@@ -946,6 +946,19 @@ describe("what changes while the source member moves the event to another of the
       expect(putsOf(world)).toBe(0);
     });
 
+    it("moves the source past a refused day whose exception names no zone, while a change of it waits", async () => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY));
+      const itemId = await openDay(world, seriesId, DAY);
+      const before = await inSpace(itemId);
+      await changeWaiting(world, itemId, ROOF);
+      move(world, [...COPY, moved(DAY, { timeFrom: "17:00", timeTo: "16:00", timeZone: null })]);
+      await worlds.pass(world.a);
+
+      await expectSource(world, seriesId);
+      expect(await inSpace(itemId)).toEqual({ ...before, ...ROOF });
+      expect(await worlds.push(world, world.a, itemId)).toEqual({ kind: "failed", code: "invalidEvent" });
+    });
+
     it("sends a waiting change of a day over the time a sync of the new copy's series had brought before", async () => {
       const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY));
       for (const event of COPY) world.a.fake.putEvent("other", event);

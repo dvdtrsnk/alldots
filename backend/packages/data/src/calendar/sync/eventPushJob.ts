@@ -866,7 +866,7 @@ async function mergeWithRemote(
     return current ? { kind: "merged", overwritten: lost } : { kind: "superseded" };
   }
 
-  /** Stores what the merge left at the provider, the ETag by `mergedEtagOf`. The caller holds the guard. */
+  /** Stores the version the merge read, or the one it wrote; the ETag by `mergedEtagOf`. The caller holds the guard. */
   const storeMerged = async (client: PoolClient, ref: RemoteEventRef, fields: RemoteEventFields): Promise<void> => {
     const former = (await getEventRemoteState(client, context.eventItemId)) ?? stored;
     await upsertEventRemoteState(client, {

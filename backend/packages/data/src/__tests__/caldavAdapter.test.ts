@@ -54,6 +54,7 @@ import { getMailServerSettings, upsertMailServerSettings } from "../mail/mailSer
 import type { OutboundAddressPolicy } from "../net/outboundAddressPolicy.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { veventsOf } from "../testSupport/calDavSeries.js";
 import { FakeCalDavServer } from "../testSupport/fakeCalDavServer.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -684,13 +685,7 @@ describe("CalDAV adapter against a fake server", () => {
       );
     const options = () => ({ window: WINDOW, signal: signal() });
 
-    /** The VEVENTs the server holds, as unfolded lines. */
-    const vevents = (): string[][] =>
-      (server.resource("work", "standup.ics")?.text ?? "")
-        .replace(/\r\n[ \t]/g, "")
-        .split(/(?=BEGIN:VEVENT\r\n)/)
-        .slice(1)
-        .map((text) => text.slice(0, text.indexOf("END:VEVENT")).trimEnd().split("\r\n"));
+    const vevents = () => veventsOf(server.resource("work", "standup.ics")?.text ?? "");
 
     async function review(...events: string[][]) {
       server.putResource("work", "standup.ics", reviewIcs(...events));
@@ -740,6 +735,24 @@ describe("CalDAV adapter against a fake server", () => {
       });
       expect(read?.fields).toEqual(fields);
       expect((await caldav.getEvent(work, { ...series, etag: null }, options()))?.fields).toEqual(series.fields);
+    });
+
+    it.each([
+      { what: "without an alert has none", alertMinutes: null, displays: 0 },
+      { what: "with the series' alert has both", alertMinutes: 15, displays: 2 },
+    ])("a new override $what of the series' display alarms", async (alert) => {
+      const second = ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Review", "TRIGGER:-PT2H", "END:VALARM"];
+      const { caldav, work, dayFields, writeNew } = await review([...REVIEW.slice(0, -1), ...second, "END:VEVENT"]);
+      const [seriesBefore] = vevents();
+      const fields = dayFields("2026-11-25", { name: "Retro", alertMinutes: alert.alertMinutes });
+
+      const written = await writeNew(fields);
+
+      const [series, override] = vevents();
+      expect(series).toEqual(seriesBefore);
+      const actions = override?.filter((line) => line.startsWith("ACTION:")).sort();
+      expect(actions).toEqual(["ACTION:AUDIO", ...Array<string>(alert.displays).fill("ACTION:DISPLAY")]);
+      expect((await caldav.getEvent(work, written, options()))?.fields).toEqual(fields);
     });
 
     it("a second change of the day changes only what differs", async () => {

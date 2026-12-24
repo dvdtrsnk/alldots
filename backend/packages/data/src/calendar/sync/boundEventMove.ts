@@ -337,14 +337,15 @@ function firstSeenBase(
  * Brings the member's changes of one item, those by which the provider's version in the new copy differs from `paired`,
  * into the space. While a change of the item waits, the two are merged as a push merges them: that push sends the item as
  * the space has it, so every field the space has another value of than `base` waits with it, also one a sync wrote. With
- * nothing waiting such a field keeps the space's value.
+ * nothing waiting such a field keeps the space's value. `stored` is the state as it was read, when `state` has other
+ * fields than it.
  */
 async function carryFields(
   move: Move,
   item: ItemRow,
   state: BoundRemoteEvent,
   paired: PairedBase,
-  marks: Record<string, unknown> = {},
+  { marks = {}, stored = state }: { marks?: Record<string, unknown>; stored?: BoundRemoteEvent } = {},
 ): Promise<void> {
   // Another provider may name the end of an event the first one has without, and give a timed one no zone of its own.
   const known = withoutDerivedEnd(paired.fields, fieldsOf(state));
@@ -360,7 +361,7 @@ async function carryFields(
   const carried = merge === null ? withoutChangedHere(provided, base, local) : provided;
   const taken = { ...version, fields: carried };
   const patch = { ...spacePatch({ row, binding: move.binding }, taken, item.properties), ...marks };
-  if (!(await writeUnlessRefused(move, item, patch, state, base))) return;
+  if (!(await writeUnlessRefused(move, item, patch, stored, base))) return;
   if (merge !== null && merge.overwritten.length > 0) {
     move.overwritten.push({
       calendarItemId: state.calendarItemId,
@@ -426,7 +427,8 @@ async function takeNewException(
   for (const key of CLEARED_BY_EXCEPTION_KEYS) marks[key] = null;
   dropHeld(marks, item.properties);
   const paired = { fields: base, unseen: recorded?.unseen ?? null };
-  await carryFields(move, item, { ...state, baseSnapshot: { ...state.baseSnapshot, fields } }, paired, marks);
+  const zoned = { ...state, baseSnapshot: { ...state.baseSnapshot, fields } };
+  await carryFields(move, item, zoned, paired, { marks, stored: state });
 }
 
 /**
@@ -461,7 +463,8 @@ async function dropException(
 
 /**
  * Writes what the move brings to one item. `false` when it is left to the merge of the item's next push, compared with
- * `base`, as an Event rule refuses it: the item keeps its values.
+ * `base`, as an Event rule refuses it: the item keeps its values. `state` is the version as it was read, which
+ * `leaveVersionToMerge` has to find again.
  */
 async function writeUnlessRefused(
   { client, events, binding, refused, left }: Move,

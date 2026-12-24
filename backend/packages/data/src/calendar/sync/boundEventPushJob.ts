@@ -680,7 +680,10 @@ async function takeRemoteDeletion(
   return settle(context, "sent", null, { kind: "merged", overwritten });
 }
 
-/** Stores what the merge with `remote` left at the provider, the ETag by `mergedEtagOf`. The caller holds the guard. */
+/**
+ * Stores the version `remote` that a merge read, or with `ref` and `fields` the one it wrote; the ETag by
+ * `mergedEtagOf`. The caller holds the guard.
+ */
 async function storeMerged(
   client: PoolClient,
   state: BoundRemoteEvent,

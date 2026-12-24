@@ -136,6 +136,60 @@ export function describeDaysOfCalDavSeries(place: SeriesPlace, pools: () => { ad
         expect((await s.state(s.seriesId)).etag).toBe(s.etag());
       });
 
+      it("keeps the version a pass read meanwhile, and the days it brought", async () => {
+        const s = await synced({ syncToken });
+        const dayId = await s.open(DAY);
+        s.put(WEEKLY, MOVED);
+        const read = s.etag();
+        await s.edit(s.seriesId, { name: "Weekly review" });
+        s.afterNextRead(() => s.pass());
+
+        expect(await s.push(s.seriesId)).toEqual({ kind: "merged", overwritten: [] });
+
+        expect(s.etag()).not.toBe(read);
+        expect((await s.state(s.seriesId)).etag).toBe(read);
+        expect(await s.properties(dayId)).toMatchObject({ timeFrom: "15:00" });
+        expect(await s.pass()).toMatchObject({ kind: "applied" });
+        expect((await s.state(s.seriesId)).etag).toBe(s.etag());
+      });
+
+      it.each([
+        { what: "had nothing to write", name: "Weekly review", isRefused: false, kind: "merged" },
+        { what: "was refused", name: "Weekly", isRefused: true, kind: "conflict" },
+      ])("is read by the next pass when the merge of the series $what", async ({ name, isRefused, kind }) => {
+        const s = await synced({ syncToken });
+        const dayId = await s.open(DAY);
+        const { etag: read } = await s.state(s.seriesId);
+        const renamed = WEEKLY.map((line) => (line === "SUMMARY:Weekly" ? `SUMMARY:${name}` : line));
+        s.put(renamed, MOVED);
+        const there = s.etag();
+        await s.edit(s.seriesId, { name: "Weekly review" });
+        s.afterNextRead(async () => {
+          s.server.refuseNextWrite = isRefused;
+        });
+
+        expect(await s.push(s.seriesId)).toMatchObject({ kind });
+
+        expect(s.etag()).toBe(there);
+        expect(await s.state(s.seriesId)).toMatchObject({ etag: read, base_snapshot: { fields: { name } } });
+        expect(await s.pass()).toMatchObject({ kind: "applied" });
+        expect(await s.properties(dayId)).toMatchObject({ timeFrom: "15:00" });
+      });
+
+      it("makes the cancellation of another day wait for that pass before it is sent", async () => {
+        const { s } = await pushedSeries();
+        const otherId = await s.open(OTHER_DAY);
+        await s.trash(otherId);
+
+        expect(await s.push(otherId)).toEqual({ kind: "waiting", code: "seriesChanged" });
+        expect(linesOf(s.vevents()[0], "EXDATE")).toEqual([]);
+        expect(await s.pass()).toMatchObject({ kind: "applied" });
+        expect(await s.push(otherId)).toEqual({ kind: "sent", operation: "delete" });
+
+        expect(linesOf(s.vevents()[0], "EXDATE")).toEqual(["EXDATE;TZID=Europe/Prague:20261216T090000"]);
+        expect(linesOf(s.day(DAY), "DTSTART")).toEqual(["DTSTART;TZID=Europe/Prague:20261209T150000"]);
+      });
+
       it("sends a second change of the series before that pass and tells nobody twice", async () => {
         const s = await synced({ syncToken });
         const dayId = await s.open(DAY);
@@ -226,7 +280,7 @@ export function describeDaysOfCalDavSeries(place: SeriesPlace, pools: () => { ad
 
     expect(linesOf(s.day(DAY), "LOCATION")).toEqual(["LOCATION:Room B"]);
     expect(linesOf(s.day("2026-12-23"), "LOCATION")).toEqual(["LOCATION:Room C"]);
-    expect(linesOf(s.day(OTHER_DAY), "STATUS")).toEqual([]);
+    expect(linesOf(s.day(OTHER_DAY), "STATUS", "SUMMARY")).toEqual(["SUMMARY:Weekly"]);
     expect(await s.worlds.stored(stored.id)).toMatchObject({ deleted: false });
   });
 
