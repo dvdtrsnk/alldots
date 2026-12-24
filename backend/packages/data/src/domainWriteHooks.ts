@@ -227,6 +227,7 @@ import {
   prepareCalendarSubscriptionUrl,
 } from "./calendar/calendarSubscriptionUrlTransform.js";
 import { taskRecurrenceItemUpdateHook } from "./tasks/taskRecurrenceItemUpdateHook.js";
+import { seriesTaskFollowPersonalWriteHook } from "./tasks/taskOccurrenceFollow.js";
 import { prepareTaskProposal, taskPreWriteTransform } from "./tasks/taskPreWriteTransform.js";
 import { taskSourceEventLinkDetachEdgeChangedHook } from "./tasks/taskSourceEventLinkDetach.js";
 import { taskHostEventEdgeChangedHook, taskHostEventScheduleItemUpdateHook } from "./tasks/taskHostEventHooks.js";
@@ -689,8 +690,9 @@ const relationEdgeBeforeLinkBreakHooks: readonly RelationEdgeBeforeLinkBreakHook
 const personalValueWriteHooks: readonly PersonalValueWriteHook[] = [
   eventReminderValuesPersonalWriteHook,
   projectPersonalPinHook,
-  // Runs these hooks again for each stored occurrence it writes.
+  // These two run these hooks again for each stored occurrence they write.
   seriesOccurrenceFollowPersonalWriteHook,
+  seriesTaskFollowPersonalWriteHook,
   remindersResyncPersonalWriteHook,
   boundEventReplyPersonalWriteHook,
 ];
