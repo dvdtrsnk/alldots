@@ -260,8 +260,8 @@ const rollOver = (space: Space, itemId: string, today: string) =>
   );
 
 /**
- * Holds what `hold`, run as `holder` or as a job, locks until every contender, started one after another, waits for a
- * lock; then lets all finish.
+ * Holds what `hold`, run as `member` or without one as a job, locks until every contender, started one after another,
+ * waits for a lock; then lets all finish.
  */
 async function whileHolding(
   space: Space,
@@ -1234,6 +1234,23 @@ describe("the stored days ahead when a series in a space moves onto one of them"
       expect(await noteOf(viewer, passed)).toBe("first");
     });
 
+    it("follow when they are open and before the task the series leaves", async () => {
+      const series = await newSeries();
+      const { editor, viewer, seriesId, id: reopened } = series;
+      await setPersonal(viewer, reopened, { privateNote: "old" });
+      await complete(editor, reopened);
+      const left = await currentTaskId(seriesId);
+      await setStatus(editor, reopened, "notDone");
+      const next = await store(series, 9);
+      await setPersonal(viewer, next, { privateNote: "first" });
+
+      await complete(editor, left);
+
+      expect(await currentTaskId(seriesId)).toBe(next);
+      expect(await noteOf(viewer, left)).toBe("old");
+      expect(await noteOf(viewer, reopened)).toBe("first");
+    });
+
     it("keep their values in the trash and in another series", async () => {
       const series = await seriesWithChangedNext();
       const { editor, viewer, id, later } = series;
@@ -1282,6 +1299,32 @@ describe("the stored days ahead when a series in a space moves onto one of them"
     expect(ofDays).toHaveLength(2);
     expect(ofDays).toEqual(expect.arrayContaining([announced(ninth), announced(eleventh)]));
     expect(heard.filter((event) => event.scope === "item" && event.memberOnly === true)).toHaveLength(2);
+  });
+
+  it("are announced only after the commit", async () => {
+    const { space, editor, viewer, seriesId, id, later } = await seriesWithChangedNext();
+    const heard: InvalidationEvent[] = [];
+    setInvalidationHook((event) => heard.push(event));
+    const heardByMember = () => heard.filter((event) => event.scope === "item" && event.memberOnly === true);
+
+    const undone = inScope(space, editor.member, () =>
+      withTransaction(pool, async (client) => {
+        await updateItemWithClient(client, {
+          databaseId: space.tasksDatabaseId,
+          itemId: id,
+          propertiesPatch: { status: "done" },
+        });
+        throw new Error("undone");
+      }),
+    );
+    await expect(undone).rejects.toThrow("undone");
+
+    expect(heardByMember()).toEqual([]);
+    expect(await currentTaskId(seriesId)).toBe(id);
+    expect(await noteOf(viewer, later)).toBe("old");
+
+    await complete(editor, id);
+    expect(heardByMember()).toMatchObject([{ itemId: later, userId: viewer.userId }]);
   });
 
   describe("while others write", () => {

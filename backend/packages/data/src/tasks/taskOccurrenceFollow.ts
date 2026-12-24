@@ -1,7 +1,7 @@
 // Keeps the stored occurrences of a repeating task in a space following each member's own values of the series, as the
 // days that are not stored do: when a member changes a value of the series' current task, and when the series moves onto
-// a stored occurrence that has a value of its own. A stored occurrence ahead so has the series' value or another one the
-// member set on it, which stays.
+// a stored occurrence that has a value of its own. A stored occurrence where the member's value is another one than the
+// series' keeps it.
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import type { PersonalValueWriteHook } from "../chokePoint/hooks.js";
@@ -18,7 +18,7 @@ import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import { getTaskRecurrence, getTaskRecurrenceBySeriesId } from "./taskRecurrenceStore.js";
 
-/** The statuses that move a series on from its current task. `wontDo` skips one occurrence; it never ends the series. */
+/** The statuses whose write on the current task advances the series. `wontDo` skips one occurrence; it never ends the series. */
 export const ADVANCING_STATUSES: readonly unknown[] = ["done", "wontDo"];
 
 interface SeriesTask {
@@ -29,7 +29,7 @@ interface SeriesTask {
 }
 
 /** A live occurrence of a series other than its current task, locked. */
-export interface StoredDay {
+interface StoredDay {
   id: string;
   status: string | null;
   occurrenceDate: string | null;

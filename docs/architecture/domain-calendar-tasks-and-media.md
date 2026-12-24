@@ -157,18 +157,20 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   whatever its status, and where the member's value still reads as the one of the task the series left takes it
   (`followSeriesMove`), for every member with values, and each member whose value changed gets the invalidation of a
   personal write. An occurrence that is created while the series stays where it is, by the materialize route or by a
-  rollover that leaves the series on a later task, gets every member's values of the current task in the transaction that creates it, `timelineVisibility`
-  included: a read takes a stored Task's values from the Task alone. When a member changes own values of the current
-  task, every other live occurrence of the series that is `notDone` or later than it, whatever its status, and where the
-  member's value was still the old one takes the new one in the same transaction (`seriesTaskFollowPersonalWriteHook`);
-  another value the member set on the occurrence itself stays. So a stored occurrence ahead has either the series' value
-  or one the member set on it. Two states are outside this: two overlapping writes of one member to one value, which can
-  leave an occurrence on the first, and a closed occurrence the series has passed, when the start of the series is moved
-  back before it and it is opened again. The hook, and in a space every write that sets the current task to `done` or
-  `wontDo`, lock the live occurrences that are `notDone` or later than that task in id order, then the `task_recurrence` row, and read and lock
-  the occurrences again (`tasks/taskOccurrenceFollow.ts`); a write that locks the row before it reaches the advance locks
-  them before it (`lockStoredDaysBeforeAdvance`). A personal tenant keeps personal values as ordinary values of the
-  template and the occurrences, and its advance locks no other occurrence.
+  rollover that leaves the series on a later task, gets every member's values of the current task in the transaction
+  that creates it, `timelineVisibility` included: a read takes a stored Task's values from the Task alone. When a member
+  changes own values of the current task, every other live occurrence of the series that is `notDone` or later than it,
+  whatever its status, and where the member's value was still the old one takes the new one in the same transaction
+  (`seriesTaskFollowPersonalWriteHook`); another value the member set on the occurrence itself stays. So a stored
+  occurrence ahead has either the series' value or one the member set on it. Two states are outside this: two
+  overlapping writes of one member to one value, which can leave an occurrence on the first, and a closed occurrence the
+  series has passed, when the start of the series is moved back before it and it is opened again. The hook, and in a
+  space every write that sets the current task to `done` or `wontDo`, lock the live occurrences that are `notDone` or
+  later than that task, or than the day the write moves the start of the series back to, in id order, then the
+  `task_recurrence` row, and read and lock the occurrences again (`tasks/taskOccurrenceFollow.ts`). They wait for these
+  locks, and so does the approval projection of such a write that also changes `recurrence`. A write that locks the row
+  before it reaches the advance locks the occurrences before it (`lockStoredDaysBeforeAdvance`). A personal tenant keeps
+  personal values as ordinary values of the template and the occurrences, and its advance locks no other occurrence.
 - In a space an occurrence of a Tasks series that is created (by the advance, the nightly rollover or the materialize
   route) takes those `assignees` of the series' current task (`task_recurrence.item_id`; in the advance the closed task)
   who are still `active` members, or none (`tasks/carriedAssignees.ts`). The template does not hold them. The memberships
