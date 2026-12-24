@@ -13,7 +13,6 @@ the last one.
 
 - The bars over the content: `MacBarInsets`, `safeAreaBar`, the glass groups and the `status:` slot in `macPage`,
   `macKeepsClearOfBars()` on the pages that need it, and the look of the window with a `tabStripHeight` of 42.
-- The palette and the panels.
 - The areas: Calendar, Tasks, Collections, Inbox, Habits, Notes, Mail, Journal, Semp, Settings, Sleep, Recordings.
   They change in parallel, so the round that checks them together takes this line out, not each area.
 
@@ -73,7 +72,7 @@ Accent, today, destructive, sleep and project colours come from `Theme.Colors` a
 | --- | --- | --- |
 | `.control` | `.regular.interactive()` | small shapes with symbols; reacts to a press |
 | `.bar` | `.regular` tinted `floating` at 55 % | text over moving content |
-| `.panel` | `.regular` tinted `floating` at 75 % | long text; stays readable over saturated content |
+| `.panel` | `.regular` tinted `floating` at 50 % in light and 75 % in dark | long text; the thinnest tint at which `.secondary` on a selected row keeps 4.5 to 1 over saturated and black content |
 | `.sidebar` | `.regular` tinted `sidebar` at 65 % | the warm paper of the brand; untinted it is white or grey |
 
 `Glass.clear` is not used. Nothing uses the accent as a glass tint: the one primary action of a form is
@@ -284,22 +283,27 @@ Rules for them:
 
 - 720 wide, radius `palette`, `.panel` glass, at 12 % of the window's height. The scrim is black at 5 %: it takes the
   click that closes, it does not hide the page.
-- The field is 60 high with `paletteField` type and no line under it. The scopes are `.macSegment` capsules.
-- Rows are 40 high (taller with a snippet), icon 26, title `paletteRow`; the selection is a fill of radius 12,
-  8 from the edges.
-- The list is up to 456 high, less where the panel would come closer than 16 to the window's bottom edge (the smallest
-  window is 600 high), and it ends at the panel's bottom edge; there is no footer behind a line. It has a
-  `safeAreaPadding(.bottom, 64)`, so the last row and a row the arrows reach stop clear of the actions.
-- Rows fade out before they reach the actions: a mask on the list is opaque down to 64 above the bottom and clear from
-  44. The system's soft edge is not used here: inside a panel it draws a line and square corners.
+- The field is 60 high with `paletteField` type and no line under it. The scopes are a `MacSegmentTrack` 8 from the
+  edges, so that their names stand over the icons of the rows.
+- Rows are 40 high (taller with a snippet), icon 26, title `paletteRow`; the selection is a fill of radius 12, 8 from
+  the edges. An icon without a colour stands on a tile of `Fill.hover`.
+- The list is as high as its rows, and does not get lower while an answer is awaited. It is up to 456 high, less where the
+  panel would come closer than 16 to the window's bottom edge (the smallest window is 600 high), and it ends at the
+  panel's bottom edge; there is no footer behind a line. It has a `safeAreaPadding(.bottom, 64)`, so the last row and a
+  row the arrows reach stop clear of the actions.
+- The list has no scroll bar. Rows fade out in 8 under the field and the scopes, and before they reach the actions: a
+  mask on the list is opaque down to 64 above the bottom and clear from 44. The system's soft edge is not used here:
+  inside a panel it draws a line and square corners.
 - The actions float at the trailing end, 10 from the panel's edges: a capsule 36 high, filled with `actionBar`, with a
-  stroke of primary at 12 %. It holds "Open" in `.primary` with its key and, after a divider, "New tab" in
-  `.secondary` with its key. The fill is opaque and not glass, as the capsule lies in the panel's glass.
+  stroke of primary at 12 %. It holds "Open" in `.primary` with its key and, after a divider, "New tab" in `.secondary`
+  with its key. Both are buttons that do what their keys do. The fill is opaque and not glass, as the capsule lies in
+  the panel's glass; with Increase Contrast its stroke is 40 %.
 - The other hints (move, kind, close) stand at the leading end in `.secondary` without a shape. Each key is a
   `MacKeyCap`. The hints and when they show do not change.
-- Sections, scopes, keys, recents and identifiers stay. The field takes the keyboard while the panel opens, so the
-  panel starts at an opacity of 0.01, never 0.
-- Quick create (560) and move project (520) use the same panel and keep their own buttons.
+- Sections, scopes, keys, recents and identifiers stay. The field takes the keyboard while the panel opens, so the panel
+  starts at an opacity of 0.01, never 0.
+- Quick create (560) and move project (520) use the same panel and keep their own buttons. The field and the rows of
+  move project are those of the palette, in a list up to 320 high.
 
 ## The areas
 
