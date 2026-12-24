@@ -44,6 +44,36 @@ final class MacGlassTests: XCTestCase {
         XCTAssertEqual(MacMetrics.motion(.default, isReduced: false), .default)
     }
 
+    /// Glass gives the AppKit views on it a vibrant appearance.
+    func testTheTextOfAnAppKitViewHasItsFullStrengthOnGlass() throws {
+        for name in [NSAppearance.Name.aqua, .vibrantLight, .darkAqua, .vibrantDark] {
+            XCTAssertGreaterThan(try color(MacColors.text, in: name).alphaComponent, 0.8, name.rawValue)
+        }
+    }
+
+    func testWhiteIsReadableOnTheSelectedDay() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let fill = try color(NSColor(MacColors.selection), in: name)
+            XCTAssertGreaterThan(1.05 / (luminance(of: fill) + 0.05), 4.5, name.rawValue)
+        }
+    }
+
+    private func color(_ color: NSColor, in name: NSAppearance.Name) throws -> NSColor {
+        var resolved: NSColor?
+        try XCTUnwrap(NSAppearance(named: name)).performAsCurrentDrawingAppearance {
+            resolved = color.usingColorSpace(.sRGB)
+        }
+        return try XCTUnwrap(resolved)
+    }
+
+    /// The relative luminance of WCAG.
+    private func luminance(of color: NSColor) -> CGFloat {
+        let parts = [color.redComponent, color.greenComponent, color.blueComponent].map { part in
+            part <= 0.03928 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+    }
+
     private func size(_ view: some View) -> CGSize { NSHostingView(rootView: view).fittingSize }
 }
 

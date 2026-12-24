@@ -1,6 +1,7 @@
 import AppKit
 import CoreKit
 import DesignSystem
+import MacKit
 
 /// How the blocks of a note look: fonts, indents and spaces, all of them scaled by the zoom of the text.
 struct NoteStyle: Equatable {
@@ -156,6 +157,6 @@ extension NoteStyle {
         if let color = run.color { return color.text }
         if run.link != nil { return NSColor(Theme.Colors.appAccent) }
         let isMuted = block.type == .quote || (block.type == .todo && block.done)
-        return isMuted ? .secondaryLabelColor : .labelColor
+        return isMuted ? MacColors.secondaryText : MacColors.text
     }
 }

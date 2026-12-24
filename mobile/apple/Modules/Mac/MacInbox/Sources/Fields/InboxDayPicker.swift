@@ -73,7 +73,7 @@ private extension InboxDayPicker {
                 .monospacedDigit()
                 .foregroundStyle(color(isPicked: isPicked, isToday: isToday, isInMonth: isInMonth))
                 .frame(width: 30, height: 26)
-                .background(isPicked ? Theme.Colors.selection : .clear, in: .rect(cornerRadius: radius))
+                .background(isPicked ? MacColors.selection : .clear, in: .rect(cornerRadius: radius))
                 .macRow(isSelected: calendar.isDate(date, inSameDayAs: cursor) && !isPicked, radius: radius)
         }
         .buttonStyle(.plain)

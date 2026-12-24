@@ -60,7 +60,7 @@ final class JournalAxisCellFace {
         text.string = string
         textSize = string.size()
         // The capsule is in gold when the selected period holds today, in the accent otherwise.
-        pill.backgroundColor = NSColor(cell.today ? Theme.Colors.today : Theme.Colors.selection).cgColor
+        pill.backgroundColor = NSColor(cell.today ? Theme.Colors.today : MacColors.selection).cgColor
         hover.backgroundColor = NSColor.labelColor.withAlphaComponent(MacMetrics.Fill.hover).cgColor
         layOut()
         CATransaction.commit()

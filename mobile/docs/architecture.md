@@ -127,9 +127,8 @@ name and bundle id as the iPhone app
 What this document says of Apple screens, routers, NavigatorUI and scenes is the
 iPhone and iPad app; the Mac app differs in this:
 
-- The target of its look is [`mac-design.md`](mac-design.md): which surface is glass and which is content, the tokens
-  and components of MacKit, and how content scrolls under the bars. Its State section lists what the code does not have
-  yet. Read it before changing a surface.
+- Its look is in [`mac-design.md`](mac-design.md): which surface is glass and which is content, the tokens
+  and components of MacKit, and how content scrolls under the bars. Read it before changing a surface.
 - It runs on AppKit's life cycle (`main.swift`, `MacAppDelegate`). `MacWindows`
   makes its windows, `MacMainMenu` its menu bar; SwiftUI draws their content. One
   `MacAppComposition` with one Kotlin SDK serves every window.

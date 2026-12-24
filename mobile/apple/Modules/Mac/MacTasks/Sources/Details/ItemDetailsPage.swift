@@ -231,7 +231,7 @@ private extension ItemDetailsPage {
                 style: .init(
                     size: titleSize,
                     weight: .bold,
-                    color: isClosed ? .secondaryLabelColor : .labelColor,
+                    color: isClosed ? MacColors.secondaryText : MacColors.text,
                     isStruckThrough: isClosed
                 ),
                 isFocused: $titleHasFocus,
