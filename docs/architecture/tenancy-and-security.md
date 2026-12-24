@@ -1215,8 +1215,7 @@ decides what is pushed is always their own, read in their personal tenant.
     - the values of a `member` property that was deleted before the purge, which stay in `items.properties`;
     - a queued job of the space that names the member (calendar pairing and reply, badge refresh, push dismissal, the run
       of a heartbeat that a member started, the sync of an MCP server copied to the space), until it has run or, once its
-      attempts are used up, is pruned. Such a sync that runs only after the purge writes the id into
-      `credential_access_log.actor_id` once more.
+      attempts are used up, is pruned.
 
     Such an id resolves to nobody once the account is gone, and no name, address or personal value of the member is
     recorded with it. Text that a member or an agent wrote, a run's task and result included, is content and stays as

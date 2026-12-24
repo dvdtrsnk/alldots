@@ -1548,9 +1548,8 @@ describe("deleting spaces and the accounts of their members", () => {
     // page summaries recorded as the result of a request, of a run's step or of another member's stored response; the
     // arguments of an approval request or of a run's step that name the member; the saved filters of a view
     // (`views.config`); the values of a `member` property that was deleted before the purge; and a queued job of the
-    // space that names the member, until it has run or is pruned. The sync of an MCP server copied to the space that
-    // runs only after the purge writes the id into `credential_access_log.actor_id` once more. Text that a member or an
-    // agent wrote is content and stays as written.
+    // space that names the member, until it has run or is pruned. Text that a member or an agent wrote is content and
+    // stays as written.
     it("are each classified", async () => {
       expect(await unkeyedUserColumns()).toEqual([...NAMES_A_USER, ...NAMES_NO_USER].sort());
     });

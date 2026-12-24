@@ -76,8 +76,7 @@ async function deleteAssignedNotifications(
  * result of a request, of a run's step or of another member's stored response; the arguments of an approval request or
  * of a run's step that name the member; the saved filters of a view (`views.config`); the values of a `member` property
  * that was deleted before the purge; and a queued job of the space that names the member, until it has run or is pruned.
- * The sync of an MCP server copied to the space that runs only after the purge writes the id into
- * `credential_access_log.actor_id` once more. Text that a member or an agent wrote is content and stays as written.
+ * Text that a member or an agent wrote is content and stays as written.
  *
  * Runs from the purge, in system scope, one transaction per space in that space's scope. A space that is being deleted
  * is left to its own purge.
