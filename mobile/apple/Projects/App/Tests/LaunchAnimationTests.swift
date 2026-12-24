@@ -79,6 +79,29 @@ final class LaunchAnimationTests: XCTestCase {
         }
     }
 
+    // MARK: - Flight of the gold dot
+    /// The dot starts from its place in the logo and covers its target exactly, however large it was drawn.
+    @MainActor
+    func testTheGoldDotFliesFromTheLogoOntoItsTarget() {
+        let logo = CGRect(x: 0, y: 200, width: 400, height: 480)
+        let target = CGRect(x: 340, y: 810, width: 23, height: 23)
+        // 186 of the logo's 1024 units below its middle.
+        let start = CGPoint(x: 200, y: 440 + 186 * LaunchDotGrid.logoSide / 1_024)
+        for scale in [1, 1.045] {
+            let flight = LaunchDot.flight(from: logo, scale: scale, to: target)
+            XCTAssertEqual(start.x + flight.offset.width, target.midX, accuracy: 0.0001)
+            XCTAssertEqual(start.y + flight.offset.height, target.midY, accuracy: 0.0001)
+            XCTAssertEqual(LaunchDot.diameter * scale * flight.scale, target.width, accuracy: 0.0001)
+        }
+    }
+
+    @MainActor
+    func testTheGoldDotStaysInTheLogoWithoutATarget() {
+        let flight = LaunchDot.flight(from: CGRect(x: 0, y: 0, width: 400, height: 480), scale: 1.045, to: nil)
+        XCTAssertEqual(flight.offset, .zero)
+        XCTAssertEqual(flight.scale, 1)
+    }
+
     // MARK: - Dots
     /// The stroke goes through nine dots of the grid, which lie on the letter without being moved.
     func testNineDotsOfTheGridLieOnTheLetter() {

@@ -146,8 +146,10 @@ private extension AppScene {
                 // Semp's button, which the system draws apart from the tabs at the trailing end of an iPhone's tab
                 // bar. It opens no page: the Semp bubble docks over it (`SempDock`) and takes its touches. Where the
                 // tab bar is a sidebar or a top bar (iPad, macOS) the bubble floats and the button is not shown.
-                Tab("tab.semp", systemImage: "sparkles", value: SceneTab.semp, role: SceneTab.sempRole) {
+                Tab(value: SceneTab.semp, role: SceneTab.sempRole) {
                     Color.clear
+                } label: {
+                    Label { Text("tab.semp") } icon: { SempButtonIcon() }
                 }
                 .hidden(!showsSempTab)
                 .accessibilityIdentifier(AppIdentifiers.sempTab)
@@ -164,6 +166,7 @@ private extension AppScene {
             .navigationRoot(rootNavigator)
         }
         .sempOverlay(composition)
+        .landsLaunchDot(showsSempTab)
         .onAppear { composition.currentTab = selectedTab.wrappedValue }
         .onChange(of: selectedTab.wrappedValue, initial: true) { _, tab in composition.bannerStyle.select(tab) }
         .onChange(of: selectedTab.wrappedValue) { _, tab in composition.currentTab = tab }
@@ -173,13 +176,15 @@ private extension AppScene {
         .task { await composition.watchLostSpaces() }
         .modifier(LostSpaceNotice(presentation: composition.navigation.lostSpace))
         // Once the first tab is on screen, the other tabs read their content ahead of being opened.
-        .task {
-            // Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
-            guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-            composition.preparedTabs.prepare(today: IsoDay.today())
-        }
+        .task { await prepareOtherTabs(composition) }
         // Signed in: a tapped notification opens.
         .onReceive(composition.notificationArrivals) { composition.openTappedNotification() }
+    }
+
+    /// Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
+    static func prepareOtherTabs(_ composition: AppComposition) async {
+        guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+        composition.preparedTabs.prepare(today: IsoDay.today())
     }
 
     /// One tab's navigation stack around `root`; the stack registers itself with the scene's navigation each time its
