@@ -172,17 +172,29 @@ export async function visitNotification(
   return existing[0] ? mapRow(existing[0]) : null;
 }
 
-/** One statement, so cross-device convergence is one realtime event rather than one per row. */
+/**
+ * One statement, so cross-device convergence is one realtime event rather than one per row. It locks the rows in id
+ * order, as the erasure of a member does, so the two cannot deadlock on them.
+ */
 export async function markAllNotificationsRead(client: PoolClient, userId: string): Promise<NotificationRow[]> {
   const { rows } = await client.query<NotificationDbRow>(
-    `UPDATE notifications SET read_at = now()
-     WHERE ctid IN (
-       SELECT n.ctid FROM notifications n
-       WHERE n.user_id = $1 AND n.read_at IS NULL AND ${NOT_CLOSED_SQL}
-       ORDER BY n.created_at, n.id
-       LIMIT ${MAX_UNREAD_NOTIFICATIONS_PER_QUERY}
+    `WITH unread AS (
+       SELECT id FROM notifications
+       WHERE read_at IS NULL AND id IN (
+         SELECT n.id FROM notifications n
+         WHERE n.user_id = $1 AND n.read_at IS NULL AND ${NOT_CLOSED_SQL}
+         ORDER BY n.created_at, n.id
+         LIMIT ${MAX_UNREAD_NOTIFICATIONS_PER_QUERY}
+       )
+       ORDER BY id
+       FOR NO KEY UPDATE
      )
-     RETURNING ${NOTIFICATION_COLUMNS}`,
+     UPDATE notifications n SET read_at = now()
+     FROM unread
+     WHERE n.id = unread.id
+     RETURNING ${NOTIFICATION_COLUMNS.split(", ")
+       .map((column) => `n.${column}`)
+       .join(", ")}`,
     [userId],
   );
   const updated = rows.map(mapRow);

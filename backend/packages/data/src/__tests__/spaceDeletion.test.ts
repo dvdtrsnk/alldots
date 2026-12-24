@@ -32,6 +32,7 @@ import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
 import { patchNotificationPreferences } from "../notifications/notificationPreferencesStore.js";
 import { resolveNotificationsBySource, visitNotification } from "../notifications/notificationsStore.js";
 import { writeNotification } from "../notifications/notify.js";
+import { markAllNotificationsReadAcrossTenants } from "../notifications/userNotifications.js";
 import { claimPushDeliveryTargets } from "../push/pushDeliveriesStore.js";
 import type { PushSenders } from "../push/pushSenders.js";
 import { registerPushSubscription } from "../push/pushSubscriptionActions.js";
@@ -1381,6 +1382,45 @@ describe("deleting spaces and the accounts of their members", () => {
       expect(await pushing).toMatchObject([{ status: "rejected", reason: { code: "23503" } }]);
       expect(await deliveriesOf(notificationId)).toBe(0);
       expect(await pushJob(spaceId, notificationId)).toEqual([]);
+    });
+
+    it("are deleted without a deadlock while their recipient marks all notifications as read", async () => {
+      const owner = await newMember();
+      const member = await newMember();
+      const spaceId = await newSpace(owner, "Family");
+      await join_(spaceId, member);
+      const notificationIds: string[] = [];
+      for (let made = 0; made < 12; made += 1) {
+        notificationIds.push(await theNotificationOf(await assign(spaceId, member, [owner]), owner));
+      }
+      const [lowest, ...others] = notificationIds.sort();
+      await deleteWithPassword(member);
+
+      let marking: Promise<PromiseSettledResult<unknown>[]> | undefined;
+      let purging: Promise<void> | undefined;
+      try {
+        await whileHolding("SELECT 1 FROM notifications WHERE id = $1 FOR UPDATE", [lowest], async (holderPid) => {
+          marking = Promise.allSettled([markAllNotificationsReadAcrossTenants(pool, owner.userId)]);
+          const markingPid = await waitForBackendBlockedBy(adminPool, holderPid);
+          // It waits for the lowest id and holds no higher one that the purge could wait for.
+          const { rows: free } = await adminPool.query<{ id: string }>(
+            "SELECT id FROM notifications WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE SKIP LOCKED",
+            [others],
+          );
+          expect(free.map(({ id }) => id)).toEqual(others);
+          purging = purge();
+          await waitForBackendBlockedBy(adminPool, markingPid);
+        });
+      } finally {
+        await Promise.allSettled([marking, purging]);
+      }
+      await purging;
+
+      expect(await marking).toMatchObject([{ status: "fulfilled" }]);
+      expect(await userExists(member)).toBe(false);
+      expect(
+        await scalar("SELECT count(*) AS n FROM notifications WHERE id = ANY($1::uuid[])", [notificationIds]),
+      ).toBe(0);
     });
   });
 
