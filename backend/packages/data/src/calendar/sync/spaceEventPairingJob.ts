@@ -17,17 +17,18 @@
 // retry after a failure between the transactions finds the same plan, writes the same answer and pairs once. The stored
 // days of a series that hold nothing of their own (`seriesDays.ts`) are removed with it and pair with nothing.
 //
-// A copy is left as it is, with its remote state, when it cannot be paired as a whole: the Event or one of its exceptions
-// or stored days has a transcript, action items, hosted or completed tasks, files or page content, its invitation has
-// page content, a stored day holds something the calendar does not have or an edge the series does not have, or an exception has no occurrence of the space
-// series with its `recurrenceId`. So is a copy in a calendar through which the member follows the Event already, whatever
-// the binding's role: under one binding the deletion of the second copy would count as the deletion of the Event.
+// A copy is left as it is, with its remote state, when it cannot be paired as a whole: the Event or one of its
+// exceptions or stored days has a transcript, action items, hosted or completed tasks, files or page content, the Event
+// or an exception has guests invited by e-mail, its invitation has page content, a stored day holds something the
+// calendar does not have or an edge the series does not have, or an exception has no occurrence of the space series
+// with its `recurrenceId`. So is a copy in a calendar through which the member follows the Event already, whatever the
+// binding's role: under one binding the deletion of the second copy would count as the deletion of the Event.
 //
 // So is a copy the provider has not got everything of, which would be lost with the personal Event: a change of the
 // Event or of an exception that waits for its push or whose push ended as a conflict or a failure, an answer to its
-// invitation or a change of its guests whose job is on its way. The push, once it settles as sent, queues a lookup of
-// the UID that pairs the copy (`enqueueCalendarCopyLookup`); a copy that waits only for a job is looked up again until
-// the job ended.
+// invitation, sent through the provider or by e-mail, or a change of its guests whose job is on its way. The push, once
+// it settles as sent, queues a lookup of the UID that pairs the copy (`enqueueCalendarCopyLookup`); a copy that waits
+// only for a job is looked up again until the job ended.
 //
 // After the copies of a UID are paired, the member's other personal Events that look like the space Event get a merge
 // proposal (`eventMergeProposals.ts`); the member's acceptance pairs one of them the same way (`pairMember` with the
@@ -60,6 +61,7 @@ import {
 } from "../calendarBindingStore.js";
 import { removePersonalItems, settleSpaceEventAttach } from "../calendarBinding.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { hasWaitingInvitationReply } from "../invitationReplyJob.js";
 import { takeOverSpaceEventSource } from "../calendarSourceTakeover.js";
 import { proposeMergesOfSpaceEvent } from "../eventMergeProposals.js";
 import {
@@ -130,7 +132,8 @@ export class CalendarAlreadyBoundError extends ConflictError {
 
 /**
  * Why a personal Event stays personal: `linkedContent` is a transcript, task, file or page content of it or of a
- * stored occurrence, an edge of a stored day that the series does not have, or page content of its invitation.
+ * stored occurrence, a guest of it or of an exception invited by e-mail, an edge of a stored day that the series does not
+ * have, or page content of its invitation.
  * `notPairable` is every other reason, something the provider has not got yet included.
  */
 export type CopyRefusal = "linkedContent" | "notPairable";
@@ -265,6 +268,7 @@ async function judgeCopy(
   const invitation = await lockInvitationOfEvent(client, state.eventItemId);
   if (invitation !== null && (await hasPageContent(client, [invitation.id]))) return "linkedContent";
   if (invitation !== null && (await hasWaitingInvitationRespond(client, invitation.id))) return "jobOnItsWay";
+  if (invitation !== null && (await hasWaitingInvitationReply(client, invitation.id))) return "jobOnItsWay";
   if (await hasWaitingAttendeesChange(client, master.id)) return "jobOnItsWay";
   return {
     calendarItemId: state.calendarItemId,

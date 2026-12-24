@@ -7,11 +7,13 @@ import { CalendarSyncReauthorizationRequiredError, type RemoteEventFields } from
 import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
 import { SERIES_CHANGED_PUSH_CODE, SERIES_HIDDEN_PUSH_CODE } from "../calendar/sync/eventPushStore.js";
 import { withTransaction } from "../db/pool.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   hiddenEvent,
   remoteEvent,
   runAccountSyncPass,
+  runQueuedPairingJobs,
   withoutDeletions,
 } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
@@ -1086,6 +1088,207 @@ describe("what changes while the source member moves the event to another of the
     expect(await inSpace(eventId)).toEqual({ ...ROOF, ...OLD });
     expect(atProvider(world, "merged")).toEqual({ ...ROOM, ...OLD });
     expect(await noticesOf(eventId)).toEqual([]);
+  });
+});
+
+describe("a move while another space of the member's has an Event with the same UID", () => {
+  const ORDERS = ["the other space", "the shared space"] as const;
+  const PASSES = [
+    { passes: "one pass", listedEarlier: false },
+    { passes: "two passes", listedEarlier: true },
+  ];
+
+  /**
+   * `a` of `shared` is an editor of `other` too, whose `b` attached an event with the UID. `joinedFirst` is the space
+   * whose membership of theirs is the older one.
+   */
+  async function twoSpaces(joinedFirst: (typeof ORDERS)[number]) {
+    const older = await worlds.newWorld();
+    const newer = await worlds.newWorld();
+    const member = older.a;
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => activateMembership(client, newer.space, member.userId, "editor")),
+    );
+    const joined: BoundWorld = { ...newer, a: member };
+    const [other, shared] = joinedFirst === "the other space" ? [older, joined] : [joined, older];
+    return { other, shared, member };
+  }
+
+  async function shareInOther(other: BoundWorld): Promise<string> {
+    const otherEventId = await worlds.attachRemote(other, other.b, lunch("lunch-c"));
+    await runQueuedPairingJobs(admin, pool, other.space);
+    return otherEventId;
+  }
+
+  /** The event moves from `work` to `other`; `listedEarlier`: a pass sees the new copy before the old one is gone. */
+  async function move(member: Person, listedEarlier: boolean): Promise<void> {
+    member.fake.putEvent("other", lunch("moved"));
+    if (listedEarlier) await worlds.pass(member);
+    member.fake.deleteEvent("work", "lunch");
+    await worlds.pass(member);
+  }
+
+  it.each(ORDERS.flatMap((joinedFirst) => PASSES.map((row) => ({ joinedFirst, ...row }))))(
+    "follows the Event the member is the source of when they joined $joinedFirst first, seen in $passes",
+    async ({ joinedFirst, listedEarlier }) => {
+      const { other, shared, member } = await twoSpaces(joinedFirst);
+      const eventId = await worlds.attachRemote(shared, member, lunch("lunch"));
+      shared.b.fake.putEvent("work", lunch("lunch-b"));
+      await worlds.pass(shared.b);
+      const otherEventId = await shareInOther(other);
+      const others = [await worlds.stored(otherEventId), await bindingsBrief(other, otherEventId)];
+      expect(others[1]).toEqual(["b work sourceOfTruth active"]);
+
+      await move(member, listedEarlier);
+
+      expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBeNull();
+      expect(await bindingsBrief(shared, eventId)).toEqual([
+        "a work sourceOfTruth ended",
+        "b work observer active",
+        "a other sourceOfTruth active",
+      ]);
+      expect([await worlds.stored(otherEventId), await bindingsBrief(other, otherEventId)]).toEqual(others);
+
+      member.fake.putEvent("other", lunch("moved", { place: "Roof" }, "moved-2"));
+      await worlds.pass(member);
+      expect((await worlds.stored(eventId)).properties.place).toBe("Roof");
+      expect([await worlds.stored(otherEventId), await bindingsBrief(other, otherEventId)]).toEqual(others);
+    },
+  );
+
+  it.each(PASSES)(
+    "follows the Event of the space joined later that the member observes, seen in $passes",
+    async ({ listedEarlier }) => {
+      const { other, shared, member } = await twoSpaces("the other space");
+      const eventId = await worlds.attachRemote(shared, shared.b, lunch("lunch-b"));
+      member.fake.putEvent("work", lunch("lunch"));
+      await worlds.pass(member);
+      const otherEventId = await shareInOther(other);
+
+      await move(member, listedEarlier);
+
+      expect(await bindingsBrief(shared, eventId)).toEqual([
+        "b work sourceOfTruth active",
+        "a work observer ended",
+        "a other observer active",
+      ]);
+      expect(await bindingsBrief(other, otherEventId)).toEqual(["b work sourceOfTruth active"]);
+    },
+  );
+
+  it("cancels the Event when the member deletes the event instead", async () => {
+    const { other, shared, member } = await twoSpaces("the other space");
+    const eventId = await worlds.attachRemote(shared, member, lunch("lunch"));
+    const otherEventId = await shareInOther(other);
+
+    member.fake.deleteEvent("work", "lunch");
+    await worlds.pass(member);
+
+    expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
+    expect(await bindingsBrief(shared, eventId)).toEqual(["a work sourceOfTruth ended"]);
+    expect((await worlds.stored(otherEventId)).properties.cancelled ?? null).toBeNull();
+  });
+});
+
+describe("a day of the series trashed after the provider changed it, before a pass brings the change", () => {
+  const WEEKLY = { icalUid: "weekly@provider.example" };
+  const [DAY, NEXT_DAY] = ["2026-12-09", "2026-12-10"] as const;
+  const THEIRS = { date: NEXT_DAY, timeFrom: "16:00", timeTo: "17:00", place: "Roof" };
+
+  /** What makes the push of the trash wait for the pass that brings the provider's exception of the day. */
+  const WAITS = [
+    { wait: "the day shares the version of the series", sharesVersion: true, code: SERIES_CHANGED_PUSH_CODE },
+    { wait: "the sign-in expired", sharesVersion: false, code: "reauthorizationRequired" },
+  ];
+
+  /** `a`'s series in the space, which `a` moved to their calendar `other` some passes ago. */
+  async function movedSeries() {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, WEEKLY));
+    await worlds.writeThrough(world, a, true);
+    a.fake.putEvent("other", weekly("moved", {}, WEEKLY));
+    a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(a);
+    await worlds.forgetCursors(a);
+    await worlds.pass(a);
+    expect(await bindingsBrief(world, seriesId)).toEqual([
+      "a work sourceOfTruth ended",
+      "a other sourceOfTruth active",
+    ]);
+    return { world, seriesId };
+  }
+
+  it.each(WAITS.flatMap((wait) => (["a", "b"] as const).map((by) => ({ ...wait, by }))))(
+    "stays at the provider as the provider has it and comes to the space when $by trashed it and $wait",
+    async ({ sharesVersion, code, by }) => {
+      const { world, seriesId } = await movedSeries();
+      const { a } = world;
+      const { item } = await worlds.openOccurrence(world, world[by], seriesId, DAY);
+      if (sharesVersion) a.fake.putEvent("other", { ...a.fake.event("other", "moved"), etag: '"moved-2"' });
+      a.fake.putEvent("other", exceptionOf("moved", DAY, THEIRS, WEEKLY));
+      await worlds.trash(world, world[by], item.id);
+      if (!sharesVersion) a.fake.failNextWrite = new CalendarSyncReauthorizationRequiredError();
+      expect(await worlds.push(world, a, item.id)).toEqual({ kind: "waiting", code });
+      await worlds.pass(a);
+
+      expect(await worlds.push(world, a, item.id)).toEqual({ kind: "conflict" });
+
+      expect(a.fake.event("other", `moved-${DAY}`).fields).toMatchObject(THEIRS);
+      const shown = await worlds.timeline(world, world.owner, "2026-12-08", "2026-12-15");
+      expect(shown.map((entry) => `${entry.date} ${entry.timeFrom ?? "-"}`)).toEqual([`${NEXT_DAY} 16:00`]);
+    },
+  );
+
+  it("goes from a second copy beside the member's own source too, whatever that copy has on the day", async () => {
+    const world = await worlds.newWorld();
+    const { a } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, WEEKLY));
+    await worlds.writeThrough(world, a, true);
+    a.fake.putEvent("other", weekly("second", {}, WEEKLY));
+    await worlds.pass(a);
+    const { item } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+    await worlds.trash(world, world.b, item.id);
+    a.fake.failNextWrite = new CalendarSyncReauthorizationRequiredError();
+    expect(await worlds.push(world, a, item.id)).toEqual({ kind: "waiting", code: "reauthorizationRequired" });
+    a.fake.putEvent("other", exceptionOf("second", DAY, THEIRS, WEEKLY));
+    await worlds.pass(a);
+
+    expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+    const { rows } = await admin.query(
+      "SELECT space_event_id AS id FROM bound_event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
+      [a.tenantId, `second-${DAY}`],
+    );
+    expect(z.array(z.object({ id: z.uuid() })).parse(rows)).toEqual([{ id: item.id }]);
+  });
+
+  it("comes to the space from a second copy whose member's source gave way to another member's", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, WEEKLY));
+    await worlds.writeThrough(world, b, true);
+    b.fake.putEvent("work", weekly("theirs", {}, WEEKLY));
+    await worlds.pass(b);
+    a.fake.putEvent("other", weekly("second", {}, WEEKLY));
+    await worlds.pass(a);
+    a.fake.removeCalendar("work");
+    await worlds.pass(a);
+    expect(await bindingsBrief(world, seriesId)).toEqual([
+      "a null sourceOfTruth ended",
+      "b work sourceOfTruth active",
+      "a other observer active",
+    ]);
+    const { item } = await worlds.openOccurrence(world, b, seriesId, DAY);
+    await worlds.trash(world, b, item.id);
+    b.fake.failNextWrite = new CalendarSyncReauthorizationRequiredError();
+    expect(await worlds.push(world, b, item.id)).toEqual({ kind: "waiting", code: "reauthorizationRequired" });
+    a.fake.putEvent("other", exceptionOf("second", DAY, THEIRS, WEEKLY));
+    await worlds.pass(a);
+
+    const [day, ...others] = await worlds.occurrencesOf(seriesId);
+    expect(others).toEqual([]);
+    expect(day).toMatchObject({ properties: THEIRS });
+    expect(day?.id).not.toBe(item.id);
   });
 });
 

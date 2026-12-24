@@ -1,10 +1,11 @@
 // An update moving an Event's time or place queues an updated invitation for people who were sent one; trashing
-// an Event queues a cancellation for every invitation. Both queue in the write's transaction. Restoring sends
-// nothing.
+// an Event queues a cancellation for every invitation, unless a calendar binding takes the Event over. Both queue in the
+// write's transaction. Restoring sends nothing.
 import type { PoolClient } from "pg";
 import type { ItemDeleteHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
+import { CALENDAR_BINDING_WRITER } from "../chokePoint/writerKind.js";
 import type { DatabaseRow, ItemRow } from "../types.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import {
@@ -57,10 +58,10 @@ export const eventInvitationItemUpdateHook: ItemUpdateHook = async ({ client, da
 
 /**
  * Carries an Event snapshot because the Event and its edges may be gone when the job runs. The invitation need
- * not have been sent.
+ * not have been sent. An Event the calendar binding removes goes on as a space Event, so nobody is told of an end.
  */
-export const eventInvitationItemDeleteHook: ItemDeleteHook = async ({ client, database, item }) => {
-  if (!isEventsDatabase(database)) return;
+export const eventInvitationItemDeleteHook: ItemDeleteHook = async ({ client, database, item, systemProcess }) => {
+  if (!isEventsDatabase(database) || systemProcess === CALENDAR_BINDING_WRITER.systemProcess) return;
   const invitations = await listEventInvitations(client, database, item);
   if (invitations.length === 0) return;
   const snapshot = await readEventInvitationSnapshot(client, item);

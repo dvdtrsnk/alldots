@@ -13,6 +13,7 @@ import { hasPageContent } from "../docs/pageContent.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
 import type { ItemRow } from "../types.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
+import { EVENT_PEOPLE_PROPERTY_KEY, readEventParticipantMetadata } from "./eventParticipantEdgeHook.js";
 import { isCalendarDate } from "./eventValidationHook.js";
 import { RESET_SYSTEM_KEYS, resetPatch } from "./occurrenceReset.js";
 import { getEventAccountCalendar, getEventRemoteState, type CalendarSyncIds } from "./sync/calendarSyncStore.js";
@@ -126,8 +127,22 @@ export async function hasEdges(
 const LINKED_CONTENT_KEYS = ["transcript", "actionItems", "hostedTasks", "completedTasks", "files"] as const;
 
 /**
+ * Whether a guest of one of the Events has an invitation by e-mail that they did not decline. Once it is sent, a later
+ * change of the time or place of the personal Event is mailed to them, and one still to be sent carries the Event as it
+ * is then; a space Event mails neither.
+ */
+async function hasInvitedGuests(client: PoolClient, ids: CalendarSyncIds, eventIds: string[]): Promise<boolean> {
+  const definitionId = await relationDefinitionIdOf(client, ids.eventsDatabaseId, EVENT_PEOPLE_PROPERTY_KEY);
+  return (await listRelationsForItems(client, definitionId, eventIds)).some((edge) => {
+    const { invitation } = readEventParticipantMetadata(edge.metadata);
+    return invitation !== null && invitation.status !== "declined";
+  });
+}
+
+/**
  * Whether the series, an exception or a plain day has a transcript, action items, hosted or completed tasks, files or page
- * content, or a plain day has an edge the series does not have (`hasOwnEdges`).
+ * content, the series or an exception has guests invited by e-mail (`hasInvitedGuests`), or a plain day has an edge the
+ * series does not have (`hasOwnEdges`), an invitation of its own included.
  */
 export async function hasLinkedContent(
   client: PoolClient,
@@ -136,11 +151,16 @@ export async function hasLinkedContent(
   { exceptions, plainDays }: SeriesDays,
 ): Promise<boolean> {
   const plainDayIds = plainDays.map((day) => day.id);
-  const eventIds = [masterId, ...exceptions.map(({ item }) => item.id), ...plainDayIds];
+  const heldAtProvider = [masterId, ...exceptions.map(({ item }) => item.id)];
+  const eventIds = [...heldAtProvider, ...plainDayIds];
   for (const key of LINKED_CONTENT_KEYS) {
     if (await hasEdges(client, ids.eventsDatabaseId, key, eventIds)) return true;
   }
-  return (await hasPageContent(client, eventIds)) || (await hasOwnEdges(client, ids, masterId, plainDayIds));
+  return (
+    (await hasPageContent(client, eventIds)) ||
+    (await hasInvitedGuests(client, ids, heldAtProvider)) ||
+    (await hasOwnEdges(client, ids, masterId, plainDayIds))
+  );
 }
 
 /**
