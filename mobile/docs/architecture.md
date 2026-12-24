@@ -1257,8 +1257,13 @@ because storing the occurrence is a write of the space. They then cover every oc
 which `ItemDetailsState.ownValuesOfSeries` says and the Apple sheet shows under them; an editor's own value stores the
 occurrence. `SearchEverywhere` (`shared/domain`) sends the query to the personal tenant and to each active space and
 merges the groups; a result carries its tenant and the space's name, opens in its space, and a space that fails is named
-in `SearchState.unavailableSpaces`. A space's own overview offers no search. The device's reminders read each active
-space's calendar windows too (Notifications).
+in `SearchState.unavailableSpaces`. The Calendar tab's search (`SearchCalendar`, `shared/domain`) asks the same
+`SearchEverywhere`, once for events and once for tasks, and lists the matches with a date grouped by day. A space's
+match keeps its space in `CalendarAgendaEntry.spaceId` and `key`, and its day and times are converted with the clock
+`SpaceZones` gives for the space, as the agenda's are. A space that fails for one of the two kinds is named in
+`CalendarAgendaState.unavailableSpaces` and keeps its matches of the other; one whose clock is not known is named and
+left out. While there is a search that list holds the search's missing spaces, otherwise the agenda's. A space's own
+overview offers no search. The device's reminders read each active space's calendar windows too (Notifications).
 
 The mail thread lists are kept apart, so the list opens at once and offline. `FileMailThreadListCache` (`shared/data`)
 writes them as JSON files under `mail-threads/` of the directory `HomeSDK(cacheDirectory:)` names (Apple: the caches

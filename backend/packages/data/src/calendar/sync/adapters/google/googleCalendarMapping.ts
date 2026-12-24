@@ -1,8 +1,9 @@
 // Google Calendar v3 resources as the calendar sync's payload, and Event fields as a Google event body. Google times
 // are instants with the zone they were entered in (or days for an all-day Event); Events store wall clock in a zone.
 import { isDeepStrictEqual } from "node:util";
-import { DateTime, IANAZone } from "luxon";
+import { DateTime } from "luxon";
 import { z } from "zod";
+import { isIanaZoneName } from "../../../../timezone.js";
 import { formatLocalStart } from "../../../syncedEventFields.js";
 import { shiftDays } from "../../../recurrenceExpansion.js";
 import type { RemoteEvent, RemoteEventFields, RemoteParticipant } from "../../adapter.js";
@@ -79,7 +80,7 @@ export interface GoogleSeries {
 }
 
 export function validZone(zone: string | undefined | null): string | null {
-  return typeof zone === "string" && IANAZone.isValidZone(zone) ? zone : null;
+  return typeof zone === "string" && isIanaZoneName(zone) ? zone : null;
 }
 
 export function isCancelled(event: GoogleEvent): boolean {

@@ -36,10 +36,13 @@ enum class CalendarAgendaSearchPhase { IDLE, SEARCHING, RESULTS, EMPTY, ERROR }
  * The agenda: what is stored from a day on, by day. [hasMore] while the server has a further page; [loadingMore]
  * while it is read; [moreFailure] says why the last further page was not read, the days already shown stay.
  *
- * [unavailableSpaces] are the names of the spaces whose entries are left out because their page could not be read.
+ * A search looks through the whole calendar of the person and of their spaces, before the agenda's first day too:
+ * [matches] are the events and tasks whose text holds it, by day in date order, and [searchFailure] says why the last
+ * search failed.
  *
- * A search looks through the whole calendar, before the agenda's first day too: [matches] are the events and tasks
- * whose text holds it, by day in date order, and [searchFailure] says why the last search failed.
+ * [unavailableSpaces] are the names of the spaces missing from what is shown: without a search those with a page of the
+ * agenda that could not be read, else those the last answered search could not ask for a kind or whose clock is not
+ * known, also when nothing was found. A failed search names none.
  */
 data class CalendarAgendaState(
     val phase: CalendarAgendaPhase = CalendarAgendaPhase.LOADING,

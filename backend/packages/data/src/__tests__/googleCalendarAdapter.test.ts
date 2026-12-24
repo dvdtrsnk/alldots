@@ -1240,14 +1240,14 @@ describe("Google Calendar adapter", () => {
       const override = { ...single, recurringEventId: "standup", originalStartTime: standup };
 
       /** Answers `event` for its read, and for a full listing of the calendar beside the `standup` master. */
-      async function reading(event: Record<string, unknown>) {
+      async function reading(event: Record<string, unknown>, calendarZone = "Mars/Olympus") {
         google
-          .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: "Mars/Olympus" } }))
+          .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: calendarZone } }))
           .on("GET", `/calendars/${PRIMARY}/events/read`, () => ({ status: 200, body: event }))
           .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: standupMaster() }))
           .on("GET", `/calendars/${PRIMARY}/events`, () => ({
             status: 200,
-            body: { timeZone: "Mars/Olympus", nextSyncToken: "s", items: [standupMaster(), event] },
+            body: { timeZone: calendarZone, nextSyncToken: "s", items: [standupMaster(), event] },
           }));
         const run = adapterIn(await createGoogleAccount(GRANT));
         const options = { window: { start: "2026-11-01", end: "2026-12-31" }, signal: signal() };
@@ -1269,6 +1269,16 @@ describe("Google Calendar adapter", () => {
         await expect(get()).rejects.toMatchObject({ code: "invalidResponse" });
 
         expect((await fetch()).upserts.map(({ remoteId }) => remoteId)).toEqual(["standup"]);
+      });
+
+      it("reads an event whose zone is an offset at the same instant in its calendar's zone", async () => {
+        const start = { dateTime: "2026-11-25T09:00:00+02:00", timeZone: "+02:00" };
+        const end = { dateTime: "2026-11-25T10:00:00+02:00", timeZone: "+02:00" };
+        const { get, fetch } = await reading({ ...single, start, end }, "Europe/Prague");
+        const fields = { date: "2026-11-25", timeFrom: "08:00", timeTo: "09:00", timeZone: "Europe/Prague" };
+
+        expect(await get()).toMatchObject({ remoteId: "read", fields });
+        expect((await fetch()).upserts.find(({ remoteId }) => remoteId === "read")).toMatchObject({ fields });
       });
 
       it.each<[string, Reply]>([

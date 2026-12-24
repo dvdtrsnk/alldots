@@ -295,16 +295,19 @@ class HomeSDK(
             ),
         )
 
+    // The search of the overview and of the calendar.
+    private val searchEverywhere = SearchEverywhere(
+        SearchEverything(HttpSearchRepository(auth.api)),
+        SpaceSearches {
+            (spacesRepository.spaces() as? RepositoryResult.Content)?.value.orEmpty()
+                .map { SpaceSearch(it, space(it.id).search) }
+        },
+    )
+
     // The overview and its search; the recent searches live as long as this SDK, that is, as long as the window.
     private val overviewViewModels = OverviewViewModelFactory(
         LoadOverview(HttpOverviewRepository(auth.api)),
-        SearchEverywhere(
-            SearchEverything(HttpSearchRepository(auth.api)),
-            SpaceSearches {
-                (spacesRepository.spaces() as? RepositoryResult.Content)?.value.orEmpty()
-                    .map { SpaceSearch(it, space(it.id).search) }
-            },
-        ),
+        searchEverywhere,
         InMemoryRecentSearches(),
         auth,
         auth.api.changes.events,
@@ -423,6 +426,7 @@ class HomeSDK(
         undo,
         spacesRepository,
         spaceZones,
+        searchEverywhere,
         { spaceId -> space(spaceId).calendars },
         auth.api.lostSpaces,
     )

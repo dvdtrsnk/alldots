@@ -254,6 +254,31 @@ describe("synced Event times and recurrence", () => {
     });
   });
 
+  it("leaves out an Event stored with an offset as its zone, shows the readable one next to it and accepts an edit", async () => {
+    await inTenant(async () => {
+      const f = await setup(tenant.userId);
+      const times = { date: "2026-11-24", timeFrom: "09:00", timeTo: "10:00", alertMinutes: 15 };
+      const readable = await f.synced({ name: "Standup", ...times, timeZone: "America/New_York" });
+      const offset = await f.synced({ name: "Offset", ...times });
+      // The write path refuses the zone, so it is stored directly.
+      await admin.query(`UPDATE items SET properties = properties || '{"timeZone": "+02:00"}'::jsonb WHERE id = $1`, [
+        offset.id,
+      ]);
+
+      const entries = await f.timeline("2026-11-24", "2026-11-24");
+      expect(shown(entries, (id) => id === readable.id || id === offset.id)).toEqual(["2026-11-24 15:00-16:00"]);
+      expect((await f.reminders("2026-11-24T00:00:00Z", 24)).map((entry) => entry.itemId)).toEqual([readable.id]);
+
+      await f.update(offset.id, { timeFrom: "11:00", timeTo: "12:00" }, USER);
+      expect(await f.stored(offset.id)).toMatchObject({
+        date: "2026-11-24",
+        timeFrom: "11:00",
+        timeTo: "12:00",
+        timeZone: "+02:00",
+      });
+    });
+  });
+
   it("expands a raw rule without its exception dates and lets an override replace its occurrence", async () => {
     await inTenant(async () => {
       const f = await setup(tenant.userId);
@@ -417,6 +442,7 @@ describe("synced Event times and recurrence", () => {
   it.each([
     ["an unknown zone", { timeZone: "Mars/Olympus" }, "timeZone"],
     ["a fixed offset", { timeZone: "UTC+2" }, "timeZone"],
+    ["an ISO offset", { timeZone: "+02:00" }, "timeZone"],
     [
       "exception dates that are not local starts",
       { recurrenceRule: "FREQ=DAILY", exceptionDates: ["2026-11-24T09:00Z"] },

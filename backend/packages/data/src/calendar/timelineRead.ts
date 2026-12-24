@@ -112,7 +112,7 @@ export function readSchedule(
  * `readSchedule` as the tenant's wall clock: an Event with its own `timeZone` is converted from that zone. Returns
  * the first invalid key instead of a schedule.
  */
-function readZonedSchedule(
+export function readZonedSchedule(
   kind: CalendarTimelineItem["kind"],
   properties: Record<string, unknown>,
   tenantZone: string,
