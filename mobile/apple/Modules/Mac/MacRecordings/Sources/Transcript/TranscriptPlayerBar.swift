@@ -60,7 +60,7 @@ private extension TranscriptPlayerBar {
             Button { store.skip(Self.skip) } label: { Image(systemName: "goforward.15") }
                 .macHelp(Text("transcript.forward", bundle: .module))
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         time(position).frame(minWidth: 46, alignment: .trailing)
         Slider(
             value: Binding(get: { min(position, store.length) }, set: { seek(scrub.move(to: $0)) }),
@@ -80,7 +80,7 @@ private extension TranscriptPlayerBar {
                 .monospacedDigit()
                 .frame(minWidth: 26)
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .macHelp(Text("transcript.rate", bundle: .module))
         .accessibilityIdentifier(MacRecordingsIdentifiers.rate)
     }

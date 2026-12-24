@@ -17,7 +17,7 @@ struct PropertyLink: View {
                 Text(verbatim: text).foregroundStyle(.primary).lineLimit(1)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .help(isInherited ? Text("transcript.context.inherited", bundle: .module) : Text(verbatim: text))
     }
 }

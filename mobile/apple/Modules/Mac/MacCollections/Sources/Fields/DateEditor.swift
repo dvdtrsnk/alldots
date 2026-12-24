@@ -39,7 +39,7 @@ struct DateEditor: View {
                         .accessibilityIdentifier(MacCollectionsIdentifiers.editorClear)
                 }
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
         }
         .padding(12)
         .onAppear {
@@ -63,7 +63,7 @@ private extension DateEditor {
             Button { turn(1) } label: { Image(systemName: "chevron.right") }
                 .macHelp(Text("editor.date.next", bundle: .module))
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
     }
 
     var grid: some View {

@@ -29,7 +29,7 @@ struct JournalInboxTimeForm: View {
             .accessibilityIdentifier(MacJournalIdentifiers.inboxTimePicker)
             Spacer()
             Button { onSave(ClockTime.string(from: time)) } label: { Text("journal.inbox.save", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(MacJournalIdentifiers.inboxTimeSave)
         }
@@ -70,10 +70,10 @@ struct JournalInboxTextForm: View {
             HStack {
                 Spacer()
                 Button { onEnd(nil) } label: { Text("journal.inbox.cancel", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .keyboardShortcut(.cancelAction)
                 Button { onEnd(trimmed) } label: { Text("journal.inbox.save", bundle: .module) }
-                    .buttonStyle(.macPrimary)
+                    .macButton(.primary)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(trimmed.isEmpty && !mayBeEmpty)
                     .accessibilityIdentifier(MacJournalIdentifiers.inboxEditSave)

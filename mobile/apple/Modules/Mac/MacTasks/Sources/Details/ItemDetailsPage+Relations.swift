@@ -172,7 +172,7 @@ extension ItemDetailsPage {
                     Text("details.history", bundle: .module)
                 }
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.leading, -6)
             .accessibilityIdentifier(MacTasksIdentifiers.historyButton)
             if showsHistory {
@@ -223,7 +223,7 @@ private struct FileRow: View {
             .help(file.title)
             .accessibilityIdentifier(MacTasksIdentifiers.filePrefix + file.id)
             Button(action: remove) { Image(systemName: "minus.circle") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .opacity(isHovering ? 1 : 0)
                 .macHelp(Text(verbatim: String(
                     format: String(localized: "details.removeFile", bundle: .module), locale: .current, file.title

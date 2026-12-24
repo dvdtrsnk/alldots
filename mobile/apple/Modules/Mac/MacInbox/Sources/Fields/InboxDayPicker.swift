@@ -90,12 +90,12 @@ private extension InboxDayPicker {
         Button { onPick(IsoDay.string(from: calendar.date(byAdding: .day, value: days, to: .now) ?? .now)) } label: {
             Text(title, bundle: .module)
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
     }
 
     func turn(_ symbol: String, label: LocalizedStringKey, by months: Int) -> some View {
         Button { move(.month, by: months) } label: { Image(systemName: symbol) }
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .macHelp(Text(label, bundle: .module))
     }
 

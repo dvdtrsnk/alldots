@@ -127,7 +127,7 @@ private extension FilePanel {
                     .macHelp(Text("preview.share", bundle: .module))
             }
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .font(MacTypography.body)
         .padding(.leading, 12)
         .padding(.trailing, 6)

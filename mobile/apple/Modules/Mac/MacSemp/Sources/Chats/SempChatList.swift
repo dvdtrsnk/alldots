@@ -136,7 +136,7 @@ private extension SempChatList {
                 .foregroundStyle(state.filter == .all ? Color.secondary : Theme.Colors.appAccent)
         }
         .menuStyle(.button)
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .menuIndicator(.hidden)
         .fixedSize()
         .macHelp(Text("semp.chats.filter", bundle: .module))
@@ -200,7 +200,7 @@ private extension SempChatList {
 
     var more: some View {
         Button { store.send(.loadMore) } label: { Text("semp.chats.more", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .frame(maxWidth: .infinity)
             .padding(.top, 6)
             // The next page is read as soon as the end of this one shows.
@@ -227,7 +227,7 @@ private extension SempChatList {
             Button { store.send(.openApprovals) } label: {
                 Text("semp.chats.approvals.all", bundle: .module).font(MacTypography.caption)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.top, 8)
             .accessibilityIdentifier(MacSempIdentifiers.chatsApprovals)
         }

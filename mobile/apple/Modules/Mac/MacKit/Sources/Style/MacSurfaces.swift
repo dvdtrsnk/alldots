@@ -10,14 +10,14 @@ extension View {
             .macEdge(MacColors.separator, in: .rect(cornerRadius: radius))
     }
 
-    /// A chip: a value, a filter, a person, a file. This view is what stands in it, on one line and in the caption's
+    /// A chip: a value, a person, a file, a filter that is on. It is a label; one that opens a menu or switches is a
+    /// button of the kind `.chip`. This view is what stands in it, on one line and in the caption's
     /// size unless it has a font of its own; the chip adds the room around it. `tint` colours the fill, not the text.
     public func macChip(tint: Color? = nil, isSelected: Bool = false) -> some View {
         modifier(MacChipModifier(tint: tint, isSelected: isSelected))
     }
 
-    /// The raised fill of what is chosen in a track inside glass, for a view that is no button, as a tab whose mouse is
-    /// an `NSView`. A button takes `.macSegment(isSelected:)`.
+    /// The raised fill of what is chosen in a track inside glass: the active tab of the window.
     public func macRaised(_ isRaised: Bool, in shape: some InsettableShape = .capsule) -> some View {
         background(isRaised ? MacColors.raised : .clear, in: shape).macEdge(isDrawn: isRaised, in: shape)
     }

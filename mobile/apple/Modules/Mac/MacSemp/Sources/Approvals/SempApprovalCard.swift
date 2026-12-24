@@ -71,7 +71,7 @@ private extension SempApprovalCard {
                 }
                 HStack(spacing: 8) {
                     Button { decide(true) } label: { Text("semp.approval.approve", bundle: .module) }
-                        .buttonStyle(.macPrimary)
+                        .macButton(.primary)
                         .accessibilityIdentifier(MacSempIdentifiers.approve)
                     Button { decide(false) } label: { Text("semp.approval.reject", bundle: .module) }
                         .buttonStyle(.sempOutline)

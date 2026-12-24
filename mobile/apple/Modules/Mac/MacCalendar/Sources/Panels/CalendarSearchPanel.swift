@@ -37,7 +37,7 @@ struct CalendarSearchPanel: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("details.close", bundle: .module))
                     .accessibilityIdentifier(MacCalendarIdentifiers.searchClose)
             }

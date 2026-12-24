@@ -66,10 +66,8 @@ private extension MacPageHeader {
     var sempButton: some View {
         Button { navigator.toggleSemp() } label: { Image(systemName: "sparkles") }
             .macHelp(Text("header.semp", bundle: .module))
-            .buttonStyle(.macIcon)
+            .macButton(.glassIcon)
             .accessibilityIdentifier(MacKitIdentifiers.semp)
-            .frame(width: MacMetrics.Glass.group, height: MacMetrics.Glass.group)
-            .macGlass(.control, in: .circle)
             .sempDropTarget { navigator.showSemp(about: $0) }
     }
 
@@ -151,7 +149,7 @@ private struct MacBreadcrumb: View {
                     Text(verbatim: "…")
                 }
                 .menuStyle(.button)
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .macHelp(Text("header.path", bundle: .module))
@@ -191,7 +189,7 @@ private struct MacBreadcrumb: View {
             }
             .fixedSize()
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .disabled(crumb.destination == nil)
         .help(crumb.title)
     }

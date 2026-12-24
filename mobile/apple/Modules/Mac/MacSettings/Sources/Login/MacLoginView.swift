@@ -84,7 +84,7 @@ private extension MacLoginView {
             notice
             signInButton.padding(.top, 14)
             Button { store.send(.forgotPassword(email: email)) } label: { Text("login.forgot", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .disabled(store.state.isSigningIn)
                 .padding(.top, 8)
                 .accessibilityIdentifier(MacSettingsIdentifiers.loginForgot)

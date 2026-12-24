@@ -36,6 +36,10 @@ The alternatives, tried in prototypes:
 - The Mac app draws glass with SwiftUI's `glassEffect`, only through MacKit (`macGlass` and the components built on
   it). The system draws popovers, menus and sheets. An area adds no material, shadow or floating shape of its own, with
   one exception: the bar material of the journal's day axis, under which AppKit pages scroll.
+- A control macOS has is the system's own: buttons, segments, search fields, toggles and menus. MacKit chooses the
+  system style, shape and size for each place (`macButton`, `macSegments`, `MacSearchField`) and draws only what the
+  system lacks outside a window toolbar: the capsule that joins the buttons of a header, the floating bar, the tabs in
+  the strip and the chip of a value.
 - The shell keeps its own sidebar and strip. It lays the pages over the whole window and tells each page's hosting view
   through `additionalSafeAreaInsets` where the bars are. `macPage` adds the header with `safeAreaBar` and asks for the
   hard scroll edge at the top. An area pins its own bars the same way (`macPageBar`, `macBottomBar`).
@@ -52,5 +56,7 @@ The alternatives, tried in prototypes:
   bar. Code that measured from the top of the viewport adds the inset.
 - The calendar, the journal, tables and boards have a hard edge where the other pages scroll under the bars.
 - A new floating element is a MacKit component first. That costs a change in a shared module and saves the next look.
-- Reduce Transparency, Increase Contrast and unfocused windows are handled by the system for glass, and by MacKit for
-  the fills inside it.
+- Reduce Transparency, Increase Contrast and unfocused windows are handled by the system for glass and for its
+  controls, and by MacKit for the fills it draws inside glass.
+- The look of a control follows the system's releases. Its width is the system's too, so a place that is short of room
+  takes a smaller control size, not a control of its own.

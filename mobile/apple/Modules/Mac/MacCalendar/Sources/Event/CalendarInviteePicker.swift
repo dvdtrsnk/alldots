@@ -155,7 +155,7 @@ private extension CalendarInviteePicker {
                     .font(MacTypography.caption).foregroundStyle(.red).lineLimit(2)
             }
             Button { store.send(.confirm) } label: { Text("invitees.confirm", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .disabled(!state.canConfirm || state.saving)
                 .accessibilityIdentifier(MacCalendarIdentifiers.inviteeConfirm)
         }

@@ -27,7 +27,7 @@ struct MailToolbar: View {
                 .macHelp(Text("mail.compose", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.compose)
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
     }
 
     private func button(_ command: MailCommand) -> some View {

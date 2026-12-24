@@ -169,7 +169,7 @@ private extension MailPageContent {
                     Button { workspace.clearSelection() } label: {
                         Label { Text("mail.back", bundle: .module) } icon: { Image(systemName: "chevron.left") }
                     }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacMailIdentifiers.back)
                     Spacer()
                 }

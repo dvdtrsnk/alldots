@@ -36,7 +36,7 @@ struct InboxDecisionBar: View {
                 .disabled(content.busy)
                 .accessibilityIdentifier(MacInboxIdentifiers.reject)
             Button { desk.decide(approve: true) } label: { InboxKeyLabel(title: card.type.approveTitle, key: "⏎") }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .disabled(!isReady)
                 .accessibilityIdentifier(MacInboxIdentifiers.approve)
         }

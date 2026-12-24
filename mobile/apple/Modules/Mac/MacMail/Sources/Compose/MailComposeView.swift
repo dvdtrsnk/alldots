@@ -176,7 +176,7 @@ private extension MailComposeView {
             showsCopies = true
             focus = .recipients(.copy)
         } label: { Text("mail.compose.copies", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.top, 5)
             .accessibilityIdentifier(MacMailIdentifiers.composeCopies)
     }
@@ -239,18 +239,18 @@ private extension MailComposeView {
             Button(action: composition.send) {
                 Label { Text("mail.compose.send", bundle: .module) } icon: { Image(systemName: "paperplane.fill") }
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(!composition.canSend)
             .keyboardShortcut(.return, modifiers: .command)
             .help(mailText("mail.compose.send") + " \u{2318}\u{21A9}")
             .accessibilityIdentifier(MacMailIdentifiers.composeSend)
             Button { picksFiles = true } label: { Image(systemName: "paperclip") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .keyboardShortcut("a", modifiers: [.command, .shift])
                 .macHelp(Text("mail.compose.attach", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.composeAttach)
             Button { composition.save() } label: { Image(systemName: "tray.and.arrow.down") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .keyboardShortcut("s", modifiers: .command)
                 .disabled(state.senderId == nil || !composition.losesWriting)
                 .macHelp(Text("mail.compose.save", bundle: .module))
@@ -258,7 +258,7 @@ private extension MailComposeView {
             status
             Spacer(minLength: 0)
             Button(action: discard) { Image(systemName: "trash") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("mail.compose.discard", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.composeClose)
         }

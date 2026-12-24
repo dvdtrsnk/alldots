@@ -148,7 +148,7 @@ private extension InboxCaptureField {
             }
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .fixedSize()
         .disabled(capture.state.sending)
         .help(Text("inbox.capture.type.help", bundle: .module))
@@ -158,7 +158,7 @@ private extension InboxCaptureField {
     var attachMenu: some View {
         Menu { CapturePickerButtons(picking: $picking) } label: { Image(systemName: "paperclip") }
             .menuStyle(.button)
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(capture.state.sending)

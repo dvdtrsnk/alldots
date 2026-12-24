@@ -32,7 +32,7 @@ struct MacSidebarProjects: View {
             pinned(outline)
             MacSidebarHeader(section: .projects, title: "sidebar.projects", preferences: preferences) {
                 Button { window.create(.project()) } label: { Image(systemName: "plus") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("project.new", bundle: .module))
                     .accessibilityIdentifier(MacShellIdentifiers.newProject)
             }
@@ -84,7 +84,7 @@ private extension MacSidebarProjects {
             Button { store.send(.retry) } label: {
                 Text("sidebar.projects.failed", bundle: .module).font(MacTypography.caption)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
         }
     }
 
@@ -218,7 +218,7 @@ private extension MacProjectRow {
             Button { addSubproject() } label: { Image(systemName: "plus") }
                 .macHelp(Text("project.newSubproject", bundle: .module))
         }
-        .buttonStyle(.macRowIcon)
+        .macButton(.rowIcon)
     }
 
     var renameField: some View {

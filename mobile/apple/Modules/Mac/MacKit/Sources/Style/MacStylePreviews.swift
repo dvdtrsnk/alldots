@@ -53,40 +53,51 @@ private extension MacStyleGallery {
                         .menuStyle(.button)
                         .menuIndicator(.hidden)
                         .fixedSize()
+                    Button("Record") {}.macButton(.glass).macApart()
                 }
                 Button {} label: { Image(systemName: "sparkles") }
-                    .buttonStyle(.macIcon)
-                    .frame(width: 28, height: 28)
-                    .macGlass(.control, in: .circle)
+                    .macButton(.glassIcon)
             }
         }
     }
 
     var fields: some View {
         HStack(spacing: 12) {
-            MacSearchField(text: $query, prompt: Text(verbatim: "Search"))
-            MacSearchField(text: $empty, prompt: Text(verbatim: "Search"))
+            MacSearchField(text: $query, prompt: "Search")
+            MacSearchField(text: $empty, prompt: "Search")
         }
         .frame(width: 420)
     }
 
     var segments: some View {
-        MacSegmentTrack {
-            ForEach(Array(["Today", "Upcoming", "Someday"].enumerated()), id: \.offset) { index, title in
-                Button { tab = index } label: { Text(verbatim: title) }
-                    .buttonStyle(.macSegment(isSelected: tab == index))
+        HStack(spacing: 12) {
+            Picker("Tabs", selection: $tab) {
+                ForEach(Array(["Today", "Upcoming", "Someday"].enumerated()), id: \.offset) { index, name in
+                    Text(verbatim: name).tag(index)
+                }
             }
+            .macSegments()
+            scopes
         }
+    }
+
+    var scopes: some View {
+        HStack(spacing: 2) {
+            Toggle("All", isOn: .constant(true))
+            Toggle("Tasks", isOn: .constant(false))
+        }
+        .toggleStyle(.button)
+        .macButton(.quiet)
     }
 
     var buttons: some View {
         HStack(spacing: 8) {
-            Button("Save") {}.buttonStyle(.macPrimary)
-            Button("Save") {}.buttonStyle(.macPrimary).disabled(true)
-            Button("Cancel") {}.buttonStyle(.macOutline())
-            Button("Delete") {}.buttonStyle(.macOutline(tint: Theme.Colors.destructive))
-            Button("Cancel") {}.buttonStyle(.macOutline()).disabled(true)
-            Button("Quiet") {}.buttonStyle(.macQuiet)
+            Button("Save") {}.macButton(.primary)
+            Button("Save") {}.macButton(.primary).disabled(true)
+            Button("Cancel") {}.macButton(.second())
+            Button("Delete") {}.macButton(.second(tint: Theme.Colors.destructive))
+            Button("Cancel") {}.macButton(.second()).disabled(true)
+            Button("Quiet") {}.macButton(.quiet)
         }
     }
 
@@ -98,10 +109,15 @@ private extension MacStyleGallery {
             Text(verbatim: "Chosen").macChip(tint: .orange, isSelected: true)
             Label { Text(verbatim: "Person") } icon: { Image(systemName: "person.fill") }
                 .macChip(tint: Theme.Colors.appAccent)
+            chipMenu
             MacKeyCap("⏎")
             MacKeyCap("⌘⏎")
             MacKeyCap("esc")
         }
+    }
+
+    var chipMenu: some View {
+        Menu("Project") { Button("Work") {} }.menuStyle(.button).macButton(.chip()).fixedSize()
     }
 
     var cards: some View {
@@ -121,13 +137,13 @@ private extension MacStyleGallery {
         VStack(alignment: .leading, spacing: 12) {
             MacFloatingBar {
                 Text(verbatim: "3 selected")
-                Button("Move") {}.buttonStyle(.macQuiet)
-                Button("Archive") {}.buttonStyle(.macQuiet)
+                Button("Move") {}.macButton(.quiet)
+                Button("Archive") {}.macButton(.quiet)
             }
             MacFloatingBar {
                 Text(verbatim: "The change could not be saved, because the server is not available. It stays here.")
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Close") {}.buttonStyle(.macQuiet)
+                Button("Close") {}.macButton(.quiet)
             }
             .frame(width: 380)
         }
@@ -136,14 +152,19 @@ private extension MacStyleGallery {
     var panel: some View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
-                MacSearchField(text: $empty, prompt: Text(verbatim: "Search"))
-                segments
+                MacSearchField(text: $empty, prompt: "Search")
+                scopes
                 HStack(spacing: 6) {
+                    chipMenu
                     Text(verbatim: "Filter").macChip()
                     Text(verbatim: "Chosen").macChip(isSelected: true)
                     MacKeyCap("⏎")
                 }
                 Text(verbatim: "Secondary text on a panel").foregroundStyle(.secondary)
+                HStack {
+                    Button("Cancel") {}.macButton(.second())
+                    Button("Save") {}.macButton(.primary)
+                }
             }
             .padding(16)
             .frame(width: 320)

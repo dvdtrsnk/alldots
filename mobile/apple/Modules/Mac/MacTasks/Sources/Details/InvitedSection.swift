@@ -32,7 +32,7 @@ extension ItemDetailsPage {
             }
             if preview.hasMore, !showsAllInvited {
                 Button { showsAllInvited = true } label: { Text("details.invited.all", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacTasksIdentifiers.invitedAll)
             }
         }
@@ -43,7 +43,7 @@ extension ItemDetailsPage {
         Button { isInviting = true } label: {
             Label { Text("details.invitees.add", bundle: .module) } icon: { Image(systemName: "person.badge.plus") }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .accessibilityIdentifier(MacTasksIdentifiers.invitedAdd)
         .macPopover(isPresented: $isInviting, edge: .bottom, width: 340) {
             InviteePicker(
@@ -126,7 +126,7 @@ private struct InvitedAttendeeRow: View {
             row
             if let removable {
                 Button { change(.remove(address: removable)) } label: { Image(systemName: "minus.circle") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .opacity(isHovering ? 1 : 0)
                     .macHelp(Text("details.invitees.remove", bundle: .module))
                     .accessibilityIdentifier(identifier + ".remove")

@@ -30,10 +30,10 @@ struct CollectionSelectionBar: View {
             }
             .accessibilityIdentifier(MacCollectionsIdentifiers.selectionDelete)
             Button(action: clear) { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("collection.selected.clear", bundle: .module))
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .padding(.horizontal, 6)
         .frame(height: 38)
         .background(.regularMaterial, in: .rect(cornerRadius: MacMetrics.Radius.large))

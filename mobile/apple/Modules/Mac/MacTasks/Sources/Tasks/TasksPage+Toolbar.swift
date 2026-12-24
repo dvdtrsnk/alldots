@@ -59,7 +59,7 @@ extension TasksPage {
                 )
             }
             Button { narrow(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .accessibilityIdentifier(MacTasksIdentifiers.clearFilters)
         }
     }

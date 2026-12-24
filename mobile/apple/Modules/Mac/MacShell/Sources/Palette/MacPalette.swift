@@ -81,17 +81,18 @@ private extension MacPalette {
         let selected = model.store.state.scope
         return ScrollViewReader { reader in
             ScrollView(.horizontal) {
-                MacSegmentTrack {
+                HStack(spacing: 2) {
                     ForEach(MacPaletteModel.scopes, id: \.self) { scope in
-                        Button { model.select(scope) } label: {
+                        Toggle(isOn: Binding(get: { selected == scope }, set: { _ in model.select(scope) })) {
                             Text(verbatim: scope?.title ?? String(localized: "search.scope.all", bundle: .module))
                         }
-                        .buttonStyle(.macSegment(isSelected: selected == scope))
                         .accessibilityIdentifier(MacShellIdentifiers.scopePrefix + (scope.map { "\($0)" } ?? "all"))
                         .id(scope)
                     }
                 }
-                // The names in the track then line up with the icons and headings of the rows.
+                .toggleStyle(.button)
+                .macButton(.quiet)
+                // The names then line up with the icons and headings of the rows.
                 .padding(.horizontal, MacPanelMetrics.rowInset)
             }
             .onChange(of: selected) { _, scope in reader.scrollTo(scope) }

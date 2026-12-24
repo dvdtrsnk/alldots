@@ -122,7 +122,7 @@ private extension HabitPage {
                     Image(systemName: "checkmark")
                 }
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(store.state.completing.contains(habit.id))
             .fixedSize()
             .accessibilityIdentifier(MacHabitsIdentifiers.complete)

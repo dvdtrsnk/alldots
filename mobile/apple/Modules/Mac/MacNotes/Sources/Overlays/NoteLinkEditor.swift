@@ -104,7 +104,7 @@ private struct NoteLinkForm: View {
                     .accessibilityIdentifier(MacNotesIdentifiers.linkRemove)
             }
             Button(action: save) { Text("notes.link.save", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .disabled(trimmed.isEmpty)
                 .accessibilityIdentifier(MacNotesIdentifiers.linkSave)
         }

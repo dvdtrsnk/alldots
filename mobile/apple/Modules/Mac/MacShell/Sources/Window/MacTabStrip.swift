@@ -41,7 +41,6 @@ struct MacTabStrip: View {
                 }
             }
         }
-        .buttonStyle(.macIcon)
         .padding(.leading, makesRoomForButtons ? 80 : MacMetrics.Spacing.medium)
         .padding(.trailing, MacMetrics.Spacing.medium)
         .frame(height: MacMetrics.tabStripHeight)
@@ -74,6 +73,7 @@ private extension MacTabStrip {
                 .macHelp(Text("history.forward", bundle: .module))
                 .accessibilityIdentifier(MacShellIdentifiers.forward)
         }
+        .macButton(.icon)
         .padding(.horizontal, Self.rim)
         .frame(height: MacMetrics.Glass.strip)
         .macGlass(.control)
@@ -83,8 +83,7 @@ private extension MacTabStrip {
         Button { window.newTab() } label: { Image(systemName: "plus") }
             .macHelp(Text("tab.new", bundle: .module))
             .accessibilityIdentifier(MacShellIdentifiers.newTab)
-            .frame(width: MacMetrics.Glass.strip, height: MacMetrics.Glass.strip)
-            .macGlass(.control, in: .circle)
+            .macButton(.glassIcon)
     }
 
     /// The tabs on one piece of glass, which stays in place while they scroll in it. Each has its gap behind it, so the
@@ -254,7 +253,7 @@ private extension MacTabItem {
         Button { window.close(tab.id) } label: {
             Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
         }
-        .buttonStyle(.macRowIcon)
+        .macButton(.rowIcon)
         .scaleEffect(0.82)
         .padding(.trailing, showsOnlyClose ? 0 : 4)
         .macHelp(Text("tab.close", bundle: .module))

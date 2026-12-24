@@ -16,5 +16,4 @@ public enum MacKitIdentifiers {
     public static let emptyAction = "state.action"
     public static let notice = "state.notice"
     public static let noticeDismiss = "state.notice.dismiss"
-    public static let searchClear = "search.clear"
 }

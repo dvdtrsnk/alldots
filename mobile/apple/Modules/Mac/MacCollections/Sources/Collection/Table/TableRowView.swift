@@ -187,7 +187,7 @@ private extension TableRowView {
 
     var openButton: some View {
         Button { actions.open(row, .peek) } label: { Image(systemName: "sidebar.right") }
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .macHelp(Text("table.openAside", bundle: .module))
             .padding(.trailing, 4)
             .accessibilityIdentifier(MacCollectionsIdentifiers.openPrefix + row.ref.id)

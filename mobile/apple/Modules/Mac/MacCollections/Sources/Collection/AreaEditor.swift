@@ -55,9 +55,9 @@ struct AreaEditor: View {
             if showsEmoji { emojis } else { symbols }
             HStack {
                 Spacer()
-                Button(action: close) { Text("delete.cancel", bundle: .module) }.buttonStyle(.macQuiet)
+                Button(action: close) { Text("delete.cancel", bundle: .module) }.macButton(.quiet)
                 Button(action: save) { Text("collection.save", bundle: .module) }
-                    .buttonStyle(.macPrimary)
+                    .macButton(.primary)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.areaSave)
             }

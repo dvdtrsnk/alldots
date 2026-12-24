@@ -104,7 +104,7 @@ private extension SempApprovalsPage {
                         Text("semp.approvals.more", bundle: .module)
                     }
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .disabled(state.loadingMore)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier(MacSempIdentifiers.approvalsMore)
@@ -148,7 +148,7 @@ private extension SempApprovalsPage {
                     Text(isOpen ? "semp.approvals.details.hide" : "semp.approvals.details.show", bundle: .module)
                 }
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.leading, -6)
             .accessibilityIdentifier(MacSempIdentifiers.approvalDetails)
             if isOpen { parameters(item) }

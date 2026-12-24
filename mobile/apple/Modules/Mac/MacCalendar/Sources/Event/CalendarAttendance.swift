@@ -55,7 +55,7 @@ struct CalendarAttendanceView: View {
         } label: {
             Image(systemName: "person.badge.plus")
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .macHelp(Text("details.invitees.add", bundle: .module))
         .accessibilityIdentifier(MacCalendarIdentifiers.invite)
         .macPopover(

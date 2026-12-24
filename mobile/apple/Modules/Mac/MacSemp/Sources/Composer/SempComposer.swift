@@ -78,7 +78,7 @@ private extension SempComposer {
             }
             Spacer(minLength: 4)
             Button { dictation += 1 } label: { Image(systemName: "mic") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("semp.composer.dictate", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.dictate)
             Button(action: submit) {
@@ -173,7 +173,7 @@ private struct SempSubjectButton: View {
                 }
                 .sempHug(maxWidth: 200)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .help(help(subject))
             .accessibilityLabel(help(subject))
             .accessibilityIdentifier(MacSempIdentifiers.attachSubject)

@@ -160,7 +160,7 @@ private extension SempStatusPage {
                 }
                 .font(MacTypography.groupHeader)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.leading, -4)
             .accessibilityIdentifier(MacSempIdentifiers.resolved)
             if state.historyOpen, !state.resolved.isEmpty {

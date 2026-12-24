@@ -160,7 +160,7 @@ private extension CalendarEditorView {
             }
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(!canEdit)
@@ -228,12 +228,12 @@ private extension CalendarEditorView {
             Spacer(minLength: 0)
             if canEdit {
                 Button { board.delete(item) } label: { Image(systemName: "trash") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("calendar.menu.delete", bundle: .module))
                     .accessibilityIdentifier(MacCalendarIdentifiers.editorDelete)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
     }

@@ -50,7 +50,7 @@ struct NewItemPanel: View {
                 Spacer()
                 if isCreating { ProgressView().controlSize(.mini) }
                 Button(action: save) { Text("collection.create", bundle: .module) }
-                    .buttonStyle(.macPrimary)
+                    .macButton(.primary)
                     .disabled(trimmed.isEmpty || isCreating)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.newItemSave)
             }

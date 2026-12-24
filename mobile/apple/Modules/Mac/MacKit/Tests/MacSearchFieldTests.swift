@@ -37,6 +37,67 @@ final class MacSearchFieldTests: XCTestCase {
     }
 }
 
+/// What the field does for a page, without a window.
+@MainActor
+final class MacSearchFieldCoordinatorTests: XCTestCase {
+
+    private let coordinator = MacSearchFieldCoordinator()
+    private let field = NSSearchField()
+
+    func testAStoreThatAnswersLateDoesNotTakeLettersBack() {
+        var sent: [String] = []
+        coordinator.onChange = { sent.append($0) }
+        for text in ["p", "pl", "plá"] { type(text) }
+        XCTAssertEqual(sent, ["p", "pl", "plá"])
+
+        coordinator.show("p", in: field)
+        coordinator.show("pl", in: field)
+        XCTAssertEqual(field.stringValue, "plá")
+        coordinator.show("plá", in: field)
+        XCTAssertEqual(field.stringValue, "plá")
+    }
+
+    func testATextOfThePageReplacesWhatWasTyped() {
+        type("plan")
+        coordinator.show("plan", in: field)
+        coordinator.show("", in: field)
+        XCTAssertEqual(field.stringValue, "")
+        coordinator.show("budget", in: field)
+        XCTAssertEqual(field.stringValue, "budget")
+    }
+
+    func testReturnSubmitsAndEscapeBelongsToThePlaceAround() {
+        var submits = 0
+        coordinator.onSubmit = { submits += 1 }
+        let around = Around()
+        around.addSubview(field)
+        field.stringValue = "plan"
+
+        XCTAssertFalse(command(#selector(NSResponder.insertNewline(_:))))
+        XCTAssertEqual(submits, 1)
+        XCTAssertTrue(command(#selector(NSResponder.cancelOperation(_:))))
+        XCTAssertEqual(around.escapes, 1)
+        XCTAssertEqual(field.stringValue, "plan")
+        XCTAssertEqual(submits, 1)
+    }
+
+    private func type(_ text: String) {
+        field.stringValue = text
+        coordinator.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: field))
+    }
+
+    private func command(_ selector: Selector) -> Bool {
+        coordinator.control(field, textView: NSTextView(), doCommandBy: selector)
+    }
+}
+
+private final class Around: NSView {
+
+    private(set) var escapes = 0
+
+    override func cancelOperation(_ sender: Any?) { escapes += 1 }
+}
+
 /// What a page knows of its search.
 @MainActor
 private final class Search: ObservableObject {
@@ -52,7 +113,7 @@ private struct SearchPage: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        MacSearchField(text: $search.text, prompt: Text(verbatim: "Search"))
+        MacSearchField(text: $search.text, prompt: "Search")
             .focused($isFocused)
             .onChange(of: search.isAsked) { isFocused = true }
     }

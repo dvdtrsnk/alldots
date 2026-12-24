@@ -137,7 +137,7 @@ private extension JournalDiaryPage {
 
     var todayButton: some View {
         Button(action: goToday) { Text("journal.today", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacJournalIdentifiers.today)
     }
 

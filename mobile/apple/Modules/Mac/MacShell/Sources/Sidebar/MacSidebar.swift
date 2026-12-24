@@ -85,7 +85,7 @@ private extension MacSidebar {
 
     var collapseButton: some View {
         Button(action: toggle) { Image(systemName: "sidebar.left") }
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .macHelp(Text(preferences.isSidebarHidden ? "sidebar.show" : "sidebar.hide", bundle: .module))
             .accessibilityIdentifier(MacShellIdentifiers.sidebarToggle)
             .opacity(isHovering ? 1 : 0)

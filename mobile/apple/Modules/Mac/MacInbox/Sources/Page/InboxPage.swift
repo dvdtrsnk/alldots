@@ -222,7 +222,7 @@ private extension InboxPage {
             Button { desk.settle { desk.isDetailOpen = false } } label: {
                 Label { Text("inbox.back", bundle: .module) } icon: { Image(systemName: "chevron.left") }
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacInboxIdentifiers.back)
             Spacer()
         }

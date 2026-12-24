@@ -24,7 +24,7 @@ struct MailListHeader: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 4) {
                 Button(action: toggleFolders) { Image(systemName: "sidebar.squares.leading") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("mail.folders", bundle: .module))
                     .accessibilityIdentifier(MacMailIdentifiers.foldersToggle)
                 if narrows { search } else { title }
@@ -133,7 +133,7 @@ private extension MailListHeader {
             Image(systemName: "line.3.horizontal.decrease")
                 .foregroundStyle(isNarrowed ? Theme.Colors.appAccent : Color.secondary)
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .macHelp(Text("mail.filter.title", bundle: .module))
         .accessibilityIdentifier(MacMailIdentifiers.filter)
         .macPopover(isPresented: $isFiltering, width: 320) { MailFilterPopover(store: store) }

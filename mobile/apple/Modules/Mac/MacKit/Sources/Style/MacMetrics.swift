@@ -38,7 +38,7 @@ public enum MacMetrics {
 
         /// A field in a row, a key cap, a fill inside a card.
         public static let small: CGFloat = 6
-        /// A row of a list or of the sidebar, a text button.
+        /// A row of a list or of the sidebar.
         public static let row: CGFloat = 8
         /// A card.
         public static let medium: CGFloat = 10
@@ -65,9 +65,6 @@ public enum MacMetrics {
         public static let selected: Double = 0.09
         public static let pressed: Double = 0.12
     }
-
-    /// The opacity of a disabled control.
-    static let disabledOpacity: Double = 0.4
 
     // MARK: - Shadow
     /// The shadow of something opaque that floats, for `macShadow(_:)`. Glass brings its own.

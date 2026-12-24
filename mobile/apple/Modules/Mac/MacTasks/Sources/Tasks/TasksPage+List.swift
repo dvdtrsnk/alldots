@@ -272,7 +272,7 @@ private struct TaskGroupHeader: View {
             }
             if let add {
                 Button(action: add) { Image(systemName: "plus") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .opacity(isHovering ? 1 : 0)
                     .macHelp(Text("tasks.add", bundle: .module))
                     .accessibilityIdentifier(MacTasksIdentifiers.groupAddPrefix + group.kind.identifier)

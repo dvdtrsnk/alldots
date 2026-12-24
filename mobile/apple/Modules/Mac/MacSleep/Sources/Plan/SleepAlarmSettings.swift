@@ -103,7 +103,7 @@ private extension SleepAlarmSettings {
                     Button { wake.send(isUnread ? .load : .dismissFailure) } label: {
                         Text(isUnread ? "sleep.wake.reload" : "sleep.wake.failure.dismiss", bundle: .module)
                     }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                 }
                 .padding(.leading, 46)
                 .padding(.trailing, 12)
@@ -172,7 +172,7 @@ private struct SleepCodeRow: View {
                 .textSelection(.enabled)
                 .help(code)
             Button(action: remove) { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("sleep.wake.code.remove", bundle: .module))
                 .accessibilityIdentifier(MacSleepIdentifiers.wakeCodePrefix + code)
         }

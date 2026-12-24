@@ -80,7 +80,7 @@ private extension InboxItemPane {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.button)
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .menuIndicator(.hidden)
             .fixedSize()
             .macHelp(Text("inbox.more", bundle: .module))
@@ -115,7 +115,7 @@ private extension InboxItemPane {
         .overlay(alignment: .topTrailing) {
             if isEditable {
                 Button { perform(.editText) } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("inbox.item.edit", bundle: .module))
                     .opacity(isHovering ? 1 : 0)
                     .padding(6)
@@ -152,7 +152,7 @@ private extension InboxItemPane {
                     Text("inbox.capture.attach", bundle: .module)
                 }
                 .menuStyle(.button)
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .padding(.leading, -6)
@@ -175,7 +175,7 @@ private extension InboxItemPane {
             Text(verbatim: typeText)
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .fixedSize()
         .padding(.leading, -6)
         .accessibilityLabel(Text("inbox.capture.type", bundle: .module))

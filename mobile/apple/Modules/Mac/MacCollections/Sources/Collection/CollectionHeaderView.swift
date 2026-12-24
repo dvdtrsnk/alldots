@@ -81,7 +81,7 @@ private extension CollectionHeaderView {
                     }
                 }
                 .menuStyle(.button)
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .fixedSize()
             }
             .opacity(state.search.isEmpty ? 1 : 0.4)
@@ -130,7 +130,7 @@ private extension CollectionHeaderView {
             if state.layout == .list, state.table != nil { columnsButton }
             addButton
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
     }
 
     @ViewBuilder var search: some View {
@@ -246,7 +246,7 @@ private extension CollectionHeaderView {
                 } icon: { Image(systemName: "plus").font(.system(size: 11, weight: .bold)) }
                     .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .fixedSize()
             .padding(.leading, 8)
             .accessibilityIdentifier(MacCollectionsIdentifiers.add)
@@ -304,7 +304,7 @@ private struct ColumnsPanel: View {
             .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.top, 4)
             Button { preferences = TableColumnPreferences() } label: { Text("table.columns.reset", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .padding(6)
         }
         .font(MacTypography.body)

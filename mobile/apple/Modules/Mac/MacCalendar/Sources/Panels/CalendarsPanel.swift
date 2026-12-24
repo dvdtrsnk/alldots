@@ -61,7 +61,7 @@ struct CalendarsPanel: View {
                 Button { add() } label: {
                     Label { Text("calendars.add", bundle: .module) } icon: { Image(systemName: "plus") }
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .disabled(store.state.busy)
                 .accessibilityIdentifier(MacCalendarIdentifiers.addCalendar)
             }

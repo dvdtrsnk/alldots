@@ -114,7 +114,7 @@ private extension CalendarNewItemView {
             }
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .menuIndicator(.hidden)
         .fixedSize()
         .macHelp(Text(verbatim: CalendarItem.words("calendar.editor.calendar", form.calendar?.name ?? "")))
@@ -277,11 +277,11 @@ private extension CalendarNewItemView {
         HStack {
             Spacer()
             Button(action: cancel) { Text("newItem.cancel", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemCancel)
             Button(action: submit) { Text("newItem.add", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!form.hasTitle || store.state.phase == .saving)
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemAdd)

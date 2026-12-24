@@ -112,7 +112,7 @@ private extension InviteePicker {
                             .foregroundStyle(.secondary)
                     }
                     Button { store.send(.toggle(address: invitee.address)) } label: { Image(systemName: "xmark") }
-                        .buttonStyle(.macIcon)
+                        .macButton(.icon)
                         .macHelp(Text("details.invitees.remove", bundle: .module))
                 }
                 .accessibilityElement(children: .contain)
@@ -164,7 +164,7 @@ private extension InviteePicker {
                     } label: {
                         Image(systemName: "message")
                     }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("invitees.sendLink", bundle: .module))
                     .accessibilityIdentifier(MacTasksIdentifiers.inviteesSendLink)
                 }
@@ -198,10 +198,10 @@ private extension InviteePicker {
                 if !state.mailboxes.isEmpty { mailboxes }
                 Spacer(minLength: 0)
                 Button(action: cancel) { Text("invitees.cancel", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacTasksIdentifiers.inviteesCancel)
                 Button { store.send(.confirm) } label: { Text("invitees.confirm", bundle: .module) }
-                    .buttonStyle(.macPrimary)
+                    .macButton(.primary)
                     .disabled(!state.canConfirm || state.saving)
                     .accessibilityIdentifier(MacTasksIdentifiers.inviteesConfirm)
             }

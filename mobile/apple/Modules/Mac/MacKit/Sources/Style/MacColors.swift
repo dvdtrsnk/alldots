@@ -12,7 +12,7 @@ public enum MacColors {
     public static let sidebar = Color(light: 0xF4F2EE, dark: 0x0E0F10)
     /// A card, a field on a page, the tint of the glass of bars and panels.
     public static let floating = Color(light: 0xFFFFFF, dark: 0x232427)
-    /// What stands out of a track inside glass: the active tab, the selected segment.
+    /// What stands out of a track inside glass: the active tab.
     public static let raised = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return NSColor(white: 1, alpha: isDark ? 0.16 : 0.95)
@@ -31,8 +31,8 @@ public enum MacColors {
     static let secondaryOnGlass = Color.primary.opacity(0.8)
     /// `.tertiary` inside glass, for symbols and hints.
     static let tertiaryOnGlass = Color.primary.opacity(0.45)
-    /// The edge of a button that is drawn with one.
-    static let outline = Color.primary.opacity(0.16)
+    /// The fill the system's buttons take from the foreground levels inside glass.
+    static let fillOnGlass = Color.primary.opacity(0.1)
     /// The edge of a fill with Increase Contrast.
     static let contrastEdge = Color.primary.opacity(0.4)
 }
