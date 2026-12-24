@@ -175,6 +175,7 @@ import {
   storedOptions,
   taskAndEvent,
   tenantCount,
+  tenantRowsFootprint,
   threadDetailFlag,
   threadInInbox,
   threadTaskGatewayCalls,
@@ -183,13 +184,16 @@ import {
   workerJobs,
 } from "./tenantIsolationHarness.js";
 
-/** An Event of the tenant with an open merge proposal for a space Event of a space nobody is a member of. */
-async function seedMergeProposal(tenant: TenantFixture): Promise<{ eventId: string; proposalId: string }> {
+/** An Event of the tenant with an open merge proposal for a space Event; by default the space is one that does not exist. */
+async function seedMergeProposal(
+  tenant: TenantFixture,
+  spaceEvent: { spaceId: string; eventId: string } = { spaceId: randomUUID(), eventId: randomUUID() },
+): Promise<{ eventId: string; proposalId: string }> {
   const eventId = await createItemAs(tenant, "events", { name: "Merge probe", date: "2026-10-16" });
   const { rows } = await adminPool.query<{ id: string }>(
     `INSERT INTO event_merge_proposals (tenant_id, event_item_id, space_tenant_id, space_event_id)
      VALUES ($1, $2, $3, $4) RETURNING id`,
-    [tenant.tenantId, eventId, randomUUID(), randomUUID()],
+    [tenant.tenantId, eventId, spaceEvent.spaceId, spaceEvent.eventId],
   );
   return { eventId, proposalId: rows[0]?.id ?? "" };
 }
@@ -239,7 +243,7 @@ async function contentCounts(...tenantIds: string[]): Promise<Record<string, num
 async function addToSpace(owner: Member, spaceId: string, member: Member, role: "editor" | "viewer"): Promise<void> {
   await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: member.email, role }));
   const { rows } = await adminPool.query<{ id: string }>(
-    "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2",
+    "SELECT id FROM space_invitations WHERE tenant_id = $1 AND email = $2 ORDER BY created_at DESC",
     [spaceId, member.email],
   );
   await sendOk(member, POST(`/api/space-invitations/${rows[0]?.id}/accept`));
@@ -252,32 +256,129 @@ async function invitedMember(owner: Member, spaceId: string, role: "editor" | "v
   return member;
 }
 
+const NO_MEMBER = [404, "not_found"] as const;
+const OWNER_REQUIRED = [403, "space_owner_required"] as const;
+const READ_ONLY = [403, "space_read_only"] as const;
+
+/** B's request is refused with the status and code, and no row of B's own tenant or of the space changes. */
+async function expectRefusedUnchanged(
+  spaceId: string,
+  request: Request,
+  [status, code]: readonly [number, string],
+  who: string,
+): Promise<void> {
+  const before = await tenantRowsFootprint([spaceId, b.tenantId]);
+  const answer = await send(b.member, request);
+  expect(answer.status, `${who}: ${answer.text}`).toBe(status);
+  expect(readString(answer.text, "error", "code"), who).toBe(code);
+  expect(await tenantRowsFootprint([spaceId, b.tenantId]), `${who} wrote`).toEqual(before);
+}
+
 /**
- * A request that B makes for a thread of theirs, refused while the thread has no link, once B is an editor of the linked
- * space and once B left it, and in the space form. Each refusal writes nothing in B's tenant or the space.
+ * B owns the space, hands it to a successor and stays as an editor, then as a viewer, and leaves it; `check` runs in
+ * each of the three states. This is how a member keeps a link or a card of a space without being its owner.
+ */
+async function afterLosingTheSpace(
+  spaceId: string,
+  check: (who: "editor" | "viewer" | "no member") => Promise<void>,
+): Promise<void> {
+  const successor = await invitedMember(b.member, spaceId, "editor");
+  await sendOk(b.member, POST(`/api/spaces/${spaceId}/ownership`, { userId: successor.userId }));
+  await check("editor");
+  await sendOk(successor, PATCH(`/api/spaces/${spaceId}/members/${b.member.userId}`, { role: "viewer" }));
+  await check("viewer");
+  await sendOk(b.member, POST(`/api/spaces/${spaceId}/leave`));
+  await check("no member");
+}
+
+/**
+ * A request that B makes for a thread of theirs, refused while the thread has no link, in the space form, once B is an
+ * editor or a viewer of the linked space and once B left it. No refusal writes a row in B's tenant or the space.
  */
 async function expectLinkedSpaceRefusals(
   threadId: string,
   requestFor: (target: { spaceId: string; projectId: string }) => Request,
 ): Promise<void> {
-  const refused = async (sent: Request, spaceId?: string): Promise<[number, string]> => {
-    const tenantIds = [b.tenantId, ...(spaceId === undefined ? [] : [spaceId])];
-    const before = await contentCounts(...tenantIds);
-    const answer = await send(b.member, sent);
-    expect(await contentCounts(...tenantIds)).toEqual(before);
-    return [answer.status, readString(answer.text, "error", "code")];
-  };
   const shared = await spaceWithProject(b.member);
+  const { spaceId } = shared;
   const request = requestFor(shared);
-  expect(await refused(request, shared.spaceId)).toEqual([409, "mail_thread_not_linked"]);
+  await expectRefusedUnchanged(spaceId, request, [409, "mail_thread_not_linked"], "no link");
 
   await sendOk(b.member, PUT(`/api/mail/threads/${threadId}/space-project`, shared));
-  expect(await refused(inSpaceForm(shared.spaceId, request), shared.spaceId)).toEqual([404, "not_found"]);
-  const successor = await invitedMember(b.member, shared.spaceId, "editor");
-  await sendOk(b.member, POST(`/api/spaces/${shared.spaceId}/ownership`, { userId: successor.userId }));
-  expect(await refused(request, shared.spaceId)).toEqual([403, "space_owner_required"]);
-  await sendOk(b.member, POST(`/api/spaces/${shared.spaceId}/leave`));
-  expect(await refused(request, shared.spaceId)).toEqual([404, "not_found"]);
+  await expectRefusedUnchanged(spaceId, inSpaceForm(spaceId, request), [404, "not_found"], "the space form");
+  await afterLosingTheSpace(spaceId, (who) =>
+    expectRefusedUnchanged(spaceId, request, who === "no member" ? NO_MEMBER : OWNER_REQUIRED, who),
+  );
+}
+
+/**
+ * A view of B's threads by a project of a space holds B's linked thread while B owns the space. It is empty, and no
+ * refusal, for an editor, a viewer and a user who left, though the link is still stored: the answer does not tell
+ * whether the space exists.
+ */
+async function expectSpaceViewOfOwnerOnly(viewOf: (filter: string) => Request): Promise<void> {
+  const threadId = await isolatedThreadOf(b);
+  const shared = await spaceWithProject(b.member);
+  await sendOk(b.member, PUT(`/api/mail/threads/${threadId}/space-project`, shared));
+  const threadsOf = async (spaceId: string): Promise<string[]> => {
+    const answer = await sendOk(b.member, viewOf(`spaceId=${spaceId}&spaceProjectId=${shared.projectId}`));
+    return z
+      .object({ threads: z.array(z.object({ threadId: z.string() })) })
+      .parse(JSON.parse(answer))
+      .threads.map((thread) => thread.threadId);
+  };
+  expect(await threadsOf(shared.spaceId)).toEqual([threadId]);
+  expect(await threadsOf(randomUUID())).toEqual([]);
+  await afterLosingTheSpace(shared.spaceId, async (who) => {
+    expect(await threadsOf(shared.spaceId), who).toEqual([]);
+  });
+  expect(await threadSpaceLinks(b.tenantId)).toContainEqual({ threadId, projectId: shared.projectId });
+}
+
+/** The rows of the space that a request of `expectRolesRefused` names. */
+interface RoleProbe {
+  spaceId: string;
+  /** An editor beside the caller. */
+  otherMemberId: string;
+  invitationId: string;
+}
+
+/**
+ * B sends the request to a space of another owner: as no member it answers 404, and in each of the `roles` the
+ * `refusal`. No refusal writes a row in the space or in B's own tenant. Answers the owner, for whom the space is as before.
+ */
+async function expectRolesRefused(
+  roles: readonly ("editor" | "viewer")[],
+  refusal: readonly [number, string],
+  requestFor: (probe: RoleProbe) => Request | Promise<Request>,
+): Promise<{ owner: Member; request: Request }> {
+  const owner = await newSpaceMember();
+  const spaceId = readString(await sendOk(owner, POST("/api/spaces", { name: "Role probe" })), "space", "id");
+  const other = await invitedMember(owner, spaceId, "editor");
+  const invitedAddress = `${randomUUID()}@example.test`;
+  await sendOk(owner, POST(`/api/spaces/${spaceId}/invitations`, { email: invitedAddress, role: "viewer" }));
+  const invitation = await adminPool.query<{ id: string }>("SELECT id FROM space_invitations WHERE email = $1", [
+    invitedAddress,
+  ]);
+  const request = await requestFor({
+    spaceId,
+    otherMemberId: other.userId,
+    invitationId: invitation.rows[0]?.id ?? "",
+  });
+
+  await expectRefusedUnchanged(spaceId, request, NO_MEMBER, "no member");
+  for (const role of roles) {
+    await addToSpace(owner, spaceId, b.member, role);
+    await expectRefusedUnchanged(spaceId, request, refusal, role);
+    await sendOk(b.member, POST(`/api/spaces/${spaceId}/leave`));
+  }
+  return { owner, request };
+}
+
+/** A route of the owner alone refuses an editor and a viewer; the same request of the owner goes through. */
+async function expectOwnerOnly(requestFor: (probe: RoleProbe) => Request): Promise<void> {
+  const { owner, request } = await expectRolesRefused(["editor", "viewer"], OWNER_REQUIRED, requestFor);
+  await sendOk(owner, request);
 }
 
 export const ROUTE_CASES: Record<string, RouteCase> = {
@@ -944,6 +1045,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const answer = await expectExcludesA(b.member, GET("/api/mail/threads"), [second]);
     expect(answer.headers["cache-control"]).toBe("no-store");
     expectText(answer.text, [...Object.values(ownValues)], [first, ...Object.values(foreignValues)]);
+    await expectSpaceViewOfOwnerOnly((filter) => GET(`/api/mail/threads?${filter}`));
   },
   "mail thread detail": async () => {
     // Each attachment's file has a project of its own tenant.
@@ -1709,6 +1811,7 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       removed: [],
     });
     expect(crossed.cursor).toBe(delta.cursor);
+    await expectSpaceViewOfOwnerOnly((filter) => GET(`/api/mail/threads/changes?since=${delta.cursor}&${filter}`));
   },
   "mail oauth start": async () => {
     await startMailOauth(a.member);
@@ -1943,9 +2046,10 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const [spaceOfA, spaceOfB] = [await spaceWithProject(a.member), await spaceWithProject(b.member)];
     const owner = await newSpaceMember();
     const edited = await spaceWithProject(owner);
-    await addToSpace(owner, edited.spaceId, b.member, "editor");
     const confirmOf = (id: string | undefined, space: Record<string, unknown> = spaceOfB): Request =>
       POST(`/api/proposals/${id}/confirm`, { space });
+    await expectRefusedUnchanged(edited.spaceId, confirmOf(own, edited), NO_MEMBER, "no member");
+    await addToSpace(owner, edited.spaceId, b.member, "editor");
     const cardsOf = async () => [
       await sendOk(b.member, GET(`/api/items/${own}`)),
       await sendOk(a.member, GET(`/api/items/${foreign}`)),
@@ -1957,9 +2061,9 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       confirmOf(own, { spaceId, projectId: spaceOfA.projectId }),
     );
     expect(stranger.status).toBe(404);
-    const editor = await send(b.member, confirmOf(own, edited));
-    expect(editor.status, editor.text).toBe(403);
-    expect(readString(editor.text, "error", "code")).toBe("space_owner_required");
+    await expectRefusedUnchanged(edited.spaceId, confirmOf(own, edited), OWNER_REQUIRED, "editor");
+    await sendOk(owner, PATCH(`/api/spaces/${edited.spaceId}/members/${b.member.userId}`, { role: "viewer" }));
+    await expectRefusedUnchanged(edited.spaceId, confirmOf(own, edited), OWNER_REQUIRED, "viewer");
     const foreignProject = await expectForeignLikeRandom(b.member, [spaceOfA.projectId], ([projectId]) =>
       confirmOf(own, { spaceId: spaceOfB.spaceId, projectId }),
     );
@@ -1994,8 +2098,8 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     expect(readString(own.text, "properties", "status")).toBe("rejected");
   },
   // A's own reopen of a second card succeeds.
-  "reopen proposal": () =>
-    expectProposalCardRoute({
+  "reopen proposal": async () => {
+    await expectProposalCardRoute({
       seed: async (tenant) => seedProposalCard(tenant, { status: "rejected", ...(await seededTaskProposal(tenant)) }),
       owner: a,
       request: (id) => POST(`/api/proposals/${id}/reopen`, {}),
@@ -2003,7 +2107,26 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
         expect(readString(text, "properties", "status")).toBe("proposed");
         expect(text).toContain('"keptItems":[]');
       },
-    }),
+    });
+
+    // A card B confirmed into a space reopens as B's own row; what it made there stays once B does not own the space.
+    const shared = await spaceWithProject(b.member);
+    const cards: string[] = [];
+    for (let made = 0; made < 3; made += 1) {
+      const card = await seedProposalCard(b, await seededTaskProposal(b));
+      await sendOk(b.member, POST(`/api/proposals/${card}/confirm`, { space: shared }));
+      cards.push(card);
+    }
+    await afterLosingTheSpace(shared.spaceId, async (who) => {
+      const card = cards.pop();
+      const before = await tenantRowsFootprint([shared.spaceId]);
+      const reopened = await sendOk(b.member, POST(`/api/proposals/${card}/reopen`, {}));
+      expect(readString(reopened, "properties", "status"), who).toBe("proposed");
+      expect(reopened, who).toContain('"reason":"spaceNotOwned"');
+      expect(await tenantRowsFootprint([shared.spaceId]), `${who} wrote`).toEqual(before);
+      await rejectProposalCard(b, card ?? "");
+    });
+  },
   "revise proposal": () =>
     leavesAUnchanged(async () => {
       await expectForeignLikeRandom(b.member, [a.proposalItemId], ([id]) =>
@@ -3632,6 +3755,9 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     const foreignSpace = await expectForeignLikeRandom(b.member, [spaceOfA], ([id]) => attachOf(ownEventId, id));
     expect(foreignSpace.status).toBe(404);
 
+    // An editor may attach; the refusal of a viewer comes before what is said about the Event itself.
+    await expectRolesRefused(["viewer"], READ_ONLY, (probe) => attachOf(ownEventId, probe.spaceId));
+
     // The answers B's own Event must not get: a local Event is no Event of an account calendar.
     const local = await send(b.member, attachOf(ownEventId));
     expect(local.status, local.text).toBe(409);
@@ -3674,6 +3800,16 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     // The space of B's own proposal is none B belongs to.
     expect((await send(b.member, acceptOf(own.proposalId))).status).toBe(404);
     expect(await mergeProposalState(own.proposalId)).toBe("open");
+
+    // A real space and Event of A answer B's own proposal like the unknown ones.
+    const { spaceId } = await spaceWithProject(a.member);
+    const spaceEventId = await runInTenant(spaceId, async () => {
+      const databaseId = await databaseIdFor(spaceId, "events");
+      const properties = { name: "Merge probe", date: "2026-10-16" };
+      return (await createChokePoint(pool).createItem({ databaseId, properties })).id;
+    });
+    const real = await seedMergeProposal(b, { spaceId, eventId: spaceEventId });
+    await expectRefusedUnchanged(spaceId, acceptOf(real.proposalId), NO_MEMBER, "no member");
   },
   "event merge proposal dismiss": async () => {
     const [own, foreign] = [await seedMergeProposal(b), await seedMergeProposal(a)];
@@ -3741,6 +3877,18 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     expect(series.status).toBe(200);
     expect(readString(series.text, "eventId")).toBe(own.seriesId);
     expectNoneOf(await eventsOf(b.member, own.eventsDatabaseId), [foreign.seriesId, foreignPageId], "B's Events");
+
+    // In a space every member opens a stored page, but the first one to open an occurrence stores it.
+    const { owner, request } = await expectRolesRefused(["viewer"], READ_ONLY, async ({ spaceId }) => {
+      const seriesId = await runInTenant(spaceId, async () => {
+        const databaseId = await databaseIdFor(spaceId, "events");
+        const recurrence = { kind: "weekdays", days: ["mon", "tue", "wed", "thu", "fri"] };
+        const properties = { name: "Page probe", date: "2026-10-12", timeFrom: "09:00", timeTo: "09:30", recurrence };
+        return (await createChokePoint(pool).createItem({ databaseId, properties })).id;
+      });
+      return inSpaceForm(spaceId, pageOf(`${seriesId}@2026-10-14`));
+    });
+    expect((await send(owner, request)).status).toBe(201);
   },
   // A's own list holds A's seeded trashed item, so the absence of A's rows from B's answer is
   // isolation and not an empty fixture.
@@ -4396,6 +4544,10 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
       await expectForeign404(b.member, [a.mcpServerItemId], ([id]) => copyOf(id));
       const foreignSpace = await expectForeignLikeRandom(b.member, [spaceOfA], ([id]) => copyOf(b.mcpServerItemId, id));
       expect(foreignSpace.status).toBe(404);
+      // B's own server and only the role in the space: the refusal comes before what is said about the server.
+      await expectRolesRefused(["editor", "viewer"], OWNER_REQUIRED, (probe) =>
+        copyOf(b.mcpServerItemId, probe.spaceId),
+      );
       // B's own server reaches the rule its missing connection breaks.
       const own = await send(b.member, copyOf(b.mcpServerItemId));
       expect(own.status, own.text).toBe(409);
@@ -5060,20 +5212,28 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   // membership, invitation and profile rows stay as they were.
   "update space": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId }) => PATCH(`/api/spaces/${spaceId}`, { name: "Renamed" }));
       await expectForeign404(b.member, [space.id], ([id]) => PATCH(`/api/spaces/${id}`, { name: "B renames it" }));
     }),
   "invite to space": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId }) =>
+        POST(`/api/spaces/${spaceId}/invitations`, { email: `${randomUUID()}@example.test`, role: "editor" }),
+      );
       await expectForeign404(b.member, [space.id], ([id]) =>
         POST(`/api/spaces/${id}/invitations`, { email: `${randomUUID()}@example.test`, role: "editor" }),
       );
     }),
   "list space invitations": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId }) => GET(`/api/spaces/${spaceId}/invitations`));
       await expectForeign404(b.member, [space.id], ([id]) => GET(`/api/spaces/${id}/invitations`));
     }),
   "revoke space invitation": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId, invitationId }) =>
+        POST(`/api/spaces/${spaceId}/invitations/${invitationId}/revoke`),
+      );
       await expectForeign404(b.member, [space.id, space.invitationId], ([id, invitationId]) =>
         POST(`/api/spaces/${id}/invitations/${invitationId}/revoke`),
       );
@@ -5084,24 +5244,34 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
     }),
   "change space member role": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId, otherMemberId }) =>
+        PATCH(`/api/spaces/${spaceId}/members/${otherMemberId}`, { role: "viewer" }),
+      );
       await expectForeign404(b.member, [space.id, a.member.userId], ([id, userId]) =>
         PATCH(`/api/spaces/${id}/members/${userId}`, { role: "viewer" }),
       );
     }),
   "remove space member": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId, otherMemberId }) =>
+        POST(`/api/spaces/${spaceId}/members/${otherMemberId}/remove`),
+      );
       await expectForeign404(b.member, [space.id, a.member.userId], ([id, userId]) =>
         POST(`/api/spaces/${id}/members/${userId}/remove`),
       );
     }),
   "transfer space ownership": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId, otherMemberId }) =>
+        POST(`/api/spaces/${spaceId}/ownership`, { userId: otherMemberId }),
+      );
       await expectForeign404(b.member, [space.id, a.member.userId], ([id, userId]) =>
         POST(`/api/spaces/${id}/ownership`, { userId }),
       );
     }),
   "delete space": () =>
     leavesSpaceOfAUnchanged(async (space) => {
+      await expectOwnerOnly(({ spaceId }) => DELETE(`/api/spaces/${spaceId}`, { name: "Role probe" }));
       await expectForeign404(b.member, [space.id], ([id]) =>
         DELETE(`/api/spaces/${id}`, { name: "A's members space" }),
       );
@@ -5109,6 +5279,9 @@ export const ROUTE_CASES: Record<string, RouteCase> = {
   "leave space": () =>
     leavesSpaceOfAUnchanged(async (space) => {
       await expectForeign404(b.member, [space.id], ([id]) => POST(`/api/spaces/${id}/leave`));
+      const { spaceId } = await spaceWithProject(b.member);
+      const leave = POST(`/api/spaces/${spaceId}/leave`);
+      await expectRefusedUnchanged(spaceId, leave, [409, "space_owner_cannot_leave"], "the owner");
     }),
   // The invitation B is offered comes from a user of a third tenant; A's invitation, to an address B does not hold, is
   // not in the list, and neither is the name of A's space.

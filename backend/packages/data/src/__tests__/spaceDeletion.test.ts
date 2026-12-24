@@ -21,11 +21,13 @@ import { withTransaction } from "../db/pool.js";
 import { runSeed } from "../db/runSeed.js";
 import { mutateDocWithClient } from "../docs/docPersistence.js";
 import { getOrCreateDoc } from "../docs/docsStore.js";
+import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
 import { LocalFsBlobStorageWriter } from "../mail/blobStorage.js";
 import { createPendingApprovalRequest, decideApprovalRequest } from "../mcp/approvalRequestsStore.js";
 import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
-import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
+import { PROJECTS_MODULE_ID, TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { ForbiddenError, NotFoundError, UnauthorizedError, ValidationError } from "../errors.js";
 import { handleNotificationFanoutTask } from "../notifications/notificationFanoutJob.js";
 import { NOTIFICATION_KINDS } from "../notifications/notificationKinds.js";
@@ -1112,6 +1114,91 @@ describe("deleting spaces and the accounts of their members", () => {
           spaceId,
         ]),
       ).toBe(1);
+    });
+
+    it("keeps a project's instructions and settled finding and names neither purged person in them", async () => {
+      const formerOwner = await newMember();
+      const editor = await newMember();
+      const owner = await newMember();
+      const spaceId = await newSpace(formerOwner, "Family");
+      await join_(spaceId, editor);
+      await join_(spaceId, owner);
+      const inSpace = <T>(fn: (client: PoolClient) => Promise<T>): Promise<T> =>
+        runInTenant(spaceId, () => withTransaction(pool, fn));
+      const newProjectWithInstructions = async (): Promise<string> =>
+        inSpace(async (client) => {
+          const projects = await getDatabaseByModuleId(client, PROJECTS_MODULE_ID);
+          const project = await createItemWithClient(client, {
+            databaseId: projects!.id,
+            properties: { name: "Garden" },
+          });
+          await projectAgentGuidanceStore.upsert(client, {
+            projectItemId: project.id,
+            ownerUserId: formerOwner.userId,
+            markdown: "Water it",
+          });
+          return project.id;
+        });
+      const projectId = await newProjectWithInstructions();
+      const at = new Date();
+      await inSpace(async (client) => {
+        const { finding } = await agentGuidanceDriftFindingsStore.upsertActive(client, {
+          projectItemId: projectId,
+          fingerprint: "probe",
+          payload: {
+            kind: "behavior",
+            subject: { mcpTool: "search", databaseId: null },
+            claim: "The agent keeps calling search",
+            evidence: { runIds: ["one", "two", "three"], count: 3 },
+            suggestedAllowedLine: "Searching is allowed",
+            suggestedNotAllowedLine: "Do not search",
+            severity: "warning",
+          },
+          seenAt: at,
+        });
+        await agentGuidanceDriftFindingsStore.decide(client, finding.id, {
+          status: "dismissed",
+          choice: "dismiss",
+          userId: editor.userId,
+          at,
+        });
+      });
+      await asSystem(() =>
+        transferSpaceOwnership(pool, { spaceId, actorUserId: formerOwner.userId, newOwnerUserId: owner.userId }),
+      );
+      // The transfer renamed the first instructions; these name the former owner until the purge.
+      const laterProjectId = await newProjectWithInstructions();
+      expect(await tablesContaining(formerOwner.userId, spaceId)).toContain("project_agent_guidance");
+      expect(await tablesContaining(editor.userId, spaceId)).toContain("agent_guidance_drift_findings");
+
+      await deleteWithPassword(formerOwner);
+      await deleteWithPassword(editor);
+      await purge();
+
+      expect(await tablesContaining(formerOwner.userId, spaceId)).toEqual([]);
+      expect(await tablesContaining(editor.userId, spaceId)).toEqual([]);
+      const { rows: instructions } = await adminPool.query<Record<string, unknown>>(
+        `SELECT project_item_id, owner_user_id, markdown FROM project_agent_guidance WHERE tenant_id = $1`,
+        [spaceId],
+      );
+      expect(instructions).toHaveLength(2);
+      expect(instructions).toEqual(
+        expect.arrayContaining(
+          [projectId, laterProjectId].map((id) => ({
+            project_item_id: id,
+            owner_user_id: owner.userId,
+            markdown: "Water it",
+          })),
+        ),
+      );
+      const { rows: findings } = await adminPool.query<Record<string, unknown>>(
+        `SELECT project_item_id, status, resolution_choice, resolved_by FROM agent_guidance_drift_findings
+          WHERE tenant_id = $1`,
+        [spaceId],
+      );
+      expect(findings).toEqual([
+        { project_item_id: projectId, status: "dismissed", resolution_choice: "dismiss", resolved_by: null },
+      ]);
     });
 
     it("leaves the file of a dead worker's export to the sweep when its former owner is purged first", async () => {

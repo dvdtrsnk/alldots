@@ -35,9 +35,9 @@ Transactions and side effects are in [transactions-and-side-effects.md](transact
   - error codes may be added to the closed enum (`ITEM_ERROR_CODES` in `adapter/errorContract.ts`),
     but an existing code's meaning and status never change;
   - a breaking change needs a new route or field name.
-- A route that declares `space: "read" | "write"` (`RouteDefinition`, the module manifest's custom route entry and its
-  `ROUTE_MATRIX` entry, which `routeMatrixCoverage.unit.test.ts` compares with the mounted route) is also served in the
-  space form `/api/spaces/<id>/api/<rest>` to a member of the space, as described in
+- A route that declares `space: "read" | "write" | "owner"` (`RouteDefinition`, the module manifest's custom route entry
+  and its `ROUTE_MATRIX` entry, which `routeMatrixCoverage.unit.test.ts` compares with the mounted route) is also served
+  in the space form `/api/spaces/<id>/api/<rest>` to a member of the space whose role allows that level, as described in
   [Requests in a space](tenancy-and-security.md#requests-in-a-space). A route without the attribute is personal only,
   and its space form is a 404.
 - Every JSON response carries `Cache-Control: no-store` (`sendJson` in `adapter/http.ts`), written
