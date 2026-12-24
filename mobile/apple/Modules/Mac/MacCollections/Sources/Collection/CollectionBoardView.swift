@@ -19,6 +19,7 @@ struct CollectionBoardView: View {
                 ForEach(state.sections) { section in column(section) }
             }
             .padding(.horizontal, CollectionMetrics.margin)
+            .padding(.top, MacMetrics.Spacing.medium)
             .padding(.bottom, 16)
             .frame(maxHeight: .infinity, alignment: .top)
         }
@@ -53,10 +54,8 @@ private extension CollectionBoardView {
         .padding(8)
         .frame(width: 272, alignment: .top)
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(
-            tint.opacity(targeted == section.id ? 0.16 : 0.055),
-            in: .rect(cornerRadius: MacMetrics.Radius.large)
-        )
+        .background(tint.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.large))
+        .overlay { if targeted == section.id { DropMark(radius: MacMetrics.Radius.large) } }
         .dropDestination(for: CollectionItemDrag.self) { drags, _ in drop(drags, on: section) } isTargeted: { isOver in
             if isOver, groupKey != nil, dragState.drag != nil {
                 targeted = section.id
@@ -95,7 +94,6 @@ private struct BoardCard: View {
     let row: CollectionRow
     let appearance: CollectionAppearance
     let open: () -> Void
-    @State private var isHovering = false
 
     // MARK: - Body
     var body: some View {
@@ -121,16 +119,10 @@ private struct BoardCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
-            .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.medium))
-            .overlay {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-                    .strokeBorder(Color.primary.opacity(isHovering ? 0.16 : 0.07), lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(isHovering ? 0.08 : 0.04), radius: isHovering ? 4 : 1.5, y: 1)
-            .contentShape(.rect)
+            .macRow(radius: MacMetrics.Radius.medium)
+            .macCard()
         }
         .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
         .accessibilityIdentifier(MacCollectionsIdentifiers.rowPrefix + row.id)
     }
 }

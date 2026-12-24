@@ -28,15 +28,15 @@ struct RelationEditor: View {
             }
             EditorSearchField(
                 text: $query,
-                prompt: Text("picker.search", bundle: .module),
+                prompt: String(localized: "picker.search", bundle: .module),
                 move: { current = min(max(current + $0, 0), max(candidates.count - 1, 0)) },
-                submit: { if candidates.indices.contains(current) { choose(candidates[current]) } }
+                submit: chooseCurrent
             )
             Divider()
             list
         }
         .onChange(of: isReady, initial: true) { _, isReady in
-            if isReady { store.send(.picker(.open(propertyKey: field.propertyKey))) }
+            if isReady { search() }
         }
         .onChange(of: query) { _, text in
             current = 0
@@ -63,7 +63,7 @@ private extension RelationEditor {
             Button {
                 save(.removeTarget(propertyKey: field.propertyKey, targetId: target.id))
             } label: { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.rowIcon)
                 .macHelp(Text("relation.remove", bundle: .module))
                 .accessibilityIdentifier(MacCollectionsIdentifiers.editorRemovePrefix + target.id)
         }
@@ -76,7 +76,7 @@ private extension RelationEditor {
         if store.state.phase == .error {
             failed(store.state.failure.macMessage) { store.write(.retry) }
         } else if let failure = store.state.picker?.failure {
-            failed(failure.kind.macMessage) { store.send(.picker(.open(propertyKey: field.propertyKey))) }
+            failed(failure.kind.macMessage, retry: search)
         } else if candidates.isEmpty {
             note(isSearching ? Text("picker.searching", bundle: .module) : Text("picker.empty", bundle: .module))
         } else {
@@ -102,7 +102,7 @@ private extension RelationEditor {
     func failed(_ message: String, retry: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: message).foregroundStyle(.secondary)
-            Button(action: retry) { Text("picker.retry", bundle: .module) }.controlSize(.small)
+            Button(action: retry) { Text("picker.retry", bundle: .module) }.macButton(.second())
         }
         .padding(12)
     }
@@ -151,6 +151,20 @@ private extension RelationEditor {
     var candidates: [FieldTarget] {
         let held = Set(targets.map(\.id))
         return (store.state.picker?.candidates ?? []).filter { !held.contains($0.id) }
+    }
+
+    /// Opens the picker, which finds everything, and narrows it to what was typed by then.
+    func search() {
+        store.send(.picker(.open(propertyKey: field.propertyKey)))
+        if !query.isEmpty { store.send(.picker(.search(query))) }
+    }
+
+    /// Nothing while the candidates are still those of an earlier text, which they also are after a failed search.
+    func chooseCurrent() {
+        guard isReady, !isSearching, store.state.picker?.failure == nil, candidates.indices.contains(current) else {
+            return
+        }
+        choose(candidates[current])
     }
 
     func choose(_ target: FieldTarget) {

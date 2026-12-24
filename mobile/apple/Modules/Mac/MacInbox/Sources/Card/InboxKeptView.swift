@@ -11,9 +11,9 @@ struct InboxKeptView: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        MacFloatingBar {
             Image(systemName: "person.2.fill")
-                .foregroundStyle(Theme.Colors.accent)
+                .foregroundStyle(Theme.Colors.appAccent)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text("inbox.kept.title", bundle: .module).font(MacTypography.bodyStrong)
@@ -24,14 +24,10 @@ struct InboxKeptView: View {
             }
             Spacer(minLength: 0)
             Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.rowIcon)
                 .macHelp(Text("inbox.dismiss", bundle: .module))
                 .accessibilityIdentifier(MacInboxIdentifiers.keptDismiss)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 7)
-        .inboxFloating()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacInboxIdentifiers.kept)
     }

@@ -37,14 +37,14 @@ struct CalendarSearchPanel: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("details.close", bundle: .module))
                     .accessibilityIdentifier(MacCalendarIdentifiers.searchClose)
             }
             .padding(.leading, 12)
             .padding(.trailing, 6)
             .frame(height: 34)
-            Divider()
+            CalendarLine()
             content
         }
         .frame(width: Self.width)
@@ -81,8 +81,11 @@ struct CalendarSearchPanel: View {
             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
                 ForEach(days) { day in
                     Section {
-                        ForEach(day.entries) { entry in
-                            CalendarAgendaRow(entry: entry) { show(entry, on: day.day) }
+                        ForEach(CalendarAgendaLine.lines(of: day)) { line in
+                            CalendarAgendaRow(entry: line.entry) { show(line.entry, on: day.day) }
+                                .visualEffect { row, proxy in
+                                    row.opacity(Self.opacity(at: proxy.frame(in: .scrollView).minY))
+                                }
                         }
                     } header: {
                         header(day.day)
@@ -113,16 +116,37 @@ struct CalendarSearchPanel: View {
         .font(MacTypography.groupHeader)
         .foregroundStyle(day == board.today ? Color(nsColor: CalendarPalette.today) : .primary)
         .padding(.horizontal, 6)
-        .padding(.top, 9)
         .padding(.bottom, 3)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.background)
+        .frame(maxWidth: .infinity, minHeight: Self.headerHeight, alignment: .bottomLeading)
+        // A row that has faded out under it takes no click.
+        .contentShape(.rect)
+        .onTapGesture {}
+    }
+
+    private static let headerHeight: CGFloat = 26
+
+    /// A row fades out under the pinned day: neither has a fill, so that both also stand on glass.
+    nonisolated static func opacity(at top: CGFloat) -> Double {
+        min(max((top - 14) / 12, 0), 1)
     }
 
     /// Goes to the day of the entry and selects it there.
     private func show(_ entry: CalendarAgendaEntry, on key: String) {
         guard let day = CalDay(key: key) else { return }
         board.show(CalendarWanted(kind: entry.kind == .event ? .event : .task, id: entry.id, day: day))
+    }
+}
+
+/// An entry on one of its days. A repeating event and one of several days are in the list on each of them, and of rows
+/// with the same id only the first is drawn.
+struct CalendarAgendaLine: Identifiable {
+
+    let day: String
+    let entry: CalendarAgendaEntry
+    var id: [String] { [day, entry.id] }
+
+    static func lines(of day: CalendarAgendaDay) -> [Self] {
+        day.entries.map { Self(day: day.day, entry: $0) }
     }
 }
 

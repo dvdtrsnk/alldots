@@ -22,17 +22,17 @@ struct MailListHeader: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 4) {
+            HStack(spacing: MacMetrics.Spacing.tiny) {
                 Button(action: toggleFolders) { Image(systemName: "sidebar.squares.leading") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("mail.folders", bundle: .module))
                     .accessibilityIdentifier(MacMailIdentifiers.foldersToggle)
                 if narrows { search } else { title }
             }
             if narrows {
-                HStack(spacing: 2) {
+                HStack(spacing: MacMetrics.Spacing.tiny) {
                     if store.state.search.isEmpty {
-                        ForEach(MailListFilter.allCases, id: \.self) { filter in quickFilter(filter) }
+                        quickFilters
                     } else {
                         // A search goes over every box and project; only an account narrows it.
                         Text("mail.search.scope", bundle: .module)
@@ -80,60 +80,49 @@ private extension MailListHeader {
     var title: some View {
         Text("mail.drafts.title", bundle: .module)
             .font(MacTypography.bodyStrong)
-            .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
     }
 
     var search: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-            TextField(text: $query) { Text("mail.search.short", bundle: .module) }
-                .textFieldStyle(.plain)
-                .font(MacTypography.body)
-                .focused($isSearching)
-                .onSubmit {
-                    store.send(.search(query))
-                    // The keys go to the results.
-                    isSearching = false
-                }
-                .onChange(of: query) { _, new in if new.isEmpty { store.send(.search("")) } }
-                .onExitCommand {
-                    if query.isEmpty { isSearching = false } else { query = "" }
-                }
-                .accessibilityIdentifier(MacMailIdentifiers.search)
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .macHelp(Text("mail.search.clear", bundle: .module))
-            }
+        MacSearchField(text: $query, prompt: mailText("mail.search.short")) {
+            store.send(.search(query))
+            // The keys go to the results.
+            isSearching = false
         }
-        .padding(.horizontal, 7)
-        .frame(height: 26)
-        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .focused($isSearching)
+        .onChange(of: query) { _, new in if new.isEmpty { store.send(.search("")) } }
+        .onExitCommand {
+            if query.isEmpty { isSearching = false } else { query = "" }
+        }
         .help(mailText("mail.search.prompt"))
+        .accessibilityIdentifier(MacMailIdentifiers.search)
     }
 
-    func quickFilter(_ filter: MailListFilter) -> some View {
-        let isSelected = store.state.filter == filter
-        return Button { store.send(.selectFilter(filter)) } label: {
-            Text(filter.title, bundle: .module)
-                .font(MacTypography.caption.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                .padding(.horizontal, 8)
-                .frame(height: 22)
-                .macRow(isSelected: isSelected)
+    /// The largest segments that fit into the column beside the button; a narrow column has them in a menu.
+    var quickFilters: some View {
+        ViewThatFits(in: .horizontal) {
+            quickFilterPicker.macSegments(.regular)
+            quickFilterPicker.macSegments(.small)
+            quickFilterPicker.pickerStyle(.menu).labelsHidden().tint(.primary).fixedSize()
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier(MacMailIdentifiers.filterPrefix + filter.identifier)
+    }
+
+    var quickFilterPicker: some View {
+        Picker(selection: Binding(get: { store.state.filter }, set: { store.send(.selectFilter($0)) })) {
+            ForEach(MailListFilter.allCases, id: \.self) { filter in
+                Text(filter.title, bundle: .module)
+                    .tag(filter)
+                    .accessibilityIdentifier(MacMailIdentifiers.filterPrefix + filter.identifier)
+            }
+        } label: { Text("mail.filter.title", bundle: .module) }
     }
 
     var filterButton: some View {
         Button { isFiltering = true } label: {
             Image(systemName: "line.3.horizontal.decrease")
-                .foregroundStyle(isNarrowed ? Theme.Colors.appAccent : Color.secondary)
+                .foregroundStyle(isNarrowed ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.primary))
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .macHelp(Text("mail.filter.title", bundle: .module))
         .accessibilityIdentifier(MacMailIdentifiers.filter)
         .macPopover(isPresented: $isFiltering, width: 320) { MailFilterPopover(store: store) }
@@ -159,15 +148,13 @@ private extension MailListHeader {
     func chip(_ title: String, color: Color?, clear: @escaping () -> Void) -> some View {
         HStack(spacing: 5) {
             Circle().fill(color ?? Theme.Colors.appAccent).frame(width: 7, height: 7)
-            Text(verbatim: title).font(MacTypography.caption).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: title).truncationMode(.middle)
             Button(action: clear) { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)) }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .macHelp(Text(verbatim: mailText("mail.chip.remove", title)))
         }
-        .padding(.horizontal, 8)
-        .frame(height: 22)
-        .background(Color.primary.opacity(0.07), in: .capsule)
+        .macChip()
         .help(title)
     }
 

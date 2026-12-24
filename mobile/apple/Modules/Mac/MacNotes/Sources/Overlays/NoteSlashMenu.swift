@@ -287,7 +287,8 @@ struct NoteSlashMenuView: View {
             }
         }
         .frame(width: 270, height: min(height, 330))
-        .noteFloatingCard()
+        .clipShape(.rect(cornerRadius: MacMetrics.Radius.large))
+        .macPanelGlass(.panel, in: .rect(cornerRadius: MacMetrics.Radius.large))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacNotesIdentifiers.slashMenu)
     }
@@ -304,7 +305,7 @@ private extension NoteSlashMenuView {
         let index = menu.entries.firstIndex(of: entry) ?? 0
         return HStack(spacing: 9) {
             Image(systemName: entry.symbol)
-                .font(.system(size: 13))
+                .font(MacTypography.body)
                 .foregroundStyle(.secondary)
                 .frame(width: 20)
             Text(verbatim: entry.title).font(MacTypography.body).lineLimit(1)
@@ -317,7 +318,7 @@ private extension NoteSlashMenuView {
         .frame(height: MacMetrics.rowHeight)
         .background(
             Color.primary.opacity(index == menu.selected ? MacMetrics.Fill.selected : 0),
-            in: .rect(cornerRadius: MacMetrics.Radius.small)
+            in: .rect(cornerRadius: MacMetrics.Radius.row)
         )
         .contentShape(.rect)
         .onContinuousHover { phase in

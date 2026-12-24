@@ -154,6 +154,7 @@ struct CalendarDurationMenu: View {
         .pickerStyle(.menu)
         .labelsHidden()
         .buttonStyle(.borderless)
+        .tint(.primary)
         .fixedSize()
     }
 

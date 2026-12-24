@@ -28,7 +28,7 @@ private struct InboxPageEditor: View {
     let cardId: String
     let field: InboxField
     let desk: InboxDesk
-    @ObservedObject var note: MacNoteFocus
+    let note: MacNoteFocus
     let models: any ScreenModelFactory
 
     // MARK: - Body
@@ -42,6 +42,6 @@ private struct InboxPageEditor: View {
             focus: note,
             text: field.text
         ) { desk.write(note: $0, in: field, of: cardId) }
-            .inboxWriting(isActive: note.isEditing)
+            .inboxWriting()
     }
 }

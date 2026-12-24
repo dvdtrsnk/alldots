@@ -81,32 +81,20 @@ struct CalendarTitleBar: View {
     }
 
     // MARK: - Views
-    /// The views side by side in one capsule, with a lighter one around the chosen, as in the system Calendar.
     private var modes: some View {
-        HStack(spacing: 0) {
-            ForEach(CalendarBoard.Mode.allCases, id: \.self) { mode in
-                let isChosen = mode == board.mode
-                Button { board.show(mode) } label: {
-                    Text(verbatim: mode.words)
-                        .font(MacTypography.body.weight(isChosen ? .semibold : .regular))
-                        .padding(.horizontal, 13)
-                        .frame(minWidth: 56, minHeight: 24)
-                        .background(Color.primary.opacity(isChosen ? 0.1 : 0), in: .capsule)
-                        .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isChosen ? .isSelected : [])
-            }
-        }
-        .padding(3)
-        .background(Color.primary.opacity(0.045), in: .capsule)
-        .fixedSize()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("calendar.view", bundle: .module))
-        .accessibilityIdentifier(MacCalendarIdentifiers.modes)
+        modePicker.macSegments().accessibilityIdentifier(MacCalendarIdentifiers.modes)
     }
 
     private var modeMenu: some View {
+        modePicker
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .macButton(.second())
+            .fixedSize()
+            .accessibilityIdentifier(MacCalendarIdentifiers.modes)
+    }
+
+    private var modePicker: some View {
         Picker(selection: Binding(get: { board.mode }, set: { board.show($0) })) {
             ForEach(CalendarBoard.Mode.allCases, id: \.self) { mode in
                 Text(verbatim: mode.words).tag(mode)
@@ -114,44 +102,24 @@ struct CalendarTitleBar: View {
         } label: {
             Text("calendar.view", bundle: .module)
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .fixedSize()
-        .accessibilityIdentifier(MacCalendarIdentifiers.modes)
     }
 
     // MARK: - Turning
+    /// Today between the arrows, which read as one control.
     private var turning: some View {
-        HStack(spacing: 6) {
+        ControlGroup {
             Button { board.page(-1) } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(CalendarTurnStyle(isRound: true))
                 .macHelp(Text("calendar.previous", bundle: .module))
                 .accessibilityIdentifier(MacCalendarIdentifiers.previous)
             Button { board.goToday() } label: { Text("calendar.today", bundle: .module) }
-                .buttonStyle(CalendarTurnStyle(isRound: false))
                 .help(CalendarFormats.fullDay(board.today))
                 .accessibilityIdentifier(MacCalendarIdentifiers.today)
             Button { board.page(1) } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(CalendarTurnStyle(isRound: true))
                 .macHelp(Text("calendar.next", bundle: .module))
                 .accessibilityIdentifier(MacCalendarIdentifiers.next)
         }
+        .controlSize(.large)
         .fixedSize()
-    }
-}
-
-/// Today and the arrows beside it: grey capsules.
-private struct CalendarTurnStyle: ButtonStyle {
-
-    let isRound: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(isRound ? .system(size: 11, weight: .semibold) : MacTypography.body)
-            .padding(.horizontal, isRound ? 0 : 14)
-            .frame(width: isRound ? 26 : nil, height: 26)
-            .background(Color.primary.opacity(configuration.isPressed ? 0.14 : 0.06), in: .capsule)
-            .contentShape(.capsule)
     }
 }
 

@@ -100,4 +100,19 @@ final class TableCursorTests: XCTestCase {
         XCTAssertEqual(offset(290, 322), 122)
         XCTAssertEqual(offset(120, 420), 120)
     }
+
+    func testNothingThatFloatsOverTheTableCoversTheCell() {
+        let visible = CGRect(x: 40, y: 100, width: 400, height: 300)
+        let room = CollectionMetrics.selectionBarRoom
+        for (scrollBar, isSelecting, foot) in [
+            (CGFloat(0), false, CGFloat(0)), (17, false, 17), (0, true, room), (17, true, room)
+        ] {
+            let free = TableViewport.inSight(visible, scrollBar: scrollBar, isSelecting: isSelecting)
+            let place = "bar \(scrollBar), selecting \(isSelecting)"
+            XCTAssertEqual(free.origin, visible.origin, place)
+            // A cell at the foot and at the trailing edge comes in by what covers it.
+            XCTAssertEqual(TableViewport.offset(100, length: free.height, toShow: 368, 400), 100 + foot, place)
+            XCTAssertEqual(TableViewport.offset(40, length: free.width, toShow: 340, 440), 40 + scrollBar, place)
+        }
+    }
 }

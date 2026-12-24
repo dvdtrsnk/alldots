@@ -62,7 +62,7 @@ private extension InboxNoticeView {
             Button(action: recompute) {
                 Label { Text("inbox.recompute", bundle: .module) } icon: { Image(systemName: "arrow.clockwise") }
             }
-            .buttonStyle(.inboxOutline)
+            .macButton(.second())
             .accessibilityIdentifier(MacInboxIdentifiers.recompute)
         }
         .padding(.horizontal, 12)

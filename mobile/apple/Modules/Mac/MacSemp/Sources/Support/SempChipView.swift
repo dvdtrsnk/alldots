@@ -17,29 +17,23 @@ struct SempChipView: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: kind.symbol)
-                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(exists ? kind.color : .secondary)
             Text(verbatim: name)
-                .font(MacTypography.body)
-                .lineLimit(1)
                 .foregroundStyle(exists ? .primary : .secondary)
             if let remove {
                 Button(action: remove) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 16, height: 16)
+                        .frame(width: 14, height: 14)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .macHelp(Text(verbatim: removeLabel))
             }
         }
-        .padding(.leading, 7)
-        .padding(.trailing, remove == nil ? 8 : 4)
-        .frame(height: 24)
         .sempHug(maxWidth: 260)
-        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .macChip()
         .help(help.map { "\(name) · \($0)" } ?? name)
         .accessibilityElement(children: remove == nil ? .combine : .contain)
     }

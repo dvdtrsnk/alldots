@@ -13,7 +13,7 @@ struct PropertyRow<Values: View>: View {
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             HStack(spacing: 7) {
-                Image(systemName: symbol).font(.system(size: 12)).frame(width: 16).accessibilityHidden(true)
+                Image(systemName: symbol).font(MacTypography.body).frame(width: 16).accessibilityHidden(true)
                 title
             }
             .foregroundStyle(.secondary)

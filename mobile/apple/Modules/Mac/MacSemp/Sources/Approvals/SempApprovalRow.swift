@@ -34,11 +34,11 @@ struct SempApprovalRow: View {
                 Button { decide(true) } label: {
                     Image(systemName: "checkmark").foregroundStyle(Theme.Colors.sempSuccess)
                 }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("semp.approval.approve", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.approve)
                 Button { decide(false) } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("semp.approval.reject", bundle: .module))
                     .accessibilityIdentifier(MacSempIdentifiers.reject)
             } else if item.isBeingDecided {

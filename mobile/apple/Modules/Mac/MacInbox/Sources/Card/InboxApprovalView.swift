@@ -16,13 +16,13 @@ struct InboxApprovalView: View {
         VStack(alignment: .leading, spacing: 10) {
             if let approval = card.approval {
                 HStack(spacing: 6) {
-                    tag(approval.risk.title)
-                        .foregroundStyle(approval.risk.tint)
-                        .background(approval.risk.tint.opacity(0.14), in: .capsule)
-                    tag(approval.operation)
+                    Text(verbatim: approval.risk.title)
+                        .fontWeight(.semibold)
+                        .macChip(tint: approval.risk.tint)
+                    Text(verbatim: approval.operation)
                         .fontDesign(.monospaced)
                         .textSelection(.enabled)
-                        .background(Color.primary.opacity(0.07), in: .capsule)
+                        .macChip()
                 }
                 if let reason = approval.reason {
                     Text(verbatim: reason)
@@ -38,16 +38,8 @@ struct InboxApprovalView: View {
             Button { navigator.showSemp(.approvals) } label: {
                 Label { Text("inbox.approval.show", bundle: .module) } icon: { Image(systemName: "sparkles") }
             }
-            .buttonStyle(.inboxOutline)
+            .macButton(.second())
             .accessibilityIdentifier(MacInboxIdentifiers.showInSemp)
         }
-    }
-
-    private func tag(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.system(size: 11.5, weight: .semibold))
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .frame(height: 21)
     }
 }

@@ -40,7 +40,7 @@ struct DateEditor: View {
                         .accessibilityIdentifier(MacCollectionsIdentifiers.editorClear)
                 }
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
         }
         .padding(12)
         .onAppear {
@@ -64,7 +64,7 @@ private extension DateEditor {
             Button { turn(1) } label: { Image(systemName: "chevron.right") }
                 .macHelp(Text("editor.date.next", bundle: .module))
         }
-        .buttonStyle(.macIcon)
+        .macButton(.rowIcon)
     }
 
     var grid: some View {
@@ -135,7 +135,7 @@ private struct DayCell: View {
                 .frame(height: 28)
                 .background {
                     Circle()
-                        .fill(isSelected ? Theme.Colors.selection : Color.primary.opacity(isHovering ? 0.07 : 0))
+                        .fill(fill)
                         .frame(width: 27, height: 27)
                 }
                 .contentShape(.rect)
@@ -146,6 +146,11 @@ private struct DayCell: View {
     }
 
     private var isMarked: Bool { isToday || isSelected }
+
+    private var fill: Color {
+        if isSelected { return MacColors.selection }
+        return Color.primary.opacity(isHovering ? MacMetrics.Fill.hover : 0)
+    }
 
     private var color: Color {
         if isSelected { return .white }

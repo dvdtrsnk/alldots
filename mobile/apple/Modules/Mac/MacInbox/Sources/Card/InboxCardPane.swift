@@ -19,26 +19,24 @@ struct InboxCardPane: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    details
-                        .frame(maxWidth: Self.width, alignment: .leading)
-                        .padding(.horizontal, margin)
-                        .padding(.top, 6)
-                        .padding(.bottom, 28)
-                        .frame(maxWidth: .infinity)
-                }
-                .onChange(of: desk.wantedField, initial: true) { _, key in
-                    guard let key else { return }
-                    proxy.scrollTo(key)
-                    focus = key
-                    desk.wantedField = nil
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                details
+                    .frame(maxWidth: Self.width, alignment: .leading)
+                    .padding(.horizontal, margin)
+                    .padding(.top, 6)
+                    .padding(.bottom, 28)
+                    .frame(maxWidth: .infinity)
             }
-            InboxDecisionBar(card: card, content: content, desk: desk, drafts: desk.drafts)
-                .frame(maxWidth: Self.width)
-                .padding(.horizontal, margin)
+            .macEdgeOnceScrolled()
+            // The bar that decides the card is the page's; the fields pass close to its words.
+            .scrollEdgeEffectStyle(.hard, for: .bottom)
+            .onChange(of: desk.wantedField, initial: true) { _, key in
+                guard let key else { return }
+                proxy.scrollTo(key)
+                focus = key
+                desk.wantedField = nil
+            }
         }
         .onGeometryChange(for: CGFloat.self) { Self.margin(in: $0.size.width) } action: { margin = $0 }
         .accessibilityElement(children: .contain)
@@ -75,16 +73,8 @@ private extension InboxCardPane {
 
     var header: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: card.type.symbol).font(.system(size: 11, weight: .semibold))
-                Text(verbatim: card.type.title).font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(card.type.tint)
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(card.type.tint.opacity(0.14), in: .capsule)
-            .fixedSize()
-            .sempDraggable(card.sempTarget)
+            InboxKindChip(symbol: card.type.symbol, title: card.type.title, tint: card.type.tint)
+                .sempDraggable(card.sempTarget)
             if !card.targets.isEmpty {
                 let targets = card.targets.joined(separator: ", ")
                 Text(verbatim: inboxText("inbox.target", targets))
@@ -106,7 +96,7 @@ private extension InboxCardPane {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.button)
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .menuIndicator(.hidden)
             .fixedSize()
             .macHelp(Text("inbox.more", bundle: .module))
@@ -122,7 +112,7 @@ private extension InboxCardPane {
             Spacer()
             if card.edited {
                 Button { perform(.reset) } label: { Text("inbox.reset", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacInboxIdentifiers.reset)
             }
         }

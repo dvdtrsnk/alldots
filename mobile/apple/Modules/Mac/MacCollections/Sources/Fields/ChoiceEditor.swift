@@ -32,7 +32,10 @@ struct ChoiceEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             EditorSearchField(
                 text: $query,
-                prompt: Text(canManage ? "editor.choice.searchOrCreate" : "picker.search", bundle: .module),
+                prompt: String(
+                    localized: canManage ? "editor.choice.searchOrCreate" : "picker.search",
+                    bundle: .module
+                ),
                 move: { current = min(max(current + $0, 0), max(rowCount - 1, 0)) },
                 submit: submit
             )
@@ -73,7 +76,7 @@ private extension ChoiceEditor {
                         recolor: { recolor(option, to: $0) },
                         delete: { deleted = option }
                     )
-                    .popover(isPresented: isRenaming(option), arrowEdge: .trailing) {
+                    .macPopover(isPresented: isRenaming(option), edge: .trailing, width: 240) {
                         RenameField(name: option.label) { rename(option, to: $0) }
                     }
                 }
@@ -246,7 +249,7 @@ private struct ChoiceRow: View {
             if isHeld {
                 Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             }
-            if swatches != nil { Color.clear.frame(width: 18, height: 1) }
+            if swatches != nil { Color.clear.frame(width: 20, height: 1) }
         }
         .accessibilityAddTraits(isHeld ? .isSelected : [])
         .accessibilityIdentifier(MacCollectionsIdentifiers.editorOptionPrefix + option.key)
@@ -254,10 +257,9 @@ private struct ChoiceRow: View {
             if let swatches, isHovering {
                 Menu { menu(swatches) } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.button)
-                    .buttonStyle(.plain)
                     .menuIndicator(.hidden)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 22)
+                    .macButton(.rowIcon)
+                    .fixedSize()
                     .padding(.trailing, 8)
                     .macHelp(Text("editor.choice.more", bundle: .module))
             }
@@ -312,7 +314,6 @@ struct RenameField: View {
                 draft = name
             }
             .padding(10)
-            .frame(width: 240)
             .accessibilityIdentifier(MacCollectionsIdentifiers.renameField)
             .popoverContent()
     }

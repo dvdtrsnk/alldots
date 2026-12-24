@@ -12,12 +12,14 @@ struct PropertyLink: View {
         Button(action: open) {
             HStack(spacing: 4) {
                 if isInherited {
-                    Image(systemName: "link").font(.system(size: 10)).foregroundStyle(.tertiary)
+                    Image(systemName: "link").imageScale(.small).foregroundStyle(.tertiary)
                 }
                 Text(verbatim: text).foregroundStyle(.primary).lineLimit(1)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
+        // Its text starts where the text of a value without a link does.
+        .padding(.leading, -2)
         .help(isInherited ? Text("transcript.context.inherited", bundle: .module) : Text(verbatim: text))
     }
 }

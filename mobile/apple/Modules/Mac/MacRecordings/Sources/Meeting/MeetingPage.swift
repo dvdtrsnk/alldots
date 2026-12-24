@@ -79,7 +79,7 @@ private extension MeetingPage {
     var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: state.title)
-                .font(placement == .tab ? MacTypography.pageTitle : .system(size: 21, weight: .bold))
+                .font(placement == .tab ? MacTypography.pageTitle : MacTypography.panelTitle)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             VStack(alignment: .leading, spacing: 2) {
@@ -145,7 +145,7 @@ private extension MeetingPage {
                         Image(systemName: "square.and.arrow.down")
                     }
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .disabled(center.take != nil)
                 .help(Text("meeting.import.subtitle", bundle: .module))
                 .accessibilityIdentifier(MacRecordingsIdentifiers.importButton)
@@ -170,7 +170,7 @@ private extension MeetingPage {
                     .foregroundStyle(.primary)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .disabled(center.take != nil)
         .accessibilityIdentifier(MacRecordingsIdentifiers.record)
     }

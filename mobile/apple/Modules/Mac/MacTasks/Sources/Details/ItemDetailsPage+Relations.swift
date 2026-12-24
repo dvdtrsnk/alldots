@@ -33,47 +33,12 @@ extension ItemDetailsPage {
             }
         })
         .help(state.project.map { ProjectPath.text($0.path) } ?? "")
-        .macPopover(isPresented: isOpen(.project), width: 340) { projectPicker }
+        .macPopover(isPresented: isOpen(.project), width: 340) {
+            DetailsProjectPicker(state: state, send: send) { openEditor = nil }
+        }
         if let link = state.projectLink, link.state != .derived {
             LinkPill(subject: .project, link: link, send: send)
         }
-    }
-
-    private var projectPicker: some View {
-        ChoicesGate(phase: state.choices, retry: { send(.loadChoices) }, content: {
-            VStack(alignment: .leading, spacing: 0) {
-                ProjectPicker(
-                    search: Binding(
-                        get: { session.store.currentState.projectSearch },
-                        set: { send(.searchProjects($0)) }
-                    ),
-                    choices: projectChoices,
-                    isPicked: { $0 == state.project?.id },
-                    pick: { id in
-                        send(.selectProject(id))
-                        openEditor = nil
-                    }
-                )
-                if let projectHint {
-                    Divider()
-                    HintText(text: Text(projectHint, bundle: .module)).padding(12)
-                }
-            }
-        })
-        .task { send(.loadChoices) }
-        .onDisappear { send(.searchProjects("")) }
-    }
-
-    /// What picking a project brings besides the project itself.
-    private var projectHint: LocalizedStringKey? {
-        if state.projectLink?.state == .inherited { return "details.project.hintLinked" }
-        return isEvent ? "details.project.hint" : nil
-    }
-
-    private var projectChoices: [ProjectChoice] {
-        let projects = state.projectChoices.map { ProjectChoice($0) }
-        guard state.projectSearch.isEmpty else { return projects }
-        return [ProjectChoice(nil, title: String(localized: "details.noProject", bundle: .module))] + projects
     }
 
     // MARK: - People
@@ -172,7 +137,7 @@ extension ItemDetailsPage {
                     Text("details.history", bundle: .module)
                 }
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.leading, -6)
             .accessibilityIdentifier(MacTasksIdentifiers.historyButton)
             if showsHistory {
@@ -223,7 +188,7 @@ private struct FileRow: View {
             .help(file.title)
             .accessibilityIdentifier(MacTasksIdentifiers.filePrefix + file.id)
             Button(action: remove) { Image(systemName: "minus.circle") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .opacity(isHovering ? 1 : 0)
                 .macHelp(Text(verbatim: String(
                     format: String(localized: "details.removeFile", bundle: .module), locale: .current, file.title

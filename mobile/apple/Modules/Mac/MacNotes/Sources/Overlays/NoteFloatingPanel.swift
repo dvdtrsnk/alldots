@@ -24,24 +24,38 @@ final class NoteFloatingPanel: NSPanel {
     override var canBecomeKey: Bool { false }
 
     // MARK: - Methods
-    /// Shows the panel beside `anchor` of `view`: on the side `prefersAbove` says, on the other one when the window
-    /// has no room there, and always inside the screen.
-    func show(beside anchor: NSRect, of view: NSView, prefersAbove: Bool) {
+    /// Shows the panel beside `anchor` of `view`: on the side `prefersAbove` says, on the other one when it has no room
+    /// there. It stays inside the screen, and between the bars of the page when `area` of `view` lies between them.
+    func show(beside anchor: NSRect, of view: NSView, within area: NSRect? = nil, prefersAbove: Bool) {
         guard let window = view.window, let screen = window.screen ?? NSScreen.main else { return }
         appearance = window.effectiveAppearance
-        let target = window.convertToScreen(view.convert(anchor, to: nil))
-        let size = contentView?.fittingSize ?? frame.size
-        let room = screen.visibleFrame
-        let gap: CGFloat = 6
-        let above = target.maxY + gap
-        let below = target.minY - gap - size.height
-        let fitsAbove = above + size.height <= min(room.maxY, window.frame.maxY)
-        let fitsBelow = below >= room.minY
-        let isAbove = prefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
-        let left = min(max(target.minX, room.minX + 8), room.maxX - size.width - 8)
-        setFrame(NSRect(x: left, y: isAbove ? above : below, width: size.width, height: size.height), display: true)
+        let onScreen = { window.convertToScreen(view.convert($0, to: nil)) }
+        var room = screen.visibleFrame
+        room.size.height = min(room.maxY, window.frame.maxY) - room.minY
+        if let area = area.map(onScreen) {
+            let bottom = max(room.minY, area.minY)
+            room = NSRect(x: room.minX, y: bottom, width: room.width, height: min(room.maxY, area.maxY) - bottom)
+        }
+        let frame = Self.frame(
+            of: contentView?.fittingSize ?? frame.size, beside: onScreen(anchor), in: room, prefersAbove: prefersAbove
+        )
+        setFrame(frame, display: true)
         if parent != window { window.addChildWindow(self, ordered: .above) }
         if !isVisible { orderFront(nil) }
+    }
+
+    /// The place of a panel beside `anchor` in `room`, all in the coordinates of the screen. One that prefers to stand
+    /// above and has room on neither side lies over the anchor, at the top of the room.
+    static func frame(of size: NSSize, beside anchor: NSRect, in room: NSRect, prefersAbove: Bool) -> NSRect {
+        let gap: CGFloat = 6
+        let above = anchor.maxY + gap
+        let below = anchor.minY - gap - size.height
+        let fitsAbove = above + size.height <= room.maxY
+        let fitsBelow = below >= room.minY
+        let isAbove = prefersAbove ? fitsAbove || !fitsBelow : !fitsBelow && fitsAbove
+        let left = min(max(anchor.minX, room.minX + 8), room.maxX - size.width - 8)
+        let bottom = isAbove ? min(above, room.maxY - size.height) : below
+        return NSRect(origin: NSPoint(x: left, y: bottom), size: size)
     }
 
     func hide() {
@@ -55,23 +69,4 @@ final class NoteFloatingPanel: NSPanel {
 private final class NoteFloatingHost: NSHostingView<AnyView> {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-// MARK: - Look
-extension View {
-
-    /// The body of a floating panel: a rounded card with a hairline.
-    func noteFloatingCard() -> some View {
-        background(Color(nsColor: .noteFloatingCard), in: .rect(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5) }
-    }
-}
-
-// MARK: - Colour
-private extension NSColor {
-
-    /// White, or a grey a step lighter than the window in dark appearance.
-    static let noteFloatingCard = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(white: 0.19, alpha: 1) : .white
-    }
 }

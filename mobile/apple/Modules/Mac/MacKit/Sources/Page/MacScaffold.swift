@@ -30,14 +30,16 @@ public struct MacReadingPage<Content: View>: View {
                 .frame(maxWidth: .infinity)
         }
         .paperScroll(paper)
+        .macEdgeOnceScrolled()
         .background {
             // Inside another page the paper would start with an edge in the middle of it.
-            if placement != .embedded { MacPaper(scroll: paper).padding(.top, -MacMetrics.pageHeaderHeight) }
+            if placement != .embedded { MacPaper(scroll: paper) }
         }
     }
 }
 
-/// The app's paper behind a page, kept faint: the Mac's pages are wide, and the haze of the phone would be loud.
+/// The app's paper behind a page, kept faint: the Mac's pages are wide, and the haze of the phone would be loud. It
+/// reaches under every bar.
 public struct MacPaper: View {
 
     // MARK: - Dependencies
@@ -53,6 +55,6 @@ public struct MacPaper: View {
     // MARK: - Body
     public var body: some View {
         // As one picture: faded one by one, the page's colour would show through its haze and end in an edge.
-        PaperBackground(scroll: scroll ?? ownScroll).compositingGroup().opacity(0.55)
+        PaperBackground(scroll: scroll ?? ownScroll).compositingGroup().opacity(0.55).ignoresSafeArea()
     }
 }
