@@ -2,7 +2,7 @@
 // is the Event's source of truth, and the member may be moving the event from that calendar to this one: when the source's
 // copy is deleted, this one becomes the source (`boundEventMove.ts`), and what the member changed on the way is what the
 // copy differs in from the source's as it was at the pairing. The record is kept in the copy's `base_snapshot`, next to
-// the provider's fields, for as long as the copy only follows the Event.
+// the provider's fields, by every version stored while the copy only follows the Event.
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { dayOfStart } from "../syncedEventFields.js";
@@ -16,9 +16,9 @@ import { baseFieldsOf, REMOTE_EVENT_FIELD_KEYS, snapshotFields, snapshotOf } fro
 const pairedCopySchema = z.strictObject({
   /**
    * What the copy's fields are compared with: those of the source's copy at the pairing, with each value a sync of this
-   * copy has brought into the space since. `null` for a new exception, of which the space has nothing yet.
+   * copy has brought into the space since.
    */
-  base: remoteEventFieldsSchema.nullable(),
+  base: remoteEventFieldsSchema,
   /** The source's copy this one was paired beside, on the state of a series master or single Event. */
   source: z
     .strictObject({
@@ -52,9 +52,19 @@ export function copyIn(
 }
 
 /** The day of the series an exception stands for; `null` for one whose snapshot names no start. */
-export function exceptionDayOf(state: Pick<BoundRemoteEvent, "baseSnapshot">): string | null {
+function exceptionDayOf(state: Pick<BoundRemoteEvent, "baseSnapshot">): string | null {
   const { recurrenceId } = snapshotFields(state.baseSnapshot);
   return typeof recurrenceId === "string" ? dayOfStart(recurrenceId) : null;
+}
+
+/** The exceptions by the day each stands for. */
+export function exceptionsByDay(exceptions: readonly BoundRemoteEvent[]): Map<string, BoundRemoteEvent> {
+  const days = new Map<string, BoundRemoteEvent>();
+  for (const state of exceptions) {
+    const day = exceptionDayOf(state);
+    if (day !== null) days.set(day, state);
+  }
+  return days;
 }
 
 /** Names the version of the copy: what the provider holds of it, which exceptions it has included. */
@@ -104,7 +114,7 @@ export function snapshotOfFollowing(
   const pairedCopy = pairedCopyOf(former);
   if (pairedCopy === null) return snapshotOf(event);
   const { base } = pairedCopy;
-  if (!isBrought || base === null) return withPairedCopy(snapshotOf(event), pairedCopy);
+  if (!isBrought) return withPairedCopy(snapshotOf(event), pairedCopy);
   const { fields } = mergeBoundEventFields(snapshotFields(former.baseSnapshot), base, event.fields);
   return withPairedCopy(snapshotOf(event), {
     ...pairedCopy,

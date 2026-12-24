@@ -620,6 +620,25 @@ export async function updateBoundEventRemoteState(
   return result.rowCount ?? 0;
 }
 
+/** A stored version of a bound remote event whose changes the space has not taken, and the fields to compare it with. */
+export interface UntakenVersion extends Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag"> {
+  /** The version's snapshot with the fields the space has taken instead of its own. */
+  baseSnapshot: Record<string, unknown>;
+}
+
+/**
+ * Leaves the version to the next push, which reads the provider first when the state names no ETag, and merges. A state
+ * that holds another version by now stays as it is.
+ */
+export async function leaveVersionToMerge(client: Queryable, version: UntakenVersion): Promise<void> {
+  const { calendarItemId, remoteId, etag, baseSnapshot } = version;
+  await client.query(
+    `UPDATE bound_event_remote_state SET etag = NULL, base_snapshot = $4::jsonb
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3`,
+    [calendarItemId, remoteId, etag, JSON.stringify(baseSnapshot)],
+  );
+}
+
 /**
  * Marks the state of a bound remote event that a push found deleted, with the time; that of an earlier mark stays. The
  * mark is stored in `base_snapshot`, so the next snapshot stored over it ends it, as does the end of the state. Returns

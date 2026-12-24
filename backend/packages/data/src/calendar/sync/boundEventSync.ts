@@ -68,7 +68,11 @@ import {
 import type { OverwrittenChange, PushedSpaceEvent } from "./boundEventOverwritten.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
-import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
+import {
+  deleteBoundEventRemoteStatesOfCalendars,
+  type BoundRemoteEvent,
+  type UntakenVersion,
+} from "./calendarSyncStore.js";
 import {
   awaitsMerge,
   boundProviderChanges,
@@ -239,7 +243,8 @@ export function boundCancellations(
  * `earlier` one, with what a member changed after that. `lost` are the cancelled Events whose change was waiting for its
  * push: the caller tells the member before it deletes their states, and the push queued for each does when it does not
  * get there. After a move to the member's other copy they are the Events that lost their change with it, and
- * `overwritten` those that got that copy's value instead of theirs, which the caller tells too. `follows` is set for a
+ * `overwritten` those that got that copy's value instead of theirs, which the caller tells too, and `untaken` the
+ * versions of that copy the space could not take, which the caller leaves to the next push. `follows` is set for a
  * change of a copy that is not the Event's source: whether it was `brought` into the space or only `stored`.
  */
 export type BoundSpaceOutcome =
@@ -254,6 +259,7 @@ export type BoundSpaceOutcome =
       reset?: "done" | "earlier";
       lost?: PushedSpaceEvent[];
       overwritten?: OverwrittenChange[];
+      untaken?: UntakenVersion[];
       follows?: "brought" | "stored";
     };
 
@@ -286,8 +292,8 @@ function dropUnshared(properties: Record<string, unknown>, privateDetails: boole
 }
 
 /**
- * What to write to the space Event for a version of `row` with `fields`: what the provider changed, its schedule whole and its `exceptionDates` merged with
- * the Event's, that the Event does not hold already.
+ * What to write to the space Event for a version of `row` with `fields`: what the provider changed, its schedule whole
+ * and its `exceptionDates` merged with the Event's, that the Event does not hold already.
  */
 export function spacePatch(
   { row, binding }: LiveBoundEvent,
@@ -396,26 +402,30 @@ async function findOccurrenceItemId(
 }
 
 /**
- * The trashed item whose content the provider's new exception is, while its cancellation waits for the push: an earlier
- * push wrote that exception and stopped before it stored the state, which the push of the cancellation then deletes.
+ * The trashed item the provider's new exception belongs to, while its cancellation waits for the push to `source`, which
+ * then deletes the exception. In the source's calendar it is the one whose content the exception is: an earlier push
+ * wrote it and stopped before it stored the state. In the member's second copy (`isSecondCopy`) it is the day's,
+ * whatever the content: the day the member has in both calendars goes from both.
  */
 async function trashedItemOf(
   client: PoolClient,
   eventsDatabaseId: string,
-  { masterEventId, bindingId, privateDetails }: BoundBinding,
+  { masterEventId, privateDetails }: BoundBinding,
   fields: RemoteEventFields & { recurrenceId: string },
+  { source, isSecondCopy }: { source: SpaceEventBinding | null; isSecondCopy: boolean },
 ): Promise<string | null> {
   const { rows } = await client.query<{ id: string }>(
     `SELECT id FROM items
       WHERE database_id = $1 AND deleted_at IS NOT NULL AND properties->>'seriesId' = $2
-        AND properties->>'occurrenceDate' = $3
+        AND (properties->>'occurrenceDate' = $3 OR ($4 AND left(properties->>'recurrenceId', 10) = $3))
       ORDER BY id`,
-    [eventsDatabaseId, masterEventId, dayOfStart(fields.recurrenceId)],
+    [eventsDatabaseId, masterEventId, dayOfStart(fields.recurrenceId), isSecondCopy],
   );
   for (const { id } of rows) {
     const item = await lockItemById(client, eventsDatabaseId, id);
     const pending = item?.deletedAt == null ? null : await getPendingBoundEventPush(client, id);
-    if (item === null || pending?.operation !== "delete" || pending.sourceBindingId !== bindingId) continue;
+    if (item === null || pending?.operation !== "delete" || pending.sourceBindingId !== source?.id) continue;
+    if (isSecondCopy) return id;
     const patch = exceptionPatch(fields, item.properties, privateDetails);
     const { recurrenceId: _start, occurrenceDate: _day, ...differs } = patch;
     if (Object.keys(differs).length === 0) return id;
@@ -572,10 +582,20 @@ async function createException(
     if (itemId !== null) {
       return takeException(client, events, binding, event.fields, { itemId, recurrenceId }, master.properties, writer);
     }
-    const trashedId = writer.isSource
-      ? await trashedItemOf(client, eventsDatabaseId, binding, { ...fields, recurrenceId })
-      : null;
-    if (trashedId !== null) return { kind: "applied", spaceEventId: trashedId, resumePush: true };
+    const isSecondCopy = row.baseSnapshot.pairedCopy !== undefined;
+    const trashedId =
+      writer.isSource || isSecondCopy
+        ? await trashedItemOf(
+            client,
+            eventsDatabaseId,
+            binding,
+            { ...fields, recurrenceId },
+            { ...writer, isSecondCopy },
+          )
+        : null;
+    if (trashedId !== null) {
+      return { kind: "applied", spaceEventId: trashedId, ...(writer.isSource ? { resumePush: true } : {}) };
+    }
   }
   if (!writer.mayWrite) return { kind: "applied", spaceEventId: null };
   const properties = createProperties(fields, binding.masterEventId);
@@ -748,8 +768,8 @@ export async function writeBoundItem(
 /**
  * The provider deleted the member's copy of a series master or single Event. Seen through the `sourceOfTruth` it cancels
  * the Event, unless the member holds another writable copy of it: they moved it between their own calendars, that
- * copy's binding becomes the source, and `carryMove` brings what the member changed on the way. Another member's copy never takes over here, as that would hide a cancellation.
- * Seen through any other binding, only that binding ends.
+ * copy's binding becomes the source, and `carryMove` brings what the member changed on the way. Another member's copy
+ * never takes over here, as that would hide a cancellation. Seen through any other binding, only that binding ends.
  *
  * The caller holds the memberships and the Event's `sourceOfTruth` rows (`lockEventSource`). For a cancellation the
  * other active bindings come next, before any item: a member's sync holds its binding while it waits for the item.
@@ -1054,7 +1074,7 @@ export interface BoundChangeOptions {
    * Runs in the space's transaction after a deletion made the member's other copy the Event's source, before any item is
    * locked: writes what the member changed with the move and leaves the waiting changes to that copy's calendar.
    */
-  carryMove?: (client: PoolClient, move: CopyMove) => Promise<Pick<AppliedChange, "lost" | "overwritten">>;
+  carryMove?: (client: PoolClient, move: CopyMove) => Promise<Pick<AppliedChange, "lost" | "overwritten" | "untaken">>;
   /** For a series: the days the same pass brings a new exception of the provider for. */
   exceptionDays?: ReadonlySet<string>;
 }

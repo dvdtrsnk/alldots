@@ -53,7 +53,7 @@ import {
   notifyOverwritten,
   overwrittenVersionOf,
   tellCancelledChange,
-  tellDeletedChanges,
+  settleDeletedChanges,
 } from "./boundEventOverwritten.js";
 import { markSentDay, planDayPush, pushDay, type DayPlan } from "./boundEventDayPush.js";
 import {
@@ -656,7 +656,7 @@ async function takeRemoteDeletion(
   const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
-      if (applied.kind === "applied") await tellDeletedChanges(client, calendar, applied);
+      if (applied.kind === "applied") await settleDeletedChanges(client, calendar, applied);
       await deleteBoundEventRemoteStatesOfSeries(client, deleted.calendarItemId, deleted.remoteId);
       if (!isWhole && overwritten.length > 0 && reset !== "earlier") {
         await notifyOverwritten(client, calendar, context.eventItemId, plan.fields.name, deletedVersionOf(state));

@@ -60,7 +60,8 @@ const RESUMED_PUSH_CODES = [
  * attempts. `sourceBindingId` is the Event's `sourceOfTruth` binding the write is admitted under, `null` for a trash
  * that no source admits; it replaces the binding of an earlier change. Runs in the transaction of the Event's write, or
  * in that of a sync which leaves a waiting change to its push. That one sets `keepAttempts`: what waits is the same
- * change, so the failed attempts of a push that still waits count on, however many passes meet it. `restoresDay`: the
+ * change, so the failed attempts of a push that still waits count on, however many passes meet it; a move to another
+ * calendar of the member begins them again. `restoresDay`: the
  * write restored an occurrence of a series from the trash; while it waits, the push of a later change of that day is one
  * of the restore too, and a push that waits for its series keeps waiting for it, for another binding's calendar from the
  * start. Returns the new revision.

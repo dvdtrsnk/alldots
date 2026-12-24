@@ -221,6 +221,7 @@ describe("what changes while the source member moves the event to another of the
   ];
   type Way = (typeof WAYS)[number];
   const PASS_WAYS = WAYS.filter(({ byPush }) => !byPush);
+  const BY_PASS: Way = { way: "a pass", byPush: false, stops: false };
   const each = <T extends object>(rows: readonly T[], ways: readonly Way[] = WAYS) =>
     rows.flatMap((row) => ways.map((way) => ({ ...row, ...way })));
 
@@ -385,44 +386,102 @@ describe("what changes while the source member moves the event to another of the
     await worlds.pass(world.a);
     await changeWaiting(world, eventId, OURS);
     move(world, [lunch("moved", { ...ROOM, ...THEIRS }, "moved-2")]);
-    await meet(world, { way: "a pass", byPush: false, stops: false }, eventId);
+    await meet(world, BY_PASS, eventId);
 
     expect(await inSpace(eventId)).toEqual({ ...ROOM, ...THEIRS });
     expect(atProvider(world, "moved")).toEqual({ ...ROOM, ...THEIRS });
     expect(await noticesOf(eventId)).toEqual(TOLD);
   });
 
-  it("does not bring a change a sync brought already over what the space changed since", async () => {
+  it("merges with the version a pass read of the new copy while the change waited", async () => {
     const { world, eventId } = await shared();
     world.a.fake.putEvent("other", lunch("moved", ROOM));
     await worlds.pass(world.a);
+    await changeWaiting(world, eventId, OURS);
     world.a.fake.putEvent("other", lunch("moved", { ...ROOM, ...THEIRS }, "moved-2"));
     await worlds.pass(world.a);
-    expect(await inSpace(eventId)).toEqual({ ...ROOM, ...THEIRS });
-    // `b`'s own calendar brings another time, which leaves nothing waiting.
-    world.b.fake.putEvent("work", lunch("lunch-b", { ...ROOM, ...THEIRS }));
-    await worlds.pass(world.b);
-    world.b.fake.putEvent("work", lunch("lunch-b", { ...ROOM, ...OURS }, "lunch-b-2"));
-    await worlds.pass(world.b);
     expect(await inSpace(eventId)).toEqual({ ...ROOM, ...OURS });
+    move(world, []);
+    await meet(world, BY_PASS, eventId);
 
+    expect(await inSpace(eventId)).toEqual({ ...ROOM, ...THEIRS });
+    expect(atProvider(world, "moved")).toEqual({ ...ROOM, ...THEIRS });
+    expect(await noticesOf(eventId)).toEqual(TOLD);
+  });
+
+  it.each([{ what: "an Event" }, { what: "a day of a series" }])(
+    "sends a waiting change of $what over the value a sync of the new copy had brought before",
+    async ({ what }) => {
+      const isDay = what !== "an Event";
+      const { world, eventId } = isDay ? await shared(weekly("weekly", {}, WEEKLY)) : await shared();
+      const copyId = isDay ? `moved-${DAY}` : "moved";
+      const copy = (fields: Parameters<typeof lunch>[1]) =>
+        isDay ? exceptionOf("moved", DAY, fields, WEEKLY) : lunch("moved", { ...ROOM, ...fields }, "moved-2");
+      world.a.fake.putEvent("other", isDay ? weekly("moved", {}, WEEKLY) : lunch("moved", ROOM));
+      await worlds.pass(world.a);
+      world.a.fake.putEvent("other", copy(THEIRS));
+      await worlds.pass(world.a);
+      const itemId = isDay ? (await dayItem(eventId, DAY)).id : eventId;
+      expect(await inSpace(itemId)).toEqual({ ...ROOM, ...THEIRS });
+      await worlds.edit(world, world.b, itemId, OURS);
+      move(world, []);
+      await meet(world, BY_PASS, itemId);
+
+      expect(await inSpace(itemId)).toEqual({ ...ROOM, ...OURS });
+      expect(atProvider(world, copyId)).toEqual({ ...ROOM, ...OURS });
+      expect(await noticesOf(itemId)).toEqual([]);
+    },
+  );
+
+  it("compares with the version of the old copy that the pass which pairs the new one brings", async () => {
+    const { world, eventId } = await shared();
+    world.a.fake.putEvent("work", lunch("lunch", ROOF, "lunch-2"));
+    world.a.fake.putEvent("other", lunch("moved", { ...ROOF, ...THEIRS }));
+    await worlds.pass(world.a);
+    expect(await inSpace(eventId)).toEqual({ ...ROOF, ...OLD });
     move(world, []);
     await worlds.pass(world.a);
+    expect(await inSpace(eventId)).toEqual({ ...ROOF, ...THEIRS });
+  });
+
+  it("takes an end the first provider had left out for no change of the member's", async () => {
+    const { world, eventId } = await shared(lunch("lunch", { ...ROOM, timeTo: null }));
+    await changeWaiting(world, eventId, OURS);
+    move(world, [lunch("moved", { ...ROOM, ...OLD })]);
+    await meet(world, BY_PASS, eventId);
     expect(await inSpace(eventId)).toEqual({ ...ROOM, ...OURS });
+    expect(atProvider(world, "moved")).toEqual({ ...ROOM, ...OURS });
+    expect(await noticesOf(eventId)).toEqual([]);
   });
 
-  it("keeps the space's values when an Event rule refuses the member's, and overwrites nothing at the provider", async () => {
+  it("brings an event that became an all-day one without the zone it had", async () => {
     const { world, eventId } = await shared();
-    await changeWaiting(world, eventId, ROOF);
-    const refused = { timeFrom: "17:00", timeTo: "16:00" };
-    move(world, [lunch("moved", { ...ROOM, ...refused })]);
+    move(world, [lunch("moved", { ...ROOM, timeFrom: null, timeTo: null, timeZone: null })]);
     await worlds.pass(world.a);
-
-    await expectSource(world, eventId);
-    expect(await worlds.push(world, world.a, eventId)).toEqual({ kind: "nothing" });
-    expect(await inSpace(eventId)).toEqual({ ...ROOF, ...OLD });
-    expect(atProvider(world, "moved")).toEqual({ ...ROOM, ...refused });
+    const { timeFrom = null, timeZone = null } = (await worlds.stored(eventId)).properties;
+    expect({ timeFrom, timeZone }).toEqual({ timeFrom: null, timeZone: null });
   });
+
+  it.each([{ waits: true }, { waits: false }])(
+    "keeps the space's values when an Event rule refuses the member's, and never overwrites those; change waits: $waits",
+    async ({ waits }) => {
+      const { world, eventId } = await shared();
+      if (waits) await changeWaiting(world, eventId, ROOF);
+      const refused = { timeFrom: "17:00", timeTo: "16:00" };
+      move(world, [lunch("moved", { ...ROOM, ...refused })]);
+      await worlds.pass(world.a);
+
+      await expectSource(world, eventId);
+      expect(await worlds.push(world, world.a, eventId)).toEqual({ kind: "nothing" });
+      const kept = { ...(waits ? ROOF : ROOM), ...OLD };
+      expect(await inSpace(eventId)).toEqual(kept);
+      await worlds.edit(world, world.b, eventId, { name: "Ours" });
+      expect(await worlds.push(world, world.a, eventId)).toEqual({ kind: "failed", code: "invalidEvent" });
+      expect(await inSpace(eventId)).toEqual(kept);
+      expect(atProvider(world, "moved")).toEqual({ ...ROOM, ...refused });
+      expect(putsOf(world)).toBe(0);
+    },
+  );
 
   describe("with private details", () => {
     const own = { description: "Agenda", url: "https://agenda.example" };
@@ -521,7 +580,7 @@ describe("what changes while the source member moves the event to another of the
       await sends(world, seriesId);
       await changeWaiting(world, seriesId, { name: "Ours" });
       move(world, []);
-      await meet(world, { way: "a pass", byPush: false, stops: false }, seriesId);
+      await meet(world, BY_PASS, seriesId);
 
       const expected = { name: "Ours", ...ROOF, timeFrom: "09:00", timeTo: "09:30" };
       expect((await worlds.stored(seriesId)).properties).toMatchObject(expected);
@@ -665,6 +724,92 @@ describe("what changes while the source member moves the event to another of the
         expect([...(await noticesOf(changedId)), ...(await noticesOf(trashedId))]).toEqual([]);
       },
     );
+
+    it.each([
+      { what: "a trashed", waiting: "trash" },
+      { what: "a changed", waiting: "change" },
+    ])(
+      "takes the new copy's exception of $what day that comes with the deletion for that day's",
+      async ({ waiting }) => {
+        const isTrash = waiting === "trash";
+        const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), {
+          others: isTrash ? [] : [exceptionOf("weekly", DAY)],
+        });
+        world.a.fake.putEvent("other", weekly("moved", {}, WEEKLY));
+        await worlds.pass(world.a);
+        const itemId = await openDay(world, seriesId, DAY);
+        if (isTrash) await worlds.trash(world, world.b, itemId);
+        else await worlds.edit(world, world.b, itemId, ROOF);
+        await leaveWaiting(world, itemId);
+        move(world, [moved(DAY, THEIRS)]);
+        await meet(world, BY_PASS, itemId);
+
+        const days = [
+          "2026-12-02 09:00",
+          ...(isTrash ? [] : [`${DAY} 16:00`]),
+          `${SECOND_DAY} 09:00`,
+          `${THIRD_DAY} 09:00`,
+        ];
+        expect(await shown(world)).toEqual(days);
+        const exceptions = world.a.fake.events("other").filter(({ seriesRemoteId }) => seriesRemoteId !== null);
+        expect(exceptions.map(({ fields }) => contentOf({ ...fields }))).toEqual(
+          isTrash ? [] : [{ ...ROOF, ...THEIRS }],
+        );
+        expect(await noticesOf(itemId)).toEqual([]);
+      },
+    );
+
+    it("brings the description the member changed on the series and on a day only the new copy has", async () => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", { description: "Old agenda" }, WEEKLY));
+      const agenda = { description: "New agenda" };
+      world.a.fake.putEvent("other", weekly("moved", agenda, WEEKLY));
+      world.a.fake.putEvent("other", moved(DAY, agenda));
+      await worlds.pass(world.a);
+      const { id } = await dayItem(seriesId, DAY);
+      expect((await worlds.stored(id)).properties).toMatchObject({ description: "Old agenda" });
+      move(world, []);
+      await worlds.pass(world.a);
+      expect((await worlds.stored(seriesId)).properties).toMatchObject(agenda);
+      expect((await worlds.stored(id)).properties).toMatchObject(agenda);
+    });
+
+    it("sends a change of a day only the old copy had at the time the new copy's series starts", async () => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), {
+        others: [exceptionOf("weekly", DAY)],
+      });
+      const { id } = await dayItem(seriesId, DAY);
+      world.a.fake.putEvent("other", weekly("moved", THEIRS, WEEKLY));
+      await worlds.pass(world.a);
+      // The source's copy gets another version, so the two are not compared and the day stays as it is.
+      await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+      expect(await worlds.push(world, world.a, seriesId)).toMatchObject({ kind: "sent" });
+      await changeWaiting(world, id, ROOF);
+      move(world, []);
+      await meet(world, BY_PASS, id);
+      const exceptions = world.a.fake.events("other").filter(({ seriesRemoteId }) => seriesRemoteId !== null);
+      expect(exceptions.map(({ fields }) => fields)).toMatchObject([{ ...ROOF, recurrenceId: `${DAY}T16:00` }]);
+    });
+
+    it("merges the days either side excluded, and sends a day that waits to be restored", async () => {
+      const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY));
+      const restoredId = await openDay(world, seriesId, THIRD_DAY);
+      await worlds.trash(world, world.b, restoredId);
+      expect(await worlds.push(world, world.a, restoredId)).toEqual({ kind: "sent", operation: "delete" });
+      await worlds.restore(world, world.b, restoredId);
+      await leaveWaiting(world, restoredId);
+      const trashedId = await openDay(world, seriesId, SECOND_DAY);
+      await worlds.trash(world, world.b, trashedId);
+      await leaveWaiting(world, trashedId);
+      const excluded = [`${DAY}T09:00`, `${THIRD_DAY}T09:00`];
+      move(world, [weekly("moved", { exceptionDates: excluded }, WEEKLY)]);
+      await meet(world, BY_PASS, seriesId);
+
+      expect(await shown(world)).toEqual(["2026-12-02 09:00", `${THIRD_DAY} 09:00`]);
+      const { exceptionDates } = world.a.fake.event("other", "moved").fields;
+      expect(exceptionDates).toEqual(expect.arrayContaining([`${DAY}T09:00`, `${SECOND_DAY}T09:00`]));
+      const exceptions = world.a.fake.events("other").filter(({ seriesRemoteId }) => seriesRemoteId !== null);
+      expect(exceptions.map(({ fields }) => fields.date)).toEqual([THIRD_DAY]);
+    });
 
     it("ends its bindings when the whole series waits in the trash", async () => {
       const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY));
