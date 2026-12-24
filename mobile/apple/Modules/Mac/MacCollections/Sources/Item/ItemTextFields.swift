@@ -8,7 +8,7 @@ struct ItemTitleField: View {
 
     // MARK: - Dependencies
     let title: String
-    let size: CGFloat
+    let isNarrow: Bool
     let commit: (ItemAction.Edit) -> Void
 
     // MARK: - State
@@ -21,7 +21,7 @@ struct ItemTitleField: View {
     var body: some View {
         TextField(text: $draft, axis: .vertical) { Text("item.title.placeholder", bundle: .module) }
             .textFieldStyle(.plain)
-            .font(.system(size: size, weight: .bold))
+            .font(isNarrow ? MacTypography.panelTitle : MacTypography.pageTitle)
             .focused($isFocused)
             .singleLineTitle($draft) { isFocused = false }
             .onEscape(isEnabled: isFocused) {

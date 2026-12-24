@@ -13,15 +13,13 @@ struct ValuePill: View {
         let tint = Color(macHex: option.color) ?? Color.secondary
         HStack(spacing: 4) {
             if let icon = option.icon, !AreaStyle.isSymbol(icon) {
-                Text(verbatim: icon).font(.system(size: 11))
+                Text(verbatim: icon)
             }
-            Text(verbatim: option.label).lineLimit(1)
+            Text(verbatim: option.label)
         }
-        .font(.system(size: 12, weight: .medium))
+        .fontWeight(.medium)
         .foregroundStyle(tint.readable)
-        .padding(.horizontal, 7)
-        .frame(height: 20)
-        .background(tint.opacity(0.15), in: .rect(cornerRadius: 5))
+        .macChip(tint: tint)
     }
 }
 
@@ -32,7 +30,6 @@ struct TargetPill: View {
     let target: FieldTarget
     /// The property that holds the item: it tells the database of one that was just chosen, whose own is not read yet.
     var propertyKey: String?
-    var isHovering = false
 
     // MARK: - Body
     var body: some View {
@@ -42,16 +39,9 @@ struct TargetPill: View {
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(tint ?? Color.secondary)
             Text(verbatim: target.title.isEmpty ? String(localized: "item.untitled", bundle: .module) : target.title)
-                .lineLimit(1)
         }
-        .font(.system(size: 12.5))
         .foregroundStyle(.primary)
-        .padding(.horizontal, 6)
-        .frame(height: 21)
-        .background(
-            (tint ?? Color.primary).opacity(isHovering ? 0.18 : (tint == nil ? 0.06 : 0.11)),
-            in: .rect(cornerRadius: 5)
-        )
+        .macChip(tint: tint)
     }
 
     private var databaseKey: String? { target.databaseKey ?? propertyKey.map(DatabaseKey.named(byRelation:)) }

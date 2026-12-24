@@ -88,7 +88,7 @@ private extension MacItemPage {
             let isPinned = pinned.content == .flag(true)
             Button { commit(.setFlag(propertyKey: pinned.propertyKey, isOn: !isPinned)) } label: {
                 Image(systemName: isPinned ? "pin.fill" : "pin")
-                    .foregroundStyle(isPinned ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isPinned ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.foreground))
             }
             .macHelp(Text(isPinned ? "project.unpin" : "project.pin", bundle: .module))
             .accessibilityIdentifier(MacCollectionsIdentifiers.projectPin)
@@ -244,6 +244,7 @@ private struct ItemReadingPage<Content: View>: View {
                     .padding(.top, 14)
                     .padding(.bottom, 60)
             }
+            .macEdgeOnceScrolled()
             .background { MacPaper() }
         } else {
             MacReadingPage { content }

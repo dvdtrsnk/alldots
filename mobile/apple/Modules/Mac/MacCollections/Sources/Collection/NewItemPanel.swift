@@ -16,6 +16,9 @@ struct NewItemPanel: View {
     @State private var name: String
     @FocusState private var isFocused: Bool
 
+    // MARK: - Properties
+    static let width: CGFloat = 300
+
     // MARK: - Init
     /// `name` is what the field starts with: the name of an item that was refused.
     init(
@@ -55,9 +58,7 @@ struct NewItemPanel: View {
                     .accessibilityIdentifier(MacCollectionsIdentifiers.newItemSave)
             }
         }
-        .font(MacTypography.body)
         .padding(14)
-        .frame(width: 300)
         .popoverContent()
     }
 }

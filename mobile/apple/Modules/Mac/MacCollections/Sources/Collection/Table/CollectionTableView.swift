@@ -75,7 +75,7 @@ extension CollectionTableView {
                     table: table,
                     columns: columns,
                     titleWidth: preferences.titleWidth,
-                    scrolledX: scrolledX,
+                    scrolledX: max(scrolledX, 0),
                     preferences: $preferences,
                     databaseKey: databaseKey,
                     sort: { page.send(.table(.sort($0))) }
@@ -85,7 +85,7 @@ extension CollectionTableView {
                 .offset(x: -scrolledX)
             }
             .clipped()
-            .overlay(alignment: .bottom) { Rectangle().fill(TableMetrics.line).frame(height: 1) }
+            .overlay(alignment: .bottom) { TableMetrics.line.frame(height: 1) }
     }
 
     func scroll(_ lines: [TableLine], rows: [TableRow], columns: [TableColumn]) -> some View {
@@ -105,7 +105,8 @@ extension CollectionTableView {
         }
         .scrollPosition($position)
         .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, rect in viewport.visible = rect }
-        .onScrollGeometryChange(for: CGFloat.self) { max($0.contentOffset.x + $0.contentInsets.leading, 0) }
+        // Also past the leading edge, where the names of the columns bounce with them.
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.x + $0.contentInsets.leading }
             action: { _, offset in scrolledX = offset }
         .onTapGesture {
             keyboard.take()
@@ -139,7 +140,7 @@ extension CollectionTableView {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if targeted == section.id {
-                RoundedRectangle(cornerRadius: 6).fill(Theme.Colors.appAccent.opacity(0.14))
+                DropMark()
                     .padding(.leading, TableMetrics.gutter - 26)
                     .padding(.top, 10)
             }
@@ -170,7 +171,7 @@ extension CollectionTableView {
         .equatable()
         .background {
             if let picker = state.tree?.picker, pickerRow(picker, rows) == row.ref {
-                Color.clear.popover(isPresented: isPicking, arrowEdge: .bottom) {
+                Color.clear.macPopover(isPresented: isPicking, width: 330) {
                     MoveUnderPicker(picker: picker, send: page.send)
                 }
             }
@@ -202,13 +203,13 @@ extension CollectionTableView {
             .font(MacTypography.body)
             .foregroundStyle(targeted == "top" ? Theme.Colors.appAccent : .secondary)
             .frame(width: 380, height: 40)
-            .background(
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-                    .fill(Theme.Colors.appAccent.opacity(targeted == "top" ? 0.12 : 0.03))
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-                    .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            .background {
+                if targeted == "top" {
+                    DropMark(radius: MacMetrics.Radius.medium)
+                } else {
+                    RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+                        .strokeBorder(.tertiary, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+                }
             }
             .padding(.leading, TableMetrics.gutter)
             .padding(.top, 12)

@@ -19,14 +19,17 @@ struct InboxAttachmentTiles: View {
     var body: some View {
         InboxFlow(spacing: 8) {
             ForEach(attachments) { attachment in
-                Button { files.show(attachment.id, of: owner) } label: {
+                Group {
                     if attachment.hasThumbnail {
-                        InboxThumbnail(attachment: attachment, file: files.files[attachment.id])
+                        Button { files.show(attachment.id, of: owner) } label: {
+                            InboxThumbnail(attachment: attachment, file: files.files[attachment.id])
+                        }
+                        .buttonStyle(.plain)
                     } else {
-                        chip(attachment)
+                        Button { files.show(attachment.id, of: owner) } label: { name(attachment) }
+                            .macButton(.second())
                     }
                 }
-                .buttonStyle(.plain)
                 .overlay(alignment: .center) {
                     if files.openingId == attachment.id { ProgressView().controlSize(.small) }
                 }
@@ -39,18 +42,13 @@ struct InboxAttachmentTiles: View {
     }
 
     // MARK: - Private
-    private func chip(_ attachment: InboxAttachment) -> some View {
+    private func name(_ attachment: InboxAttachment) -> some View {
         HStack(spacing: 6) {
             Image(systemName: attachment.symbol).foregroundStyle(.secondary)
             Text(verbatim: attachment.title).lineLimit(1).truncationMode(.middle)
         }
-        .font(MacTypography.body)
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .frame(maxWidth: 260)
+        .frame(maxWidth: 240)
         .fixedSize(horizontal: true, vertical: false)
-        .macRow()
-        .overlay { RoundedRectangle(cornerRadius: MacMetrics.Radius.small).strokeBorder(MacColors.separator) }
     }
 
     @ViewBuilder
@@ -93,14 +91,14 @@ private struct InboxThumbnail: View {
                 .padding(8)
                 .frame(width: Self.height)
                 .frame(maxHeight: .infinity)
-                .background(Color.primary.opacity(0.05))
+                .background(Color.primary.opacity(MacMetrics.Fill.hover))
             }
         }
         .frame(height: Self.height)
         .frame(maxWidth: Self.widest)
         .fixedSize(horizontal: true, vertical: false)
         .clipShape(.rect(cornerRadius: MacMetrics.Radius.small))
-        .overlay { RoundedRectangle(cornerRadius: MacMetrics.Radius.small).strokeBorder(MacColors.separator) }
+        .macCard(radius: MacMetrics.Radius.small)
         .task(id: file) {
             guard let file else { return }
             let request = QLThumbnailGenerator.Request(

@@ -88,16 +88,15 @@ private extension InboxCaptureField {
         .padding(.top, style == .panel ? 16 : 9)
         .padding(.horizontal, style == .panel ? 16 : 10)
         .padding(.bottom, style == .panel ? 10 : 5)
-        .background(style == .panel ? .clear : MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .modifier(InboxCaptureSurface(style: style))
         .overlay {
-            RoundedRectangle(cornerRadius: style == .panel ? MacMetrics.Radius.large : MacMetrics.Radius.medium)
-                .strokeBorder(border, lineWidth: isTargeted ? 2 : 1)
-                .allowsHitTesting(false)
+            if isTargeted {
+                InboxDropMark(radius: style == .panel ? MacMetrics.Radius.large : MacMetrics.Radius.medium)
+            }
         }
         .contentShape(.rect)
         .onTapGesture { isWriting = true }
         .overlay { CaptureDropCatcher(isTargeted: $isFieldDropTarget) { read($0) } }
-        .animation(MacMetrics.animation, value: isWriting)
         .animation(MacMetrics.animation, value: isTargeted)
     }
 
@@ -151,6 +150,7 @@ private extension InboxCaptureField {
         .macButton(.quiet)
         .menuIndicator(.hidden)
         .fixedSize()
+        .padding(.horizontal, -8)
         .disabled(capture.state.sending)
         .help(Text("inbox.capture.type.help", bundle: .module))
         .accessibilityIdentifier(MacInboxIdentifiers.captureType)
@@ -159,7 +159,7 @@ private extension InboxCaptureField {
     var attachMenu: some View {
         Menu { CapturePickerButtons(picking: $picking) } label: { Image(systemName: "paperclip") }
             .menuStyle(.button)
-            .macButton(.icon)
+            .macButton(.rowIcon)
             .menuIndicator(.hidden)
             .fixedSize()
             .disabled(capture.state.sending)
@@ -172,13 +172,11 @@ private extension InboxCaptureField {
             ProgressView().controlSize(.small).frame(width: 24, height: 24)
         } else {
             Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(canSend ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.quaternary))
-                    .frame(width: 24, height: 24)
-                    .contentShape(.rect)
+                Image(systemName: "arrow.up").fontWeight(.semibold)
             }
-            .buttonStyle(.plain)
+            .buttonBorderShape(.circle)
+            .controlSize(.regular)
+            .macButton(.primary)
             .disabled(!canSend)
             .macHelp(Text("inbox.capture.send", bundle: .module))
             .accessibilityIdentifier(MacInboxIdentifiers.captureSend)
@@ -201,10 +199,7 @@ private extension InboxCaptureField {
                 .macHelp(Text("inbox.capture.remove", bundle: .module))
                 .accessibilityIdentifier(MacInboxIdentifiers.captureRemove)
         }
-        .font(MacTypography.caption)
-        .padding(.horizontal, 8)
-        .frame(height: 24)
-        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .macChip()
     }
 
     func notice(text: String, isProblem: Bool) -> some View {
@@ -222,12 +217,6 @@ private extension InboxCaptureField {
 
     // MARK: Reading
     var isTargeted: Bool { isDropTarget || isFieldDropTarget }
-
-    var border: Color {
-        if isTargeted { return Theme.Colors.appAccent }
-        if style == .panel { return .clear }
-        return Color.primary.opacity(isWriting ? 0.22 : 0.11)
-    }
 
     var pickedType: InboxCaptureType? {
         capture.state.types.first { $0.id == capture.state.typeId }
@@ -259,6 +248,33 @@ private extension InboxCaptureField {
     }
 
     func read(_ paste: CapturePaste) { draft.read(CaptureFileReading(paste), to: capture) }
+}
+
+// MARK: - Surface
+/// The field over the list is a card on the bar; the panel of a new capture is one already.
+private struct InboxCaptureSurface: ViewModifier {
+
+    let style: InboxCaptureField.Style
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .box: content.macCard()
+        case .panel: content
+        }
+    }
+}
+
+/// Where the files that are dragged would land.
+private struct InboxDropMark: View {
+
+    let radius: CGFloat
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius)
+            .fill(Theme.Colors.appAccent.opacity(0.08))
+            .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
+            .allowsHitTesting(false)
+    }
 }
 
 // MARK: - Notice

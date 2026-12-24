@@ -17,15 +17,17 @@ struct CollectionFilterButton: View {
             HStack(spacing: 4) {
                 Image(systemName: "line.3.horizontal.decrease")
                 if state.activeFilterCount > 0 {
-                    Text(verbatim: String(state.activeFilterCount)).font(.system(size: 11.5, weight: .semibold))
+                    Text(verbatim: String(state.activeFilterCount)).font(MacTypography.groupHeader)
                 }
             }
-            .foregroundStyle(state.activeFilterCount > 0 ? Theme.Colors.appAccent : .secondary)
+            .foregroundStyle(
+                state.activeFilterCount > 0 ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.foreground)
+            )
         }
         .macHelp(Text("filter.button", bundle: .module))
         .accessibilityValue(Text(verbatim: state.activeFilterCount > 0 ? String(state.activeFilterCount) : ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.filter)
-        .popover(isPresented: isOpen, arrowEdge: .bottom) {
+        .macPopover(isPresented: isOpen, width: 290) {
             if let sheet = state.filterSheet {
                 FilterPanel(sheet: sheet, hasFilters: state.activeFilterCount > 0, send: send)
             }
@@ -62,8 +64,6 @@ private struct FilterPanel: View {
             Divider()
             content
         }
-        .font(MacTypography.body)
-        .frame(width: 290)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.filterPanel)
         .popoverContent()
@@ -98,9 +98,9 @@ private extension FilterPanel {
                 Spacer()
                 if group.options.contains(where: \.selected) {
                     Button { send(.filter(.clear(propertyKey: group.propertyKey))) } label: {
-                        Text("field.clear", bundle: .module).font(MacTypography.caption)
+                        Text("field.clear", bundle: .module)
                     }
-                    .buttonStyle(.plain)
+                    .macButton(.quiet)
                 }
             }
             .foregroundStyle(.secondary)

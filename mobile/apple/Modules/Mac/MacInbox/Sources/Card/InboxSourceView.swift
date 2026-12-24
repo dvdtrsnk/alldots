@@ -30,7 +30,7 @@ struct InboxSourceView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+            .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.medium))
             .overlay(alignment: .topTrailing) {
                 if desk.isSourceChangeable(card) {
                     Button { desk.edit(.card(card.id)) } label: { Image(systemName: "pencil") }

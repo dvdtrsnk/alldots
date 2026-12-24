@@ -30,7 +30,9 @@ struct InboxTextForm: View {
                 .frame(minHeight: 84, maxHeight: 260)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(6)
-                .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.small))
+                .background(
+                    Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.small)
+                )
                 .accessibilityIdentifier(MacInboxIdentifiers.itemEditText)
                 .onChange(of: text) { _, text in desk.write(text, in: edit) }
             Text("inbox.item.edit.message", bundle: .module)

@@ -50,8 +50,7 @@ struct AreaEditor: View {
                 Text("area.icon.symbols", bundle: .module).tag(false)
                 Text("area.icon.emoji", bundle: .module).tag(true)
             } label: { Text("area.icon", bundle: .module) }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .macSegments()
             if showsEmoji { emojis } else { symbols }
             HStack {
                 Spacer()
@@ -62,9 +61,7 @@ struct AreaEditor: View {
                     .accessibilityIdentifier(MacCollectionsIdentifiers.areaSave)
             }
         }
-        .font(MacTypography.body)
         .padding(14)
-        .frame(width: 318)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacCollectionsIdentifiers.areaPanel)
         .popoverContent()
@@ -85,7 +82,12 @@ private extension AreaEditor {
                         .fill(Color(macHex: swatch.hex) ?? .gray)
                         .frame(width: 17, height: 17)
                         .padding(2.5)
-                        .overlay { if isSelected { Circle().strokeBorder(.secondary, lineWidth: 1.5) } }
+                        .overlay {
+                            if isSelected {
+                                Image(systemName: "checkmark").font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .help(Text(LocalizedStringKey("area.color." + swatch.key), bundle: .module))
