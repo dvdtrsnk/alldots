@@ -71,7 +71,7 @@ export async function closeMissedOccurrence(
     throw new Error("Latest task occurrence changed during reservation");
   }
   // Held until this transaction ends, so a member's change of own values on the series' current task is either committed
-  // and copied below or made after the series has moved.
+  // and copied below or made after this rollover.
   const seriesTask =
     existing || series.itemId === itemId ? null : await lockItemByIdNowait(client, databaseId, series.itemId);
   const preserveFuture =

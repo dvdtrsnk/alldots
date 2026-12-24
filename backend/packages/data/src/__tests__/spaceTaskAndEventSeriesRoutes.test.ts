@@ -854,14 +854,30 @@ describe("a member's change of their values of a series' task in a space", () =>
   it("holds off a rollover that would move the series while the member writes, and is copied by its next run", async () => {
     const { space, viewer, id, seriesId, closed } = await seriesWithDayToClose();
 
-    await inScope(viewer.scope, viewer.member, () =>
+    let reading: () => void = () => undefined;
+    const read = new Promise<void>((resolve) => {
+      reading = resolve;
+    });
+    let goOn: () => void = () => undefined;
+    const rolledOver = new Promise<void>((resolve) => {
+      goOn = resolve;
+    });
+    const writing = inScope(viewer.scope, viewer.member, () =>
       withTransaction(pool, async (client) => {
         // The write's own first lock: it has read the task and not yet reached the other occurrences.
         await lockItemForShare(client, space.tasksDatabaseId, id);
-        await expect(rollOver(space, closed, "2026-12-10")).rejects.toMatchObject({ code: "55P03" });
+        reading();
+        await rolledOver;
         await setPersonalValuesWithClient(client, { itemId: id, values: { privateNote: "after" } });
       }),
     );
+    await Promise.race([read, writing]);
+    try {
+      await expect(rollOver(space, closed, "2026-12-10")).rejects.toMatchObject({ code: "55P03" });
+    } finally {
+      goOn();
+      await writing;
+    }
     expect(await currentTaskId(seriesId)).toBe(id);
     expect(await storedProperties(closed)).toMatchObject({ status: "notDone" });
 
