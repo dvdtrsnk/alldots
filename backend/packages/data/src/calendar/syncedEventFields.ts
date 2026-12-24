@@ -7,7 +7,7 @@
 // and copied onto a materialized occurrence.
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
-import { DateTime, IANAZone } from "luxon";
+import { DateTime } from "luxon";
 import { instantToWallClock, wallClockToInstant } from "../calendarTime.js";
 import { z } from "zod";
 import type {
@@ -19,6 +19,7 @@ import type {
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { ForbiddenError, ValidationError } from "../errors.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { isIanaZoneName } from "../timezone.js";
 import type { DatabaseRow } from "../types.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
@@ -91,8 +92,7 @@ export function withinExceptionDatesLimit(starts: readonly LocalStart[]): LocalS
 export function readEventTimeZone(properties: Record<string, unknown>): string | null | undefined {
   const value = properties[EVENT_TIME_ZONE_PROPERTY_KEY];
   if (value === undefined || value === null) return null;
-  // `IANAZone` takes only a zone name: luxon's own parser would also take `system` and fixed offsets.
-  return typeof value === "string" && IANAZone.isValidZone(value) ? value : undefined;
+  return typeof value === "string" && isIanaZoneName(value) ? value : undefined;
 }
 
 function daysFrom(from: string, to: string): number {

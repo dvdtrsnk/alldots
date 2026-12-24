@@ -837,7 +837,7 @@ describe("global search: the structured subtitle", () => {
     );
   });
 
-  it("shows an event whose zone, day or time cannot be read or converted as stored, next to a converted one", async () => {
+  it("shows an event whose zone, day or time cannot be read as stored, next to a converted one", async () => {
     const newYork = "America/New_York";
     const stored = { date: "2026-12-21", timeFrom: "19:30", timeTo: "20:30" };
     const asStored = [

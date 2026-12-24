@@ -124,8 +124,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   timeline and its consumers (agenda, agent tool) and the reminders feed, where `toTimelineItems` applies it, and the
   subtitle of a global search result (`buildSubtitleParts`). The candidate reads of the timeline and the feed take one
   day more on each side for a zoned Event and filter the converted days. There a stored zone that is no IANA name
-  leaves the row out with a log line (`property: timeZone`); the search lists the Event with its stored day and times
-  when it cannot convert them.
+  leaves the row out with a log line (`property: timeZone`); the search lists an Event whose zone, day or times cannot
+  be read with its stored values.
 - A user's or agent's edit of `date`, `endDate`, `timeFrom` or `timeTo` is the tenant's wall clock, as every client
   shows it. On a timed Event whose zone differs from the tenant's, the Events pre-write transform
   `zonedEventEditTransform` (`calendar/zonedEventEdit.ts`, after the time transform) lays the edited values over the

@@ -4,7 +4,6 @@ import type { SearchSubtitlePart } from "@alldots/shared";
 import { getCalendarClock } from "../calendarTime.js";
 import { readEventTimeZone } from "../calendar/syncedEventFields.js";
 import { readZonedSchedule } from "../calendar/timelineRead.js";
-import { ValidationError } from "../errors.js";
 import {
   COMPANIES_MODULE_ID,
   EVENTS_MODULE_ID,
@@ -112,18 +111,10 @@ function timeParts(properties: Record<string, unknown>): SearchSubtitlePart[] {
 const isZonedEvent = ({ moduleId, properties }: SubtitleSource): boolean =>
   moduleId === EVENTS_MODULE_ID && typeof readEventTimeZone(properties) === "string";
 
-/**
- * An Event's properties with its day and times on the tenant's clock. What cannot be read or converted stays as it is
- * stored, so one such Event never fails the search: `readEventTimeZone` accepts an offset, which the conversion refuses.
- */
+/** An Event's properties with its day and times on the tenant's clock, or as they are stored when they are unreadable. */
 function onTenantClock(properties: Record<string, unknown>, tenantZone: string): Record<string, unknown> {
-  try {
-    const schedule = readZonedSchedule("event", properties, tenantZone);
-    return "invalidKey" in schedule ? properties : { ...properties, ...schedule };
-  } catch (error) {
-    if (error instanceof ValidationError) return properties;
-    throw error;
-  }
+  const schedule = readZonedSchedule("event", properties, tenantZone);
+  return "invalidKey" in schedule ? properties : { ...properties, ...schedule };
 }
 
 /** The preset when set from one, else the fixed rule's kind, or `floating` for every-n rules. */

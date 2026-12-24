@@ -487,7 +487,7 @@ export type SearchInput = z.infer<typeof SearchInputSchema>;
  * the clock and time zone, and MCP clients need no text), so `value` is canonical: a `YYYY-MM-DD` date, an `HH:mm`
  * time, `HH:mm-HH:mm` for a `timeRange`, a stored key for `recurrence`, `relationship` and `status`, a decimal integer
  * for `count`, and the stored title of the linked item for the kinds that carry `itemId`. The date and the times of an
- * event or a task are on the tenant's clock; an event whose own zone cannot be converted keeps its stored ones.
+ * event or a task are on the tenant's clock; an event whose zone, date or times are unreadable keeps its stored ones.
  */
 const SearchSubtitlePartSchema = z
   .object({ kind: z.enum(SEARCH_SUBTITLE_KINDS), value: z.string(), itemId: canonicalUuid.optional() })
