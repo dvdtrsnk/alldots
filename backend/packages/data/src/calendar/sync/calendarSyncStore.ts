@@ -620,6 +620,25 @@ export async function updateBoundEventRemoteState(
   return result.rowCount ?? 0;
 }
 
+/**
+ * Adds `version` to the snapshot of a state that still holds the one that was `read`, and ends its `detailsHidden`
+ * unless `version` names it. One that holds another version by now stays as it is: that version is judged by its own
+ * mark, so no caller has to act on it. Returns the rows changed.
+ */
+export async function completeBoundEventSnapshot(
+  client: Queryable,
+  read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "baseSnapshot">,
+  version: Record<string, unknown>,
+): Promise<number> {
+  const result = await client.query(
+    `UPDATE bound_event_remote_state SET base_snapshot = (base_snapshot - 'detailsHidden') || $4::jsonb
+      WHERE calendar_item_id = $1 AND remote_id = $2
+        AND base_snapshot - 'goneSince' - 'goneConfirmed' = $3::jsonb`,
+    [read.calendarItemId, read.remoteId, JSON.stringify(read.baseSnapshot), JSON.stringify(version)],
+  );
+  return result.rowCount ?? 0;
+}
+
 /** A stored version of a bound remote event whose changes the space does not take, and the snapshot to compare it with. */
 export type UntakenVersion = Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag" | "baseSnapshot">;
 

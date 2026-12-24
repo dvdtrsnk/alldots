@@ -1,6 +1,7 @@
 // Microsoft Graph and Google Calendar as stateful HTTP stand-ins behind the real adapters, each with one calendar and
-// one event, for tests of what a push leaves of the event at the provider. A PATCH does what the providers document: a
-// property in the body replaces the stored one, `null` clears it at Google, and an absent one is kept.
+// one event a push can change, for tests of what a push leaves of the event at the provider; Google may list others. A
+// PATCH does what the providers document: a property in the body replaces the stored one, `null` clears it at Google,
+// and an absent one is kept. A private event is answered without its details to an account that may not see them.
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -34,10 +35,32 @@ export const GOOGLE_REMINDERS = {
   ],
 };
 
+/** What Google leaves of an event whose details the account may not see. */
+const GOOGLE_VISIBLE_KEYS = new Set([
+  "id",
+  "etag",
+  "status",
+  "visibility",
+  "start",
+  "end",
+  "iCalUID",
+  "sequence",
+  "recurringEventId",
+  "originalStartTime",
+]);
+const GOOGLE_EVENTS_PATH = "/calendar/v3/calendars/mine/events";
+
 export class CalendarHttpProviders {
   /** Every PATCH an adapter sent, refused ones included, in order. */
   readonly patches: { provider: HttpCalendarProviderName; status: number; body: JsonObject }[] = [];
+  /** How Google answered each listing of the calendar's events, in order. */
+  readonly googleListings: ("full" | "incremental" | "expired")[] = [];
+  /** The account's role on the Google calendar; Google names none while it is undefined. */
+  googleRole: string | undefined = "owner";
+  /** Whether the Graph calendar shows the account private events; Graph does not say while it is undefined. */
+  canViewPrivateItems: boolean | undefined;
   private version = 1;
+  private googleTokenExpired = false;
 
   /** The `Review` of the Graph account, id `graph-review`. */
   graphEvent: JsonObject = {
@@ -58,6 +81,9 @@ export class CalendarHttpProviders {
     attendees: [],
   };
 
+  /** The instances of the Graph event when a test makes it a series. */
+  graphInstances: JsonObject[] = [];
+
   /** The `Dentist` of the Google account, id `google-dentist`. */
   googleEvent: JsonObject = {
     id: "google-dentist",
@@ -73,10 +99,19 @@ export class CalendarHttpProviders {
     reminders: GOOGLE_REMINDERS,
   };
 
+  /** The other events of the Google calendar, as Google keeps them for an account that sees everything. */
+  googleOthers: JsonObject[] = [];
+
   /** A change made at the provider: its next conditional write from here is refused. */
   changeAtProvider(provider: HttpCalendarProviderName, change: JsonObject): void {
     if (provider === "graph") this.graphEvent = { ...this.graphEvent, ...change, "@odata.etag": this.nextEtag("W/") };
     else this.googleEvent = { ...this.googleEvent, ...change, etag: this.nextEtag("") };
+  }
+
+  /** The Google account gets another role, for which Google refuses the sync tokens it gave before. */
+  changeGoogleRole(role: string): void {
+    this.googleRole = role;
+    this.googleTokenExpired = true;
   }
 
   readonly fetch: typeof fetch = async (input, init) => {
@@ -90,7 +125,11 @@ export class CalendarHttpProviders {
     const patch = typeof init?.body === "string" ? jsonObject.parse(JSON.parse(init.body)) : {};
     switch (`${url.host} ${request}`) {
       case "graph.microsoft.com GET /v1.0/me/calendars":
-        return Response.json({ value: [{ id: "work", name: "Calendar", canEdit: true }] });
+        return Response.json({
+          value: [{ id: "work", name: "Calendar", canEdit: true, canViewPrivateItems: this.canViewPrivateItems }],
+        });
+      case "graph.microsoft.com GET /v1.0/me/calendars/work":
+        return Response.json({ id: "work", canViewPrivateItems: this.canViewPrivateItems });
       case "graph.microsoft.com GET /v1.0/me/calendars/work/calendarView/delta":
         return Response.json({
           value: [this.graphAnswer(headers)],
@@ -98,38 +137,79 @@ export class CalendarHttpProviders {
         });
       case "graph.microsoft.com GET /v1.0/me/events/graph-review":
         return Response.json(this.graphAnswer(headers));
+      case "graph.microsoft.com GET /v1.0/me/events/graph-review/instances":
+        return Response.json({ value: this.graphInstances });
       case "graph.microsoft.com PATCH /v1.0/me/events/graph-review": {
-        if (!this.accepts("graph", headers, this.graphEvent["@odata.etag"], patch)) {
-          return Response.json({}, { status: 412 });
-        }
+        const status = this.answerToPatch("graph", headers, this.graphEvent["@odata.etag"], patch);
+        if (status !== 200) return Response.json({}, { status });
         this.graphEvent = { ...this.graphEvent, ...patch, "@odata.etag": this.nextEtag("W/") };
         return Response.json(this.graphAnswer(headers));
       }
       case "www.googleapis.com GET /calendar/v3/users/me/calendarList":
-        return Response.json({ items: [{ id: "mine", summary: "Mine", accessRole: "owner" }] });
+        return Response.json({ items: [{ id: "mine", summary: "Mine", accessRole: this.googleRole }] });
       case "www.googleapis.com GET /calendar/v3/users/me/calendarList/mine":
-        return Response.json({ timeZone: "Europe/Prague", defaultReminders: [] });
-      case "www.googleapis.com GET /calendar/v3/calendars/mine/events":
-        return Response.json({ timeZone: "Europe/Prague", nextSyncToken: "s", items: [this.googleEvent] });
-      case "www.googleapis.com GET /calendar/v3/calendars/mine/events/google-dentist":
-        return Response.json(this.googleEvent);
-      case "www.googleapis.com PATCH /calendar/v3/calendars/mine/events/google-dentist": {
-        if (!this.accepts("google", headers, this.googleEvent.etag, patch)) {
-          return Response.json({}, { status: 412 });
-        }
+        return Response.json({ timeZone: "Europe/Prague", defaultReminders: [], accessRole: this.googleRole });
+      case `www.googleapis.com GET ${GOOGLE_EVENTS_PATH}`:
+        return this.googleListing(url.searchParams.has("syncToken"));
+      case `www.googleapis.com PATCH ${GOOGLE_EVENTS_PATH}/google-dentist`: {
+        const status = this.answerToPatch("google", headers, this.googleEvent.etag, patch);
+        if (status !== 200) return Response.json({}, { status });
         const merged = { ...this.googleEvent, ...patch, etag: this.nextEtag("") };
         this.googleEvent = Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== null));
         return Response.json(this.googleEvent);
       }
-      default:
+      default: {
+        const answer = init?.method === undefined || init.method === "GET" ? this.googleRead(path) : null;
+        if (answer !== null) return answer;
         throw new Error(`The calendar stand-in has no answer to ${request} at ${url.host}`);
+      }
     }
   };
 
-  private accepts(provider: HttpCalendarProviderName, headers: Headers, etag: unknown, body: JsonObject): boolean {
-    const accepted = headers.get("if-match") === etag;
-    this.patches.push({ provider, status: accepted ? 200 : 412, body });
-    return accepted;
+  private googleListing(incremental: boolean): Response {
+    if (incremental && this.googleTokenExpired) {
+      this.googleListings.push("expired");
+      return Response.json({}, { status: 410 });
+    }
+    this.googleTokenExpired = false;
+    this.googleListings.push(incremental ? "incremental" : "full");
+    return Response.json({
+      timeZone: "Europe/Prague",
+      accessRole: this.googleRole,
+      nextSyncToken: "s",
+      items: this.googleEvents().map((event) => this.googleAnswer(event)),
+    });
+  }
+
+  /** One event of the Google calendar, or the instances of a series among them; `null` for any other path. */
+  private googleRead(path: string): Response | null {
+    const [, id, instances] = /^\/calendar\/v3\/calendars\/mine\/events\/([^/]+)(\/instances)?$/.exec(path) ?? [];
+    const event = this.googleEvents().find((candidate) => candidate.id === id);
+    if (event === undefined) return null;
+    if (instances === undefined) return Response.json(this.googleAnswer(event));
+    const items = this.googleEvents().filter(({ recurringEventId }) => recurringEventId === id);
+    return Response.json({ timeZone: "Europe/Prague", items: items.map((item) => this.googleAnswer(item)) });
+  }
+
+  private googleEvents(): JsonObject[] {
+    return [this.googleEvent, ...this.googleOthers];
+  }
+
+  private hidesAtGoogle({ visibility }: JsonObject): boolean {
+    return visibility === "private" && !["owner", "writer", undefined].includes(this.googleRole);
+  }
+
+  private googleAnswer(event: JsonObject): JsonObject {
+    if (!this.hidesAtGoogle(event)) return event;
+    return Object.fromEntries(Object.entries(event).filter(([key]) => GOOGLE_VISIBLE_KEYS.has(key)));
+  }
+
+  /** 412 for a version that is not the stored one, 403 for an event whose details the account may not see, else 200. */
+  private answerToPatch(provider: HttpCalendarProviderName, headers: Headers, etag: unknown, body: JsonObject): number {
+    const hidden = provider === "graph" ? this.hidesAtGraph() : this.hidesAtGoogle(this.googleEvent);
+    const status = headers.get("if-match") !== etag ? 412 : hidden ? 403 : 200;
+    this.patches.push({ provider, status, body });
+    return status;
   }
 
   private nextEtag(prefix: string): string {
@@ -137,8 +217,16 @@ export class CalendarHttpProviders {
     return `${prefix}"${this.version}"`;
   }
 
+  private hidesAtGraph(): boolean {
+    return this.canViewPrivateItems === false && this.graphEvent.sensitivity === "private";
+  }
+
   /** Graph renders an HTML body as text when the `Prefer` header asks for it; what it stores is unchanged. */
   private graphAnswer(headers: Headers): JsonObject {
+    if (this.hidesAtGraph()) {
+      const empty = { subject: "", body: { contentType: "text", content: "" }, location: { displayName: "" } };
+      return { ...this.graphEvent, ...empty, recurrence: undefined };
+    }
     const body = z.object({ contentType: z.string() }).parse(this.graphEvent.body);
     const asText = headers.get("prefer")?.includes('outlook.body-content-type="text"') === true;
     return body.contentType === "html" && asText

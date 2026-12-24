@@ -54,7 +54,16 @@ import { syncWindow } from "./calendarSyncPass.js";
 import { lostOccurrenceFields, notifyOverwritten } from "./eventOverwritten.js";
 import { resetPersonalOccurrence } from "./personalOccurrenceReset.js";
 import { trashGoneDays } from "./personalSeriesDays.js";
-import { awaitsMerge, baseFieldsOf, localEventFields, snapshotFields, snapshotOf, textOf } from "./remoteEventPatch.js";
+import {
+  awaitsMerge,
+  baseFieldsOf,
+  hasUnseenDetails,
+  localEventFields,
+  participantsOf,
+  snapshotFields,
+  snapshotOf,
+  textOf,
+} from "./remoteEventPatch.js";
 import {
   deleteEventRemoteStates,
   findEventByRemoteId,
@@ -74,19 +83,24 @@ import {
   recordEventPushAttemptFailure,
   recordEventPushOutcome,
   recordEventPushRefusal,
+  recordEventPushRuleWait,
   releaseEventPush,
   RESTORED_DAY_REFUSED_PUSH_CODE,
   SERIES_CHANGED_PUSH_CODE,
+  SERIES_HIDDEN_PUSH_CODE,
   SERIES_READ_PUSH_CODE,
+  waitedForSeries,
+  wasRefused,
   type CalendarEventPushOperation,
   type EventPushClaim,
 } from "./eventPushStore.js";
 import {
   endpointOf,
   exceptionFateOf,
-  participantsOf,
+  isSeenAnew,
   readPushedEvent,
   refOf,
+  refuseHiddenWrite,
   type Endpoint,
 } from "./eventPushEndpoint.js";
 import {
@@ -417,7 +431,10 @@ async function planPush(
   if (item.deletedAt !== null || targetEndpoint === null) {
     if (stored !== null) {
       const endpoint = await endpointOf(client, ids, stored.calendarItemId);
-      return endpoint === null ? { kind: "nothing" } : { kind: "delete", endpoint, stored };
+      if (endpoint === null) return { kind: "nothing" };
+      // An Event that lives on in another calendar would lose the details that nobody has seen.
+      if (item.deletedAt === null && hasUnseenDetails(stored)) return { kind: "failed", code: "unsupported" };
+      return { kind: "delete", endpoint, stored };
     }
     // A cancelled occurrence of a synced series that the provider never had as an override.
     if (item.deletedAt === null || seriesId === null) return { kind: "nothing" };
@@ -499,16 +516,6 @@ async function planPush(
     // The same account keeps the Event's identity there (a CalDAV UID is its remote id).
     icalUid: sameAccount ? stored.remoteId : textOf(item.properties.icalUid),
   };
-}
-
-/** Whether a change of the day, no restore, waits or waited for a pass that brings its series. */
-function waitedForSeries(lastErrorCode: string | null): boolean {
-  return lastErrorCode === SERIES_CHANGED_PUSH_CODE || lastErrorCode === SERIES_READ_PUSH_CODE;
-}
-
-/** Whether the provider refused an earlier write of the day because its series changed there. */
-function wasRefused(lastErrorCode: string | null): boolean {
-  return waitedForSeries(lastErrorCode) || lastErrorCode === RESTORED_DAY_REFUSED_PUSH_CODE;
 }
 
 /**
@@ -634,11 +641,26 @@ async function deleteRemote(
 }
 
 /**
- * The provider refused the write of one day of a series, for the series changed there. The attempt is counted, and the
- * change waits for the account's next applied sync pass, which it queues: that one stores the series the next write is
- * built from. The version met here is not stored, so the pass still finds the provider's change. After
- * `MAX_EVENT_PUSH_ATTEMPTS` on the same version the push is a `conflict` (`upsertEventRemoteState` starts the count
- * again).
+ * The provider hides the rule of the series, which the write of a day it leaves out would take away. The change waits
+ * for a pass that sees it, with no attempt counted, and only the first wait queues one: any later pass looks again.
+ */
+async function waitForRule(context: PushContext, endpoint: Endpoint): Promise<CalendarEventPushResult> {
+  const { eventItemId, revision, lastErrorCode } = context;
+  return withTransaction(context.pool, async (client): Promise<CalendarEventPushResult> => {
+    if (!(await recordEventPushRuleWait(client, eventItemId, revision))) return { kind: "superseded" };
+    if (lastErrorCode !== SERIES_HIDDEN_PUSH_CODE) {
+      await enqueueCalendarAccountSync(client, endpoint.account.accountItemId);
+    }
+    return { kind: "waiting", code: SERIES_HIDDEN_PUSH_CODE };
+  });
+}
+
+/**
+ * The provider refused the write of one day of a series, for the series changed there, or a pass has still to see the
+ * details of the series. The attempt is counted, and the change waits for the account's next applied sync pass, which it
+ * queues: that one stores the series the next write is built from. The version met here is not stored, so the pass still
+ * finds the provider's change. After `MAX_EVENT_PUSH_ATTEMPTS` on the same version the push is a `conflict`
+ * (`upsertEventRemoteState` starts the count again).
  */
 async function waitForSeries(context: PushContext, endpoint: Endpoint): Promise<CalendarEventPushResult> {
   const { eventItemId, revision } = context;
@@ -678,6 +700,10 @@ async function createRemote(
   operation: CalendarEventPushOperation,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
+  if (series !== null && hasUnseenDetails(series.stored)) {
+    if (await isSeenAnew(adapter, endpoint.remote, series.stored, context)) return waitForSeries(context, endpoint);
+    refuseHiddenWrite();
+  }
   const content = { ref: null, fields, icalUid, createKey: context.eventItemId };
   let ref: PutRemoteEventResult;
   try {
@@ -754,6 +780,8 @@ async function updateRemote(
     await storeResult(context, endpoint.account.accountItemId, async () => "sent");
     return { kind: "sent", operation };
   }
+  // The write may replace details that nobody has seen, also with the stored ETag.
+  if (hasUnseenDetails(stored)) return mergeWithRemote(context, endpoint, stored, fields);
   let ref: RemoteEventRef;
   try {
     ref = await adapter.putEvent(endpoint.remote, { ref: refOf(stored), fields, base }, context.signal);
@@ -798,7 +826,7 @@ async function mergeWithRemote(
   local: RemoteEventFields,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
-  const remote = await readPushedEvent(adapter, endpoint.remote, refOf(stored), context);
+  const remote = await readPushedEvent(adapter, endpoint.remote, stored, context);
   const base = snapshotFields(stored.baseSnapshot);
   const accountItemId = endpoint.account.accountItemId;
 
@@ -863,6 +891,7 @@ async function mergeWithRemote(
   });
   if (!current) return { kind: "superseded" };
   if (needsPush) {
+    if (remote.detailsHidden === true) refuseHiddenWrite();
     const remoteStored: StoredRemoteEvent = {
       ...stored,
       remoteId: remote.remoteId,
@@ -950,10 +979,16 @@ function pushedTo({ ids, eventItemId }: PushContext, { calendarItemId, account }
  */
 async function cancelOccurrence(
   context: PushContext,
-  { endpoint, series, day, fields }: Extract<Plan, { kind: "cancelOccurrence" }>,
+  { endpoint, series, day, fields: local }: Extract<Plan, { kind: "cancelOccurrence" }>,
 ): Promise<CalendarEventPushResult> {
   const adapter = await adapterFor(context, endpoint);
   const base = baseFieldsOf(snapshotFields(series.stored.baseSnapshot));
+  if (hasUnseenDetails(series.stored) && base.recurrenceRule === null) return waitForRule(context, endpoint);
+  if (await isSeenAnew(adapter, endpoint.remote, series.stored, context)) return waitForSeries(context, endpoint);
+  // A change of the series here would replace details that nobody has seen.
+  const fields = hasUnseenDetails(series.stored)
+    ? { ...base, exceptionDates: exceptionDatesWith({ ...base }, [day]) }
+    : local;
   let ref: RemoteEventRef;
   try {
     ref = await adapter.putEvent(endpoint.remote, { ref: refOf(series.stored), fields, base }, context.signal);
@@ -992,7 +1027,8 @@ async function cancelOccurrence(
 
 /**
  * The provider's own move where the adapter has one (Google), then the Event's changes; otherwise a delete in the old
- * calendar and a create in the new one, each stored as it succeeds so a retry carries on from there.
+ * calendar and a create in the new one, each stored as it succeeds so a retry carries on from there. An event whose
+ * details nobody has seen stays where it is without the provider's own move.
  */
 async function moveRemote(
   context: PushContext,
@@ -1017,6 +1053,8 @@ async function moveRemote(
     });
     return updateRemote(context, to, movedStored, fields, "move");
   }
+  // The new event would have none of the details that nobody has seen, and a series no rule.
+  if (hasUnseenDetails(stored)) throw new CalendarSyncWriteUnsupportedError("The event has details nobody has seen");
   const deleted = await deleteRemote(context, from, stored, "move", false);
   if (deleted.kind !== "sent") return deleted;
   return createRemote(context, to, fields, plan.icalUid, null, "move");

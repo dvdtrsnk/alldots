@@ -38,7 +38,7 @@ import {
   storeVersion,
   type PushContext,
 } from "./boundEventPushContext.js";
-import { recordBoundEventPushRefusal } from "./boundEventPushStore.js";
+import { recordBoundEventPushRefusal, recordBoundEventPushRuleWait } from "./boundEventPushStore.js";
 import { writeAsSource } from "./boundEventSync.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import {
@@ -51,9 +51,14 @@ import {
 } from "./calendarSyncStore.js";
 import { lostEventFields } from "./eventMerge.js";
 import { MAX_EVENT_PUSH_ATTEMPTS, type CalendarEventPushResult } from "./eventPushJob.js";
-import { isRestoredDayCode, SERIES_CHANGED_PUSH_CODE, SERIES_READ_PUSH_CODE } from "./eventPushStore.js";
-import { endpointOf, participantsOf, readPushedEvent, refOf, type Endpoint } from "./eventPushEndpoint.js";
-import { baseFieldsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+import {
+  isRestoredDayCode,
+  SERIES_CHANGED_PUSH_CODE,
+  SERIES_HIDDEN_PUSH_CODE,
+  SERIES_READ_PUSH_CODE,
+} from "./eventPushStore.js";
+import { endpointOf, readPushedEvent, refOf, refuseHiddenWrite, type Endpoint } from "./eventPushEndpoint.js";
+import { baseFieldsOf, hasUnseenDetails, participantsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 
 interface DayTarget {
   endpoint: Endpoint;
@@ -67,6 +72,8 @@ export type DayPlan =
   | ({ kind: "loseDay" } & DayTarget)
   /** A pass has still to give the provider's exception of the day its item. */
   | ({ kind: "awaitException" } & DayTarget)
+  /** The provider hides the rule of the series, so what the calendar has of the day is not known. */
+  | ({ kind: "awaitRule" } & DayTarget)
   /** Another space Event holds the provider's exception of the day, which the write would replace. */
   | ({ kind: "dayConflict" } & DayTarget)
   | ({ kind: "createDay"; fields: RemoteEventFields; start: LocalStart } & DayTarget)
@@ -95,6 +102,9 @@ export async function planDayPush(
   if (item.deletedAt !== null) {
     const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
     const cancelled = dayOfStart(start);
+    if (hasUnseenDetails(state) && base.recurrenceRule === null) {
+      return isReadOnly ? { kind: "failed", code: "calendarNotWritable" } : { ...day, kind: "awaitRule" };
+    }
     if (namesStart(base.exceptionDates ?? [], start))
       return { ...day, kind: "cancelDay", day: cancelled, fields: null };
     if (await isDayGone(client, { ...base }, cancelled)) return { kind: "nothing" };
@@ -154,6 +164,7 @@ export async function pushDay(context: PushContext, plan: DayPlan): Promise<Cale
     case "loseDay":
       return loseDay(context, plan);
     case "awaitException":
+    case "awaitRule":
       return waitForSeries(context, plan);
     case "dayConflict":
       return settle(context, "conflict", "remoteConflict", { kind: "conflict" });
@@ -174,17 +185,23 @@ async function loseDay(context: PushContext, plan: DayTarget): Promise<CalendarE
 }
 
 /**
- * The provider refused the write of the day, for its series changed there, or a pass has the day's exception in hand. The
- * attempt is counted, unless it is another look for a pass that has not come, and the change waits for the account's next
- * applied sync pass, which it queues. After `MAX_EVENT_PUSH_ATTEMPTS` on the same version of the series the push is a
- * `conflict` (`restartBoundSeriesDayAttempts` starts the count again).
+ * The provider refused the write of the day, for its series changed there, a pass has the day's exception in hand, or one
+ * has still to see the details of the series. The attempt is counted, unless it is another look for a pass that has not
+ * come, and the change waits for the account's next applied sync pass, which it queues. After `MAX_EVENT_PUSH_ATTEMPTS`
+ * on the same version of the series the push is a `conflict` (`restartBoundSeriesDayAttempts` starts the count again).
+ * A wait for a rule that the provider hides is no attempt, and only the first one queues a pass: any later pass looks
+ * again.
  */
 async function waitForSeries(
   context: PushContext,
   { endpoint, kind }: DayTarget & Pick<DayPlan, "kind">,
 ): Promise<CalendarEventPushResult> {
   const { pool, eventItemId, revision, target } = context;
-  if (kind !== "awaitException" || context.lastErrorCode !== SERIES_CHANGED_PUSH_CODE) {
+  if (kind === "awaitRule") {
+    const waits = await withTransaction(pool, (client) => recordBoundEventPushRuleWait(client, eventItemId, revision));
+    if (!waits) return { kind: "superseded" };
+    if (context.lastErrorCode === SERIES_HIDDEN_PUSH_CODE) return { kind: "waiting", code: SERIES_HIDDEN_PUSH_CODE };
+  } else if (kind !== "awaitException" || context.lastErrorCode !== SERIES_CHANGED_PUSH_CODE) {
     const attempts = await withTransaction(pool, (client) =>
       recordBoundEventPushRefusal(client, eventItemId, revision),
     );
@@ -196,7 +213,7 @@ async function waitForSeries(
   await inPersonalTenantOf(pool, target.userId, (client) =>
     enqueueCalendarAccountSync(client, endpoint.account.accountItemId),
   );
-  return { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+  return { kind: "waiting", code: kind === "awaitRule" ? SERIES_HIDDEN_PUSH_CODE : SERIES_CHANGED_PUSH_CODE };
 }
 
 /** Writes the provider in the member's scope; `null` when it has another version of the series. */
@@ -207,10 +224,13 @@ function putUnlessChanged(
 ): Promise<PutRemoteEventResult | null> {
   return inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
     const adapter = await adapterFor(context, endpoint);
-    // Without a stored ETag the write is not conditional, so the provider's version is read first.
-    if (series.etag === null) {
-      const remote = await readPushedEvent(adapter, endpoint.remote, refOf(series), context);
+    // Without a stored ETag the write is not conditional, and with one it may replace details that nobody has seen, so
+    // the provider's version is read first.
+    if (series.etag === null || hasUnseenDetails(series)) {
+      const remote = await readPushedEvent(adapter, endpoint.remote, series, context);
       if (remote === null || !isStoredVersion(remote, series)) return null;
+      // Only the excluded day of a series whose rule is known names nothing that is hidden.
+      if (remote.detailsHidden === true && input.ref === null) refuseHiddenWrite();
     }
     try {
       return await adapter.putEvent(endpoint.remote, input, context.signal);

@@ -25,6 +25,7 @@ const remoteCalendarSchema = z.strictObject({
   color,
   readOnly: z.boolean(),
   ctag: nullableShortText,
+  canViewPrivateItems: z.boolean().optional(),
 });
 
 const participantSchema = z.strictObject({
@@ -66,6 +67,7 @@ const remoteEventSchema = z.strictObject({
   sequence: z.number().int().nonnegative().nullable().optional(),
   selfStatus: nullableShortText.optional(),
   guestsCanInviteOthers: z.boolean().nullable().optional(),
+  detailsHidden: z.literal(true).optional(),
 });
 
 /** What `snapshotOf` stores in `base_snapshot`: a `RemoteEvent` without its address. */

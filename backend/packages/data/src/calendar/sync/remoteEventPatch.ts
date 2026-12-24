@@ -4,6 +4,7 @@
 // bound space Event share them; only the latter, whose Event other members change too, takes an Event's schedule as a
 // whole.
 import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
 import { deriveEventTimeProperties } from "../eventTime.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_RECURRENCE_PROPERTY_KEY, rruleOfEventRecurrence } from "../eventRecurrenceRule.js";
@@ -13,6 +14,7 @@ import {
   EVENT_RECURRENCE_RULE_PROPERTY_KEY,
   readEventTimeZone,
   readExceptionDates,
+  startsAt,
 } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
@@ -33,10 +35,19 @@ export const REMOTE_EVENT_FIELD_KEYS = [
   "alertMinutes",
 ] as const satisfies readonly (keyof RemoteEventFields)[];
 
+/** The fields a provider leaves out of an event whose details the account may not see. */
+export const DETAIL_FIELD_KEYS = [
+  "name",
+  "place",
+  "description",
+  "url",
+] as const satisfies readonly (keyof RemoteEventFields)[];
+
 /**
  * What `base_snapshot` stores: the provider's fields and participants as last applied, with the invitation identity
  * (`icalUid`, `sequence`, `selfStatus`) and whether guests may invite others (`guestsCanInviteOthers`) the provider
- * reported, so a change of the account's own answer alone is a change too.
+ * reported, so a change of the account's own answer alone is a change too; and `detailsHidden` while nobody has seen the
+ * event's details.
  */
 export function snapshotOf(
   event: Pick<
@@ -49,6 +60,7 @@ export function snapshotOf(
     | "sequence"
     | "selfStatus"
     | "guestsCanInviteOthers"
+    | "detailsHidden"
   >,
 ) {
   return {
@@ -60,16 +72,140 @@ export function snapshotOf(
     ...(event.sequence === undefined ? {} : { sequence: event.sequence }),
     ...(event.selfStatus === undefined ? {} : { selfStatus: event.selfStatus }),
     ...(event.guestsCanInviteOthers === undefined ? {} : { guestsCanInviteOthers: event.guestsCanInviteOthers }),
+    ...(event.detailsHidden === undefined ? {} : { detailsHidden: event.detailsHidden }),
   };
+}
+
+/** Whether nobody has seen the details of the event the snapshot is of. */
+export function hasUnseenDetails({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.detailsHidden === true;
+}
+
+const participantSchema = z.object({
+  email: z.string().nullable(),
+  name: z.string().nullable(),
+  role: z.string().nullable(),
+  status: z.string().nullable(),
+});
+const snapshotParticipantsSchema = z.object({
+  organizer: participantSchema.nullable().catch(null),
+  attendees: z.array(participantSchema).catch([]),
+  icalUid: z.string().nullable().optional().catch(undefined),
+  sequence: z.number().int().nullable().optional().catch(undefined),
+  selfStatus: z.string().nullable().optional().catch(undefined),
+  guestsCanInviteOthers: z.boolean().nullable().optional().catch(undefined),
+  detailsHidden: z.literal(true).optional().catch(undefined),
+});
+
+/** What a stored snapshot holds besides the fields, which a push of the fields leaves as it is. */
+export function participantsOf(
+  snapshot: Record<string, unknown>,
+): Pick<
+  RemoteEvent,
+  "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus" | "guestsCanInviteOthers" | "detailsHidden"
+> {
+  const { icalUid, sequence, selfStatus, guestsCanInviteOthers, detailsHidden, ...participants } =
+    snapshotParticipantsSchema.parse(snapshot);
+  return {
+    ...participants,
+    ...(icalUid === undefined ? {} : { icalUid }),
+    ...(sequence === undefined ? {} : { sequence }),
+    ...(selfStatus === undefined ? {} : { selfStatus }),
+    ...(guestsCanInviteOthers === undefined ? {} : { guestsCanInviteOthers }),
+    ...(detailsHidden === undefined ? {} : { detailsHidden }),
+  };
+}
+
+/**
+ * The fields of an event whose details are hidden, with the details of `known`. A series without a rule in the answer
+ * keeps the known rule and excluded days, those at the start time the answer gives it.
+ */
+export function withKnownFields(fields: RemoteEventFields, known: RemoteEventFields): RemoteEventFields {
+  const { name, place, description, url, recurrenceRule, exceptionDates, timeFrom } = known;
+  const completed = { ...fields, name, place, description, url };
+  if (fields.recurrenceId !== null || fields.recurrenceRule !== null || recurrenceRule === null) return completed;
+  const isMoved = exceptionDates !== null && fields.timeFrom !== timeFrom;
+  return {
+    ...completed,
+    recurrenceRule,
+    exceptionDates: isMoved ? startsAt(exceptionDates, fields.timeFrom) : exceptionDates,
+  };
+}
+
+/**
+ * The provider's event as the sync applies it: when its details are hidden, with those of the `stored` version in their
+ * place, so that they are no change of the provider. It stays `detailsHidden` only while the stored version is, or
+ * without one.
+ */
+export function withStoredDetails(event: RemoteEvent, stored: Record<string, unknown> | undefined): RemoteEvent {
+  if (event.detailsHidden !== true || stored === undefined) return event;
+  const { remoteId, href, etag, seriesRemoteId, sequence } = event;
+  const { icalUid: storedUid, sequence: _former, ...known } = participantsOf(stored);
+  const icalUid = event.icalUid ?? storedUid;
+  return {
+    remoteId,
+    href,
+    etag,
+    seriesRemoteId,
+    fields: withKnownFields(event.fields, baseFieldsOf(snapshotFields(stored))),
+    ...known,
+    ...(icalUid === undefined ? {} : { icalUid }),
+    ...(sequence === undefined ? {} : { sequence }),
+  };
+}
+
+/**
+ * A new exception whose details are hidden, with those of `series`, the stored version of its series. It stays
+ * `detailsHidden`, since they are not its own.
+ */
+export function withSeriesDetails(exception: RemoteEvent, series: Record<string, unknown> | undefined): RemoteEvent {
+  if (exception.detailsHidden !== true) return exception;
+  return { ...withStoredDetails(exception, series), detailsHidden: true };
+}
+
+/**
+ * The fields the provider's version `event` is compared with to tell what the provider changed: the stored ones. While
+ * nobody had seen the details of the stored version, these are no change of the provider, so the Event (`held`) keeps
+ * its own:
+ *
+ * - a title, place, description or link that is first seen while the Event has another value than the stored version,
+ *   and each of them in a copy that only follows its Event (`isObserver`) and was stored without any;
+ * - a first rule while the Event repeats already, and always one of an observer's copy, whose excluded days are none
+ *   either; also a rule that an answer names while it hides the rest. The excluded days of a source are a change, which
+ *   the merge adds to the Event's own.
+ */
+export function comparedFields(
+  snapshot: Record<string, unknown>,
+  { fields, detailsHidden }: Pick<RemoteEvent, "fields" | "detailsHidden">,
+  held: Readonly<Record<string, unknown>>,
+  isObserver: boolean,
+): Record<string, unknown> {
+  const stored = snapshotFields(snapshot);
+  if (snapshot.detailsHidden !== true) return stored;
+  const compared = { ...stored };
+  if (detailsHidden !== true) {
+    const followsUnseen = isObserver && DETAIL_FIELD_KEYS.every((key) => textOf(stored[key]) === null);
+    for (const key of DETAIL_FIELD_KEYS) {
+      if (followsUnseen || textOf(held[key]) !== textOf(stored[key])) compared[key] = fields[key];
+    }
+  }
+  const heldRule = held[EVENT_RECURRENCE_RULE_PROPERTY_KEY] ?? held[EVENT_RECURRENCE_PROPERTY_KEY] ?? null;
+  if (textOf(stored.recurrenceRule) === null && (isObserver || heldRule !== null)) {
+    compared.recurrenceRule = fields.recurrenceRule;
+    if (isObserver) compared.exceptionDates = fields.exceptionDates;
+  }
+  return compared;
 }
 
 /**
  * The snapshot of a provider's exception whose day has a change here that waits for its push: `mergeBase`, what the day
  * was before that change, in place of the exception's fields. Stored without an ETag, so that the push reads the
  * exception and merges it with the change. Every snapshot stored over it is a provider's version without the mark.
+ * Of an exception whose details are hidden it keeps those the series has at the provider, as any new one does.
  */
 export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
-  return { ...snapshotOf({ ...event, fields: mergeBase }), awaitsMerge: true };
+  const fields = event.detailsHidden === true ? withKnownFields(mergeBase, event.fields) : mergeBase;
+  return { ...snapshotOf({ ...event, fields }), awaitsMerge: true };
 }
 
 /** Whether no push has merged the provider's exception since the state was stored with a `mergeBaseSnapshot`. */

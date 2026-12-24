@@ -482,6 +482,7 @@ describe("Google Calendar adapter", () => {
         if (request.query.has("syncToken")) return { status: 410, body: fixture("syncTokenGone") };
         return { status: 200, body: request.query.has("pageToken") ? withoutLateShow : fixture("primaryEventsPage1") };
       })
+      .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: "Europe/Prague" } }))
       .on("GET", `/calendars/${PRIMARY}/events/lateshow`, () => ({ status: 404 }))
       .on("GET", `/calendars/${HOLIDAYS}/events`, (request) =>
         request.query.get("syncToken") === "CMDQwfiFx5EDEMDQwfiFx5EDGAEgwP7g"
@@ -1024,6 +1025,7 @@ describe("Google Calendar adapter", () => {
       async (status) => {
         google
           .on("PATCH", `/calendars/${PRIMARY}/events/standup`, () => ({ status }))
+          .on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 200, body: { timeZone: "Europe/Prague" } }))
           .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status }));
         const run = adapterIn(await createGoogleAccount(GRANT));
         const ref = { remoteId: "standup", href: null, etag: '"e-1"' };
@@ -1290,6 +1292,137 @@ describe("Google Calendar adapter", () => {
         google.reset();
         // Google keeps no times of some cancelled events.
         expect(await (await reading({ ...event, status: "cancelled", start: undefined })).get()).toBeNull();
+      });
+    });
+
+    describe("an event whose details the account's role hides", () => {
+      const at = (day: string, hour: string) => ({ dateTime: `${day}T${hour}:00+01:00`, timeZone: "Europe/Prague" });
+      const event = (visibility?: string) => ({
+        id: "read",
+        etag: '"r1"',
+        status: "confirmed",
+        visibility,
+        start: at("2026-11-25", "09:00"),
+        end: at("2026-11-25", "10:00"),
+      });
+      const series = { ...event("private"), id: "series", recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE"] };
+      const exception = {
+        ...event("private"),
+        id: "exception",
+        recurringEventId: "series",
+        originalStartTime: at("2026-12-02", "09:00"),
+        start: at("2026-12-02", "11:00"),
+        end: at("2026-12-02", "12:00"),
+      };
+      const options = () => ({ window: { start: "2026-11-01", end: "2026-12-31" }, signal: signal() });
+      const refOf = (remoteId: string) => ({ remoteId, href: null, etag: null });
+
+      /** Google answering `events` to an account with `role`, `undefined` being an answer that names no role. */
+      function answering(role: string | undefined, events: readonly { id: string; status: string }[]) {
+        google.reset().on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({
+          status: 200,
+          body: { timeZone: "Europe/Prague", accessRole: role },
+        }));
+        google.on("GET", `/calendars/${PRIMARY}/events`, () => ({
+          status: 200,
+          body: { timeZone: "Europe/Prague", nextSyncToken: "s", accessRole: role, items: events },
+        }));
+        for (const listed of [...events, series, exception]) {
+          google.on("GET", `/calendars/${PRIMARY}/events/${listed.id}`, () => ({ status: 200, body: listed }));
+        }
+        google.on("GET", `/calendars/${PRIMARY}/events/series/instances`, () => ({
+          status: 200,
+          body: { items: events.filter(({ status }) => status === "cancelled") },
+        }));
+      }
+
+      it.each<[string | undefined, string | undefined, boolean]>([
+        ["owner", "private", false],
+        ["writer", "private", false],
+        ["writer", "confidential", false],
+        ["writerWithoutPrivateAccess", "private", true],
+        ["writerWithoutPrivateAccess", "confidential", true],
+        ["writerWithoutPrivateAccess", "default", false],
+        ["reader", "private", true],
+        ["reader", undefined, false],
+        ["reader", "public", false],
+        ["freeBusyReader", "private", true],
+        ["freeBusyReader", undefined, true],
+        ["freeBusyReader", "public", false],
+        [undefined, "private", false],
+      ])(
+        "role %s, visibility %s: hidden %s, in both listings and in its own read",
+        async (role, visibility, hidden) => {
+          const run = adapterIn(await createGoogleAccount(GRANT));
+          answering(role, [event(visibility)]);
+          const marks = await run(async (adapter) => {
+            const full = await adapter.fetchChanges(calendar, null, options());
+            const incremental = await adapter.fetchChanges(calendar, { syncToken: "s", ctag: null }, options());
+            expect([full.full, incremental.full]).toEqual([true, false]);
+            const read = await adapter.getEvent(calendar, refOf("read"), options());
+            return [...full.upserts, ...incremental.upserts, read].map((remote) => remote?.detailsHidden ?? false);
+          });
+          expect(marks).toEqual([hidden, hidden, hidden]);
+        },
+      );
+
+      it("marks a series and its exception, also a series read because only its exception changed", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const marksOf = (remotes: readonly { remoteId: string; detailsHidden?: true | undefined }[]) =>
+          Object.fromEntries(remotes.map((remote) => [remote.remoteId, remote.detailsHidden]));
+        const both = { series: true, exception: true };
+        answering("reader", [series, exception]);
+        const full = await run((adapter) => adapter.fetchChanges(calendar, null, options()));
+        expect(marksOf(full.upserts)).toEqual(both);
+
+        answering("reader", [exception]);
+        const incremental = await run((adapter) =>
+          adapter.fetchChanges(calendar, { syncToken: "s", ctag: null }, options()),
+        );
+        expect(marksOf(incremental.upserts)).toEqual(both);
+        expect(await run((adapter) => adapter.getEvent(calendar, refOf("exception"), options()))).toMatchObject({
+          detailsHidden: true,
+        });
+      });
+
+      it.each([
+        { hidesRule: true, recurrence: undefined, excluded: null },
+        { hidesRule: false, recurrence: series.recurrence, excluded: ["2026-12-02T09:00"] },
+      ])("names a hidden series' excluded days only with its rule, rule hidden: $hidesRule", async (given) => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const { recurringEventId, originalStartTime } = exception;
+        const cancelled = { id: "cancelled", etag: '"c"', status: "cancelled", recurringEventId, originalStartTime };
+        const master = { ...series, recurrence: given.recurrence };
+        answering("reader", [master, cancelled]);
+        const { upserts, read } = await run(async (adapter) => ({
+          ...(await adapter.fetchChanges(calendar, null, options())),
+          read: await adapter.getEvent(calendar, refOf("series"), options()),
+        }));
+        expect([upserts[0], read].map((remote) => remote?.fields.exceptionDates)).toEqual([
+          given.excluded,
+          given.excluded,
+        ]);
+      });
+
+      it("reads the role before the event, in one request each", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        answering("reader", [event("private")]);
+        await run((adapter) => adapter.getEvent(calendar, refOf("read"), options()));
+        expect(google.requests.map(({ path }) => path)).toEqual([
+          `/users/me/calendarList/${PRIMARY}`,
+          `/calendars/${PRIMARY}/events/read`,
+        ]);
+      });
+
+      it("answers an event that is gone as null and fails for a live one when the account lost the calendar", async () => {
+        const run = adapterIn(await createGoogleAccount(GRANT));
+        const read = () => run((adapter) => adapter.getEvent(calendar, refOf("read"), options()));
+        const lost = () => google.reset().on("GET", `/users/me/calendarList/${PRIMARY}`, () => ({ status: 404 }));
+
+        lost().on("GET", `/calendars/${PRIMARY}/events/read`, () => ({ status: 404 }));
+        expect(await read()).toBeNull();
+        lost().on("GET", `/calendars/${PRIMARY}/events/read`, () => ({ status: 200, body: event() }));
+        await expect(read()).rejects.toThrow("status 404");
       });
     });
 

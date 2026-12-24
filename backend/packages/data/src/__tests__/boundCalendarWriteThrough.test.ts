@@ -20,7 +20,7 @@ import {
 import { createCalDavAdapter } from "../calendar/sync/adapters/caldav/caldavAdapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
-import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
+import { handleCalendarEventPushTask, MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
@@ -36,6 +36,7 @@ import { leaveSpace } from "../tenancy/spaceMembers.js";
 import { updateSpace } from "../tenancy/updateSpace.js";
 import {
   FakeCalendarProvider,
+  hiddenEvent,
   remoteEvent,
   runAccountSyncPass,
   syncAccountCalendars,
@@ -771,6 +772,9 @@ describe.each([
     renamed: { subject: "Renamed" },
     described: { body: { contentType: "text", content: "Agenda" } },
     moved: { location: { displayName: "Room 9", address: { city: "Brno" } } },
+    shortened: { end: { dateTime: "2026-11-24T13:45:00.0000000", timeZone: "UTC" } },
+    madePrivate: { sensitivity: "private" },
+    timeTo: "14:45",
     kept: { body: { contentType: "html", content: GRAPH_HTML_BODY }, reminderMinutesBeforeStart: 15 },
   },
   {
@@ -779,9 +783,13 @@ describe.each([
     renamed: { summary: "Renamed" },
     described: { description: "Agenda" },
     moved: { location: "Room 9" },
+    shortened: { end: { dateTime: "2026-11-25T10:45:00+01:00", timeZone: "Europe/Prague" } },
+    madePrivate: { visibility: "private" },
+    timeTo: "10:45",
     kept: { description: "<b>Bring</b> the card", reminders: GOOGLE_REMINDERS },
   },
-])("a push to a $provider account", ({ provider: name, remoteId, renamed, described, moved, kept }) => {
+])("a push to a $provider account", (given) => {
+  const { provider: name, remoteId, renamed, described, moved, kept } = given;
   let providers: CalendarHttpProviders;
 
   beforeEach(() => {
@@ -794,7 +802,9 @@ describe.each([
   const stored = () => (name === "graph" ? providers.graphEvent : providers.googleEvent);
 
   /** The provider's event attached to the space by a new editor with the switch on. */
-  async function attached(privateDetails: boolean): Promise<{ member: Member; eventId: string }> {
+  async function attached(
+    privateDetails: boolean,
+  ): Promise<{ member: Member; eventId: string; pass: () => Promise<unknown> }> {
     const member = await newUser();
     await runAsSystem("test", () =>
       withTransaction(pool, async (client) => {
@@ -802,7 +812,7 @@ describe.each([
         await setCalendarWriteThrough(client, world.space, member.userId, true);
       }),
     );
-    await syncHttpCalendarAccount(pool, member.tenantId, name);
+    const accountItemId = await syncHttpCalendarAccount(pool, member.tenantId, name);
     const { rows } = await admin.query(
       "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
       [member.tenantId, remoteId],
@@ -814,7 +824,23 @@ describe.each([
       projectId: null,
       privateDetails,
     });
-    return { member, eventId };
+    const pass = () => runInTenant(member.tenantId, () => handleCalendarAccountSyncTask(pool, { accountItemId }));
+    return { member, eventId, pass };
+  }
+
+  /** From here on the member's access hides the details of the event, which is a private one. */
+  function hideDetails(): void {
+    providers.googleRole = "writerWithoutPrivateAccess";
+    providers.canViewPrivateItems = false;
+  }
+
+  /** Runs the push until it is given up; each attempt before the last one fails. */
+  async function pushUntilGivenUp(eventId: string): Promise<void> {
+    for (let attempt = 1; attempt < MAX_EVENT_PUSH_ATTEMPTS; attempt += 1) {
+      await expect(pushToProvider(eventId)).rejects.toThrow("403");
+    }
+    expect(await pushToProvider(eventId)).toMatchObject({ kind: "failed" });
+    expect(await pushState(eventId)).toMatchObject({ status: "failed" });
   }
 
   const pushToProvider = (eventId: string) =>
@@ -853,6 +879,103 @@ describe.each([
     expect(stored()).toMatchObject({ ...renamed, ...moved, ...kept });
     expect(await spaceItem(eventId)).toMatchObject({ properties: { name: "Renamed", place: "Room 9" } });
   });
+
+  it("keeps the waiting title and every detail when it meets a version whose details are hidden, and is given up", async () => {
+    const { eventId } = await attached(false);
+    const textOf = async () => {
+      const { name, place, description, url } = (await spaceItem(eventId)).properties;
+      return { name, place, description, url };
+    };
+    const before = await textOf();
+    expect(before.description).toBeTypeOf("string");
+    hideDetails();
+    providers.changeAtProvider(name, { ...given.madePrivate, ...given.shortened });
+
+    await update(world.other, "editor", eventId, { name: "Renamed" });
+    await pushUntilGivenUp(eventId);
+
+    expect(await textOf()).toEqual({ ...before, name: "Renamed" });
+    expect((await spaceItem(eventId)).properties).toMatchObject({ timeTo: given.timeTo });
+    expect(providers.patches[0]).toEqual({ provider: name, status: 412, body: renamed });
+    expect(providers.patches.slice(1)).toEqual(
+      Array.from({ length: MAX_EVENT_PUSH_ATTEMPTS }, () => ({ provider: name, status: 403, body: renamed })),
+    );
+    expect(await count("SELECT count(*)::int AS n FROM notifications WHERE source_id = $1", [eventId])).toBe(0);
+  });
+
+  it("names only what was changed here after a pass that read the event without its details", async () => {
+    const { eventId, pass } = await attached(false);
+    hideDetails();
+    providers.changeAtProvider(name, { ...given.madePrivate, ...given.shortened });
+    expect(await pass()).toMatchObject({ kind: "applied" });
+
+    await update(world.other, "editor", eventId, { name: "Renamed" });
+    await expect(pushToProvider(eventId)).rejects.toThrow("403");
+    expect(providers.patches).toEqual([{ provider: name, status: 403, body: renamed }]);
+
+    // The member sees the details again.
+    providers.googleRole = "writer";
+    providers.canViewPrivateItems = true;
+    expect(await pushToProvider(eventId)).toEqual({ kind: "sent", operation: "update" });
+    expect(stored()).toMatchObject({ ...renamed, ...kept });
+  });
+});
+
+describe("the push of one day of a series whose details are hidden from the member", () => {
+  const EXCEPTION = `weekly-${DAY}`;
+  const theirs = { place: "Roof", description: "Agenda", url: "https://agenda.example" };
+
+  /** The source member's series and its exception of a day; another editor's change of the day's place waits. */
+  async function changedDay() {
+    const worlds = boundEventWorlds(admin, pool);
+    const bound = await worlds.newWorld();
+    const seriesId = await worlds.attachRemote(bound, bound.a, weekly("weekly", theirs), {
+      others: [exceptionOf("weekly", DAY, { ...theirs, name: "Their day" })],
+    });
+    await worlds.writeThrough(bound, bound.a, true);
+    const [day] = await worlds.occurrencesOf(seriesId);
+    if (day === undefined) throw new Error("The series has no exception");
+    await worlds.edit(bound, bound.b, day.id, { place: "Ours" });
+    return { worlds, bound, seriesId, dayId: day.id, fake: bound.a.fake };
+  }
+
+  it.each([{ hidden: true }, { hidden: false }])(
+    "merges with a new time of the day and empties nothing, hidden: $hidden",
+    async ({ hidden }) => {
+      const { worlds, bound, dayId, fake } = await changedDay();
+      const moved = exceptionOf("weekly", DAY, { ...theirs, name: "Their day", timeFrom: "11:00", timeTo: "11:30" });
+      fake.putEvent("work", hidden ? hiddenEvent(moved) : moved);
+
+      expect(await worlds.push(bound, bound.a, dayId)).toEqual({ kind: "merged", overwritten: [] });
+
+      const merged = { ...theirs, name: "Their day", place: "Ours", timeFrom: "11:00", timeTo: "11:30" };
+      expect((await worlds.stored(dayId)).properties).toMatchObject(merged);
+      expect(fake.event("work", EXCEPTION).fields).toMatchObject(merged);
+      await worlds.pass(bound.a);
+      expect((await worlds.stored(dayId)).properties).toMatchObject(merged);
+    },
+  );
+
+  it.each([{ hidden: true }, { hidden: false }])(
+    "finds a day the provider set back to its series, whose rule it knows, hidden: $hidden",
+    async ({ hidden }) => {
+      const { worlds, bound, seriesId, dayId, fake } = await changedDay();
+      const series = (await worlds.stored(seriesId)).properties;
+      fake.deleteEvent("work", EXCEPTION);
+      if (hidden) fake.putEvent("work", hiddenEvent(fake.event("work", "weekly")));
+
+      await worlds.push(bound, bound.a, dayId);
+
+      const { cancelled, timeFrom, name } = (await worlds.stored(dayId)).properties;
+      expect({ cancelled: cancelled ?? null, timeFrom, name }).toEqual({
+        cancelled: null,
+        timeFrom: "09:00",
+        name: "Weekly",
+      });
+      await worlds.pass(bound.a);
+      expect((await worlds.stored(seriesId)).properties).toEqual(series);
+    },
+  );
 });
 
 describe("the member's switch", () => {

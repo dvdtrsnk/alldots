@@ -2,11 +2,12 @@ import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
+import { ensureEventPage } from "../calendar/eventPages.js";
 import { readSpaceCalendarFeed } from "../calendar/spaceCalendarFeed.js";
 import { handleCalendarAccountCleanupTask } from "../calendar/sync/calendarAccountCleanupJob.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
@@ -25,10 +26,18 @@ import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   FakeCalendarProvider,
+  hiddenEvent,
   remoteEvent,
   runAccountSyncPass,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
+import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import {
+  CalendarHttpProviders,
+  syncHttpCalendarAccount,
+  useCalendarHttpProviders,
+  type HttpCalendarProviderName,
+} from "../testSupport/calendarHttpProviders.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // The sync of a member's account calendar applied to the space Events bound to it: a provider's changes, a new
@@ -165,10 +174,12 @@ async function count(sql: string, params: unknown[]): Promise<number> {
   return countRow.parse(rows[0]).n;
 }
 
-async function personalEventId(world: World, remoteId: string): Promise<string> {
+const personalEventId = (world: World, remoteId: string) => personalIdIn(world.member.tenantId, remoteId);
+
+async function personalIdIn(tenantId: string, remoteId: string): Promise<string> {
   const { rows } = await admin.query(
     "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2",
-    [world.member.tenantId, remoteId],
+    [tenantId, remoteId],
   );
   return idRow.parse(rows[0]).id;
 }
@@ -738,6 +749,21 @@ describe("a binding that ends", () => {
     await remoteEventBecamePersonal(world, change ? "Lunch (moved)" : "Lunch");
   });
 
+  it("brings an event whose details are hidden meanwhile back with those of its stored version", async () => {
+    const { world } = await bound();
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.member.userId));
+    world.fake.putEvent("work", hiddenEvent(lunch({ timeTo: "14:00" })));
+
+    await pass(world);
+
+    await remoteEventBecamePersonal(world, "Lunch");
+    const { rows } = await admin.query("SELECT properties FROM items WHERE id = $1", [
+      await personalEventId(world, "lunch"),
+    ]);
+    const { properties } = itemRow.pick({ properties: true }).parse(rows[0]);
+    expect(properties).toMatchObject({ place: "Canteen", timeTo: "14:00" });
+  });
+
   it.each([
     {
       what: "the account is removed",
@@ -782,5 +808,494 @@ describe("a binding that ends", () => {
     expect(event.deleted).toBe(false);
     expect(event.properties.cancelled).toBeUndefined();
     expect(event.properties).toMatchObject({ name: "Lunch" });
+  });
+});
+
+describe("an event whose details the calendar hides from the member", () => {
+  type Properties = Record<string, unknown>;
+  type GoogleEvent = CalendarHttpProviders["googleEvent"];
+
+  const at = (day: string, time: string) => ({ dateTime: `${day}T${time}:00+01:00`, timeZone: "Europe/Prague" });
+  const detailed = (id: string, summary: string, event: GoogleEvent): GoogleEvent => ({
+    id,
+    etag: `"${id}-1"`,
+    status: "confirmed",
+    visibility: "private",
+    iCalUID: `${id}@google.com`,
+    summary,
+    location: `Place of ${summary}`,
+    description: `Description of ${summary}`,
+    source: { title: "Card", url: `https://example.test/${id}` },
+    ...event,
+  });
+  const SERIES = "google-weekly";
+  const [EXCEPTION_DAY, CANCELLED_DAY] = ["2026-12-09", "2026-12-16"] as const;
+  const [OPENED_DAY, CHANGED_DAY] = ["2026-12-23", "2026-12-30"] as const;
+  const instanceOf = (day: string) => ({
+    id: `${SERIES}_${day}`,
+    iCalUID: `${SERIES}@google.com`,
+    recurringEventId: SERIES,
+    originalStartTime: at(day, "09:00"),
+  });
+  const series = detailed(SERIES, "Weekly", {
+    start: at("2026-12-02", "09:00"),
+    end: at("2026-12-02", "09:30"),
+    recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE"],
+  });
+  const exception = detailed("", "Weekly (moved)", {
+    ...instanceOf(EXCEPTION_DAY),
+    start: at(EXCEPTION_DAY, "10:00"),
+    end: at(EXCEPTION_DAY, "10:30"),
+  });
+  const cancelled = { ...instanceOf(CANCELLED_DAY), etag: '"cancelled"', status: "cancelled" };
+  const own = detailed("google-own", "Own", { start: at("2026-12-04", "08:00"), end: at("2026-12-04", "08:30") });
+
+  let worlds: ReturnType<typeof boundEventWorlds>;
+  let providers: CalendarHttpProviders;
+  let world: BoundWorld;
+
+  beforeEach(async () => {
+    worlds = boundEventWorlds(admin, pool);
+    providers = new CalendarHttpProviders();
+    providers.googleRole = "writer";
+    providers.canViewPrivateItems = true;
+    providers.changeAtProvider("google", { visibility: "private" });
+    providers.changeAtProvider("graph", { sensitivity: "private" });
+    useCalendarHttpProviders(pool, providers);
+    world = await worlds.newWorld();
+  });
+
+  afterEach(() => useCalendarHttpProviders(pool, null));
+
+  /** Syncs the person's HTTP account; the answer runs its next pass. */
+  async function account(person: Person, name: HttpCalendarProviderName = "google") {
+    const accountItemId = await syncHttpCalendarAccount(pool, person.tenantId, name);
+    return async () => {
+      const result = await runInTenant(person.tenantId, () => handleCalendarAccountSyncTask(pool, { accountItemId }));
+      expect(result?.kind).toBe("applied");
+    };
+  }
+
+  const attachOf = async (person: Person, remoteId: string) =>
+    worlds.attach(world, person, await personalIdIn(person.tenantId, remoteId));
+
+  const propertiesOf = async (itemId: string): Promise<Properties> => (await worlds.stored(itemId)).properties;
+  const detailsOf = ({ name = null, place = null, description = null, url = null }: Properties) => ({
+    name,
+    place,
+    description,
+    url,
+  });
+
+  /** The stored version of the person's remote event, bound to a space Event or not. */
+  async function snapshotIn(person: Person, remoteId: string): Promise<Properties> {
+    const { rows } = await admin.query(
+      `SELECT base_snapshot FROM bound_event_remote_state WHERE tenant_id = $1 AND remote_id = $2
+       UNION ALL SELECT base_snapshot FROM event_remote_state WHERE tenant_id = $1 AND remote_id = $2`,
+      [person.tenantId, remoteId],
+    );
+    return boundRow.pick({ base_snapshot: true }).parse(rows[0]).base_snapshot;
+  }
+
+  /** The properties a new end does not change. */
+  const withoutEnd = ({ time: _time, timeTo: _timeTo, icalSequence: _sequence, ...rest }: Properties) => rest;
+
+  /** Changes every event of the Google calendar to end at `minute` of its hour, and otherwise as `change` says. */
+  function changeGoogle(minute: string, change: GoogleEvent = {}): void {
+    const ending = (event: GoogleEvent): GoogleEvent => {
+      if (event.status === "cancelled") return event;
+      const { dateTime } = z.object({ dateTime: z.string() }).parse(event.start);
+      const end = { dateTime: `${dateTime.slice(0, 14)}${minute}:00+01:00`, timeZone: "Europe/Prague" };
+      return { ...event, end, ...change, etag: `"${randomUUID()}"` };
+    };
+    providers.changeAtProvider("google", { end: ending(providers.googleEvent).end, ...change });
+    providers.googleOthers = providers.googleOthers.map(ending);
+  }
+
+  /** What the next pass fetches: everything again after the change of the role, or the changed events alone. */
+  function lowerGoogleRole(role: string, fetch: "full" | "incremental"): void {
+    if (fetch === "full") providers.changeGoogleRole(role);
+    else providers.googleRole = role;
+  }
+
+  const FETCHED = { full: ["expired", "full"], incremental: ["incremental"] } as const;
+  const LOWERED = (["reader", "writerWithoutPrivateAccess"] as const).flatMap((role) =>
+    (["full", "incremental"] as const).map((fetch) => ({ role, fetch })),
+  );
+
+  it.each(LOWERED)(
+    "keeps its details in the space, in one exception of a series and in a personal Event: $role, $fetch fetch",
+    async ({ role, fetch }) => {
+      providers.googleOthers = [series, exception, cancelled, own];
+      const pass = await account(world.a);
+      const eventId = await attachOf(world.a, "google-dentist");
+      const seriesId = await attachOf(world.a, SERIES);
+      const [day] = await worlds.occurrencesOf(seriesId);
+      if (day === undefined) throw new Error("The space series has no exception");
+      const items = [eventId, seriesId, day.id, await personalIdIn(world.a.tenantId, "google-own")];
+      const before = await Promise.all(items.map(propertiesOf));
+      expect(before.map(detailsOf)).toEqual([
+        { name: "Dentist", place: "Clinic", description: "<b>Bring</b> the card", url: "https://example.test/card" },
+        ...[series, exception, own].map((event) => ({
+          name: event.summary,
+          place: event.location,
+          description: event.description,
+          url: z.object({ url: z.string() }).parse(event.source).url,
+        })),
+      ]);
+      expect(before[1]).toMatchObject({
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        exceptionDates: [`${CANCELLED_DAY}T09:00`],
+      });
+      providers.googleListings.length = 0;
+
+      lowerGoogleRole(role, fetch);
+      changeGoogle("45");
+      await pass();
+
+      expect(providers.googleListings).toEqual(FETCHED[fetch]);
+      const after = await Promise.all(items.map(propertiesOf));
+      expect(after.map(withoutEnd)).toEqual(before.map(withoutEnd));
+      expect(after.map(({ timeTo }) => timeTo)).toEqual(["10:45", "09:45", "10:45", "08:45"]);
+      expect((await worlds.occurrencesOf(seriesId)).map(({ id }) => id)).toEqual([day.id]);
+      const writable = role === "writerWithoutPrivateAccess";
+      expect(await worlds.bindings(world, eventId)).toMatchObject([
+        { who: "a", role: "sourceOfTruth", state: "active", writable },
+      ]);
+
+      // The access comes back with a title that was changed meanwhile.
+      changeGoogle("50", { summary: "Renamed" });
+      providers.changeGoogleRole("writer");
+      await pass();
+      const names = (await Promise.all(items.map(propertiesOf))).map(({ name, timeTo }) => [name, timeTo]);
+      expect(names).toEqual([
+        ["Renamed", "10:50"],
+        ["Renamed", "09:50"],
+        ["Renamed", "10:50"],
+        ["Renamed", "08:50"],
+      ]);
+    },
+  );
+
+  it.each([
+    { role: "writer", visibility: "private" },
+    { role: "reader", visibility: "default" },
+  ])("applies a removed title for the role $role and the visibility $visibility", async ({ role, visibility }) => {
+    providers.googleEvent = { ...providers.googleEvent, visibility };
+    providers.googleOthers = [{ ...own, visibility }];
+    const pass = await account(world.a);
+    const items = [await attachOf(world.a, "google-dentist"), await personalIdIn(world.a.tenantId, "google-own")];
+
+    providers.changeGoogleRole(role);
+    changeGoogle("45", { summary: undefined });
+    await pass();
+
+    const [event, personal] = await Promise.all(items.map(propertiesOf));
+    expect([event, personal].map((properties) => properties?.name ?? null)).toEqual([null, null]);
+    expect(event).toMatchObject({ place: "Clinic", timeTo: "10:45" });
+    expect(personal).toMatchObject({ place: "Place of Own", timeTo: "08:45" });
+  });
+
+  it("keeps its details when a reader's event is made private later", async () => {
+    providers.googleEvent = { ...providers.googleEvent, visibility: "default" };
+    const pass = await account(world.a);
+    const eventId = await attachOf(world.a, "google-dentist");
+    const before = await propertiesOf(eventId);
+    providers.changeGoogleRole("reader");
+    await pass();
+
+    providers.changeAtProvider("google", { visibility: "private" });
+    await pass();
+
+    expect(await propertiesOf(eventId)).toEqual(before);
+  });
+
+  it.each(["full", "incremental"] as const)(
+    "keeps the Event's title and place when an editor's observer loses them, and never brings its description: %s fetch",
+    async (fetch) => {
+      const icalUid = z.string().parse(providers.googleEvent.iCalUID);
+      const fields = { name: "Dentist", place: "Clinic", date: "2026-11-25", timeFrom: "10:00", timeTo: "11:00" };
+      const eventId = await worlds.attachRemote(
+        world,
+        world.a,
+        remoteEvent("dentist", { ...fields, timeZone: "Europe/Prague" }, { icalUid }),
+      );
+      await worlds.writeThrough(world, world.a, true);
+      const pass = await account(world.b);
+      expect(await worlds.bindings(world, eventId)).toMatchObject([
+        { who: "a", role: "sourceOfTruth" },
+        { who: "b", role: "observer", state: "active", writable: true },
+      ]);
+      const expected = { name: "Dentist", place: "Clinic", description: null, url: null };
+      expect(detailsOf(await propertiesOf(eventId))).toEqual(expected);
+
+      lowerGoogleRole("writerWithoutPrivateAccess", fetch);
+      changeGoogle("45");
+      await pass();
+      expect(detailsOf(await propertiesOf(eventId))).toEqual(expected);
+      expect(await propertiesOf(eventId)).toMatchObject({ timeTo: "10:45" });
+
+      providers.changeGoogleRole("writer");
+      changeGoogle("50", { summary: "Renamed" });
+      await pass();
+      expect(detailsOf(await propertiesOf(eventId))).toEqual({ ...expected, name: "Renamed" });
+    },
+  );
+
+  it("brings nothing of an observer's copy first seen hidden once its details are seen", async () => {
+    const icalUid = z.string().parse(providers.googleEvent.iCalUID);
+    const fields = { name: "Ours", date: "2026-11-25", timeFrom: "10:00", timeTo: "11:00", timeZone: "Europe/Prague" };
+    const eventId = await worlds.attachRemote(world, world.a, remoteEvent("dentist", fields, { icalUid }));
+    await worlds.writeThrough(world, world.a, true);
+    providers.googleRole = "writerWithoutPrivateAccess";
+    const pass = await account(world.b);
+
+    providers.changeGoogleRole("writer");
+    await pass();
+    expect(await propertiesOf(eventId)).toMatchObject({ name: "Ours", timeTo: "11:00" });
+    expect((await propertiesOf(eventId)).place ?? null).toBeNull();
+
+    providers.changeAtProvider("google", { summary: "Renamed" });
+    await pass();
+    expect(await propertiesOf(eventId)).toMatchObject({ name: "Renamed" });
+  });
+
+  it("gives a new exception of a hidden series the series' text, and leaves the item a day already has its own", async () => {
+    providers.googleOthers = [series];
+    const pass = await account(world.a);
+    const seriesId = await attachOf(world.a, SERIES);
+    const { item: opened } = await worlds.openOccurrence(world, world.a, seriesId, OPENED_DAY);
+    const { item: changed } = await worlds.openOccurrence(world, world.a, seriesId, CHANGED_DAY);
+    await worlds.edit(world, world.a, seriesId, { name: "Ours" });
+    await worlds.edit(world, world.a, changed.id, { name: "Our day", description: "Our notes" });
+    const [openedText, changedText] = (await Promise.all([opened.id, changed.id].map(propertiesOf))).map(detailsOf);
+
+    providers.googleRole = "reader";
+    const later = (day: string) =>
+      detailed("", "Theirs", { ...instanceOf(day), start: at(day, "11:00"), end: at(day, "11:30") });
+    providers.googleOthers = [series, exception, later(OPENED_DAY), later(CHANGED_DAY)];
+    await pass();
+
+    const days = await worlds.occurrencesOf(seriesId);
+    expect(days).toHaveLength(3);
+    const seriesText = detailsOf(await propertiesOf(seriesId));
+    expect(seriesText).toMatchObject({ name: "Ours", place: "Place of Weekly" });
+    const created = days.find(({ id }) => id !== opened.id && id !== changed.id);
+    expect(detailsOf(created?.properties ?? {})).toEqual(seriesText);
+    expect(created?.properties).toMatchObject({ date: EXCEPTION_DAY, timeFrom: "10:00" });
+    // Its stored version has the series' details at the provider, not the space's title.
+    expect(await snapshotIn(world.a, instanceOf(EXCEPTION_DAY).id)).toMatchObject({
+      fields: { ...seriesText, name: "Weekly" },
+      detailsHidden: true,
+    });
+    expect(await propertiesOf(opened.id)).toMatchObject({ ...openedText, timeFrom: "11:00", timeTo: "11:30" });
+    // The change that waits is merged with the exception by its push.
+    expect(detailsOf(await propertiesOf(changed.id))).toEqual(changedText);
+    expect(changedText).toMatchObject({ name: "Our day", description: "Our notes" });
+  });
+
+  it("gives a new exception of a hidden personal series its text here, and leaves the item a day already has its own", async () => {
+    providers.googleOthers = [series];
+    const pass = await account(world.a);
+    const seriesId = await personalIdIn(world.a.tenantId, SERIES);
+    const eventsDatabaseId = await databaseId(world.a.tenantId, EVENTS_MODULE_ID);
+    const edit = (itemId: string, propertiesPatch: Properties) =>
+      runInTenant(world.a.tenantId, () =>
+        chokePoint.updateItem(
+          { databaseId: eventsDatabaseId, itemId, propertiesPatch },
+          world.a.userId,
+          world.a.userId,
+          USER_WRITER,
+        ),
+      );
+    const { eventId: openedId } = await inTenant(world.a.tenantId, (client) =>
+      ensureEventPage(client, `${seriesId}@${OPENED_DAY}`, { writer: USER_WRITER, actingUserId: world.a.userId }),
+    );
+    await edit(seriesId, { name: "Ours" });
+    const openedText = detailsOf(await propertiesOf(openedId));
+    expect(openedText).toMatchObject({ name: "Ours" });
+
+    providers.googleRole = "reader";
+    const later = { start: at(OPENED_DAY, "11:00"), end: at(OPENED_DAY, "11:30") };
+    providers.googleOthers = [series, exception, detailed("", "Theirs", { ...instanceOf(OPENED_DAY), ...later })];
+    await pass();
+
+    expect(await propertiesOf(openedId)).toMatchObject({ ...openedText, timeFrom: "11:00", timeTo: "11:30" });
+    const [created, ...others] = (await worlds.occurrencesOf(seriesId)).filter(({ id }) => id !== openedId);
+    expect(others).toEqual([]);
+    const seriesText = detailsOf(await propertiesOf(seriesId));
+    expect(seriesText).toMatchObject({ name: "Ours", place: "Place of Weekly" });
+    expect(created?.properties).toMatchObject({ ...seriesText, date: EXCEPTION_DAY, timeFrom: "10:00" });
+    expect(await snapshotIn(world.a, instanceOf(EXCEPTION_DAY).id)).toMatchObject({
+      fields: { ...seriesText, name: "Weekly" },
+      detailsHidden: true,
+    });
+  });
+
+  it("comes without a title when it is seen for the first time, and gets one once its details are seen", async () => {
+    providers.googleRole = "reader";
+    const pass = await account(world.a);
+    const id = await personalIdIn(world.a.tenantId, "google-dentist");
+    expect(detailsOf(await propertiesOf(id))).toEqual({ name: null, place: null, description: null, url: null });
+    expect(await propertiesOf(id)).toMatchObject({ date: "2026-11-25", timeFrom: "10:00" });
+
+    providers.changeGoogleRole("writer");
+    await pass();
+    expect(await propertiesOf(id)).toMatchObject({ name: "Dentist", place: "Clinic" });
+  });
+
+  it.each([
+    { canViewPrivateItems: false, kept: true },
+    { canViewPrivateItems: true, kept: false },
+  ])(
+    "keeps the details of a private Microsoft event: $kept when canViewPrivateItems is $canViewPrivateItems",
+    async ({ canViewPrivateItems, kept }) => {
+      const pass = await account(world.a, "graph");
+      const eventId = await attachOf(world.a, "graph-review");
+      const before = await propertiesOf(eventId);
+      expect(before).toMatchObject({ name: "Review", place: "Room 4", timeTo: "15:30" });
+
+      providers.canViewPrivateItems = canViewPrivateItems;
+      providers.changeAtProvider("graph", {
+        subject: "Renamed",
+        location: { displayName: "Room 9" },
+        end: { dateTime: "2026-11-24T14:45:00.0000000", timeZone: "UTC" },
+      });
+      await pass();
+
+      const after = await propertiesOf(eventId);
+      expect(after).toMatchObject({ timeTo: "15:45", description: before.description });
+      expect([after.name, after.place]).toEqual(kept ? ["Review", "Room 4"] : ["Renamed", "Room 9"]);
+    },
+  );
+
+  it.each(["google", "graph"] as const)(
+    "takes no excluded day from a hidden series without its rule, and gives the space's back to no later answer: %s",
+    async (name) => {
+      const START = "2026-11-25T09:00";
+      const icalUid = "team@provider.example";
+      const seriesId = await worlds.attachRemote(
+        world,
+        world.a,
+        weekly("weekly", { date: "2026-11-18", exceptionDates: [START] }, { icalUid }),
+      );
+      const isGoogle = name === "google";
+      const cancelledDay = { id: "team-1125", originalStart: "2026-11-25T08:00:00Z", isCancelled: true };
+      const day = { dateTime: "2026-11-25T08:00:00.0000000", timeZone: "UTC" };
+      const instance = { ...cancelledDay, type: "occurrence", seriesMasterId: "graph-review", start: day, end: day };
+      providers.googleRole = "writerWithoutPrivateAccess";
+      providers.canViewPrivateItems = false;
+      const team = { ...series, start: at("2026-11-18", "09:00"), end: at("2026-11-18", "09:30"), iCalUID: icalUid };
+      providers.googleOthers = [team, { ...cancelled, originalStartTime: at("2026-11-25", "09:00") }];
+      providers.changeAtProvider("graph", {
+        type: "seriesMaster",
+        iCalUId: icalUid,
+        start: { dateTime: "2026-11-18T08:00:00.0000000", timeZone: "UTC" },
+        end: { dateTime: "2026-11-18T08:30:00.0000000", timeZone: "UTC" },
+      });
+      providers.graphInstances = [instance];
+      const pass = await account(world.b, name);
+      await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      expect(await worlds.bindings(world, seriesId)).toMatchObject([
+        { who: "a", state: "ended" },
+        { who: "b", role: "sourceOfTruth", state: "active" },
+      ]);
+      expect(await snapshotIn(world.b, isGoogle ? SERIES : "graph-review")).toMatchObject({
+        fields: { recurrenceRule: null, exceptionDates: null },
+        detailsHidden: true,
+      });
+
+      providers.googleOthers = [{ ...team, etag: '"later"' }];
+      providers.changeAtProvider("graph", {});
+      providers.graphInstances = [{ ...instance, isCancelled: false }];
+      await pass();
+
+      expect(await propertiesOf(seriesId)).toMatchObject({
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+        exceptionDates: [START],
+      });
+    },
+  );
+
+  describe.each([{ of: "a space Event" }, { of: "a personal Event" }])("of $of", ({ of }) => {
+    /** The member's item of the remote event: the space Event of their calendar, or their personal one. */
+    async function itemOf(event: ReturnType<typeof remoteEvent>, others: ReturnType<typeof remoteEvent>[] = []) {
+      if (of === "a space Event") return worlds.attachRemote(world, world.a, event, { others });
+      for (const listed of [event, ...others]) world.a.fake.putEvent("work", listed);
+      await worlds.pass(world.a);
+      return personalIdIn(world.a.tenantId, event.remoteId);
+    }
+
+    it("keeps the participants, the account's answer and the UID in the stored version, and takes the alert", async () => {
+      const person = (name: string) => ({ email: `${name}@example.test`, name, role: null, status: "ACCEPTED" });
+      const known = {
+        organizer: person("olga"),
+        attendees: [person("me")],
+        selfStatus: "accepted",
+        guestsCanInviteOthers: false,
+        icalUid: "lunch@provider.example",
+      };
+      await itemOf(lunch({ alertMinutes: 15 }));
+      world.a.fake.putEvent("work", lunch({ alertMinutes: 15 }, { ...known, etag: '"known"' }));
+      await worlds.pass(world.a);
+
+      world.a.fake.putEvent("work", {
+        ...hiddenEvent(lunch({ alertMinutes: 5 })),
+        selfStatus: null,
+        guestsCanInviteOthers: null,
+        icalUid: null,
+        sequence: 4,
+      });
+      await worlds.pass(world.a);
+
+      const stored = await snapshotIn(world.a, "lunch");
+      expect(stored).toMatchObject({ ...known, sequence: 4, fields: { name: "Lunch", alertMinutes: 5 } });
+      expect(stored).not.toHaveProperty("detailsHidden");
+    });
+
+    it.each([
+      {
+        what: "takes the rule and the excluded days an answer names",
+        changed: { recurrenceRule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=WE", exceptionDates: ["2026-12-30T09:00"] },
+        expected: { recurrenceRule: "FREQ=WEEKLY;INTERVAL=2;BYDAY=WE", exceptionDates: ["2026-12-30T09:00"] },
+      },
+      {
+        what: "keeps them at the new start an answer without a rule gives",
+        changed: { timeFrom: "11:00", timeTo: "11:30" },
+        expected: { recurrenceRule: "FREQ=WEEKLY;BYDAY=WE", exceptionDates: ["2026-12-16T11:00"] },
+      },
+    ])("$what", async ({ changed, expected }) => {
+      const seriesId = await itemOf(weekly("weekly", { exceptionDates: ["2026-12-16T09:00"] }));
+
+      const hidden = hiddenEvent(weekly("weekly", changed));
+      world.a.fake.putEvent("work", { ...hidden, fields: { ...hidden.fields, ...changed } });
+      await worlds.pass(world.a);
+
+      expect(await propertiesOf(seriesId)).toMatchObject({ name: "Weekly", place: "Room A", ...expected });
+    });
+
+    it.each([{ listed: true }, { listed: false }])(
+      "finds an exception set back to its series by the rule it knows, series listed with it: $listed",
+      async ({ listed }) => {
+        const DAY = "2026-12-09";
+        const event = weekly("weekly");
+        const seriesId = await itemOf(event, [exceptionOf("weekly", DAY)]);
+        const [day] = await worlds.occurrencesOf(seriesId);
+        if (day === undefined) throw new Error("The series has no exception");
+        expect(day.properties).toMatchObject({ timeFrom: "10:00" });
+        world.a.fake.putEvent("work", hiddenEvent(event));
+        if (!listed) await worlds.pass(world.a);
+
+        world.a.fake.deleteEvent("work", `weekly-${DAY}`);
+        await worlds.pass(world.a);
+
+        const { deleted, properties } = await worlds.stored(day.id);
+        expect({ deleted, cancelled: properties.cancelled ?? null, timeFrom: properties.timeFrom }).toEqual({
+          deleted: false,
+          cancelled: null,
+          timeFrom: "09:00",
+        });
+      },
+    );
   });
 });
