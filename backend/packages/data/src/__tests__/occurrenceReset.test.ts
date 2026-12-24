@@ -579,10 +579,36 @@ const DAYS_LOST = [
   { what: "is a single Event", fields: { recurrenceRule: null } },
 ];
 
+/** Which of `DAY` and `NEXT_DAY` the calendar shows as taking place: to `a` for a personal series, to `b` for a space's. */
+async function shownDaysOf(kind: Kind, { world }: FollowStage): Promise<string[]> {
+  const { a, b } = world;
+  const days =
+    kind === "space"
+      ? (await worlds.timeline(world, b, DAY, NEXT_DAY))
+          .filter((entry) => entry.status !== "cancelled")
+          .map((entry) => entry.date)
+      : (await worlds.personalDays(a, DAY, NEXT_DAY)).map((entry) => entry.slice(0, DAY.length));
+  return days.filter((day) => [DAY, NEXT_DAY].includes(day));
+}
+
+describe.each<Kind>(["personal", "space"])("the days of a %s series nobody opened", (kind) => {
+  it.each(DAYS_LOST)("are gone once it $what, with no item stored for them", async ({ fields }) => {
+    const stage = await followStageOf(kind);
+    expect(await shownDaysOf(kind, stage)).toEqual([DAY, NEXT_DAY]);
+
+    stage.world.a.fake.putEvent("work", running(fields));
+    await worlds.pass(stage.world.a);
+
+    expect(await shownDaysOf(kind, stage)).toEqual([]);
+    expect(await worlds.occurrencesOf(stage.seriesId)).toEqual([]);
+    expect(await toldOf(stage)).toEqual([]);
+  });
+});
+
 describe.each<Kind>(["personal", "space"])("the opened days of a %s series", (kind) => {
   it.each(DAYS_LOST)("follow it out once it $what, but for a past one", async ({ fields }) => {
     const stage = await followStageOf(kind);
-    const { a, b } = stage.world;
+    const { a } = stage.world;
     const [past, day, next] = [await stage.open(PAST_DAY), await stage.open(DAY), await stage.open(NEXT_DAY)];
     await runInTenant(kind === "space" ? stage.world.space : a.tenantId, () =>
       writePageTextBlocks(pool, past, ["What was said"]),
@@ -599,15 +625,7 @@ describe.each<Kind>(["personal", "space"])("the opened days of a %s series", (ki
     expect(await worlds.stored(past)).toMatchObject({ id: pastItem.id, deleted: false });
     expect((await worlds.stored(past)).properties.cancelled ?? null).toBeNull();
     expect(await pagesOf(past)).toEqual(pastPages);
-    const shownDays =
-      kind === "space"
-        ? (await worlds.timeline(stage.world, b, DAY, NEXT_DAY))
-            .filter((entry) => entry.status !== "cancelled" && [DAY, NEXT_DAY].includes(entry.date))
-            .map((entry) => entry.date)
-        : (await worlds.personalDays(a, DAY, NEXT_DAY)).filter((entry) =>
-            [DAY, NEXT_DAY].includes(entry.slice(0, DAY.length)),
-          );
-    expect(shownDays).toEqual([]);
+    expect(await shownDaysOf(kind, stage)).toEqual([]);
     expect(await toldOf(stage)).toEqual([]);
     const settled = [await worlds.stored(past), await worlds.stored(day), await worlds.stored(next)];
     await worlds.forgetCursors(a);
