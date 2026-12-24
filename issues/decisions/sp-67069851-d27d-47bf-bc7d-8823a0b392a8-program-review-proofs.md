@@ -1,8 +1,8 @@
 # Proofs of the program review (sp-67069851-d27d-47bf-bc7d-8823a0b392a8)
 
 The temporary tests behind three findings of the program review. They ran on 2026-12-24 at `43fb64026` with the branch of
-sp-365b935d-d77d-4987-a797-f7148b433a72 (`271eda6e0`) merged in, with `vitest.integration.config.ts` from
-`backend/packages/data/src/__tests__/`. None is part of a test suite. Each states what the code did, and a comment says what it
+sp-365b935d-d77d-4987-a797-f7148b433a72 (`271eda6e0`) merged in, as temporary files in
+`backend/packages/data/src/__tests__/`, run with `backend/vitest.integration.config.ts`. None is part of a test suite. Each states what the code did, and a comment says what it
 should do, so a fix turns the marked expectations around. An implementer takes over the setup and the cases, not the file.
 
 | Section | Issue | Result | With the repair tried in a copy |
