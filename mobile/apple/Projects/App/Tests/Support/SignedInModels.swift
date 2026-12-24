@@ -40,6 +40,9 @@ final class SignedInModels: ScreenModelFactory {
     /// When set, every item screen not scripted by its id is this scripted model, so that a test decides what the
     /// item raises.
     var scriptedItem: ScriptedItemScreenModel?
+    /// When set, the Podrobnosti of the person's own items are this scripted model, so that a test decides what they
+    /// raise.
+    var scriptedItemDetails: ScriptedItemDetailsScreenModel?
     /// When set, every new item sheet is this scripted model, so that a test decides which calendars it offers.
     var scriptedNewItem: ScriptedNewItemScreenModel?
     /// When set, the scene's undo model is this scripted one, so that a test decides what fails to be taken back.
@@ -111,7 +114,7 @@ final class SignedInModels: ScreenModelFactory {
 
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
         ownContentModels.append("details")
-        return real.makeItemDetails(kind: kind, itemId: itemId)
+        return scriptedItemDetails ?? real.makeItemDetails(kind: kind, itemId: itemId)
     }
 
     func makeInviteePicker(invitesByMail: Bool) -> any InviteePickerScreenModel {

@@ -93,9 +93,6 @@ struct ItemDetailsScreen<Principal: View>: View {
                 .navigationDestination(for: ItemDetailsPage.self) { page in pageView(page) }
                 .noteFormatBar(descriptionFocus)
         }
-        .onChange(of: viewModel.deleted) { _, deleted in
-            if deleted { dismiss() }
-        }
         .alert(
             Text("tasks.notice.title", bundle: .module),
             isPresented: noticeShown,
@@ -130,7 +127,7 @@ struct ItemDetailsScreen<Principal: View>: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(TasksIdentifiers.detailsScreen)
         .environment(\.spaceControls, controls)
-        .task { await viewModel.observe() }
+        .observing(leavingWhen: viewModel.deleted) { await viewModel.observe() }
     }
 }
 

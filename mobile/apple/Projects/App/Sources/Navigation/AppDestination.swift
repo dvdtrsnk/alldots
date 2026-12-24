@@ -97,7 +97,8 @@ extension AppDestination {
 extension AppDestination {
 
     /// The shared space the destination belongs to, or nil for a screen of the person's own data alone. The list of the
-    /// mail linked to a project of a space belongs to that space: it closes with the space's screens.
+    /// mail linked to a project of a space belongs to that space. When the person loses the space, a stack that holds
+    /// one of its destinations closes once one is in front (`NavigationContext.closeLostSpaces()`).
     var space: String? {
         switch self {
         case .space(let spaceId, _, _): spaceId

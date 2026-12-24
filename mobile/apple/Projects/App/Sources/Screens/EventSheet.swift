@@ -10,9 +10,11 @@ import TasksFeature
 /// between an event and a task. It opens on the page its target names. Each page is made the first time it is shown
 /// and stays as it was while the other one is in front. The page has its own stack: while the sheet shows it, the
 /// stack covers the one of the tab the sheet was presented over, so a transcript or the notes the page opens are
-/// pushed inside the sheet. The sheet of an event of a shared space has both pages in the space, and its page has no
-/// people, invitations or attendance; when the server refuses the member that page, the sheet shows its Podrobnosti
-/// alone.
+/// pushed inside the sheet, and the stack tells its pages what covers them as the stack of a tab does; while it shows
+/// something in front of the Podrobnosti, they count as covered and do not close the sheet for an event that is gone.
+/// The sheet of an event of a shared space has both pages in the space,
+/// and its page has no people, invitations or attendance; when the server refuses the member that page, the sheet shows
+/// its Podrobnosti alone.
 struct EventSheet: View {
 
     // MARK: - Dependencies
@@ -28,6 +30,9 @@ struct EventSheet: View {
     @State private var made: Set<EventSheetPage>
     /// The navigator of the page's own stack, once the page has been shown.
     @State private var pageNavigator: Navigator?
+    /// What the page's own stack holds over the page, once it told: its screens show only while the page is in front,
+    /// its sheet shows over both pages.
+    @State private var depth: StackDepth?
     /// Whether the server refused the member the page of the event, which leaves the sheet with its Podrobnosti.
     @State private var pageRefused = false
 
@@ -43,8 +48,16 @@ struct EventSheet: View {
     // MARK: - Body
     var body: some View {
         ZStack {
-            if made.contains(.details) { layer(.details) { details } }
+            if made.contains(.details) { layer(.details) { details.environment(\.isCovered, areDetailsCovered) } }
             if made.contains(.page) && !pageRefused { layer(.page) { eventPage } }
+        }
+        // Not on the page's root, because the stack still shows sheets once the server refused the page.
+        .onStackChange(of: pageNavigator) {
+            depth = pageNavigator.map(StackDepth.init)
+            composition.navigation.closeLostSpaces()
+        }
+        .onChange(of: page) {
+            if let pageNavigator { composition.navigation.showPages(page == .page, of: pageNavigator, in: tab) }
         }
         .onDisappear {
             if let pageNavigator { composition.navigation.uncover(tab, from: pageNavigator) }
@@ -54,6 +67,11 @@ struct EventSheet: View {
 
 // MARK: - Subviews
 private extension EventSheet {
+
+    /// Whether the page's own stack shows something in front of the Podrobnosti.
+    var areDetailsCovered: Bool {
+        depth?.hasSheet == true || (page == .page && (depth?.count ?? 0) > 0)
+    }
 
     /// The switch between the two pages, which the sheet whose page was refused has no use for; the page switched to
     /// is made when it is first shown.
@@ -114,8 +132,10 @@ private extension EventSheet {
                 .onAppear {
                     pageNavigator = navigator
                     composition.navigation.cover(tab, with: navigator)
+                    composition.navigation.showPages(page == .page, of: navigator, in: tab)
                 }
         }
+        .environment(\.stackDepth, depth)
     }
 
     /// The event's page, whose routes go onto the stack of `tab`, which the page's own stack covers. The page of an

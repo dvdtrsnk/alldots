@@ -196,7 +196,7 @@ private extension AppScene {
     static func destinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
         destinationContent(destination, composition: composition)
             .sempSheetBubble(composition, enabled: destination.presentsAsSheet)
-            .coveredByLaterScreens()
+            .coveredByLaterScreens(waitsForSheets: destination.space != nil)
     }
 
     @ViewBuilder

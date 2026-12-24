@@ -74,7 +74,7 @@ import kotlinx.coroutines.flow.merge
  * the Inbox, the chat with Semp, the journal, sleep and habits) is not sent from here; [HomeSDK.space] hands it out.
  *
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
- * the space's screens end on it.
+ * the app closes the space's screens on it, those under a screen or a sheet of something else once that is gone.
  */
 @Suppress("LongParameterList") // The composition root hands over each part a space shares with the window.
 class SpaceContentSDK internal constructor(
