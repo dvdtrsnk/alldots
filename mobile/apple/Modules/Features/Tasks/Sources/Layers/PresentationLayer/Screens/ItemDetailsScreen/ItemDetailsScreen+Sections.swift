@@ -340,12 +340,13 @@ extension ItemDetailsScreen {
         .labelsHidden()
     }
 
-    /// The native compact time picker of the start or the end; an end without a value starts at the start.
+    /// The native compact time picker of the start or the end; an end without a value starts at the start, and 24:00,
+    /// the end of a day, reads as midnight.
     func timePicker(_ target: TimeField) -> some View {
         let value = (target == .start ? state.timeFrom : state.timeTo) ?? state.timeFrom ?? Self.defaultTime
         return DatePicker(
             selection: Binding(
-                get: { ClockTime.date(from: value) ?? .now },
+                get: { ClockTime.date(from: value == "24:00" ? "00:00" : value) ?? .now },
                 set: { time in
                     let text = ClockTime.string(from: time)
                     viewModel.send(target == .start ? .setTimeFrom(text) : .setTimeTo(text))

@@ -1091,9 +1091,9 @@ space's recordings router open their sheets in the space. The Podrobnosti sheet 
 writes the space's clock, wherever it was opened from, and that of a personal one the clock of the person's zone. An
 event of another zone (its `timeZone`) is stored on that zone's clock: `HttpItemRepository` converts its days and times
 to the tenant's zone, which it asks the schema for (`EventClock`), and the server converts an edit back. While an edit
-of them waits in the queue, `QueuedWriteProjection` stores it in the kept event as the server will.
-`ItemDetailsState.timezone` names the space's zone unless the person's is known to be the same, and the Apple sheet
-then says "Times are in <zone>" under the schedule of an item with a start time.
+of them waits in the queue, `QueuedWriteProjection` shows it in the kept event, in the event's zone as the server will
+store it. `ItemDetailsState.timezone` names the space's zone unless the person's is known to be the same, and the Apple
+sheet then says "Times are in <zone>" under the schedule of an item with a start time.
 
 The page of a project's agent (`SempProjectAgentViewModel`) and the page of a run (`SempRunViewModel`) work over the
 person's own tenant and over a space; `SpaceContentSDK.projectAgentViewModel` and `runViewModel` build them over the
