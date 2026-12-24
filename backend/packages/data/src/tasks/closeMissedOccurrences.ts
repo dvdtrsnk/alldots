@@ -15,7 +15,7 @@ import { getTaskRecurrenceBySeriesId, moveTaskRecurrenceToItem } from "./taskRec
  * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
  * stay virtual. A series that has ended leaves its last occurrence open. A created occurrence takes the assignees of the
  * series' current task and, in a space, every member's own values of it, whichever occurrence is closed. The series moves
- * to the created occurrence unless its current task stands on a date after `today`.
+ * to the created occurrence unless its current task is the occurrence of a date after `today`.
  */
 export async function closeMissedOccurrence(
   client: PoolClient,

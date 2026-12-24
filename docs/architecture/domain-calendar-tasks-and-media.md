@@ -152,9 +152,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   that the member has not set on the new one are copied to it, in the transaction of the move. An occurrence that is
   created while the series stays where it is, by the materialize route or by a rollover that leaves the series on a later
   task, gets every member's values of the current task in the transaction that creates it, `timelineVisibility`
-  included: a read takes a stored Task's values from the Task alone. A value a stored
-  occurrence has does not follow a later change of the current task, and it is the series' value once the series moves
-  onto that occurrence. A personal tenant keeps personal values as ordinary values of the template and the occurrences.
+  included: a read takes a stored Task's values from the Task alone. When a member changes own values of the current
+  task, every live stored occurrence of the series that is `notDone` and where the member's value was still the old one
+  takes the new one in the same transaction (`seriesTaskFollowPersonalWriteHook`); another value the member set on the
+  occurrence itself stays. The hook locks the occurrences in id order, then the `task_recurrence` row, and reads the
+  occurrences again under it. A personal tenant keeps personal values as ordinary values of the template and the
+  occurrences.
 - In a space an occurrence of a Tasks series that is created (by the advance, the nightly rollover or the materialize
   route) takes those `assignees` of the series' current task (`task_recurrence.item_id`; in the advance the closed task)
   who are still `active` members, or none (`tasks/carriedAssignees.ts`). The template does not hold them. The memberships

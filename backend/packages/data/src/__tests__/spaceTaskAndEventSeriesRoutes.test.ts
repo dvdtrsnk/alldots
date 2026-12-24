@@ -1,13 +1,14 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { lockItemById } from "../chokePoint/itemsStore.js";
 import { withTransaction } from "../db/pool.js";
 import { createDuplicateCalendarItemRouteHandler } from "../calendar/duplicateCalendarItemRouteHandler.js";
 import { createMaterializeEventOccurrenceRouteHandler } from "../calendar/eventOccurrenceRouteHandlers.js";
@@ -34,8 +35,10 @@ import {
   createTaskRecurrenceSetRouteHandler,
   createTaskRecurrenceSkipRouteHandler,
 } from "../tasks/taskRecurrenceRoutes.js";
+import { getTaskRecurrenceBySeriesId } from "../tasks/taskRecurrenceStore.js";
 import { createTaskSeriesPatchRouteHandler } from "../tasks/taskSeriesRoutes.js";
 import { readTrail, timeForDay } from "../tasks/taskTrail.js";
+import { countBackendsWaitingForLock } from "../testSupport/lockWaits.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -253,6 +256,37 @@ const rollOver = (space: Space, itemId: string, today: string) =>
   inScope(space, null, () =>
     withTransaction(pool, (client) => closeMissedOccurrence(client, space.tasksDatabaseId, itemId, today)),
   );
+
+/** Holds what `hold` locks until every contender, started one after another, waits for a lock; then lets all finish. */
+async function whileHolding(
+  space: Space,
+  hold: (client: PoolClient) => Promise<unknown>,
+  contenders: readonly (() => Promise<unknown>)[],
+): Promise<void> {
+  const held = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const holder = inScope(space, null, () =>
+    withTransaction(pool, async (client) => {
+      await hold(client);
+      held.resolve();
+      await released.promise;
+    }),
+  );
+  await Promise.race([held.promise, holder]);
+  const running: Promise<unknown>[] = [];
+  try {
+    for (const contender of contenders) {
+      running.push(contender());
+      await vi.waitFor(async () => expect(await countBackendsWaitingForLock(adminPool)).toBe(running.length), {
+        timeout: 20_000,
+      });
+    }
+  } finally {
+    released.resolve();
+    await Promise.allSettled([holder, ...running]);
+  }
+  await Promise.all([holder, ...running]);
+}
 
 const timelineSchema = z.object({ items: z.array(z.looseObject({ kind: z.string() })) });
 
@@ -564,9 +598,7 @@ describe("a series that moves to another task in a space", () => {
     await setPersonal(editor, id, { notifications: true });
     await setPersonal(viewer, id, { alarm: true });
 
-    await inScope(space, null, () =>
-      withTransaction(pool, (client) => closeMissedOccurrence(client, space.tasksDatabaseId, id, "2026-12-10")),
-    );
+    await rollOver(space, id, "2026-12-10");
 
     const next = await openOccurrenceId(space, seriesId);
     expect(next).not.toBe(id);
@@ -637,9 +669,9 @@ describe("an occurrence stored while the series stays on another task in a space
   });
 
   it.each([
-    ["missed", (space: Space, id: string) => rollOver(space, id, "2026-12-08")],
-    ["done", (space: Space, id: string) => complete(asMember(space, space.editor), id)],
-  ] as const)("keeps the values after the occurrence before it is %s", async (status, close) => {
+    ["missed", (space: Space, id: string) => rollOver(space, id, "2026-12-08"), false],
+    ["done", (space: Space, id: string) => complete(asMember(space, space.editor), id), true],
+  ] as const)("keeps the values after the occurrence before it is %s", async (status, close, moves) => {
     const space = await newSpace();
     const { id, seriesId } = await seriesWithValues(space);
     const { item } = await materialize(asMember(space, space.editor), seriesId, "2026-12-08", { timeFrom: "10:00" });
@@ -647,6 +679,7 @@ describe("an occurrence stored while the series stays on another task in a space
     await close(space, id);
 
     expect(await storedProperties(id)).toMatchObject({ status });
+    expect(await currentTaskId(seriesId)).toBe(moves ? item.id : id);
     await expectMembersValues(space, item.id);
   });
 
@@ -657,7 +690,6 @@ describe("an occurrence stored while the series stays on another task in a space
     const { id, seriesId } = await seriesWithValues(space);
     const { item } = await materialize(editor, seriesId, "2026-12-09");
     await setPersonal(viewer, item.id, { alarm: false, privateNote: null });
-    await setPersonal(editor, id, { privateNote: "changed later" });
 
     const again = await materialize(editor, seriesId, "2026-12-09", { timeFrom: "10:00" });
 
@@ -693,6 +725,109 @@ describe("an occurrence stored while the series stays on another task in a space
     const created = await openOccurrenceId(space, seriesId);
     expect(await storedProperties(created)).toMatchObject({ occurrenceDate: "2026-12-09", date: "2026-12-09" });
     await expectMembersValues(space, created);
+  });
+});
+
+describe("a member's change of their values of a series' task in a space", () => {
+  const BEFORE = { notifications: true, alarm: true, timelineVisibility: "shown", privateNote: "before" };
+  const AFTER = { notifications: false, alarm: null, timelineVisibility: "hidden", privateNote: "after" };
+
+  it("reaches a day stored before it, and holds for the rest of the series once that day is the current one", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const viewer = asMember(space, space.viewer);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    await setPersonal(viewer, id, BEFORE);
+    await setPersonal(editor, id, BEFORE);
+    const { item } = await materialize(editor, seriesId, "2026-12-08", { timeFrom: "10:00" });
+
+    await setPersonal(viewer, id, AFTER);
+
+    const { alarm: _cleared, ...changed } = AFTER;
+    const expectChanged = async (taskId: string) => {
+      const viewed = await readTask(viewer, taskId);
+      expect(viewed).toMatchObject(changed);
+      expect(viewed).not.toHaveProperty("alarm");
+      expect(await readTask(editor, taskId)).toMatchObject(BEFORE);
+    };
+    await expectChanged(item.id);
+    await complete(editor, id);
+    expect(await currentTaskId(seriesId)).toBe(item.id);
+    await expectChanged(item.id);
+    expect(await tasksOfDay(viewer, "2026-12-11")).toEqual([]);
+    expect(await tasksOfDay(editor, "2026-12-11")).toMatchObject([{ notifications: true, alarm: true }]);
+    await complete(editor, item.id);
+    await expectChanged(await currentTaskId(seriesId));
+  });
+
+  it("leaves a day where the member set another value, a closed day and the days of another series", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    const other = await startSeries(editor, { name: "Read", date: "2026-12-07" });
+    for (const task of [id, other.id]) await setPersonal(editor, task, { notifications: true, privateNote: "before" });
+    const own = (await materialize(editor, seriesId, "2026-12-09")).item.id;
+    await setPersonal(editor, own, { privateNote: "of this day" });
+    const closed = (await materialize(editor, seriesId, "2026-12-10", { status: "done" })).item.id;
+    const elsewhere = (await materialize(editor, other.seriesId, "2026-12-09")).item.id;
+
+    await setPersonal(editor, id, { notifications: false, privateNote: "after" });
+
+    expect(await readTask(editor, own)).toMatchObject({ notifications: false, privateNote: "of this day" });
+    for (const task of [closed, elsewhere, other.id]) {
+      expect(await readTask(editor, task)).toMatchObject({ notifications: true, privateNote: "before" });
+    }
+  });
+
+  it("stays on the one day when the member changes a stored occurrence that is not the series' current task", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    await setPersonal(editor, id, { notifications: true });
+    const [first, second] = [
+      (await materialize(editor, seriesId, "2026-12-09")).item.id,
+      (await materialize(editor, seriesId, "2026-12-10")).item.id,
+    ];
+
+    await setPersonal(editor, first, { notifications: false });
+
+    expect(await readTask(editor, first)).toMatchObject({ notifications: false });
+    for (const task of [id, second]) expect(await readTask(editor, task)).toMatchObject({ notifications: true });
+  });
+
+  it("reaches a day that is being stored while the member writes", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const viewer = asMember(space, space.viewer);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    await setPersonal(viewer, id, { privateNote: "before" });
+
+    let stored = "";
+    // The route waits for the series row first, then the member's write.
+    await whileHolding(space, (client) => getTaskRecurrenceBySeriesId(client, seriesId, true), [
+      async () => {
+        stored = (await materialize(editor, seriesId, "2026-12-09")).item.id;
+      },
+      () => setPersonal(viewer, id, { privateNote: "after" }),
+    ]);
+
+    expect(await readTask(viewer, stored)).toMatchObject({ privateNote: "after" });
+  });
+
+  it("goes through for two members who write at once", async () => {
+    const space = await newSpace();
+    const editor = asMember(space, space.editor);
+    const viewer = asMember(space, space.viewer);
+    const { id, seriesId } = await startSeries(editor, { name: "Stretch", date: "2026-12-07" });
+    const { item } = await materialize(editor, seriesId, "2026-12-09");
+
+    await whileHolding(space, (client) => lockItemById(client, space.tasksDatabaseId, item.id), [
+      () => setPersonal(editor, id, { privateNote: "editor's" }),
+      () => setPersonal(viewer, id, { privateNote: "viewer's" }),
+    ]);
+
+    expect(await readTask(editor, item.id)).toMatchObject({ privateNote: "editor's" });
+    expect(await readTask(viewer, item.id)).toMatchObject({ privateNote: "viewer's" });
   });
 });
 
