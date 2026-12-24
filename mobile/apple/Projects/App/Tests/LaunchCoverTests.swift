@@ -137,6 +137,29 @@ final class LaunchCoverTests: XCTestCase {
         }
     }
 
+    /// Signing out while the dot is on its way leaves the wordmark's dot ready for the next sign-in.
+    @MainActor
+    func testTheDotGoesAgainAfterSigningOutOnItsWay() async throws {
+        let dock = SempDock()
+        let session = ScriptedSessionScreenModel(state: .signedOut)
+        let button = SempButtonProbe()
+        let window = try SceneWindow()
+        defer { window.close() }
+        try await window.show(signIn(session, button: button).modifier(SignInDot(dock: dock)))
+        Self.layOutTabBar(of: dock)
+        session.publish(.signedIn(Self.user))
+        try await eventually { !button.seen.awaited.isEmpty }
+        session.publish(.signedOut)
+        // Longer than the way the dot would have had left.
+        try await Task.sleep(for: .seconds(LaunchTimeline.flight + LaunchTimeline.landing))
+        XCTAssertTrue(dock.stepsAside, "The bubble must wait for the dot of the next sign-in")
+        button.seen.awaited = []
+
+        session.publish(.signedIn(Self.user))
+        try await eventually { !dock.stepsAside }
+        XCTAssertEqual(button.seen.awaited, [true, false], "The button must be empty until the dot is there")
+    }
+
     /// A session that was there from the start has no wordmark whose dot could go anywhere.
     @MainActor
     func testSempsButtonWaitsForNothingWithoutASignInScreen() async throws {

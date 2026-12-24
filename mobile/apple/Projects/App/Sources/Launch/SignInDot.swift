@@ -95,6 +95,7 @@ private extension SignInDot {
             try? await Task.sleep(for: .seconds(LaunchTimeline.landing))
         }
         flight = nil
-        wordmarkDot = nil
+        // Signed out again on the way, the dot is that of the wordmark that has come back.
+        if !Task.isCancelled { wordmarkDot = nil }
     }
 }
