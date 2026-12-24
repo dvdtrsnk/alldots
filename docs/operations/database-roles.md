@@ -6,8 +6,8 @@ Issue #243. Two roles, created by the baseline migration `0001_baseline.sql`
 - **`alldots_data`** — full `SELECT`/`INSERT`/`UPDATE`/`DELETE` on the tables the generic
   choke-point (`backend/packages/data/src/chokePoint/*.ts`) writes inside its own
   transactions: `databases`, `properties`, `relation_definitions`, `items`, `item_relations`,
-  `views`, `view_items`, `idempotency_keys`, `rollup_dependencies`. It is also a member of
-  `alldots_side`, so it inherits full access to every module side table and the queue too —
+  `views`, `view_items`, `idempotency_keys`, `rollup_dependencies`, `member_property_values`. It is
+  also a member of `alldots_side`, so it inherits full access to every module side table and the queue too —
   necessary because the processes that host the choke-point (`alldots-api`,
   `alldots-transcribe` and `alldots-agents`) also perform their own side-table writes in the same
   connection pool (its own `process_heartbeats` row,
@@ -76,7 +76,8 @@ space, and the calendar sync workers keep using it through the side role. Its co
 `users`, `tenant_memberships`, `space_invitations`, `space_calendar_feeds`, `space_event_bindings`, `sessions`, `password_reset_tokens`, `email_change_tokens`, `login_attempts`, `user_external_identities`,
 `external_sign_in_states`, `external_sign_in_handoffs`, `external_sign_in_completions` and `tenants` make up the identity plane: they decide who a request is and
 which tenant it belongs to. Only `alldots-api` writes them (login, logout, session touch, first-account
-setup, password reset, email change, external sign-in). Four more tables turn a database
+setup, password reset, email change, external sign-in, spaces with their members, invitations and calendar feeds, the
+bindings of a space Event to its members' calendars, and the purge of accounts and spaces). Four more tables turn a database
 row into an actor the API accepts or into a delivery endpoint: `agent_runs`,
 `agent_run_mcp_credentials`, `approval_requests` and `push_subscriptions`. They are written only by
 `alldots_data` as well, so:

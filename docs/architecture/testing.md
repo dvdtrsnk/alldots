@@ -216,8 +216,10 @@ isolation case.
   `space_owner_cannot_leave`. A route that acts on the caller's own row alone answers whatever the space is: the merge
   proposals of an event leave out one whose space the caller is not in, and such a one can still be dismissed. No
   completeness check asks for the roles of a new personal route that names a space, so whoever adds one adds the case.
-- `tenantIsolationRealtime.test.ts` shows that a write in a space reaches no member's socket and no other tenant's, and
-  that a socket opens and updates no doc of a space. `tenantIsolationJobs.test.ts` runs the search, value link and
+- `tenantIsolationRealtime.test.ts` shows that a write in a space reaches the sockets of its members, a member's own
+  values only that member's, and nobody else's; that only members open its docs and a viewer's updates are not stored;
+  and that both end with the membership and the space, on an open socket too.
+  `tenantIsolationJobs.test.ts` runs the search, value link and
   heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and
   tenant zero as bystanders. It runs the pairing, reply and merge proposal jobs of the calendars with real work, a copy
   to pair, an answer to send and a look-alike to propose, once in the tenant the work belongs to and once in another; it

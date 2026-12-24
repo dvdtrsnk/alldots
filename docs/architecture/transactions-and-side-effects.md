@@ -85,9 +85,14 @@ concurrent writers are ordered. What may be written, and by whom, is in
   one flush (`mail/mailThreadChanges.ts`, see `domain-mail-and-inbox.md`, Thread list changes).
 - Blob bytes are deleted after commit, best-effort, for the storage keys the committed transaction
   returned; a failure leaves unreachable bytes but never undoes the commit. Bytes written before a transaction are
-  deleted when it fails, except when the error came from the `COMMIT` itself (`isCommitOutcomeUnknown`, `db/pool.ts`):
-  the transaction may be committed and its rows name them, so they stay, unreachable if it was not. The archive of a
-  tenant export is deleted either way.
+  deleted when it fails, except when it is unknown whether the `COMMIT` went through: the transaction may be committed
+  and its rows name them, so they stay, unreachable if it was not. An upload (`blobs/fileUploadStore.ts`), a saved mail
+  attachment (`mail/mailAttachmentSave.ts`) and the mail sync (`mail/mailSyncPass.ts`) ask `isCommitOutcomeUnknown`
+  (`db/pool.ts`). A library cover (`library/libraryMetadataJob.ts`, `library/libraryCoverCandidateRouteHandlers.ts`) and
+  the audio of a transcription (`transcriptionTask.ts` of `alldots-transcribe`) go by whether the transaction's body had
+  written the rows that name them: a failure after that is the commit's. The speech of a Semp message
+  (`sempSpeechHandler.ts`) is deleted only after another transaction found no row that names it, and stays when that
+  question fails too. The archive of a tenant export is deleted either way.
 
 ### Guards and idempotency
 
