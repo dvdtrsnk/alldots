@@ -16,7 +16,7 @@ public enum MacGlassRole: Sendable {
         switch self {
         case .control: .regular.interactive()
         case .bar: .regular.tint(MacColors.floating.opacity(0.55))
-        case .panel: .regular.tint(MacColors.floating.opacity(0.75))
+        case .panel: .regular.tint(MacColors.panelTint)
         case .sidebar: .regular.tint(MacColors.sidebar.opacity(0.65))
         }
     }
