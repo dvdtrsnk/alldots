@@ -4,6 +4,7 @@ import { createItemWithClient, rolloverTaskWithClient } from "../chokePoint/item
 import { getItemById, lockItemByIdNowait } from "../chokePoint/itemsStore.js";
 import { TASK_SERIES_WRITER } from "../chokePoint/writerKind.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, firstStartOnOrAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
@@ -13,7 +14,8 @@ import { getTaskRecurrenceBySeriesId, moveTaskRecurrenceToItem } from "./taskRec
  * Closes an open occurrence of an active series whose next date has arrived as `missed` and stores the series' latest
  * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
  * stay virtual. A series that has ended leaves its last occurrence open. A created occurrence takes the assignees of the
- * series' current task, whichever occurrence is closed.
+ * series' current task and, in a space, every member's own values of it, whichever occurrence is closed. The series moves
+ * to the created occurrence unless its current task stands on a date after `today`.
  */
 export async function closeMissedOccurrence(
   client: PoolClient,
@@ -136,5 +138,6 @@ export async function closeMissedOccurrence(
       writer: TASK_SERIES_WRITER,
     },
   );
-  if (!preserveFuture) await moveTaskRecurrenceToItem(client, properties.seriesId, created.id, series.itemId);
+  if (preserveFuture) await copyItemMemberValues(client, { fromItemId: series.itemId, toItemId: created.id });
+  else await moveTaskRecurrenceToItem(client, properties.seriesId, created.id, series.itemId);
 }

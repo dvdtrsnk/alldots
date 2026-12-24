@@ -145,11 +145,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - In a space a series keeps each member's personal values out of its template and its occurrences: the template of a
   Tasks series holds neither `notifications` nor `alarm`, no shared row of an occurrence holds a personal value (a
   materialized one, the next one of an advance, a nightly rollover and a duplicate alike), and a series edit naming a
-  personal property is refused with 400 `validation_failed`. A stored occurrence of an Event series gets every member's
-  own values instead (*Event series and occurrences*). When the series moves to another task
-  (`moveTaskRecurrenceToItem`: the advance, including onto an open occurrence already stored, and the nightly rollover)
-  each member's personal values of the previous task that the member has not set on the new one are copied to it, in the
-  transaction of the move. A personal tenant keeps them as ordinary values of the template and the occurrences.
+  personal property is refused with 400 `validation_failed`. Each member's own values are copied from one stored item to
+  another instead: for an Event series as *Event series and occurrences* says, for a Tasks series from its current task
+  (`task_recurrence.item_id`). When the series moves to another task (`moveTaskRecurrenceToItem`: the advance, including
+  onto an open occurrence already stored, and the nightly rollover) each member's personal values of the previous task
+  that the member has not set on the new one are copied to it, in the transaction of the move. An occurrence that is
+  created while the series stays where it is, by the materialize route or by a rollover that leaves the series on a later
+  task, gets every member's values of the current task in the transaction that creates it, `timelineVisibility`
+  included: a read takes a stored Task's values from the Task alone. A value a stored
+  occurrence has does not follow a later change of the current task, and it is the series' value once the series moves
+  onto that occurrence. A personal tenant keeps personal values as ordinary values of the template and the occurrences.
 - In a space an occurrence of a Tasks series that is created (by the advance, the nightly rollover or the materialize
   route) takes those `assignees` of the series' current task (`task_recurrence.item_id`; in the advance the closed task)
   who are still `active` members, or none (`tasks/carriedAssignees.ts`). The template does not hold them. The memberships
@@ -1801,7 +1806,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 - `manualOrder` is a user-owned number of a task: its place among the tasks of its day, lower first. The mobile Tasks list sorts
   the tasks of a day by it, the tasks without one after those with one (by start time, then title). Moving a task
   writes it, and the task's `date` with it when the move puts the task on another day, in one patch through the
-  choke point. The server reads it nowhere; a series does not copy it to the next occurrence.
+  choke point. The server reads it nowhere. In a personal tenant a series does not copy it to the next occurrence; in a
+  space it is a member's own value, copied to the occurrences of a series with the others (*Recurrence model*).
 
 ### Value-link inheritance
 
