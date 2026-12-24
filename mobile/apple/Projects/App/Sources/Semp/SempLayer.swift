@@ -38,7 +38,9 @@ struct SempLayer: View {
 
     // MARK: - Body
     var body: some View {
+        // The chat is a card with a gap around it, in which the bubble under the chat would show.
         let away = dock.stepsAside || dock.isGuarded || isKeyboardShown || dock.state == .hidden
+            || presenter.isPresented
         SempScreenFactory.bubble(
             makeModel: { composition.models.makeSempBubble() },
             router: composition.sempRouter,
@@ -62,6 +64,7 @@ struct SempLayer: View {
         }
         .fullScreenCoverOrSheet(isPresented: $presenter.isPresented) {
             SempChatHost(presenter: presenter, composition: composition)
+                .sempChatCard()
                 .navigationTransition(.zoom(sourceID: SempScreenFactory.bubbleTransitionID, in: zoom))
         }
     }
