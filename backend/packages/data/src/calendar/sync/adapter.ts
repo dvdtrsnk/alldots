@@ -212,7 +212,9 @@ export interface CalendarSyncAdapter {
   /**
    * A `null` cursor asks for a full fetch of `window`. `known` is the calendar's stored Events, those bound to a space
    * included (remote id, href, ETag): CalDAV compares its resources' ETags against them, and Microsoft sends an
-   * occurrence among them as an override, though it is a plain occurrence of its series again.
+   * occurrence among them as an override, though it is a plain occurrence of its series again. After a pass that did not
+   * store everything, or while another pass is storing, all their ETags are `null`: CalDAV then reads every resource it
+   * lists to compare them.
    */
   fetchChanges(
     calendar: RemoteCalendar,
@@ -221,8 +223,9 @@ export interface CalendarSyncAdapter {
   ): Promise<CalendarChanges>;
   /**
    * Creates the Event, or writes `fields` onto it when `ref` is set (conditional on `ref.etag` when the provider
-   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`. A new Event's
-   * answer names the UID it has at the provider, which is not always the one it was sent with.
+   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`, and so does a new
+   * override of an occurrence that has a version of its own there. A new Event's answer names the UID it has at the
+   * provider, which is not always the one it was sent with.
    */
   putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<PutRemoteEventResult>;
   deleteEvent(calendar: RemoteCalendar, event: RemoteEventRef, signal: AbortSignal): Promise<void>;

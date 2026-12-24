@@ -135,11 +135,11 @@ const COMPARE_AGAIN: CalendarSyncCursor = { syncToken: null, ctag: "" };
 
 /**
  * The changes of a calendar whose server has no sync-token, by its ETags: every resource is listed with its ETag, only
- * a new resource or one whose ETag differs from the stored Events' is fetched, and a stored Event whose resource is no
- * longer listed, or was read and no longer holds it, is deleted. A listed resource that was not answered or cannot be
- * read deletes nothing, and its Events keep their ETag. Like a resource that holds no Event (a task, a cancelled
- * Event), which is never stored, it is fetched again by every pass that compares the ETags. A resource the server did
- * not answer makes the next pass compare them.
+ * a new resource, one stored without an ETag or one whose ETag differs from the stored Events' is fetched, and a stored
+ * Event whose resource is no longer listed, or was read and no longer holds it, is deleted. A listed resource that was
+ * not answered or cannot be read deletes nothing, and its Events keep their ETag. Like a resource that holds no Event (a
+ * task, a cancelled Event), which is never stored, it is fetched again by every pass that compares the ETags. A resource
+ * the server did not answer makes the next pass compare them.
  */
 async function reconcileByEtags(
   session: CalDavSession,
@@ -236,12 +236,28 @@ async function fetchChanges(
   return fullFetch(session, url, options.window, options.known);
 }
 
+interface LiveResource extends CalendarResourceText {
+  /** `null` when the resource cannot be read as a whole. */
+  parsed: ParsedResource | null;
+}
+
 /** The resource at `href`; `null` when the server no longer has it, or has all of it cancelled. */
-async function fetchLiveResource(session: CalDavSession, href: URL): Promise<CalendarResourceText | null> {
+async function fetchLiveResource(session: CalDavSession, href: URL): Promise<LiveResource | null> {
   const resource = await fetchResource(session, href);
   if (resource === null) return null;
   const parsed = parseCalendarResource(resource.text, { href: resource.href.href, etag: resource.etag });
-  return parsed !== null && parsed.events.length === 0 ? null : resource;
+  return parsed !== null && parsed.events.length === 0 ? null : { ...resource, parsed };
+}
+
+/**
+ * Refuses a new override of an occurrence that has a live one, which no stored Event names yet and the write would
+ * replace. A resource that cannot be read as a whole does not tell which occurrences have one.
+ */
+function requireNoLiveOverride({ parsed }: LiveResource, recurrenceId: string): void {
+  if (parsed === null) throw invalidResponse("The CalDAV resource is unreadable");
+  if (parsed.events.some(({ fields }) => fields.recurrenceId === recurrenceId)) {
+    throw new CalendarSyncEventConflictError();
+  }
 }
 
 function edited<T>(edit: () => T): T {
@@ -342,6 +358,7 @@ export function createCalDavAdapter(
         if (current === null || (ref.etag !== null && current.etag !== ref.etag)) {
           throw new CalendarSyncEventConflictError();
         }
+        if (eventRef === null && fields.recurrenceId !== null) requireNoLiveOverride(current, fields.recurrenceId);
         const { text, remoteId } = edited(() => updateResource(current.text, fields));
         const outcome = await replaceResource(s, href, text, current.etag);
         if (outcome.kind !== "written") throw new CalendarSyncEventConflictError();

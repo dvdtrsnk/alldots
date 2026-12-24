@@ -67,9 +67,12 @@ export const veventsOf = (text: string): string[][] =>
   );
 
 /** A CalDAV server whose calendar `work` holds the series, and the adapters that reach it. */
-export async function startCalDavSeries(options: { vevents?: readonly string[][]; syncToken?: boolean } = {}) {
+export async function startCalDavSeries(
+  options: { vevents?: readonly string[][]; syncToken?: boolean; etags?: boolean } = {},
+) {
   const server = new FakeCalDavServer(LOGIN);
   if (options.syncToken === false) server.behaveLikePurelymail();
+  server.etagsSupported = options.etags !== false;
   const restorePolicy = allowLoopbackOutboundForTests();
   await server.start();
   server.addCalendar("work", { displayName: "Work", color: null, privileges: ["all"], components: ["VEVENT"] });
@@ -178,6 +181,7 @@ async function syncSeries(
   const asMember = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(member.tenantId, fn);
   return {
     ...provider,
+    accountId,
     seriesId,
     worlds,
     bound,
@@ -215,7 +219,8 @@ async function syncSeries(
       isSpace
         ? runInTenant(bound.space, () => handleCalendarBoundEventPushTask(pool, { eventItemId }, { adapters }))
         : asMember(() => handleCalendarEventPushTask(pool, { eventItemId }, { adapters })),
-    pass: () => asMember(() => handleCalendarAccountSyncTask(pool, { accountItemId: accountId }, { adapters })),
+    pass: (batches: { batchEvents?: number } = {}) =>
+      asMember(() => handleCalendarAccountSyncTask(pool, { accountItemId: accountId }, { adapters, ...batches })),
     properties: async (id: string) => (await worlds.stored(id)).properties,
     /** What the member's tenant stores of the provider's version of the Event. */
     state: async (id: string) => {

@@ -643,6 +643,70 @@ describe("CalDAV adapter against a fake server", () => {
     expect(await caldav.getEvent(work, series, options)).toBeNull();
   });
 
+  describe.each([{ etags: true }, { etags: false }])("a new override (a server with ETags: $etags)", ({ etags }) => {
+    const FIELDS = { ...LATE_STANDUP_FIELDS, name: "Retro" };
+
+    /** Writes the override of 25 November into the resource that `change` makes of `STANDUP_ICS`. */
+    async function writeInto(change: (standup: string) => string) {
+      server.etagsSupported = etags;
+      const etag = server.putResource("work", "standup.ics", change(STANDUP_ICS));
+      const caldav = adapter();
+      const work = await calendarNamed(caldav, "Work");
+      const seriesRef = { remoteId: "standup-uid", href: `${work.url}standup.ics`, etag: etags ? etag : null };
+      const before = server.resource("work", "standup.ics");
+      const requestsBefore = server.requests.length;
+      const answer = await caldav
+        .putEvent(work, { ref: null, fields: FIELDS, seriesRef, base: STANDUP_FIELDS }, signal())
+        .catch((error: unknown) => error);
+      const sent = requestsSince(requestsBefore).filter((request) => !request.startsWith("GET"));
+      return { answer, sent, isUntouched: server.resource("work", "standup.ics") === before };
+    }
+
+    it("is refused as a conflict, and nothing is sent, when the occurrence has a live one", async () => {
+      const { answer, sent, isUntouched } = await writeInto((standup) => standup);
+
+      expect(answer).toBeInstanceOf(CalendarSyncEventConflictError);
+      expect({ sent, isUntouched }).toEqual({ sent: [], isUntouched: true });
+    });
+
+    it.each([
+      {
+        what: "has a cancelled one",
+        change: (standup: string) => standup.replace("SUMMARY:Standup (late)", "$&\r\nSTATUS:CANCELLED"),
+      },
+      { what: "has none", change: withoutLastVevent },
+    ])("is written when the occurrence $what", async ({ change }) => {
+      const { answer, sent } = await writeInto(change);
+
+      expect(answer).toMatchObject({ remoteId: overrideRemoteId("standup-uid", FIELDS.recurrenceId) });
+      expect(sent).toEqual([`PUT ${server.calendarPath("work")}standup.ics`]);
+      const [, override = [], ...others] = veventsOf(server.resource("work", "standup.ics")?.text ?? "");
+      expect(others).toEqual([]);
+      expect(propertyLines(override.join("\r\n"), ["SUMMARY", "STATUS"])).toEqual(["SUMMARY:Retro"]);
+    });
+
+    it("is not sent into a resource with an event that cannot be read", async () => {
+      // The override of another day, without a start.
+      const { answer, sent, isUntouched } = await writeInto((standup) =>
+        withoutLastVevent(standup).replace(
+          "END:VCALENDAR",
+          [
+            "BEGIN:VEVENT",
+            "UID:standup-uid",
+            "RECURRENCE-ID;TZID=Europe/Prague:20261209T090000",
+            "SUMMARY:Unreadable",
+            "END:VEVENT",
+            "END:VCALENDAR",
+          ].join("\r\n"),
+        ),
+      );
+
+      expect(answer).toBeInstanceOf(CalendarSyncProviderError);
+      expect(answer).toMatchObject({ code: "invalidResponse" });
+      expect({ sent, isUntouched }).toEqual({ sent: [], isUntouched: true });
+    });
+  });
+
   describe("a write of one day of a series with guests and what the sync does not model", () => {
     const GUESTS = [
       "ORGANIZER;CN=Owner:mailto:owner@example.test",
