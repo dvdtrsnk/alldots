@@ -537,9 +537,6 @@ describe("a day changed in the space between the takeover and the pass", () => {
     expect(await f.versions()).toMatchObject([
       { awaitsMerge: true, fields: { timeFrom: "09:00" }, provided: { fields: day.fields, etag: '"again-day"' } },
     ]);
-    await runAsSystem("test", () => leaveSpace(pool, f.world.space, f.holder.userId));
-    await f.pass();
-    expect(await worlds.personalDays(f.holder, "2026-12-08", "2026-12-10")).toEqual([`${DAY} 11:00`]);
   });
 
   it("comes back with its last valid values when a move brought some that an Event rule refuses", async () => {

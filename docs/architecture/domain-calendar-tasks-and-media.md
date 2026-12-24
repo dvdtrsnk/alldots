@@ -873,7 +873,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     beside the merge base (`provided`), so that the member's calendar gets the day as they have it when the binding ends
     before the push merged it. A version with values an Event rule refuses, which a move between the member's own
     calendars leaves to a merge, is stored with the base alone: the member's calendar refuses it too, so the day comes
-    back with the values of the base.
+    back with the values of the base unless the provider lists it again.
   - An exception that is gone at the provider takes its held state with it. When the binding ended, the exception comes
     back to the member's personal calendar with its series, from the stored snapshot when the provider sends nothing.
   - A copy that became the source between the space transaction and the member's stores a new exception as held back and
@@ -992,7 +992,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     provider's fields that differ onto it (a timed exception without a zone has its series'; hidden details are none,
     *Adapters*), `recurrenceId` included, and clears its `cancelled` and `occurrenceDate`: the provider wins over a
     local edit, `alertMinutes` and private details stay unwritten as above, and the item keeps its id, page and edges.
-    Only a version that was held back leaves an item with content of its own as it is (*A day that is held back*).
+    Without a change of that item that waits, a version that was held back leaves an item with content of its own as it
+    is instead (*A day that is held back*).
     When a change of that item waits for its
     push, the item keeps its content: the `sourceOfTruth` writes only `recurrenceId` and clears `occurrenceDate`, which
     mark an exception the provider holds. The state is stored with what the series gives that day as its snapshot
