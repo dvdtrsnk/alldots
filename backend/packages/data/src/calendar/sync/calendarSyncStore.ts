@@ -628,15 +628,16 @@ export interface UntakenVersion extends Pick<BoundRemoteEvent, "calendarItemId" 
 
 /**
  * Leaves the version to the next push, which reads the provider first when the state names no ETag, and merges. A state
- * that holds another version by now stays as it is.
+ * that holds another version by now, or is gone, stays as it is; returns the rows changed.
  */
-export async function leaveVersionToMerge(client: Queryable, version: UntakenVersion): Promise<void> {
+export async function leaveVersionToMerge(client: Queryable, version: UntakenVersion): Promise<number> {
   const { calendarItemId, remoteId, etag, baseSnapshot } = version;
-  await client.query(
+  const result = await client.query(
     `UPDATE bound_event_remote_state SET etag = NULL, base_snapshot = $4::jsonb
       WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3`,
     [calendarItemId, remoteId, etag, JSON.stringify(baseSnapshot)],
   );
+  return result.rowCount ?? 0;
 }
 
 /**
