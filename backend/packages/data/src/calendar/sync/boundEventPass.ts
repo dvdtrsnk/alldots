@@ -321,7 +321,7 @@ function newState(
 }
 
 /** The member's own tenant, which a pass runs in. */
-function ownTenantId(): string {
+export function ownTenantId(): string {
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("A calendar sync pass runs in the scope of a tenant");
   return scope.tenantId;
@@ -470,13 +470,14 @@ async function pairOne(
       const trashed = match.trashedDays.get(dayOfStart(recurrenceId));
       const occurrenceId =
         (former?.spaceTenantId === match.spaceId ? former.spaceEventId : undefined) ??
-        match.occurrences.get(recurrenceId) ??
         // The day the member has in both calendars goes from both: the push of its trash follows the source.
         (beside !== null && trashed?.sourceBindingId === beside.source.id ? trashed.eventItemId : undefined);
       const state =
         occurrenceId === undefined
           ? newState(target.calendarItemId, override, ownTenant, match.eventId)
           : newState(target.calendarItemId, override, match.spaceId, occurrenceId);
+      // The same pass decides about it; one that stops before leaves it to the next pass, which offers it by its mark.
+      if (beside === null) state.baseSnapshot = heldBackSnapshot(state.baseSnapshot);
       if (former !== undefined) {
         state.baseSnapshot = withPairedCopy(state.baseSnapshot, pairedWithException(former));
       }

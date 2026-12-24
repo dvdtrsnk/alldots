@@ -652,8 +652,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   no part of the provider's
   version, stays while the copy follows the Event and is left out when the copy becomes a personal Event again.
   No Event or Invitations row is made. Nothing is written to the space Event at pairing. An override of a paired series
-  becomes a bound state of the space series' occurrence item with the same `recurrenceId`; one with no occurrence item
-  is a new exception (below). Beside the member's own source, an override goes with the item the source's exception of
+  is a new exception (below), also when the space has an item of its day: the pairing stores it held back (*A day that is
+  held back*), and the same pass, or the next one when it stops, applies it by the rules there. Beside the member's own
+  source it gets no mark, and goes at once with the item the source's exception of
   that day has, or with the item of a day whose trash waits for its push to the source's calendar; so does an exception
   that copy gets later, while the Event's active source is another binding of the same member. A copy that became the
   source, or that is beside another member's source or none, is no second copy, whatever its `pairedCopy` says. The
@@ -702,7 +703,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `travelMinutes`), and, the states having moved and the writer being
     `CALENDAR_BINDING_WRITER`, no push is recorded and no delete reaches the provider. A series pairs with its
     exceptions by `recurrenceId`: each exception's state names the occurrence item of the space series that replaces the
-    same start; a plain day pairs with nothing. A retry, or a second job, finds no copy left, and one after a failure
+    same start, or is held back when that item has only what its series gives the day (*A day that is held back*); a plain
+    day pairs with nothing. A retry, or a second job, finds no copy left, and one after a failure
     between the space and the personal step writes the same `response`, pairs once and
     leaves the alert and travel time it finds, whatever the copy has by then.
   - The `alertMinutes` and `travelMinutes` of the copy become the member's own values in the space, whatever their role,

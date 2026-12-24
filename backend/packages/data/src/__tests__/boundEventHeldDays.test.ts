@@ -7,6 +7,7 @@ import { CalendarSyncEventConflictError, type RemoteEvent } from "../calendar/sy
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
+import { handleCalendarSpaceEventPairingTask } from "../calendar/sync/spaceEventPairingJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import { FakeCalendarProvider, hiddenEvent, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
@@ -30,18 +31,24 @@ import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSuppor
 
 type After = (() => Promise<unknown>) | null;
 interface Hooks {
+  beforeCreate: After;
   afterCreate: After;
   afterCancel: After;
 }
-const HOOKS = vi.hoisted((): Hooks => ({ afterCreate: null, afterCancel: null }));
-// Runs something between the space transaction of a new exception, or of a deletion, and the member's.
+const HOOKS = vi.hoisted((): Hooks => ({ beforeCreate: null, afterCreate: null, afterCancel: null }));
+// Runs something before the space transaction of a new exception, or between that one, or a deletion's, and the member's.
 vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
   return {
     ...original,
     applyBoundChangeInSpace: async (...args: Parameters<typeof original.applyBoundChangeInSpace>) => {
-      const outcome = await original.applyBoundChangeInSpace(...args);
       const change: BoundChange = args[1];
+      const before = change.kind === "create" ? HOOKS.beforeCreate : null;
+      if (before !== null) {
+        HOOKS.beforeCreate = null;
+        await before();
+      }
+      const outcome = await original.applyBoundChangeInSpace(...args);
       const hook = change.kind === "create" ? "afterCreate" : change.kind === "cancel" ? "afterCancel" : null;
       const after = hook === null ? null : HOOKS[hook];
       if (hook !== null && after !== null) {
@@ -71,6 +78,7 @@ beforeAll(async () => {
   worlds = boundEventWorlds(admin, pool);
 });
 afterEach(async () => {
+  HOOKS.beforeCreate = null;
   HOOKS.afterCreate = null;
   HOOKS.afterCancel = null;
   await calDav?.close();
@@ -909,5 +917,140 @@ describe("a copy that becomes the source while a pass reads its day", () => {
     );
     expect(["sent", "merged"]).toContain(kinds.at(-1));
     expect(second.fake.event("work", `copy-${DAY}`).fields).toMatchObject({ timeFrom: "11:00", place: "Room B" });
+  });
+});
+
+describe("a day changed in a copy before the copy followed the space", () => {
+  /** What the day has in the space when `b`'s copy is paired: an item somebody only opened, or one with content of its own. */
+  const DAYS = [
+    { what: "somebody only opened", item: "opened", shown: "09:00 Weekly" },
+    { what: "the space renamed", item: "renamed", shown: "09:00 Retro" },
+    { what: "the source's calendar changed", item: "exception", shown: "08:00 Weekly" },
+  ] as const;
+  type Item = (typeof DAYS)[number]["item"];
+  const PAIRINGS = [{ by: "the pass" }, { by: "the pairing job" }, { by: "a merge" }] as const;
+
+  /** `a`'s series is in the space with the day as `item` says, and `b` has a copy with the day at 10:00 as "Dentist". */
+  async function changedCopy(item: Item, by: (typeof PAIRINGS)[number]["by"]) {
+    const world = await worlds.newWorld();
+    const { a, b, owner } = world;
+    await worlds.writeThrough(world, a, true);
+    const own = { icalUid: by === "a merge" ? "own@provider.example" : SHARED_UID };
+    refuseSecondExceptions(b.fake);
+    b.fake.putEvent("work", weekly("copy", {}, own));
+    b.fake.putEvent("work", exceptionOf("copy", DAY, { name: "Dentist" }, own));
+    if (by === "the pairing job") await worlds.pass(b);
+    const others = item === "exception" ? [exceptionOf("weekly", DAY, { timeFrom: "08:00", timeTo: "08:30" })] : [];
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"), { others });
+    if (item !== "exception") await worlds.openOccurrence(world, owner, seriesId, DAY);
+    const [day] = await worlds.occurrencesOf(seriesId);
+    if (day === undefined) throw new Error("The space has no item of the day");
+    if (item === "renamed") await worlds.edit(world, owner, day.id, { name: "Retro" });
+    const named = [{ remoteId: `copy-${DAY}`, spaceEventId: day.id, own: false, held: false }];
+    const inSpace = await worlds.stored(day.id);
+    return {
+      world,
+      itemId: day.id,
+      states: item === "opened" ? [heldState(seriesId)] : named,
+      pair: async () => {
+        if (by === "the pairing job") {
+          await runInTenant(world.space, () => handleCalendarSpaceEventPairingTask(pool, { eventId: seriesId }));
+          return;
+        }
+        await worlds.pass(b);
+        if (by === "a merge") await worlds.acceptMerge(b, seriesId);
+      },
+      takeOver: async () => {
+        await runAsSystem("test", () => leaveSpace(pool, world.space, a.userId));
+        await worlds.writeThrough(world, b, true);
+      },
+      isUntouched: async () => expect(await worlds.stored(day.id)).toEqual(inSpace),
+      shown: async () =>
+        (await worlds.timeline(world, owner, DAY, DAY)).map(
+          ({ title, timeFrom }) => `${timeFrom ?? "-"} ${title ?? "-"}`,
+        ),
+    };
+  }
+
+  describe.each(PAIRINGS)("paired by $by", ({ by }) => {
+    it.each(DAYS)("changes nothing in the space on a day $what", async ({ item, shown }) => {
+      const f = await changedCopy(item, by);
+      await f.pair();
+      expect(await worlds.exceptionStates(f.world.b)).toEqual(f.states);
+      await worlds.pass(f.world.b);
+
+      expect(await worlds.exceptionStates(f.world.b)).toEqual(f.states);
+      expect(await f.shown()).toEqual([shown]);
+      await f.isUntouched();
+    });
+
+    it("comes to a day somebody only opened after the takeover, and a change there goes out with it", async () => {
+      const f = await changedCopy("opened", by);
+      const { b, owner } = f.world;
+      await f.pair();
+      await f.takeOver();
+      await worlds.edit(f.world, owner, f.itemId, { place: "Room B" });
+      const kinds = await settle(
+        () => worlds.push(f.world, b, f.itemId),
+        () => worlds.pass(b),
+      );
+
+      expect(["sent", "merged"]).toContain(kinds.at(-1));
+      expect(b.fake.event("work", `copy-${DAY}`).fields).toMatchObject({
+        name: "Dentist",
+        timeFrom: "10:00",
+        place: "Room B",
+      });
+      expect(await f.shown()).toEqual(["10:00 Dentist"]);
+    });
+  });
+
+  it.each([
+    { item: "opened", takenOver: false, shown: "09:00 Weekly" },
+    { item: "renamed", takenOver: false, shown: "09:00 Retro" },
+    { item: "opened", takenOver: true, shown: "10:00 Dentist" },
+    { item: "renamed", takenOver: true, shown: "09:00 Retro" },
+  ] as const)(
+    "is decided by the next pass when one stopped after the pairing: $item in the space, taken over $takenOver",
+    async ({ item, takenOver, shown }) => {
+      const f = await changedCopy(item, "the pass");
+      const { b } = f.world;
+      HOOKS.beforeCreate = () => Promise.reject(new Error("The pass stopped"));
+      await expect(f.pair()).rejects.toThrow("The pass stopped");
+      expect(await worlds.exceptionStates(b)).toMatchObject([{ own: true, held: true }]);
+      if (takenOver) await f.takeOver();
+      await worlds.pass(b);
+
+      const named = [{ remoteId: `copy-${DAY}`, spaceEventId: f.itemId, own: false, held: false }];
+      expect(await worlds.exceptionStates(b)).toEqual(takenOver ? named : f.states);
+      expect(await f.shown()).toEqual([shown]);
+      if (shown !== "10:00 Dentist") await f.isUntouched();
+    },
+  );
+
+  it.each([
+    { what: "both calendars have", inSource: true, stops: false },
+    { what: "somebody only opened", inSource: false, stops: false },
+    { what: "somebody only opened, after a pass that stopped", inSource: false, stops: true },
+  ])("names the item of a day $what when the source is the member's own", async ({ inSource, stops }) => {
+    const world = await worlds.newWorld();
+    const { a, owner } = world;
+    const own = { icalUid: SHARED_UID };
+    const others = inSource ? [exceptionOf("weekly", DAY, {}, own)] : [];
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, own), { others });
+    if (!inSource) await worlds.openOccurrence(world, owner, seriesId, DAY);
+    const [day] = await worlds.occurrencesOf(seriesId);
+    a.fake.putEvent("other", weekly("copy", {}, own));
+    a.fake.putEvent("other", exceptionOf("copy", DAY, {}, own));
+    if (stops) {
+      HOOKS.beforeCreate = () => Promise.reject(new Error("The pass stopped"));
+      await expect(worlds.pass(a)).rejects.toThrow("The pass stopped");
+    }
+    await worlds.pass(a);
+
+    const states = await worlds.exceptionStates(a);
+    expect(states.filter(({ remoteId }) => remoteId === `copy-${DAY}`)).toEqual([
+      { remoteId: `copy-${DAY}`, spaceEventId: day?.id, own: false, held: false },
+    ]);
   });
 });
