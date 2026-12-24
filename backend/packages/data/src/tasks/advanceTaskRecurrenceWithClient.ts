@@ -12,6 +12,7 @@ import { assertValidTimezone } from "../timezone.js";
 import type { ItemRow } from "../types.js";
 import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, occurrenceDatesInRange } from "./nextDueDate.js";
+import { followSeriesMove, lockStoredDaysOfSeriesTask } from "./taskOccurrenceFollow.js";
 import {
   countSeriesOccurrences,
   getTaskRecurrenceBySeriesId,
@@ -61,7 +62,9 @@ function isCalendarDate(value: unknown): value is string {
  * the next occurrence commit or roll back together. The old occurrence is left to the caller's write.
  *
  * - No `seriesId`, or a missing or inactive series row: no-op.
- * - Locks the item first, then the series row, then the memberships of the assignees the next instance takes over.
+ * - Locks the item first, then in a space the stored occurrences that are open or later than it
+ *   (`lockStoredDaysOfSeriesTask`), then the series row, then the memberships of the assignees the next instance takes
+ *   over. A caller that locks the series row itself locks those occurrences before it (`lockStoredDaysBeforeAdvance`).
  * - Only the occurrence the locked row points at advances; any other occurrence is a no-op beyond its own write.
  * - The next date is the rule's first date after the occurrence, not before today in `input.timezone`. An
  *   occurrence moved later counts from the day it was moved to; a fixed series records the rule dates it passed as
@@ -70,7 +73,9 @@ function isCalendarDate(value: unknown): value is string {
  * - A series past its end (`until`, a fixed `count`, its last listed date, or a floating `count` its stored
  *   occurrences have reached) gets no next instance: the completed occurrence is its last.
  * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) is passed over to the date
- *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date.
+ *   after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date; in a
+ *   space the other stored occurrences that are open or later than it then take a member's value on it where the
+ *   member's was still the one of the closed task (`followSeriesMove`).
  * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
  *   (in a space, which has no template `notifications` and `alarm`, none) and the completed occurrence's
  *   `flagged`/`description` and those of its `assignees` who are still active members, who are not notified of it. The
@@ -89,6 +94,7 @@ export async function advanceTaskRecurrenceWithClient(
   const seriesId = current.properties.seriesId;
   if (typeof seriesId !== "string") return null;
 
+  const storedDays = await lockStoredDaysOfSeriesTask(client, current);
   const series = await getTaskRecurrenceBySeriesId(client, seriesId, true);
   if (!series || !series.active || series.itemId !== current.id) return null;
   const occurrenceDate = current.properties.occurrenceDate;
@@ -123,6 +129,12 @@ export async function advanceTaskRecurrenceWithClient(
     if (stored === null) break;
     if (stored.status === "notDone") {
       await moveTaskRecurrenceToItem(client, seriesId, stored.id, input.itemId);
+      await followSeriesMove(client, {
+        databaseId: input.databaseId,
+        fromItemId: input.itemId,
+        to: { id: stored.id, occurrenceDate: nextDate },
+        storedDays,
+      });
       return null;
     }
     after = nextDate;
