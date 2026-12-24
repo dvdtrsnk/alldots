@@ -553,8 +553,9 @@ async function deleteWhole(
 
 /**
  * Deletes an exception at the provider, at the version whose own values were kept (`keepDay`) in a transaction that
- * ended before; `false` when it changed there twice meanwhile. One the provider has no more counts as deleted. Without
- * a stored ETag the deletion is sent all the same: the series can have the day again, and a repeated one changes nothing.
+ * ended before; `false` when it changed there twice meanwhile. One the provider has no more counts as deleted, also when
+ * the series has its day again. Only without a stored ETag, which the provider could refuse, the deletion is sent all the
+ * same and takes the day off; a repeated one changes nothing.
  */
 async function deleteException(context: PushContext, plan: Extract<Executable, { kind: "delete" }>): Promise<boolean> {
   const { endpoint, state } = plan;

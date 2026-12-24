@@ -553,7 +553,7 @@ describe("on a CalDAV server", () => {
     return keptRow.parse(rows[0]).kept_days;
   };
 
-  /** Raw SQL: only a server that sends no ETag leaves a state without one, and the test server always does. */
+  /** Raw SQL: the state of a server that sends no ETag; the test server always does. */
   const dropEtag = (s: Series, id: string) =>
     admin.query("UPDATE bound_event_remote_state SET etag = NULL WHERE tenant_id = $1 AND space_event_id = $2", [
       s.bound.a.tenantId,
