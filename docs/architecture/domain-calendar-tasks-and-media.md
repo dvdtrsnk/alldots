@@ -767,7 +767,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - The limits: two series are proposed whatever their rules, and an accept takes the days that only the member's series
     has out of their calendar. And when a merged copy takes over from a `sourceOfTruth` binding of the same member that
     was shared with its details (*Handover*), that copy brings its own description and link into the space, each once it
-    changes there.
+    changes there and both with a day of a series that is changed there.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the tenant's
   user has an `active` binding of its space Event and calendar. The change of a live state runs as below for the
   `sourceOfTruth` binding of an `owner` or `editor`, and for their `observer` binding that is `writable`, whose copy has
