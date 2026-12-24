@@ -17,15 +17,14 @@ struct TranscriptWords: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            search
-            Rectangle().fill(MacColors.separator).frame(height: 1)
+        Group {
             if state.segments.isEmpty {
                 MacStatusView(.empty(title: Text("transcript.noHits", bundle: .module), symbol: "text.magnifyingglass"))
             } else {
                 words
             }
         }
+        .macPageBar { search }
     }
 }
 
@@ -37,28 +36,22 @@ private extension TranscriptWords {
 
     var search: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(text: Binding(get: { state.query }, set: { store.send(.search($0)) })) {
-                Text("transcript.search", bundle: .module)
-            }
-            .textFieldStyle(.plain)
+            MacSearchField(
+                text: Binding(get: { state.query }, set: { store.send(.search($0)) }),
+                prompt: String(localized: "transcript.search", bundle: .module)
+            )
             .focused(isSearching)
-            .onKeyPress(.escape) {
+            .onExitCommand {
                 if state.query.isEmpty { isSearching.wrappedValue = false } else { store.send(.search("")) }
-                return .handled
             }
             .accessibilityIdentifier(MacRecordingsIdentifiers.search)
             if !state.query.isEmpty {
                 Text(state.matchCount, format: .number).monospacedDigit().foregroundStyle(.secondary)
-                Button { store.send(.search("")) } label: { Image(systemName: "xmark.circle.fill") }
-                    .macButton(.icon)
-                    .macHelp(Text("transcript.search.clear", bundle: .module))
             }
         }
         .font(MacTypography.body)
-        .padding(.leading, 24)
-        .padding(.trailing, 12)
-        .frame(height: 38)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 5)
     }
 
     var words: some View {
@@ -104,12 +97,8 @@ private extension TranscriptWords {
     func followButton(_ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label { Text("transcript.follow", bundle: .module) } icon: { Image(systemName: "arrow.down.to.line") }
-                .foregroundStyle(.primary)
         }
-        .macButton(.quiet)
-        .background(MacColors.floating, in: .capsule)
-        .overlay { Capsule().strokeBorder(MacColors.separator) }
-        .shadow(color: .black.opacity(0.14), radius: 8, y: 2)
+        .macButton(.glass)
         .padding(.bottom, 12)
         .accessibilityIdentifier(MacRecordingsIdentifiers.follow)
     }
@@ -139,7 +128,7 @@ private struct TranscriptSegment: View {
             VStack(alignment: .leading, spacing: 2) {
                 if showsSpeaker { TranscriptSpeaker(segment: segment, isMenuOpen: isMenuOpen, store: store) }
                 Text(highlighted)
-                    .font(.system(size: 14 * textScale))
+                    .font(MacTypography.reading(scale: textScale))
                     .lineSpacing(2)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
@@ -172,10 +161,10 @@ private struct TranscriptSegment: View {
         let isLit = segment.active || isHovering
         return Button(action: play) {
             HStack(spacing: 3) {
-                Image(systemName: "play.fill").font(.system(size: 7)).opacity(isHovering ? 1 : 0)
-                Text(verbatim: RecordingFormatting.clock(Int(segment.startsAt)))
-                    .font(MacTypography.caption.monospacedDigit())
+                Image(systemName: "play.fill").imageScale(.small).opacity(isHovering ? 1 : 0)
+                Text(verbatim: RecordingFormatting.clock(Int(segment.startsAt))).monospacedDigit()
             }
+            .font(MacTypography.caption)
             .foregroundStyle(isLit ? Theme.Colors.appAccent : Color.secondary)
             .frame(width: 58, alignment: .trailing)
             .contentShape(.rect)
@@ -234,7 +223,7 @@ private struct TranscriptSpeaker: View {
         } label: {
             HStack(spacing: 6) {
                 Circle().fill(color).frame(width: 8, height: 8)
-                Text(verbatim: segment.label).font(.system(size: 12.5, weight: .semibold))
+                Text(verbatim: segment.label).font(MacTypography.bodyStrong)
                 if !segment.mapped {
                     Text("transcript.assign", bundle: .module)
                         .font(MacTypography.caption)

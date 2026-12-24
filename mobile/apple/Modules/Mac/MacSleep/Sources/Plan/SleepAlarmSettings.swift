@@ -135,6 +135,7 @@ private extension SleepAlarmSettings {
                 .onSubmit(add)
                 .accessibilityIdentifier(MacSleepIdentifiers.wakeCodeField)
                 Button(action: add) { Text("sleep.wake.code.add", bundle: .module) }
+                    .macButton(.second())
                     .disabled(typed.isEmpty)
                     .accessibilityIdentifier(MacSleepIdentifiers.wakeCodeAdd)
             }
@@ -166,13 +167,13 @@ private struct SleepCodeRow: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(verbatim: code)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(MacTypography.body.monospaced())
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
                 .help(code)
             Button(action: remove) { Image(systemName: "xmark") }
-                .macButton(.icon)
+                .macButton(.rowIcon)
                 .macHelp(Text("sleep.wake.code.remove", bundle: .module))
                 .accessibilityIdentifier(MacSleepIdentifiers.wakeCodePrefix + code)
         }

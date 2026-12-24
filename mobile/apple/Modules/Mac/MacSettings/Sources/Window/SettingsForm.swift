@@ -15,6 +15,8 @@ struct SettingsForm<Content: View>: View {
         Form { content }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            // The form's own margin of 20 leaves more room than the header needs under it.
+            .contentMargins(.top, -MacMetrics.Spacing.small, for: .scrollContent)
             .frame(maxWidth: Self.width)
             .frame(maxWidth: .infinity)
     }

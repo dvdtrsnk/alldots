@@ -118,6 +118,7 @@ private extension SleepNightPage {
                 Spacer(minLength: 0)
                 if state.night?.changed == true {
                     Button { reset() } label: { Text("sleep.night.reset", bundle: .module) }
+                        .macButton(.second())
                         .fixedSize()
                         .accessibilityIdentifier(MacSleepIdentifiers.resetNight)
                 }
@@ -125,7 +126,7 @@ private extension SleepNightPage {
             .font(MacTypography.body)
         }
         .padding(18)
-        .sleepCard()
+        .macCard()
     }
 
     /// The triggers with a switch each: off, the trigger skips this night only.

@@ -40,7 +40,7 @@ struct UsageChart: View {
                     .foregroundStyle(.secondary)
                     .annotation(position: .top, alignment: .trailing, spacing: 2) {
                         Text(verbatim: SettingsWords.text("usage.dailyLimit", AccountFormat.usd(cap)))
-                            .font(.system(size: 10.5))
+                            .font(MacTypography.caption)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                             // The bars go on behind the words.
@@ -88,12 +88,11 @@ struct UsageChart: View {
     private func tip(_ point: UsagePointItem) -> some View {
         VStack(spacing: 0) {
             Text(verbatim: AccountFormat.usd(point.costUsd)).font(MacTypography.bodyStrong.monospacedDigit())
-            Text(verbatim: UsageFormat.label(of: point.key)).font(.system(size: 10.5)).foregroundStyle(.secondary)
+            Text(verbatim: UsageFormat.label(of: point.key)).font(MacTypography.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.small))
-        .shadow(color: .black.opacity(0.16), radius: 5, y: 1)
+        .macCard(radius: MacMetrics.Radius.small)
     }
 
     private func index(at place: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> Int? {

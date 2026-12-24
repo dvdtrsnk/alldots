@@ -116,7 +116,7 @@ private extension TranscriptNotes {
                 .padding(.top, 2)
             }
         }
-        .font(.system(size: 14 * textScale))
+        .font(MacTypography.reading(scale: textScale))
         .textSelection(.enabled)
     }
 
@@ -160,16 +160,16 @@ private struct TranscriptActionLine: View {
             .opacity(item.state == .dismissed ? 0.5 : 1)
             Button(action: act) {
                 HStack(spacing: 4) {
-                    if isDone { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)) }
+                    if isDone { Image(systemName: "checkmark").imageScale(.small) }
                     Text(label, bundle: .module)
                 }
             }
-            .buttonStyle(TintedButtonStyle(tint: isDone ? .green : Theme.Colors.appAccent))
+            .macButton(.second(tint: isDone ? .green : Theme.Colors.appAccent))
             .disabled(item.busy || item.state == .dismissed)
             .help(isDone ? Text("transcript.action.undo", bundle: .module) : Text(label, bundle: .module))
             .accessibilityIdentifier(MacRecordingsIdentifiers.actionPrefix + String(item.id))
         }
-        .font(.system(size: 13.5))
+        .font(MacTypography.body)
         .padding(.vertical, 6)
     }
 }

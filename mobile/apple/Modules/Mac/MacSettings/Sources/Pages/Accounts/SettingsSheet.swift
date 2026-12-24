@@ -16,7 +16,7 @@ struct SettingsSheet<Rows: View, Buttons: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             title
-                .font(.system(size: 15, weight: .semibold))
+                .font(.title3.weight(.semibold))
                 .padding(.horizontal, 20)
                 .padding(.top, 18)
                 .accessibilityAddTraits(.isHeader)

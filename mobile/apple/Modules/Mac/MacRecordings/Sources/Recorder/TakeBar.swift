@@ -10,8 +10,10 @@ struct TakeBar: View {
     // MARK: - Style
     enum Style {
 
-        /// At the bottom of a page.
+        /// At the bottom of a page, which scrolls under it.
         case page
+        /// In the panel of quick create, which is glass itself.
+        case panel
         /// In the window that floats over other apps, with a button that opens its page.
         case floating
     }
@@ -38,18 +40,14 @@ struct TakeBar: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: isWide ? MacMetrics.Spacing.medium : MacMetrics.Spacing.small) {
             if isDiscarding { discardQuestion } else { content }
             if style == .floating, !isDiscarding { openButton }
         }
         .font(MacTypography.body)
         .padding(.horizontal, 14)
-        .frame(maxWidth: style == .page ? 620 : .infinity, minHeight: 56, maxHeight: 56)
-        .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.large))
-        .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.large).strokeBorder(Color.primary.opacity(0.12))
-        }
-        .shadow(color: .black.opacity(style == .page ? 0.16 : 0.1), radius: style == .page ? 14 : 3, y: 3)
+        .frame(maxWidth: isWide ? 620 : .infinity, minHeight: 56, maxHeight: 56)
+        .modifier(TakeSurface(style: style))
         .animation(MacMetrics.animation, value: state.phase)
         .animation(MacMetrics.animation, value: isDiscarding)
         .onChange(of: state.phase) { isDiscarding = false }
@@ -62,6 +60,8 @@ struct TakeBar: View {
 private extension TakeBar {
 
     var state: RecorderState { store.state }
+    /// Only the small window has no room for everything.
+    var isWide: Bool { style != .floating }
 
     @ViewBuilder var content: some View {
         switch state.phase {
@@ -90,18 +90,18 @@ private extension TakeBar {
             .accessibilityHidden(true)
         VStack(alignment: .leading, spacing: 1) {
             title.font(MacTypography.bodyStrong).lineLimit(1)
-            // The small window has no room for what becomes of a recording without an event.
-            if style == .page || purpose.eventId != nil {
+            if isWide || purpose.eventId != nil {
                 subtitle.font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
         .layoutPriority(1)
         Spacer(minLength: 0)
         TakeWaveform(levels: state.levels, isPaused: isPaused)
-            .frame(minWidth: 42, maxWidth: style == .page ? 158 : 46)
+            .frame(minWidth: 42, maxWidth: isWide ? 158 : 46)
             .frame(height: 26)
         Text(verbatim: RecordingFormatting.clock(state.elapsedSeconds))
-            .font(.system(size: 17, weight: .regular).monospacedDigit())
+            .font(MacTypography.sectionTitle.weight(.regular).monospacedDigit())
+            .fixedSize()
             .accessibilityIdentifier(MacRecordingsIdentifiers.clock)
         HStack(spacing: 4) {
             Button { store.send(isPaused ? .resume : .pause) } label: {
@@ -127,14 +127,13 @@ private extension TakeBar {
 
     var stopButton: some View {
         Button { store.send(.stop) } label: {
-            RoundedRectangle(cornerRadius: 3)
-                .fill(.white)
-                .frame(width: 10, height: 10)
-                .frame(width: 28, height: 28)
-                .background(Theme.Colors.destructive, in: .circle)
-                .contentShape(.circle)
+            Image(systemName: "stop.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Theme.Colors.destructive)
+                .font(MacTypography.sectionTitle)
+                .imageScale(.large)
         }
-        .buttonStyle(.plain)
+        .macButton(.icon)
         .macHelp(Text("recorder.stop", bundle: .module))
         .accessibilityIdentifier(MacRecordingsIdentifiers.stop)
     }
@@ -193,6 +192,25 @@ private extension TakeBar {
     func openPrivacySettings() {
         let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         if let url = URL(string: pane) { openURL(url) }
+    }
+}
+
+// MARK: - Surface
+/// What a take lies on: glass of its own, or a fill where a panel of glass is around it.
+private struct TakeSurface: ViewModifier {
+
+    let style: TakeBar.Style
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        switch style {
+        case .page: content.macGlass(.bar, in: .rect(cornerRadius: MacMetrics.Radius.large))
+        case .panel:
+            content.background(
+                Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.medium)
+            )
+        case .floating: content.macPanelGlass(.bar, in: .rect(cornerRadius: MacMetrics.Radius.large))
+        }
     }
 }
 
@@ -260,7 +278,7 @@ private struct TakeBarPlace: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .macBottomBar {
                 if let take { TakeBar(take: take).padding(.horizontal, 20).padding(.vertical, 14) }
             }
             .showsTake(take != nil)

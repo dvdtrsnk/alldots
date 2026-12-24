@@ -1857,22 +1857,6 @@
         }
       }
     },
-    "transcript.search.clear" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Vymazat hledání"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Clear the search"
-          }
-        }
-      }
-    },
     "transcript.speakerMenu.clear" : {
       "localizations" : {
         "cs" : {

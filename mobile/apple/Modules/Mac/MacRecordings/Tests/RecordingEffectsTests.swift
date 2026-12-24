@@ -43,6 +43,31 @@ final class RecordingEffectsTests: XCTestCase {
         }
     }
 
+    func testEscapeClearsTheSearchOfATranscriptAndThenLeavesIt() async throws {
+        let model = ScriptedTranscriptScreenModel(state: TranscriptState(
+            phase: .content, status: .done, tab: .transcript, query: "plan", readable: true
+        ))
+        models.transcript = { _ in model }
+        let page = try ShownPage(MacRecordingsPages.view(for: .transcript(recordingId: "r"), models: models))
+        defer { page.close() }
+        let field = try await page.startSearch()
+        XCTAssertEqual(field.stringValue, "plan")
+
+        field.currentEditor()?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        await page.until { !model.actions.isEmpty }
+        XCTAssertEqual(model.actions, [.search("")])
+        XCTAssertTrue(page.isTyping)
+
+        var state = model.state
+        state.query = ""
+        model.publish(state)
+        await page.until { field.stringValue.isEmpty }
+        field.currentEditor()?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        await page.until { !page.isTyping }
+        XCTAssertFalse(page.isTyping)
+        XCTAssertEqual(model.actions, [.search("")])
+    }
+
     func testAnEventAsksForItsNotesAndOpensWhatBelongsToIt() async throws {
         let model = ScriptedMeetingScreenModel(state: MeetingState(phase: .content, title: "Planning"))
         models.meeting = { _ in model }
