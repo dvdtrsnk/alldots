@@ -38,12 +38,7 @@ private extension TranscriptPlayerBar {
     var position: Double { scrub.position ?? player.position }
 
     func bar(@ViewBuilder _ content: () -> some View) -> some View {
-        HStack(spacing: 10, content: content)
-            .font(MacTypography.body)
-            .padding(.horizontal, 16)
-            .frame(height: 50)
-            .background(MacColors.page)
-            .overlay(alignment: .top) { Rectangle().fill(MacColors.separator).frame(height: 1) }
+        MacFloatingBar(content: content).padding(.horizontal, 16).padding(.bottom, MacMetrics.Spacing.medium)
     }
 
     @ViewBuilder var controls: some View {
@@ -52,7 +47,7 @@ private extension TranscriptPlayerBar {
                 .macHelp(Text("transcript.back", bundle: .module))
             Button { store.send(.togglePlay) } label: {
                 Image(systemName: player.playing ? "pause.fill" : "play.fill")
-                    .font(.system(size: 17))
+                    .imageScale(.large)
                     .foregroundStyle(Theme.Colors.appAccent)
             }
             .macHelp(Text(player.playing ? "transcript.pause" : "transcript.play", bundle: .module))

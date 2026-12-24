@@ -152,32 +152,32 @@ private struct CalendarSettingsRow: View {
     // MARK: - Body
     var body: some View {
         HStack(spacing: 10) {
-            Button { change(.toggleHidden(calendarId: calendar.id)) } label: {
+            Toggle(isOn: Binding { !calendar.hidden } set: { _ in change(.toggleHidden(calendarId: calendar.id)) }) {
                 HStack(spacing: 10) {
-                    checkbox
                     SettingsLabel(
                         Text(verbatim: calendar.name).foregroundStyle(calendar.hidden ? .secondary : .primary),
                         detail: calendar.subtitle.map { Text(verbatim: $0) }
                     )
                     if calendar.readOnly {
-                        Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(.tertiary)
+                        Image(systemName: "lock.fill").imageScale(.small).foregroundStyle(.tertiary)
                             .macHelp(Text("calendars.readOnly", bundle: .module))
                     }
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
+            .toggleStyle(.checkbox)
+            .tint(Color(macHex: calendar.color) ?? .accentColor)
             .accessibilityLabel(Text(verbatim: SettingsWords.text(
                 calendar.hidden ? "calendars.toggle.show" : "calendars.toggle.hide", calendar.name
             )))
             .accessibilityAddTraits(calendar.hidden ? [] : .isSelected)
             .accessibilityIdentifier(MacSettingsIdentifiers.calendarTogglePrefix + calendar.id)
             Button { store.send(isSleep ? .openSleep : .openDetail(calendarId: calendar.id)) } label: {
-                Image(systemName: isSleep ? "arrow.up.forward.square" : "info.circle").font(.system(size: 14))
+                Image(systemName: isSleep ? "arrow.up.forward.square" : "info.circle")
                     .foregroundStyle(.secondary)
             }
-            .buttonStyle(.plain)
+            .macButton(.rowIcon)
             .macHelp(Text(verbatim: isSleep ? String(localized: "calendars.info.sleep", bundle: .module)
                     : SettingsWords.text("calendars.info.edit", calendar.name)))
             .accessibilityIdentifier(MacSettingsIdentifiers.calendarInfoPrefix + calendar.id)
@@ -186,19 +186,6 @@ private struct CalendarSettingsRow: View {
 
     // MARK: - Subviews
     private var isSleep: Bool { calendar.systemKey == "sleep" }
-
-    private var checkbox: some View {
-        let color = Color(macHex: calendar.color) ?? .accentColor
-        return RoundedRectangle(cornerRadius: 4)
-            .fill(calendar.hidden ? .clear : color)
-            .strokeBorder(color, lineWidth: 1.5)
-            .frame(width: 15, height: 15)
-            .overlay {
-                if !calendar.hidden {
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .black)).foregroundStyle(.white)
-                }
-            }
-    }
 }
 
 // MARK: - Preview

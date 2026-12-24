@@ -67,7 +67,7 @@ private extension TranscriptPage {
             if state.readable {
                 finished
                     .macNotice(failureText) { store.send(.dismissFailure) }
-                    .safeAreaInset(edge: .bottom, spacing: 0) { TranscriptPlayerBar(store: store) }
+                    .macBottomBar { TranscriptPlayerBar(store: store) }
             } else {
                 unfinished
             }
@@ -82,14 +82,14 @@ private extension TranscriptPage {
                 TranscriptWords(store: store, isSearching: $isSearching)
             }
         } else {
-            VStack(spacing: 0) {
-                tabs
+            Group {
                 if state.tab == .summary {
                     TranscriptNotes(store: store)
                 } else {
                     TranscriptWords(store: store, isSearching: $isSearching)
                 }
             }
+            .macPageBar { tabs }
         }
     }
 
@@ -100,10 +100,8 @@ private extension TranscriptPage {
         } label: {
             Text("transcript.tabs", bundle: .module)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
-        .padding(.vertical, 8)
+        .macSegments()
+        .padding(.vertical, 6)
         .accessibilityIdentifier(MacRecordingsIdentifiers.tabs)
     }
 

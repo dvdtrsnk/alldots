@@ -78,7 +78,7 @@ private extension MacLoginView {
     var card: some View {
         VStack(spacing: 0) {
             AppIconImage(size: 72)
-            Text(verbatim: "Alldots").font(.system(size: 24, weight: .bold)).padding(.top, 8)
+            Text(verbatim: "Alldots").font(.largeTitle.weight(.bold)).padding(.top, 8)
             Text("login.subtitle", bundle: .module).foregroundStyle(.secondary).padding(.top, 2)
             fields.padding(.top, 22)
             notice
@@ -102,14 +102,12 @@ private extension MacLoginView {
         .padding(.horizontal, 36)
         .padding(.vertical, 32)
         .frame(width: 380)
-        .background(MacColors.floating, in: .rect(cornerRadius: 18, style: .continuous))
-        .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(MacColors.separator) }
-        .shadow(color: .black.opacity(0.08), radius: 24, y: 8)
+        .macCard(radius: MacMetrics.Radius.palette)
     }
 
     var fields: some View {
         VStack(alignment: .leading, spacing: 10) {
-            LoginField(title: "login.email", isFocused: isEmailFocused) {
+            LoginField(title: "login.email") {
                 TextField(text: $email, prompt: Text(verbatim: "name@example.com")) {
                     Text("login.email", bundle: .module)
                 }
@@ -120,7 +118,7 @@ private extension MacLoginView {
                 .onChange(of: email) { store.send(.emailEdited(email)) }
                 .accessibilityIdentifier(MacSettingsIdentifiers.loginEmail)
             }
-            LoginField(title: "login.password", isFocused: isPasswordFocused) {
+            LoginField(title: "login.password") {
                 SecureField(text: $password, prompt: Text(verbatim: "")) { Text("login.password", bundle: .module) }
                     .textContentType(.password)
                     .focused($isPasswordFocused)
@@ -150,14 +148,9 @@ private extension MacLoginView {
                 }
                 Text(store.state.isSigningIn ? "login.signingIn" : "login.signIn", bundle: .module)
             }
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 36)
-            .background(Theme.Colors.appAccent, in: .rect(cornerRadius: MacMetrics.Radius.medium))
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .macButton(.primary)
+        .buttonSizing(.flexible)
         .disabled(store.state.isSigningIn)
         .accessibilityIdentifier(MacSettingsIdentifiers.loginSignIn)
     }

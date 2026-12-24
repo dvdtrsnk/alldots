@@ -81,8 +81,11 @@ private struct SleepScheduleCard: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(isLit ? 0.03 : 0))
-            .sleepCard()
+            .background(
+                Color.primary.opacity(isLit ? MacMetrics.Fill.hover : 0),
+                in: .rect(cornerRadius: MacMetrics.Radius.medium)
+            )
+            .macCard()
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -106,7 +109,7 @@ private struct SleepScheduleCard: View {
             }
             .font(MacTypography.caption)
             Text(verbatim: SleepFormat.time(minutes))
-                .font(.system(size: 26, weight: .semibold, design: .rounded).monospacedDigit())
+                .font(.system(.largeTitle, design: .rounded, weight: .semibold).monospacedDigit())
                 .foregroundStyle(isStrong ? .primary : .secondary)
         }
     }
@@ -146,7 +149,7 @@ private struct SleepScheduleEditor: View {
             }
         }
         .padding(18)
-        .sleepCard()
+        .macCard()
         .onMacKeyDown { press in
             guard press.key == .escape, press.isPlain else { return false }
             store.send(.draft(.discard))
@@ -211,21 +214,17 @@ private struct SleepDays: View {
     private func day(_ day: Int) -> some View {
         let isSelected = draft.wakeDays.contains(day)
         let isTaken = !isSelected && draft.takenDays.contains(day)
-        return Button { toggle(day) } label: {
-            VStack(spacing: 4) {
-                Text(verbatim: SleepFormat.weekdayShort(day))
-                    .font(MacTypography.bodyStrong)
-                    .foregroundStyle(isSelected ? Color.white : Color.primary)
-                    .frame(width: 34, height: 34)
-                    .background(isSelected ? Theme.Colors.appAccent : Color.primary.opacity(0.06), in: .circle)
-                Circle().fill(Color.secondary).frame(width: 4, height: 4).opacity(isTaken ? 1 : 0)
+        return VStack(spacing: 4) {
+            Toggle(isOn: Binding { isSelected } set: { _ in toggle(day) }) {
+                Text(verbatim: SleepFormat.weekdayShort(day)).frame(minWidth: 20)
             }
-            .contentShape(.rect)
+            .toggleStyle(.button)
+            .macButton(isSelected ? .primary : .second())
+            .macHelp(Text(verbatim: name(day, isTaken: isTaken)))
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityIdentifier(MacSleepIdentifiers.dayPrefix + String(day))
+            Circle().fill(Color.secondary).frame(width: 4, height: 4).opacity(isTaken ? 1 : 0).accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .macHelp(Text(verbatim: name(day, isTaken: isTaken)))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier(MacSleepIdentifiers.dayPrefix + String(day))
     }
 
     private func name(_ day: Int, isTaken: Bool) -> String {

@@ -101,6 +101,7 @@ private struct NoteLinkForm: View {
             .accessibilityIdentifier(MacNotesIdentifiers.linkAddress)
             if isExisting {
                 Button { onSave(nil) } label: { Text("notes.link.remove", bundle: .module) }
+                    .macButton(.second())
                     .accessibilityIdentifier(MacNotesIdentifiers.linkRemove)
             }
             Button(action: save) { Text("notes.link.save", bundle: .module) }

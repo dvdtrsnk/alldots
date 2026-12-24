@@ -46,15 +46,12 @@ public struct MacSettingsView: View {
                 selection: $selection, profile: profile.state, appBlocking: showsAppBlocking,
                 takesArrows: !trashHasSelection
             )
-            MacColors.separator.frame(width: 1)
-            VStack(spacing: 0) {
-                header
-                page
-                    .id(selection)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .top) { scrollEdge }
-            }
+            page
+                .id(selection)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .macPageBar { header }
         }
+        .background(MacColors.page)
         .font(MacTypography.body)
         .ignoresSafeArea(edges: .top)
         .navigationTitle(Text(verbatim: selection.title))
@@ -93,24 +90,14 @@ private extension MacSettingsView {
                     .accessibilityIdentifier(MacSettingsIdentifiers.back)
             }
             Text(verbatim: selection.title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.title3.weight(.semibold))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
         }
         .padding(.leading, selection.row == selection ? 20 : 12)
-        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48, alignment: .leading)
-        // A form leaves room at its top, which belongs to the header already.
-        .padding(.bottom, -Self.formMargin)
+        .frame(maxWidth: .infinity, minHeight: MacMetrics.pageHeaderHeight, alignment: .leading)
+        .padding(.top, MacMetrics.Spacing.tiny)
     }
-
-    /// Rows that scroll under the header fade there.
-    var scrollEdge: some View {
-        LinearGradient(colors: [MacColors.page, MacColors.page.opacity(0)], startPoint: .top, endPoint: .bottom)
-            .frame(height: Self.formMargin)
-            .allowsHitTesting(false)
-    }
-
-    static var formMargin: CGFloat { 12 }
 
     @ViewBuilder var page: some View {
         switch selection {

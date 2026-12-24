@@ -79,7 +79,7 @@ private extension MeetingPage {
     var header: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(verbatim: state.title)
-                .font(placement == .tab ? MacTypography.pageTitle : .system(size: 21, weight: .bold))
+                .font(placement == .tab ? MacTypography.pageTitle : MacTypography.panelTitle)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             VStack(alignment: .leading, spacing: 2) {

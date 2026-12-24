@@ -43,6 +43,32 @@ final class ShownPage {
         for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// Clicks the search field of the page.
+    func startSearch() async throws -> NSSearchField {
+        await until { (self.searchField?.bounds.width ?? 0) > 0 }
+        let field = try XCTUnwrap(searchField)
+        let middle = field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                with: type, location: middle, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )))
+        }
+        await until { self.isTyping }
+        // SwiftUI learns of a focus that AppKit gave only after the event.
+        try await Task.sleep(for: .milliseconds(300))
+        return field
+    }
+
+    var isTyping: Bool { window.firstResponder is NSText }
+
+    private var searchField: NSSearchField? {
+        func first(in view: NSView) -> NSSearchField? {
+            (view as? NSSearchField) ?? view.subviews.lazy.compactMap { first(in: $0) }.first
+        }
+        return window.contentView.flatMap { first(in: $0) }
+    }
+
     func close() {
         window.contentView = nil
         window.close()

@@ -31,6 +31,13 @@ extension View {
     public func macGlass(_ role: MacGlassRole, in shape: some Shape = .capsule) -> some View {
         modifier(MacGlassModifier(role: role, shape: shape))
     }
+
+    /// `macGlass` for a panel in a window of its own that never is the key one. The system draws glass there as in an
+    /// inactive window, grey and without a shadow, so most of it is covered with the colour of a floating surface, and
+    /// the window keeps its `hasShadow`.
+    public func macPanelGlass(_ role: MacGlassRole, in shape: some Shape = .capsule) -> some View {
+        background(MacColors.floating.opacity(0.85), in: shape).macGlass(role, in: shape)
+    }
 }
 
 private struct MacGlassModifier<GlassShape: Shape>: ViewModifier {

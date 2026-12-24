@@ -102,7 +102,7 @@ private extension SleepTriggers {
                 symbol: symbol, tint: tint, title: Text(verbatim: title), subtitle: subtitle.map { Text(verbatim: $0) }
             ) {
                 Text(verbatim: trigger.code)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(MacTypography.body.monospaced())
                     .foregroundStyle(.secondary)
             }
             .macRow()
@@ -304,6 +304,6 @@ private extension SleepTriggerEditor {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.small))
     }
 }

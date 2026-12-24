@@ -28,7 +28,7 @@ struct SleepGroup<Content: View>: View {
                     }
                 }
             }
-            .sleepCard()
+            .macCard()
             if let footer {
                 Text(footer, bundle: .module)
                     .font(MacTypography.caption)
@@ -82,10 +82,10 @@ struct SleepRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(MacTypography.groupHeader)
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
-                .background(tint.gradient, in: .rect(cornerRadius: 6))
+                .background(tint.gradient, in: .rect(cornerRadius: MacMetrics.Radius.small))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 title.font(MacTypography.body)
@@ -102,17 +102,5 @@ struct SleepRow<Control: View>: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
         .frame(minHeight: 44)
-    }
-}
-
-// MARK: - Card
-extension View {
-
-    /// The surface of a group on the sleep pages.
-    func sleepCard() -> some View {
-        background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.medium))
-            .overlay {
-                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium).strokeBorder(MacColors.separator, lineWidth: 1)
-            }
     }
 }

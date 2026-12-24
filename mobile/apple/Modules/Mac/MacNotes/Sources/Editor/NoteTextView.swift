@@ -72,6 +72,39 @@ final class NoteTextView: NSTextView {
 
     override var textContainerOrigin: NSPoint { NSPoint(x: gutter, y: 0) }
 
+    /// The part of the note a person can read: `visibleRect` goes on under the bars of the page.
+    var clearRect: NSRect { visibleRect.intersection(clearBand) }
+
+    /// The page between its bars.
+    private var clearBand: NSRect {
+        guard let scroll = enclosingScrollView else { return visibleRect }
+        var band = scroll.convert(scroll.bounds, to: nil)
+        band.origin.y += scroll.contentInsets.bottom
+        band.size.height -= scroll.contentInsets.top + scroll.contentInsets.bottom
+        return convert(band, from: nil)
+    }
+
+    /// The system scrolls once the pointer leaves the scroll view, which goes on under the bars; here it scrolls once
+    /// the pointer is over a bar.
+    override func autoscroll(with event: NSEvent) -> Bool {
+        guard let insets = enclosingScrollView?.contentInsets else { return super.autoscroll(with: event) }
+        let place = convert(event.locationInWindow, from: nil).y
+        let band = clearBand
+        let shift = place < band.minY ? insets.top : place > band.maxY ? -insets.bottom : 0
+        let moved = shift == 0 ? nil : NSEvent.mouseEvent(
+            with: event.type,
+            location: NSPoint(x: event.locationInWindow.x, y: event.locationInWindow.y + shift),
+            modifierFlags: event.modifierFlags,
+            timestamp: event.timestamp,
+            windowNumber: event.windowNumber,
+            context: nil,
+            eventNumber: event.eventNumber,
+            clickCount: event.clickCount,
+            pressure: event.pressure
+        )
+        return super.autoscroll(with: moved ?? event)
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         fitContainer()

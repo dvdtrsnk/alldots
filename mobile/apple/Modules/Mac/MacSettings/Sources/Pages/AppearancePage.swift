@@ -35,7 +35,7 @@ struct AppearancePage: View {
                 AppearanceWindow(scheme: option)
                     .padding(3)
                     .overlay {
-                        RoundedRectangle(cornerRadius: 11)
+                        RoundedRectangle(cornerRadius: MacMetrics.Radius.row + 3)
                             .strokeBorder(isSelected ? Theme.Colors.appAccent : .clear, lineWidth: 2.5)
                     }
                 Text(verbatim: Self.title(of: option)).fontWeight(isSelected ? .semibold : .regular)
@@ -106,8 +106,10 @@ private struct AppearanceWindow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(MacColors.page)
         }
-        .clipShape(.rect(cornerRadius: 8))
-        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(.gray.opacity(0.35), lineWidth: 1) }
+        .clipShape(.rect(cornerRadius: MacMetrics.Radius.row))
+        .overlay {
+            RoundedRectangle(cornerRadius: MacMetrics.Radius.row).strokeBorder(.gray.opacity(0.35), lineWidth: 1)
+        }
     }
 
     private func line(_ width: CGFloat, height: CGFloat) -> some View {

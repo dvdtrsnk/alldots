@@ -39,13 +39,13 @@ private extension MeetingTasks {
     var newTask: some View {
         HStack(spacing: 9) {
             Image(systemName: "plus")
-                .font(.system(size: 12, weight: .medium))
+                .font(MacTypography.bodyStrong)
                 .foregroundStyle(.tertiary)
                 .frame(width: 18)
                 .accessibilityHidden(true)
             TextField(text: $draft.text) { Text("meeting.newTask", bundle: .module) }
                 .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
+                .font(MacTypography.body)
                 .focused($isTyping)
                 .onSubmit(add)
                 .accessibilityIdentifier(MacRecordingsIdentifiers.newTask)
@@ -102,7 +102,7 @@ private struct MeetingTaskLine: View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             Button { send(.toggleTask(taskId: task.id)) } label: {
                 Image(systemName: task.status == .done ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16))
+                    .font(MacTypography.body).imageScale(.large)
                     .foregroundStyle(task.status == .done ? Color.green : Color.secondary)
                     .frame(width: 18)
                     .contentShape(.circle)
@@ -116,7 +116,7 @@ private struct MeetingTaskLine: View {
             Button { send(.openTask(taskId: task.id)) } label: {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: task.title)
-                        .font(.system(size: 13.5))
+                        .font(MacTypography.body)
                         .strikethrough(task.status == .done)
                         .foregroundStyle(task.status == .done ? .secondary : .primary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -167,13 +167,13 @@ private struct MeetingSuggestionLine: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9) {
             Image(systemName: "sparkles")
-                .font(.system(size: 13))
+                .font(MacTypography.body)
                 .foregroundStyle(Theme.Colors.appAccent)
                 .frame(width: 18)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: suggestion.text)
-                    .font(.system(size: 13.5))
+                    .font(MacTypography.body)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(verbatim: meta).font(MacTypography.caption).foregroundStyle(.secondary)
             }
@@ -183,7 +183,7 @@ private struct MeetingSuggestionLine: View {
             } label: {
                 Text("meeting.suggestion.add", bundle: .module)
             }
-            .buttonStyle(TintedButtonStyle(tint: Theme.Colors.appAccent))
+            .macButton(.second(tint: Theme.Colors.appAccent))
             .disabled(suggestion.busy)
             .accessibilityIdentifier(MacRecordingsIdentifiers.suggestionPrefix + suggestion.id)
         }
