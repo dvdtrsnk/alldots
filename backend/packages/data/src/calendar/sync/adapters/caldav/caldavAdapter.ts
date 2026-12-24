@@ -93,7 +93,8 @@ function readResource({ href, etag, text }: CalendarResourceText): ReadResource 
   const parsed = parseCalendarResource(text, { href: href.href, etag });
   return {
     address: remoteAddressKey(href.href),
-    parsed,
+    // A copy, because a string cut from the answer, such as a UID or an ETag, keeps the whole answer in memory.
+    parsed: structuredClone(parsed),
     isWithoutEvent: parsed === null && holdsNoEvent(text),
   };
 }

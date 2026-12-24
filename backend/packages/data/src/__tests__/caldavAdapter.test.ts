@@ -1,6 +1,9 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -280,6 +283,18 @@ function withoutFirstVevent(text: string): string {
 
 function refsOf(events: readonly RemoteEvent[]): RemoteEventRef[] {
   return events.map(({ remoteId, href, etag }) => ({ remoteId, href, etag }));
+}
+
+/** The bytes that are still referenced, large strings included, which are counted outside the heap. */
+async function memoryInUse(): Promise<number> {
+  setFlagsFromString("--expose-gc");
+  // What an ended request still holds is let go only with the next turns of the event loop.
+  for (let round = 0; round < 3; round += 1) {
+    await delay(50);
+    runInNewContext("gc()");
+  }
+  const { heapUsed, external } = process.memoryUsage();
+  return heapUsed + external;
 }
 
 function multigetHrefsSince(index: number): string[] {
@@ -774,8 +789,8 @@ describe("CalDAV adapter against a fake server", () => {
     "resources over the response cap (a server with a sync token: $syncToken)",
     ({ syncToken }) => {
       const MIB = 1024 * 1024;
-      const big = (uid: string, bytes: number) =>
-        singleIcs(uid, "Big").replace(
+      const big = (uid: string, bytes: number, name = "Big") =>
+        singleIcs(uid, name).replace(
           "END:VEVENT",
           `ATTACH;ENCODING=BASE64;VALUE=BINARY:${"QUJD".repeat(bytes / 4)}\r\nEND:VEVENT`,
         );
@@ -824,6 +839,23 @@ describe("CalDAV adapter against a fake server", () => {
             });
           },
         );
+      });
+
+      it("are not kept with the Events read from them", async () => {
+        const files = ["big-1.ics", "big-2.ics", "big-3.ics", "big-4.ics"];
+        for (const file of files)
+          server.putResource("work", file, big(`a-long-uid-of-${file}`, 8 * MIB, "Quarterly planning meeting"));
+        const caldav = adapter();
+        const work = await calendarNamed(caldav, "Work");
+        // The first answer has the server itself build its texts, which it keeps.
+        await caldav.fetchChanges(work, null, fetchOptions());
+        const before = await memoryInUse();
+
+        const changes = await caldav.fetchChanges(work, null, fetchOptions());
+
+        const kept = (await memoryInUse()) - before;
+        expect(changes.upserts.filter(({ remoteId }) => remoteId.startsWith("a-long-uid-of-"))).toHaveLength(4);
+        expect(kept).toBeLessThan(8 * MIB);
       });
 
       it("are left out when one alone is, and the others are read and the cursor goes on", async () => {
