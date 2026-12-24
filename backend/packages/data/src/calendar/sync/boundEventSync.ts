@@ -980,8 +980,8 @@ async function writeInSpace(
 
 /**
  * Whether the space has nothing of its own for the day of an exception that a following copy changed again: the item its
- * state names has only what the series gives the day, or is live no more. While the trash of it waits for its push, a
- * second copy's state goes on naming it, for the day goes from both calendars.
+ * state names has only what the series gives the day, or is live no more, as with its series in the trash. While the
+ * trash of it waits for its push, a second copy's state goes on naming it, for the day goes from both calendars.
  */
 async function isDayWithoutItem(
   client: PoolClient,
@@ -990,9 +990,10 @@ async function isDayWithoutItem(
   source: SpaceEventBinding | null,
 ): Promise<boolean> {
   const series = await liveItem(client, eventsDatabaseId, binding.masterEventId);
-  if (series === null) return false;
   const item = await liveItem(client, eventsDatabaseId, row.spaceEventId);
-  if (item !== null) return hasOnlySeriesContent(item.properties, series.properties, binding.privateDetails);
+  if (series !== null && item !== null) {
+    return hasOnlySeriesContent(item.properties, series.properties, binding.privateDetails);
+  }
   if (row.baseSnapshot.pairedCopy === undefined || source?.userId !== binding.userId) return true;
   return (await pendingPushTo(client, source, row.spaceEventId))?.operation !== "delete";
 }

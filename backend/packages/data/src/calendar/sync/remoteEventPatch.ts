@@ -208,6 +208,14 @@ export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFiel
   return { ...snapshotOf({ ...event, fields }), awaitsMerge: true };
 }
 
+/**
+ * `mergeBaseSnapshot` of an exception that was held back, with the provider's own fields beside the base: no provider
+ * lists it again, so the member's calendar gets it from here when the binding ends before a push merged it.
+ */
+export function heldMergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
+  return { ...mergeBaseSnapshot(event, mergeBase), heldFields: event.fields };
+}
+
 /** Whether no push has merged the provider's exception since the state was stored with a `mergeBaseSnapshot`. */
 export function awaitsMerge({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
   return baseSnapshot.awaitsMerge === true;

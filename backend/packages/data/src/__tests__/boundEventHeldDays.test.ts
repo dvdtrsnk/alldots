@@ -447,6 +447,27 @@ describe("a day changed in the space between the takeover and the pass", () => {
     expect(await f.states()).toEqual([]);
   });
 
+  it.each([
+    {
+      how: "changed",
+      change: (f: Following, id: string) => worlds.edit(f.world, f.world.owner, id, { name: "Retro" }),
+    },
+    { how: "trashed", change: (f: Following, id: string) => worlds.trash(f.world, f.world.owner, id) },
+  ])("comes to the member's own calendar as they have it when they leave before a day $how is sent", async (row) => {
+    const f = await heldByViewer();
+    const id = await f.open(f.a);
+    await f.takeOver();
+    await row.change(f, id);
+    await f.pass();
+    expect(await f.states()).toMatchObject([{ spaceEventId: id, own: false, held: false }]);
+
+    await runAsSystem("test", () => leaveSpace(pool, f.world.space, f.holder.userId));
+    await f.pass();
+
+    expect(await worlds.personalDays(f.holder, "2026-12-08", "2026-12-10")).toEqual([`${DAY} 10:00`]);
+    expect(f.atProvider()).toMatchObject({ timeFrom: "10:00", description: "Dentist" });
+  });
+
   it.each([{ passes: 1 }, { passes: 2 }])(
     "is merged when it was trashed, and restored before that was sent but after $passes passes",
     async ({ passes }) => {
@@ -630,9 +651,10 @@ describe("a held day while the copy follows", () => {
   });
 
   it.each([
-    { what: "was set back to its series", setBack: true },
-    { what: "is in the trash", setBack: false },
-  ])("holds back what the member changes on a day whose item $what", async ({ setBack }) => {
+    { what: "was set back to its series", setBack: true, seriesTrashed: false },
+    { what: "was set back to its series, which is in the trash", setBack: true, seriesTrashed: true },
+    { what: "is in the trash", setBack: false, seriesTrashed: false },
+  ])("holds back what the member changes on a day whose item $what", async ({ setBack, seriesTrashed }) => {
     const f = await following("viewer");
     f.a.fake.putEvent("work", exceptionOf("weekly", DAY, { name: "Retro" }));
     await worlds.pass(f.a);
@@ -648,8 +670,11 @@ describe("a held day while the copy follows", () => {
       await worlds.push(f.world, f.a, item.id);
     }
 
+    if (seriesTrashed) await worlds.trash(f.world, f.a, f.seriesId);
+
     await f.change(f.moved(DAY, { timeFrom: "11:00", timeTo: "11:30" }));
     expect(await f.states()).toEqual([heldState(f.seriesId)]);
+    if (seriesTrashed) await worlds.restore(f.world, f.a, f.seriesId);
     await f.takeOver();
     if (!setBack) await worlds.restore(f.world, f.world.owner, item.id);
     await f.pass();
