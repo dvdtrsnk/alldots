@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runInTenant } from "@alldots/shared";
-import type { RemoteEvent } from "../calendar/sync/adapter.js";
+import type { CalendarSyncAdapterRegistry, RemoteEvent } from "../calendar/sync/adapter.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
@@ -51,6 +51,24 @@ export async function runAccountSyncPass(
     handleCalendarAccountSyncTask(pool, { accountItemId }, { adapters: fake.registry(), ...batches }),
   );
   if (result?.kind !== "applied") throw new Error(`The sync pass did not apply: ${result?.kind ?? "no result"}`);
+}
+
+/** The provider as a pass sees it that is not told of deletions; `afterFetch` runs once the calendar `work` answered. */
+export function withoutDeletions(
+  fake: FakeCalendarProvider,
+  afterFetch?: () => Promise<unknown>,
+): CalendarSyncAdapterRegistry {
+  const adapter = fake.adapter();
+  return {
+    imap: () => ({
+      ...adapter,
+      fetchChanges: async (calendar, ...args) => {
+        const changes = await adapter.fetchChanges(calendar, ...args);
+        if (calendar.remoteId === "work") await afterFetch?.();
+        return { ...changes, deletions: [] };
+      },
+    }),
+  };
 }
 
 const queuedJobRow = z.object({
