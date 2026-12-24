@@ -464,6 +464,8 @@ describe("an organizer's CANCEL of an invitation (issue gh-2006)", () => {
 });
 
 describe("the CANCEL to the guests of an Event that is removed", () => {
+  let mails: ReturnType<typeof guestMails>;
+
   beforeAll(async () => {
     admin = getTestPool();
     runtime = await createRuntimeRolePool(admin, "alldots_data");
@@ -472,6 +474,11 @@ describe("the CANCEL to the guests of an Event that is removed", () => {
 
   beforeEach(async () => {
     await resetDatabase(admin);
+    mails = guestMails(admin, runtime);
+  });
+
+  afterEach(() => {
+    mails.close();
   });
 
   afterAll(async () => {
@@ -490,7 +497,6 @@ describe("the CANCEL to the guests of an Event that is removed", () => {
     },
   ])("is queued once for each guest when the writer is $who: $told", async ({ writer, told }) => {
     const { world } = await mail.tenant(admin);
-    const mails = guestMails(admin, runtime);
     const inTenant = <T>(work: (client: PoolClient) => Promise<T>) =>
       runInTenant(world.tenantId, () => withTransaction(runtime, work));
     const databaseId = z.string().parse(world.databases.events);
@@ -507,6 +513,5 @@ describe("the CANCEL to the guests of an Event that is removed", () => {
 
     const waiting = told ? ["CANCEL"] : [];
     expect([await mails.waitingFor(guests[0]!), await mails.waitingFor(guests[1]!)]).toEqual([waiting, waiting]);
-    mails.close();
   });
 });

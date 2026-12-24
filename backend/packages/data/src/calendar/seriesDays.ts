@@ -127,8 +127,8 @@ export async function hasEdges(
 const LINKED_CONTENT_KEYS = ["transcript", "actionItems", "hostedTasks", "completedTasks", "files"] as const;
 
 /**
- * Whether a guest of one of the Events has an invitation by e-mail that they did not decline, sent or not: each later
- * change of the personal Event is mailed to them, which a space Event does for nobody.
+ * Whether a guest of one of the Events has an invitation by e-mail that they did not decline, sent or not: a later
+ * change of the time or place of the personal Event is mailed to them, which a space Event does for nobody.
  */
 async function hasInvitedGuests(client: PoolClient, ids: CalendarSyncIds, eventIds: string[]): Promise<boolean> {
   const definitionId = await relationDefinitionIdOf(client, ids.eventsDatabaseId, EVENT_PEOPLE_PROPERTY_KEY);

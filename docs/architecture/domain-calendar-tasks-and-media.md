@@ -381,8 +381,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `completedTasks` or `files` edge, no guest invited by e-mail and no content on its page; otherwise the answer is
   `409 event_not_attachable` with
   `details.reason` `notAccountCalendar`, `readOnlyCalendar`, `invitation` or `linkedContent`. A guest counts as invited
-  by e-mail while the `people` edge has an `invitation` that is not `declined`, sent or not (`linkedContent`): each
-  later change of the personal Event is mailed to them, which a space Event does for nobody. An occurrence item without
+  by e-mail while the `people` edge has an `invitation` that is not `declined`, sent or not (`linkedContent`): a
+  later change of the time or place of the personal Event is mailed to them, which a space Event does for nobody. An occurrence item without
   a remote state is no reason to refuse while it is a plain day (`readSeriesDays`, `calendar/seriesDays.ts`), as one
   that was only opened or that the provider set back to its series is: it is in the series' calendar, has no push that
   is `pending`, `conflict` or `failed`, its `date` is its `occurrenceDate`, and its `name`, `type`, `place`, `url`,

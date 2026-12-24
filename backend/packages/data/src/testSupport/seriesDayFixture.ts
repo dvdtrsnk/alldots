@@ -55,13 +55,13 @@ export async function changeSeriesDay(pool: Pool, itemId: string, patch: Record<
   });
 }
 
-async function databaseIdOf(client: PoolClient, moduleId: string): Promise<string> {
+export async function databaseIdOf(client: PoolClient, moduleId: string): Promise<string> {
   const database = await getDatabaseByModuleId(client, moduleId);
   if (database === null) throw new Error(`no ${moduleId} database`);
   return database.id;
 }
 
-async function propertyIdOf(client: PoolClient, databaseId: string, key: string): Promise<string> {
+export async function propertyIdOf(client: PoolClient, databaseId: string, key: string): Promise<string> {
   const property = await getPropertyByKey(client, databaseId, key);
   if (property === null) throw new Error(`no ${key} property`);
   return property.id;

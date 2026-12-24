@@ -22,6 +22,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runQueuedPairingJobs,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -524,6 +525,31 @@ describe("a member's copy whose UID the Events of two of their spaces have", () 
     expect(await activeOfB(second, inSecond)).toHaveLength(2);
     expect(await activeOfB(world, inFirst)).toEqual([]);
     expect(await personalEventCount(b, "Lunch")).toBe(0);
+  });
+
+  it("pairs with the Event they are the source of although they follow the one of the space joined first", async () => {
+    const { world, second } = await twoSpaces();
+    const { b } = world;
+    b.fake.putEvent("work", lunch("lunch-b"));
+    b.fake.putEvent("other", lunch("lunch-b2"));
+    await pass(b);
+    const inSecond = await attach({ ...second, a: b }, "lunch-b");
+    const inFirst = await attach(world);
+    await runQueuedPairingJobs(admin, pool, world.space);
+    expect(await activeOfB(second, inSecond)).toEqual([{ who: "b", role: "sourceOfTruth", state: "active" }]);
+    expect(await activeOfB(world, inFirst)).toEqual([{ who: "b", role: "observer", state: "active" }]);
+
+    expect((await listSpaceEventsInEverySpace(pool, b.userId, [UID])).map((match) => match.eventId)).toEqual([
+      inSecond,
+      inFirst,
+    ]);
+    b.fake.putEvent("other", lunch("moved"));
+    b.fake.deleteEvent("work", "lunch-b");
+    await pass(b);
+
+    expect(await activeOfB(second, inSecond)).toEqual([{ who: "b", role: "sourceOfTruth", state: "active" }]);
+    expect((await spaceItem(second, inSecond)).properties.cancelled ?? null).toBeNull();
+    expect(await activeOfB(world, inFirst)).toEqual([{ who: "b", role: "observer", state: "active" }]);
   });
 });
 

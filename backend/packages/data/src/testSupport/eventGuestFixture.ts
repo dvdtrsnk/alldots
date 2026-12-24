@@ -8,10 +8,8 @@ import {
   setEventInvitationDelivery,
 } from "../calendar/eventInvitationJob.js";
 import { EVENT_PEOPLE_PROPERTY_KEY, readEventParticipantMetadata } from "../calendar/eventParticipantEdgeHook.js";
-import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { lockItemById } from "../chokePoint/itemsStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
-import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, updateRelationWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
 import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
@@ -21,6 +19,7 @@ import { mergeModuleTaskListForAffinity } from "../moduleTasks.js";
 import { MAILBOXES_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { recordingTransport, transportFor } from "./mailSendFakes.js";
+import { databaseIdOf, propertyIdOf } from "./seriesDayFixture.js";
 
 /** A person invited to an Event by e-mail, at an address no other guest has. */
 export interface Guest {
@@ -28,26 +27,13 @@ export interface Guest {
   email: string;
 }
 
-async function databaseIdOf(client: PoolClient, moduleId: string): Promise<string> {
-  const database = await getDatabaseByModuleId(client, moduleId);
-  if (database === null) throw new Error(`no ${moduleId} database`);
-  return database.id;
-}
-
-async function peoplePropertyId(client: PoolClient): Promise<string> {
-  const property = await getPropertyByKey(
-    client,
-    await databaseIdOf(client, EVENTS_MODULE_ID),
-    EVENT_PEOPLE_PROPERTY_KEY,
-  );
-  if (property === null) throw new Error("no people relation");
-  return property.id;
-}
+const peoplePropertyId = async (client: PoolClient): Promise<string> =>
+  propertyIdOf(client, await databaseIdOf(client, EVENTS_MODULE_ID), EVENT_PEOPLE_PROPERTY_KEY);
 
 /**
  * Invites a new guest to the Event by e-mail from a new mailbox: the edge and the waiting `REQUEST` that the app leaves.
  * The app invites to an Event of a local calendar only, which the member may then move to an account's calendar; the
- * fixture invites to one that is in it already. Runs in the tenant's scope, like every function here.
+ * fixture may invite to one that is in it already. Runs in the tenant's scope.
  */
 export async function inviteGuestByEmail(client: PoolClient, eventId: string): Promise<Guest> {
   const email = `guest-${randomUUID()}@example.test`;

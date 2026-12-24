@@ -1261,6 +1261,35 @@ describe("a day of the series trashed after the provider changed it, before a pa
     );
     expect(z.array(z.object({ id: z.uuid() })).parse(rows)).toEqual([{ id: item.id }]);
   });
+
+  it("comes to the space from a second copy whose member's source gave way to another member's", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", {}, WEEKLY));
+    await worlds.writeThrough(world, b, true);
+    b.fake.putEvent("work", weekly("theirs", {}, WEEKLY));
+    await worlds.pass(b);
+    a.fake.putEvent("other", weekly("second", {}, WEEKLY));
+    await worlds.pass(a);
+    a.fake.removeCalendar("work");
+    await worlds.pass(a);
+    expect(await bindingsBrief(world, seriesId)).toEqual([
+      "a null sourceOfTruth ended",
+      "b work sourceOfTruth active",
+      "a other observer active",
+    ]);
+    const { item } = await worlds.openOccurrence(world, b, seriesId, DAY);
+    await worlds.trash(world, b, item.id);
+    b.fake.failNextWrite = new CalendarSyncReauthorizationRequiredError();
+    expect(await worlds.push(world, b, item.id)).toEqual({ kind: "waiting", code: "reauthorizationRequired" });
+    a.fake.putEvent("other", exceptionOf("second", DAY, THEIRS, WEEKLY));
+    await worlds.pass(a);
+
+    const [day, ...others] = await worlds.occurrencesOf(seriesId);
+    expect(others).toEqual([]);
+    expect(day).toMatchObject({ properties: THEIRS });
+    expect(day?.id).not.toBe(item.id);
+  });
 });
 
 describe("the source member deletes the event", () => {
