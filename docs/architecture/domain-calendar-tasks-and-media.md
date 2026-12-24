@@ -494,11 +494,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     as after any such ending.
 - The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (`remote_id`, `remote_href`,
   `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
-  plus `space_tenant_id` and `space_event_id`; a tenant table). A state whose `space_tenant_id` is the member's own
-  tenant names no space Event: it is of an exception whose series is bound anew while the exception's own change has not
-  been applied (`bindEventRemoteStates`, `pairOne`), and the next pass takes it for a new exception of the series. In
-  the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a series
-  before its occurrence items, as a sync pass does, the personal Event is deleted
+  plus `space_tenant_id`, `space_event_id` and `kept_days`; a tenant table). `kept_days` is an object on the state of a
+  series: by the original day (`YYYY-MM-DD`), the member's own `description`, `url` and `alertMinutes` of an exception
+  that a trash in the space deleted at the provider (*Writing a bound Event through*). It is `{}` on a new state, but for
+  the event that takes the place of a deleted series in the calendar, which gets the kept days with the state. A later
+  store of the same Event's state leaves it as it is, and it goes with the row. A state whose `space_tenant_id` is the
+  member's own tenant names no space Event: it is of an exception whose series is bound anew while the exception's own
+  change has not been applied (`bindEventRemoteStates`, `pairOne`), and the next pass takes it for a new exception of the
+  series. In the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a
+  series before its occurrence items, as a sync pass does, the personal Event is deleted
   and purged at once, exceptions and plain days before their series and all of them trashed before the first is purged,
   so the trash holds nothing to restore and no purge puts a day on the series that goes too. The page goes with the
   item, so between the delete and the purge of each item its page is checked again (`removePersonalItems`), with the
@@ -1060,7 +1064,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     records the waiting intents under the new binding (*A move between the source member's own calendars*).
   - The job runs as the space's tenant, and carries out the intent as the binding's member in three steps, in sequence,
     one transaction per scope: it reads the space Event and, in the member's personal tenant, the account and the item's
-    `bound_event_remote_state`; it calls the adapter conditionally on the stored etag (outside any transaction); it
+    `bound_event_remote_state`; it calls the adapter conditionally on the stored etag, or for the trash of an exception
+    on the one it reads first (outside any transaction); it
     stores the new etag (after a merge, by the rule on a conflict below) and `base_snapshot` in the member's tenant under
     the account's sync guard and marks the intent done in the space. A retry after a failure between the scopes finds the
     stored base snapshot equal to the Event's current fields, sends nothing a second time, and finishes the bookkeeping.
@@ -1093,7 +1098,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     replaces it without a notification when it runs after the access came back and before the next pass, with the
     provider's ETag still the stored one, or when the provider accepts it while it hides the details.
   - While the state has the mark (*Adapters*), a push that writes the Event's content or a day of the series reads the
-    provider's version first, also when it has an ETag; one that deletes the Event does not. Details that are visible by
+    provider's version first, also when it has an ETag; one that deletes a series or a single Event does not, and one
+    that deletes an exception reads it with and without the mark. Details that are visible by
     then make it another version, also with the stored ETag: a push of the Event's own content merges with them by the
     rule of *The binding's sync*, and a push of one day of a series writes nothing and waits for the next pass. A push
     that takes a day off a series waits for one also while its state has the mark and no rule, because what the provider
@@ -1146,8 +1152,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     binding ended and writes their copy as a personal Event again, and so does the source member's when the deletion was
     given up. The settling transaction locks the Event's bindings (its `sourceOfTruth` rows first, as an ending with its
     handover does, then the active ones in id order), then the Event `FOR SHARE`, and ends the bindings only when the
-    Event is still in the trash and no newer change was recorded. Trashing an exception deletes its remote event and its
-    state only.
+    Event is still in the trash and no newer change was recorded.
+  - Trashing an exception deletes its remote event and its state only, and keeps the member's own values of the day first
+    (`kept_days` of the series' state). The push reads the exception at the provider, stores its `description`, `url`
+    and `alertMinutes` in a transaction of its own, and deletes it at the version it read, so a push that stops anywhere
+    has lost none of them. When that version changed in between, the push reads and keeps once more; a second change is a
+    `conflict`. When the provider has no such exception any more, the values of the stored snapshot are kept, unless the
+    day is kept already, and nothing is deleted: a day that the member had set back to its series stays in their
+    calendar. Only a state without an ETag sends the deletion all the same, which takes that day off too: with a stored
+    ETag the provider could refuse it, without one it cannot. Nothing is kept when the state or the version read hides
+    its details. The kept values are read by the push of a restore only and go to that member's provider alone: nothing
+    is written from them to the space, a notification or a log.
   - A restore of the Event before its trash is settled keeps the bindings; when the remote event was deleted by then, the
     source's binding stays without one, and nothing is sent for it, until a pairing job for the Event ends it. The
     restore of a series master or single Event that has or had a `sourceOfTruth` binding queues that job
@@ -1162,19 +1177,25 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `exceptionDates`. The intent says so (`restoredDay`, `restoredDayRefused` once refused) through failed attempts,
     waits and further changes of the item. When the provider's exception is still known here but gone there, its state
     is deleted and the exception is made again. A provider that cannot bring the day back refuses it, and the push is
-    `failed`.
+    `failed`. What the member keeps for themselves (`alertMinutes`, and with private details the description and the
+    link) comes from the kept day when there is one. The day is forgotten in the transaction that stores the state of the
+    new exception, and also when the restore ends on what the provider has of the day, an exception or the series' own
+    occurrence; a restore that ends as `failed` or `conflict` leaves it for a later one.
   - An occurrence item that has no `bound_event_remote_state` is one the provider has no exception of
     (`boundEventDayPush.ts`). Its push compares it with its series (`boundDayFields`):
     - A live item that equals what the series gives its day, but for the member's own `alertMinutes` and, with private
       details, the description and the link, is settled with nothing sent.
     - One that differs is written as a new exception of the series at the item's original start, with these values from
-      the snapshot of the series. The member's tenant then stores its state, and after that the space clears its
+      the snapshot of the series, or for a restore from the day kept with its state. The member's tenant then stores its
+      state and forgets a kept day, and after that the space clears its
       `occurrenceDate`. A repeat after a stop makes no second exception: it finds the state, or, when that was not
       stored yet, a pass brings the exception first and takes it for the same item.
     - A trashed item becomes an exception date of the series, sent with the fields of the snapshot, so a waiting change
       of the series keeps its own push. The day is added to the `exceptionDates` of the space series and then to the
       snapshot, so neither a pass nor a push of the series gives it back.
-      A push that read the series before that is run again.
+      A push that read the series before that is run again. A kept day is forgotten after that write: it was of an
+      exception the day no longer had. When the provider's series excludes the day already, nothing is sent and the kept
+      day stays.
     - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
       change is told as lost with the series' version.
     - A write the provider refuses because its series, or that day of it, changed there, and one whose read shows

@@ -16,7 +16,10 @@
 // the schedule as one (`mergeBoundEventFields`); the merged fields are applied to the space Event as the calendar sync
 // (`applyBoundChangeInSpace`) and the member is notified in their personal tenant of what was lost. A merge the Event
 // rules refuse ends the push as `failed` with nothing written. Trashing the bound Event deletes the remote event; when
-// that push is settled, whatever its outcome, every binding of the Event ends with it. An occurrence item the provider
+// that push is settled, whatever its outcome, every binding of the Event ends with it. The trash of an exception first
+// keeps its description, link and alert with the state of the series, for the new exception that a restore of the day
+// makes: it takes the alert from there, and with private details the other two. Nothing is written from them to the
+// space. An occurrence item the provider
 // holds no override for has no remote state: `boundEventDayPush.ts` compares it with its series and writes the day.
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -44,11 +47,13 @@ import {
   type PutRemoteEventResult,
   type RemoteEvent,
   type RemoteEventFields,
+  type RemoteEventRef,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
 import { applyBoundChangeWithMove } from "./boundEventMove.js";
 import {
+  boundDayOf,
   boundEventFields,
   deletedVersionOf,
   notifyOverwritten,
@@ -88,7 +93,9 @@ import { syncWindow } from "./calendarSyncPass.js";
 import {
   deleteBoundEventRemoteStates,
   deleteBoundEventRemoteStatesOfSeries,
+  forgetBoundSeriesDay,
   getBoundEventRemoteStateOfSpaceEvent,
+  keepBoundSeriesDay,
   listBoundEventRemoteStates,
   markBoundEventGone,
   resolveCalendarSyncIds,
@@ -409,6 +416,7 @@ async function executeInMemberTenant(
       return settle(context, "conflict", "remoteConflict", { kind: "conflict" });
     case "sent":
       await markHeldDay(context, first.recurrenceId);
+      if (plan.kind === "update") await forgetRestoredDay(context, plan);
       return settle(context, "sent", null, { kind: "sent", operation: "update" }, storedSeriesOf(context));
     case "deleted":
       return settle(context, "sent", null, { kind: "sent", operation: "delete" });
@@ -459,6 +467,35 @@ async function markHeldDay(context: PushContext, recurrenceId: string | null): P
   await markSentDay(context, recurrenceId);
 }
 
+/**
+ * The restore ends on what the provider has of the day, its exception or the series' own occurrence, so what a trash
+ * kept of it is of no use from here on. A push that has a state to settle does this before, so that its repeat after a
+ * stop does it too.
+ */
+async function forgetRestoredDay(context: PushContext, plan: Extract<Executable, { kind: "update" }>): Promise<void> {
+  const day = boundDayOf(context.target.item.properties);
+  if (!isRestoredDayCode(context.lastErrorCode) || day === null) return;
+  await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, async (client) => {
+      const series = await seriesOfException(client, context, plan.state);
+      if (series !== null) await forgetBoundSeriesDay(client, series, day);
+    }),
+  );
+}
+
+/** The address of the series of the exception `read`, by its state as it is now; `null` for any other event. */
+async function seriesOfException(
+  client: PoolClient,
+  { spaceId, eventItemId }: PushContext,
+  read: BoundRemoteEvent,
+): Promise<Pick<BoundRemoteEvent, "calendarItemId" | "remoteId"> | null> {
+  const { calendarItemId } = read;
+  // A pass can have given the binding another series since, with the days kept of the former one.
+  const current = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
+  const remoteId = seriesRemoteIdOf(current ?? read);
+  return remoteId === null ? null : { calendarItemId, remoteId };
+}
+
 async function planPush(client: PoolClient, context: PushContext): Promise<Plan> {
   const { target, spaceId, eventItemId } = context;
   const ids = await resolveCalendarSyncIds(client);
@@ -483,36 +520,93 @@ async function deleteRemote(
   context: PushContext,
   plan: Extract<Executable, { kind: "delete" }>,
 ): Promise<MemberResult> {
-  const { endpoint, state } = plan;
-  const adapter = await adapterFor(context, endpoint);
-  try {
-    await adapter.deleteEvent(endpoint.remote, refOf(state), context.signal);
-  } catch (error) {
-    if (!(error instanceof CalendarSyncEventConflictError)) throw error;
-    // Changed at the provider since: a trash here still means the Event goes, at its current version.
-    const current = await adapter.getEvent(endpoint.remote, refOf(state), {
-      window: context.window,
-      signal: context.signal,
-    });
-    if (current !== null) {
-      try {
-        await adapter.deleteEvent(endpoint.remote, current, context.signal);
-      } catch (retryError) {
-        if (!(retryError instanceof CalendarSyncEventConflictError)) throw retryError;
-        return { kind: "conflict" };
-      }
-    }
-  }
+  const { state } = plan;
+  const isException = seriesRemoteIdOf(state) !== null;
+  const isDeleted = isException ? await deleteException(context, plan) : await deleteWhole(context, plan);
+  if (!isDeleted) return { kind: "conflict" };
   const current = await storeInMemberTenant(context, plan, async (client) => {
-    if (seriesRemoteIdOf(state) === null) {
-      await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
-    } else {
+    if (isException) {
       await deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]);
+    } else {
+      await deleteBoundEventRemoteStatesOfSeries(client, state.calendarItemId, state.remoteId);
     }
     return getBoundEventRemoteStateOfSpaceEvent(client, context.spaceId, context.eventItemId, state.calendarItemId);
   });
   // A sync pass gave the Event the remote event that replaced the deleted one meanwhile, which has to go as well.
   return current === null ? { kind: "deleted" } : { kind: "replaced" };
+}
+
+/** Deletes a series or single Event at the provider; `false` when it changed there twice meanwhile. */
+async function deleteWhole(
+  context: PushContext,
+  { endpoint, state }: Extract<Executable, { kind: "delete" }>,
+): Promise<boolean> {
+  const adapter = await adapterFor(context, endpoint);
+  if (await deleteUnlessChanged(context, endpoint, adapter, refOf(state))) return true;
+  // Changed at the provider since: a trash here still means the Event goes, at its current version.
+  const current = await adapter.getEvent(endpoint.remote, refOf(state), {
+    window: context.window,
+    signal: context.signal,
+  });
+  return current === null || (await deleteUnlessChanged(context, endpoint, adapter, current));
+}
+
+/**
+ * Deletes an exception at the provider, at the version whose own values were kept (`keepDay`) in a transaction that
+ * ended before; `false` when it changed there twice meanwhile. One the provider has no more counts as deleted, also when
+ * the series has its day again: the provider could refuse a deletion at the stored ETag. Without a stored ETag it cannot,
+ * so the deletion is sent all the same and takes the day off; a repeated one changes nothing.
+ */
+async function deleteException(context: PushContext, plan: Extract<Executable, { kind: "delete" }>): Promise<boolean> {
+  const { endpoint, state } = plan;
+  const adapter = await adapterFor(context, endpoint);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const current = await adapter.getEvent(endpoint.remote, refOf(state), {
+      window: context.window,
+      signal: context.signal,
+    });
+    await keepDay(context, plan, current);
+    if (current === null && state.etag !== null) return true;
+    if (await deleteUnlessChanged(context, endpoint, adapter, current ?? refOf(state))) return true;
+  }
+  return false;
+}
+
+/** `false` when the provider has another version than `ref` names. */
+async function deleteUnlessChanged(
+  { signal }: PushContext,
+  { remote }: Endpoint,
+  adapter: CalendarSyncAdapter,
+  ref: RemoteEventRef,
+): Promise<boolean> {
+  try {
+    await adapter.deleteEvent(remote, ref, signal);
+    return true;
+  } catch (error) {
+    if (!(error instanceof CalendarSyncEventConflictError)) throw error;
+    return false;
+  }
+}
+
+/**
+ * Keeps the member's own values of the day with the state of its series: those of `current`, the provider's version, or
+ * without one those of the stored version, unless the day is kept already, by an earlier run that read a newer one.
+ * Nothing of an exception whose details nobody has seen, or that hides them.
+ */
+async function keepDay(
+  context: PushContext,
+  plan: Extract<Executable, { kind: "delete" }>,
+  current: RemoteEvent | null,
+): Promise<void> {
+  const { state } = plan;
+  const day = boundDayOf(context.target.item.properties);
+  if (day === null || hasUnseenDetails(state) || current?.detailsHidden === true) return;
+  const values = current?.fields ?? baseFieldsOf(snapshotFields(state.baseSnapshot));
+  await storeInMemberTenant(context, plan, async (client) => {
+    const series = await seriesOfException(client, context, state);
+    // Without a state of the series the binding ended, and no restore reaches the provider any more.
+    if (series !== null) await keepBoundSeriesDay(client, series, day, values, { onlyIfMissing: current === null });
+  });
 }
 
 async function updateRemote(
@@ -674,7 +768,10 @@ async function takeRemoteDeletion(
     }),
   );
   // The occurrence set back to its series has no push state to settle.
-  if (reset === "done") return { kind: "merged", overwritten };
+  if (reset === "done") {
+    await forgetRestoredDay(context, plan);
+    return { kind: "merged", overwritten };
+  }
   if (lost.some(({ item }) => item.id === context.eventItemId)) return { kind: "merged", overwritten };
   if (reset === "earlier" || isWhole) return settle(context, "sent", null, { kind: "nothing" });
   return settle(context, "sent", null, { kind: "merged", overwritten });
@@ -759,6 +856,7 @@ async function takeRemoteVersion(
     return "sent" as const;
   });
   await markHeldDay(context, remote.fields.recurrenceId);
+  if (outcome === "sent") await forgetRestoredDay(context, plan);
   const stored = storedSeriesOf(context);
   return outcome === "conflict"
     ? settle(context, "conflict", "remoteConflict", { kind: "conflict" }, stored)
