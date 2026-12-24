@@ -467,8 +467,8 @@ async function markHeldDay(context: PushContext, recurrenceId: string | null): P
 }
 
 /**
- * The restore ends on an exception the provider has, so what a trash kept of the day is of no use from here on. Before
- * the push is settled, so that a stop in between leaves nothing kept.
+ * The restore ends on what the provider has of the day, its exception or the series' own occurrence, so what a trash
+ * kept of it is of no use from here on. Before the push is settled, so that a stop in between leaves nothing kept.
  */
 async function forgetRestoredDay(context: PushContext, plan: Extract<Executable, { kind: "update" }>): Promise<void> {
   const day = boundDayOf(context.target.item.properties);
@@ -551,7 +551,8 @@ async function deleteWhole(
 
 /**
  * Deletes an exception at the provider, at the version whose own values were kept (`keepDay`) in a transaction that
- * ended before; `false` when it changed there twice meanwhile. One the provider has no more counts as deleted.
+ * ended before; `false` when it changed there twice meanwhile. One the provider has no more counts as deleted. Without
+ * a stored ETag the deletion is sent all the same: the series can have the day again, and a repeated one changes nothing.
  */
 async function deleteException(context: PushContext, plan: Extract<Executable, { kind: "delete" }>): Promise<boolean> {
   const { endpoint, state } = plan;
@@ -562,7 +563,8 @@ async function deleteException(context: PushContext, plan: Extract<Executable, {
       signal: context.signal,
     });
     await keepDay(context, plan, current);
-    if (current === null || (await deleteUnlessChanged(context, endpoint, adapter, current))) return true;
+    if (current === null && state.etag !== null) return true;
+    if (await deleteUnlessChanged(context, endpoint, adapter, current ?? refOf(state))) return true;
   }
   return false;
 }
@@ -762,7 +764,10 @@ async function takeRemoteDeletion(
     }),
   );
   // The occurrence set back to its series has no push state to settle.
-  if (reset === "done") return { kind: "merged", overwritten };
+  if (reset === "done") {
+    await forgetRestoredDay(context, plan);
+    return { kind: "merged", overwritten };
+  }
   if (lost.some(({ item }) => item.id === context.eventItemId)) return { kind: "merged", overwritten };
   if (reset === "earlier" || isWhole) return settle(context, "sent", null, { kind: "nothing" });
   return settle(context, "sent", null, { kind: "merged", overwritten });

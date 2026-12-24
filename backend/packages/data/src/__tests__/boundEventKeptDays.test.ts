@@ -399,6 +399,19 @@ describe("what a trash kept of a day", () => {
     expect(dayOf(at)).toMatchObject({ ...OWN, place: "Room 2" });
   });
 
+  it("is forgotten when the restore finds that the member set the day back to its series", async () => {
+    const at = await stage();
+    await trashInConflict(at);
+    expect(Object.keys(await kept(at))).toEqual([DAY]);
+    at.world.a.fake.deleteEvent("work", `weekly-${DAY}`);
+    await restore(at);
+
+    expect(await push(at)).toMatchObject({ kind: "merged" });
+
+    expect(dayOf(at)).toBeUndefined();
+    expect(await kept(at)).toEqual({});
+  });
+
   it("is forgotten when a pass stored the exception of a restore that stopped", async () => {
     const at = await stage();
     await trashAndSend(at);
@@ -543,6 +556,13 @@ describe("on a CalDAV server", () => {
     return keptRow.parse(rows[0]).kept_days;
   };
 
+  /** Raw SQL: only a server that sends no ETag leaves a state without one, and the test server always does. */
+  const dropEtag = (s: Series, id: string) =>
+    admin.query("UPDATE bound_event_remote_state SET etag = NULL WHERE tenant_id = $1 AND space_event_id = $2", [
+      s.bound.a.tenantId,
+      id,
+    ]);
+
   async function restoreDay(s: Series, id: string): Promise<void> {
     await s.restore(id);
     for (let run = 0; run < 4; run += 1) {
@@ -563,13 +583,7 @@ describe("on a CalDAV server", () => {
           [...WEEKLY, "DESCRIPTION:Agenda"],
           movedDay(DAY, "DESCRIPTION:Dentist second", "URL:https://day.example/second"),
         );
-        if (!hasEtag) {
-          // Raw SQL: only a server that sends no ETag leaves a state without one, and the test server always does.
-          await admin.query(
-            "UPDATE bound_event_remote_state SET etag = NULL WHERE tenant_id = $1 AND space_event_id = $2",
-            [s.bound.a.tenantId, id],
-          );
-        }
+        if (!hasEtag) await dropEtag(s, id);
         await s.trash(id);
         expect(await s.push(id)).toEqual({ kind: "sent", operation: "delete" });
         expect(s.day(DAY)).toBeUndefined();
@@ -588,6 +602,24 @@ describe("on a CalDAV server", () => {
       }
     },
   );
+
+  it("a trashed day that the member set back to its series is taken off it when its state has no ETag", async () => {
+    const s = await bound(true);
+    try {
+      const id = await s.open(DAY);
+      s.put([...WEEKLY, "DESCRIPTION:Agenda"]);
+      await dropEtag(s, id);
+      await s.trash(id);
+
+      expect(await s.push(id)).toEqual({ kind: "sent", operation: "delete" });
+
+      expect(s.vevents().flatMap((vevent) => linesOf(vevent, "EXDATE"))).toEqual([
+        "EXDATE;TZID=Europe/Prague:20261209T090000",
+      ]);
+    } finally {
+      await s.close();
+    }
+  });
 
   it("the push that repeats a stopped trash is sent, and no conflict", async () => {
     const s = await bound(true);

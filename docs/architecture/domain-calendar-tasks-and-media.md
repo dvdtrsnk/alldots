@@ -485,7 +485,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
   plus `space_tenant_id`, `space_event_id` and `kept_days`; a tenant table). `kept_days` is an object on the state of a
   series: by the original day (`YYYY-MM-DD`), the member's own `description`, `url` and `alertMinutes` of an exception
-  that a trash in the space deleted at the provider (*Writing a bound Event through*). It is `{}` on a new state, a later
+  that a trash in the space deleted at the provider (*Writing a bound Event through*). It is `{}` on a new state, but for
+  the event that takes the place of a deleted series in the calendar, which gets the kept days with the state. A later
   store of the same Event's state leaves it as it is, and it goes with the row. A state whose `space_tenant_id` is the
   member's own tenant names no space Event: it is of an exception whose series is bound anew while the exception's own
   change has not been applied (`bindEventRemoteStates`, `pairOne`), and the next pass takes it for a new exception of the
@@ -1036,7 +1037,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     records the waiting intents under the new binding (*A move between the source member's own calendars*).
   - The job runs as the space's tenant, and carries out the intent as the binding's member in three steps, in sequence,
     one transaction per scope: it reads the space Event and, in the member's personal tenant, the account and the item's
-    `bound_event_remote_state`; it calls the adapter conditionally on the stored etag (outside any transaction); it
+    `bound_event_remote_state`; it calls the adapter conditionally on the stored etag, or for the trash of an exception
+    on the one it reads first (outside any transaction); it
     stores the new etag (after a merge, by the rule on a conflict below) and `base_snapshot` in the member's tenant under
     the account's sync guard and marks the intent done in the space. A retry after a failure between the scopes finds the
     stored base snapshot equal to the Event's current fields, sends nothing a second time, and finishes the bookkeeping.
@@ -1069,7 +1071,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     replaces it without a notification when it runs after the access came back and before the next pass, with the
     provider's ETag still the stored one, or when the provider accepts it while it hides the details.
   - While the state has the mark (*Adapters*), a push that writes the Event's content or a day of the series reads the
-    provider's version first, also when it has an ETag; one that deletes the Event does not. Details that are visible by
+    provider's version first, also when it has an ETag; one that deletes a series or a single Event does not, and one
+    that deletes an exception reads it with and without the mark. Details that are visible by
     then make it another version, also with the stored ETag: a push of the Event's own content merges with them by the
     rule of *The binding's sync*, and a push of one day of a series writes nothing and waits for the next pass. A push
     that takes a day off a series waits for one also while its state has the mark and no rule, because what the provider
@@ -1127,8 +1130,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     (`kept_days` of the series' state). The push reads the exception at the provider, stores its `description`, `url`
     and `alertMinutes` in a transaction of its own, and deletes it at the version it read, so a push that stops anywhere
     has lost none of them. When that version changed in between, the push reads and keeps once more; a second change is a
-    `conflict`. When the provider has no such exception any more, nothing is deleted, and the values of the stored
-    snapshot are kept, unless the day is kept already. Nothing is kept when the state or the version read hides its
+    `conflict`. When the provider has no such exception any more, the values of the stored snapshot are kept, unless the
+    day is kept already, and nothing is deleted. Only for a state without an ETag the deletion is sent all the same,
+    because the series can have the day again. Nothing is kept when the state or the version read hides its
     details. The kept values are read by the push of a restore only and go to that member's provider alone: no row of
     the space, notification or log has them.
   - A restore of the Event before its trash is settled keeps the bindings; when the remote event was deleted by then, the
@@ -1147,8 +1151,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     is deleted and the exception is made again. A provider that cannot bring the day back refuses it, and the push is
     `failed`. What the member keeps for themselves (`alertMinutes`, and with private details the description and the
     link) comes from the kept day when there is one. The day is forgotten in the transaction that stores the state of the
-    new exception, and also when the restore ends as sent on a state that is there; a restore that ends as `failed` or
-    `conflict` leaves it for a later one.
+    new exception, and also when the restore ends on what the provider has of the day, an exception or the series' own
+    occurrence; a restore that ends as `failed` or `conflict` leaves it for a later one.
   - An occurrence item that has no `bound_event_remote_state` is one the provider has no exception of
     (`boundEventDayPush.ts`). Its push compares it with its series (`boundDayFields`):
     - A live item that equals what the series gives its day, but for the member's own `alertMinutes` and, with private
@@ -1160,7 +1164,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       stored yet, a pass brings the exception first and takes it for the same item.
     - A trashed item becomes an exception date of the series, sent with the fields of the snapshot, so a waiting change
       of the series keeps its own push. The day is added to the `exceptionDates` of the space series and then to the
-      snapshot, so neither a pass nor a push of the series gives it back. A kept day is forgotten with that write: it
+      snapshot, so neither a pass nor a push of the series gives it back. A kept day is forgotten after that write: it
       was of an exception the day no longer had. When the provider's series excludes the day already, nothing is sent
       and the kept day stays.
       A push that read the series before that is run again.
