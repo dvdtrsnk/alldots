@@ -980,8 +980,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - The job runs as the space's tenant, and carries out the intent as the binding's member in three steps, in sequence,
     one transaction per scope: it reads the space Event and, in the member's personal tenant, the account and the item's
     `bound_event_remote_state`; it calls the adapter conditionally on the stored etag (outside any transaction); it
-    stores the new etag and `base_snapshot` in the member's tenant under the account's sync guard and marks the intent
-    done in the space. A retry after a failure between the scopes finds the stored base snapshot equal to the Event's
+    stores the new etag (after a merge, by the rule on a conflict below) and `base_snapshot` in the member's tenant under
+    the account's sync guard and marks the intent done in the space. A retry after a failure between the scopes finds the stored base snapshot equal to the Event's
     current fields, sends nothing a second time, and finishes the bookkeeping. A job with nothing to send first reads
     the provider's version (`getEvent`), because a pass that met the waiting change left the provider's own to it: a
     version that is not the stored one is merged, and a deletion is handled as in a conflict. A job
@@ -997,7 +997,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     merged by day and never count as overwritten. The remote's changes
     the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting for the member, unless the Event
     was changed again since the job read it, when that change's own push merges; the merged result is pushed when it
-    still differs from the remote, and the member gets a `calendar_change_overwritten` notification in their personal
+    still differs from the remote, both are stored with the ETag a personal push stores (*Internet account calendar
+    sync*, *Write-back*: the former one while a CalDAV resource holds overrides of the series), and the member gets a `calendar_change_overwritten` notification in their personal
     tenant when a change of theirs was lost. A provider's version an Event rule refuses settles the intent as `failed`
     (`invalidEvent`) at once, with nothing written on either side.
   - A provider's version whose details are hidden from the member (*Adapters*) is completed with the stored version
@@ -1106,7 +1107,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       counts as an attempt. When the pass brought no exception,
       the item was held by a former source's calendar, and is written as a new exception.
     - Nothing is sent and the push is a `conflict` when another space Event holds the provider's exception of the day.
-  - Not pushed: participants and replies. A day on the `exceptionDates` of the series, one the attach or a purge put
+  - Not pushed: participants and replies. The guests of a day stay as the series has them. A day on the `exceptionDates` of the series, one the attach or a purge put
     there included, goes with the next push of the series.
 
 ### Subscribed events
@@ -1163,8 +1164,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 - **Adapters.** `adapter.ts` is the contract: `listCalendars`, `fetchChanges(calendar, cursor, { window, known })` →
   `{ full, upserts, deletions, nextSyncState }` (`known`: the calendar's stored remote ids, hrefs and ETags, read with
   the tracked calendars before the fetch), `putEvent` (a new override names its series' `seriesRef`),
-  `deleteEvent`, `getEvent` (one Event as the provider has it now) and the optional `moveEvent`, each honouring the
-  pass's deadline signal
+  `deleteEvent`, `getEvent` (one Event as the provider has it now; a series whose ETag also stands for overrides the
+  answer does not name is marked `hasUnreadOverrides`) and the optional `moveEvent`, each honouring the pass's deadline
+  signal
   (5 min for the whole pass). A conditional write the provider refuses (412, a changed ETag), and an update of an
   Event the provider no longer has (404, 410), is the one `CalendarSyncEventConflictError` of every adapter, so the
   push reads the provider's version and a provider deletion wins; a delete of an Event already gone succeeds. A new
@@ -1305,8 +1307,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   after the same local Event, which is read and replaced with the fields, live again if it was cancelled. Deleting an
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
-  as when the day is back or the series starts at another time. A new override written for that start takes the
-  cancelled one's place. The password connect route verifies a body's `caldavUrl` by the same discovery
+  as when the day is back or the series starts at another time. A new override is a copy of the series without its rule,
+  extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an override replaces the
+  series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. A
+  cancelled override of that start is written on instead and is live again; a resource without the series gets a bare one.
+  `getEvent` marks a series whose resource also holds live overrides (`hasUnreadOverrides`, never stored): they share its
+  ETag and the answer does not name them, so a push that stored that ETag would say that every day was read. It keeps the
+  former one instead (*Write-back*). The password connect route verifies a body's `caldavUrl` by the same discovery
   (`caldav_auth_failed`, `caldav_server_unreachable`, `caldav_server_invalid`).
 - **Microsoft Graph adapter** (`adapters/graph/`). Its only database access is the token refresh through mail's
   `refreshAndPersistAccessToken` (the credential's row lock, the rotated refresh token stored); the pool and the
@@ -1376,8 +1383,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   an Event rule skips that Event. Event writes pass `allowedSystemKeys` for the provider fields and `seriesId` and no
   `systemOwnerProcess`; calendar writes pass `systemOwnerProcess: "calendar"`. An Event whose push is pending (read
   under its row lock, after the calendar's share lock) is left as it is and its push re-queued: the push merges the
-  provider's change in. *Final*, under the same checks: the
-  cursors of every calendar but one whose changes the next pass has to see again (*The binding's sync*), where a
+  provider's change in, and when the Event is a series, its calendar keeps the cursor, for that push may keep the former
+  ETag (*Write-back*). *Final*, under the same checks: the
+  cursors of every calendar but one whose changes the next pass has to see again (*The binding's sync*, and a personal
+  series left to its pending push), where a
   calendar the next pass has to fetch in full (*Adapters*) is stored with neither a sync token nor a ctag, also when it
   holds such a change, the re-queue of the pushes that waited for a new sign-in or grant, or for the series they are a
   day of (*Write-back*), the confirmation of the bound remote events a push found gone before the pass read the calendars
@@ -1423,10 +1432,15 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `exceptionDates` are never such a field: the result is the provider's list with the days added here since the base and
   without the days removed here since then, each at the merged start time (`mergeExceptionDates`); only when the
   provider's rule replaces one changed here, or it ended the series, its list stands alone. The
-  merge is applied here as `calendarSync`, then pushed once more; a second refusal is `conflict`. A provider deletion
+  merge is applied here as `calendarSync`, then pushed once more; a second refusal is `conflict`. The version read and
+  the one written are stored with their ETag, unless `getEvent` marked the series (`hasUnreadOverrides`, *Adapters*): then
+  the content is stored with the ETag the state has by then. So the next pass reads the resource with its days, a push of
+  one of them is refused and waits as below, and a further push of the series merges once more, which tells no lost
+  change again. A provider deletion
   wins over a local change: the Event is trashed, or, as an exception set back to its series, takes the series' content.
   A refused write of one day of a series, a new override or an exception date, means that the series changed at the
-  provider, another day of it sent a moment ago included, or that the day has a change of its own there which no pass
+  provider, another day of it sent a moment ago included, that on CalDAV a push of the series merged since the last
+  pass, or that the day has a change of its own there which no pass
   has read: Google and Microsoft keep a version per occurrence, so their adapters read it before they make an override
   and refuse to replace one. The attempt is counted, the push stays `pending` as
   `seriesChanged` and a sync of the account is queued; the version the refusal shows is not stored, so the pass still
@@ -1450,6 +1464,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   records the account's status and Semp problem as a failed pass does,
   and waits for a pass that reaches the provider. Limits of the days of a series, in a space as well:
   - On CalDAV the days of a series share one version, so several changed days of it are sent one per pass.
+  - On CalDAV the trash of a day that has a version of its own there which no pass has read waits for the pass too. That
+    brings the day as a new item, and the trash then ends as `conflict` with nothing sent.
+  - A series with no day in the sync window is read by no pass on a CalDAV server with a sync token, so after a push of
+    the series merged next to overrides, a push of one of its days ends as `conflict`.
   - A push that stops between the provider's write of a new override and the store of its state leaves the override to
     the next pass. When the day is changed back to its series before that pass, a space sends nothing and the pass
     brings the written change back to the item. When the item is trashed and the push of the trash runs before that
