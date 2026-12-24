@@ -14,6 +14,7 @@ import { withTransaction } from "../db/pool.js";
 import { setInvalidationHook, type InvalidationEvent } from "../realtimeHook.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { getSystemTimezone } from "../systemSettings.js";
+import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
 import { createTasksDayRolloverAction, TASKS_DAY_ROLLOVER_ACTION_ID } from "../tasks/tasksDayRolloverAction.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createSeriesOccurrence } from "../testSupport/taskSeriesFixtures.js";
@@ -579,41 +580,36 @@ describe("the midnight Tasks rollover", () => {
     expect(await Promise.all(ids.slice(0, 3).map(row))).toEqual(before);
   });
 
-  it("projects the locked current rule when an older reopened occurrence is processed first", async () => {
+  it("reserves a due current occurrence without waiting, then projects its rule when the older one is processed first", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const { old, next: current, seriesId } = await reopenedSeries("monthly");
       vi.setSystemTime(new Date("2026-11-20T10:00:00Z"));
-      // Hold the current occurrence so the full action's SKIP LOCKED pass must process the older one first.
+      const beforeOld = await row(old);
+      const beforeCurrent = await row(current);
+      const beforeSeries = await seriesRow(seriesId);
+      const jobs = await queuedJobs();
+      // Holding the current occurrence makes the action's SKIP LOCKED pass reach the older one first.
       const held = holdTransaction((client) => lockRow(client, current));
-      let action: Promise<RolloverOutcome> | undefined;
       let failure: { error: unknown } | undefined;
       try {
-        const holder = await waitRolloverReady(held.ready, [held.actor], "Rollover actor did not settle");
-        await expectBackendLive(holder);
-        action = trackRolloverActor(outcomeOf(run()));
-        await expect.poll(async () => (await row(old)).properties.status, { timeout: WAIT_MS }).toBe("missed");
-        let blocked: Array<{ pid: number; started: string; blockers: number[] }> = [];
-        await expect
-          .poll(
-            async () => {
-              blocked = (
-                await admin.query<{ pid: number; started: string; blockers: number[] }>(
-                  "SELECT pid, backend_start::text AS started, pg_blocking_pids(pid) AS blockers FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid)) AND query LIKE 'SELECT i.id FROM items i%'",
-                  [holder.pid],
-                )
-              ).rows;
-              return blocked.map((entry) => entry.blockers);
-            },
-            { timeout: WAIT_MS },
-          )
-          .toEqual([[holder.pid]]);
-        expect(blocked).toEqual([{ pid: expect.any(Number), started: expect.any(String), blockers: [holder.pid] }]);
-        expect(blocked[0]?.pid).not.toBe(holder.pid);
+        await expectBackendLive(await waitRolloverReady(held.ready, [held.actor], "Rollover actor did not settle"));
+        await expect(run()).rejects.toMatchObject({ code: "55P03" });
+        expect(await row(old)).toEqual(beforeOld);
+        expect(await row(current)).toEqual(beforeCurrent);
+        expect(await seriesRow(seriesId)).toEqual(beforeSeries);
+        expect(await queuedJobs()).toEqual(jobs);
       } catch (error) {
         failure = { error };
       }
-      await settleActors(held.release, [held.actor, ...(action ? [action] : [])], failure);
+      await settleActors(held.release, [held.actor], failure);
+      await inTenant(() =>
+        withTransaction(pool, (client) => closeMissedOccurrence(client, tasksId, old, "2026-11-20")),
+      );
+      expect((await row(old)).properties.status).toBe("missed");
+      expect(await row(current)).toEqual(beforeCurrent);
+      await run();
+      expect((await row(current)).properties.status).toBe("missed");
       const latest = (await seriesRow(seriesId))?.item_id;
       if (!latest || latest === old || latest === current) throw new Error("Missing new occurrence");
       const before = await row(latest);

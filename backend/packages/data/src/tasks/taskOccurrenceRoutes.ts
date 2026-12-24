@@ -6,6 +6,7 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { TASK_SERIES_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
+import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
@@ -93,7 +94,8 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
  * turned-off and foreign series are not found alike; a date the projection does not show for the series (off the
  * rule, skipped, passed by a moved occurrence) is 400 on `occurrenceDate`.
  *
- * A missing item is created as the Tasks module from the template with `notDone`. The body is then applied as
+ * A missing item is created as the Tasks module from the template with `notDone`, and in a space gets every member's
+ * own values of the series' current task; a stored item keeps the values it has. The body is then applied as
  * the caller's Tasks write, so `done`/`wontDo` on the current occurrence advances the series via the update hook.
  * Body schedule fields change this item only; `occurrenceDate` stays. A time written on the series' current occurrence
  * would otherwise reach the template through the update hook, so the template read under the series lock is written
@@ -173,6 +175,7 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
             actingUserId: userId,
           },
         );
+        await copyItemMemberValues(client, { fromItemId: series.itemId, toItemId: occurrence.id });
       }
       const status = stored === null ? 201 : 200;
       if (Object.keys(propertiesPatch).length === 0) return { status, item: occurrence };
