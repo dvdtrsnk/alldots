@@ -284,6 +284,9 @@ Rules for them:
   | `.chip(tint:)` | `.bordered`, small | 20 | a `Menu` that changes a value |
   | `.glass`, `.glassIcon` | `.glass`, capsule or circle | 28 | a button that floats alone over a page |
 
+- The text of a system button stays on one line and is cut where there is no room. A button whose words are a sentence
+  is `.buttonStyle(.plain)` with `macRow()` on its label, which wraps.
+- An `NSTextView` or `NSTextField` on glass writes in `NSColor(Color.primary)`: `labelColor` is paler there.
 - A popover on a button is a `macPopover`: a raw `.popover` hands the button's style, size and tint on to its content.
 - `MacSearchField`, `macSegments`, `macChip` and every kind but the glass ones are fills, so they work on a page, in a
   bar and in a panel. `.glass` and `.glassIcon` never lie on glass.

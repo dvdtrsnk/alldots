@@ -47,7 +47,10 @@ private struct MacButtonModifier: ViewModifier {
         case .rowIcon:
             levels(content).buttonStyle(.accessoryBar).buttonBorderShape(.circle).controlSize(.regular).tint(nil)
         case .quiet:
+            // The system keeps 12 beside the text. In a layout the button takes 8, as beside the text of a row, and the
+            // shape under the pointer reaches over that.
             levels(content).buttonStyle(.accessoryBar).buttonBorderShape(.capsule).controlSize(.regular).tint(nil)
+                .padding(.horizontal, -4)
         case .primary:
             content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
                 .tint(Theme.Colors.appAccent)

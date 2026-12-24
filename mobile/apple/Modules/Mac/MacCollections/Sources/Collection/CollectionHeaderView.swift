@@ -81,6 +81,7 @@ private extension CollectionHeaderView {
                 }
                 .menuStyle(.button)
                 .macButton(.quiet)
+                .menuIndicator(.hidden)
                 .fixedSize()
             }
             .opacity(state.search.isEmpty ? 1 : 0.4)
