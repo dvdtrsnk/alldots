@@ -721,7 +721,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - **Merge proposals** (`calendar/eventMergeProposals.ts`, `calendar/eventMergeProposalAccept.ts`). A personal Event of an
   account calendar with the same `name` (trimmed, ignoring case), `date` and `timeFrom` (empty for an all-day Event) as a
   live, not cancelled series master or single Event of one of the member's spaces, but another UID, is proposed for a
-  merge and never merged on its own. The member's tenant holds the proposal in `event_merge_proposals` (`state` `open`
+  merge and never merged on its own. Both have to repeat or neither: a series, with either kind of rule
+  (`isEventSeriesRow`), and a single Event do not look alike, since the `date` of a series is only its first day. The
+  member's tenant holds the proposal in `event_merge_proposals` (`state` `open`
   or `dismissed`; one row per personal Event, space and space Event) and a `calendar_merge_proposed` notification
   (category `calendarChanges`, not pushed, payload `{ eventId }`) that the proposal's row id is the source of. A pair
   with a row in either state is not proposed again, so a dismissed pair stays dismissed; the row goes with its personal
@@ -743,7 +745,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - `GET /api/events/:id/merge-proposals` lists the open proposals of a personal Event with the space's and the space
     Event's current names, read in the space as the member; a proposal whose space the member left, or whose space Event
     is gone or cancelled, or whose space Event the member has come to follow through the personal Event's calendar, is
-    left out. `POST /api/calendar/merge-proposals/:id/accept` pairs the personal Event (a series
+    left out; one whose Events no longer look alike stays listed. `POST /api/calendar/merge-proposals/:id/accept` pairs
+    the personal Event (a series
     as a whole) into the space Event as the pairing job pairs a copy (`pairMember` with the one Event as its source),
     and deletes the proposal and resolves its notification in the transaction that pairs, so a refused pairing leaves it
     `open`. That delete also decides the race with a concurrent accept or dismiss. The transactions that plan and that
@@ -756,10 +759,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     is neither an exception with a
     state of the same calendar nor a plain day, an exception without an occurrence item of the space series with its
     `recurrenceId`, an Event
-    that is no longer an account calendar's, a calendar through which the member already follows the space Event, or
+    that is no longer an account calendar's, a calendar through which the member already follows the space Event, two
+    Events of which only one repeats, or
     something the member sent that the provider has not got, *Something unsent*), changing nothing. A merge refused for
     the last of them is accepted again once it is sent. `POST /api/calendar/merge-proposals/:id/dismiss` marks
     an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.
+  - Copies with one UID are one meeting, so they pair (*Pairing a copy that existed before*) also when only one of them
+    repeats.
+  - The limits: two series are proposed whatever their rules, and an accept takes the days that only the member's series
+    has out of their calendar. And when a merged copy takes over from a `sourceOfTruth` binding of the same member that
+    was shared with its details (*Handover*), that copy brings its own description and link into the space, each once it
+    changes there and both with a day of a series that is changed there.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the tenant's
   user has an `active` binding of its space Event and calendar. The change of a live state runs as below for the
   `sourceOfTruth` binding of an `owner` or `editor`, and for their `observer` binding that is `writable`, whose copy has

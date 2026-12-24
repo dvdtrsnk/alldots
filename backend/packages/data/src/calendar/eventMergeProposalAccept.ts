@@ -4,11 +4,13 @@
 // resolved in the transaction that pairs, so a refused pairing leaves it open.
 import type { Pool } from "pg";
 import { runDetachedAsSystem } from "@alldots/shared";
+import { getItemById } from "../chokePoint/itemsStore.js";
 import { ConflictError, NotFoundError } from "../errors.js";
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { takeOverAfterCommittedChange } from "./calendarSourceTakeover.js";
 import { decideProposal, getOpenProposal } from "./eventMergeProposals.js";
+import { isEventSeriesRow } from "./eventSeries.js";
 import { getEventRemoteState } from "./sync/calendarSyncStore.js";
 import {
   CalendarAlreadyBoundError,
@@ -37,9 +39,10 @@ function activeMembership(pool: Pool, spaceId: string, userId: string) {
  * Pairs the member's personal Event of an `open` proposal into its space Event. 404 when the proposal is not open or the
  * member is no longer active in the space; 409 `event_not_mergeable` with a `reason` (`spaceEventGone`, `linkedContent`
  * as `CopyRefusal` names it, `notPairable` for any other Event that cannot be paired as a whole, whose provider has not
- * got something the member sent, or whose calendar the member already follows the space Event through), changing
- * nothing. When the space Event ended while the accept waited, the accept succeeds and the new binding ends at once, so
- * the member's next sync pass gives the Event back.
+ * got something the member sent, or whose calendar the member already follows the space Event through, and when only one
+ * of the two Events repeats), changing nothing. A series merged into a single Event would take its other days out of the
+ * member's calendar; the rules of two series are not compared. When the space Event ended while the accept waited, the
+ * accept succeeds and the new binding ends at once, so the member's next sync pass gives the Event back.
  */
 export async function acceptMergeProposal(
   pool: Pool,
@@ -59,9 +62,13 @@ export async function acceptMergeProposal(
       state === null
         ? "notPairable"
         : await readCopy(client, ids, { spaceId: proposal.spaceId, userId, event: target }, state);
+    const personal = await getItemById(client, ids.eventsDatabaseId, proposal.eventItemId);
     // Read again after the copy: a proposal decided meanwhile is not open, whatever became of its Event.
     if ((await getOpenProposal(client, proposal.id)) === null) throw new NotFoundError("Not found");
     if (typeof copy === "string") throw notMergeable(copy);
+    if (personal === null || isEventSeriesRow(personal.properties) !== target.repeats) {
+      throw notMergeable("notPairable");
+    }
     return [copy];
   };
   let paired: boolean;
