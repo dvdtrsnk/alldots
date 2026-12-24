@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMemberRole } from "@alldots/shared";
@@ -17,9 +18,9 @@ import {
   type CalendarSyncAdapterRegistry,
   type RemoteEvent,
 } from "../calendar/sync/adapter.js";
-import { createCalDavAdapter } from "../calendar/sync/adapters/caldav/caldavAdapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
+import { leaveVersionToMerge, listBoundEventRemoteStates } from "../calendar/sync/calendarSyncStore.js";
 import { handleCalendarEventPushTask, MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
 import { readCalendarTimeline } from "../calendar/timelineRead.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
@@ -27,7 +28,6 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, setRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
-import { allowLoopbackOutboundForTests } from "../net/outboundAddressPolicy.js";
 import { getSystemSettingsDatabaseId, getSystemSettingsItemId, getSystemTimezone } from "../systemSettings.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { activateMembership, getCalendarWriteThrough, setCalendarWriteThrough } from "../tenancy/membershipsStore.js";
@@ -49,7 +49,15 @@ import {
   useCalendarHttpProviders,
 } from "../testSupport/calendarHttpProviders.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld } from "../testSupport/boundEventWorld.js";
-import { FakeCalDavServer } from "../testSupport/fakeCalDavServer.js";
+import {
+  CALDAV_SERIES_ID,
+  linesOf,
+  movedDay,
+  startCalDavSeries,
+  syncedCalDavSeries,
+  WEEKLY,
+} from "../testSupport/calDavSeries.js";
+import { describeDaysOfCalDavSeries } from "../testSupport/calDavSeriesDaySuite.js";
 import { GoogleSeriesProvider } from "../testSupport/googleSeriesProvider.js";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { EVENTS_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -65,6 +73,8 @@ const mocks = vi.hoisted(() => ({
   failNextDayStore: null as "member" | "space" | null,
   /** Run once by the next push after it read the Event, before it reads the member's tenant. */
   beforeNextPlan: null as (() => Promise<unknown>) | null,
+  /** Run once by the next push after its write at the provider, before it stores that in the member's tenant. */
+  beforeNextDayStore: null as (() => Promise<unknown>) | null,
 }));
 
 vi.mock("../calendar/sync/boundEventPushStore.js", async (importOriginal) => {
@@ -103,6 +113,9 @@ vi.mock("../calendar/sync/boundEventPushContext.js", async (importOriginal) => {
         mocks.failNextDayStore = null;
         throw new Error("injected failure before the member's tenant");
       }
+      const act = mocks.beforeNextDayStore;
+      mocks.beforeNextDayStore = null;
+      await act?.();
       return original.storeInMemberTenant(...args);
     },
   };
@@ -1509,24 +1522,6 @@ it("a push of a series that read it before one of its days was cancelled does no
   expect(a.fake.event("work", "weekly").fields).toMatchObject({ place: "Room C", exceptionDates: [START] });
 });
 
-const CALDAV_LOGIN = { username: "me@example.test", password: "s3cret" };
-const CALDAV_SERIES = [
-  "BEGIN:VCALENDAR",
-  "VERSION:2.0",
-  "PRODID:-//Example//Calendar//EN",
-  "BEGIN:VEVENT",
-  "UID:weekly-uid",
-  "DTSTAMP:20261101T080000Z",
-  "SUMMARY:Weekly",
-  "DTSTART;TZID=Europe/Prague:20261202T090000",
-  "DTEND;TZID=Europe/Prague:20261202T093000",
-  "RRULE:FREQ=WEEKLY;BYDAY=WE",
-  "LOCATION:Room A",
-  "END:VEVENT",
-  "END:VCALENDAR",
-  "",
-].join("\r\n");
-
 /** An account of the member at a provider's stand-in, and what that holds of the weekly series. */
 interface SeriesAccount {
   seriesRemoteId: string;
@@ -1541,40 +1536,27 @@ interface SeriesAccount {
 const localStart = (value: string) => value.replace(/^(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)00$/, "$1-$2-$3T$4:$5");
 
 async function calDavAccount(member: Member): Promise<SeriesAccount> {
-  const server = new FakeCalDavServer(CALDAV_LOGIN);
-  const restorePolicy = allowLoopbackOutboundForTests();
-  await server.start();
-  server.addCalendar("work", { displayName: "Work", color: null, privileges: ["all"], components: ["VEVENT"] });
-  server.putResource("work", "weekly.ics", CALDAV_SERIES);
-  const adapters: CalendarSyncAdapterRegistry = {
-    imap: (account) =>
-      createCalDavAdapter({
-        ...account,
-        serverSettings: { username: CALDAV_LOGIN.username, caldavUrl: `${server.origin}/.well-known/caldav` },
-      }),
-  };
+  const { adapters, vevents, close } = await startCalDavSeries();
   return {
-    seriesRemoteId: "weekly-uid",
+    seriesRemoteId: CALDAV_SERIES_ID,
     accountId: await syncAccountCalendars(pool, member.tenantId, member.userId, { registry: () => adapters }),
     adapters,
     held: () => {
-      const text = server.resource("work", "weekly.ics")?.text.replace(/\r\n[ \t]/g, "") ?? "";
-      const valuesOf = (vevent: string, name: string) =>
-        [...vevent.matchAll(new RegExp(`^${name}[^:]*:(.*)$`, "gm"))].flatMap(([, value = ""]) =>
-          value.trim().split(",").map(localStart),
+      const valuesOf = (vevent: string[], name: string) =>
+        linesOf(vevent, name).flatMap((line) =>
+          line
+            .slice(line.lastIndexOf(":") + 1)
+            .split(",")
+            .map(localStart),
         );
-      const vevents = [...text.matchAll(/BEGIN:VEVENT(.*?)END:VEVENT/gs)].map(([, vevent = ""]) => vevent);
       return {
-        exceptions: vevents
-          .filter((vevent) => vevent.includes("RECURRENCE-ID"))
+        exceptions: vevents()
+          .filter((vevent) => linesOf(vevent, "RECURRENCE-ID").length > 0)
           .map((vevent) => `${valuesOf(vevent, "RECURRENCE-ID").join()} -> ${valuesOf(vevent, "DTSTART").join()}`),
-        excluded: vevents.flatMap((vevent) => valuesOf(vevent, "EXDATE")),
+        excluded: vevents().flatMap((vevent) => valuesOf(vevent, "EXDATE")),
       };
     },
-    close: async () => {
-      restorePolicy();
-      await server.close();
-    },
+    close,
   };
 }
 
@@ -1639,4 +1621,67 @@ describe.each([
       await account.close();
     }
   });
+});
+
+describeDaysOfCalDavSeries("space", () => ({ admin, pool }));
+
+it("a cancelled day whose push ends after a merge of its CalDAV series leaves the merged version", async () => {
+  const s = await syncedCalDavSeries(admin, pool, "space");
+  try {
+    const dayId = await s.open(DAY);
+    const { etag: read } = await s.state(s.seriesId);
+    await s.edit(s.seriesId, { name: "Weekly review" });
+    await s.trash(dayId);
+    // Bound to this scope: the push it interrupts runs in the member's tenant.
+    mocks.beforeNextDayStore = AsyncResource.bind(async () => {
+      // The member's app writes the resource with a day of its own, on what the cancelled day's push left there.
+      const [current = []] = s.vevents();
+      s.put(
+        current.filter((line) => !/^(UID|DTSTAMP)/.test(line)).map((line) => line.replace("Room A", "Room 9")),
+        movedDay(OTHER_DAY),
+      );
+      expect(await s.push(s.seriesId)).toEqual({ kind: "merged", overwritten: [] });
+    });
+
+    expect(await s.push(dayId)).toEqual({ kind: "sent", operation: "delete" });
+
+    expect(mocks.beforeNextDayStore).toBeNull();
+    const merged = { name: "Weekly review", place: "Room 9", exceptionDates: [START] };
+    expect(await s.state(s.seriesId)).toMatchObject({ etag: read, base_snapshot: { fields: merged } });
+    expect(await s.pass()).toMatchObject({ kind: "applied" });
+    expect(await s.properties(s.seriesId)).toMatchObject(merged);
+    expect((await s.worlds.occurrencesOf(s.seriesId)).map(({ properties }) => properties.timeFrom)).toEqual(["15:00"]);
+  } finally {
+    await s.close();
+  }
+});
+
+it("a version is left to a merge only while the state holds what was read of it, not a later one with its ETag", async () => {
+  const s = await syncedCalDavSeries(admin, pool, "space");
+  try {
+    const { tenantId } = s.bound.a;
+    const { rows } = await admin.query(
+      "SELECT calendar_item_id AS id FROM bound_event_remote_state WHERE tenant_id = $1 AND space_event_id = $2",
+      [tenantId, s.seriesId],
+    );
+    const calendarItemId = idRow.parse(rows[0]).id;
+    const states = () => inTenant(tenantId, (client) => listBoundEventRemoteStates(client, [calendarItemId]));
+    const [read] = await states();
+    if (read === undefined) throw new Error("The series has no state");
+    s.put(WEEKLY, movedDay(DAY));
+    await s.edit(s.seriesId, { name: "Weekly review" });
+    expect(await s.push(s.seriesId)).toEqual({ kind: "merged", overwritten: [] });
+    const [merged] = await states();
+    if (merged === undefined) throw new Error("The series has no state");
+    expect(merged.etag).toBe(read.etag);
+    const leave = (version: typeof read) =>
+      inTenant(tenantId, (client) => leaveVersionToMerge(client, version, { ...version.baseSnapshot, left: true }));
+
+    expect(await leave(read)).toBe(0);
+    expect(await states()).toEqual([merged]);
+    expect(await leave(merged)).toBe(1);
+    expect(await states()).toEqual([{ ...merged, etag: null, baseSnapshot: { ...merged.baseSnapshot, left: true } }]);
+  } finally {
+    await s.close();
+  }
 });

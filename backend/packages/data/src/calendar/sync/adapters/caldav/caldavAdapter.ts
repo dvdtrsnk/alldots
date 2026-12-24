@@ -354,7 +354,10 @@ export function createCalDavAdapter(
         if (current === null) return null;
         const parsed = parseCalendarResource(current.text, { href: current.href.href, etag: current.etag });
         if (parsed === null) throw invalidResponse("The CalDAV resource is unreadable");
-        return parsed.events.find((event) => event.remoteId === ref.remoteId) ?? null;
+        const event = parsed.events.find(({ remoteId }) => remoteId === ref.remoteId) ?? null;
+        // The series comes first; its ETag is the whole resource's, whose overrides the answer does not name.
+        const holdsOverrides = event !== null && event.seriesRemoteId === null && parsed.events.length > 1;
+        return holdsOverrides ? { ...event, hasUnreadOverrides: true } : event;
       }),
 
     // The attendee's PARTSTAT written to the resource: a server with scheduling (RFC 6638) sends the organizer the

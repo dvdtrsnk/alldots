@@ -59,6 +59,7 @@ import {
   baseFieldsOf,
   hasUnseenDetails,
   localEventFields,
+  mergedEtagOf,
   participantsOf,
   snapshotFields,
   snapshotOf,
@@ -865,20 +866,25 @@ async function mergeWithRemote(
     return current ? { kind: "merged", overwritten: lost } : { kind: "superseded" };
   }
 
+  /** Stores the version the merge read, or the one it wrote; the ETag by `mergedEtagOf`. The caller holds the guard. */
+  const storeMerged = async (client: PoolClient, ref: RemoteEventRef, fields: RemoteEventFields): Promise<void> => {
+    const former = (await getEventRemoteState(client, context.eventItemId)) ?? stored;
+    await upsertEventRemoteState(client, {
+      eventItemId: context.eventItemId,
+      calendarItemId: endpoint.calendarItemId,
+      remoteId: ref.remoteId,
+      href: ref.href ?? remote.href,
+      etag: mergedEtagOf(remote, former, ref.etag),
+      baseSnapshot: snapshotOf({ ...remote, fields }),
+    });
+  };
   const merge = mergeEventFields(base, local, remote.fields);
   const needsPush = changedEventFields(remote.fields, merge.fields).length > 0;
   const current = await storeResult(context, accountItemId, async (client, isCurrent) => {
     // A newer local change is merged by its own push, with the values it wrote.
     if (!isCurrent) return null;
     await applyLocally(client, context, { local, base, remote: remote.fields, merged: merge.fields });
-    await upsertEventRemoteState(client, {
-      eventItemId: context.eventItemId,
-      calendarItemId: endpoint.calendarItemId,
-      remoteId: remote.remoteId,
-      href: remote.href,
-      etag: remote.etag,
-      baseSnapshot: snapshotOf(remote),
-    });
+    await storeMerged(client, remote, remote.fields);
     if (seriesRemoteIdOf(stored) === null && changesDays(remote.fields, base)) {
       const series = { ...pushedTo(context, endpoint), version: remote.etag };
       await trashGoneDays(client, series, createActionQueueAffinity());
@@ -911,14 +917,7 @@ async function mergeWithRemote(
       return { kind: "conflict" };
     }
     await storeResult(context, accountItemId, async (client) => {
-      await upsertEventRemoteState(client, {
-        eventItemId: context.eventItemId,
-        calendarItemId: endpoint.calendarItemId,
-        remoteId: ref.remoteId,
-        href: ref.href ?? remote.href,
-        etag: ref.etag,
-        baseSnapshot: snapshotOf({ ...remote, fields: merge.fields }),
-      });
+      await storeMerged(client, ref, merge.fields);
       return "sent";
     });
   }

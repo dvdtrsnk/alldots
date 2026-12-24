@@ -52,12 +52,7 @@ import {
 } from "./boundEventSync.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { refusedField } from "./calendarSyncPass.js";
-import {
-  leaveVersionToMerge,
-  listBoundEventRemoteStates,
-  type BoundRemoteEvent,
-  type UntakenVersion,
-} from "./calendarSyncStore.js";
+import { leaveVersionToMerge, listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import { changedEventFields, mergeBoundEventFields } from "./eventMerge.js";
 import {
   baseFieldsOf,
@@ -76,10 +71,10 @@ interface MovedChanges {
   overwritten: OverwrittenChange[];
 }
 
-/** A version of the new copy that is left to a merge: as it was read, and as it is stored for that. */
+/** A version of the new copy that is left to a merge: as it was read, and the snapshot that is stored for that. */
 interface LeftVersion {
   read: BoundRemoteEvent;
-  stored: UntakenVersion;
+  mergeBase: Record<string, unknown>;
 }
 type LeftVersions = ReadonlyMap<string, LeftVersion>;
 
@@ -126,8 +121,10 @@ export async function applyBoundChangeWithMove(
     } catch (error) {
       if (!(error instanceof RefusedVersionsError)) throw error;
       for (const version of error.versions) {
-        const { read, stored } = version;
-        await inPersonalTenantOf(pool, change.live.binding.userId, (member) => leaveVersionToMerge(member, stored));
+        const { read, mergeBase } = version;
+        await inPersonalTenantOf(pool, change.live.binding.userId, (member) =>
+          leaveVersionToMerge(member, read, mergeBase),
+        );
         left.set(read.remoteId, version);
       }
     }
@@ -195,7 +192,7 @@ function stillLeft(states: readonly BoundRemoteEvent[], left: LeftVersions, cale
   for (const state of states) {
     const version = state.calendarItemId === calendarItemId ? left.get(state.remoteId) : undefined;
     if (version === undefined || state.etag !== null) continue;
-    if (isDeepStrictEqual(state.baseSnapshot, version.stored.baseSnapshot)) kept.set(state.remoteId, version);
+    if (isDeepStrictEqual(state.baseSnapshot, version.mergeBase)) kept.set(state.remoteId, version);
   }
   return kept;
 }
@@ -340,14 +337,15 @@ function firstSeenBase(
  * Brings the member's changes of one item, those by which the provider's version in the new copy differs from `paired`,
  * into the space. While a change of the item waits, the two are merged as a push merges them: that push sends the item as
  * the space has it, so every field the space has another value of than `base` waits with it, also one a sync wrote. With
- * nothing waiting such a field keeps the space's value.
+ * nothing waiting such a field keeps the space's value. `stored` is the state as it was read, when `state` has other
+ * fields than it.
  */
 async function carryFields(
   move: Move,
   item: ItemRow,
   state: BoundRemoteEvent,
   paired: PairedBase,
-  marks: Record<string, unknown> = {},
+  { marks = {}, stored = state }: { marks?: Record<string, unknown>; stored?: BoundRemoteEvent } = {},
 ): Promise<void> {
   // Another provider may name the end of an event the first one has without, and give a timed one no zone of its own.
   const known = withoutDerivedEnd(paired.fields, fieldsOf(state));
@@ -363,7 +361,7 @@ async function carryFields(
   const carried = merge === null ? withoutChangedHere(provided, base, local) : provided;
   const taken = { ...version, fields: carried };
   const patch = { ...spacePatch({ row, binding: move.binding }, taken, item.properties), ...marks };
-  if (!(await writeUnlessRefused(move, item, patch, state, base))) return;
+  if (!(await writeUnlessRefused(move, item, patch, stored, base))) return;
   if (merge !== null && merge.overwritten.length > 0) {
     move.overwritten.push({
       calendarItemId: state.calendarItemId,
@@ -429,7 +427,8 @@ async function takeNewException(
   for (const key of CLEARED_BY_EXCEPTION_KEYS) marks[key] = null;
   dropHeld(marks, item.properties);
   const paired = { fields: base, unseen: recorded?.unseen ?? null };
-  await carryFields(move, item, { ...state, baseSnapshot: { ...state.baseSnapshot, fields } }, paired, marks);
+  const zoned = { ...state, baseSnapshot: { ...state.baseSnapshot, fields } };
+  await carryFields(move, item, zoned, paired, { marks, stored: state });
 }
 
 /**
@@ -464,7 +463,8 @@ async function dropException(
 
 /**
  * Writes what the move brings to one item. `false` when it is left to the merge of the item's next push, compared with
- * `base`, as an Event rule refuses it: the item keeps its values.
+ * `base`, as an Event rule refuses it: the item keeps its values. `state` is the version as it was read, which
+ * `leaveVersionToMerge` has to find again.
  */
 async function writeUnlessRefused(
   { client, events, binding, refused, left }: Move,
@@ -483,9 +483,7 @@ async function writeUnlessRefused(
       { spaceId: binding.spaceId, spaceEventId: item.id, field: refusedField(error) },
       "Calendar sync skipped what a move between a member's calendars changed: an Event rule refused it",
     );
-    const { calendarItemId, remoteId, etag, baseSnapshot } = state;
-    const stored = { calendarItemId, remoteId, etag, baseSnapshot: { ...baseSnapshot, fields: { ...base } } };
-    refused.push({ read: state, stored });
+    refused.push({ read: state, mergeBase: { ...state.baseSnapshot, fields: { ...base } } });
     return false;
   }
 }

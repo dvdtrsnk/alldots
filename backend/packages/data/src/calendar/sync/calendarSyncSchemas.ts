@@ -68,10 +68,16 @@ const remoteEventSchema = z.strictObject({
   selfStatus: nullableShortText.optional(),
   guestsCanInviteOthers: z.boolean().nullable().optional(),
   detailsHidden: z.literal(true).optional(),
+  hasUnreadOverrides: z.literal(true).optional(),
 });
 
-/** What `snapshotOf` stores in `base_snapshot`: a `RemoteEvent` without its address. */
-export const baseSnapshotSchema = remoteEventSchema.omit({ remoteId: true, href: true, etag: true });
+/** What `snapshotOf` stores in `base_snapshot`: a `RemoteEvent` without its address and what its ETag stands for. */
+export const baseSnapshotSchema = remoteEventSchema.omit({
+  remoteId: true,
+  href: true,
+  etag: true,
+  hasUnreadOverrides: true,
+});
 
 const changesSchema = z.strictObject({
   full: z.boolean(),

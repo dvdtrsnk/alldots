@@ -39,6 +39,7 @@ import {
   useCalendarHttpProviders,
 } from "../testSupport/calendarHttpProviders.js";
 import { hiddenEvent } from "../testSupport/accountCalendarFixture.js";
+import { describeDaysOfCalDavSeries } from "../testSupport/calDavSeriesDaySuite.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -1755,3 +1756,5 @@ describe("the page of an occurrence of a synced series", () => {
     });
   });
 });
+
+describeDaysOfCalDavSeries("personal", () => ({ admin, pool: runtime }));

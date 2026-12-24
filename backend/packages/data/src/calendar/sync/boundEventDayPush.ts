@@ -4,6 +4,7 @@
 // provider first and then the two tenants in transactions of their own, in an order a repeat after a stop can carry on
 // from: a new exception's state is stored before its item is marked, so that the repeat finds the state; a cancelled day
 // is on the space series before it is in the snapshot, so that no push of the series takes it for a day given back.
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
 import { withTransaction } from "../../db/pool.js";
@@ -324,9 +325,10 @@ async function cancelDay(
   }
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
-      // Another version is a later one, for the write was accepted on this one.
+      // Another version is a later one, for the write was accepted on this one. A push of the series that merged has
+      // stored its content with the former ETag.
       const [current] = await listBoundEventRemoteStates(client, [series.calendarItemId], [series.remoteId]);
-      if (current?.etag !== series.etag) return;
+      if (current?.etag !== series.etag || !isDeepStrictEqual(current.baseSnapshot, series.baseSnapshot)) return;
       await storeVersion(client, series, {
         calendarItemId: series.calendarItemId,
         remoteId: ref.remoteId,
