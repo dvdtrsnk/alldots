@@ -272,13 +272,16 @@ struct CalendarProjectPicker: View {
     let state: ItemDetailsState
     let send: (ItemDetailsAction) -> Void
     let done: () -> Void
+
+    // MARK: - State
+    @State private var query = ""
     @FocusState private var isSearching: Bool
 
     // MARK: - Body
     var body: some View {
         VStack(spacing: 0) {
             MacSearchField(
-                text: Binding(get: { state.projectSearch }, set: { send(.searchProjects($0)) }),
+                text: $query,
                 prompt: String(localized: "details.project.search", bundle: .module),
                 onSubmit: chooseFirst
             )
@@ -295,12 +298,13 @@ struct CalendarProjectPicker: View {
             }
         }
         .task { send(.loadChoices) }
+        .onChange(of: query) { _, text in send(.searchProjects(text)) }
         .onDisappear { send(.searchProjects("")) }
     }
 
-    /// Return takes the first project found.
+    /// Return takes the first project found, once the projects are those of what is typed.
     private func chooseFirst() {
-        guard !state.projectSearch.isEmpty, let first = state.projectChoices.first else { return }
+        guard !query.isEmpty, state.projectSearch == query, let first = state.projectChoices.first else { return }
         send(.selectProject(first.id))
         done()
     }
