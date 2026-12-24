@@ -1,7 +1,6 @@
 // What the pushes to a provider share, of a person's own Events and of bound Events: the account calendar they write to
 // and what the provider has of the Event there.
 import type { Pool, PoolClient } from "pg";
-import { z } from "zod";
 import { withTransaction } from "../../db/pool.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
 import type {
@@ -19,22 +18,7 @@ import {
   type CalendarSyncAccountContext,
 } from "./calendarAccountSyncJob.js";
 import { getAccountOfCalendar, getCalendarRemoteState, type CalendarSyncIds } from "./calendarSyncStore.js";
-import { snapshotFields } from "./remoteEventPatch.js";
-
-const participantSchema = z.object({
-  email: z.string().nullable(),
-  name: z.string().nullable(),
-  role: z.string().nullable(),
-  status: z.string().nullable(),
-});
-const snapshotParticipantsSchema = z.object({
-  organizer: participantSchema.nullable().catch(null),
-  attendees: z.array(participantSchema).catch([]),
-  icalUid: z.string().nullable().optional().catch(undefined),
-  sequence: z.number().int().nullable().optional().catch(undefined),
-  selfStatus: z.string().nullable().optional().catch(undefined),
-  guestsCanInviteOthers: z.boolean().nullable().optional().catch(undefined),
-});
+import { hasUnseenDetails, snapshotFields, withStoredDetails } from "./remoteEventPatch.js";
 
 /** An account calendar the sync tracks, with what its adapter is opened with. */
 export interface Endpoint {
@@ -61,24 +45,12 @@ export async function endpointOf(
   };
 }
 
-/** The participants and invitation identity of a stored snapshot, which a push of the fields leaves as they are. */
-export function participantsOf(
-  snapshot: Record<string, unknown>,
-): Pick<RemoteEvent, "organizer" | "attendees" | "icalUid" | "sequence" | "selfStatus" | "guestsCanInviteOthers"> {
-  const { icalUid, sequence, selfStatus, guestsCanInviteOthers, ...participants } =
-    snapshotParticipantsSchema.parse(snapshot);
-  return {
-    ...participants,
-    ...(icalUid === undefined ? {} : { icalUid }),
-    ...(sequence === undefined ? {} : { sequence }),
-    ...(selfStatus === undefined ? {} : { selfStatus }),
-    ...(guestsCanInviteOthers === undefined ? {} : { guestsCanInviteOthers }),
-  };
-}
-
 export function refOf(stored: { remoteId: string; href: string | null; etag: string | null }): RemoteEventRef {
   return { remoteId: stored.remoteId, href: stored.href, etag: stored.etag };
 }
+
+/** The stored version of an Event at the provider. */
+type StoredVersion = Parameters<typeof refOf>[0] & { baseSnapshot: Record<string, unknown> };
 
 /**
  * What became of an exception the provider no longer has, by the series there, read around the exception's days: `reset`
@@ -90,12 +62,12 @@ export async function exceptionFateOf(
   adapter: CalendarSyncAdapter,
   endpoint: Endpoint,
   exception: { baseSnapshot: Record<string, unknown> },
-  series: { remoteId: string; href: string | null; etag: string | null } | undefined,
+  series: StoredVersion | undefined,
 ): Promise<"reset" | "cancelled" | "seriesGone"> {
   const base = snapshotFields(exception.baseSnapshot);
   const start = base.recurrenceId;
   if (typeof start !== "string" || series === undefined) return "cancelled";
-  const read = await readSeriesOnDays(adapter, endpoint, refOf(series), exceptionDaysOf(base), signal);
+  const read = await readSeriesOnDays(adapter, endpoint, series, exceptionDaysOf(base), signal);
   if (read === "gone") return "seriesGone";
   if (read === "unreadable") return "cancelled";
   const occurs = await withTransaction(pool, (client) => hasOccurrenceAt(client, { ...read }, start));
@@ -103,16 +75,42 @@ export async function exceptionFateOf(
 }
 
 /**
- * The provider's version of the Event a push changes; `null` when it was deleted. Fails while the account does not list
- * the calendar, which the next sync pass handles.
+ * Fails the attempt as a write the provider refused does, in place of one that would replace details which nobody has
+ * seen and the provider still hides (`readPushedEvent` answers `detailsHidden` for those only).
+ */
+export function refuseHiddenWrite(): never {
+  throw new Error("The write would replace details that the provider hides");
+}
+
+/**
+ * The provider's version of the Event a push changes, with the details of the `stored` one when it hides them; `null`
+ * when it was deleted. Fails while the account does not list the calendar, which the next sync pass handles.
  */
 export async function readPushedEvent(
   adapter: CalendarSyncAdapter,
   calendar: RemoteCalendar,
-  ref: RemoteEventRef,
+  stored: StoredVersion,
   options: { window: CalendarSyncWindow; signal: AbortSignal },
 ): Promise<RemoteEvent | null> {
-  const remote = await adapter.getEvent(calendar, ref, { window: options.window, signal: options.signal });
+  const remote = await adapter.getEvent(calendar, refOf(stored), {
+    window: options.window,
+    signal: options.signal,
+  });
   if (remote === null) await requireListedCalendar(adapter, calendar, options.signal);
-  return remote;
+  return remote === null ? null : withStoredDetails(remote, stored.baseSnapshot);
+}
+
+/**
+ * Whether the provider has another version of a series stored with details that nobody has seen, or shows them by now: a
+ * write of one of its days would be built from what is not there.
+ */
+export async function isSeenAnew(
+  adapter: CalendarSyncAdapter,
+  calendar: RemoteCalendar,
+  stored: StoredVersion,
+  options: { window: CalendarSyncWindow; signal: AbortSignal },
+): Promise<boolean> {
+  if (!hasUnseenDetails(stored)) return false;
+  const remote = await readPushedEvent(adapter, calendar, stored, options);
+  return remote?.detailsHidden !== true || remote.etag !== stored.etag;
 }

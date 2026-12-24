@@ -2,7 +2,7 @@ import "../domainWriteHooks.js";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RemoteEvent } from "../calendar/sync/adapter.js";
-import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
+import { hiddenEvent, remoteEvent } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -209,6 +209,61 @@ describe.each(["sourceOfTruth", "observer"] as const)("a second remote event wit
     expect(days).toContain("2026-12-16 09:00");
     expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
   });
+
+  it("empties nothing when the series taking over has its details hidden", async () => {
+    const extra = { icalUid: WEEKLY_UID };
+    const LEFT_DAY = "2026-12-23";
+    const bound = await bind(role, "weekly", [
+      exceptionOf("weekly", DAY, { name: "Day", place: "Roof" }, extra),
+      exceptionOf("weekly", LEFT_DAY, {}, extra),
+    ]);
+    const { eventId, self } = bound;
+    const series = (await worlds.stored(eventId)).properties;
+    const days = await worlds.occurrencesOf(eventId);
+    const day = days.find(({ properties }) => properties.date === DAY);
+    const left = days.find(({ properties }) => properties.date === LEFT_DAY);
+    if (day === undefined || left === undefined) throw new Error("The series lacks an exception");
+    expect(day.properties).toMatchObject({ name: "Day", place: "Roof" });
+
+    for (const { remoteId } of self.fake.events("work").filter(({ icalUid }) => icalUid === WEEKLY_UID)) {
+      self.fake.deleteEvent("work", remoteId);
+    }
+    const later = { timeFrom: "11:00", timeTo: "11:30" };
+    for (const event of [
+      weekly("second", {}, extra),
+      exceptionOf("second", DAY, later, extra),
+      exceptionOf("second", "2026-12-16", later, extra),
+    ]) {
+      self.fake.putEvent("work", hiddenEvent(event));
+    }
+    await worlds.pass(self);
+
+    expect((await worlds.stored(eventId)).properties).toMatchObject({
+      name: "Weekly",
+      place: "Room A",
+      recurrenceRule: series.recurrenceRule,
+    });
+    expect((await worlds.stored(day.id)).properties).toMatchObject({ name: "Day", place: "Roof", ...later });
+    // Its rule, which the answer does not name, still has the day it has no exception of: a source's sets the day back.
+    const { cancelled = null, timeFrom } = (await worlds.stored(left.id)).properties;
+    expect({ cancelled, timeFrom }).toEqual({
+      cancelled: null,
+      timeFrom: role === "sourceOfTruth" ? "09:00" : "10:00",
+    });
+    const added = (await worlds.occurrencesOf(eventId)).filter(({ id }) => id !== day.id && id !== left.id);
+    expect(added.map(({ properties }) => properties)).toMatchObject([{ name: "Weekly", place: "Room A", ...later }]);
+    expect(await boundIds(bound)).toEqual(["second", `second-${DAY}`, "second-2026-12-16"]);
+    expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
+
+    // Its details, once they are seen, are compared with those of the series it replaced.
+    self.fake.putEvent("work", weekly("second", { name: "Renamed" }, extra));
+    self.fake.putEvent("work", exceptionOf("second", "2026-12-16", { ...later, name: "Their day" }, extra));
+    await worlds.pass(self);
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ name: "Renamed", place: "Room A" });
+    const [addedDay] = added;
+    if (addedDay === undefined) throw new Error("The series has no new exception");
+    expect((await worlds.stored(addedDay.id)).properties).toMatchObject({ name: "Their day", place: "Room A" });
+  });
 });
 
 it.each([
@@ -279,6 +334,15 @@ describe("a member's change that waits while another remote event takes over the
     const bound = await replacedWithChange();
     await worlds.pass(bound.self);
     await expectMerged(bound);
+  });
+
+  it("reaches one whose details are hidden, with the title it had", async () => {
+    const bound = await replacedWithChange();
+    bound.self.fake.putEvent("work", hiddenEvent(lunch("second", "13:00")));
+    await worlds.pass(bound.self);
+    await expectMerged(bound);
+    expect((await worlds.stored(bound.eventId)).properties.name).toBe("Lunch");
+    expect(bound.self.fake.event("work", "second").fields.name).toBe("Lunch");
   });
 
   /** Runs the push of `itemId`, with a whole pass between its first read of the provider and the answer. */

@@ -3,10 +3,17 @@ import type { Pool, PoolClient } from "pg";
 import { runAsSystem } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { CalendarSyncReauthorizationRequiredError } from "../calendar/sync/adapter.js";
+import { CalendarSyncReauthorizationRequiredError, type RemoteEventFields } from "../calendar/sync/adapter.js";
+import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
+import { SERIES_CHANGED_PUSH_CODE } from "../calendar/sync/eventPushStore.js";
 import { withTransaction } from "../db/pool.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
-import { remoteEvent, runAccountSyncPass, withoutDeletions } from "../testSupport/accountCalendarFixture.js";
+import {
+  hiddenEvent,
+  remoteEvent,
+  runAccountSyncPass,
+  withoutDeletions,
+} from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { actWhileParked } from "../testSupport/lockWaitFixtures.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
@@ -73,6 +80,30 @@ const bindingsBrief = async (world: BoundWorld, eventId: string) =>
   (await worlds.bindings(world, eventId)).map(
     ({ who, calendar, role, state }) => `${who} ${calendar} ${role} ${state}`,
   );
+
+/** What an attempt to push fails with when it would replace details that nobody has seen. */
+const HIDDEN_REFUSAL = "replace details that the provider hides";
+
+/** The push is refused at every attempt, and given up after the last; nothing is written. */
+async function expectRefused(world: BoundWorld, person: Person, itemId: string): Promise<void> {
+  const written = () => person.fake.writes.filter(({ kind }) => kind !== "get");
+  const before = written();
+  for (let attempt = 1; attempt < MAX_EVENT_PUSH_ATTEMPTS; attempt += 1) {
+    await expect(worlds.push(world, person, itemId)).rejects.toThrow(HIDDEN_REFUSAL);
+  }
+  expect(await worlds.push(world, person, itemId)).toMatchObject({ kind: "failed" });
+  expect(await worlds.pushes(world)).toContainEqual({ event_item_id: itemId, status: "failed" });
+  expect(written()).toEqual(before);
+}
+
+/** The kinds of the notifications about the item, in every tenant. */
+async function noticesOf(itemId: string): Promise<string[]> {
+  const { rows } = await admin.query("SELECT kind FROM notifications WHERE source_id = $1 ORDER BY kind", [itemId]);
+  return z
+    .array(z.object({ kind: z.string() }))
+    .parse(rows)
+    .map(({ kind }) => kind);
+}
 
 beforeAll(async () => {
   admin = getTestPool();
@@ -258,8 +289,11 @@ describe("what changes while the source member moves the event to another of the
   const passWithoutDeletions = (person: Person) =>
     runAccountSyncPass(pool, person.tenantId, person.accountId, { registry: () => withoutDeletions(person.fake) });
 
-  /** The deletion of the old copy is met; `waitingId` is an item whose change waits. Everything queued then runs. */
-  async function meet(world: BoundWorld, { byPush, stops }: Way, waitingId: string): Promise<void> {
+  /**
+   * The deletion of the old copy is met; `waitingId` is an item whose change waits. Everything queued then runs, and is
+   * `refused` when that is what the pushes left are expected to end with.
+   */
+  async function meet(world: BoundWorld, { byPush, stops }: Way, waitingId: string, refused = false): Promise<void> {
     const { a } = world;
     if (byPush) {
       expect(await worlds.push(world, a, waitingId)).toEqual({ kind: "waiting", code: "remoteEventGone" });
@@ -270,21 +304,27 @@ describe("what changes while the source member moves the event to another of the
     if (stops) await met.catch(() => undefined);
     else await met;
     expect(mocks.stopsAfterMove).toBe(false);
-    await settle(world);
+    await settle(world, refused);
   }
 
-  /** Runs what is left to do on both sides, a listing of every event included, until nothing waits. */
-  async function settle(world: BoundWorld): Promise<void> {
+  /**
+   * Runs what is left to do on both sides, a listing of every event included, until nothing waits but the push that is
+   * expected to be `refused`.
+   */
+  async function settle(world: BoundWorld, refused = false): Promise<void> {
     const { a } = world;
     for (let round = 0; round < 2; round += 1) {
       await worlds.pass(a);
       for (const { event_item_id: itemId, status } of await worlds.pushes(world)) {
-        if (status === "pending") await worlds.push(world, a, itemId);
+        if (status !== "pending") continue;
+        const push = worlds.push(world, a, itemId);
+        await (refused ? expect(push).rejects.toThrow(HIDDEN_REFUSAL) : push);
       }
       await worlds.forgetCursors(a);
     }
     await worlds.pass(a);
-    expect((await worlds.pushes(world)).filter(({ status }) => status !== "sent")).toEqual([]);
+    const left = (await worlds.pushes(world)).filter(({ status }) => status !== "sent");
+    expect(left.map(({ status }) => status)).toEqual(refused ? ["pending"] : []);
     expect(a.fake.events("work").map(({ remoteId }) => remoteId)).toEqual(["unrelated"]);
   }
 
@@ -296,15 +336,6 @@ describe("what changes while the source member moves the event to another of the
   const inSpace = async (itemId: string) => contentOf((await worlds.stored(itemId)).properties);
   const atProvider = ({ a }: BoundWorld, remoteId: string) => contentOf({ ...a.fake.event("other", remoteId).fields });
   const putsOf = ({ a }: BoundWorld) => a.fake.writes.filter(({ kind }) => kind === "put").length;
-
-  /** The kinds of the notifications about the item, in every tenant. */
-  async function noticesOf(itemId: string): Promise<string[]> {
-    const { rows } = await admin.query("SELECT kind FROM notifications WHERE source_id = $1 ORDER BY kind", [itemId]);
-    return z
-      .array(z.object({ kind: z.string() }))
-      .parse(rows)
-      .map(({ kind }) => kind);
-  }
 
   const TOLD = ["calendar_change_overwritten"];
 
@@ -503,6 +534,94 @@ describe("what changes while the source member moves the event to another of the
       expect(world.a.fake.event("other", "moved").fields).toMatchObject({ ...own, ...ROOF, ...THEIRS });
       expect(await noticesOf(eventId)).toEqual([]);
     });
+  });
+
+  describe("to a calendar that hides the event's details from them", () => {
+    const TEXT = { ...ROOM, description: "Agenda", url: "https://agenda.example" };
+
+    it.each(
+      // A run that stopped has not stored what the new copy's details are compared with, so nobody has seen them.
+      [...each([{ waits: true }]), ...each([{ waits: false }], PASS_WAYS)].map((row) => ({
+        ...row,
+        titleSeen: row.stops ? (row.waits ? "Ours" : "Lunch") : "Theirs",
+      })),
+    )(
+      "empties nothing and brings the new time, met by $way; a title waits: $waits; its title once they are seen: $titleSeen",
+      async ({ waits, titleSeen, ...way }) => {
+        const { world, eventId } = await shared(lunch("lunch", TEXT));
+        if (waits) await changeWaiting(world, eventId, { name: "Ours" });
+        move(world, [hiddenEvent(lunch("moved", { ...TEXT, ...THEIRS }))]);
+        const refused = waits && way.stops;
+        await meet(world, way, eventId, refused);
+
+        await expectSource(world, eventId);
+        const expected = { ...TEXT, ...THEIRS, name: waits ? "Ours" : "Lunch" };
+        expect((await worlds.stored(eventId)).properties).toMatchObject(expected);
+        expect(await noticesOf(eventId)).toEqual([]);
+        if (waits) {
+          const written = refused ? { ...THEIRS, name: null, place: null } : expected;
+          expect(world.a.fake.event("other", "moved").fields).toMatchObject(written);
+        }
+
+        // The new copy's details are seen: the space then follows its calendar.
+        world.a.fake.putEvent("other", lunch("moved", { ...TEXT, ...THEIRS, name: "Theirs" }, "seen"));
+        await worlds.pass(world.a);
+        if (refused) expect(await worlds.push(world, world.a, eventId)).toEqual({ kind: "merged", overwritten: [] });
+        expect((await worlds.stored(eventId)).properties).toMatchObject({ ...expected, name: titleSeen });
+        world.a.fake.putEvent("other", lunch("moved", { ...TEXT, ...THEIRS, name: "Renamed" }, "renamed"));
+        await worlds.pass(world.a);
+        expect((await worlds.stored(eventId)).properties).toMatchObject({ ...expected, name: "Renamed" });
+      },
+    );
+
+    it.each([{ way: "a pass" }, { way: "the push of a day" }] as const)(
+      "keeps a series' rule and the text of its days, and compares what is seen then with theirs, met by $way",
+      async ({ way }) => {
+        const EXCLUDED_DAY = "2026-12-30";
+        const { world, eventId: seriesId } = await shared(
+          weekly("weekly", { ...TEXT, exceptionDates: [`${EXCLUDED_DAY}T09:00`] }, WEEKLY),
+          {
+            others: [
+              exceptionOf("weekly", DAY, { ...ROOF, name: "Day" }, WEEKLY),
+              exceptionOf("weekly", THIRD_DAY, {}, WEEKLY),
+            ],
+          },
+        );
+        const series = (await worlds.stored(seriesId)).properties;
+        const { id: dayId } = await dayItem(seriesId, DAY);
+        const byPush = way === "the push of a day";
+        if (byPush) {
+          await changeWaiting(world, dayId, { description: "Ours" });
+          await worlds.openOccurrence(world, world.a, seriesId, SECOND_DAY);
+        }
+        const day = exceptionOf("moved", DAY, THEIRS, WEEKLY);
+        const added = exceptionOf("moved", SECOND_DAY, THEIRS, WEEKLY);
+        move(world, [weekly("moved", {}, WEEKLY), day, added].map(hiddenEvent));
+        await meet(world, { way, byPush, stops: false }, dayId);
+
+        expect((await worlds.stored(seriesId)).properties).toMatchObject({
+          name: "Weekly",
+          ...TEXT,
+          recurrenceRule: series.recurrenceRule,
+          exceptionDates: series.exceptionDates,
+        });
+        expect((await worlds.stored(dayId)).properties).toMatchObject({ ...ROOF, ...THEIRS, name: "Day" });
+        expect((await dayItem(seriesId, SECOND_DAY)).properties).toMatchObject({ ...TEXT, ...THEIRS, name: "Weekly" });
+        // The new copy has no exception of the day, and the rule it does not name still has it.
+        expect(await shown(world)).toEqual([
+          "2026-12-02 09:00",
+          "2026-12-09 16:00",
+          "2026-12-16 16:00",
+          "2026-12-23 09:00",
+        ]);
+
+        world.a.fake.putEvent("other", weekly("moved", { ...TEXT, name: "Their series" }, WEEKLY));
+        world.a.fake.putEvent("other", exceptionOf("moved", DAY, { ...ROOF, ...THEIRS, name: "Their day" }, WEEKLY));
+        await worlds.pass(world.a);
+        expect((await worlds.stored(seriesId)).properties).toMatchObject({ name: "Their series" });
+        expect((await worlds.stored(dayId)).properties).toMatchObject({ name: "Their day" });
+      },
+    );
   });
 
   describe("a second copy that lived beside the source's", () => {
@@ -1078,5 +1197,452 @@ describe("the source member deletes the event", () => {
       outcome: "fulfilled",
     });
     expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
+  });
+});
+
+describe("the details of a copy first seen hidden, once they are seen after the space changed the Event", () => {
+  const WEEKLY = { icalUid: "weekly@provider.example" };
+  const DAY = "2026-12-09";
+  const TEXT = { name: "Lunch", place: "Room" };
+
+  /** `a`'s Event with the hidden copy `copy` of it in a calendar of `person`, and the title `Ours` in the space. */
+  async function renamedBeside(person: "a" | "b", calendar: string, text: Partial<RemoteEventFields> = TEXT) {
+    const world = await worlds.newWorld();
+    const eventId = await worlds.attachRemote(world, world.a, lunch("lunch", text));
+    await worlds.writeThrough(world, world.a, true);
+    world[person].fake.putEvent(calendar, hiddenEvent(lunch("copy", TEXT)));
+    await worlds.pass(world[person]);
+    await worlds.edit(world, world.a, eventId, { name: "Ours" });
+    await worlds.push(world, world.a, eventId);
+    return { world, eventId };
+  }
+
+  const sourceOf = async (world: BoundWorld, eventId: string) =>
+    (await bindingsBrief(world, eventId)).filter((binding) => binding.endsWith("sourceOfTruth active"));
+
+  it("leave the space's title when another member's copy became the source, and bring what the Event has not", async () => {
+    const { world, eventId } = await renamedBeside("b", "work", { name: "Lunch", place: null });
+    expect((await worlds.stored(eventId)).properties.place ?? null).toBeNull();
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    expect(await sourceOf(world, eventId)).toEqual(["b work sourceOfTruth active"]);
+
+    world.b.fake.putEvent("work", lunch("copy", TEXT, "seen"));
+    await worlds.pass(world.b);
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ name: "Ours", place: "Room" });
+
+    world.b.fake.putEvent("work", lunch("copy", { ...TEXT, name: "Theirs" }, "renamed"));
+    await worlds.pass(world.b);
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ name: "Theirs", place: "Room" });
+  });
+
+  it("leave a waiting title that the push of the new source merges with them, and count as seen after it", async () => {
+    const { world, eventId } = await renamedBeside("b", "work");
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await worlds.edit(world, world.b, eventId, { name: "Ours again" });
+
+    world.b.fake.putEvent("work", lunch("copy", TEXT, "seen"));
+    expect(await worlds.push(world, world.b, eventId)).toEqual({ kind: "merged", overwritten: [] });
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ name: "Ours again", place: "Room" });
+    expect(world.b.fake.event("work", "copy").fields).toMatchObject({ name: "Ours again", place: "Room" });
+    expect(await noticesOf(eventId)).toEqual([]);
+
+    // The push read the details, so they count as seen.
+    world.b.fake.putEvent("work", lunch("copy", { ...TEXT, name: "Theirs" }, "renamed"));
+    await worlds.edit(world, world.b, eventId, { name: "Ours once more" });
+    expect(await worlds.push(world, world.b, eventId)).toEqual({ kind: "merged", overwritten: ["name"] });
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ name: "Theirs" });
+    expect(await noticesOf(eventId)).toEqual(["calendar_change_overwritten"]);
+  });
+
+  it.each([{ changed: false }, { changed: true }])(
+    "refuse the push of a title while they stay hidden, and stay unseen after it; its time changed there: $changed",
+    async ({ changed }) => {
+      const { world, eventId } = await renamedBeside("b", "work");
+      await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      await worlds.edit(world, world.b, eventId, { name: "Ours again" });
+      if (changed) {
+        const moved = hiddenEvent(lunch("copy", { ...TEXT, timeTo: "14:00" }));
+        world.b.fake.putEvent("work", { ...moved, etag: '"moved"' });
+      }
+      await expectRefused(world, world.b, eventId);
+      const kept = { name: "Ours again", timeTo: changed ? "14:00" : "13:00" };
+      expect((await worlds.stored(eventId)).properties).toMatchObject(kept);
+
+      world.b.fake.putEvent("work", lunch("copy", { ...TEXT, timeTo: kept.timeTo, name: "Theirs" }, "seen"));
+      await worlds.edit(world, world.b, eventId, { name: "Ours once more" });
+      expect(await worlds.push(world, world.b, eventId)).toEqual({ kind: "merged", overwritten: [] });
+      expect((await worlds.stored(eventId)).properties).toMatchObject({ ...kept, name: "Ours once more" });
+      expect(await noticesOf(eventId)).toEqual([]);
+    },
+  );
+
+  it("leave the space's title when the source's calendar is gone and the member's other copy became the source", async () => {
+    const { world, eventId } = await renamedBeside("a", "other");
+    world.a.fake.removeCalendar("work");
+    await worlds.pass(world.a);
+    expect(await sourceOf(world, eventId)).toEqual(["a other sourceOfTruth active"]);
+
+    world.a.fake.putEvent("other", lunch("copy", TEXT, "seen"));
+    await worlds.pass(world.a);
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ name: "Ours", place: "Room" });
+  });
+
+  it("bring nothing of an observer's when a visible event takes its place", async () => {
+    const { world, eventId } = await renamedBeside("b", "work");
+    world.b.fake.deleteEvent("work", "copy");
+    world.b.fake.putEvent("work", lunch("second", TEXT));
+    await worlds.pass(world.b);
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ name: "Ours", place: "Room" });
+    expect(await worlds.boundStates(world.b)).toMatchObject([{ remoteId: "second", spaceEventId: eventId }]);
+  });
+
+  it.each([
+    { what: "seen with its rule", detailsHidden: false },
+    { what: "answered with its rule and nothing else", detailsHidden: true },
+  ])("leave the space's own repeat and its excluded days when an observer's series is $what", async (row) => {
+    const world = await worlds.newWorld();
+    const { seriesId } = await worlds.attachOwnRecurrence(world, world.a);
+    const before = (await worlds.stored(seriesId)).properties;
+    await worlds.writeThrough(world, world.a, true);
+    const copy = weekly(
+      "copy",
+      { recurrenceRule: "FREQ=WEEKLY;WKST=MO;BYDAY=WE", exceptionDates: ["2026-12-16T09:00"] },
+      { icalUid: z.string().parse(before.icalUid) },
+    );
+    world.b.fake.putEvent("work", hiddenEvent(copy));
+    await worlds.pass(world.b);
+
+    const { recurrenceRule, exceptionDates } = copy.fields;
+    const hidden = hiddenEvent(copy);
+    const answer = row.detailsHidden
+      ? { ...hidden, fields: { ...hidden.fields, recurrenceRule, exceptionDates } }
+      : { ...copy };
+    world.b.fake.putEvent("work", { ...answer, etag: '"next"' });
+    await worlds.pass(world.b);
+    expect((await worlds.stored(seriesId)).properties).toEqual(before);
+  });
+
+  it.each([
+    { renamed: true, name: "Ours" },
+    { renamed: false, name: "Theirs" },
+  ])(
+    "give an observer's exception its own title unless the space renamed the day: $renamed",
+    async ({ renamed, name }) => {
+      const world = await worlds.newWorld();
+      const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", {}, WEEKLY), {
+        others: renamed ? [exceptionOf("weekly", DAY, {}, WEEKLY)] : [],
+      });
+      await worlds.writeThrough(world, world.a, true);
+      world.b.fake.putEvent("work", weekly("copy", {}, WEEKLY));
+      await worlds.pass(world.b);
+      const exception = exceptionOf("copy", DAY, { name: "Theirs" }, WEEKLY);
+      world.b.fake.putEvent("work", hiddenEvent(exception));
+      await worlds.pass(world.b);
+      const [day] = await worlds.occurrencesOf(seriesId);
+      if (day === undefined) throw new Error("The space series has no exception");
+      expect(day.properties).toMatchObject({ name: "Weekly" });
+      if (renamed) {
+        await worlds.edit(world, world.a, day.id, { name: "Ours" });
+        expect(await worlds.push(world, world.a, day.id)).toMatchObject({ kind: "sent" });
+      }
+
+      world.b.fake.putEvent("work", { ...exception, etag: '"seen"' });
+      await worlds.pass(world.b);
+      expect((await worlds.stored(day.id)).properties).toMatchObject({ name });
+    },
+  );
+
+  it("are no change of the member's that a later move of the series brings over a waiting title", async () => {
+    const world = await worlds.newWorld();
+    const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", {}, WEEKLY));
+    const copies = [weekly("copy", {}, WEEKLY), exceptionOf("copy", DAY, {}, WEEKLY)];
+    for (const copy of copies) {
+      world.a.fake.putEvent("other", hiddenEvent(copy));
+      await worlds.pass(world.a);
+    }
+    const [day] = await worlds.occurrencesOf(seriesId);
+    if (day === undefined) throw new Error("The space series has no exception");
+    await worlds.edit(world, world.a, day.id, { name: "Ours" });
+    for (const copy of copies) world.a.fake.putEvent("other", { ...copy, etag: `"${copy.remoteId}-seen"` });
+    await worlds.pass(world.a);
+
+    world.a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(world.a);
+    await worlds.push(world, world.a, day.id);
+    expect((await worlds.stored(day.id)).properties).toMatchObject({ name: "Ours" });
+    expect(world.a.fake.event("other", `copy-${DAY}`).fields).toMatchObject({ name: "Ours" });
+  });
+
+  it("of an exception that a move brought are no change either, so a waiting title of its day stays", async () => {
+    const world = await worlds.newWorld();
+    const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", {}, WEEKLY));
+    await worlds.writeThrough(world, world.a, true);
+    const exception = exceptionOf("copy", DAY, { name: "Theirs" }, WEEKLY);
+    world.a.fake.putEvent("other", hiddenEvent(weekly("copy", {}, WEEKLY)));
+    world.a.fake.putEvent("other", hiddenEvent(exception));
+    world.a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(world.a);
+    expect(await sourceOf(world, seriesId)).toEqual(["a other sourceOfTruth active"]);
+    const [day] = await worlds.occurrencesOf(seriesId);
+    if (day === undefined) throw new Error("The space series has no exception");
+    expect(day.properties).toMatchObject({ name: "Weekly" });
+    await worlds.edit(world, world.b, day.id, { name: "Ours" });
+
+    world.a.fake.putEvent("other", { ...exception, etag: '"seen"' });
+    expect(await worlds.push(world, world.a, day.id)).toEqual({ kind: "merged", overwritten: [] });
+    expect((await worlds.stored(day.id)).properties).toMatchObject({ name: "Ours" });
+    expect(await noticesOf(day.id)).toEqual([]);
+  });
+
+  describe("of a series whose source they were hidden from", () => {
+    const FIRST_DAY = "2026-12-02";
+    /** The day the space excludes, which the source's copy does not. */
+    const OWN_DAY = "2026-12-23";
+    const RULE = "FREQ=WEEKLY;BYDAY=WE";
+    const at = (...days: string[]) => days.map((day) => `${day}T09:00`);
+
+    /** A series of the space whose source is `b`'s copy, seen without its details only. */
+    async function hiddenSource() {
+      const world = await worlds.newWorld();
+      const seriesId = await worlds.attachRemote(
+        world,
+        world.a,
+        weekly("weekly", { exceptionDates: at(OWN_DAY) }, WEEKLY),
+      );
+      const hidden = hiddenEvent(weekly("copy", {}, WEEKLY));
+      world.b.fake.putEvent("work", hidden);
+      await worlds.pass(world.b);
+      await worlds.writeThrough(world, world.b, true);
+      await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+      expect(await sourceOf(world, seriesId)).toEqual(["b work sourceOfTruth active"]);
+      expect((await worlds.stored(seriesId)).properties).toMatchObject({ exceptionDates: at(OWN_DAY) });
+
+      /** `b` sees the details of the series, with the ETag it had while they were hidden. */
+      const show = (fields: Partial<Parameters<typeof remoteEvent>[1]> = {}) =>
+        world.b.fake.putEvent("work", weekly("copy", fields, { ...WEEKLY, etag: hidden.etag }));
+      const seriesAtProvider = () => world.b.fake.event("work", "copy").fields;
+      return { world, seriesId, show, seriesAtProvider };
+    }
+
+    /** Takes the queued sync of `b`'s account from the queue; returns how many there were. */
+    async function takeSyncJob({ b }: BoundWorld): Promise<number | null> {
+      const { rowCount } = await admin.query("DELETE FROM graphile_worker._private_jobs WHERE key = $1", [
+        `calendar-account-sync:${b.accountId}`,
+      ]);
+      return rowCount;
+    }
+
+    const putsOf = ({ b }: BoundWorld) => b.fake.writes.filter(({ kind }) => kind === "put").length;
+
+    it.each([{ way: "a pass" }, { way: "a push" }] as const)(
+      "take a day the provider excluded off the space's series and cancel its occurrence, seen by $way",
+      async ({ way }) => {
+        const { world, seriesId, show, seriesAtProvider } = await hiddenSource();
+        const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+        show({ exceptionDates: at(DAY) });
+
+        if (way === "a pass") await worlds.pass(world.b);
+        else {
+          await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+          expect(await worlds.push(world, world.b, seriesId)).toEqual({ kind: "merged", overwritten: [] });
+          expect(seriesAtProvider()).toMatchObject({
+            name: "Ours",
+            recurrenceRule: RULE,
+            exceptionDates: at(DAY, OWN_DAY),
+          });
+        }
+
+        expect((await worlds.stored(seriesId)).properties).toMatchObject({
+          recurrenceRule: RULE,
+          exceptionDates: at(DAY, OWN_DAY),
+        });
+        expect((await worlds.stored(occurrence.id)).properties).toMatchObject({ cancelled: true });
+      },
+    );
+
+    it.each([{ day: FIRST_DAY }, { day: DAY }])(
+      "are awaited by the push of the trashed day $day, which then excludes it at the provider and leaves the rule there",
+      async ({ day }) => {
+        const { world, seriesId, show, seriesAtProvider } = await hiddenSource();
+        const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, day);
+        await worlds.trash(world, world.b, occurrence.id);
+        const push = () => worlds.push(world, world.b, occurrence.id);
+
+        const WAITS = { kind: "waiting", code: SERIES_CHANGED_PUSH_CODE };
+        await takeSyncJob(world);
+
+        expect(await push()).toEqual(WAITS);
+        expect(await takeSyncJob(world)).toBe(1);
+        // However many passes find the rule still hidden, the push waits on, and only its first wait queues one.
+        for (let pass = 0; pass <= MAX_EVENT_PUSH_ATTEMPTS; pass += 1) {
+          await worlds.pass(world.b);
+          expect(await push()).toEqual(WAITS);
+        }
+        expect(await takeSyncJob(world)).toBe(0);
+        show();
+        expect(await push()).toEqual(WAITS);
+        expect(putsOf(world)).toBe(0);
+
+        await worlds.pass(world.b);
+        expect(await push()).toEqual({ kind: "sent", operation: "delete" });
+        expect(seriesAtProvider()).toMatchObject({ recurrenceRule: RULE, exceptionDates: at(day) });
+        expect((await worlds.stored(seriesId)).properties).toMatchObject({ exceptionDates: at(day, OWN_DAY) });
+      },
+    );
+
+    it("leave a day whose change waits the title of the renamed series, once its new exception is seen", async () => {
+      const { world, seriesId } = await hiddenSource();
+      await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+      const { item: day } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+      await worlds.edit(world, world.b, day.id, { place: "Our room" });
+      const exception = exceptionOf("copy", DAY, { name: "Weekly" }, WEEKLY);
+      world.b.fake.putEvent("work", hiddenEvent(exception));
+      await worlds.pass(world.b);
+
+      world.b.fake.putEvent("work", { ...exception, etag: '"seen"' });
+      expect(await worlds.push(world, world.b, day.id)).toEqual({ kind: "merged", overwritten: [] });
+      const kept = { name: "Ours", place: "Our room" };
+      expect((await worlds.stored(day.id)).properties).toMatchObject(kept);
+      expect(world.b.fake.event("work", `copy-${DAY}`).fields).toMatchObject(kept);
+    });
+
+    it("do not keep the trashed series at the provider", async () => {
+      const { world, seriesId } = await hiddenSource();
+      await worlds.trash(world, world.b, seriesId);
+      expect(await worlds.push(world, world.b, seriesId)).toEqual({ kind: "sent", operation: "delete" });
+      expect(world.b.fake.events("work").map(({ remoteId }) => remoteId)).not.toContain("copy");
+    });
+
+    it("are awaited by a trashed day with one queued pass, also while a change of the series waits", async () => {
+      const { world, seriesId } = await hiddenSource();
+      const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+      await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+      await worlds.trash(world, world.b, occurrence.id);
+      await takeSyncJob(world);
+
+      const queued: (number | null)[] = [];
+      for (let wait = 0; wait < 3; wait += 1) {
+        expect(await worlds.push(world, world.b, occurrence.id)).toMatchObject({ kind: "waiting" });
+        queued.push(await takeSyncJob(world));
+        await worlds.pass(world.b);
+      }
+      expect(queued).toEqual([1, 0, 0]);
+    });
+
+    it("are those of the new copy where the space has them from it, so its next change is told as any other", async () => {
+      const { world, seriesId } = await hiddenSource();
+      const second = (name: string) => weekly("moved", { name }, { ...WEEKLY, etag: `"${name}"` });
+      for (const name of ["Weekly", "First"]) {
+        world.b.fake.putEvent("other", second(name));
+        await worlds.pass(world.b);
+      }
+      expect((await worlds.stored(seriesId)).properties).toMatchObject({ name: "First" });
+      await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+      world.b.fake.putEvent("other", second("Second"));
+      await worlds.pass(world.b);
+
+      world.b.fake.deleteEvent("work", "copy");
+      await worlds.pass(world.b);
+      expect((await worlds.stored(seriesId)).properties).toMatchObject({ name: "Second" });
+      expect(await noticesOf(seriesId)).toEqual(["calendar_change_overwritten"]);
+    });
+
+    it.each([{ waits: true }, { waits: false }])(
+      "leave the space its own when the member moves the event to a calendar that shows them; a title of the series waits: $waits",
+      async ({ waits }) => {
+        const { world, seriesId } = await hiddenSource();
+        const CHANGED_DAY = "2026-12-16";
+        world.b.fake.putEvent("work", hiddenEvent(exceptionOf("copy", CHANGED_DAY, {}, WEEKLY)));
+        await worlds.pass(world.b);
+        const [exception] = await worlds.occurrencesOf(seriesId);
+        if (exception === undefined) throw new Error("The space series has no exception");
+        await worlds.edit(world, world.b, exception.id, { name: "Our day" });
+        const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+        if (waits) await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+        const name = waits ? "Ours" : "Weekly";
+        const theirs = { name: "Theirs", place: "Room", recurrenceRule: "FREQ=WEEKLY;WKST=MO;BYDAY=WE" };
+        for (const remoteId of ["copy", `copy-${CHANGED_DAY}`]) world.b.fake.deleteEvent("work", remoteId);
+        world.b.fake.putEvent("other", weekly("moved", { ...theirs, exceptionDates: at(DAY) }, WEEKLY));
+        world.b.fake.putEvent("other", exceptionOf("moved", CHANGED_DAY, { name: "Their day" }, WEEKLY));
+        await worlds.pass(world.b);
+
+        expect(await sourceOf(world, seriesId)).toEqual(["b other sourceOfTruth active"]);
+        const expected = { name, place: "Room A", recurrenceRule: RULE, exceptionDates: at(DAY, OWN_DAY) };
+        expect((await worlds.stored(seriesId)).properties).toMatchObject(expected);
+        expect((await worlds.stored(occurrence.id)).properties).toMatchObject({ cancelled: true });
+        expect((await worlds.stored(exception.id)).properties).toMatchObject({ name: "Our day" });
+        expect(await noticesOf(seriesId)).toEqual([]);
+        expect(await noticesOf(exception.id)).toEqual([]);
+        if (!waits) return;
+        expect(await worlds.push(world, world.b, seriesId)).toMatchObject({ kind: "sent" });
+        expect(world.b.fake.event("other", "moved").fields).toMatchObject(expected);
+      },
+    );
+
+    it.each([{ way: "a pass" }, { way: "a push" }] as const)(
+      "leave the space its own rule when an answer names one while it hides the rest, met by $way",
+      async ({ way }) => {
+        const { world, seriesId } = await hiddenSource();
+        const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+        const hidden = hiddenEvent(weekly("copy", {}, WEEKLY));
+        const named = { recurrenceRule: "FREQ=WEEKLY;WKST=MO;BYDAY=WE", exceptionDates: at(DAY) };
+        world.b.fake.putEvent("work", { ...hidden, etag: '"named"', fields: { ...hidden.fields, ...named } });
+        if (way === "a pass") await worlds.pass(world.b);
+        else {
+          await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+          await expectRefused(world, world.b, seriesId);
+        }
+
+        expect((await worlds.stored(seriesId)).properties).toMatchObject({
+          name: way === "a pass" ? "Weekly" : "Ours",
+          recurrenceRule: RULE,
+          exceptionDates: at(DAY, OWN_DAY),
+        });
+        expect((await worlds.stored(occurrence.id)).properties).toMatchObject({ cancelled: true });
+      },
+    );
+
+    it("refuse the push of a renamed day whose exception the provider lacks, while they stay hidden", async () => {
+      const { world, seriesId } = await hiddenSource();
+      const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+      await worlds.edit(world, world.b, occurrence.id, { name: "Our day" });
+      await expectRefused(world, world.b, occurrence.id);
+      expect((await worlds.stored(occurrence.id)).properties).toMatchObject({ name: "Our day" });
+    });
+
+    it("let a trashed day be excluded once the rule is known, without a waiting title of the series", async () => {
+      const { world, seriesId, seriesAtProvider } = await hiddenSource();
+      const hidden = hiddenEvent(weekly("copy", {}, WEEKLY));
+      const fields = { ...hidden.fields, recurrenceRule: RULE, exceptionDates: null };
+      world.b.fake.putEvent("work", { ...hidden, etag: '"named"', fields });
+      await worlds.pass(world.b);
+      await worlds.edit(world, world.b, seriesId, { name: "Ours" });
+      const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+      await worlds.trash(world, world.b, occurrence.id);
+
+      expect(await worlds.push(world, world.b, occurrence.id)).toEqual({ kind: "sent", operation: "delete" });
+      expect(seriesAtProvider()).toEqual({ ...fields, exceptionDates: at(DAY) });
+      expect((await worlds.stored(seriesId)).properties).toMatchObject({
+        name: "Ours",
+        exceptionDates: at(DAY, OWN_DAY),
+      });
+    });
+
+    it("are awaited by the push of a changed day once they are shown", async () => {
+      const { world, seriesId, show, seriesAtProvider } = await hiddenSource();
+      const { item: occurrence } = await worlds.openOccurrence(world, world.b, seriesId, DAY);
+      await worlds.edit(world, world.b, occurrence.id, { name: "Our day" });
+      show({ exceptionDates: at("2026-12-30") });
+      expect(await worlds.push(world, world.b, occurrence.id)).toEqual({
+        kind: "waiting",
+        code: SERIES_CHANGED_PUSH_CODE,
+      });
+      expect(putsOf(world)).toBe(0);
+
+      await worlds.pass(world.b);
+      expect(await worlds.push(world, world.b, occurrence.id)).toMatchObject({ kind: "sent" });
+      expect(world.b.fake.event("work", `copy@${DAY}T09:00`).fields).toMatchObject({ name: "Our day" });
+      expect(seriesAtProvider()).toMatchObject({ recurrenceRule: RULE, exceptionDates: at("2026-12-30") });
+    });
   });
 });

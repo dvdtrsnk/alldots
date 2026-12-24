@@ -70,8 +70,10 @@ import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
+  DETAIL_FIELD_KEYS,
   awaitsMerge,
   boundProviderChanges,
+  comparedFields,
   createProperties,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
@@ -239,8 +241,9 @@ export function boundCancellations(
  * `earlier` one, with what a member changed after that. `lost` are the cancelled Events whose change was waiting for its
  * push: the caller tells the member before it deletes their states, and the push queued for each does when it does not
  * get there. After a move to the member's other copy they are the Events that lost their change with it, and
- * `overwritten` those that got that copy's value instead of theirs, which the caller tells too. `follows` is set for a
- * change of a copy that is not the Event's source: whether it was `brought` into the space or only `stored`.
+ * `overwritten` those that got that copy's value instead of theirs, which the caller tells too; `movedTo` is the
+ * calendar of that copy. `follows` is set for a change of a copy that is not the Event's source: whether it was
+ * `brought` into the space or only `stored`.
  */
 export type BoundSpaceOutcome =
   | { kind: "ended" }
@@ -254,6 +257,7 @@ export type BoundSpaceOutcome =
       reset?: "done" | "earlier";
       lost?: PushedSpaceEvent[];
       overwritten?: OverwrittenChange[];
+      movedTo?: string;
       follows?: "brought" | "stored";
     };
 
@@ -286,18 +290,19 @@ function dropUnshared(properties: Record<string, unknown>, privateDetails: boole
 }
 
 /**
- * What to write to the space Event for a version of `row` with `fields`: what the provider changed, its schedule whole
- * and its `exceptionDates` merged with the Event's, that the Event does not hold already.
+ * What to write to the space Event for the version `event` of `row`: what the provider changed, its schedule whole and
+ * its `exceptionDates` merged with the Event's, that the Event does not hold already.
  */
 export function spacePatch(
   { row, binding }: LiveBoundEvent,
-  fields: RemoteEventFields,
+  event: Pick<RemoteEvent, "fields" | "detailsHidden">,
   current: Record<string, unknown>,
 ): Record<string, unknown> {
-  const base = snapshotFields(row.baseSnapshot);
+  const { fields } = event;
+  const isObserver = binding.role !== "sourceOfTruth";
+  const base = comparedFields(row.baseSnapshot, event, current, isObserver);
   const isException = seriesRemoteIdOf(row) !== null;
   const provided = boundProviderChanges(fields, base, isException);
-  const isObserver = binding.role !== "sourceOfTruth";
   const patch = isException ? provided : withMergedExceptionDates(provided, current, { base, fields, isObserver });
   dropUnshared(patch, binding.privateDetails);
   if (Object.hasOwn(patch, EVENT_RECURRENCE_RULE_PROPERTY_KEY)) {
@@ -322,13 +327,17 @@ export function inSeriesZone(fields: RemoteEventFields, series: Record<string, u
   return { ...fields, timeZone: readEventTimeZone(series) ?? null };
 }
 
-/** What makes `current`, the item the space holds for the day, the source's exception with `fields`. */
+/**
+ * What makes `current`, the item the space holds for the day, the source's exception with `fields`. An exception whose
+ * details nobody has seen leaves the item its own.
+ */
 export function exceptionPatch(
-  fields: RemoteEventFields,
+  { fields, detailsHidden }: Pick<RemoteEvent, "fields" | "detailsHidden">,
   current: Record<string, unknown>,
   privateDetails: boolean,
 ): Record<string, unknown> {
   const patch = boundProviderChanges(fields, current, true);
+  if (detailsHidden === true) for (const key of DETAIL_FIELD_KEYS) delete patch[key];
   dropUnshared(patch, privateDetails);
   for (const key of CLEARED_BY_EXCEPTION_KEYS) patch[key] = null;
   dropHeld(patch, current);
@@ -405,7 +414,7 @@ async function trashedItemOf(
   client: PoolClient,
   eventsDatabaseId: string,
   { masterEventId, privateDetails }: BoundBinding,
-  fields: RemoteEventFields & { recurrenceId: string },
+  exception: { fields: RemoteEventFields; recurrenceId: string; detailsHidden?: true | undefined },
   { source, isSecondCopy }: { source: SpaceEventBinding | null; isSecondCopy: boolean },
 ): Promise<string | null> {
   const { rows } = await client.query<{ id: string }>(
@@ -413,14 +422,14 @@ async function trashedItemOf(
       WHERE database_id = $1 AND deleted_at IS NOT NULL AND properties->>'seriesId' = $2
         AND (properties->>'occurrenceDate' = $3 OR ($4 AND left(properties->>'recurrenceId', 10) = $3))
       ORDER BY id`,
-    [eventsDatabaseId, masterEventId, dayOfStart(fields.recurrenceId), isSecondCopy],
+    [eventsDatabaseId, masterEventId, dayOfStart(exception.recurrenceId), isSecondCopy],
   );
   for (const { id } of rows) {
     const item = await lockItemById(client, eventsDatabaseId, id);
     const pending = item?.deletedAt == null ? null : await getPendingBoundEventPush(client, id);
     if (item === null || pending?.operation !== "delete" || pending.sourceBindingId !== source?.id) continue;
     if (isSecondCopy) return id;
-    const patch = exceptionPatch(fields, item.properties, privateDetails);
+    const patch = exceptionPatch(exception, item.properties, privateDetails);
     const { recurrenceId: _start, occurrenceDate: _day, ...differs } = patch;
     if (Object.keys(differs).length === 0) return id;
   }
@@ -518,7 +527,7 @@ async function takeException(
   client: PoolClient,
   events: DatabaseRow,
   binding: BoundBinding,
-  provided: RemoteEventFields,
+  { fields: provided, detailsHidden }: RemoteEvent,
   { itemId, recurrenceId }: { itemId: string; recurrenceId: string },
   series: Record<string, unknown>,
   { mayWrite, isSource, source }: ExceptionWriter,
@@ -534,7 +543,7 @@ async function takeException(
   }
   const waits = pending !== null || (await isLeftUnmerged(client, binding, item));
   if (!waits || hasOnlySeriesContent(item.properties, series, binding.privateDetails)) {
-    const patch = exceptionPatch(fields, item.properties, binding.privateDetails);
+    const patch = exceptionPatch({ fields, detailsHidden }, item.properties, binding.privateDetails);
     await writeBoundItem(client, events.id, item.id, patch, binding.userId);
     return waits ? { ...applied, resumePush: true } : applied;
   }
@@ -554,9 +563,10 @@ async function takeException(
 /**
  * The occurrence item of a bound series for a new exception of the provider: the one the space holds for the day
  * (`takeException`); else, when the binding may write, a new one that keeps the provider's UID and sequence, has the
- * series' description and link when the binding keeps its own out, and gets every member's own values of the series,
- * except `timelineVisibility`, which a read takes from the series. The series row is locked first, so two members'
- * syncs that meet the same exception, or a sync and a member who opens the occurrence, make one item.
+ * series' description and link when the binding keeps its own out, all of the series' details when the provider hides
+ * those of the exception, and gets every member's own values of the series, except `timelineVisibility`, which a read
+ * takes from the series. The series row is locked first, so two members' syncs that meet the same exception, or a sync
+ * and a member who opens the occurrence, make one item.
  */
 async function createException(
   client: PoolClient,
@@ -574,7 +584,7 @@ async function createException(
   if (recurrenceId !== null) {
     const itemId = await findOccurrenceItemId(client, eventsDatabaseId, master.id, recurrenceId);
     if (itemId !== null) {
-      return takeException(client, events, binding, event.fields, { itemId, recurrenceId }, master.properties, writer);
+      return takeException(client, events, binding, event, { itemId, recurrenceId }, master.properties, writer);
     }
     const isSecondCopy = row.baseSnapshot.pairedCopy !== undefined;
     const trashedId =
@@ -583,7 +593,7 @@ async function createException(
             client,
             eventsDatabaseId,
             binding,
-            { ...fields, recurrenceId },
+            { fields, recurrenceId, detailsHidden: event.detailsHidden },
             { ...writer, isSecondCopy },
           )
         : null;
@@ -594,11 +604,11 @@ async function createException(
   if (!writer.mayWrite) return { kind: "applied", spaceEventId: null };
   const properties = createProperties(fields, binding.masterEventId);
   dropUnshared(properties, binding.privateDetails);
-  if (binding.privateDetails) {
-    for (const key of PRIVATE_DETAIL_KEYS) {
-      const shared = text(master.properties[key]);
-      if (shared !== null) properties[key] = shared;
-    }
+  const ofSeries = event.detailsHidden === true ? DETAIL_FIELD_KEYS : binding.privateDetails ? PRIVATE_DETAIL_KEYS : [];
+  for (const key of ofSeries) {
+    const shared = text(master.properties[key]);
+    if (shared === null) delete properties[key];
+    else properties[key] = shared;
   }
   const icalUid = text(event.icalUid) ?? text(master.properties.icalUid);
   if (icalUid !== null) properties.icalUid = icalUid;
@@ -789,7 +799,7 @@ async function applyMasterDeletion(
     return { kind: "applied", spaceEventId: row.spaceEventId, lost };
   }
   const moved = await carryMove?.(client, { events, binding, source: current, successor });
-  return { kind: "applied", spaceEventId: row.spaceEventId, ...moved };
+  return { kind: "applied", spaceEventId: row.spaceEventId, movedTo: successor.calendarItemId, ...moved };
 }
 
 /** The Event's source of truth went to another member between its read and its lock; the transaction starts over. */
@@ -929,7 +939,7 @@ async function writeInSpace(
   const patch =
     isSource && seriesRemoteIdOf(row) !== null && isGivenUp(item.properties)
       ? await retakePatch(client, events.id, { ...change, live }, item.properties)
-      : spacePatch(live, change.event.fields, item.properties);
+      : spacePatch(live, change.event, item.properties);
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   if (seriesRemoteIdOf(row) === null && changesDays(change.event.fields, snapshotFields(row.baseSnapshot))) {
     // An observer's exception does not take the item over.
@@ -987,7 +997,7 @@ async function retakePatch(
 ): Promise<Record<string, unknown>> {
   const series = await liveItem(client, eventsDatabaseId, live.binding.masterEventId);
   const fields = inSeriesZone(event.fields, series?.properties ?? {});
-  return exceptionPatch(fields, current, live.binding.privateDetails);
+  return exceptionPatch({ ...event, fields }, current, live.binding.privateDetails);
 }
 
 /**

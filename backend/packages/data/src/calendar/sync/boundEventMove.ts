@@ -16,7 +16,7 @@ import type { ItemRow } from "../../types.js";
 import { logger } from "../logger.js";
 import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY, startsAt } from "../syncedEventFields.js";
-import type { RemoteEventFields } from "./adapter.js";
+import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { copyIn, exceptionsByDay, fieldsOf, pairedCopyOf, versionOfCopy, type EventCopy } from "./boundEventCopy.js";
 import {
   boundEventFields,
@@ -59,7 +59,16 @@ import {
   type UntakenVersion,
 } from "./calendarSyncStore.js";
 import { changedEventFields, mergeBoundEventFields } from "./eventMerge.js";
-import { localEventFields, SCHEDULE_GROUP_KEYS, withoutDerivedEnd } from "./remoteEventPatch.js";
+import {
+  baseFieldsOf,
+  comparedFields,
+  DETAIL_FIELD_KEYS,
+  hasUnseenDetails,
+  localEventFields,
+  SCHEDULE_GROUP_KEYS,
+  withKnownFields,
+  withoutDerivedEnd,
+} from "./remoteEventPatch.js";
 
 /** What is left to tell in the member's tenant after a move, once the space's transaction is committed. */
 interface MovedChanges {
@@ -174,7 +183,7 @@ async function carryOverMove(
   if (paired.calendarItemId !== source.calendarItemId || paired.version !== versionOfCopy(former)) {
     return moved;
   }
-  await carryMaster(move, master, next, pairedCopy.base);
+  await carryMaster(move, master, { former, next }, pairedCopy.base);
   await carryExceptions(move, master, { former, next, window: paired.window });
   if (refused.length > 0) throw new RefusedVersionsError(refused);
   return moved;
@@ -228,9 +237,14 @@ async function pushedEvent(
   };
 }
 
-async function carryMaster(move: Move, master: ItemRow, next: EventCopy, base: RemoteEventFields): Promise<void> {
+async function carryMaster(
+  move: Move,
+  master: ItemRow,
+  { former, next }: { former: EventCopy; next: EventCopy },
+  fields: RemoteEventFields,
+): Promise<void> {
   const { client, events, binding, spaceZone } = move;
-  await carryFields(move, master, next.master, base);
+  await carryFields(move, master, next.master, { fields, unseen: unseenOf(former.master) });
   const written = await getItemById(client, events.id, master.id);
   const before = localEventFields(master.properties, spaceZone, false);
   const after = written === null ? null : localEventFields(written.properties, spaceZone, false);
@@ -257,18 +271,35 @@ async function carryExceptions(
     const series = await getItemById(client, events.id, binding.masterEventId);
     if (item === null || series === null) continue;
     const formerState = formerDays.get(day);
-    const base = pairedCopyOf(state)?.base ?? (formerState === undefined ? null : fieldsOf(formerState));
+    const fields = pairedCopyOf(state)?.base ?? (formerState === undefined ? null : fieldsOf(formerState));
     // Nor does the space hold the item as an exception while it names no start.
     const isNew = formerState === undefined && item.properties[EVENT_RECURRENCE_ID_PROPERTY_KEY] == null;
-    if (base === null || isNew) await takeNewException(move, item, series, { state, day, base });
-    else await carryFields(move, item, state, formerState === undefined ? withSharedDetails(base, seriesBefore) : base);
+    // What nobody had seen of the series was not seen of a day that followed it either.
+    const unseen = unseenOf(formerState ?? former.master);
+    if (fields === null || isNew) {
+      await takeNewException(move, item, series, { state, day, base: fields === null ? null : { fields, unseen } });
+      continue;
+    }
+    const compared = formerState === undefined ? withSharedDetails(fields, seriesBefore) : fields;
+    await carryFields(move, item, state, { fields: compared, unseen });
   }
+  const series = providedOf(next.master, fieldsOf(former.master));
   for (const [day, state] of formerDays) {
     const { date } = fieldsOf(state);
     const isRead = [day, date].every((each) => each >= window.start && each <= window.end);
     if (nextDays.has(day) || !isRead || state.spaceTenantId !== binding.spaceId) continue;
-    await dropException(move, state, day, fieldsOf(next.master));
+    await dropException(move, state, day, series);
   }
+}
+
+/** The fields of the new copy's version, those nobody has seen of it as in `base`: they are no change of the member's. */
+function providedOf(state: BoundRemoteEvent, base: RemoteEventFields): RemoteEventFields {
+  const fields = fieldsOf(state);
+  return hiddenIn(state) ? withKnownFields(fields, base) : fields;
+}
+
+function hiddenIn({ baseSnapshot }: BoundRemoteEvent): true | undefined {
+  return hasUnseenDetails({ baseSnapshot }) ? true : undefined;
 }
 
 /** An observer's exception brought neither its description nor its link: its item was made with those of the series. */
@@ -277,8 +308,36 @@ function withSharedDetails(base: RemoteEventFields, { properties }: ItemRow): Re
   return { ...base, description: textOf(properties.description), url: textOf(properties.url) };
 }
 
+/** What the new copy's version of an item is compared with. */
+interface PairedBase {
+  fields: RemoteEventFields;
+  /** The stored version in the old copy when nobody had seen its details, else `null`. */
+  unseen: RemoteEventFields | null;
+}
+
+function unseenOf(state: BoundRemoteEvent): RemoteEventFields | null {
+  return hasUnseenDetails(state) ? fieldsOf(state) : null;
+}
+
 /**
- * Brings the member's changes of one item, those by which the provider's version in the new copy differs from `base`,
+ * `known` with what nobody had seen in the old copy compared as when it is first seen (`comparedFields`). A value that a
+ * sync of the new copy has brought into the space since the pairing has been seen.
+ */
+function firstSeenBase(
+  known: RemoteEventFields,
+  unseen: RemoteEventFields,
+  version: Pick<RemoteEvent, "fields" | "detailsHidden">,
+  held: Readonly<Record<string, unknown>>,
+): RemoteEventFields {
+  const base = baseFieldsOf(comparedFields({ fields: known, detailsHidden: true }, version, held, false));
+  for (const key of [...DETAIL_FIELD_KEYS, "recurrenceRule"] as const) {
+    if (known[key] !== unseen[key]) base[key] = known[key];
+  }
+  return base;
+}
+
+/**
+ * Brings the member's changes of one item, those by which the provider's version in the new copy differs from `paired`,
  * into the space. While a change of the item waits, the two are merged as a push merges them: that push sends the item as
  * the space has it, so every field the space has another value of than `base` waits with it, also one a sync wrote. With
  * nothing waiting such a field keeps the space's value.
@@ -287,12 +346,14 @@ async function carryFields(
   move: Move,
   item: ItemRow,
   state: BoundRemoteEvent,
-  pairedBase: RemoteEventFields,
+  paired: PairedBase,
   marks: Record<string, unknown> = {},
 ): Promise<void> {
   // Another provider may name the end of an event the first one has without, and give a timed one no zone of its own.
-  const base = withoutDerivedEnd(pairedBase, fieldsOf(state));
-  const provided = withoutDerivedEnd(fieldsOf(state), base);
+  const known = withoutDerivedEnd(paired.fields, fieldsOf(state));
+  const provided = withoutDerivedEnd(providedOf(state, known), known);
+  const version = { fields: provided, detailsHidden: hiddenIn(state) };
+  const base = paired.unseen === null ? known : firstSeenBase(known, paired.unseen, version, item.properties);
   if (provided.timeFrom !== null && provided.timeZone === null) provided.timeZone = base.timeZone;
   const push = move.waiting.get(item.id);
   const row = { ...state, baseSnapshot: { ...state.baseSnapshot, fields: base } };
@@ -300,7 +361,8 @@ async function carryFields(
   if (local === null) return;
   const merge = push === undefined ? null : mergeBoundEventFields({ ...base }, local, provided);
   const carried = merge === null ? withoutChangedHere(provided, base, local) : provided;
-  const patch = { ...spacePatch({ row, binding: move.binding }, carried, item.properties), ...marks };
+  const taken = { ...version, fields: carried };
+  const patch = { ...spacePatch({ row, binding: move.binding }, taken, item.properties), ...marks };
   if (!(await writeUnlessRefused(move, item, patch, state, base))) return;
   if (merge !== null && merge.overwritten.length > 0) {
     move.overwritten.push({
@@ -350,22 +412,24 @@ async function takeNewException(
   move: Move,
   item: ItemRow,
   series: ItemRow,
-  { state, day, base: recorded }: { state: BoundRemoteEvent; day: string; base: RemoteEventFields | null },
+  { state, day, base: recorded }: { state: BoundRemoteEvent; day: string; base: PairedBase | null },
 ): Promise<void> {
   const { privateDetails } = move.binding;
   const fields = inSeriesZone(fieldsOf(state), series.properties);
   const base =
     recorded === null
       ? seriesFieldsOn(day, series.properties, fields, { privateDetails, floating: false })
-      : inSeriesZone(recorded, series.properties);
+      : inSeriesZone(recorded.fields, series.properties);
   if (!move.waiting.has(item.id) || hasOnlySeriesContent(item.properties, series.properties, privateDetails)) {
-    await writeUnlessRefused(move, item, exceptionPatch(fields, item.properties, privateDetails), state, base);
+    const patch = exceptionPatch({ fields, detailsHidden: hiddenIn(state) }, item.properties, privateDetails);
+    await writeUnlessRefused(move, item, patch, state, base);
     return;
   }
   const marks: Record<string, unknown> = { [EVENT_RECURRENCE_ID_PROPERTY_KEY]: fields.recurrenceId };
   for (const key of CLEARED_BY_EXCEPTION_KEYS) marks[key] = null;
   dropHeld(marks, item.properties);
-  await carryFields(move, item, { ...state, baseSnapshot: { ...state.baseSnapshot, fields } }, base, marks);
+  const paired = { fields: base, unseen: recorded?.unseen ?? null };
+  await carryFields(move, item, { ...state, baseSnapshot: { ...state.baseSnapshot, fields } }, paired, marks);
 }
 
 /**

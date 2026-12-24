@@ -39,6 +39,26 @@ export function remoteEvent(
   };
 }
 
+/** The event as a provider sends it to an account that may not see its details, without the rule of a series. */
+export function hiddenEvent(event: RemoteEvent): RemoteEvent {
+  return {
+    ...event,
+    etag: `"${event.remoteId}-hidden"`,
+    fields: {
+      ...event.fields,
+      name: null,
+      place: null,
+      description: null,
+      url: null,
+      recurrenceRule: null,
+      exceptionDates: null,
+    },
+    organizer: null,
+    attendees: [],
+    detailsHidden: true,
+  };
+}
+
 /** One sync pass of the account, as the worker runs it, against the fake provider; `batches` sets how it applies. */
 export async function runAccountSyncPass(
   pool: Pool,

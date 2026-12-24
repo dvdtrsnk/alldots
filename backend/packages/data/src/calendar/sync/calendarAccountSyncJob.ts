@@ -48,7 +48,7 @@ import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { parseCalendarChanges, parseRemoteCalendars, parseRemoteEvent } from "./calendarSyncSchemas.js";
 import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResult } from "./calendarSyncApply.js";
 import { syncWindow, type FetchedCalendar } from "./calendarSyncPass.js";
-import { snapshotFields } from "./remoteEventPatch.js";
+import { snapshotFields, withStoredDetails } from "./remoteEventPatch.js";
 import {
   listBoundEventRemoteStates,
   listCalendarAccountsDueForSync,
@@ -359,7 +359,7 @@ async function readExceptionSeries(
     bound: await listBoundEventRemoteStates(client, [calendarItemId]),
     userId: await getTenantUserId(client),
   }));
-  const refs = new Map<string, RemoteEventRef>([...personal, ...bound].map((state) => [state.remoteId, state]));
+  const stored = new Map<string, StoredSeries>([...personal, ...bound].map((state) => [state.remoteId, state]));
   const masters = new Map(bound.filter((row) => seriesRemoteIdOf(row) === null).map((row) => [row.remoteId, row]));
   const deletedMasters = [...deleted].flatMap((remoteId) => masters.get(remoteId) ?? []);
   const seriesIds = new Set(bound.map(seriesRemoteIdOf));
@@ -379,7 +379,8 @@ async function readExceptionSeries(
       );
       if (replaced === undefined) continue;
       replacing.set(replaced.remoteId, event.remoteId);
-      refs.set(event.remoteId, event);
+      const { remoteId, href, etag } = event;
+      stored.set(remoteId, { remoteId, href, etag, baseSnapshot: replaced.baseSnapshot });
     }
   }
   const exceptionsOf = new Map<string, { remoteId: string; days: string[] }[]>();
@@ -393,12 +394,12 @@ async function readExceptionSeries(
     exceptionsOf.set(seriesRemoteId, [...(exceptionsOf.get(seriesRemoteId) ?? []), { remoteId, days }]);
   }
   for (const [seriesRemoteId, exceptions] of exceptionsOf) {
-    const series = refs.get(seriesRemoteId);
+    const series = stored.get(seriesRemoteId);
     if (series === undefined) continue;
     const read = await readSeriesOnDays(
       adapter,
       { calendarItemId, account: { accountItemId }, remote: calendar },
-      { remoteId: series.remoteId, href: series.href, etag: series.etag },
+      series,
       exceptions.flatMap(({ days }) => days),
       signal,
     );
@@ -418,20 +419,22 @@ export function exceptionDaysOf({ recurrenceId, date }: Record<string, unknown>)
 
 /**
  * The series as the provider has it, its `exceptionDates` those from the first to the last of `days`; `gone` when the
- * provider has none, `unreadable` when the adapter cannot read the one it has.
+ * provider has none, `unreadable` when the adapter cannot read the one it has. What it hides is that of the stored
+ * version.
  */
 export async function readSeriesOnDays(
   adapter: CalendarSyncAdapter,
   { calendarItemId, account, remote }: SeriesCalendar,
-  ref: RemoteEventRef,
+  { remoteId, href, etag, baseSnapshot }: StoredSeries,
   days: readonly string[],
   signal: AbortSignal,
 ): Promise<RemoteEventFields | "gone" | "unreadable"> {
   const sorted = [...days].sort();
   const [start = ""] = sorted;
   try {
+    const ref = { remoteId, href, etag };
     const series = await adapter.getEvent(remote, ref, { window: { start, end: sorted.at(-1) ?? start }, signal });
-    return series === null ? "gone" : parseRemoteEvent(series).fields;
+    return series === null ? "gone" : withStoredDetails(parseRemoteEvent(series), baseSnapshot).fields;
   } catch (error) {
     const { status, code } = failureRecordOf(error, signal);
     if (status !== "error" || code !== "invalidResponse") throw error;
@@ -439,6 +442,11 @@ export async function readSeriesOnDays(
     logger.warn({ accountItemId, calendarItemId, code }, "Calendar sync could not read the series of an exception");
     return "unreadable";
   }
+}
+
+/** A series to read, with the version of it the sync stored last. */
+interface StoredSeries extends RemoteEventRef {
+  baseSnapshot: Record<string, unknown>;
 }
 
 /** The calendar `readSeriesOnDays` reads a series in. */

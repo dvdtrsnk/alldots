@@ -14,6 +14,8 @@ export interface RemoteCalendar {
   readOnly: boolean;
   /** CalDAV `getctag` or an equivalent collection version, when the provider has one. */
   ctag: string | null;
+  /** Whether the account sees the details of the calendar's private Events; absent where the provider does not say. */
+  canViewPrivateItems?: boolean;
 }
 
 /** What a calendar's last applied fetch left for the next one; `null` before its first fetch. */
@@ -89,6 +91,12 @@ export interface RemoteEvent {
   selfStatus?: string | null;
   /** Whether attendees may add guests (Google's `guestsCanInviteOthers`); absent for providers without the setting. */
   guestsCanInviteOthers?: boolean | null;
+  /**
+   * The account may not see the Event's details, so the provider left them out: what is missing or empty here says
+   * nothing about the Event. Its schedule, alert and identity are the provider's. In a stored version: nobody saw the
+   * details yet.
+   */
+  detailsHidden?: true;
 }
 
 /** An answer to an invitation, as the account's attendee gives it at the provider. */

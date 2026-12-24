@@ -1071,6 +1071,143 @@ describe("Microsoft Graph calendar adapter", () => {
       });
     });
 
+    describe("a private Event of a calendar that may hide its details", () => {
+      const at = (time: string) => ({ dateTime: time, timeZone: "UTC" });
+      const review = {
+        id: "AAMkEv-review",
+        "@odata.etag": 'W/"r1"',
+        type: "singleInstance",
+        sensitivity: "private",
+        start: at("2026-11-23T09:00:00"),
+        end: at("2026-11-23T10:00:00"),
+      };
+      const normal = { ...review, id: "AAMkEv-normal", sensitivity: "normal" };
+      const master = { ...review, id: "AAMkSeries", type: "seriesMaster" };
+      const exception = {
+        ...review,
+        id: "AAMkExc",
+        type: "exception",
+        seriesMasterId: "AAMkSeries",
+        originalStart: "2026-11-30T09:00:00Z",
+        start: at("2026-11-30T11:00:00"),
+        end: at("2026-11-30T12:00:00"),
+      };
+      const all = [review, normal, master, exception];
+      const refOf = ({ id }: { id: string }) => ({ remoteId: id, href: null, etag: null });
+      const calendarPath = "/v1.0/me/calendars/AAMkCal-work";
+
+      const graphOf = (canViewPrivateItems?: boolean) =>
+        new FakeGraph({
+          "GET /me/calendars": () =>
+            json({ value: [{ id: "AAMkCal-work", name: "Calendar", canEdit: true, canViewPrivateItems }] }),
+          "GET /me/calendars/AAMkCal-work": () => json({ id: "AAMkCal-work", canViewPrivateItems }),
+          "GET /me/calendars/AAMkCal-work/calendarView/delta": () =>
+            json({
+              value: all,
+              "@odata.deltaLink": `${GRAPH}/me/calendars/AAMkCal-work/calendarView/delta?$deltatoken=t`,
+            }),
+          "GET /me/events/AAMkSeries/instances": () => json({ value: [exception] }),
+          ...Object.fromEntries(all.map((event) => [`GET /me/events/${event.id}`, () => json(event)])),
+        });
+
+      it.each([
+        { canViewPrivateItems: false, hidden: true },
+        { canViewPrivateItems: true, hidden: undefined },
+        { canViewPrivateItems: undefined, hidden: undefined },
+      ])(
+        "is marked $hidden in a full and an incremental fetch when canViewPrivateItems is $canViewPrivateItems",
+        async ({ canViewPrivateItems, hidden }) => {
+          const graph = graphOf(canViewPrivateItems);
+          const adapter = adapterOn(graph);
+          const [listed] = await adapter.listCalendars(signal());
+          expect(listed).toMatchObject({ remoteId: "AAMkCal-work", ...(hidden ? { canViewPrivateItems } : {}) });
+          const calendar = { ...WORK, ...listed };
+          const full = await adapter.fetchChanges(calendar, null, { window: WINDOW, signal: signal() });
+          const next = await adapter.fetchChanges(calendar, full.nextSyncState, { window: WINDOW, signal: signal() });
+
+          expect([full.full, next.full]).toEqual([true, false]);
+          for (const { upserts } of [full, next]) {
+            expect(Object.fromEntries(upserts.map((event) => [event.remoteId, event.detailsHidden]))).toEqual({
+              "AAMkEv-review": hidden,
+              "AAMkEv-normal": undefined,
+              AAMkSeries: hidden,
+              AAMkExc: hidden,
+            });
+          }
+          expect(graph.graphRequests().map((request) => request.url.pathname)).not.toContain(calendarPath);
+        },
+      );
+
+      it.each(
+        [
+          { what: "a single Event", event: review },
+          { what: "a series", event: master },
+          { what: "an exception", event: exception },
+        ].flatMap((read) => [
+          { ...read, canViewPrivateItems: false, hidden: true },
+          { ...read, canViewPrivateItems: true, hidden: undefined },
+        ]),
+      )(
+        "is marked $hidden when $what is read without a listing and the calendar's canViewPrivateItems is $canViewPrivateItems",
+        async ({ event, canViewPrivateItems, hidden }) => {
+          const graph = graphOf(canViewPrivateItems);
+          const read = await adapterOn(graph).getEvent(WORK, refOf(event), { window: WINDOW, signal: signal() });
+          expect(read).toMatchObject({ remoteId: event.id });
+          expect(read?.detailsHidden).toBe(hidden);
+          const requested = graph.graphRequests().map((request) => request.url.pathname);
+          expect(requested.filter((path) => path === calendarPath)).toHaveLength(1);
+        },
+      );
+
+      it.each([
+        { hidesRule: true, recurrence: undefined, excluded: null },
+        {
+          hidesRule: false,
+          recurrence: {
+            pattern: { type: "weekly", interval: 1, daysOfWeek: ["monday"], firstDayOfWeek: "monday" },
+            range: { type: "endDate", startDate: "2026-11-23", endDate: "2026-11-30" },
+          },
+          excluded: ["2026-11-30T09:00"],
+        },
+      ])("names a hidden series' excluded days only with its rule, rule hidden: $hidesRule", async (given) => {
+        const graph = graphOf(false);
+        graph.routes.set("GET /me/events/AAMkSeries", () => json({ ...master, recurrence: given.recurrence }));
+        graph.routes.set("GET /me/events/AAMkSeries/instances", () =>
+          json({
+            value: [
+              { ...master, id: "AAMkFirst", type: "occurrence", originalStart: "2026-11-23T09:00:00Z" },
+              { ...exception, isCancelled: true },
+            ],
+          }),
+        );
+        const options = { window: WINDOW, signal: signal() };
+        const [calendar] = await adapterOn(graph).listCalendars(signal());
+        const { upserts } = await adapterOn(graph).fetchChanges({ ...WORK, ...calendar }, null, options);
+        const listed = upserts.find(({ remoteId }) => remoteId === "AAMkSeries");
+        const read = await adapterOn(graph).getEvent(WORK, refOf(master), options);
+        expect([listed, read].map((remote) => remote?.fields.exceptionDates)).toEqual([given.excluded, given.excluded]);
+      });
+
+      it("has the details of a second read when the account may see it since the first", async () => {
+        const graph = graphOf(true);
+        let reads = 0;
+        graph.routes.set("GET /me/events/AAMkEv-review", () => {
+          reads += 1;
+          return json(reads === 1 ? review : { ...review, subject: "Review" });
+        });
+        expect(
+          await adapterOn(graph).getEvent(WORK, refOf(review), { window: WINDOW, signal: signal() }),
+        ).toMatchObject({ fields: { name: "Review" } });
+      });
+
+      it("asks nothing about the calendar for an Event that is not private", async () => {
+        const graph = graphOf(false);
+        const read = await adapterOn(graph).getEvent(WORK, refOf(normal), { window: WINDOW, signal: signal() });
+        expect(read?.detailsHidden).toBeUndefined();
+        expect(graph.graphRequests().map((request) => request.url.pathname)).toEqual(["/v1.0/me/events/AAMkEv-normal"]);
+      });
+    });
+
     it("reads the attendee's own answer and answers through Microsoft's actions with a response to the organizer", async () => {
       const graph = new FakeGraph({
         "GET /me/events/AAMkEv-invite": () =>

@@ -56,6 +56,7 @@ import {
   settleDeletedChanges,
 } from "./boundEventOverwritten.js";
 import { markSentDay, planDayPush, pushDay, type DayPlan } from "./boundEventDayPush.js";
+import { deleteReplacedCopy } from "./boundEventPass.js";
 import {
   adapterFor,
   calendarOf,
@@ -98,13 +99,20 @@ import { MAX_EVENT_PUSH_ATTEMPTS, type CalendarEventPushResult } from "./eventPu
 import {
   endpointOf,
   exceptionFateOf,
-  participantsOf,
   readPushedEvent,
   refOf,
+  refuseHiddenWrite,
   type Endpoint,
 } from "./eventPushEndpoint.js";
 import { isRestoredDayCode } from "./eventPushStore.js";
-import { baseFieldsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+import {
+  baseFieldsOf,
+  comparedFields,
+  hasUnseenDetails,
+  participantsOf,
+  snapshotFields,
+  snapshotOf,
+} from "./remoteEventPatch.js";
 
 /** The deadline of every adapter call of one push together. */
 const BOUND_PUSH_TIMEOUT_MS = 2 * 60_000;
@@ -513,8 +521,9 @@ async function updateRemote(
   const adapter = await adapterFor(context, endpoint);
   const base = baseFieldsOf(snapshotFields(state.baseSnapshot));
   const nothingToSend = changedEventFields(base, fields).length === 0;
-  // Without a stored ETag the write is not conditional, so the provider's version is read first.
-  if (nothingToSend || state.etag === null) {
+  // Without a stored ETag the write is not conditional, and with one it may replace details that nobody has seen, so the
+  // provider's version is read first.
+  if (nothingToSend || state.etag === null || hasUnseenDetails(state)) {
     const remote = await readRemoteVersion(context, plan, adapter);
     if (remote === null) return remoteGoneOf(context, plan, adapter);
     if (!isStoredVersion(remote, state)) return mergeOf(plan, remote);
@@ -524,6 +533,7 @@ async function updateRemote(
         await storeInMemberTenant(context, plan, (client) => storeVersion(client, state, state));
       return { kind: "sent", recurrenceId: base.recurrenceId };
     }
+    if (remote.detailsHidden === true) refuseHiddenWrite();
   }
   let ref;
   try {
@@ -554,7 +564,7 @@ function readRemoteVersion(
   { endpoint, state }: Extract<Executable, { kind: "update" }>,
   adapter: CalendarSyncAdapter,
 ): Promise<RemoteEvent | null> {
-  return readPushedEvent(adapter, endpoint.remote, refOf(state), context);
+  return readPushedEvent(adapter, endpoint.remote, state, context);
 }
 
 /**
@@ -599,7 +609,8 @@ async function remoteGoneOf(
 
 /** The provider's version merged against the base; the provider wins what changed on both sides. */
 function mergeOf(plan: Extract<Executable, { kind: "update" }>, remote: RemoteEvent): MemberResult {
-  const merge = mergeBoundEventFields(snapshotFields(plan.state.baseSnapshot), plan.fields, remote.fields);
+  const base = comparedFields(plan.state.baseSnapshot, remote, { ...plan.fields }, false);
+  const merge = mergeBoundEventFields(base, plan.fields, remote.fields);
   return { kind: "merge", plan, remote, merge };
 }
 
@@ -654,7 +665,7 @@ async function takeRemoteDeletion(
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
       if (applied.kind === "applied") await settleDeletedChanges(client, calendar, applied);
-      await deleteBoundEventRemoteStatesOfSeries(client, deleted.calendarItemId, deleted.remoteId);
+      await deleteReplacedCopy(client, deleted, applied.kind === "applied" ? applied : {});
       if (!isWhole && overwritten.length > 0 && reset !== "earlier") {
         await notifyOverwritten(client, calendar, context.eventItemId, plan.fields.name, deletedVersionOf(state));
       }
@@ -708,6 +719,7 @@ async function takeRemoteVersion(
       }
     });
     if (!needsPush) return "sent" as const;
+    if (remote.detailsHidden === true) refuseHiddenWrite();
     const adapter = await adapterFor(context, endpoint);
     let ref;
     try {

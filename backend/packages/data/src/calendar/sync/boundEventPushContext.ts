@@ -26,7 +26,7 @@ import {
 } from "./calendarSyncStore.js";
 import type { CalendarEventPushResult } from "./eventPushJob.js";
 import type { Endpoint } from "./eventPushEndpoint.js";
-import { snapshotOf } from "./remoteEventPatch.js";
+import { hasUnseenDetails, snapshotOf } from "./remoteEventPatch.js";
 
 /** How long storing a result waits for the account's guard (a running sync pass) before the attempt is retried. */
 const BOUND_PUSH_GUARD_WAIT_MS = 30_000;
@@ -117,8 +117,12 @@ export async function storeVersion(
   await updateBoundEventRemoteState(client, version);
 }
 
-/** Whether the provider still holds the version the member's tenant stored; without an ETag its content tells. */
+/**
+ * Whether the provider still holds the version the member's tenant stored; without an ETag its content tells. One whose
+ * details are seen for the first time is another version, also with the stored ETag.
+ */
 export function isStoredVersion(remote: RemoteEvent, state: BoundRemoteEvent): boolean {
+  if (hasUnseenDetails(state) && remote.detailsHidden !== true) return false;
   return remote.etag === null
     ? isDeepStrictEqual(snapshotOf(remote), withoutPairedCopy(state.baseSnapshot))
     : remote.etag === state.etag;

@@ -36,7 +36,7 @@ import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
-import type { RemoteEvent } from "./adapter.js";
+import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
   boundCancellations,
   classifyBoundEvents,
@@ -89,6 +89,10 @@ import {
   providerChanges,
   snapshotFields,
   snapshotOf,
+  textOf,
+  withSeriesDetails,
+  withStoredDetails,
+  DETAIL_FIELD_KEYS,
 } from "./remoteEventPatch.js";
 import {
   claimCalendarSyncPass,
@@ -96,6 +100,7 @@ import {
   deleteCalendarRemoteStates,
   deleteEventRemoteStates,
   getCalendarAccountSyncState,
+  getEventRemoteState,
   listBoundEventRemoteStates,
   listEventRemoteStates,
   listEventRemoteStatesByRemoteIds,
@@ -391,7 +396,10 @@ async function preparePass(
     // gone. Its state stays until the batch that handles it.
     const { live, ended } = await classifyBoundEvents(client, boundRows);
     endedBoundStates.push(...ended);
-    const fetchedUpserts = target.changes.upserts;
+    const boundVersions = new Map(boundRows.map((row) => [row.remoteId, row.baseSnapshot]));
+    const fetchedUpserts = target.changes.upserts.map((event) =>
+      withStoredDetails(event, boundVersions.get(event.remoteId)),
+    );
     const fetched = new Set(fetchedUpserts.map((event) => event.remoteId));
     const deleted = new Set(
       [...target.changes.deletions, ...goneRemoteIds(ended)].filter((remoteId) => !fetched.has(remoteId)),
@@ -413,7 +421,9 @@ async function preparePass(
       if (own !== undefined) {
         if (!isOlderSequence(event, own.row.baseSnapshot)) changes.push({ kind: "update", live: own, event });
       } else if (series !== undefined && seriesRemoteIdOf(series.row) === null && !storedIds.has(event.remoteId)) {
-        changes.push({ kind: "create", live: series, event });
+        const master = fetchedUpserts.find(({ remoteId }) => remoteId === series.row.remoteId);
+        const version = master === undefined ? series.row.baseSnapshot : snapshotOf(master);
+        changes.push({ kind: "create", live: series, event: withSeriesDetails(event, version) });
       } else {
         personalUpserts.push(event);
       }
@@ -491,8 +501,9 @@ async function listResetExceptions(
     const start = textProperty(snapshotFields(baseSnapshot), EVENT_RECURRENCE_ID_PROPERTY_KEY);
     if (!deleted.has(remoteId) || seriesRemoteId === null || start === null || deleted.has(seriesRemoteId)) continue;
     const read = target.exceptionSeries?.get(remoteId);
-    const listed = target.changes.upserts.find((event) => event.remoteId === seriesRemoteId)?.fields;
-    const series = read === undefined ? listed : read;
+    const listed = target.changes.upserts.find((event) => event.remoteId === seriesRemoteId);
+    const stored = states.find((state) => state.remoteId === seriesRemoteId)?.baseSnapshot;
+    const series = read !== undefined || listed === undefined ? read : withStoredDetails(listed, stored).fields;
     if (series && (await hasOccurrenceAt(client, { ...series }, start))) resets.add(remoteId);
   }
   return resets;
@@ -615,19 +626,21 @@ async function applyBatch(
       released.push(event.eventItemId);
       continue;
     }
-    const { event } = operation;
-    const series = event.seriesRemoteId;
+    const series = operation.event.seriesRemoteId;
+    const existing = statesByCalendar.get(calendarItemId)?.get(operation.event.remoteId);
+    const seriesItemId =
+      series === null
+        ? null
+        : (createdHere.get(`${calendarItemId}\n${series}`) ?? pass.itemIds.get(calendarItemId)?.get(series));
+    const event = await withKnownDetails(client, operation.event, existing, seriesItemId);
     const outcomeOfEvent = await applyEvent(client, {
       ids,
       accountItemId,
       exceptionDays: () => exceptionDaysOfSeries(pass, calendarItemId, event.remoteId),
       calendarItemId,
       event,
-      existing: statesByCalendar.get(calendarItemId)?.get(event.remoteId),
-      seriesItemId:
-        series === null
-          ? null
-          : (createdHere.get(`${calendarItemId}\n${series}`) ?? pass.itemIds.get(calendarItemId)?.get(series)),
+      existing,
+      seriesItemId,
       queueAffinity,
       notify,
     });
@@ -750,6 +763,31 @@ function exceptionDaysOfSeries(pass: PreparedPass, calendarItemId: string, serie
   return days;
 }
 
+/** The event with what the provider hides of it as the sync stored it last, a new exception with that of its series. */
+async function withKnownDetails(
+  client: PoolClient,
+  event: RemoteEvent,
+  existing: StoredRemoteEvent | undefined,
+  seriesItemId: string | null | undefined,
+): Promise<RemoteEvent> {
+  if (event.detailsHidden !== true) return event;
+  if (existing !== undefined || seriesItemId == null) return withStoredDetails(event, existing?.baseSnapshot);
+  return withSeriesDetails(event, (await getEventRemoteState(client, seriesItemId))?.baseSnapshot);
+}
+
+/** What a new exception is made with: when its details are hidden, those its series has here. */
+async function newExceptionFields(
+  client: PoolClient,
+  { eventsDatabaseId }: CalendarSyncIds,
+  { fields, detailsHidden }: RemoteEvent,
+  seriesItemId: string,
+): Promise<RemoteEventFields> {
+  const series = detailsHidden === true ? await getItemById(client, eventsDatabaseId, seriesItemId) : null;
+  if (series === null) return fields;
+  const { name, place, description, url } = series.properties;
+  return { ...fields, name: textOf(name), place: textOf(place), description: textOf(description), url: textOf(url) };
+}
+
 async function applyEvent(
   client: PoolClient,
   input: {
@@ -832,9 +870,10 @@ async function applyEvent(
         const adopted = await adoptLocalOccurrence(client, { ids, seriesItemId, event, remoteState, options, notify });
         if (adopted !== null) return adopted;
       }
+      const fields = seriesItemId === null ? event.fields : await newExceptionFields(client, ids, event, seriesItemId);
       const created = await createEventInCalendar(
         client,
-        { properties: createProperties(event.fields, seriesItemId) },
+        { properties: createProperties(fields, seriesItemId) },
         calendarItemId,
         options,
       );
@@ -851,9 +890,9 @@ async function applyEvent(
 /**
  * A provider override of an occurrence that has an item here the provider never had (made for the occurrence's page
  * and sent nowhere while it equals its series) becomes that item's, instead of a second item of the same day: the
- * provider's fields are written onto it and its remote state stored. An item whose push is pending keeps its fields
- * for the push, which reads the override and merges it with what the item changed of its series' content: that is stored
- * as the snapshot, without an ETag (`awaitsMerge`). `null` when there is no such item.
+ * provider's fields are written onto it, without hidden details, and its remote state stored. An item whose push is
+ * pending keeps its fields for the push, which reads the override and merges it with what the item changed of its
+ * series' content: that is stored as the snapshot, without an ETag (`awaitsMerge`). `null` when there is no such item.
  */
 async function adoptLocalOccurrence(
   client: PoolClient,
@@ -896,6 +935,7 @@ async function adoptLocalOccurrence(
   const before = await getItemById(client, ids.eventsDatabaseId, local.id);
   if (before === null) return null;
   const patch = providerChanges(event.fields, before.properties, true);
+  if (event.detailsHidden === true) for (const key of DETAIL_FIELD_KEYS) delete patch[key];
   const news =
     notify &&
     NOTIFIED_EVENT_FIELD_KEYS.some(

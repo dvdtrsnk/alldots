@@ -833,6 +833,32 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     restore) and queues their pushes; the member's transaction that deletes the states writes the
     notifications. When the pass ends between the two, the queued push, or the next pass before it deletes these states,
     writes the same notification, which is stored once. A member who left the space is told nothing.
+  - A remote event whose details are hidden from the member (*Adapters*) is completed before it is classified, so it
+    changes the schedule of the space Event and none of its text, through whichever binding it comes. A new event that
+    takes over the binding of a deleted one in the same calendar is completed with that one's version, an exception of a
+    new series with that of the former exception of its day, else with the new series'. A copy first seen hidden is
+    paired with the mark in its state. When it becomes the source because the member's other copy was deleted, the
+    space keeps its text, and the member's transaction that deletes the state of the former copy stores that copy's
+    details in the new one's when both have the same UID (`completeBoundEventSnapshot`, only while the state holds the
+    version that was read); an exception of a day the former copy had none of gets the series' and keeps the mark. When
+    the pass stops between the two transactions, and when a copy becomes the source in another way, the state keeps the
+    mark and the space its text.
+  - When the details of a state with the mark are seen, a pass and a push compare them with what the Event holds
+    (`comparedFields`, `remoteEventPatch.ts`). A title, place, description or link of which the Event has another value
+    than the stored version is no change of the provider, so the Event keeps its own until the provider changes it next.
+    The rule of a series whose stored version has none is no change while the Event repeats already; the
+    `exceptionDates` of the answer are then added to the Event's own, and an occurrence on such a day is cancelled as on
+    any day the provider excludes. In an `observer`'s copy whose stored version has no rule neither is ever a change,
+    nor is a detail when the copy was stored without any of the four. Everything else is applied. A rule that an answer
+    names while it hides the rest is judged the same way, and so is the visible copy the source moves to from a state
+    with the mark. Limits: an exception deleted while nobody has seen the rule of its series counts as a cancelled day,
+    also one that was set back to it. A value that the provider changes again after a pass or a push brought it into the
+    Event for the first time, and stopped before it stored the version, is not taken. A hidden copy names no
+    participants, so an invited member's is paired as `observer` and stays one when the details are seen. What changed
+    at the provider before the account saw the details for the first time cannot be told from what did not. Where the
+    Event keeps its own, nobody is told, and the next push of the Event may write the Event's over it. A day that the
+    Event has and such a series leaves out, because the space restored it or because the copy lacked it already when it
+    was paired, is excluded in the Event too.
   - A pass applies the cancellations of exceptions first, then those of series, then the changed series, then the
     exceptions set back to their series, then the new and changed exceptions. The deleted exceptions of a binding that
     only follows the Event, and the new ones of the member's copy beside their own source, come before any series is
@@ -844,12 +870,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - A new exception of a bound series becomes an occurrence item of the space series (`seriesId`, `recurrenceId`, the
     series' `project` edge, every member's own values of the series) created under the key `calendarBoundSync:<calendar
     id>:<remote id>`, with a state of its own. When the day has a live item already, the `sourceOfTruth` writes the
-    provider's fields that differ onto it (a timed exception without a zone has its series'), `recurrenceId` included,
-    and clears its `cancelled` and `occurrenceDate`: the provider wins over a local edit, `alertMinutes` and private
-    details stay unwritten as above, and the item keeps its id, page and edges. When a change of that item waits for its
+    provider's fields that differ onto it (a timed exception without a zone has its series'; hidden details are none,
+    *Adapters*), `recurrenceId` included, and clears its `cancelled` and `occurrenceDate`: the provider wins over a
+    local edit, `alertMinutes` and private details stay unwritten as above, and the item keeps its id, page and edges.
+    When a change of that item waits for its
     push, the item keeps its content: the `sourceOfTruth` writes only `recurrenceId` and clears `occurrenceDate`, which
     mark an exception the provider holds. The state is stored with what the series gives that day as its snapshot
-    (without a zone when the provider names none for a timed exception), marked `awaitsMerge`, and without an ETag, the
+    (without a zone when the provider names none for a timed exception; hidden details are those of the series' stored
+    version), marked `awaitsMerge`, and without an ETag, the
     calendar keeps its cursor, and the intent is recorded as a new revision and its push queued: the push reads the
     exception and merges it with what the member changed. Every version stored after that has no mark. When the pass
     ended before it queued that push, the next pass finds the mark and a push settled as `sent`, and records the intent
@@ -972,6 +1000,25 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     still differs from the remote, and the member gets a `calendar_change_overwritten` notification in their personal
     tenant when a change of theirs was lost. A provider's version an Event rule refuses settles the intent as `failed`
     (`invalidEvent`) at once, with nothing written on either side.
+  - A provider's version whose details are hidden from the member (*Adapters*) is completed with the stored version
+    before the merge, and so is the series read for a deleted exception. A waiting change of the title therefore stays
+    in the space, is sent unless nobody has seen the details (below), and is never told as overwritten.
+    `writerWithoutPrivateAccess` leaves the calendar writable, so the provider may refuse that write, and the push then
+    ends as any refused one does. Limit: a title changed, or a day excluded, at the provider while the details were
+    hidden, of an Event whose details had been seen before, is not known here. A push of the title or of the schedule
+    replaces it without a notification when it runs after the access came back and before the next pass, with the
+    provider's ETag still the stored one, or when the provider accepts it while it hides the details.
+  - While the state has the mark (*Adapters*), a push that writes the Event's content or a day of the series reads the
+    provider's version first, also when it has an ETag; one that deletes the Event does not. Details that are visible
+    by then make it another version, also with the stored ETag: a push of the Event's own content merges with them by
+    the rule of *The binding's sync*, and a push of one day of a series writes nothing and waits for the next pass. A
+    push that takes a day off a series waits for one also while its state has the mark and no rule, because what the
+    provider has of the series is not known; that wait is no attempt, and only the first one queues a pass. While the
+    provider still hides the details, the push takes the schedule it shows and writes nothing over what it hides
+    (`refuseHiddenWrite`): when anything of the Event's content is left to send, or the push would make a new exception
+    of the series, the attempt fails as a write the provider refused does, and the push ends `failed` with the change
+    kept here. Taking a day off a series whose rule is known is sent, with no other change of the series. No push ends
+    the mark by what it sends.
   - A remote that was deleted meanwhile: when a pass gave the binding another remote event (*Pairing at the sync*), the
     job is queued again and writes to that one, or deletes it when the Event is in the trash. For an exception the job
     reads the provider's series around its day. A series that still has the day sets the exception back to it, unless
@@ -1046,11 +1093,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       A push that read the series before that is run again.
     - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
       change is told as lost with the series' version.
-    - A write the provider refuses because its series, or that day of it, changed there waits as `seriesChanged` for a
-      pass, with the limit and the new count per version of the series a personal day has (*Write-back*). A series
-      without a stored ETag is read first and compared, for its write is not conditional. A change of a day the provider
-      no longer has waits the same way for one pass, which may take the day off here too, and is `failed` when that did
-      not.
+    - A write the provider refuses because its series, or that day of it, changed there, and one that meets details
+      of the series nobody had seen, waits as `seriesChanged` for a pass, with the limit and the new count per version
+      of the series a personal day has (*Write-back*). A series without a stored ETag is read first and compared, for
+      its write is not conditional. A change of a day the provider no longer has waits the same way for one pass,
+      which may take the day off here too, and is `failed` when that did not.
     - The change of an item that names no `occurrenceDate` waits as `seriesChanged` too: a pass may still bring the
       provider's exception of it. Only an applied pass of the source ends that wait (`seriesRead`), one
       that began to read the calendars after it and met no pending change of the series; a push that none
@@ -1161,6 +1208,40 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   (`readPushedEvent`) and after the reads of a full fetch, only while `listCalendars` still lists the calendar
   (`requireListedCalendar`); otherwise the push or the pass fails as `providerUnavailable`, and the next pass handles
   the calendar as no longer listed.
+  A provider sends an Event whose details the account may not see without them, which says nothing about the Event. The
+  adapter marks such an Event (`detailsHidden`) in every listing and in `getEvent`: Google's with the `visibility`
+  `private` or `confidential` while the account's `accessRole` is neither `writer` nor `owner`, and for a
+  `freeBusyReader` every one that is not `public`; Microsoft's with the `sensitivity` `private` in a calendar whose
+  `canViewPrivateItems` is `false`. Google's role is the one of the events listing and, for `getEvent`, of the calendar
+  list entry, read before the event. Microsoft's flag comes with `listCalendars`; `getEvent` for a calendar without it
+  reads the calendar when the event is private, and then the event again when the calendar shows it. A role or a flag
+  the provider does not name hides nothing.
+  Before a marked Event is compared with anything or stored, it is completed (`withStoredDetails`,
+  `remoteEventPatch.ts`): the title, place, description, link, participants, the account's own answer, whether guests
+  may invite and a missing UID are those of the stored version, and for a series the answer names no rule of, so are the
+  rule and the `exceptionDates`, moved to the start time of the answer. An answer without a rule names no
+  `exceptionDates`: the adapters leave them out, for a provider may name them in one answer and not in the next. The
+  schedule, the alert and a deletion are the provider's. So a hidden detail is never a change of the provider, and a
+  change made here is merged with the stored one. A new exception of a known series is completed with the details of the
+  series' stored version, and its new item gets the text the series has here; an item the day already has keeps its
+  own. An Event with no stored version is made without a title, or with the details of the version an ended binding
+  left. The mark stays in a stored version whose details nobody has seen: of an Event first seen hidden, and of an
+  exception that has its series' details. It ends when the details are seen, or when the version gets the details of the
+  event it replaces. When the account sees the details again, they are compared with the stored version and applied like
+  any change; for a bound Event whose state has the mark, *The binding's sync* says which of them are one. A push while
+  the stored version has the mark reads the provider's version first (*Writing a bound Event through*): that of a
+  personal Event merges it as after a refused write, and that of one day of a personal series waits as `seriesChanged`
+  when the details are visible by then or the series changed, and a trashed day also while no rule is known. While the
+  provider hides the details, a push of such an Event is refused by the same rule as a bound one's. A move that would
+  delete such an Event at the provider, to make it anew in another calendar or because the new calendar is no account's,
+  is `failed` (`unsupported`).
+  Limits: CalDAV marks nothing, because no server documents what it shows of another person's private event.
+  Microsoft's roles that hide the details of events that are not private are not recognized, since the calendar does not
+  name the member's role. A `reader` who is a guest of a private Google event may be shown its details, which are
+  treated as hidden. A day excluded at the provider while the series' rule is hidden stays on here until a pass or a push
+  reads the series with its rule. The other limits are named with the rules of a bound Event; that of a push over a
+  detail changed while it was hidden, and that of an exception deleted while nobody has seen its series' rule, hold for a
+  personal Event too.
 - **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
   reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph
@@ -1283,7 +1364,8 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   live item here without a remote state (an event page made before the provider had one, or an earlier override set back
   to the series) takes over that item: the
   provider's fields are written onto it and its remote state stored, or, while its push is pending, only a remote
-  state without an ETag whose snapshot is what the series gives the day, so that the push reads the exception and
+  state without an ETag whose snapshot is what the series gives the day (hidden details are those of the series' stored
+  version), so that the push reads the exception and
   merges it with the change. A series whose days the provider changed takes its occurrence items without a
   remote state with it, in the transaction that writes it, in a batch as in the push that merges the change
   (`personalSeriesDays.ts`): each whose day it no longer has and that is not past is trashed as `calendarSync`, except

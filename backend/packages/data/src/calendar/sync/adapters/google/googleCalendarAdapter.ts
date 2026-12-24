@@ -88,6 +88,7 @@ const eventsPageSchema = z.object({
   nextSyncToken: z.string().optional(),
   timeZone: z.string().optional(),
   defaultReminders: z.array(googleReminderSchema).optional(),
+  accessRole: z.string().optional(),
 });
 
 const calendarSchema = z.object({ timeZone: z.string().optional() });
@@ -95,6 +96,7 @@ const calendarSchema = z.object({ timeZone: z.string().optional() });
 const calendarListEntrySchema = z.object({
   timeZone: z.string().optional(),
   defaultReminders: z.array(googleReminderSchema).optional(),
+  accessRole: z.string().optional(),
 });
 
 /** Roles that see the calendar's events but cannot change them. */
@@ -202,6 +204,14 @@ function accessTokenSource(runtime: GoogleCalendarSyncRuntime, accountItemId: st
     invalidate() {
       kept = null;
     },
+  };
+}
+
+function contextOf(answer: z.infer<typeof calendarListEntrySchema>): GoogleCalendarContext {
+  return {
+    zone: validZone(answer.timeZone),
+    defaultReminders: answer.defaultReminders ?? [],
+    accessRole: answer.accessRole,
   };
 }
 
@@ -450,9 +460,13 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     options: { window: CalendarSyncWindow; signal: AbortSignal },
   ): Promise<RemoteEvent | null> {
     const { window, signal } = options;
-    const event = await this.readEvent(calendar, ref.remoteId, signal);
-    if (event === null || isCancelled(event)) return null;
+    // The role comes first: when it is raised between the two reads, the event counts as hidden once more, while an event
+    // read before its role would pass for one without details.
     const context = await this.calendarContext(calendar, signal);
+    const read = await this.readEvent(calendar, ref.remoteId, signal);
+    if (read === null || isCancelled(read)) return null;
+    if (context === null) throw new Error("Google Calendar refused the request with status 404");
+    const event = { ...read, accessRole: context.accessRole };
     if (event.recurringEventId === undefined) {
       const cancelled =
         event.recurrence === undefined ? [] : await this.cancelledInstances(calendar, event.id, window, signal);
@@ -606,17 +620,20 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     return instance;
   }
 
-  /** The calendar's zone and the signed-in user's default reminders, as an events listing reports them. */
-  private async calendarContext(calendar: RemoteCalendar, signal: AbortSignal): Promise<GoogleCalendarContext> {
-    const { body } = await this.http.request(
+  /**
+   * The calendar's zone and the signed-in user's default reminders and role, as an events listing reports them; `null`
+   * when the account does not list the calendar.
+   */
+  private async calendarContext(calendar: RemoteCalendar, signal: AbortSignal): Promise<GoogleCalendarContext | null> {
+    const { status, body } = await this.http.request(
       {
         method: "GET",
         path: `/users/me/calendarList/${encodeURIComponent(calendar.remoteId)}`,
       },
       signal,
+      [404],
     );
-    const entry = parseGoogleBody(calendarListEntrySchema, body);
-    return { zone: validZone(entry.timeZone), defaultReminders: entry.defaultReminders ?? [] };
+    return status === 404 ? null : contextOf(parseGoogleBody(calendarListEntrySchema, body));
   }
 
   /** An event Google no longer has (404, or 410 for one already deleted) counts as deleted. */
@@ -667,8 +684,9 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       );
       if (status === 410) return null;
       const page = parseGoogleBody(eventsPageSchema, body);
-      context = { zone: validZone(page.timeZone), defaultReminders: page.defaultReminders ?? [] };
-      for (const event of this.readableEvents(page.items)) events.set(event.id, event);
+      context = contextOf(page);
+      const { accessRole } = context;
+      for (const event of this.readableEvents(page.items)) events.set(event.id, { ...event, accessRole });
       read += page.items?.length ?? 0;
       if (read > MAX_EVENTS_PER_CALENDAR) throw invalidResponse("The Google calendar has too many events to sync");
       pageToken = page.nextPageToken;
@@ -727,7 +745,9 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     for (const masterId of touchedSeries) {
       const listed = listing.events.get(masterId);
       const master =
-        listed !== undefined && !isCancelled(listed) ? listed : await this.readListedMaster(calendar, masterId, signal);
+        listed !== undefined && !isCancelled(listed)
+          ? listed
+          : await this.readListedMaster(calendar, masterId, listing.context, signal);
       if (master === null || isCancelled(master) || master.recurringEventId !== undefined) continue;
       const cancelled = await this.cancelledInstances(calendar, masterId, window, signal);
       const mapped = this.masterEvent(master, listing.context, cancelled, window);
@@ -755,10 +775,12 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
   private async readListedMaster(
     calendar: RemoteCalendar,
     eventId: string,
+    { accessRole }: GoogleCalendarContext,
     signal: AbortSignal,
   ): Promise<GoogleEvent | null> {
     const read = await this.readEventBody(calendar, eventId, signal);
-    return read.found ? (this.readableEvents([read.body])[0] ?? null) : null;
+    const [event] = read.found ? this.readableEvents([read.body]) : [];
+    return event === undefined ? null : { ...event, accessRole };
   }
 
   /** The event's body; not `found` when Google no longer has it (404, 410). */

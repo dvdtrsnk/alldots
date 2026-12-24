@@ -34,6 +34,7 @@ export const googleEventSchema = z.object({
   iCalUID: z.string().optional(),
   sequence: z.number().int().nonnegative().optional(),
   status: z.string().optional(),
+  visibility: z.string().optional(),
   summary: z.string().optional(),
   description: z.string().optional(),
   location: z.string().optional(),
@@ -51,13 +52,24 @@ export const googleEventSchema = z.object({
   source: z.object({ url: z.string().optional() }).optional(),
   extendedProperties: z.object({ private: z.record(z.string(), z.string()).optional() }).optional(),
 });
-export type GoogleEvent = z.infer<typeof googleEventSchema>;
+export type GoogleEvent = z.infer<typeof googleEventSchema> & {
+  /** The account's role on the calendar when Google sent the event; absent when Google did not name it. */
+  accessRole?: string | undefined;
+};
 type GoogleReminder = z.infer<typeof googleReminderSchema>;
 
-/** What the events listing says about its calendar: its zone and the default reminders of the signed-in user. */
+/** What Google says about a calendar: its zone, and the default reminders and the role of the signed-in user. */
 export interface GoogleCalendarContext {
   zone: string | null;
   defaultReminders: GoogleReminder[];
+  accessRole?: string | undefined;
+}
+
+/** Whether Google left the event's details out because the account's role does not show them. */
+function hidesDetails({ visibility, accessRole }: GoogleEvent): boolean {
+  if (accessRole === undefined || accessRole === "writer" || accessRole === "owner") return false;
+  if (accessRole === "freeBusyReader") return visibility !== "public";
+  return visibility === "private" || visibility === "confidential";
 }
 
 /** The zone and kind of a series, which its exceptions and overrides are expressed in. */
@@ -223,7 +235,10 @@ export function googleRemoteEvent(
     recurrenceId = googleLocalStart(event.originalStartTime, options.series);
     if (recurrenceId === null) return null;
   }
-  const exceptionDates = [...new Set(options.exceptionDates)].sort();
+  const isHidden = hidesDetails(event);
+  const recurrenceRule = recurrenceId === null ? (options.recurrence?.rule ?? null) : null;
+  // Google may name the excluded days of a series whose rule it hides in one answer and leave them out of the next.
+  const exceptionDates = isHidden && recurrenceRule === null ? [] : [...new Set(options.exceptionDates)].sort();
   const alertMinutes =
     event.reminders?.useDefault === false
       ? firstPopupMinutes(event.reminders.overrides)
@@ -236,7 +251,7 @@ export function googleRemoteEvent(
     fields: {
       name: event.summary ?? null,
       ...schedule,
-      recurrenceRule: recurrenceId === null ? (options.recurrence?.rule ?? null) : null,
+      recurrenceRule,
       exceptionDates: recurrenceId === null && exceptionDates.length > 0 ? exceptionDates : null,
       recurrenceId,
       place: event.location ?? null,
@@ -252,6 +267,7 @@ export function googleRemoteEvent(
     sequence: event.sequence ?? null,
     selfStatus: (event.attendees ?? []).find((attendee) => attendee.self === true)?.responseStatus ?? null,
     guestsCanInviteOthers: event.guestsCanInviteOthers ?? null,
+    ...(isHidden ? { detailsHidden: true as const } : {}),
   };
 }
 

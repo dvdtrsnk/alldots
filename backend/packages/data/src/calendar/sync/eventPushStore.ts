@@ -65,6 +65,11 @@ export const REFUSED_DAY_PUSH_CODES = [
 /** What a pending push of one day keeps as its code through failed attempts and further changes of the day. */
 export const SERIES_WAITING_PUSH_CODES = [...REFUSED_DAY_PUSH_CODES, RESTORED_DAY_PUSH_CODE] as const;
 
+/** Whether the code a pending push carries says that it waits for its series, or restores a day the series leaves out. */
+export function isSeriesWaitingCode(code: string | null): boolean {
+  return SERIES_WAITING_PUSH_CODES.some((waiting) => waiting === code);
+}
+
 /**
  * Records a local change for the provider: a new row, or the next revision of an existing one, `pending` with no
  * attempts. Runs in the Event write's transaction, which holds the Event's row lock. `dayAct`: the write restored an
@@ -272,6 +277,25 @@ export async function recordEventPushRefusal(
     ],
   );
   return (result.rowCount ?? 0) === 0 ? null : (result.rows[0]?.attempts ?? null);
+}
+
+/**
+ * Leaves `desiredRevision`, the push of one day, waiting for its series with no attempt counted; `false` (nothing
+ * written) when a newer change was recorded meanwhile. One that waits for it already keeps its code.
+ */
+export async function recordEventPushSeriesWait(
+  client: Queryable,
+  eventItemId: string,
+  desiredRevision: number,
+): Promise<boolean> {
+  const result = await client.query(
+    `UPDATE calendar_event_push_state
+        SET last_error_code = CASE WHEN last_error_code = ANY($3::text[]) THEN last_error_code ELSE $4 END,
+            updated_at = CASE WHEN last_error_code = $4 THEN updated_at ELSE now() END
+      WHERE event_item_id = $1 AND desired_revision = $2 AND status = 'pending'`,
+    [eventItemId, desiredRevision, SERIES_WAITING_PUSH_CODES, SERIES_CHANGED_PUSH_CODE],
+  );
+  return (result.rowCount ?? 0) > 0;
 }
 
 /** Starts the count of the refused writes of the series' days again, for a newer version of the series is stored. */

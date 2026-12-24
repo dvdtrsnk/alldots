@@ -482,7 +482,7 @@ export async function recordBoundEventPushWait(
   client: Queryable,
   eventItemId: string,
   desiredRevision: number,
-  code: typeof MEMBER_SUSPENDED_PUSH_CODE | typeof REMOTE_GONE_PUSH_CODE,
+  code: typeof MEMBER_SUSPENDED_PUSH_CODE | typeof REMOTE_GONE_PUSH_CODE | typeof SERIES_CHANGED_PUSH_CODE,
 ): Promise<boolean> {
   const result = await client.query(
     `UPDATE bound_event_push_state

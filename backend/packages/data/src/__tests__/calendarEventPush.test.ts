@@ -38,6 +38,7 @@ import {
   syncHttpCalendarAccount,
   useCalendarHttpProviders,
 } from "../testSupport/calendarHttpProviders.js";
+import { hiddenEvent } from "../testSupport/accountCalendarFixture.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -136,6 +137,27 @@ async function calendarOf(remoteId: string): Promise<string> {
   const id = rows[0]?.calendar_item_id;
   if (id === undefined) throw new Error(`no calendar ${remoteId}`);
   return id;
+}
+
+/** Moves the Event from the account's calendar `family` to `work`, as a member does; returns the latter's item. */
+async function moveToWork(eventItemId: string): Promise<string> {
+  const work = await calendarOf("work");
+  await moveFromFamily(eventItemId, work);
+  return work;
+}
+
+async function moveFromFamily(eventItemId: string, targetItemId: string): Promise<void> {
+  const family = await calendarOf("family");
+  await inTenant(async (client) => {
+    const { eventsDatabaseId } = (await resolveCalendarSyncIds(client))!;
+    const { rows } = await client.query<{ id: string }>(
+      "SELECT id FROM properties WHERE database_id = $1 AND key = 'calendar'",
+      [eventsDatabaseId],
+    );
+    const edge = { relationPropertyId: rows[0]!.id, callerItemId: eventItemId };
+    await deleteRelationWithClient(client, { ...edge, targetItemId: family }, undefined, USER);
+    await createRelationWithClient(client, { ...edge, targetItemId }, undefined, USER);
+  });
 }
 
 async function eventOf(remoteId: string): Promise<string> {
@@ -474,18 +496,7 @@ describe("pushing local changes of synced Events", () => {
     const fake = provider();
     await syncedAccount(fake);
     const dinner = await eventOf("dinner");
-    const [family, work] = [await calendarOf("family"), await calendarOf("work")];
-    await inTenant(async (client) => {
-      const { eventsDatabaseId } = (await resolveCalendarSyncIds(client))!;
-      const { rows } = await client.query<{ id: string }>(
-        "SELECT id FROM properties WHERE database_id = $1 AND key = 'calendar'",
-        [eventsDatabaseId],
-      );
-      const propertyId = rows[0]!.id;
-      const edge = { relationPropertyId: propertyId, callerItemId: dinner };
-      await deleteRelationWithClient(client, { ...edge, targetItemId: family }, undefined, USER);
-      await createRelationWithClient(client, { ...edge, targetItemId: work }, undefined, USER);
-    });
+    const work = await moveToWork(dinner);
     expect(await pushState(dinner)).toMatchObject({ operation: "move", status: "pending" });
     fake.assignIcalUid = () => "assigned@provider.test";
 
@@ -783,6 +794,11 @@ describe.each([
     remoteId: "graph-review",
     renamed: { subject: "Renamed" },
     moved: { location: { displayName: "Room 9", address: { city: "Brno" } } },
+    hidden: {
+      sensitivity: "private",
+      end: { dateTime: "2026-11-24T13:45:00.0000000", timeZone: "UTC" },
+    },
+    timeTo: "14:45",
     kept: { body: { contentType: "html", content: GRAPH_HTML_BODY }, reminderMinutesBeforeStart: 15 },
   },
   {
@@ -790,9 +806,15 @@ describe.each([
     remoteId: "google-dentist",
     renamed: { summary: "Renamed" },
     moved: { location: "Room 9" },
+    hidden: {
+      visibility: "private",
+      end: { dateTime: "2026-11-25T10:45:00+01:00", timeZone: "Europe/Prague" },
+    },
+    timeTo: "10:45",
     kept: { description: "<b>Bring</b> the card", reminders: GOOGLE_REMINDERS },
   },
-])("a push of a rename to a $provider account", ({ provider: name, remoteId, renamed, moved, kept }) => {
+])("a push of a rename to a $provider account", (given) => {
+  const { provider: name, remoteId, renamed, moved, kept } = given;
   let providers: CalendarHttpProviders;
 
   beforeEach(async () => {
@@ -831,6 +853,241 @@ describe.each([
     expect(stored()).toMatchObject({ ...renamed, ...moved, ...kept });
     expect(await properties(eventItemId)).toMatchObject({ name: "Renamed", place: "Room 9" });
   });
+
+  it("keeps the title and every detail when it meets a version whose details are hidden, and is given up", async () => {
+    const eventItemId = await eventOf(remoteId);
+    const { place, description, url } = await properties(eventItemId);
+    providers.googleRole = "writerWithoutPrivateAccess";
+    providers.canViewPrivateItems = false;
+    providers.changeAtProvider(name, given.hidden);
+    await patchEvent(eventItemId, { name: "Renamed" });
+
+    for (let attempt = 1; attempt < MAX_EVENT_PUSH_ATTEMPTS; attempt += 1) {
+      await expect(push(eventItemId)).rejects.toThrow("403");
+    }
+    expect(await push(eventItemId)).toMatchObject({ kind: "failed" });
+
+    expect(await pushState(eventItemId)).toMatchObject({ status: "failed" });
+    expect(place).toBeTypeOf("string");
+    expect(await properties(eventItemId)).toMatchObject({ name: "Renamed", place, description, timeTo: given.timeTo });
+    expect((await properties(eventItemId)).url).toBe(url);
+    expect(providers.patches.map(({ status, body }) => [status, body])).toEqual([
+      [412, renamed],
+      ...Array.from({ length: MAX_EVENT_PUSH_ATTEMPTS }, () => [403, renamed]),
+    ]);
+    expect(await overwrittenNotifications()).toEqual([]);
+  });
+});
+
+describe("the push of a series whose details were hidden when it was first seen", () => {
+  const RULE = "FREQ=WEEKLY;BYDAY=FR";
+  const seen = (fields: Partial<RemoteEventFields> = {}): RemoteEvent =>
+    remoteEvent("weekly", {
+      fields: remoteFields({
+        name: "Weekly",
+        date: "2026-11-27",
+        timeFrom: "08:00",
+        timeTo: "08:30",
+        timeZone: "Europe/Prague",
+        recurrenceRule: RULE,
+        ...fields,
+      }),
+    });
+
+  /** `named`: what the provider names of the rule while it hides the rest. */
+  async function hiddenSeries(named: Partial<RemoteEventFields> = {}) {
+    const fake = provider();
+    const hidden = hiddenEvent(seen());
+    // With the ETag it has once the details are seen.
+    fake.putEvent("family", { ...hidden, etag: seen().etag, fields: { ...hidden.fields, ...named } });
+    const accountId = await syncedAccount(fake);
+    return { fake, accountId, seriesId: await eventOf("weekly") };
+  }
+
+  /** The Event of the series' day 2026-12-04. */
+  async function openedDay(seriesId: string): Promise<string> {
+    const { eventId } = await inTenant((client) =>
+      ensureEventPage(client, `${seriesId}@2026-12-04`, { writer: USER, actingUserId: randomUUID() }),
+    );
+    return eventId;
+  }
+
+  async function trash(eventItemId: string): Promise<void> {
+    const { eventsDatabaseId } = await ids();
+    await inTenant((client) =>
+      itemDeleteWithClient(client, eventsDatabaseId, eventItemId, {
+        writer: USER,
+        queueAffinity: createActionQueueAffinity(),
+      }),
+    );
+  }
+
+  async function trashedDay(seriesId: string): Promise<string> {
+    const pageId = await openedDay(seriesId);
+    await trash(pageId);
+    return pageId;
+  }
+
+  const WAITS = { kind: "waiting", code: "seriesChanged" };
+  const putsOf = (fake: FakeCalendarProvider) => fake.writes.filter(({ kind }) => kind === "put");
+
+  it("sends a new time with the rule and the excluded days it reads first, also with the stored ETag", async () => {
+    const { fake, seriesId } = await hiddenSeries();
+    await patchEvent(seriesId, { timeFrom: "10:00", timeTo: "10:30" });
+    fake.putEvent("family", seen({ exceptionDates: ["2026-12-04T08:00"] }));
+
+    expect(await runPush(seriesId, fake)).toEqual({ kind: "merged", overwritten: [] });
+
+    const merged = { name: "Weekly", timeFrom: "10:00", recurrenceRule: RULE, exceptionDates: ["2026-12-04T10:00"] };
+    expect(fake.event("family", "weekly").fields).toMatchObject(merged);
+    expect(await properties(seriesId)).toMatchObject(merged);
+    expect(await baseSnapshot(seriesId)).not.toHaveProperty("detailsHidden");
+  });
+
+  it("excludes a trashed day once the push of the series has read the rule", async () => {
+    const { fake, accountId, seriesId } = await hiddenSeries();
+    await patchEvent(seriesId, { name: "Weekly", recurrence: { kind: "weekdays", days: ["fri"] } });
+    const pageId = await trashedDay(seriesId);
+    const takeSyncJob = async () =>
+      (
+        await admin.query("DELETE FROM graphile_worker._private_jobs WHERE key = $1", [
+          `calendar-account-sync:${accountId}`,
+        ])
+      ).rowCount;
+    await takeSyncJob();
+    for (let wait = 0; wait <= MAX_EVENT_PUSH_ATTEMPTS; wait += 1) {
+      expect(await runPush(pageId, fake)).toEqual(WAITS);
+      // Only the first wait queues a pass, also while the change of the series waits.
+      expect(await takeSyncJob()).toBe(wait === 0 ? 1 : 0);
+      await runPass(accountId, fake);
+    }
+    fake.putEvent("family", seen({ exceptionDates: ["2026-12-11T08:00"] }));
+    expect(await runPush(pageId, fake)).toEqual(WAITS);
+    expect(putsOf(fake)).toEqual([]);
+
+    expect(await runPush(seriesId, fake)).toMatchObject({ kind: "merged" });
+    expect(await runPush(pageId, fake)).toEqual({ kind: "sent", operation: "delete" });
+    expect(fake.event("family", "weekly").fields).toMatchObject({
+      recurrenceRule: RULE,
+      exceptionDates: ["2026-12-04T08:00", "2026-12-11T08:00"],
+    });
+  });
+
+  it.each([{ what: "trashed" }, { what: "renamed" }] as const)(
+    "waits with a $what day once the provider shows a day it excluded, also with the stored ETag",
+    async ({ what }) => {
+      const { fake, seriesId } = await hiddenSeries({ recurrenceRule: RULE });
+      await patchEvent(seriesId, { name: "Weekly" });
+      const pageId = what === "trashed" ? await trashedDay(seriesId) : await openedDay(seriesId);
+      if (what === "renamed") await patchEvent(pageId, { name: "Our day" });
+      fake.putEvent("family", seen({ exceptionDates: ["2026-12-11T08:00"] }));
+
+      expect(await runPush(pageId, fake)).toEqual(WAITS);
+      expect(putsOf(fake)).toEqual([]);
+    },
+  );
+
+  /** The push is refused at every attempt, and given up after the last; nothing is written. */
+  async function expectRefused(eventItemId: string, fake: FakeCalendarProvider): Promise<void> {
+    for (let attempt = 1; attempt < MAX_EVENT_PUSH_ATTEMPTS; attempt += 1) {
+      await expect(runPush(eventItemId, fake)).rejects.toThrow("replace details that the provider hides");
+    }
+    expect(await runPush(eventItemId, fake)).toMatchObject({ kind: "failed" });
+    expect(await pushState(eventItemId)).toMatchObject({ status: "failed" });
+    expect(putsOf(fake)).toEqual([]);
+  }
+
+  it("refuses a title while they stay hidden and takes the new time, and the title first seen then wins over it", async () => {
+    const { fake, seriesId } = await hiddenSeries({ recurrenceRule: RULE });
+    await patchEvent(seriesId, { name: "Ours" });
+    const moved = hiddenEvent(seen({ timeTo: "09:00" }));
+    fake.putEvent("family", { ...moved, etag: '"moved"', fields: { ...moved.fields, recurrenceRule: RULE } });
+
+    await expectRefused(seriesId, fake);
+    expect(await properties(seriesId)).toMatchObject({ name: "Ours", timeTo: "09:00", recurrenceRule: RULE });
+    expect(await baseSnapshot(seriesId)).toHaveProperty("detailsHidden", true);
+
+    fake.putEvent("family", { ...seen({ timeTo: "09:00", place: "Pool" }), etag: '"seen"' });
+    await patchEvent(seriesId, { description: "Towels" });
+    expect(await runPush(seriesId, fake)).toEqual({ kind: "merged", overwritten: ["name"] });
+    const merged = { name: "Weekly", place: "Pool", description: "Towels" };
+    expect(await properties(seriesId)).toMatchObject(merged);
+    expect(fake.event("family", "weekly").fields).toMatchObject(merged);
+    expect(await baseSnapshot(seriesId)).not.toHaveProperty("detailsHidden");
+  });
+
+  it("refuses a renamed day the provider has no exception of, while they stay hidden", async () => {
+    const { fake, seriesId } = await hiddenSeries({ recurrenceRule: RULE });
+    await patchEvent(seriesId, { name: "Weekly" });
+    const pageId = await openedDay(seriesId);
+    await patchEvent(pageId, { name: "Our day" });
+    await expectRefused(pageId, fake);
+    expect(await properties(pageId)).toMatchObject({ name: "Our day" });
+  });
+
+  it("excludes a trashed day once the rule is known, without a waiting title of the series", async () => {
+    const { fake, seriesId } = await hiddenSeries({ recurrenceRule: RULE });
+    const before = fake.event("family", "weekly").fields;
+    await patchEvent(seriesId, { name: "Ours" });
+    const pageId = await trashedDay(seriesId);
+    expect(await runPush(pageId, fake)).toEqual({ kind: "sent", operation: "delete" });
+    expect(fake.event("family", "weekly").fields).toEqual({ ...before, exceptionDates: ["2026-12-04T08:00"] });
+    expect(await properties(seriesId)).toMatchObject({ name: "Ours" });
+  });
+
+  it("deletes the trashed series at the provider", async () => {
+    const { fake, seriesId } = await hiddenSeries();
+    await patchEvent(seriesId, { name: "Weekly" });
+    await trash(seriesId);
+    expect(await runPush(seriesId, fake)).toEqual({ kind: "sent", operation: "delete" });
+    expect(fake.events("family").map(({ remoteId }) => remoteId)).not.toContain("weekly");
+  });
+
+  it("sends the move of the series where the provider has one of its own", async () => {
+    const { fake, seriesId } = await hiddenSeries();
+    const adapter: CalendarSyncAdapter = {
+      ...fake.adapter(),
+      moveEvent: async (from, to, event) => {
+        const stored = fake.event(from.remoteId, event.remoteId);
+        fake.deleteEvent(from.remoteId, event.remoteId);
+        fake.putEvent(to.remoteId, stored);
+        return { remoteId: stored.remoteId, href: stored.href, etag: stored.etag };
+      },
+    };
+    const adapters = { imap: () => adapter, gmail_api: () => adapter, graph_api: () => adapter };
+    await moveToWork(seriesId);
+
+    expect(
+      await runInTenant(tenant, () => handleCalendarEventPushTask(runtime, { eventItemId: seriesId }, { adapters })),
+    ).toEqual({ kind: "sent", operation: "move" });
+
+    expect(fake.events("family").map(({ remoteId }) => remoteId)).not.toContain("weekly");
+    expect(fake.events("work").map(({ remoteId }) => remoteId)).toEqual(["weekly"]);
+    expect(putsOf(fake)).toEqual([]);
+    expect(await baseSnapshot(seriesId)).toHaveProperty("detailsHidden", true);
+  });
+
+  it.each([{ target: "another calendar of the account" }, { target: "a calendar of no account" }] as const)(
+    "deletes nothing when a member moves the series to $target",
+    async ({ target }) => {
+      const { fake, seriesId } = await hiddenSeries();
+      if (target === "a calendar of no account") {
+        const { calendarsDatabaseId } = await ids();
+        const local = await inTenant(() =>
+          createChokePoint(runtime).createItem({
+            databaseId: calendarsDatabaseId,
+            properties: { name: "Mine" },
+          }),
+        );
+        await moveFromFamily(seriesId, local.id);
+      } else await moveToWork(seriesId);
+
+      expect(await runPush(seriesId, fake)).toEqual({ kind: "failed", code: "unsupported" });
+
+      expect(fake.events("family").map(({ remoteId }) => remoteId)).toContain("weekly");
+      expect(fake.events("work")).toEqual([]);
+    },
+  );
 });
 
 describe("a provider rule replacing the `recurrence` of an Event made in the app", () => {

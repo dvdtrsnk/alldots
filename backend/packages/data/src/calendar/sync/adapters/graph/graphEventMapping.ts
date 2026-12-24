@@ -42,6 +42,7 @@ export const graphEventSchema = z.object({
   end: dateTimeTimeZoneSchema.nullish(),
   isAllDay: z.boolean().nullish(),
   isCancelled: z.boolean().nullish(),
+  sensitivity: z.string().nullish(),
   isReminderOn: z.boolean().nullish(),
   reminderMinutesBeforeStart: z.number().int().nullish(),
   location: z.object({ displayName: z.string().nullish() }).nullish(),
@@ -193,10 +194,13 @@ export interface GraphEventPlacement {
   recurrenceRule: string | null;
   exceptionDates: string[] | null;
   recurrenceId: string | null;
+  /** Whether the account does not see the details of the calendar's private Events. */
+  hidesPrivate: boolean;
 }
 
 export function remoteEventOf(event: GraphEvent, placement: GraphEventPlacement): RemoteEvent {
-  const { zone } = placement;
+  const { zone, recurrenceRule, exceptionDates } = placement;
+  const isHidden = placement.hidesPrivate && event.sensitivity === "private";
   return {
     remoteId: event.id,
     href: null,
@@ -206,8 +210,9 @@ export function remoteEventOf(event: GraphEvent, placement: GraphEventPlacement)
       name: text(event.subject, MAX_TEXT_LENGTH),
       ...scheduleOf(event, zone),
       timeZone: zone,
-      recurrenceRule: placement.recurrenceRule,
-      exceptionDates: placement.exceptionDates,
+      recurrenceRule,
+      // The excluded days of a series whose rule is hidden come with the rule.
+      exceptionDates: isHidden && recurrenceRule === null ? null : exceptionDates,
       recurrenceId: placement.recurrenceId,
       place: text(event.location?.displayName, MAX_TEXT_LENGTH),
       description: text(event.body?.content, MAX_TEXT_LENGTH),
@@ -232,6 +237,7 @@ export function remoteEventOf(event: GraphEvent, placement: GraphEventPlacement)
     icalUid: event.iCalUId && event.iCalUId.length <= MAX_SHORT_TEXT_LENGTH ? event.iCalUId : null,
     // The attendee's own copy reports its answer here; `attendees` there need not.
     selfStatus: event.isOrganizer === true ? null : text(event.responseStatus?.response, MAX_SHORT_TEXT_LENGTH),
+    ...(isHidden ? { detailsHidden: true as const } : {}),
   };
 }
 
