@@ -197,6 +197,7 @@ private extension ItemDetailsScreen {
                 TextField(text: text(.place)) {
                     Text("details.place", bundle: .module)
                 }
+                .disabled(!controls.canEdit)
                 .focused($focus, equals: .place)
             }
             NoteEditorFactory.editor(

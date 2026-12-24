@@ -42,12 +42,12 @@
 		Strict-Transport-Security "max-age=31536000"
 	}
 
-	# Two mutually exclusive request-body ceilings: everything except `POST /api/files` is
-	# capped at the 16 MB default; only `POST /api/files` (issue #158's streamed upload route)
-	# is allowed up to 2 GB.
+	# Two mutually exclusive request-body ceilings: everything except `POST /api/files` and
+	# `POST /api/spaces/<id>/api/files` is capped at the 16 MB default; only these two (the
+	# streamed upload route, in a personal tenant and in a space) are allowed up to 2 GB.
 	@files {
 		method POST
-		path /api/files
+		path /api/files /api/spaces/*/api/files
 	}
 	request_body @files {
 		max_size 2GB
@@ -56,7 +56,7 @@
 	@notfiles {
 		not {
 			method POST
-			path /api/files
+			path /api/files /api/spaces/*/api/files
 		}
 	}
 	request_body @notfiles {

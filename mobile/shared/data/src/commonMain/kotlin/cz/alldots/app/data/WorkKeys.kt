@@ -17,6 +17,7 @@ internal object WorkKeys {
     const val END_DATE = "endDate"
     const val TIME_FROM = "timeFrom"
     const val TIME_TO = "timeTo"
+    const val TIME_ZONE = "timeZone"
     const val FLAGGED = "flagged"
     const val MANUAL_ORDER = "manualOrder"
     const val NOTIFICATIONS = "notifications"

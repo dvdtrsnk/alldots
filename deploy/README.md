@@ -10,9 +10,9 @@ restore procedures below are kept as the reference for those scripts and their t
 
 - `Caddyfile` — the single public entry point. One domain, automatic TLS, HSTS without
   `includeSubDomains`/`preload`, compression, JSON access log to stderr, and the two-tier
-  `POST /api/files` request-body limit. Reverse-proxies `/api/*`, `/mcp` and `/healthz` to
-  `alldots-api` on `127.0.0.1:8080` and serves the web client from
-  `/opt/alldots/current/web/dist` with an `index.html` fallback. Installed to
+  request-body limit (16 MB, 2 GB for `POST /api/files` and `POST /api/spaces/<id>/api/files`).
+  Reverse-proxies `/api/*`, `/mcp` and `/healthz` to `alldots-api` on `127.0.0.1:8080` and serves
+  the web client from `/opt/alldots/current/web/dist` with an `index.html` fallback. Installed to
   `/etc/caddy/Caddyfile` by `provision.sh`, which also enables `caddy.service` and hands it
   `ALLDOTS_DOMAIN` through `/etc/caddy/alldots.env`.
 - `nftables.conf` — the host firewall: only 22/80/443 reachable from outside the host, and uid

@@ -117,6 +117,42 @@ class QueuedWriteProjectionTest {
         assertEquals("2026-11-30", project(itemRead, task, moved).properties().text("effectiveDate"))
     }
 
+    @Test fun `a change of the times of an event of another zone is stored in that zone as the server does`() {
+        fun stored(properties: String) = okAnswer("""{"id":"i1","databaseId":"$EVENTS_DB","properties":$properties}""")
+        val london = """{"date":"2026-12-10","timeFrom":"10:00","timeTo":"11:00","timeZone":"Europe/London"}"""
+        val newYork = """{"date":"2026-12-10","timeFrom":"20:00","timeTo":"21:00","timeZone":"America/New_York"}"""
+        val allDay = """{"date":"2026-12-10","timeZone":"Europe/London"}"""
+        val zoneless = """{"date":"2026-12-10","timeFrom":"10:00","timeTo":"11:00"}"""
+        val prague = "Europe/Prague"
+        val times = """{"date":"2026-12-10","endDate":null,"timeFrom":"12:00","timeTo":"13:00"}"""
+        // The event, the change, the zone of the kept schema, and the date, last day, start and end stored then.
+        val cases = listOf(
+            listOf(london, times, prague, "2026-12-10", null, "11:00", "12:00"),
+            // Only the end, and the times of a series without its day, which is 11 December from 02:00 in Prague.
+            listOf(london, """{"timeTo":"13:00"}""", prague, "2026-12-10", null, "10:00", "12:00"),
+            listOf(newYork, """{"timeFrom":"03:00","timeTo":"04:00"}""", prague, "2026-12-10", null, "21:00", "22:00"),
+            listOf(newYork, """{"timeFrom":null,"timeTo":null}""", prague, "2026-12-10", null, null, null),
+            listOf(allDay, times, prague, "2026-12-10", null, "11:00", "12:00"),
+            listOf(london, """{"name":"New"}""", prague, "2026-12-10", null, "10:00", "11:00"),
+            // As sent: in the tenant's own zone, without a zone, and without a kept schema.
+            listOf(london, times, "Europe/London", "2026-12-10", null, "12:00", "13:00"),
+            listOf(zoneless, times, prague, "2026-12-10", null, "12:00", "13:00"),
+            listOf(london, times, null, "2026-12-10", null, "12:00", "13:00"),
+        )
+        cases.forEach { case ->
+            val change = patchOf("i1", checkNotNull(case[1]))
+            val zone = ProjectionContext(emptyMap(), PROJECTION_DAY, emptyMap(), emptyMap(), case[2])
+            val once = project(itemRead, stored(checkNotNull(case[0])), change, context = zone)
+            // An answer that holds the change already shows the same with the change in it once more.
+            listOf(once, project(itemRead, once, change, context = zone)).forEach { answer ->
+                val properties = answer.properties()
+                val shown = listOf("date", "endDate", "timeFrom", "timeTo").map { properties.text(it) }
+                assertEquals(case.drop(3), shown, "$case")
+                assertEquals(parsed(checkNotNull(case[0])).text("timeZone"), properties.text("timeZone"), "$case")
+            }
+        }
+    }
+
     @Test fun `a change of an item that is no task derives nothing`() {
         val done = project(itemRead, keptItem, patchOf("i1", """{"status":"done"}"""))
         assertEquals(null, done.properties()["completedOn"])
