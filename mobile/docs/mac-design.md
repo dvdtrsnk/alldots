@@ -130,14 +130,17 @@ the table cell the keyboard is in, a link, the selected segment and the primary 
 
 ### Motion
 
-`MacMetrics.animation` (ease out, 0.16 s) moves everything but what is named here. A few fades have a duration of
-their own: the chosen card of the inbox (0.12 s), the light on tasks that just came (0.5 s), the arrow of a swipe
-(0.15 s) and what shows under the pointer (0.1 to 0.12 s). `MacMetrics.panelAnimation`
-(spring, 0.22 s, no bounce) opens panels and the slid-in sidebar: a panel scales from 0.96 at its top edge while it fades in. Both are nil with
-Reduce Motion, and a panel then appears without scaling. Glass is not held at partial opacity: it loses its blur
-until the fade ends, so a fade is never longer than these. A task's mark springs when it is checked, the pages and
-the axis of the journal follow a spring of their own, and so do the turns of the calendar; each of them stands still
-with Reduce Motion.
+`MacMetrics.animation` (ease out, 0.16 s) is the default. `MacMetrics.panelAnimation` (spring, 0.22 s, no bounce) opens
+panels and the slid-in sidebar: a panel scales from 0.96 at its top edge while it fades in. Both are nil with Reduce
+Motion, and a panel then appears without scaling. Glass is not held at partial opacity: it loses its blur until the
+fade ends, so a fade of glass is never longer than these.
+
+What has a time of its own:
+
+- A task's mark springs when it is checked. The pages and the axis of the journal follow a spring, and so do the turns
+  of the calendar. The capsule of the axis grows and shrinks over 0.25 s. Each of them stands still with Reduce Motion.
+- The chosen card of the inbox (0.12 s), the light on tasks that just came (0.5 s), the arrow of a swipe (0.15 s) and
+  what shows under the pointer (0.1 to 0.12 s) only fade.
 
 ### Shadows
 
