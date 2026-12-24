@@ -66,7 +66,7 @@ private extension CalendarNewItemView {
         } label: {
             Text("newItem.kind", bundle: .module)
         }
-        .macSegments(.small, fills: true)
+        .macSegments(.small)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier(MacCalendarIdentifiers.newItemKind)
     }
@@ -106,10 +106,7 @@ private extension CalendarNewItemView {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
-                CalendarDot(color: form.calendar?.color ?? "")
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
-            }
+            CalendarDot(color: form.calendar?.color ?? "").menuLabel
         }
         .menuStyle(.button)
         .macButton(.quiet)

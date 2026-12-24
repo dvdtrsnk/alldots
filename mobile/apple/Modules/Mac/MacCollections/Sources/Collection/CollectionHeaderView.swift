@@ -74,11 +74,10 @@ private extension CollectionHeaderView {
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(verbatim: state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…")
-                            .foregroundStyle(.primary)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
+                    // The system's menu button puts an image before the text, so the arrow is part of the text.
+                    let name = state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…"
+                    let arrow = Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .bold))
+                    Text(verbatim: name + " ").foregroundStyle(.primary) + arrow
                 }
                 .menuStyle(.button)
                 .macButton(.quiet)

@@ -271,6 +271,8 @@ Rules for them:
   three read as one control. A header has at most three glass shapes.
 - `macButton` stands on the button, the menu or the toggle, or on what holds several. It is a modifier and not a
   `ButtonStyle`, because a `Menu` ignores a style that is not the system's own. It sets no label style.
+  The label of a `Menu` is one image and one text at most, the image first: a shape is not shown, a second image
+  belongs into the text (`Text(Image(…))`), and a symbol keeps a colour only with `.symbolRenderingMode(.palette)`.
 
   | Kind | System style | Height | Use |
   | --- | --- | --- | --- |
@@ -391,7 +393,8 @@ only in MacKit or MacShell.
 Do:
 
 - [ ] A control macOS has is the system's, through `macButton`, `macSegments` or `MacSearchField`.
-- [ ] Every glass shape comes from `macGlass`, `MacGlassGroup`, `MacFloatingBar` or `.macButton(.glass)`.
+- [ ] Every glass shape comes from `macGlass`, `MacGlassGroup`, `MacFloatingBar`, `.macButton(.glass)` or
+  `.macButton(.glassIcon)`.
 - [ ] A bar over scrolling content is a `macPageBar` or a `macBottomBar`.
 - [ ] A page with its own headers, two scroll directions or an AppKit scroll view uses `macKeepsClearOfBars()`.
 - [ ] Radii, spacing, fonts, fills and shadows are tokens.
@@ -407,5 +410,5 @@ Do not:
 - [ ] A shadow under glass, or on content at rest.
 - [ ] The accent as a tint of glass, or as the fill of a selected row.
 - [ ] A fixed top padding that repeats the height of a bar.
-- [ ] A text and a symbol button in one glass capsule.
+- [ ] A text and a symbol button in one glass capsule, except "Today" between its two arrows.
 - [ ] A `ButtonStyle`, a segmented control or a search field drawn in an area.

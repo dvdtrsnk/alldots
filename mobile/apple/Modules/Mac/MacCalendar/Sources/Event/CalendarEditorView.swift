@@ -154,10 +154,7 @@ private extension CalendarEditorView {
                 .disabled(calendar.id == state.calendar?.id)
             }
         } label: {
-            HStack(spacing: 3) {
-                CalendarDot(color: state.calendar?.color ?? item.color)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
-            }
+            CalendarDot(color: state.calendar?.color ?? item.color).menuLabel
         }
         .menuStyle(.button)
         .macButton(.quiet)
@@ -263,5 +260,15 @@ struct CalendarDot: View {
             NSBezierPath(ovalIn: frame.insetBy(dx: 0.5, dy: 0.5)).fill()
             return true
         })
+    }
+
+    /// The label of the menu that changes the calendar. The system's menu button shows one image and one text, so the
+    /// arrows are the text.
+    @MainActor var menuLabel: some View {
+        Label {
+            Text(Image(systemName: "chevron.up.chevron.down")).font(.system(size: 8, weight: .semibold))
+        } icon: {
+            image
+        }
     }
 }
