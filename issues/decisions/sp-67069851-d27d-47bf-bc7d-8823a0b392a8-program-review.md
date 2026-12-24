@@ -102,6 +102,10 @@ The planning issue is blocked by it too and is approved again.
 **Audit.** One independent reader on `claude-opus-5-6` read the record against the code. No blocking finding, and no further way for the text of a merged copy into the space or for a write over it. Seven advisory corrections were made, among them: the
 table of successors goes by the mark and not by the UID, since an event with the Event's UID can take the place of a merged one in its calendar; the lookup of the merge proposals' job pairs by UID too; and two more sentences of the document change.
 
+**Corrections from the implementation.** The issue was changed and approved again. Two sentences of *Writing a bound Event through* change too: they call the description and the link the member's private note, and have the next
+change send a dropped one, and neither holds once a merged copy is the source. `boundEventHandover.test.ts` stays as it is, because a member of its world has one calendar and cannot hold both copies; the tests of the three takeovers belong in
+`boundObserverContent.test.ts`. A known limit is added: of two endings that overlap, the one that waited can count as the earlier, so a later copy with the Event's UID can take the shared source's value. A merged copy never does.
+
 ## Actor
 
 `claude-delegated-by-david`, decided by `claude-opus-5-6` on 2026-12-24. The proofs are in
