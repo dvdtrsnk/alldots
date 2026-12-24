@@ -68,7 +68,9 @@ tenancy rules list them as the accepted remainder
 The calendar side table `bound_event_remote_state` is a tenant table (row-level security,
 `alldots:tenancy=tenant`) with `SELECT, INSERT, UPDATE, DELETE` granted to `alldots_side`, like
 `event_remote_state`: it holds the provider ids and etags of a calendar Event that was attached to a
-space, and the calendar sync workers keep using it through the side role. Its counterpart
+space, the snapshot of its remote event and, on the state of a series, the member's own description, link
+and alert of the days a trash in the space deleted at the provider (`kept_days`), and the calendar sync
+workers keep using it through the side role. Its counterpart
 `space_event_bindings` is an identity table (below) and has no `alldots_side` grant.
 
 ## Identity tables

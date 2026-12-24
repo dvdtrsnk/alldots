@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
@@ -67,24 +68,29 @@ export const veventsOf = (text: string): string[][] =>
   );
 
 /** A CalDAV server whose calendar `work` holds the series, and the adapters that reach it. */
-export async function startCalDavSeries(options: { vevents?: readonly string[][]; syncToken?: boolean } = {}) {
+export async function startCalDavSeries(
+  options: { vevents?: readonly string[][]; syncToken?: boolean; etags?: boolean; file?: string } = {},
+) {
+  const file = options.file ?? "weekly.ics";
   const server = new FakeCalDavServer(LOGIN);
   if (options.syncToken === false) server.behaveLikePurelymail();
+  server.etagsSupported = options.etags !== false;
   const restorePolicy = allowLoopbackOutboundForTests();
   await server.start();
   server.addCalendar("work", { displayName: "Work", color: null, privileges: ["all"], components: ["VEVENT"] });
   /** The provider's change of the resource: the series first, then its overrides. */
   const put = (...vevents: readonly string[][]) =>
-    server.putResource("work", "weekly.ics", calendarResource(CALDAV_SERIES_ID, ...vevents));
+    server.putResource("work", file, calendarResource(CALDAV_SERIES_ID, ...vevents));
   put(...(options.vevents ?? [WEEKLY]));
   const stored = () => {
-    const resource = server.resource("work", "weekly.ics");
+    const resource = server.resource("work", file);
     if (resource === undefined) throw new Error("The server lost the series");
     return resource;
   };
   /** The VEVENTs the server holds, the series first. */
   const vevents = () => veventsOf(stored().text);
   let afterNextRead: (() => Promise<unknown>) | null = null;
+  let afterNextFetch: (() => Promise<unknown>) | null = null;
   const adapters: CalendarSyncAdapterRegistry = {
     imap: (account) => {
       const adapter = createCalDavAdapter({
@@ -100,6 +106,13 @@ export async function startCalDavSeries(options: { vevents?: readonly string[][]
           await act?.();
           return event;
         },
+        fetchChanges: async (...args) => {
+          const changes = await adapter.fetchChanges(...args);
+          const act = afterNextFetch;
+          afterNextFetch = null;
+          await act?.();
+          return changes;
+        },
       };
     },
   };
@@ -112,11 +125,15 @@ export async function startCalDavSeries(options: { vevents?: readonly string[][]
     /** The next pass fetches in full, and the server lists the resource there but leaves its content out from now on. */
     leaveOut: (): void => {
       server.expireSyncTokens("work");
-      server.unansweredResources.add("weekly.ics");
+      server.unansweredResources.add(file);
     },
     /** Runs `act` once, after the next read of one Event was answered and before the reader goes on. */
     afterNextRead: (act: () => Promise<unknown>): void => {
       afterNextRead = act;
+    },
+    /** Runs `act` once, outside the pass's tenant, after the next fetch was answered and before the pass stores it. */
+    afterNextFetch: (act: () => Promise<unknown>): void => {
+      afterNextFetch = AsyncResource.bind(act);
     },
     /** The override of the occurrence of `day`. */
     day: (day: string): string[] | undefined =>
@@ -178,6 +195,7 @@ async function syncSeries(
   const asMember = <T>(fn: () => Promise<T>): Promise<T> => runInTenant(member.tenantId, fn);
   return {
     ...provider,
+    accountId,
     seriesId,
     worlds,
     bound,
@@ -215,7 +233,8 @@ async function syncSeries(
       isSpace
         ? runInTenant(bound.space, () => handleCalendarBoundEventPushTask(pool, { eventItemId }, { adapters }))
         : asMember(() => handleCalendarEventPushTask(pool, { eventItemId }, { adapters })),
-    pass: () => asMember(() => handleCalendarAccountSyncTask(pool, { accountItemId: accountId }, { adapters })),
+    pass: (batches: { batchEvents?: number } = {}) =>
+      asMember(() => handleCalendarAccountSyncTask(pool, { accountItemId: accountId }, { adapters, ...batches })),
     properties: async (id: string) => (await worlds.stored(id)).properties,
     /** What the member's tenant stores of the provider's version of the Event. */
     state: async (id: string) => {

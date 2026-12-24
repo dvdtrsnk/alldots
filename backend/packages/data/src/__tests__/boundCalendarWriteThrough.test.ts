@@ -71,6 +71,8 @@ const mocks = vi.hoisted(() => ({
   failNextOutcome: false,
   /** The store of a sent day that fails next: the member's tenant or the space. */
   failNextDayStore: null as "member" | "space" | null,
+  /** The stores in the member's tenant that go through before `failNextDayStore` fails one. */
+  memberStoresBefore: 0,
   /** Run once by the next push after it read the Event, before it reads the member's tenant. */
   beforeNextPlan: null as (() => Promise<unknown>) | null,
   /** Run once by the next push after its write at the provider, before it stores that in the member's tenant. */
@@ -109,7 +111,9 @@ vi.mock("../calendar/sync/boundEventPushContext.js", async (importOriginal) => {
   return {
     ...original,
     storeInMemberTenant: async (...args: Parameters<typeof original.storeInMemberTenant>) => {
-      if (mocks.failNextDayStore === "member") {
+      if (mocks.failNextDayStore === "member" && mocks.memberStoresBefore > 0) {
+        mocks.memberStoresBefore -= 1;
+      } else if (mocks.failNextDayStore === "member") {
         mocks.failNextDayStore = null;
         throw new Error("injected failure before the member's tenant");
       }
@@ -1466,7 +1470,10 @@ describe("the push of one day of a series that stopped", () => {
     const [exception] = await worlds.occurrencesOf(seriesId);
     if (exception === undefined) throw new Error("The series has no exception");
     await worlds.trash(bound, bound.a, exception.id);
+    // The first store keeps the member's own values of the day, before the exception is deleted.
+    mocks.memberStoresBefore = 1;
     await stopPush(bound, exception.id, { stop: "", store: "member", passes: false });
+    expect(fake.events("work").filter((event) => event.seriesRemoteId === "weekly")).toEqual([]);
     // As the providers do, the series excludes the day of the deleted exception.
     fake.putEvent("work", weekly("weekly", { exceptionDates: [START] }));
     await worlds.restore(bound, bound.a, exception.id);
