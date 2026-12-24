@@ -49,6 +49,7 @@ import {
   readString,
   send,
   sendOk,
+  tenantRowsFootprint,
 } from "./tenantIsolationHarness.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -559,58 +560,6 @@ async function spaceRowsOf(tenantId: string): Promise<SpaceRowIds> {
       mcpToolRegistrationId: registration.id,
     };
   });
-}
-
-/** The row count and a digest of the rows of one table of a tenant. */
-interface TableFootprint {
-  rows: number;
-  digest: string;
-}
-
-/**
- * What the cases create or change in the tenant, as the superuser reads it, per table; a refused request must leave it
- * alone. The digest is computed in Postgres over the table's rows as JSON, in a fixed order.
- */
-async function spaceFootprint(tenantId: string): Promise<Record<string, TableFootprint>> {
-  const tables = [
-    "items",
-    "item_relations",
-    "databases",
-    "properties",
-    "views",
-    "view_items",
-    "docs",
-    "doc_updates",
-    "blobs",
-    "member_property_values",
-    "space_calendar_feeds",
-    "item_automation",
-    "recording_requests",
-    "transcript_action_item_states",
-    "task_recurrence",
-    "project_heartbeats",
-    "project_agent_guidance",
-    "agent_guidance_drift_findings",
-    "agent_runs",
-    "approval_requests",
-    "agent_database_grants",
-    "project_mcp_grants",
-    "mcp_tool_registrations",
-    "tenant_exports",
-  ];
-  // `table` is a fixed literal from the `tables` array above, never caller input.
-  const statement = tables
-    .map(
-      (table) =>
-        `SELECT '${table}' AS table_name, count(*)::int AS row_count,
-           md5(coalesce(string_agg(to_jsonb(t)::text, ',' ORDER BY to_jsonb(t)::text), '')) AS digest
-         FROM ${table} t WHERE tenant_id = $1`,
-    )
-    .join(" UNION ALL ");
-  const { rows } = await adminPool.query<{ table_name: string; row_count: number; digest: string }>(statement, [
-    tenantId,
-  ]);
-  return Object.fromEntries(rows.map((row) => [row.table_name, { rows: row.row_count, digest: row.digest }]));
 }
 
 interface SpaceCase {
@@ -1290,17 +1239,17 @@ export function registerSpaceRoutePart(part: number): void {
         const refusedRows = await spaceRowsOf(spaceAId);
         for (const member of refusals.members) {
           const request = run.build(refusedRows, member);
-          const before = await spaceFootprint(spaceAId);
+          const before = await tenantRowsFootprint([spaceAId]);
           const refused = await send(member, inSpaceForm(spaceAId, request));
           expect(refused.status, `${member.email}: ${refused.text}`).toBe(403);
           expect(refused.text).toContain(`"${refusals.code}"`);
-          expect(await spaceFootprint(spaceAId), "the refused member wrote").toEqual(before);
+          expect(await tenantRowsFootprint([spaceAId]), "the refused member wrote").toEqual(before);
         }
         for (const stranger of [onlyB, nobody]) {
           const request = run.build(refusedRows, stranger);
-          const before = await spaceFootprint(spaceAId);
+          const before = await tenantRowsFootprint([spaceAId]);
           await expectRefusedLikeUnknownSpace(stranger, request, spaceAId);
-          expect(await spaceFootprint(spaceAId), "the refused caller wrote").toEqual(before);
+          expect(await tenantRowsFootprint([spaceAId]), "the refused caller wrote").toEqual(before);
         }
       });
 

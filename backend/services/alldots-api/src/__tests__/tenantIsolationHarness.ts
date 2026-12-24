@@ -775,6 +775,34 @@ async function spaceStateOf(spaceId: string): Promise<string> {
   return JSON.stringify({ members: members.rows, invitations: invitations.rows, profile: profile.rows });
 }
 
+/**
+ * The row count and a digest of the rows the tenants have in every table with a `tenant_id`, read as the superuser: a
+ * refused request must leave all of them alone.
+ */
+export async function tenantRowsFootprint(tenantIds: readonly string[]): Promise<Record<string, unknown>> {
+  const tables = await adminPool.query<{ name: string }>(
+    `SELECT c.oid::regclass::text AS name
+       FROM pg_class c
+       JOIN pg_attribute t ON t.attrelid = c.oid AND t.attname = 'tenant_id' AND NOT t.attisdropped
+      WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace
+      ORDER BY name`,
+  );
+  // The names come from the catalog, quoted by `regclass`, never from a caller.
+  const statement = tables.rows
+    .map(
+      ({ name }) =>
+        `SELECT '${name}' AS name, count(*)::int AS rows,
+           md5(coalesce(string_agg(to_jsonb(t)::text, ',' ORDER BY to_jsonb(t)::text), '')) AS digest
+         FROM ${name} t WHERE tenant_id = ANY($1::uuid[])`,
+    )
+    .join(" UNION ALL ");
+  const { rows } = await adminPool.query<{ name: string; rows: number; digest: string }>(statement, [tenantIds]);
+  expect(rows.map((row) => row.name)).toEqual(
+    expect.arrayContaining(["items", "tenant_memberships", "space_profiles"]),
+  );
+  return Object.fromEntries(rows.map((row) => [row.name, { rows: row.rows, digest: row.digest }]));
+}
+
 /** B's request must also leave the membership and invitation rows of A's space as they were. */
 export async function leavesSpaceOfAUnchanged(body: (space: SpaceOfA) => Promise<void>): Promise<void> {
   const space = await spaceOwnedByA();
