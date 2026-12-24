@@ -40,7 +40,9 @@ class RecorderViewModel internal constructor(
     }
     private var uploadJob: Job? = null
     private var kept: CapturedAudio? = null
-    private var asking = false
+
+    /** The question for the microphone that waits for its answer. */
+    private var question: Any? = null
     private var pageId: String? = null
 
     init {
@@ -70,13 +72,14 @@ class RecorderViewModel internal constructor(
     private fun start() {
         val phase = state.value.phase
         val free = phase == RecorderPhase.IDLE || (phase == RecorderPhase.FAILED && kept == null)
-        if (asking || !free) return
-        asking = true
-        recorder.requestPermission { allowed -> began(allowed) }
+        if (question != null || !free) return
+        val asked = Any()
+        question = asked
+        recorder.requestPermission { allowed -> if (question === asked) began(allowed) }
     }
 
     private fun began(allowed: Boolean) {
-        asking = false
+        question = null
         if (isClosed) return
         when {
             !allowed -> fail(RecorderProblem.PERMISSION_DENIED)
@@ -108,20 +111,28 @@ class RecorderViewModel internal constructor(
         when (state.value.phase) {
             RecorderPhase.RECORDING, RecorderPhase.PAUSED -> take.drop()
             RecorderPhase.FAILED -> kept?.let(recorder::delete)
-            RecorderPhase.IDLE, RecorderPhase.SAVING, RecorderPhase.UPLOADING -> return
+            RecorderPhase.UPLOADING -> {
+                uploadJob?.cancel()
+                kept?.let(recorder::delete)
+            }
+            RecorderPhase.IDLE -> Unit
+            RecorderPhase.SAVING -> return
         }
+        question = null
         kept = null
         update { RecorderState() }
     }
 
     private fun retry() {
-        if (state.value.phase != RecorderPhase.FAILED) return
+        if (!state.value.canRetry) return
         val audio = kept
         if (audio == null) start() else upload(audio)
     }
 
+    /** The file takes the place of a recording that still waits for the microphone. */
     private fun import(path: String) {
         if (state.value.phase != RecorderPhase.IDLE) return
+        question = null
         val audio = recorder.importFile(path)
         if (audio == null) fail(RecorderProblem.IMPORT_FAILED) else upload(audio)
     }

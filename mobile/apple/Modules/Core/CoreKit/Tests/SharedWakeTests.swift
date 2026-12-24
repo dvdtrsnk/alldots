@@ -15,17 +15,19 @@ final class SharedWakeTests: XCTestCase {
             codes: ["123", "456"],
             mode: .needsCode,
             failure: .limitReached,
-            loaded: true
+            loaded: true,
+            saving: true
         ))
 
         XCTAssertEqual(
             state,
             WakeSettingsState(
-                requiresCode: true, codes: ["123", "456"], mode: .needsCode, failure: .limitReached, isLoaded: true
+                requiresCode: true, codes: ["123", "456"], mode: .needsCode, failure: .limitReached, isLoaded: true,
+                saving: true
             )
         )
         XCTAssertNil(SharedWakeSettingsScreenModel.state(SharedSDK.WakeSettingsState(
-            requiresCode: false, codes: [], mode: .off, failure: nil, loaded: false
+            requiresCode: false, codes: [], mode: .off, failure: nil, loaded: false, saving: false
         )).failure)
     }
 

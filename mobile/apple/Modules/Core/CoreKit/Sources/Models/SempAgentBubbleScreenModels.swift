@@ -198,12 +198,13 @@ public struct SempAgentRunRow: Equatable, Identifiable, Sendable {
     }
 }
 
-/// The page of a project's agent. `canEdit` says whether the person may edit the instructions and the automatic tasks
-/// and decide a finding, `canAnswerFinding` whether they can right now, which they cannot while instructions are being
-/// saved or wait to be; `canManage` says whether they manage the tools. `inSpace` marks the agent of a space's project,
-/// whose owner also manages its `databases` and the connections of its `servers`. `form` is the open form of a task,
-/// `choice` the open choice of a server to connect. What the person typed outlasts the right to edit: the open `form`
-/// stays, and instructions that were not saved stay in `sections` with a failed `saveState`; both can then be copied.
+/// The page of a project's agent. `sections` are the instructions as the person wrote them here, saved or not, else as
+/// the server has them. `canEdit` says whether the person may edit the instructions and the automatic tasks and decide
+/// a finding, `canAnswerFinding` whether they can right now, which they cannot while instructions are being saved or
+/// wait to be; `canManage` says whether they manage the tools. `inSpace` marks the agent of a space's project, whose
+/// owner also manages its `databases` and the connections of its `servers`. `form` is the open form of a task, `choice`
+/// the open choice of a server to connect. What the person typed outlasts the right to edit: the open `form` stays, and
+/// instructions that were not saved stay in `sections` with a failed `saveState`; both can then be copied.
 public struct SempProjectAgentState: Equatable, Sendable {
 
     public var phase: SempPhase
@@ -223,6 +224,10 @@ public struct SempProjectAgentState: Equatable, Sendable {
     public var runs: [SempAgentRunRow]
     public var partialFailure: Bool
     public var changeFailed: Bool
+    /// Whether the server lacks something of `sections`.
+    public var hasUnsavedInstructions: Bool
+    /// The parts written here that newer instructions took the place of; they are kept until the next save.
+    public var refusedInstructions: [SempSection: String]
 
     public init(
         phase: SempPhase,
@@ -241,7 +246,9 @@ public struct SempProjectAgentState: Equatable, Sendable {
         tasks: [SempTaskRow] = [],
         runs: [SempAgentRunRow] = [],
         partialFailure: Bool = false,
-        changeFailed: Bool = false
+        changeFailed: Bool = false,
+        hasUnsavedInstructions: Bool = false,
+        refusedInstructions: [SempSection: String] = [:]
     ) {
         self.phase = phase
         self.projectName = projectName
@@ -260,6 +267,8 @@ public struct SempProjectAgentState: Equatable, Sendable {
         self.runs = runs
         self.partialFailure = partialFailure
         self.changeFailed = changeFailed
+        self.hasUnsavedInstructions = hasUnsavedInstructions
+        self.refusedInstructions = refusedInstructions
     }
 }
 

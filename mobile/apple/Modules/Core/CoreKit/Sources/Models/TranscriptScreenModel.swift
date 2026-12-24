@@ -169,6 +169,9 @@ public struct TranscriptState: Equatable, Sendable {
     public var player: TranscriptPlayer
     public var working: Bool
     public var writeFailure: Failed?
+    /// Whether there is something to read: the recording is done or some of its words are known, whatever the search
+    /// keeps of them.
+    public var readable: Bool
     /// A transcript of a shared space, whose event has no page to open.
     public var inSpace: Bool
     /// A member of a space who can only read: no speaker is named and no action item is taken up.
@@ -201,6 +204,7 @@ public struct TranscriptState: Equatable, Sendable {
         player: TranscriptPlayer = TranscriptPlayer(),
         working: Bool = false,
         writeFailure: Failed? = nil,
+        readable: Bool = false,
         inSpace: Bool = false,
         readOnly: Bool = false
     ) {
@@ -230,6 +234,7 @@ public struct TranscriptState: Equatable, Sendable {
         self.player = player
         self.working = working
         self.writeFailure = writeFailure
+        self.readable = readable
         self.inSpace = inSpace
         self.readOnly = readOnly
     }

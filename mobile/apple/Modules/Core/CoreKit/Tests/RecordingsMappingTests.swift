@@ -115,11 +115,13 @@ final class RecordingsMappingTests: XCTestCase {
         XCTAssertEqual(state.problem, .uploadFailed)
         XCTAssertEqual(state.failure, .unavailable)
         XCTAssertFalse(state.busy)
+        XCTAssertTrue(state.canRetry)
         let recording = SharedRecorderScreenModel.state(
             SharedSDK.RecorderState(phase: .recording, elapsedSeconds: 1, levels: [], problem: nil, failure: nil)
         )
         XCTAssertTrue(recording.busy)
         XCTAssertNil(recording.problem)
+        XCTAssertFalse(recording.canRetry)
     }
 
     @MainActor

@@ -1,6 +1,7 @@
 @testable import AlldotsMac
 import CoreKit
 import MacKit
+import MacRecordings
 @testable import MacShell
 import XCTest
 
@@ -114,6 +115,17 @@ final class MacWindowsTests: XCTestCase {
             XCTAssertEqual(model.current.destination, page)
         }
         window.close()
+    }
+
+    func testTheFloatingRecordingOpensItsPageInTheFrontWindowOrInANewOne() async throws {
+        let (windows, window) = try await open()
+        MacRecordingsPages.openPage(.meeting(eventId: "e"))
+        XCTAssertEqual(windows.active?.current.destination, .meeting(eventId: "e"))
+        window.close()
+        XCTAssertNil(windows.active)
+        MacRecordingsPages.openPage(.recordings)
+        XCTAssertEqual(windows.active?.current.destination, .recordings)
+        NSApp.windows.filter { $0.delegate === windows }.forEach { $0.close() }
     }
 
     func testANotificationThatStartsTheAppOpensOnceThePersonIsThere() async throws {

@@ -52,7 +52,8 @@ extension SharedRecorderScreenModel {
             levels: state.levels.map(\.floatValue),
             problem: state.problem.map(problem),
             failure: state.failure.map(FailureKind.init),
-            busy: state.busy
+            busy: state.busy,
+            canRetry: state.canRetry
         )
     }
 

@@ -84,8 +84,8 @@ NoteEditor        -> CoreKit, DesignSystem
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacCalendar -> CoreKit, DesignSystem, MacKit
-MacJournal        -> CoreKit, DesignSystem, MacKit, MacNotes
+MacShell, MacNotes, MacSettings, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacJournal, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
 
@@ -95,7 +95,7 @@ NoteEditorTests       -> NoteEditor, CoreKit
 <X>FeatureTests       -> <X>Feature, CoreKit   (one per feature module)
 AlldotsTests          -> Alldots, CoreKit, DesignSystem, OverviewFeature, SempFeature, NavigatorUI
 Mac<X>Tests           -> Mac<X>, CoreKit, MacKit
-AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacShell
+AlldotsMacTests       -> AlldotsMac, CoreKit, MacKit, MacRecordings, MacShell
 AlldotsUITests        -> Alldots (the app under test; it imports none of its modules)
 ```
 
@@ -184,9 +184,10 @@ iPhone and iPad app; the Mac app differs in this:
   on macOS, and the shared layer then lists no space to the search, the calendar, the
   lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
   effect or a notification that still names a space opens nothing: its item must never
-  open, or be written, as one of the person's own. The number on the Dock icon is the
-  server's count over all of the person's tenants, as on every device, so it includes
-  requests of a space.
+  open, or be written, as one of the person's own. How work that the
+  person's own Semp handed off to a space ended is still said in words, and links in
+  it open web pages only. The number on the Dock icon is the server's count over all of
+  the person's tenants, as on every device, so it includes requests of a space.
 - The files of the iPhone app that hold neither UIKit nor an iPhone screen are
   compiled into the Mac app through the `sources` of its manifest, file by file.
 
@@ -1108,8 +1109,14 @@ written over. A field holds its draft until the person leaves it, and `SaveSecti
 from: when the part holds another text by now, a changed draft gives way in the same way. A part that waits to be saved
 is on the page as soon as it is left, so typing on in it is no conflict. White space around a part and the kind of its
 line ends, which the server does not keep, are no difference. The Apple field then shows the text the shared model holds
-after the action. A finding is answered only while no instructions wait to be saved
-(`SempProjectAgentState.canAnswerFinding`), and on the Apple page only while no field holds a changed draft.
+after the action. `hasUnsavedInstructions` says that the server lacks something of the text on the page, also while the
+page loads again, and `refusedInstructions` keeps the words of each part that gave way until the person writes that part
+again. The Mac app, which saves while the person writes on, asks about those words before it quits. A field in which the
+person wrote on still shows them; another one takes the newer text and shows them once the page is opened again. They
+are saved over the newer text only once the person left the field and came back to it. The Mac app saves what was
+written before it answers a finding. A finding is answered only while no instructions wait to be saved
+(`SempProjectAgentState.canAnswerFinding`), and on the page of the iPhone and iPad app only while no field holds a
+changed draft.
 
 An automatic task is created and edited in a form (`SempTaskForm`) for the rules `dailyTime`, `weekly`, `everyNDays` and
 `interval` (`SempTaskRule`); a rule of another kind keeps the server's label and is not edited. A field the server

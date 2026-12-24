@@ -50,7 +50,8 @@ extension SharedWakeSettingsScreenModel {
             codes: state.codes,
             mode: mode(state.mode),
             failure: state.failure.map(failure),
-            isLoaded: state.loaded
+            isLoaded: state.loaded,
+            saving: state.saving
         )
     }
 

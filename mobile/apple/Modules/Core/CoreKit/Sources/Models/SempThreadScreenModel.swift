@@ -185,6 +185,8 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
     public let handoff: SempHandoffCard?
     /// When the server took the message; nil for one it does not have yet.
     public let createdAt: String?
+    /// Whether the reply has waited for its turn so long that the chat says nobody took the message up.
+    public let notTaken: Bool
 
     public init(
         id: String,
@@ -202,7 +204,8 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         incomplete: Bool = false,
         canRegenerate: Bool = false,
         handoff: SempHandoffCard? = nil,
-        createdAt: String? = nil
+        createdAt: String? = nil,
+        notTaken: Bool = false
     ) {
         self.id = id
         self.role = role
@@ -220,6 +223,7 @@ public struct SempEntry: Equatable, Identifiable, Sendable {
         self.canRegenerate = canRegenerate
         self.handoff = handoff
         self.createdAt = createdAt
+        self.notTaken = notTaken
     }
 }
 

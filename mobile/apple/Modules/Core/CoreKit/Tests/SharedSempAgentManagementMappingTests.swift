@@ -112,7 +112,9 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
             tasks: [task(enabled: true, onEvent: false), task(enabled: false, onEvent: false)],
             runs: [],
             partialFailure: true,
-            changeFailed: false
+            changeFailed: false,
+            hasUnsavedInstructions: true,
+            refusedInstructions: [:]
         )
 
         let state = SharedSempProjectAgentScreenModel.state(kotlin)
@@ -152,7 +154,9 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
                 tasks: [],
                 runs: [],
                 partialFailure: false,
-                changeFailed: false
+                changeFailed: false,
+                hasUnsavedInstructions: false,
+                refusedInstructions: [:]
             )
 
             XCTAssertEqual(SharedSempProjectAgentScreenModel.state(kotlin).canAnswerFinding, answerable)

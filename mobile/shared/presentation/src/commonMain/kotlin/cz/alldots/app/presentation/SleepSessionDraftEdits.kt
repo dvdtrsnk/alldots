@@ -91,13 +91,30 @@ internal fun SleepSession.discardDraft() {
     }
 }
 
-/** Writes the night's draft when it differs from the night; there is nothing to write otherwise. */
+/**
+ * Writes the night's draft when it differs from the night; there is nothing to write otherwise. While a write runs, it
+ * compares again when that write is over, so that going back to what the night was before is a change too.
+ */
 internal fun SleepSession.commitNight() {
+    val open = nightDraft ?: return
+    if (!saving) return writeNight(open)
+    waitingNight = open
+    waitingNightCommits += 1
+    afterWrite {
+        val latest = nightDraft ?: waitingNight
+        waitingNightCommits -= 1
+        if (waitingNightCommits == 0) waitingNight = null
+        latest?.let { writeNight(it) }
+    }
+}
+
+private fun SleepSession.writeNight(draft: SleepDraftEdit) {
     val day = nightDay
-    val open = nightDraft
-    if (day == null || open == null || !open.canSave) return
+    if (day == null || !draft.canSave) return
     write(
-        waits = true,
-        onDone = { _: SleepNight? -> nightDraft = nightDraft?.copy(original = open.current) },
-    ) { useCases.night.commit(day, open.current.times, open.current.alarm) }
+        onDone = { _: SleepNight? ->
+            nightDraft = nightDraft?.copy(original = draft.current)
+            waitingNight = waitingNight?.copy(original = draft.current)
+        },
+    ) { useCases.night.commit(day, draft.current.times, draft.current.alarm) }
 }

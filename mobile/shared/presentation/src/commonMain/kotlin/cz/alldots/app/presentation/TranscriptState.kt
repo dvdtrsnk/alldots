@@ -50,8 +50,9 @@ data class TranscriptPlayer(
  * A transcript. [segments] are the ones that match [query] (all without one) and [matchCount] is how many. While
  * [speakerMenu] names a voice, [candidates] are the people it can be given to. [working] is true while a change runs
  * and [writeFailure] is the last one that failed. [refreshing] is true while a [TranscriptAction.Refresh] reads again
- * with the transcript on screen. [inSpace] is a transcript of a shared space, and [readOnly] a member of it who can only
- * read.
+ * with the transcript on screen. [readable] is whether there is something to read: the recording is done or some of its
+ * words are known, whatever [query] keeps of them. [inSpace] is a transcript of a shared space, and [readOnly] a member
+ * of it who can only read.
  */
 data class TranscriptState(
     val phase: TranscriptPhase = TranscriptPhase.LOADING,
@@ -81,6 +82,7 @@ data class TranscriptState(
     val player: TranscriptPlayer = TranscriptPlayer(),
     val working: Boolean = false,
     val writeFailure: Failed? = null,
+    val readable: Boolean = false,
     val inSpace: Boolean = false,
     val readOnly: Boolean = false,
 )
@@ -88,7 +90,7 @@ data class TranscriptState(
 sealed interface TranscriptAction {
     data object Retry : TranscriptAction
 
-    /** Reads again in place; the transcript stays on screen. */
+    /** Reads again in place; the transcript stays on screen. While a change runs it waits for its end. */
     data object Refresh : TranscriptAction
 
     data class SelectTab(val tab: TranscriptTab) : TranscriptAction
