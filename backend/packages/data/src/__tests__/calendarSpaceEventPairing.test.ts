@@ -1293,6 +1293,7 @@ describe("two copies of the Event with its UID", () => {
           calendarItemId,
           writable: true,
           privateDetails: false,
+          merged: false,
         }),
     );
 
@@ -2012,6 +2013,7 @@ describe("the private details of an attach", () => {
           calendarItemId: await calendarIdOf(world.a),
           writable: true,
           privateDetails: false,
+          merged: false,
         });
       },
     );

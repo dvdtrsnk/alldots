@@ -21,6 +21,8 @@ export interface SpaceEventBinding {
   calendarItemId: string;
   writable: boolean;
   privateDetails: boolean;
+  /** Made by an accepted merge proposal, for a copy that was another event than the space Event; it never changes. */
+  merged: boolean;
 }
 
 const bindingRow = z.object({
@@ -31,9 +33,10 @@ const bindingRow = z.object({
   calendar_item_id: z.uuid(),
   writable: z.boolean(),
   private_details: z.boolean(),
+  merged: z.boolean(),
 });
 
-const BINDING_COLUMNS = "id, role, state, user_id, calendar_item_id, writable, private_details";
+const BINDING_COLUMNS = "id, role, state, user_id, calendar_item_id, writable, private_details, merged";
 
 function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
   return {
@@ -44,6 +47,7 @@ function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
     calendarItemId: row.calendar_item_id,
     writable: row.writable,
     privateDetails: row.private_details,
+    merged: row.merged,
   };
 }
 
@@ -199,7 +203,8 @@ export async function listActiveMemberBindings(
 ): Promise<Map<string, SpaceEventBinding>> {
   if (keys.length === 0) return new Map();
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT b.tenant_id, b.event_id, b.id, b.role, b.state, b.user_id, b.calendar_item_id, b.writable, b.private_details
+    `SELECT b.tenant_id, b.event_id, b.id, b.role, b.state, b.user_id, b.calendar_item_id, b.writable, b.private_details,
+            b.merged
        FROM space_event_bindings b
        JOIN unnest($2::uuid[], $3::uuid[], $4::uuid[]) AS k(tenant_id, event_id, calendar_item_id)
          ON b.tenant_id = k.tenant_id AND b.event_id = k.event_id AND b.calendar_item_id = k.calendar_item_id
@@ -251,6 +256,7 @@ export interface NewSpaceEventBinding {
   calendarItemId: string;
   writable: boolean;
   privateDetails: boolean;
+  merged: boolean;
 }
 
 /**
@@ -269,10 +275,11 @@ export async function insertActiveSpaceEventBinding(
     input.calendarItemId,
     input.writable,
     input.privateDetails,
+    input.merged,
   ];
   const inserted = await client.query<Record<string, unknown>>(
-    `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')
+    `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged, state)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active')
      ON CONFLICT (tenant_id, event_id, user_id, calendar_item_id) WHERE state = 'active' DO NOTHING
      RETURNING ${BINDING_COLUMNS}`,
     values,
@@ -376,9 +383,9 @@ export async function listEventsWithSuccessor(
 /**
  * Makes the Event's oldest active `observer` binding that is writable and whose member holds an active `owner` or
  * `editor` membership its `sourceOfTruth`; nothing when the Event has no ended `sourceOfTruth` binding, has an active
- * one, or has no such observer. A successor of the same member as the latest ended one takes over its
- * `private_details`; another member's keeps the details private, for only the member who shared an Event chose to share
- * theirs. The caller holds `lockSourceRows`.
+ * one, or has no such observer. A successor of the same member as the latest ended one that is not `merged` takes over
+ * its `private_details`. Any other gets them true: only the member who shared an Event chose to share their details, and
+ * they chose it for that event, not for one merged into it. The caller holds `lockSourceRows`.
  */
 async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: string): Promise<void> {
   await client.query(
@@ -400,7 +407,7 @@ async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: st
      )
      UPDATE space_event_bindings s
         SET role = 'sourceOfTruth',
-            private_details = s.user_id IS DISTINCT FROM ended.user_id OR ended.private_details
+            private_details = s.merged OR s.user_id IS DISTINCT FROM ended.user_id OR ended.private_details
        FROM successor, ended
       WHERE s.id = successor.id`,
     [spaceId, eventId],
@@ -418,9 +425,9 @@ export async function takeOverEndedSource(client: PoolClient, spaceId: string, e
 
 /**
  * The member of the `sourceOfTruth` binding `source` deleted its copy of the Event and may hold another: ends `source`
- * and makes the member's oldest active, writable `observer` binding of the Event its `sourceOfTruth`, with the
- * `private_details` of `source`. Answers it, or `null`, with nothing changed, when the member holds none. The caller holds
- * `lockSourceRows` and read `source` as active under it.
+ * and makes the member's oldest active, writable `observer` binding of the Event its `sourceOfTruth`, with
+ * `private_details` true when it is `merged`, else those of `source`. Answers it as stored, or `null`, with nothing
+ * changed, when the member holds none. The caller holds `lockSourceRows` and read `source` as active under it.
  */
 export async function moveSourceToOwnCopy(
   client: PoolClient,
@@ -437,14 +444,15 @@ export async function moveSourceToOwnCopy(
   );
   if (rows[0] === undefined) return null;
   const successor = bindingOf(bindingRow.parse(rows[0]));
+  const privateDetails = successor.merged || source.privateDetails;
   // An Event has at most one active source, so the old one ends first.
   requireAffectedRows({ rowCount: await endSpaceEventBindingsById(client, spaceId, [source.id]) }, "ended source");
   const promoted = await client.query(
     `UPDATE space_event_bindings SET role = 'sourceOfTruth', private_details = $3 WHERE tenant_id = $1 AND id = $2`,
-    [spaceId, successor.id, source.privateDetails],
+    [spaceId, successor.id, privateDetails],
   );
   requireAffectedRows(promoted, "the member's own successor");
-  return { ...successor, role: "sourceOfTruth", privateDetails: source.privateDetails };
+  return { ...successor, role: "sourceOfTruth", privateDetails };
 }
 
 /**

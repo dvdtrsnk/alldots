@@ -5,10 +5,11 @@ import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { getSourceOfTruthBinding, lockSourceRows, moveSourceToOwnCopy } from "../calendar/calendarBindingStore.js";
 import { googleRemoteEvent } from "../calendar/sync/adapters/google/googleCalendarMapping.js";
 import { withTransaction } from "../db/pool.js";
 import { setMembershipRole } from "../tenancy/membershipsStore.js";
-import { leaveSpace } from "../tenancy/spaceMembers.js";
+import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   remoteEvent,
   runQueuedMergeProposalJobs,
@@ -100,7 +101,15 @@ describe("the space's own feed in an editor's account", () => {
     });
     const feed = await followFeed(world);
     expect(await worlds.bindings(world, eventId)).toEqual([
-      { who: "b", calendar: "feed", role: "observer", state: "active", writable: false, privateDetails: true },
+      {
+        who: "b",
+        calendar: "feed",
+        role: "observer",
+        state: "active",
+        writable: false,
+        privateDetails: true,
+        merged: false,
+      },
     ]);
 
     await worlds.edit(world, world.owner, eventId, { timeFrom: "11:00", timeTo: "12:00" });
@@ -414,8 +423,8 @@ describe("the description and link of a member's separate copy", () => {
     if (!isThere) await syncCopy(weekly("copy", OWN, extra));
     await pair(world, seriesId);
     expect(await worlds.bindings(world, seriesId)).toMatchObject([
-      { who: "a", role: "sourceOfTruth", state: "active", privateDetails: false },
-      { who: "b", role: "observer", state: "active", privateDetails: true },
+      { who: "a", role: "sourceOfTruth", state: "active", privateDetails: false, merged: false },
+      { who: "b", role: "observer", state: "active", privateDetails: true, merged: uid === OWN_UID },
     ]);
     const shared = async (itemId: string) => {
       const { description, url } = (await worlds.stored(itemId)).properties;
@@ -451,5 +460,222 @@ describe("the description and link of a member's separate copy", () => {
     await worlds.edit(world, b, seriesId, { name: "Retro" });
     expect(await worlds.push(world, b, seriesId)).toEqual({ kind: "sent", operation: "update" });
     expect(b.fake.event("work", "copy").fields).toMatchObject({ name: "Retro", ...OWN });
+  });
+});
+
+describe("the member's own copy that takes over from the event they shared", () => {
+  const UID = "weekly@provider.example";
+  const OWN_UID = "own-weekly@provider.example";
+  const SHARED = { description: "Agenda", url: "https://shared.example/a" };
+  const OWN = { description: "Access code 4711", url: "https://own.example/b" };
+  const LATER = { description: "Access code 0815", url: "https://own.example/c" };
+
+  const setRole = (world: BoundWorld, role: "editor" | "viewer") =>
+    runAsSystem("test", () =>
+      changeSpaceMemberRole(pool, {
+        spaceId: world.space,
+        actorUserId: world.owner.userId,
+        memberUserId: world.a.userId,
+        role,
+      }),
+    );
+
+  const loseCalendar = async ({ a }: BoundWorld, calendar: string) => {
+    a.fake.removeCalendar(calendar);
+    await worlds.pass(a);
+  };
+
+  const WAYS = [
+    {
+      way: "the shared event is deleted at the provider",
+      end: async ({ a }: BoundWorld) => {
+        a.fake.deleteEvent("work", "weekly");
+        await worlds.pass(a);
+      },
+    },
+    { way: "the calendar of the shared event is gone", end: (world: BoundWorld) => loseCalendar(world, "work") },
+    {
+      way: "the member is a viewer for a while",
+      end: async (world: BoundWorld) => {
+        await setRole(world, "viewer");
+        await setRole(world, "editor");
+      },
+    },
+  ];
+
+  /** Puts the event into the member's calendar `other`, unless named otherwise, and syncs it. */
+  async function sync({ a }: BoundWorld, event: ReturnType<typeof remoteEvent>, calendar = "other"): Promise<void> {
+    a.fake.putEvent(calendar, event);
+    await worlds.pass(a);
+  }
+
+  const detailsOf = ({ description = null, url = null }: Record<string, unknown>) => ({ description, url });
+
+  /** The description and link of the series and of each of its days in the space. */
+  const inSpace = async (seriesId: string) =>
+    [await worlds.stored(seriesId), ...(await worlds.occurrencesOf(seriesId))].map((item) =>
+      detailsOf(item.properties),
+    );
+
+  const activeBindings = async (world: BoundWorld, seriesId: string) =>
+    (await worlds.bindings(world, seriesId)).filter((binding) => binding.state === "active");
+
+  /** `a` shared a series with its details and merged a series of theirs, which has another UID and own details. */
+  async function mergedCopy() {
+    const world = await worlds.newWorld();
+    const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", SHARED));
+    await sync(world, weekly("copy", OWN, { icalUid: OWN_UID }));
+    await worlds.acceptMerge(world.a, seriesId);
+    expect(await activeBindings(world, seriesId)).toMatchObject([
+      { calendar: "work", role: "sourceOfTruth", privateDetails: false, merged: false },
+      { calendar: "other", role: "observer", privateDetails: true, merged: true },
+    ]);
+    return { world, a: world.a, seriesId };
+  }
+
+  describe.each(WAYS)("a merged one, when $way", ({ end }) => {
+    it("becomes the source with private details, and the takeover writes to neither the space nor the provider", async () => {
+      const { world, a, seriesId } = await mergedCopy();
+      const before = await worlds.stored(seriesId);
+      const written = () => a.fake.writes.filter(({ kind }) => kind !== "get");
+      const writtenBefore = written();
+      await end(world);
+
+      expect(await activeBindings(world, seriesId)).toMatchObject([
+        { calendar: "other", role: "sourceOfTruth", privateDetails: true, merged: true },
+      ]);
+      expect((await worlds.readBindings(world, a, seriesId)).privateDetails).toBe(true);
+      expect(await worlds.stored(seriesId)).toEqual(before);
+      expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+      await worlds.edit(world, a, seriesId, LATER);
+      expect(await inSpace(seriesId)).toEqual([LATER]);
+      expect(await worlds.pushes(world)).toEqual([]);
+      expect(written()).toEqual(writtenBefore);
+    });
+
+    it("keeps its description and link out of the space", async () => {
+      const { world, seriesId } = await mergedCopy();
+      await end(world);
+
+      await sync(world, exceptionOf("copy", "2026-12-16", OWN, { icalUid: OWN_UID }));
+      expect((await worlds.occurrencesOf(seriesId)).map((day) => day.properties.timeFrom)).toEqual(["10:00"]);
+      expect(await inSpace(seriesId)).toEqual([SHARED, SHARED]);
+
+      world.a.fake.putEvent("other", exceptionOf("copy", "2026-12-16", LATER, { icalUid: OWN_UID }));
+      await sync(world, weekly("copy", { ...LATER, place: "Room B" }, { icalUid: OWN_UID }));
+      expect((await worlds.stored(seriesId)).properties.place).toBe("Room B");
+      expect(await inSpace(seriesId)).toEqual([SHARED, SHARED]);
+    });
+
+    it("keeps them at the member's provider when the series and its days are renamed in the space", async () => {
+      const { world, a, seriesId } = await mergedCopy();
+      await end(world);
+      // The provider has an exception of the first day and none of the second.
+      await sync(world, exceptionOf("copy", "2026-12-16", OWN, { icalUid: OWN_UID }));
+      const [changedDay] = await worlds.occurrencesOf(seriesId);
+      if (changedDay === undefined) throw new Error("The series has no item of the changed day");
+      const openedDay = await worlds.openOccurrence(world, a, seriesId, "2026-12-23");
+
+      const renamed = [
+        { itemId: seriesId, name: "Retro" },
+        { itemId: changedDay.id, name: "Demo" },
+        { itemId: openedDay.item.id, name: "Party" },
+      ];
+      for (const { itemId, name } of renamed) {
+        await worlds.edit(world, a, itemId, { name });
+        expect(await worlds.push(world, a, itemId)).toEqual({ kind: "sent", operation: "update" });
+      }
+
+      const sent = a.fake.events("other").map(({ fields }) => ({ name: fields.name, ...detailsOf({ ...fields }) }));
+      expect(sent).toHaveLength(3);
+      expect(sent).toEqual(expect.arrayContaining(renamed.map(({ name }) => ({ name, ...OWN }))));
+      expect(await inSpace(seriesId)).toEqual([SHARED, SHARED, SHARED]);
+    });
+  });
+
+  describe.each(WAYS)("one with the Event's UID, when $way", ({ end }) => {
+    it.each([{ privateDetails: false }, { privateDetails: true }])(
+      "takes the member's choice over: $privateDetails",
+      async ({ privateDetails }) => {
+        const world = await worlds.newWorld();
+        const { a } = world;
+        const seriesId = await worlds.attachRemote(world, a, weekly("weekly", SHARED), { privateDetails });
+        await sync(world, weekly("copy", SHARED, { icalUid: UID }));
+        await end(world);
+        expect(await activeBindings(world, seriesId)).toMatchObject([
+          { calendar: "other", role: "sourceOfTruth", privateDetails, merged: false },
+        ]);
+
+        await sync(world, weekly("copy", LATER, { icalUid: UID }));
+        const nothing = { description: null, url: null };
+        expect(await inSpace(seriesId)).toEqual([privateDetails ? nothing : LATER]);
+        await worlds.edit(world, a, seriesId, { ...OWN, name: "Retro" });
+        expect(await worlds.push(world, a, seriesId)).toEqual({ kind: "sent", operation: "update" });
+        expect(a.fake.event("other", "copy").fields).toMatchObject({
+          name: "Retro",
+          ...(privateDetails ? LATER : OWN),
+        });
+      },
+    );
+  });
+
+  it("goes on with the private details it stored when the source moves to a merged copy", async () => {
+    const { world, seriesId } = await mergedCopy();
+    await runAsSystem("test", () =>
+      withTransaction(pool, async (client) => {
+        await lockSourceRows(client, world.space, [seriesId]);
+        const source = await getSourceOfTruthBinding(client, world.space, seriesId);
+        if (source === null) throw new Error("The series has no source");
+        const successor = await moveSourceToOwnCopy(client, world.space, seriesId, source);
+        expect(successor).toMatchObject({ merged: true, privateDetails: true });
+        expect(successor).toEqual(await getSourceOfTruthBinding(client, world.space, seriesId));
+      }),
+    );
+  });
+
+  it("keeps a merged copy's details private when the accept itself makes it the source", async () => {
+    const world = await worlds.newWorld();
+    const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", SHARED));
+    await sync(world, weekly("copy", OWN, { icalUid: OWN_UID }));
+    await loseCalendar(world, "work");
+    expect(await activeBindings(world, seriesId)).toEqual([]);
+
+    await worlds.acceptMerge(world.a, seriesId);
+
+    expect(await activeBindings(world, seriesId)).toMatchObject([
+      { calendar: "other", role: "sourceOfTruth", privateDetails: true, merged: true },
+    ]);
+    await sync(world, weekly("copy", LATER, { icalUid: OWN_UID }));
+    expect(await inSpace(seriesId)).toEqual([SHARED]);
+  });
+
+  it("keeps the details of the member's next copy private once a merged one was the source", async () => {
+    const { world, a, seriesId } = await mergedCopy();
+    await sync(world, weekly("next", SHARED, { icalUid: UID }), "spare");
+    await loseCalendar(world, "work");
+    await loseCalendar(world, "other");
+
+    expect(await activeBindings(world, seriesId)).toMatchObject([
+      { calendar: "spare", role: "sourceOfTruth", privateDetails: true, merged: false },
+    ]);
+    await sync(world, weekly("next", LATER, { icalUid: UID }), "spare");
+    expect(await inSpace(seriesId)).toEqual([SHARED]);
+    await worlds.edit(world, a, seriesId, { name: "Retro" });
+    expect(await worlds.push(world, a, seriesId)).toEqual({ kind: "sent", operation: "update" });
+    expect(a.fake.event("spare", "next").fields).toMatchObject({ name: "Retro", ...LATER });
+  });
+
+  it("keeps the details of an event private that took the place of the merged one, also with the Event's UID", async () => {
+    const { world, a, seriesId } = await mergedCopy();
+    a.fake.deleteEvent("other", "copy");
+    await sync(world, weekly("replacement", OWN, { icalUid: UID }));
+    await loseCalendar(world, "work");
+
+    expect(await activeBindings(world, seriesId)).toMatchObject([
+      { calendar: "other", role: "sourceOfTruth", privateDetails: true, merged: true },
+    ]);
+    await sync(world, weekly("replacement", LATER, { icalUid: UID }));
+    expect(await inSpace(seriesId)).toEqual([SHARED]);
   });
 });

@@ -1237,6 +1237,7 @@ describe("a binding follows the membership of its member", () => {
           calendarItemId: randomUUID(),
           writable: true,
           privateDetails: false,
+          merged: false,
         });
         await insertActiveSpaceEventBinding(client, {
           spaceId: space,
@@ -1246,6 +1247,7 @@ describe("a binding follows the membership of its member", () => {
           calendarItemId: randomUUID(),
           writable: true,
           privateDetails: true,
+          merged: false,
         });
       }),
     );
@@ -1318,6 +1320,7 @@ describe("the shape of space_event_bindings", () => {
       "ended_at:YES",
       "event_id:NO",
       "id:NO",
+      "merged:NO",
       "private_details:NO",
       "role:NO",
       "state:NO",

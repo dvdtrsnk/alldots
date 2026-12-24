@@ -287,8 +287,8 @@ describe("calendar binding routes", () => {
     const result = attached.parse(await (await attach(member, events.get("listed")!, { privateDetails: true })).json());
     // The observer a member's sync pairs is made by the sync, which this suite does not run for a second member.
     await adminPool.query(
-      `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, state)
-       VALUES ($1, $2, $3, 'observer', $4, true, true, 'active')`,
+      `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged, state)
+       VALUES ($1, $2, $3, 'observer', $4, true, true, false, 'active')`,
       [spaceId, result.eventId, viewer.userId, randomUUID()],
     );
 

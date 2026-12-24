@@ -182,6 +182,7 @@ const giveEventBinding = (spaceId: string, member: Member): Promise<string> =>
         calendarItemId: randomUUID(),
         writable: true,
         privateDetails: false,
+        merged: false,
       });
       return eventId;
     }),
