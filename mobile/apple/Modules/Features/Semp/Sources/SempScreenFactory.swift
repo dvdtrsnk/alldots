@@ -73,7 +73,6 @@ public enum SempScreenFactory {
         router: any SempRouting,
         registry: DropTargetRegistry,
         dock: CGRect? = nil,
-        zoom: Namespace.ID? = nil,
         isInFront: Bool,
         open: @escaping () -> Void,
         reportFrame: @escaping (CGRect) -> Void = { _ in }
@@ -82,13 +81,9 @@ public enum SempScreenFactory {
             viewModel: SempBubbleViewModel(model: makeModel(), router: router),
             registry: registry,
             dock: dock,
-            zoom: zoom,
             isInFront: isInFront,
             open: open,
             reportFrame: reportFrame
         )
     }
-
-    /// The id under which the bubble is the source of the chat's zoom transition in the namespace given to `bubble`.
-    public static let bubbleTransitionID = "semp.bubble"
 }
