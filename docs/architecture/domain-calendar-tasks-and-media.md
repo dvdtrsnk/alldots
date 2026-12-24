@@ -192,7 +192,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `recurrence` or `date`, except the calendar sync's. `null` removes the end. Every reader of a fixed rule stops at it
   (`eventSeriesDatesInRange` and `eventSeriesOccursOn`, `calendar/eventSeries.ts`): the timeline expansion,
   materialization and proposal targets (a later day is `400` like a day the rule skips), the match of a transcript to an
-  occurrence and `nextOccurrenceDate`. It is user-owned like the rule it ends, so a user may also set it through the
+  occurrence, `nextOccurrenceDate` and the comparison of two series (*Merge proposals*). It is user-owned like the rule it ends, so a user may also set it through the
   generic item routes; in a series bound to a member's calendar the write guard judges it as it judges `recurrence`
   (*Writing a bound Event through*). It is not sent to an account calendar's provider.
 - The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, compared by day in
@@ -743,12 +743,25 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   account calendar with the same `name` (trimmed, ignoring case), `date` and `timeFrom` (empty for an all-day Event) as a
   live, not cancelled series master or single Event of one of the member's spaces, but another UID, is proposed for a
   merge and never merged on its own. Both have to repeat or neither: a series, with either kind of rule
-  (`isEventSeriesRow`), and a single Event do not look alike, since the `date` of a series is only its first day. The
+  (`isEventSeriesRow`), and a single Event do not look alike, since the `date` of a series is only its first day. Two
+  series have to take place on the same days (*The days of two series*). The
   member's tenant holds the proposal in `event_merge_proposals` (`state` `open`
   or `dismissed`; one row per personal Event, space and space Event) and a `calendar_merge_proposed` notification
   (category `calendarChanges`, not pushed, payload `{ eventId }`) that the proposal's row id is the source of. A pair
   with a row in either state is not proposed again, so a dismissed pair stays dismissed; the row goes with its personal
   Event.
+  - **The days of two series** (`calendar/eventSeriesDays.ts`). An accept removes the member's series as a whole, so two series
+    look alike only when they take place on the same days, and on at least one, from one year before today to two years
+    after the latest of the first days and today, today being the day in the member's zone. First days more than two years
+    apart, one before that window counted as its beginning, are not alike without a comparison. The rules are not compared, for one set of days is written in many ways. The days of a series are those
+    of its rule up to its end, without the excluded ones and without those for which an occurrence item is stored, live or
+    trashed, and then the own `date` of every live occurrence item that is not `cancelled`; a day on which it takes place
+    twice counts twice. Each series' days are taken in its own zone, with the readings of a rule the timeline and the
+    materialization use and without the timeline's limit of entries. So a day excluded, cancelled, trashed or moved in one
+    series only keeps the two apart, a change of name or time on its day does not, and an end after the window is not
+    seen. Days are the ones an occurrence begins on; how many it lasts is not compared, as for two single Events. A rule outside the supported RRULE subset or a zone that cannot be read leaves the days unknown, and such a series,
+    like one that is `cancelled`, looks like no other. The days are read only for a pair that agrees in everything else: those of the space series in the
+    space as the member, those of the personal one in the transaction that writes the proposal.
   - Two triggers look for a match, each with no transaction open. The transaction of a sync batch that creates Events
     queues the tenant task `calendarMergeProposals` (affinity `api`, `calendar/calendarMergeProposalsJob.ts`) with their
     ids, which the queue retries on failure, so the pass neither makes proposals nor fails with them; the task handles
@@ -781,14 +794,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     state of the same calendar nor a plain day, an exception without an occurrence item of the space series with its
     `recurrenceId`, an Event
     that is no longer an account calendar's, a calendar through which the member already follows the space Event, two
-    Events of which only one repeats, or
-    something the member sent that the provider has not got, *Something unsent*), changing nothing. A merge refused for
-    the last of them is accepted again once it is sent. `POST /api/calendar/merge-proposals/:id/dismiss` marks
+    Events of which only one repeats, two series on other days or on days that are not known (*The days of two series*), or
+    something the member sent that the provider has not got, *Something unsent*). A refusal by the plan changes nothing; one
+    by the transaction that pairs alone leaves the member's own values that were stored in the space before it. The days of
+    the space series are read once, before the plan, so a later change of it counts as one made after the merge; those of
+    the personal series are read by the plan and again by the transaction that pairs, under the locks of the series and its
+    live stored days. A merge refused for something unsent is accepted again once it is sent, and one refused for the days once
+    they agree again. `POST /api/calendar/merge-proposals/:id/dismiss` marks
     an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.
   - Copies with one UID are one meeting, so they pair (*Pairing a copy that existed before*) also when only one of them
     repeats.
-  - The limits: two series are proposed whatever their rules, and an accept takes the days that only the member's series
-    has out of their calendar. And when a member's copy with the Event's UID and another text takes over from their
+  - A limit: when a member's copy with the Event's UID and another text takes over from their
     `sourceOfTruth` binding that was shared with its details (*Handover*), that copy brings its own description and link
     into the space: with a move that carries over what the copies differ in (*A move between the source member's own
     calendars*), else each once it changes there and both with a day of a series that is first changed there. A change
