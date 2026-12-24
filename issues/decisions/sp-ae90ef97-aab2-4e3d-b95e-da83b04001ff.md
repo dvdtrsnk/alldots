@@ -48,7 +48,7 @@ packages), `tenantIsolationMcpOperations`, `tenantIsolationRealtime`, `tenantIso
 | --- | --- |
 | 09:39 to 09:42, in one process on a clean worktree | **1,205 of 1,205 passed** |
 | 09:27 to 09:30 | 1,204 of 1,205. In `tenantIsolationJobs` of `alldots-api` the case on `sempSpaceHandoffReport` counted 43 instead of 42 rows of `sync_changes` between two fingerprints of the other tenant. The row is most likely one of the test's own setup: `notifyInvalidation` writes it after the commit and nobody waits for it (read, not reproduced). The file alone passed 6 of 6 |
-| 09:24 to 09:26 | 1,204 of 1,205. `tenantIsolationJobs` of `alldots-transcribe` starts a built fixture and `backend/` was not built yet |
+| 09:24 to 09:26 | 1,204 of 1,205. `tenantIsolationJobs` of `alldots-api` starts a built fixture of `alldots-transcribe` and `backend/` was not built yet |
 
 ## Result
 
