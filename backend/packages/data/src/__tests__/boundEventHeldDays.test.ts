@@ -580,6 +580,18 @@ describe("a held day of a copy that became the source, before a pass read it", (
     expect(await worlds.occurrencesOf(f.seriesId)).toHaveLength(1);
   });
 
+  it("leaves an item with content of its own as it is after its series was trashed and restored", async () => {
+    const f = await withDayOfTheSource();
+    await worlds.trash(f.world, f.world.owner, f.seriesId);
+    await f.pass();
+    expect(await f.states()).toEqual([heldState(f.seriesId)]);
+    await worlds.restore(f.world, f.world.owner, f.seriesId);
+    await f.pass();
+
+    expect(await f.shown()).toEqual(["08:00 Retro"]);
+    expect(f.atProvider()).toMatchObject({ timeFrom: "10:00" });
+  });
+
   it("leaves the item as it is when the member set the day back", async () => {
     const f = await withDayOfTheSource();
     f.deleteDay(DAY);
@@ -706,6 +718,7 @@ describe("a held day while the copy follows", () => {
     { what: "was set back to its series", setBack: true, seriesTrashed: false },
     { what: "was set back to its series, which is in the trash", setBack: true, seriesTrashed: true },
     { what: "is in the trash", setBack: false, seriesTrashed: false },
+    { what: "is in the trash, as its series is", setBack: false, seriesTrashed: true },
   ])("holds back what the member changes on a day whose item $what", async ({ setBack, seriesTrashed }) => {
     const f = await following("viewer");
     f.a.fake.putEvent("work", exceptionOf("weekly", DAY, { name: "Retro" }));

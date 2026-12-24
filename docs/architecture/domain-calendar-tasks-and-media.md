@@ -823,18 +823,21 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   space does not have the day either, the exception is held back: its state names the member's own tenant and the
   space's series, with the mark (*The move*), so it stays known as a version the space does not have.
   - What the state of a following copy's exception names depends on the space's day. The rule is for an exception no
-    state joins to an item, for one that is held back, and for a changed one whose binding may not write or whose item is live
-    no more:
-    - no item, or an item with only what its series gives the day (`hasOnlySeriesContent`): it is held back. But a
-      binding that may write makes the item the space does not have (above), and a copy with the Event's UID beside the
-      member's own source that may write names the item with the series' content, since a move of the source compares the
-      days of the two copies by their items (`carryExceptions`);
+    state joins to an item (a new one), for one that is held back, and for a changed one whose binding may not write or
+    whose item is live no more. The day's item is that its state names, for a changed one. The first case that fits
+    decides:
+    - the series is in the trash: the member's own tenant. A new exception gets no mark; one that is held back in the
+      same version, or whose state names an item, has it. Only a changed one of a copy beside the member's own source
+      goes on naming an item whose trash waits for its push. For a new and a held one the case is that of the source too;
     - an item in the trash whose trash waits for its push, for a copy beside the member's own source: the trashed item,
       so that the day goes from both calendars;
+    - no live item: it is held back. But a binding that may write makes the item of a new exception (above), and that of
+      one held back unless the space gave the day up (below);
+    - an item with only what its series gives the day (`hasOnlySeriesContent`): it is held back. But a copy with the
+      Event's UID beside the member's own source that may write names the item, since a move of the source compares the
+      days of the two copies by their items (`carryExceptions`);
     - an item with content of its own, a cancelled one included: that item. The space's version is shared content of the
-      day and stands;
-    - the series is in the trash: the member's own tenant. A new exception gets no mark; one that was held back before,
-      or whose state names an item, has it.
+      day and stands.
   - A pass offers every held exception again, from the stored snapshot or from the provider's newer version. A version
     that differs in anything but its address and ETag is a new exception (`isHeldVersion`). While the copy follows, the
     rule above decides again. Once the copy is the source, a held version:
@@ -845,13 +848,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     - meets an item in the trash whose trash waits for its push: the state names the trashed item, and the push deletes
       the exception. The state is stored for a merge, as one that meets a waiting change is, so the push of an item that
       is restored before merges the two;
-    - keeps, in a state stored for a merge, the fields and the ETag the provider sent beside the merge base
-      (`provided`), so that the member's calendar gets the day as they have it when the binding ends before the push
-      merged it;
     - finds no live item, and the space's series is in the trash or leaves the day out, or the day's item is in the
       trash: no item is made and the exception stays held back. The same holds for a copy that may write and still
       follows;
     - finds no item of a day the series has: it becomes the space's exception, as a new one does.
+  - A trash or a change waits for its push here when that push goes to the calendar that is the source now. The state of
+    an exception that is stored for a merge, a held one or any other, keeps the fields and the ETag the provider sent
+    beside the merge base (`provided`), so that the member's calendar gets the day as they have it when the binding ends
+    before the push merged it.
   - An exception that is gone at the provider takes its held state with it. When the binding ended, the exception comes
     back to the member's personal calendar with its series, from the stored snapshot when the provider sends nothing.
   - A copy that became the source between the space transaction and the member's stores a new exception as held back and
