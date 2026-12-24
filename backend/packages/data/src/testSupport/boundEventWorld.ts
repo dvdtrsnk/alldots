@@ -77,6 +77,12 @@ const bindingRow = z.object({
 });
 
 const boundStateRow = z.object({ remote_id: z.string(), calendar: z.string(), space_event_id: z.uuid() });
+const exceptionStateRow = z.object({
+  remote_id: z.string(),
+  space_event_id: z.uuid(),
+  own: z.boolean(),
+  held: z.boolean(),
+});
 const pushRow = z.object({ event_item_id: z.uuid(), status: z.string() });
 
 const timelineBody = z.object({ items: z.array(z.looseObject({ kind: z.string() })) });
@@ -450,6 +456,21 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
         .array(boundStateRow)
         .parse(rows)
         .map((row) => ({ calendar: row.calendar, remoteId: row.remote_id, spaceEventId: row.space_event_id }));
+    },
+
+    /** The person's bound states of exceptions: whether each names their own tenant (`own`) and is marked as held back. */
+    async exceptionStates(person: Person) {
+      const { rows } = await admin.query(
+        `SELECT remote_id, space_event_id, space_tenant_id = tenant_id AS own,
+                coalesce((base_snapshot->>'heldBack')::boolean, false) AS held
+           FROM bound_event_remote_state
+          WHERE tenant_id = $1 AND base_snapshot->>'seriesRemoteId' IS NOT NULL ORDER BY remote_id`,
+        [person.tenantId],
+      );
+      return z
+        .array(exceptionStateRow)
+        .parse(rows)
+        .map((row) => ({ remoteId: row.remote_id, spaceEventId: row.space_event_id, own: row.own, held: row.held }));
     },
 
     /** How many live personal Events of the person have this name. */

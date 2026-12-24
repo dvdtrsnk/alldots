@@ -326,8 +326,16 @@ describe("an observer's copy while the source of truth's member lets nobody else
 
     expect(await days()).toEqual(before);
     expect(await worlds.occurrencesOf(seriesId)).toHaveLength(1);
-    // As a viewer's: no state of an exception the space has no item for.
-    expect((await worlds.boundStates(b)).map((state) => state.remoteId)).toEqual(["copy", "copy-2026-12-09"]);
+    // The exception the space has no item for is held back, for the copy may become the source.
+    expect((await worlds.boundStates(b)).map((state) => state.remoteId)).toEqual([
+      "copy",
+      "copy-2026-12-09",
+      "copy-2026-12-23",
+    ]);
+    expect(await worlds.exceptionStates(b)).toMatchObject([
+      { remoteId: "copy-2026-12-09", own: false, held: false },
+      { remoteId: "copy-2026-12-23", spaceEventId: seriesId, own: true, held: true },
+    ]);
     await worlds.edit(world, a, seriesId, { place: "Room C" });
     expect(await worlds.push(world, a, seriesId)).toEqual({ kind: "sent", operation: "update" });
     const { fields } = a.fake.event("work", "weekly");

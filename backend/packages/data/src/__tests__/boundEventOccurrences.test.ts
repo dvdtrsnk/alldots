@@ -303,11 +303,10 @@ describe("a provider's exception of a bound series", () => {
     await worlds.pass(world.b);
 
     expect(await onlyOccurrence(seriesId)).toEqual(before);
-    expect(await worlds.boundStates(world.b)).toContainEqual({
-      calendar: "work",
-      remoteId: `copy-${DAY}`,
-      spaceEventId: item.id,
-    });
+    // The item has only what the series gives the day, so the copy's exception is held back.
+    expect(await worlds.exceptionStates(world.b)).toEqual([
+      { remoteId: `copy-${DAY}`, spaceEventId: seriesId, own: true, held: true },
+    ]);
   });
 
   /** The source's calendar cancels the day: the exception goes and the series excludes its original start. */

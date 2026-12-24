@@ -551,10 +551,10 @@ async function isLeftUnmerged(
  * provider. Any other binding leaves the item as it is, and its exception is held back while the item has only what the
  * series gives the day, but for a second copy that may write, whose days a move of the source compares by their items.
  * The source's exception that was held back (`isHeld`) leaves an item with content of its own as it is when no change of
- * it waits. While a member's change of the item waits for its push, the
- * item keeps its content, for the push to merge with the exception, and gets only what marks it as one the provider
- * holds. So does an item an earlier pass marked without storing the exception's state (`isLeftUnmerged`). A push that
- * waits although the item only follows its series is queued again, for one that runs now may have read the item before.
+ * it waits. While a member's change of the item waits for its push, the item keeps its content, for the push to merge
+ * with the exception, and gets only what marks it as one the provider holds. So does an item an earlier pass marked
+ * without storing the exception's state (`isLeftUnmerged`). A push that waits although the item only follows its series
+ * is queued again, for one that runs now may have read the item before.
  */
 async function takeException(
   client: PoolClient,
@@ -598,11 +598,11 @@ async function takeException(
 /**
  * The occurrence item of a bound series for a new exception of the provider: the one the space holds for the day
  * (`takeException`); else, when the binding may write, a new one. The exception is held back when the binding may not
- * write, and when it was held already and the space gave its day up meanwhile. A new item keeps the provider's UID and sequence, has the
- * series' description and link when the binding keeps its own out, all of the series' details when the provider hides
- * those of the exception, and gets every member's own values of the series, except `timelineVisibility`, which a read
- * takes from the series. The series row is locked first, so two members' syncs that meet the same exception, or a sync
- * and a member who opens the occurrence, make one item.
+ * write, and when it was held already and the space gave its day up meanwhile. A new item keeps the provider's UID and
+ * sequence, has the series' description and link when the binding keeps its own out, all of the series' details when the
+ * provider hides those of the exception, and gets every member's own values of the series, except `timelineVisibility`,
+ * which a read takes from the series. The series row is locked first, so two members' syncs that meet the same
+ * exception, or a sync and a member who opens the occurrence, make one item.
  */
 async function createException(
   client: PoolClient,
