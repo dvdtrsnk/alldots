@@ -85,7 +85,7 @@ private extension TaskCard {
         WritingField(
             text: $draft.notes,
             placeholder: String(localized: "tasks.editor.notes", bundle: .module),
-            style: .init(size: 12, color: .secondaryLabelColor, isProse: true),
+            style: .init(size: 12, color: MacColors.secondaryText, isProse: true),
             isFocused: focused(.notes),
             keys: .init(
                 onCommandReturn: openDetails,

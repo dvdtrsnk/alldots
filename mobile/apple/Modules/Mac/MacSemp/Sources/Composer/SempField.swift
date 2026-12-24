@@ -1,4 +1,5 @@
 import AppKit
+import MacKit
 import SwiftUI
 
 /// A field that grows with its text up to `maxHeight` and scrolls beyond it: the message being written and a part of
@@ -206,7 +207,7 @@ final class SempFieldTextView: NSTextView {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.2
         font = .systemFont(ofSize: size)
-        textColor = SempStyle.text
+        textColor = MacColors.text
         defaultParagraphStyle = style
         typingAttributes = attributes
         textStorage?.setAttributes(attributes, range: NSRange(location: 0, length: textStorage?.length ?? 0))
@@ -287,7 +288,7 @@ final class SempFieldTextView: NSTextView {
     private var attributes: [NSAttributedString.Key: Any] {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.2
-        return [.font: NSFont.systemFont(ofSize: size), .foregroundColor: SempStyle.text, .paragraphStyle: style]
+        return [.font: NSFont.systemFont(ofSize: size), .foregroundColor: MacColors.text, .paragraphStyle: style]
     }
 }
 

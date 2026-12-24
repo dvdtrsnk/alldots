@@ -27,12 +27,6 @@ struct UsageChart: View {
                     .foregroundStyle(Theme.Colors.appAccent.opacity(shown == nil || shown == index ? 1 : 0.35))
                     .accessibilityLabel(Text(verbatim: UsageFormat.label(of: point.key)))
                     .accessibilityValue(Text(verbatim: AccountFormat.usd(point.costUsd)))
-                    .annotation(
-                        position: .top, spacing: 5,
-                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
-                    ) {
-                        if shown == index { tip(point) }
-                    }
             }
             if let cap = Self.shownCap(dailyCap, points: points) {
                 RuleMark(y: .value("usd", cap))
@@ -46,6 +40,16 @@ struct UsageChart: View {
                             // The bars go on behind the words.
                             .background(MacColors.page.opacity(0.85), in: .rect(cornerRadius: 3))
                     }
+            }
+            if let shown, points.indices.contains(shown) {
+                // A mark of its own after all the others: a mark covers the annotations of those before it.
+                PointMark(x: .value("day", points[shown].key), y: .value("usd", points[shown].costUsd))
+                    .symbolSize(0)
+                    .accessibilityHidden(true)
+                    .annotation(
+                        position: .top, spacing: 5,
+                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                    ) { tip(points[shown]) }
             }
         }
         .chartYScale(domain: 0...Self.top(points: points, cap: Self.shownCap(dailyCap, points: points)))

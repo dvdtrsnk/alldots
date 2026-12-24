@@ -1,4 +1,3 @@
-import AppKit
 import MacKit
 import SwiftUI
 
@@ -17,9 +16,6 @@ enum SempStyle {
     /// Round enough for the send button in its corner.
     static let composerRadius: CGFloat = 22
 
-    // MARK: - Colors
-    /// The text of a message and of the composer. `labelColor` is a third paler in a text view that lies on glass.
-    static let text = NSColor(Color.primary)
 }
 
 // MARK: - Card

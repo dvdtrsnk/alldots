@@ -28,10 +28,17 @@ extension TasksPage {
                 .measuresScrollBarGutter($gutter)
                 .coordinateSpace(.named(Self.contentSpace))
             }
+            .onScrollPhaseChange { _, phase in moves.changed(to: phase) }
             .scrollPosition($scroll)
-            .onDisappear { edgeScroll?.cancel() }
+            .onDisappear {
+                edgeScroll?.cancel()
+                moves.changed(to: .idle)
+            }
             .macEdgeOnceScrolled()
-            .onScrollGeometryChange(for: TaskViewport.self) { TaskViewport($0) } action: { _, new in viewport = new }
+            .onScrollGeometryChange(for: TaskViewport.self) { TaskViewport($0) } action: { _, new in
+                if new.offset != viewport.offset { moves.moved() }
+                viewport = new
+            }
             .opacity(state.switching ? Theme.Opacity.dimmed : 1)
             .animation(motion, value: state.switching)
             .background { Color.clear.contentShape(.rect).onTapGesture { clickBeside() } }
@@ -54,7 +61,8 @@ extension TasksPage {
             ForEach(TaskListEntry.entries(of: groups)) { entry in
                 switch entry {
                 case .header(let group): header(group)
-                case .row(let row, let kind): rowView(row, in: kind)
+                case .row(let row, let kind):
+                    rowView(row, in: kind).modifier(TaskRowRestsInScroll(scroll: moves, isDragOver: drag.isOver))
                 }
             }
         }

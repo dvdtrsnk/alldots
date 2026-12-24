@@ -146,7 +146,7 @@ private struct DayCell: View {
     private var isMarked: Bool { isToday || isSelected }
 
     private var fill: Color {
-        if isSelected { return Theme.Colors.selection }
+        if isSelected { return MacColors.selection }
         return Color.primary.opacity(isHovering ? MacMetrics.Fill.hover : 0)
     }
 

@@ -81,7 +81,7 @@ public enum MacMetrics {
     }
 
     // MARK: - Motion
-    /// Every animation of the app but the opening of a panel; nil with Reduce Motion, when nothing is animated.
+    /// Moves everything that has no curve of its own; nil with Reduce Motion.
     @MainActor public static var animation: Animation? { motion(.easeOut(duration: 0.16)) }
     /// Opens a panel and the slid-in sidebar; nil with Reduce Motion.
     @MainActor public static var panelAnimation: Animation? { motion(.spring(duration: 0.22, bounce: 0)) }

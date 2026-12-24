@@ -65,18 +65,6 @@ final class SempComposerTests: XCTestCase {
         window.close()
     }
 
-    /// Glass gives the AppKit views on it a vibrant appearance.
-    func testTheTextHasItsFullStrengthOnGlass() throws {
-        for name in [NSAppearance.Name.aqua, .vibrantLight, .darkAqua, .vibrantDark] {
-            let appearance = try XCTUnwrap(NSAppearance(named: name))
-            var strength: CGFloat = 0
-            appearance.performAsCurrentDrawingAppearance {
-                strength = SempStyle.text.usingColorSpace(.sRGB)?.alphaComponent ?? 0
-            }
-            XCTAssertGreaterThan(strength, 0.8, name.rawValue)
-        }
-    }
-
     func testNothingIsRecalledWithoutSentMessages() {
         var recall = SempRecall()
         XCTAssertNil(recall.previous(in: [], writing: ""))

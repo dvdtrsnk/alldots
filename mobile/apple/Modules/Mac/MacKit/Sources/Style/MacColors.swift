@@ -19,11 +19,18 @@ public enum MacColors {
     })
     /// The opaque capsule of actions in a panel.
     public static let actionBar = Color(light: 0xEFEDEA, dark: 0x323337)
+    /// The fill of the selected day or period, which has white text: the accent, in dark deep enough for that text.
+    public static let selection = Color(light: 0x164A78, dark: 0x4277AC)
     /// A hairline between two surfaces.
     public static let separator = Color.primary.opacity(0.09)
-    /// The tint of the glass of panels: `floating`, thinner in light, where dark text stays readable over more of the
-    /// page than light text does in dark.
-    static let panelTint = Color(nsColor: NSColor(name: nil) { appearance in
+    /// The text of an `NSTextView` or an `NSTextField`. Not `labelColor`: glass gives its AppKit views a vibrant
+    /// appearance, in which that one is paler.
+    public static let text = NSColor(Color.primary)
+    /// The quieter text there, for the same reason not `secondaryLabelColor`.
+    public static let secondaryText = NSColor(Color.secondary)
+    /// The tint of the glass of bars and panels: `floating`, thinner in light, where dark text stays readable over more
+    /// of the page than light text does in dark.
+    static let glassTint = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         return NSColor(floating).withAlphaComponent(isDark ? 0.75 : 0.5)
     })

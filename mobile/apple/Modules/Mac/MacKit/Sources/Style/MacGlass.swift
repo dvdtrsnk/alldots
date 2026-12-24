@@ -15,9 +15,16 @@ public enum MacGlassRole: Sendable {
     fileprivate var glass: Glass {
         switch self {
         case .control: .regular.interactive()
-        case .bar: .regular.tint(MacColors.floating.opacity(0.55))
-        case .panel: .regular.tint(MacColors.panelTint)
+        case .bar, .panel: .regular.tint(MacColors.glassTint)
         case .sidebar: .regular.tint(MacColors.sidebar.opacity(0.65))
+        }
+    }
+
+    /// What covers the glass with Reduce Transparency, as the system's own keeps a tinge of the colours under it.
+    fileprivate var cover: Color {
+        switch self {
+        case .control, .bar, .panel: MacColors.floating
+        case .sidebar: MacColors.sidebar
         }
     }
 }
@@ -45,12 +52,25 @@ private struct MacGlassModifier<GlassShape: Shape>: ViewModifier {
     let role: MacGlassRole
     let shape: GlassShape
 
+    @Environment(\.accessibilityReduceTransparency)
+    private var reducesTransparency
+    @Environment(\.colorSchemeContrast)
+    private var contrast
+
     func body(content: Content) -> some View {
         content
             // The levels are colours: with the `.primary` style as the first one a `Text` keeps the system's others.
             .foregroundStyle(Color.primary, MacColors.secondaryOnGlass, MacColors.tertiaryOnGlass)
             .environment(\.macIsOnGlass, true)
+            .background(reducesTransparency ? role.cover : .clear, in: shape)
+            .overlay { shape.stroke(edge, lineWidth: 1).allowsHitTesting(false) }
             .glassEffect(role.glass, in: shape)
+    }
+
+    /// In light the rim and the shadow of glass with a white tint do not show on a white page.
+    private var edge: Color {
+        if contrast == .increased { return MacColors.contrastEdge }
+        return role == .bar ? MacColors.separator : .clear
     }
 }
 

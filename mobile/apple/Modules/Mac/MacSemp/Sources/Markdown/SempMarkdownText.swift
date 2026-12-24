@@ -1,5 +1,6 @@
 import AppKit
 import DesignSystem
+import MacKit
 import SwiftUI
 
 /// Writes the Markdown of a reply as one attributed text, so that the person can select across its blocks: headings,
@@ -30,7 +31,7 @@ struct SempMarkdownText {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.2
         return NSAttributedString(string: text, attributes: [
-            .font: NSFont.systemFont(ofSize: size), .foregroundColor: SempStyle.text, .paragraphStyle: style
+            .font: NSFont.systemFont(ofSize: size), .foregroundColor: MacColors.text, .paragraphStyle: style
         ])
     }
 }
@@ -83,12 +84,12 @@ private extension SempMarkdownText {
         style.tabStops = [NSTextTab(textAlignment: .left, location: start + step)]
         let line = NSMutableAttributedString(string: mark(marker, level: level) + "\t", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: marker.isToDo ? size * 1.25 : size, weight: .regular),
-            .foregroundColor: marker == .bullet ? NSColor.labelColor : .secondaryLabelColor
+            .foregroundColor: marker == .bullet ? MacColors.text : MacColors.secondaryText
         ])
         let content = inline(text.replacingOccurrences(of: "\n", with: "\u{2028}"))
         if marker == .toDo(isDone: true) {
             let all = NSRange(location: 0, length: content.length)
-            content.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: all)
+            content.addAttribute(.foregroundColor, value: MacColors.secondaryText, range: all)
         }
         line.append(content)
         paragraph(line, style)
@@ -113,7 +114,7 @@ private extension SempMarkdownText {
         style.textBlocks = textBlocks + [block]
         let font = NSFont.monospacedSystemFont(ofSize: size * 0.88, weight: .regular)
         paragraph(NSMutableAttributedString(string: code, attributes: [
-            .font: font, .foregroundColor: SempStyle.text
+            .font: font, .foregroundColor: MacColors.text
         ]), style)
     }
 
@@ -202,14 +203,14 @@ private extension SempMarkdownText {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard let parsed = try? AttributedString(markdown: line, options: options) else {
             return NSMutableAttributedString(string: line, attributes: [
-                .font: base, .foregroundColor: SempStyle.text
+                .font: base, .foregroundColor: MacColors.text
             ])
         }
         let text = NSMutableAttributedString()
         for run in parsed.runs {
             let intent = run.inlinePresentationIntent ?? []
             var attributes: [NSAttributedString.Key: Any] = [
-                .font: Self.font(base, for: intent), .foregroundColor: SempStyle.text
+                .font: Self.font(base, for: intent), .foregroundColor: MacColors.text
             ]
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
             if intent.contains(.code) { attributes[.backgroundColor] = NSColor.labelColor.withAlphaComponent(0.07) }

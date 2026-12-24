@@ -46,6 +46,8 @@ public struct MacSettingsView: View {
                 selection: $selection, profile: profile.state, appBlocking: showsAppBlocking,
                 takesArrows: !trashHasSelection
             )
+            // Over the page, whose bar would hide the shadow of the glass at the top.
+            .zIndex(1)
             page
                 .id(selection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
