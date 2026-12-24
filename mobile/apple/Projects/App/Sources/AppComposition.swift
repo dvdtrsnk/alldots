@@ -171,7 +171,8 @@ final class AppComposition: ObservableObject {
         AppHabitsRouter { [weak self] taskId in
             guard let self else { return AnyView(EmptyView()) }
             let target = ItemDetailsTarget(kind: .task, id: taskId, tab: tab)
-            return AnyView(AppScene.detailsView(target, composition: self))
+            // The habits present them in a sheet of their own, so no later screen of the stack covers them.
+            return AnyView(AppScene.detailsView(target, composition: self).environment(\.isCovered, false))
         }
     }
 

@@ -415,7 +415,29 @@ its `top` stays right after them while it is the only code that appends to the
 path, as it is in the app; an entry other code appended leaves `top` nil, and
 the push goes through, until that entry is popped. An effect raised while a
 screen is not observing (for example while the detail covers Home) waits in the
-bridge's `EffectQueue` and is routed once when the screen observes again.
+bridge's `EffectQueue` and is routed once when the screen observes again. When
+the person loses a space, what a tab shows in front decides whether its stacks
+close (`NavigationContext.closeSpace(_:)`): the sheet over the stack, or without
+one its top page, and inside a sheet whose own stack covers the tab what is in
+front there, where a stack that shows its root, or that an event's sheet hides
+behind its Podrobnosti, counts as the sheet. When that is of the space, each
+stack of the tab that holds a page or a sheet of the space closes its sheets and
+shows its root, and the window shows the Overview tab and the notice that the
+space is gone. When it is something else, such as a mail reply the person
+writes, nothing closes yet. The context keeps the lost space until no stack
+holds anything of it, or until `reset()`, and is asked again
+(`closeLostSpaces()`) when the depth or the sheet of a stack changed, or an
+event's sheet switched between its pages, so the stacks close once something of
+the space is in front; no notice follows when its pages left the stacks
+otherwise. A new screen of the space that opens makes the context forget the
+loss too, because the person may have been invited again; when they were not,
+the screen's first read tells the loss again. While the wake guard covers the
+window (`isBlocked`) nothing closes; the context asks again when the guard goes.
+A page of a space that is asked to leave waits for the sheet over its stack
+(`isUnderSheet`), so the rule reaches it first, unless the wake guard closed
+that sheet: then the page may leave meanwhile, without the notice. The
+Podrobnosti of an event close their sheet for an event that is gone only while
+the own stack of that sheet's other page shows nothing in front of them.
 
 ## Notifications
 
@@ -595,8 +617,8 @@ the page of an item an app module owns as not found, as for one that was deleted
 on a read that finds the page gone only when an app module that owns databases was switched off since the editor
 opened (`ScreenViewModel.anAppModuleWentOffSinceOpening`), whether it is the first read, a retry or a reread, and a page
 found gone with no such switch stays as it was. On Apple the collection screen and the note editor dismiss themselves on that effect
-and the item screen on `deleted`; a screen that another covers (the stack of a tab holds more screens than it did when
-the screen appeared, `isCovered`) neither observes nor dismisses itself, so it leaves when it is revealed, and takes the
+and the item screen on `deleted`; a screen that another covers (the stack of a tab, or the own stack of an event's sheet,
+holds more screens than it did when the screen appeared, `isCovered`) neither observes nor dismisses itself, so it leaves when it is revealed, and takes the
 state of its shared ViewModel the moment it appears (`takeCurrentState` of the collection, item and note editor screens,
 called from their `onAppear`) or, where it was never reported as gone, when its observer restarts, so it shows the state
 of a screen that finished and not what it had when it was covered
@@ -1028,9 +1050,10 @@ it does not have. For each space that the list does not have, and the device kne
 `OfflineLayer.forgetSpaces` deletes its answers, its members list, its pages, its acknowledged writes and the refused
 texts of its pages, drops its other queued writes as refused and `SpaceMembership.lost` emits its id, once for each read
 that found the loss. The deletion is one hold of the store's lock. An answer whose request went out before it is
-not kept, nor is a page whose save it overtook, nor a list older than the kept one. The screens of `SpaceContentSDK` end
-on it, the sync socket drops the cursor of the space, and `HomeSDK.space` answers a new `SpaceContentSDK` after a loss. A
-list that cannot be read, or a `404` for a space the list still has, deletes nothing.
+not kept, nor is a page whose save it overtook, nor a list older than the kept one. The app closes the screens of
+`SpaceContentSDK` on it as *Apple routing* says, the sync socket drops the cursor of the space, and `HomeSDK.space`
+answers a new `SpaceContentSDK` after a loss. A list that cannot be read, or a `404` for a space the list still has,
+deletes nothing.
 
 A text of a space's page that the server refuses because the member is a viewer (`403 space_read_only`) leaves the page,
 which shows the server's text again, and is listed among the refused changes, one per page, to be sent again against the
@@ -1099,8 +1122,8 @@ request; a `409 heartbeat_running` shows it as already running. A space's task a
 shows the text it ended with instead of what it cost. The owner connects one of their own tool servers to the space with
 `POST /api/mcp-servers/<id>/copy-to-space`, which goes to the personal tenant; a `409 mcp_server_not_copyable` is shown
 in the choice, which stays open. In the Apple app the page opens from the settings sheet of a space's project
-(`.sempProjectAgent` with the space) and a run from it on the same stack (`.sempSpaceRun`), so both close with the
-space; a run of the person's own opens in the chat.
+(`.sempProjectAgent` with the space) and a run from it on the same stack (`.sempSpaceRun`), so both close when the
+space is lost, as *Apple routing* says; a run of the person's own opens in the chat.
 
 The approval requests of Semp are one list over the personal tenant and every active space the person owns
 (`docs/adr/2026-12-23-mobile-the-approvals-of-every-owned-space-are-one-list-merged-on-the-device.md`,
@@ -1123,7 +1146,8 @@ the server knew then, and the chat shows it as `SempEntry.handoff`. `SempThreadA
 its space. `SempHandoffCard.canOpenRun` is false when the list of the person's spaces no longer has the space; the card
 then keeps its text and opens nothing. While that list cannot be read the run stays open to try. In the Apple app a run
 of a space that a request or a hand-off leads to opens inside the chat over the space's models (`SempRoute.run` with the
-space), and `SempChatPresenter.closeSpace(_:)` closes it when the space is lost.
+space), and `SempChatPresenter.closeSpace(_:)` closes it when the space is lost, once it is the chat's top page: a page
+of the person's own over it stays until then, as *Apple routing* says of the tabs.
 
 A personal event moves into a space from its Podrobnosti sheet
 (`docs/adr/2026-12-21-mobile-a-personal-event-is-shared-into-a-space-from-its-details.md`): `HttpItemRepository` reads
@@ -1256,8 +1280,8 @@ changes, so a retry after a lost answer makes no second one. What is kept on the
 view as above; a thread's detail, its link and the state of a copy are not kept. A project of a space has the row
 "Linked mail" only for the space's owner (`ItemState.ownsSpace`, which follows the role of `SpaceAccess`): it opens the
 personal thread list with `MailListStart.spaceProject`, which names the project it shows
-(`MailThreadsState.spaceProject`) and closes with the space's screens when the space is lost. Only the Apple app has
-these screens.
+(`MailThreadsState.spaceProject`) and is one of the space's screens when the space is lost (*Apple routing*), while a
+thread opened from it and a reply are the person's own. Only the Apple app has these screens.
 
 A person who owns a space can confirm an Inbox card into one of its open projects
 (`docs/architecture/domain-mail-and-inbox.md`, *Confirming a card into a space*). `InboxCard.space` is what the server

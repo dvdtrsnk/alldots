@@ -13,8 +13,12 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     private(set) var itemDetails: [String] = []
     /// The kind of each item whose details were asked for, in order.
     private(set) var itemDetailKinds: [ItemKind] = []
+    /// The model of each Podrobnosti asked for, in order; a test raises what they tell.
+    private(set) var itemDetailsModels: [ScriptedItemDetailsScreenModel] = []
     private(set) var collections: [CollectionTarget] = []
     private(set) var items: [String] = []
+    /// The model of each item page asked for, in order; a test publishes what they show.
+    private(set) var itemModels: [ScriptedItemScreenModel] = []
     private(set) var notes: [NoteEditorSource] = []
     private(set) var memberPickers: [[String]] = []
     private(set) var recordings = 0
@@ -47,7 +51,9 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     func makeItemDetails(kind: ItemKind, itemId: String) -> any ItemDetailsScreenModel {
         itemDetails.append(itemId)
         itemDetailKinds.append(kind)
-        return ScriptedItemDetailsScreenModel(state: ItemDetailsState(kind: kind, inSpace: true))
+        let model = ScriptedItemDetailsScreenModel(state: ItemDetailsState(kind: kind, inSpace: true))
+        itemDetailsModels.append(model)
+        return model
     }
 
     func makeCollection(target: CollectionTarget) -> any CollectionScreenModel {
@@ -57,7 +63,9 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
 
     func makeItem(itemId: String, databaseKey: String?) -> any ItemScreenModel {
         items.append(itemId)
-        return ScriptedItemScreenModel(state: ItemState(inSpace: true))
+        let model = ScriptedItemScreenModel(state: ItemState(inSpace: true))
+        itemModels.append(model)
+        return model
     }
 
     func makeNoteEditor(source: NoteEditorSource) -> any NoteEditorScreenModel {

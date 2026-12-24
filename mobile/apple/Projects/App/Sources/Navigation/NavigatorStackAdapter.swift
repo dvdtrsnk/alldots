@@ -12,6 +12,8 @@ final class NavigatorStackAdapter {
     let navigator: Navigator
 
     // MARK: - Properties
+    /// Set by a sheet that shows another page over the stack (`NavigationContext.showPages(_:of:in:)`).
+    var showsPages = true
     /// The destinations the adapter pushed, bottom first; nil marks an entry that was on the path when the adapter
     /// pushed, but that the adapter did not push. After a pop it holds more entries than the path.
     private var pushed: [AppDestination?] = []
@@ -46,14 +48,18 @@ extension NavigatorStackAdapter: StackNavigating {
         navigator.dismissPresentedViews()
     }
 
-    func closeSpace(_ spaceId: String) -> Bool {
-        let holdsScreen = pushed.prefix(navigator.count).contains { $0?.space == spaceId }
-        let presentsSheet = (navigator.presentingSheetOrCover as? AppDestination)?.space == spaceId
-        guard holdsScreen || presentsSheet else { return false }
+    var presented: AppDestination? {
+        navigator.presentingSheetOrCover as? AppDestination
+    }
+
+    func holds(space spaceId: String) -> Bool {
+        presented?.space == spaceId || pushed.prefix(navigator.count).contains { $0?.space == spaceId }
+    }
+
+    func showRoot() {
         navigator.dismissPresentedViews()
         navigator.popAll()
         pushed = []
-        return true
     }
 }
 
@@ -61,27 +67,36 @@ extension NavigatorStackAdapter: StackNavigating {
 extension NavigationContext {
 
     /// Registers the stack `navigator` manages for `tab`. A stack's root registers its stack each time it appears, and
-    /// SwiftUI does not promise that no entry is on top of it then; so the adapter already registered for the same
-    /// navigator stays, and with it what the adapter remembers about the stack's entries.
+    /// SwiftUI does not promise that no entry is on top of it then, nor that a sheet whose own stack covers it is gone;
+    /// so the adapter already registered for the same navigator stays, also a covered one, and with it what the adapter
+    /// remembers about the stack's entries.
     func register(_ navigator: Navigator, for tab: AppTab) {
-        if let registered = stack(for: tab) as? NavigatorStackAdapter, registered.navigator.id == navigator.id {
-            return
-        }
+        guard adapter(of: navigator, in: tab) == nil else { return }
         register(NavigatorStackAdapter(navigator), for: tab)
     }
 
     /// Makes the stack `navigator` manages inside a sheet the stack of `tab` while the sheet shows it; again for the
-    /// same navigator, nothing changes.
+    /// same navigator, nothing changes, also when another sheet covers it.
     func cover(_ tab: AppTab, with navigator: Navigator) {
-        if let current = stack(for: tab) as? NavigatorStackAdapter, current.navigator.id == navigator.id { return }
+        guard adapter(of: navigator, in: tab) == nil else { return }
         cover(tab, with: NavigatorStackAdapter(navigator))
     }
 
     /// The sheet whose stack `navigator` manages no longer covers `tab`.
     func uncover(_ tab: AppTab, from navigator: Navigator) {
-        guard let current = stack(for: tab) as? NavigatorStackAdapter, current.navigator.id == navigator.id else {
-            return
-        }
-        uncover(tab, from: current)
+        guard let adapter = adapter(of: navigator, in: tab) else { return }
+        uncover(tab, from: adapter)
+    }
+
+    /// The sheet whose stack `navigator` manages shows the stack's pages, or hides them behind another page of its own:
+    /// hidden ones are not what `tab` shows in front.
+    func showPages(_ shown: Bool, of navigator: Navigator, in tab: AppTab) {
+        adapter(of: navigator, in: tab)?.showsPages = shown
+        closeLostSpaces()
+    }
+
+    /// The adapter of the stack `navigator` manages, among the stacks of `tab` and of the sheets that cover it.
+    private func adapter(of navigator: Navigator, in tab: AppTab) -> NavigatorStackAdapter? {
+        layers(of: tab).lazy.compactMap { $0 as? NavigatorStackAdapter }.first { $0.navigator.id == navigator.id }
     }
 }

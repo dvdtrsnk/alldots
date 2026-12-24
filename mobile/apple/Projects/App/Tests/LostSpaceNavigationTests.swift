@@ -4,8 +4,9 @@ import XCTest
 
 @testable import Alldots
 
-/// A lost space closes every screen and sheet of the space on every stack, shows the Overview tab and tells the person;
-/// the screens of another space and the person's own stay open.
+/// A lost space closes the stacks that have something of the space in front, shows the Overview tab and tells the
+/// person. The screens of another space and the person's own stay open, those over a page of the lost space too, until
+/// something of the space is in front.
 final class LostSpaceNavigationTests: XCTestCase {
 
     // MARK: - Tests
@@ -166,9 +167,28 @@ final class LostSpaceNavigationTests: XCTestCase {
     }
 
     // MARK: - Helpers
+    let reply = MailComposeStart.reply(sourceEmailId: "e1", mailboxId: "m1", mode: .reply)
+
+    /// A scene in its window that is a member of the space `s1`, whose models are `space`, and of `s2`, and what tells
+    /// it that a space is lost.
+    @MainActor
+    func makeScene(
+        space: RecordingSpaceModels = RecordingSpaceModels()
+    ) async throws -> (AppComposition, ScriptedLostSpaces, SceneWindow) {
+        let lost = ScriptedLostSpaces()
+        let models = SignedInModels()
+        models.scriptedLostSpaces = lost
+        models.spaceModels["s1"] = space
+        models.spaceModels["s2"] = RecordingSpaceModels()
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        return (scene, lost, window)
+    }
+
     /// The stack registered for `tab`, once the tab's stack appeared and registered.
     @MainActor
-    private func registeredStack(_ tab: AppTab, of scene: AppComposition) async throws -> NavigatorStackAdapter {
+    func registeredStack(_ tab: AppTab, of scene: AppComposition) async throws -> NavigatorStackAdapter {
         try await eventually { scene.navigation.stack(for: tab) != nil }
         return try XCTUnwrap(
             scene.navigation.stack(for: tab) as? NavigatorStackAdapter,

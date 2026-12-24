@@ -1,6 +1,8 @@
 import CoreKit
+import DesignSystem
 import NavigatorUI
 import OverviewFeature
+import SwiftUI
 import XCTest
 
 @testable import Alldots
@@ -23,6 +25,44 @@ final class HabitsNavigationTests: XCTestCase {
         XCTAssertFalse(AppDestination.habits(tab: .overview).presentsAsSheet)
         XCTAssertEqual(AppDestination.habits(tab: .overview), .habits(tab: .overview))
         XCTAssertNotEqual(AppDestination.habits(tab: .overview), .habits(tab: .calendar))
+    }
+
+    /// The sheets of the habits take the environment of the habits screen, which a later screen of its stack may cover.
+    @MainActor
+    func testTheTaskOfAHabitIsObservedAndLeavesWhileTheHabitsUnderItAreCovered() async throws {
+        let details = ScriptedItemDetailsScreenModel(state: ItemDetailsState(kind: .task))
+        let models = SignedInModels()
+        models.scriptedItemDetails = details
+        let scene = AppComposition(models: models)
+        let sheet = TaskSheet(details: scene.habitsRouter(in: .overview).taskDetails(taskId: "t1"))
+        let window = try SceneWindow(closedAfter: self)
+        try await window.show(sheet)
+        try await eventually { details.observations == 1 && window.presentsSheet }
+
+        details.emit(.deleted)
+
+        try await eventually { !window.presentsSheet }
+        XCTAssertEqual(details.observations, 1, "The screen in front must observe its task")
+        XCTAssertFalse(window.presentsSheet, "A task that is gone must close its sheet")
+        window.close()
+    }
+}
+
+// MARK: - Fixtures
+/// The Podrobnosti of a habit's task in a sheet over a screen that is covered.
+private struct TaskSheet: View {
+
+    // MARK: - Dependencies
+    let details: AnyView
+
+    // MARK: - State
+    @State private var isShown = true
+
+    // MARK: - Body
+    var body: some View {
+        Color.clear
+            .sheet(isPresented: $isShown) { details }
+            .environment(\.isCovered, true)
     }
 }
 
