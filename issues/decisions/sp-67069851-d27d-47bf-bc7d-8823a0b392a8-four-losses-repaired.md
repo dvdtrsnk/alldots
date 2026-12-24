@@ -59,7 +59,8 @@ Each record was read against the code by a reader who had not written it, and on
 - **RESTORE-1**: a push that stopped between the deletion at the provider and that of the state lost the text through a second path (`remoteGoneOf`), and its repeat could lose a newer one. So the push now keeps the values before it deletes anything. Two rules
   by which an old text could reach a later day were corrected, and the limits of Google and Microsoft are named.
 - **RDATE-1**: a rule that is removed and added again goes to the end, so the next write would have removed the member's rule on a CalDAV server after all. The first rule keeps its place now. An excluded extra date would have come back with a series that
-  starts at another time; its exclusion is kept too.
+  starts at another time; its exclusion is kept too. The implementer then found the same loss through two more doors, both confirmed
+  by a test: a cancelled override that excludes an extra date on a CalDAV server, and an `EXDATE` value at Google in another zone than the series'.
 
 ## Proof
 
@@ -72,11 +73,16 @@ free to find a better one.
 | PASS-1 | 6 of 8 fail; with a sync token the next pass brings the day, so the two cases in which it comes first pass | 8 of 8 pass |
 | RESTORE-1 | 6 of 6 fail | 6 of 6 pass |
 | RDATE-1 | 6 of 6 cases at Google and 2 of 2 on CalDAV fail | all pass |
+| RDATE-1, the two found later | 3 of 7 fail: the cancelled override on CalDAV, and at Google the `EXDATE` value in UTC and in another zone | 7 of 7 pass, with the implementer's change |
 
 Neighbouring tests with the repairs in place:
 
 - DAY-1 and PASS-1, 1,575 tests of 27 files: five failed, each as expected, because it names the states that an exception of a following copy leaves (three in `boundEventOccurrences.test.ts`, one in `boundEventPairing.test.ts`, one in `boundObserverContent.test.ts`).
-- RESTORE-1 and RDATE-1: 449 of 449 tests of nine files passed with an earlier form of the trial change. The run with its last form is added here when it ends.
+- RESTORE-1 and RDATE-1, 600 tests of nine files: five failed.
+  - Three in `googleCalendarAdapter.test.ts` ("sends only what changed"), as expected: the fake server of those cases does not answer the read that now comes before a write of the schedule.
+  - One in `boundCalendarWriteThrough.test.ts` ("after the provider cancelled its own exception's day sends the restore as a new exception"): it lets the first store in the member's tenant fail, which is now the one that keeps the day, before the deletion. With the
+    second store failing instead it passes. The record of RESTORE-1 names it.
+  - One in `boundEventCalendarMove.test.ts` ran out of its 60 seconds while other test runs loaded the host. It passes alone, in 4 seconds.
 
 ### DAY-1 and PASS-1
 
@@ -449,6 +455,48 @@ it("a cancelled extra date stays cancelled when the series starts at another tim
     exceptionDates: ["2026-12-05T10:00", "2026-12-09T10:00"],
   }).text;
   expect(read(moved).exceptionDates).toContain("2026-12-05T09:00");
+});
+```
+
+`backend/packages/data/src/calendar/__tests__/`, unit tier, the two that the implementer of RDATE-1 found:
+
+```ts
+import { expect, it } from "vitest";
+import { parseCalendarResource, updateResource } from "../sync/adapters/caldav/caldavIcal.js";
+import { googleRecurrence } from "../sync/adapters/google/googleCalendarMapping.js";
+
+const resource = (exdate: string[]) =>
+  [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:x",
+    "BEGIN:VEVENT", "UID:u", "DTSTAMP:20261101T000000Z", "SUMMARY:S",
+    "DTSTART;TZID=America/New_York:20261202T090000", "DTEND;TZID=America/New_York:20261202T100000",
+    "RRULE:FREQ=WEEKLY;BYDAY=WE", "RDATE:20261205T140000Z", ...exdate, "END:VEVENT",
+  ].join("\r\n");
+const cancelledOverride = [
+  "BEGIN:VEVENT", "UID:u", "DTSTAMP:20261101T000000Z", "SUMMARY:S", "STATUS:CANCELLED",
+  "RECURRENCE-ID;TZID=America/New_York:20261205T090000", "DTSTART;TZID=America/New_York:20261205T090000",
+  "DTEND;TZID=America/New_York:20261205T100000", "END:VEVENT",
+].join("\r\n");
+const read = (text: string) => {
+  const event = parseCalendarResource(text, { href: "https://x/u.ics", etag: null })?.events[0];
+  if (event === undefined) throw new Error("no event");
+  return event.fields;
+};
+
+it("CalDAV: an extra date that a cancelled override excludes stays excluded when the series starts at another time", () => {
+  const text = `${resource([])}\r\n${cancelledOverride}\r\nEND:VCALENDAR\r\n`;
+  expect(read(text).exceptionDates).toEqual(["2026-12-05T09:00"]);
+  const moved = updateResource(text, { ...read(text), timeFrom: "10:00", timeTo: "11:00", exceptionDates: ["2026-12-05T10:00"] }).text;
+  expect(moved).toContain("RDATE:20261205T140000Z");
+  expect(read(moved).exceptionDates).toContain("2026-12-05T09:00");
+});
+
+const VALUES = ["EXDATE:20261209T140000Z", "EXDATE;TZID=Europe/Prague:20261209T150000", "EXDATE;TZID=America/New_York:20261209T090000"];
+it.each(VALUES)("Google reads %s as 09:00 in New York", (line) => {
+  expect(googleRecurrence([line], { zone: "America/New_York", allDay: false }).exceptionDates).toEqual(["2026-12-09T09:00"]);
+});
+it.each(VALUES)("CalDAV reads %s as 09:00 in New York", (line) => {
+  expect(read(`${resource([line])}\r\nEND:VCALENDAR\r\n`).exceptionDates).toEqual(["2026-12-09T09:00"]);
 });
 ```
 
