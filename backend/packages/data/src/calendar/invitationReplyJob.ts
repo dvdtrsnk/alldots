@@ -9,7 +9,7 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { getItemById } from "../chokePoint/itemsStore.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId, listRelationsForItem, otherSide } from "../chokePoint/relationsStore.js";
-import { withTransaction } from "../db/pool.js";
+import { requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { parseAddressListProperty } from "../mail/addressListParsing.js";
 import {
@@ -50,6 +50,8 @@ const PARTSTATS: Readonly<Record<InvitationReplyPayload["response"], ItipReplyPa
   declined: "DECLINED",
 };
 
+const replyJobKeyPrefix = (invitationId: string): string => `invitation-reply:${invitationId}:`;
+
 /**
  * Queued in the caller's transaction, so the job exists only if it commits. The job key includes `respondedAt`:
  * a repeat of the same answer collapses onto the queued job, a changed answer gets its own.
@@ -57,8 +59,23 @@ const PARTSTATS: Readonly<Record<InvitationReplyPayload["response"], ItipReplyPa
 export async function enqueueInvitationReply(client: PoolClient, input: InvitationReplyPayload): Promise<void> {
   const payload = calendarSendInvitationReplyPayloadSchema.parse(input);
   await enqueueJob(client, CALENDAR_SEND_INVITATION_REPLY_TASK, payload, {
-    jobKey: `invitation-reply:${payload.invitationId}:${payload.respondedAt}`,
+    jobKey: `${replyJobKeyPrefix(payload.invitationId)}${payload.respondedAt}`,
   });
+}
+
+/**
+ * Whether an answer to the invitation waits to be sent by e-mail, is being retried or runs. A job whose attempts are used
+ * up keeps its row until it is pruned and is not on its way. Reads graphile-worker 0.17.3's `jobs` view.
+ */
+export async function hasWaitingInvitationReply(client: Queryable, invitationId: string): Promise<boolean> {
+  const { rows } = await client.query<{ waiting: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM graphile_worker.jobs
+        WHERE starts_with(key, $1) AND (locked_at IS NOT NULL OR attempts < max_attempts)
+     ) AS waiting`,
+    [replyJobKeyPrefix(invitationId)],
+  );
+  return requireSingleRow(rows, "invitation reply job lookup").waiting;
 }
 
 const storedInvitationSchema = z.object({

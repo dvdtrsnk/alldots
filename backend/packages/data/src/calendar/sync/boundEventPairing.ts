@@ -1,7 +1,9 @@
 // Finds the space Event a member's calendar copy stands for: a remote event whose UID is the `icalUid` of a live series
 // master or single Event in one of the member's spaces. The sync pairs such a copy to the Event (as an observer or
 // attendee binding, `calendarSyncApply.ts`) instead of creating a personal Event of it. The lookup runs with no
-// transaction of the apply open, one short read per space in the member's scope, in the order of their memberships.
+// transaction of the apply open, one short read per space in the member's scope, in the order of their memberships. Of
+// the Events several spaces hold under one UID it prefers the one the member's calendars are bound to already, their own
+// source of truth first, so a copy they moved to another calendar follows the Event it followed before.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
@@ -10,6 +12,7 @@ import { NotFoundError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { withTransaction } from "../../db/pool.js";
+import { listOwnBindingsOfEvents } from "../calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import type { RemoteEvent } from "./adapter.js";
@@ -79,12 +82,24 @@ export async function listSpaceEventsByUid(
   return rows.map((raw) => uidRow.parse(raw));
 }
 
+/** How a space Event is preferred among those with its UID, the lowest first. */
+const PREFERENCE = { source: 0, follower: 1, unbound: 2 } as const;
+
+/** A space Event with a UID that is looked up, and its `PREFERENCE`. */
+interface RankedMatch {
+  uid: string;
+  rank: number;
+  match: SpaceEventMatch;
+}
+
+/** The space's preferred Event of each UID, the first by id of those with equal preference. */
 async function readMatches(
   client: PoolClient,
   spaceId: string,
+  userId: string,
   lookups: readonly UidLookup[],
-): Promise<Map<string, SpaceEventMatch>> {
-  const matches = new Map<string, SpaceEventMatch>();
+): Promise<RankedMatch[]> {
+  const matches: RankedMatch[] = [];
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) return matches;
   const found = await listSpaceEventsByUid(
@@ -92,8 +107,16 @@ async function readMatches(
     events.id,
     lookups.map((lookup) => lookup.uid),
   );
-  for (const row of found) {
-    if (matches.has(row.uid)) continue;
+  if (found.length === 0) return matches;
+  const own = await listOwnBindingsOfEvents(
+    client,
+    spaceId,
+    userId,
+    found.map((row) => row.id),
+  );
+  const ranked = found.map((row) => ({ ...row, rank: PREFERENCE[own.get(row.id) ?? "unbound"] }));
+  for (const row of ranked.sort((a, b) => a.rank - b.rank)) {
+    if (matches.some(({ uid }) => uid === row.uid)) continue;
     const recurrenceIds = lookups.find((lookup) => lookup.uid === row.uid)?.recurrenceIds ?? [];
     const occurrences =
       recurrenceIds.length === 0
@@ -101,7 +124,7 @@ async function readMatches(
         : await listSeriesOccurrences(client, events.id, row.id, recurrenceIds);
     const trashedDays =
       recurrenceIds.length === 0 ? new Map<string, WaitingDayTrash>() : await listWaitingDayTrashes(client, row.id);
-    matches.set(row.uid, { spaceId, eventId: row.id, occurrences, trashedDays });
+    matches.push({ uid: row.uid, rank: row.rank, match: { spaceId, eventId: row.id, occurrences, trashedDays } });
   }
   return matches;
 }
@@ -112,15 +135,15 @@ async function readMatchesAsMember(
   userId: string,
   membership: { tenantId: string; role: MembershipRole },
   lookups: readonly UidLookup[],
-): Promise<Map<string, SpaceEventMatch>> {
+): Promise<RankedMatch[]> {
   try {
     return await runDetachedAsSystem("calendar-pairing", () =>
       runInSpace(membership.tenantId, { userId, role: membership.role }, () =>
-        withTransaction(pool, (client) => readMatches(client, membership.tenantId, lookups)),
+        withTransaction(pool, (client) => readMatches(client, membership.tenantId, userId, lookups)),
       ),
     );
   } catch (error) {
-    if (error instanceof NotFoundError) return new Map();
+    if (error instanceof NotFoundError) return [];
     throw error;
   }
 }
@@ -128,9 +151,21 @@ async function readMatchesAsMember(
 const listMemberships = (pool: Pool, userId: string) =>
   runDetachedAsSystem("calendar-pairing", () => listActiveSpaceMemberships(pool, userId));
 
+/** The matches of every space of the user's, the preferred first, those with equal preference in the memberships' order. */
+async function readRankedMatches(pool: Pool, userId: string, lookups: readonly UidLookup[]): Promise<RankedMatch[]> {
+  if (lookups.length === 0) return [];
+  const found: RankedMatch[] = [];
+  for (const membership of await listMemberships(pool, userId)) {
+    found.push(...(await readMatchesAsMember(pool, userId, membership, lookups)));
+  }
+  return found.sort((a, b) => a.rank - b.rank);
+}
+
 /**
- * The space Event of each UID, from the first space of the user's memberships that holds one (a trashed, cancelled or
- * occurrence item is none). A space the user left while this ran has no match. Call it with no transaction open.
+ * The space Event of each UID (a trashed, cancelled or occurrence item is none): the one whose active source of truth is
+ * the user's, else one of which the user has another active binding, through any calendar, else that of the first space
+ * in the order of the user's memberships, which also decides between equals. A space the user left while this ran has no
+ * match. Call it with no transaction open.
  */
 export async function findSpaceEventsByUid(
   pool: Pool,
@@ -138,31 +173,24 @@ export async function findSpaceEventsByUid(
   lookups: readonly UidLookup[],
 ): Promise<Map<string, SpaceEventMatch>> {
   const found = new Map<string, SpaceEventMatch>();
-  if (lookups.length === 0) return found;
-  for (const membership of await listMemberships(pool, userId)) {
-    const remaining = lookups.filter((lookup) => !found.has(lookup.uid));
-    if (remaining.length === 0) break;
-    for (const [uid, match] of await readMatchesAsMember(pool, userId, membership, remaining)) found.set(uid, match);
+  for (const { uid, match } of await readRankedMatches(pool, userId, lookups)) {
+    if (!found.has(uid)) found.set(uid, match);
   }
   return found;
 }
 
 /**
- * The space Event of each UID in every space of the user's memberships, in their order: a copy the first space's Event
- * cannot take may be another space's. Call it with no transaction open.
+ * The space Event of each UID in every space of the user's memberships, those of one UID in the order in which
+ * `findSpaceEventsByUid` prefers them: a copy the first one cannot take may be another space's. Call it with no
+ * transaction open.
  */
 export async function listSpaceEventsInEverySpace(
   pool: Pool,
   userId: string,
   uids: readonly string[],
 ): Promise<SpaceEventMatch[]> {
-  if (uids.length === 0) return [];
   const lookups = uids.map((uid) => ({ uid, recurrenceIds: [] }));
-  const found: SpaceEventMatch[] = [];
-  for (const membership of await listMemberships(pool, userId)) {
-    found.push(...(await readMatchesAsMember(pool, userId, membership, lookups)).values());
-  }
-  return found;
+  return (await readRankedMatches(pool, userId, lookups)).map(({ match }) => match);
 }
 
 /** Whether the provider's SEQUENCE of the event is lower than the one of the snapshot stored with its binding. */

@@ -25,10 +25,11 @@ const payloadSchema = z.strictObject({
 });
 
 /**
- * Pairs the member's copies of the space Events that have the UID of one of the personal Events, space by space: a copy
- * that cannot be paired as a whole with one space's Event may be paired with the next one's, else it stays personal. A
- * plan another pairing changed meanwhile is a conflict, which the queue retries. A retry no longer finds a copy that was
- * paired, so a takeover that failed after it is left to the member's next pass.
+ * Pairs the member's copies of the space Events that have the UID of one of the personal Events, space by space in the
+ * order of `listSpaceEventsInEverySpace`: a copy that cannot be paired as a whole with one space's Event may be paired
+ * with the next one's, else it stays personal. A plan another pairing changed meanwhile is a conflict, which the queue
+ * retries. A retry no longer finds a copy that was paired, so a takeover that failed after it is left to the member's
+ * next pass.
  */
 async function pairCopiesByUid(pool: Pool, userId: string, eventItemIds: readonly string[]): Promise<void> {
   const uids = await inPersonalTenantOf(pool, userId, (client) => listUidsOfPersonalEvents(client, eventItemIds));

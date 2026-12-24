@@ -407,8 +407,8 @@ async function findOccurrenceItemId(
 /**
  * The trashed item the provider's new exception belongs to, while its cancellation waits for the push to `source`, which
  * then deletes the exception. In the source's calendar it is the one whose content the exception is: an earlier push
- * wrote it and stopped before it stored the state. In the member's second copy (`isSecondCopy`) it is the day's,
- * whatever the content: the day the member has in both calendars goes from both.
+ * wrote it and stopped before it stored the state. In a copy beside the member's own source (`isSecondCopy`) it is the
+ * day's, whatever the content: the day the member has in both calendars goes from both.
  */
 async function trashedItemOf(
   client: PoolClient,
@@ -586,7 +586,10 @@ async function createException(
     if (itemId !== null) {
       return takeException(client, events, binding, event, { itemId, recurrenceId }, master.properties, writer);
     }
-    const isSecondCopy = row.baseSnapshot.pairedCopy !== undefined;
+    const { source } = writer;
+    // The record of the pairing stays in the state after this copy became the source or another member's did.
+    const isSecondCopy =
+      row.baseSnapshot.pairedCopy !== undefined && !writer.isSource && source?.userId === binding.userId;
     const trashedId =
       writer.isSource || isSecondCopy
         ? await trashedItemOf(

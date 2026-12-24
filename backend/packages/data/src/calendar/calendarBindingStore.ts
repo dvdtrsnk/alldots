@@ -217,6 +217,32 @@ export async function listActiveMemberBindings(
   );
 }
 
+const ownBindingRow = z.object({ event_id: z.uuid(), is_source: z.boolean() });
+
+/** What the user's active bindings make of a space Event: its source of truth is theirs, or they only follow it. */
+export type OwnBinding = "source" | "follower";
+
+/** The Events of the space among `eventIds` of which the user has an active binding, through any calendar. */
+export async function listOwnBindingsOfEvents(
+  client: Pool | PoolClient,
+  spaceId: string,
+  userId: string,
+  eventIds: readonly string[],
+): Promise<Map<string, OwnBinding>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT event_id, bool_or(role = 'sourceOfTruth') AS is_source FROM space_event_bindings
+      WHERE tenant_id = $1 AND user_id = $2 AND state = 'active' AND event_id = ANY($3::uuid[])
+      GROUP BY event_id`,
+    [spaceId, userId, eventIds],
+  );
+  return new Map(
+    rows.map((raw) => {
+      const row = ownBindingRow.parse(raw);
+      return [row.event_id, row.is_source ? "source" : "follower"];
+    }),
+  );
+}
+
 export interface NewSpaceEventBinding {
   spaceId: string;
   eventId: string;
