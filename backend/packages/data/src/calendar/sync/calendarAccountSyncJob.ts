@@ -31,6 +31,7 @@ import {
   CalendarSyncConsentRequiredError,
   CalendarSyncProviderError,
   CalendarSyncReauthorizationRequiredError,
+  remoteAddressKey,
   type CalendarChanges,
   type CalendarSyncAdapter,
   type CalendarSyncAdapterRegistry,
@@ -274,8 +275,11 @@ interface CalendarFetch {
 function withoutStoredVersions(changes: CalendarChanges, known: readonly RemoteEventRef[]): CalendarChanges {
   if (changes.full || changes.nextSyncState.syncToken !== null) return changes;
   const stored = new Map(known.map((ref) => [ref.remoteId, ref]));
-  const isStored = ({ remoteId, href, etag }: RemoteEvent) =>
-    etag !== null && stored.get(remoteId)?.etag === etag && stored.get(remoteId)?.href === href;
+  const addressOf = (href: string | null) => (href === null ? null : remoteAddressKey(href));
+  const isStored = ({ remoteId, href, etag }: RemoteEvent) => {
+    const ref = stored.get(remoteId);
+    return ref !== undefined && etag !== null && ref.etag === etag && addressOf(ref.href) === addressOf(href);
+  };
   return { ...changes, upserts: changes.upserts.filter((event) => !isStored(event)) };
 }
 

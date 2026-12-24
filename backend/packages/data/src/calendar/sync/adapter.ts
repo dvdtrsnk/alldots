@@ -155,6 +155,18 @@ export interface RemoteEventRef {
   etag: string | null;
 }
 
+/** What a `RemoteEvent.href` is compared by: a server may percent-encode a path differently from one answer to the next. */
+export function remoteAddressKey(href: string): string {
+  const { origin, pathname } = new URL(href);
+  try {
+    return `${origin}${decodeURIComponent(pathname)}`;
+  } catch (error) {
+    // A stray `%` that is no escape: the path is compared as sent.
+    if (error instanceof URIError) return href;
+    throw error;
+  }
+}
+
 /** Where a written Event is at the provider now, and the UID the provider holds it under when its answer names it. */
 export interface PutRemoteEventResult extends RemoteEventRef {
   icalUid?: string | null;

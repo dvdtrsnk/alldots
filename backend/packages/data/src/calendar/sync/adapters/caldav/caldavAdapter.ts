@@ -7,6 +7,7 @@ import { logger } from "../../../logger.js";
 import {
   CalendarSyncEventConflictError,
   CalendarSyncWriteUnsupportedError,
+  remoteAddressKey,
   reportedIcalUid,
   type CalendarChanges,
   type CalendarSyncAccount,
@@ -80,28 +81,38 @@ function eventHref(ref: RemoteEventRef): URL {
   return new URL(ref.href);
 }
 
-function parseResources(resources: readonly CalendarResourceText[]): ParsedResource[] {
-  const parsed: ParsedResource[] = [];
-  let unreadable = 0;
-  for (const resource of resources) {
-    const result = parseCalendarResource(resource.text, { href: resource.href.href, etag: resource.etag });
-    if (result === null) unreadable += 1;
-    else parsed.push(result);
-  }
-  // A task, a journal or a resource ical.js cannot read is not an Event of the calendar.
-  if (unreadable > 0) logger.info({ unreadable }, "CalDAV resources left out of the calendar sync");
-  return parsed;
+interface ReadResource {
+  address: string;
+  /** `null` for a resource that is no Event of the calendar: a task, a journal or one ical.js cannot read. */
+  parsed: ParsedResource | null;
+  /** Whether it was read and holds no VEVENT. */
+  isWithoutEvent: boolean;
 }
 
-/** The address an href is compared by: a server may percent-encode a path differently from one answer to the next. */
-function resourceKey(href: URL): string {
-  try {
-    return `${href.origin}${decodeURIComponent(href.pathname)}`;
-  } catch (error) {
-    // A stray `%` that is no escape: the path is compared as sent.
-    if (error instanceof URIError) return href.href;
-    throw error;
-  }
+function readResource({ href, etag, text }: CalendarResourceText): ReadResource {
+  const parsed = parseCalendarResource(text, { href: href.href, etag });
+  return {
+    address: remoteAddressKey(href.href),
+    parsed,
+    isWithoutEvent: parsed === null && holdsNoEvent(text),
+  };
+}
+
+/**
+ * The resources at `hrefs` that hold Events, cancelled ones included. `read` has the addresses of all that were read
+ * whole, those without an Event too; `unread` counts the ones the server did not answer.
+ */
+async function readResources(
+  session: CalDavSession,
+  url: URL,
+  hrefs: readonly URL[],
+): Promise<{ resources: ParsedResource[]; read: Set<string>; unread: number }> {
+  const { resources: answers, unread } = await fetchResources(session, url, hrefs, readResource);
+  const resources = answers.flatMap(({ parsed }) => parsed ?? []);
+  const leftOut = answers.length - resources.length;
+  if (leftOut > 0) logger.info({ unreadable: leftOut }, "CalDAV resources left out of the calendar sync");
+  const read = answers.filter(({ parsed, isWithoutEvent }) => parsed !== null || isWithoutEvent);
+  return { resources, read: new Set(read.map(({ address }) => address)), unread };
 }
 
 interface KnownResource {
@@ -114,7 +125,7 @@ function knownResources(known: readonly RemoteEventRef[]): Map<string, KnownReso
   const resources = new Map<string, KnownResource>();
   for (const ref of known) {
     if (ref.href === null) continue;
-    const key = resourceKey(new URL(ref.href));
+    const key = remoteAddressKey(ref.href);
     const resource = resources.get(key) ?? { etags: new Set(), remoteIds: [] };
     resource.etags.add(ref.etag);
     resource.remoteIds.push(ref.remoteId);
@@ -130,7 +141,7 @@ function storedAddresses(known: readonly RemoteEventRef[]): Map<string, string> 
     if (href === null) continue;
     const override = parseOverrideRemoteId(remoteId);
     const uid = override?.[0] ?? remoteId;
-    if (override === null || !addresses.has(uid)) addresses.set(uid, resourceKey(new URL(href)));
+    if (override === null || !addresses.has(uid)) addresses.set(uid, remoteAddressKey(href));
   }
   return addresses;
 }
@@ -150,7 +161,7 @@ function eventsOf(
   for (const resource of resources) {
     if (resource.events.length === 0) continue;
     const storedFrom = addresses.get(resource.uid);
-    const isStoredFrom = storedFrom === resourceKey(new URL(resource.href));
+    const isStoredFrom = storedFrom === remoteAddressKey(resource.href);
     if (!isStoredFrom && storedFrom !== undefined && isUnread(storedFrom)) continue;
     if (isStoredFrom || !chosen.has(resource.uid)) chosen.set(resource.uid, resource);
   }
@@ -182,7 +193,7 @@ async function reconcileByEtags(
   const listedKeys = new Set<string>();
   const changed: URL[] = [];
   for (const resource of listed) {
-    const key = resourceKey(resource.href);
+    const key = remoteAddressKey(resource.href.href);
     listedKeys.add(key);
     const previous = stored.get(key);
     const unchanged =
@@ -192,12 +203,7 @@ async function reconcileByEtags(
       previous.etags.has(resource.etag);
     if (!unchanged) changed.push(resource.href);
   }
-  const { resources: answers, unread } = await fetchResources(session, url, changed);
-  const resources = parseResources(answers);
-  const read = new Set([
-    ...resources.map((resource) => resourceKey(new URL(resource.href))),
-    ...answers.filter((resource) => holdsNoEvent(resource.text)).map((resource) => resourceKey(resource.href)),
-  ]);
+  const { resources, read, unread } = await readResources(session, url, changed);
   const upserts = eventsOf(resources, known, (key) => listedKeys.has(key) && !read.has(key));
   const upserted = new Set(upserts.map((event) => event.remoteId));
   const deletions = new Set<string>();
@@ -219,10 +225,10 @@ async function fullFetch(
   const version = await collectionVersion(session, url);
   if (version.syncToken === null) return reconcileByEtags(session, url, known, version);
   const hrefs = await listEventHrefs(session, url, window);
-  const { resources, unread } = await fetchResources(session, url, hrefs);
+  const { resources, unread } = await readResources(session, url, hrefs);
   return {
     full: true,
-    upserts: eventsOf(parseResources(resources), known),
+    upserts: eventsOf(resources, known),
     deletions: [],
     nextSyncState: unread > 0 ? COMPARE_AGAIN : version,
   };
@@ -245,15 +251,14 @@ async function fetchChanges(
   if (cursor?.syncToken) {
     const delta = await syncChanges(session, url, cursor.syncToken);
     if (delta.kind === "changes" && delta.deleted === 0) {
-      const { resources: answers, unread } = await fetchResources(session, url, delta.changed);
-      const resources = parseResources(answers);
+      const { resources, unread } = await readResources(session, url, delta.changed);
       if (!resources.some((resource) => resource.recurring && resource.events.length > 0)) {
         const stored = knownResources(options.known);
         const cancelled = resources.filter((resource) => resource.events.length === 0);
         return {
           full: false,
           upserts: eventsOf(resources, options.known),
-          deletions: cancelled.flatMap(({ href }) => stored.get(resourceKey(new URL(href)))?.remoteIds ?? []),
+          deletions: cancelled.flatMap(({ href }) => stored.get(remoteAddressKey(href))?.remoteIds ?? []),
           nextSyncState: { syncToken: unread > 0 ? cursor.syncToken : delta.syncToken, ctag: calendar.ctag },
         };
       }

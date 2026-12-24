@@ -74,6 +74,8 @@ export class FakeCalDavServer {
   syncTokensSupported = true;
   /** `false`: no answer names an ETag, neither a `getetag` property nor the header; `resource()` still tells it. */
   etagsSupported = true;
+  /** `true`: a multistatus percent-encodes the `@` of a resource's address, which it otherwise leaves as it is. */
+  escapesAtSigns = false;
   /** `true`: a calendar-query whose VEVENT comp-filter has no time-range answers an empty multistatus. */
   eventFilterNeedsTimeRange = false;
   /** Resource names a calendar-multiget answers nothing about, as a server that leaves a requested href out. */
@@ -181,7 +183,8 @@ export class FakeCalDavServer {
   }
 
   /** A member of a multistatus: the resource's own status when one is set, `props`, or 404 without them. */
-  private member(href: string, file: string, props: string | null): string {
+  private member(path: string, file: string, props: string | null): string {
+    const href = this.escapesAtSigns ? path.replaceAll("@", "%40") : path;
     const status = this.resourceStatuses.get(file) ?? (props === null ? 404 : null);
     if (status !== null) return statusResponse(href, `${status} ${STATUS_CODES[status] ?? ""}`);
     return okResponse(href, props ?? "");

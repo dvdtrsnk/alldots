@@ -69,8 +69,9 @@ export const veventsOf = (text: string): string[][] =>
 
 /** A CalDAV server whose calendar `work` holds the series, and the adapters that reach it. */
 export async function startCalDavSeries(
-  options: { vevents?: readonly string[][]; syncToken?: boolean; etags?: boolean } = {},
+  options: { vevents?: readonly string[][]; syncToken?: boolean; etags?: boolean; file?: string } = {},
 ) {
+  const file = options.file ?? "weekly.ics";
   const server = new FakeCalDavServer(LOGIN);
   if (options.syncToken === false) server.behaveLikePurelymail();
   server.etagsSupported = options.etags !== false;
@@ -79,10 +80,10 @@ export async function startCalDavSeries(
   server.addCalendar("work", { displayName: "Work", color: null, privileges: ["all"], components: ["VEVENT"] });
   /** The provider's change of the resource: the series first, then its overrides. */
   const put = (...vevents: readonly string[][]) =>
-    server.putResource("work", "weekly.ics", calendarResource(CALDAV_SERIES_ID, ...vevents));
+    server.putResource("work", file, calendarResource(CALDAV_SERIES_ID, ...vevents));
   put(...(options.vevents ?? [WEEKLY]));
   const stored = () => {
-    const resource = server.resource("work", "weekly.ics");
+    const resource = server.resource("work", file);
     if (resource === undefined) throw new Error("The server lost the series");
     return resource;
   };
@@ -124,7 +125,7 @@ export async function startCalDavSeries(
     /** The next pass fetches in full, and the server lists the resource there but leaves its content out from now on. */
     leaveOut: (): void => {
       server.expireSyncTokens("work");
-      server.unansweredResources.add("weekly.ics");
+      server.unansweredResources.add(file);
     },
     /** Runs `act` once, after the next read of one Event was answered and before the reader goes on. */
     afterNextRead: (act: () => Promise<unknown>): void => {

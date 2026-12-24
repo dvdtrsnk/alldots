@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createUser } from "../auth/usersStore.js";
 import {
@@ -26,7 +26,7 @@ import {
   CalDavServerInvalidError,
   CalDavServerUnreachableError,
 } from "../calendar/sync/adapters/caldav/caldavErrors.js";
-import { discoverCalendarHome } from "../calendar/sync/adapters/caldav/caldavClient.js";
+import { discoverCalendarHome, fetchResources } from "../calendar/sync/adapters/caldav/caldavClient.js";
 import { overrideRemoteId } from "../calendar/sync/adapters/caldav/caldavIcal.js";
 import {
   allowsWellKnownDelegation,
@@ -795,6 +795,36 @@ describe("CalDAV adapter against a fake server", () => {
 
         const read = changes.upserts.map((event) => event.remoteId);
         expect(read).toEqual(expect.arrayContaining([...uids, "lunch-uid", "standup-uid"]));
+      });
+
+      it("are handed over answer by answer, and a refused answer leaves no connection open", async () => {
+        const files = ["big-1.ics", "big-2.ics", "big-3.ics"];
+        for (const file of files) server.putResource("work", file, big(file, 4 * MIB));
+        const start = new URL(server.origin);
+        const calendar = new URL(server.calendarPath("work"), start);
+        const hrefs = files.map((file) => new URL(file, calendar));
+
+        await withCalDavSession(
+          LOGIN,
+          { signal: signal(), start, policy: LOOPBACK_LITERAL_POLICY },
+          async (session) => {
+            const read = await fetchResources(session, calendar, hrefs, ({ href }) => ({
+              file: href.pathname.split("/").pop(),
+              requests: server.requests.length,
+            }));
+
+            // The first request asks for all three and is refused.
+            expect(read).toEqual({
+              resources: [
+                { file: "big-1.ics", requests: 2 },
+                { file: "big-2.ics", requests: 2 },
+                { file: "big-3.ics", requests: 3 },
+              ],
+              unread: 0,
+            });
+            await vi.waitFor(async () => expect(await server.openConnections()).toBe(1));
+          },
+        );
       });
 
       it("are left out when one alone is, and the others are read and the cursor goes on", async () => {

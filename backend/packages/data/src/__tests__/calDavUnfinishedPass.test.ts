@@ -374,8 +374,12 @@ describe.each([{ place: "space" }, { place: "personal" }] as const)(
       expect(s.server.resource("work", "a-copy.ics")?.text).toBe(calendar);
     });
 
-    it("does not undo what is changed here while everything is read after an unfinished pass", async () => {
-      const s = await synced(place, { syncToken: false });
+    it.each([
+      { listed: "at the stored address", escapesAtSigns: false },
+      { listed: "with its address escaped differently", escapesAtSigns: true },
+    ])("does not undo what is changed here while everything is read, $listed", async ({ escapesAtSigns }) => {
+      const s = await synced(place, { syncToken: false, file: "weekly@example.test.ics" });
+      s.server.escapesAtSigns = escapesAtSigns;
       await claim(s);
       s.afterNextFetch(async () => {
         await s.trash(s.seriesId);

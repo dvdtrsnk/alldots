@@ -339,59 +339,70 @@ export interface CalendarResourceText {
   text: string;
 }
 
-export interface FetchedResources {
-  resources: CalendarResourceText[];
+export interface FetchedResources<T> {
+  /** What was read of each resource the server answered. */
+  resources: T[];
   /** How many requested resources got no answer: neither their text, nor that they are gone or over the response cap. */
   unread: number;
 }
 
-/** The server's answers for `hrefs`. One over the response cap is asked for again in halves, down to one resource. */
-async function multiget(
+/**
+ * The server's answers for `hrefs`, one after the other: an answer over the response cap is asked for again in halves,
+ * down to one resource. The next is requested only when the caller is done with the one before.
+ */
+async function* multiget(
   session: CalDavSession,
   calendar: URL,
   hrefs: readonly URL[],
-): Promise<{ responses: DavResponse[]; tooLarge: number }> {
+): AsyncGenerator<{ responses: DavResponse[]; tooLarge: number }> {
+  let answer: DavResponse[] | null = null;
   try {
     const responses = await calendarReport(session, calendar, "calendar-multiget", {
       "d:prop": { "d:getetag": {}, "c:calendar-data": {} },
       "d:href": hrefs.map((href) => href.pathname),
     });
-    return { responses: members(responses), tooLarge: 0 };
+    answer = members(responses);
   } catch (error) {
     if (!(error instanceof CalDavResponseTooLargeError)) throw error;
   }
-  if (hrefs.length === 1) return { responses: [], tooLarge: 1 };
-  const half = Math.ceil(hrefs.length / 2);
-  const first = await multiget(session, calendar, hrefs.slice(0, half));
-  const second = await multiget(session, calendar, hrefs.slice(half));
-  return {
-    responses: [...first.responses, ...second.responses],
-    tooLarge: first.tooLarge + second.tooLarge,
-  };
+  if (answer !== null) {
+    yield { responses: answer, tooLarge: 0 };
+  } else if (hrefs.length === 1) {
+    yield { responses: [], tooLarge: 1 };
+  } else {
+    const half = Math.ceil(hrefs.length / 2);
+    yield* multiget(session, calendar, hrefs.slice(0, half));
+    yield* multiget(session, calendar, hrefs.slice(half));
+  }
 }
 
 /**
- * The resources at `hrefs`, by calendar-multiget in batches. One gone meanwhile is left out, and so is one that alone is
- * over the response cap: like a resource that cannot be read, it does not keep the others from the sync.
+ * What `read` makes of the resources at `hrefs`, by calendar-multiget in batches. `read` gets the texts of one answer
+ * before the next is requested and must not keep them: only one answer, which the response cap bounds, is in memory. A
+ * resource gone meanwhile is left out, and so is one that alone is over the response cap: like a resource that cannot be
+ * read, it does not keep the others from the sync.
  */
-export async function fetchResources(
+export async function fetchResources<T>(
   session: CalDavSession,
   calendar: URL,
   hrefs: readonly URL[],
-): Promise<FetchedResources> {
-  const resources: CalendarResourceText[] = [];
+  read: (resource: CalendarResourceText) => T,
+): Promise<FetchedResources<T>> {
+  const resources: T[] = [];
   let gone = 0;
   let tooLarge = 0;
   for (let index = 0; index < hrefs.length; index += MULTIGET_BATCH) {
-    const answer = await multiget(session, calendar, hrefs.slice(index, index + MULTIGET_BATCH));
-    tooLarge += answer.tooLarge;
-    const base = baseOf(session, calendar);
-    for (const response of answer.responses) {
-      if (saysGone(response.status)) gone += 1;
-      if (!response.ok || response.href === undefined) continue;
-      const text = davText(response.props?.calendarData);
-      if (text === null) continue;
-      resources.push({ href: resolve(session, response.href, base), etag: davText(response.props?.getetag), text });
+    for await (const answer of multiget(session, calendar, hrefs.slice(index, index + MULTIGET_BATCH))) {
+      tooLarge += answer.tooLarge;
+      const base = baseOf(session, calendar);
+      for (const response of answer.responses) {
+        if (saysGone(response.status)) gone += 1;
+        if (!response.ok || response.href === undefined) continue;
+        const text = davText(response.props?.calendarData);
+        if (text === null) continue;
+        const href = resolve(session, response.href, base);
+        resources.push(read({ href, etag: davText(response.props?.getetag), text }));
+      }
     }
   }
   if (tooLarge > 0) logger.info({ tooLarge }, "CalDAV resources over the response cap left out of the calendar sync");
