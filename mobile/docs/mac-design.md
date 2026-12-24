@@ -130,7 +130,9 @@ the table cell the keyboard is in, a link, the selected segment and the primary 
 
 ### Motion
 
-`MacMetrics.animation` (ease out, 0.16 s) moves everything but what is named here. `MacMetrics.panelAnimation`
+`MacMetrics.animation` (ease out, 0.16 s) moves everything but what is named here. A few fades have a duration of
+their own: the chosen card of the inbox (0.12 s), the light on tasks that just came (0.5 s), the arrow of a swipe
+(0.15 s) and what shows under the pointer (0.1 to 0.12 s). `MacMetrics.panelAnimation`
 (spring, 0.22 s, no bounce) opens panels and the slid-in sidebar: a panel scales from 0.96 at its top edge while it fades in. Both are nil with
 Reduce Motion, and a panel then appears without scaling. Glass is not held at partial opacity: it loses its blur
 until the fade ends, so a fade is never longer than these. A task's mark springs when it is checked, the pages and
@@ -373,10 +375,11 @@ Semp's timeline decides "at the end" by the distance from `visibleRect.maxY` to 
 - Reduce Transparency: `macGlass` covers its glass with the opaque colour of its tint, because the system's own keeps
   a tinge of the colours under it. Nothing else replaces glass by hand.
 - Increase Contrast: the system outlines its controls. Every shape of `macGlass`, and inside it `raised`, `macCard` and
-  `macChip`, has a primary stroke of 1 at 40 %.
+  `macChip`, has a primary stroke of 1 at 40 %; it is 2 on a selected chip, which tells it from the others.
 - Show Borders: the system's buttons follow it by themselves.
 - Reduce Motion: `MacMetrics.animation` and `panelAnimation` are nil, and with them every slide. An animation with a
-  curve of its own asks for `accessibilityReduceMotion` itself; only a fade under the pointer does not have to.
+  curve of its own asks for `accessibilityReduceMotion` itself; only a short fade under the pointer or of the arrow of a
+  swipe does not have to.
 - A selection is never shown by colour alone: rows have a fill and the `.isSelected` trait, segments the
   system's shape and trait.
 - A control that shows on hover has a second way: a menu, a key or an accessibility action.

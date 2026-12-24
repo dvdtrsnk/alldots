@@ -84,12 +84,12 @@ private extension SempMarkdownText {
         style.tabStops = [NSTextTab(textAlignment: .left, location: start + step)]
         let line = NSMutableAttributedString(string: mark(marker, level: level) + "\t", attributes: [
             .font: NSFont.monospacedDigitSystemFont(ofSize: marker.isToDo ? size * 1.25 : size, weight: .regular),
-            .foregroundColor: marker == .bullet ? MacColors.text : .secondaryLabelColor
+            .foregroundColor: marker == .bullet ? MacColors.text : MacColors.secondaryText
         ])
         let content = inline(text.replacingOccurrences(of: "\n", with: "\u{2028}"))
         if marker == .toDo(isDone: true) {
             let all = NSRange(location: 0, length: content.length)
-            content.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor, range: all)
+            content.addAttribute(.foregroundColor, value: MacColors.secondaryText, range: all)
         }
         line.append(content)
         paragraph(line, style)

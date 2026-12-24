@@ -17,15 +17,16 @@ final class TaskListScroll {
 }
 
 /// Keeps the pointer from a row while the list moves. Every step of a scroll looks for the pointer in each row that is
-/// drawn, those under the bars too, which would make frames late. A drag keeps the rows it can be let go on.
+/// drawn, those under the bars too, which would make frames late. A drag over the list keeps the rows it can be let go
+/// on.
 struct TaskRowRestsInScroll: ViewModifier {
 
     // MARK: - Dependencies
     let scroll: TaskListScroll
-    let drag: TaskDragSession
+    let isDragOver: Bool
 
     // MARK: - Body
     func body(content: Content) -> some View {
-        content.allowsHitTesting(!scroll.isMoving || !drag.ids.isEmpty)
+        content.allowsHitTesting(!scroll.isMoving || isDragOver)
     }
 }

@@ -56,7 +56,7 @@ extension TasksPage {
                 switch entry {
                 case .header(let group): header(group)
                 case .row(let row, let kind):
-                    rowView(row, in: kind).modifier(TaskRowRestsInScroll(scroll: moves, drag: drag))
+                    rowView(row, in: kind).modifier(TaskRowRestsInScroll(scroll: moves, isDragOver: drag.isOver))
                 }
             }
         }
