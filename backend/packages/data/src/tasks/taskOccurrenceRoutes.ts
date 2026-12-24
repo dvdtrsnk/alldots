@@ -13,6 +13,7 @@ import type { ItemRow } from "../types.js";
 import { carriedAssignees } from "./carriedAssignees.js";
 import { occurrenceDatesInRange } from "./nextDueDate.js";
 import { projectTaskOccurrences } from "./projectTaskOccurrences.js";
+import { lockStoredDaysBeforeAdvance } from "./taskOccurrenceFollow.js";
 import { isCalendarDate } from "./taskRecurrenceOwner.js";
 import {
   findSeriesOccurrence,
@@ -90,7 +91,8 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
  * `POST /api/tasks/series/:seriesId/occurrences/:date`: stores one occurrence as an item, or writes the item
  * already standing for it. Never writes the template or another occurrence.
  *
- * Locks the existing item, then `task_recurrence` `FOR UPDATE` (items before `task_recurrence`). Unknown,
+ * Locks the existing item, then `task_recurrence` `FOR UPDATE` (items before `task_recurrence`); in a space a body that
+ * closes the series' current occurrence locks the stored occurrences the advance needs in between. Unknown,
  * turned-off and foreign series are not found alike; a date the projection does not show for the series (off the
  * rule, skipped, passed by a moved occurrence) is 400 on `occurrenceDate`.
  *
@@ -113,6 +115,7 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
       const tasks = await getDatabaseByModuleId(client, TASKS_MODULE_ID);
       if (!tasks) throw new NotFoundError(`Series ${seriesId} not found`);
       const stored = await lockOccurrence(client, tasks.id, seriesId, occurrenceDate);
+      if (stored) await lockStoredDaysBeforeAdvance(client, stored, propertiesPatch);
       const series = await getTaskRecurrenceBySeriesId(client, seriesId, true);
       if (!series || !series.active) throw new NotFoundError(`Series ${seriesId} not found`);
       if (series.anchorDate === null || series.template === null) {

@@ -5,14 +5,12 @@ import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { ItemRow } from "../types.js";
 import type { PoolClient } from "pg";
 import { advanceTaskRecurrenceWithClient } from "./advanceTaskRecurrenceWithClient.js";
+import { ADVANCING_STATUSES, lockStoredDaysBeforeAdvance } from "./taskOccurrenceFollow.js";
 import {
   getTaskRecurrenceBySeriesId,
   updateTaskRecurrenceTemplate,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
-
-/** `wontDo` skips one occurrence; it never ends the series. */
-const ADVANCING_STATUSES: readonly unknown[] = ["done", "wontDo"];
 
 /**
  * A user's or agent's write to a recurring task's current occurrence changes these for the whole series, as editing
@@ -23,11 +21,13 @@ const TEMPLATE_KEYS = ["name", "timeFrom", "timeTo", "notifications", "alarm", "
 
 /**
  * Setting a recurring occurrence to `done` or `wontDo` advances its series in the same transaction. The choke
- * point already locked the item; the advance locks the series row after it. Only the current occurrence
- * advances, so repeated or older transitions create nothing and no date gets a second occurrence.
+ * point already locked the item; the advance locks the series row after it, in a space behind the stored occurrences it
+ * needs. Only the current occurrence advances, so repeated or older transitions create nothing and no date gets a second
+ * occurrence.
  *
  * Before that, a non-system write naming a template key on the current occurrence of an active series copies the
- * occurrence's stored values of those keys into the series template (`TEMPLATE_KEYS`).
+ * occurrence's stored values of those keys into the series template (`TEMPLATE_KEYS`). That locks the series row, so
+ * the stored occurrences the advance needs are locked before it.
  */
 export const taskRecurrenceItemUpdateHook: ItemUpdateHook = async ({
   client,
@@ -38,6 +38,7 @@ export const taskRecurrenceItemUpdateHook: ItemUpdateHook = async ({
 }) => {
   if (database.ownerModuleId !== TASKS_MODULE_ID) return;
   if (writer.writerKind !== "system" && TEMPLATE_KEYS.some((key) => Object.hasOwn(propertiesPatch, key))) {
+    await lockStoredDaysBeforeAdvance(client, item, propertiesPatch);
     await copyCurrentOccurrenceToTemplate(client, item);
   }
   if (!ADVANCING_STATUSES.includes(propertiesPatch.status)) return;
