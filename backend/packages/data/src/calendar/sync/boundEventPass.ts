@@ -215,10 +215,10 @@ export async function tellLeftCancellations(
  * spaces with no transaction open, then each match is written in one transaction of the member's tenant, which reads
  * the membership `FOR SHARE` and writes nothing for one that is no longer active. A paired event has a binding of the
  * member for the calendar (`attendee` when the account is an attendee of an event someone else organizes, `observer`
- * otherwise) and its remote state, and is no personal Event; an override of it is a state of the series' occurrence
- * item of the same `recurrenceId`, or a new exception when there is none. The states the event and its overrides still
- * have from a binding that ended are replaced; that of a new exception names the member's own tenant until the change
- * that creates it, so a pass that ends before it leaves the exception to the next one.
+ * otherwise) and its remote state, and is no personal Event. The states the event and its overrides still have from a
+ * binding that ended are replaced; that of an override names the member's own tenant, held back, until the change that
+ * applies it, so a pass that ends before it leaves the exception to the next one. Beside the member's own source it is
+ * not held back, and names an item at once when the source's copy or a trash that waits tells which.
  *
  * A binding has one remote master. An event whose UID the pass's deletion of a bound event frees takes over that one's
  * binding (`replaceMaster`); any other event of a binding that has a master already stays a personal Event.
@@ -270,14 +270,12 @@ export async function pairRemoteEvents(
     for (const row of outcome.stored) pass.knownBoundStates.add(boundStateKey(row));
     paired.add(candidate.event);
     for (const override of candidate.overrides) paired.add(override);
-    const withItem = new Set(
-      outcome.stored.filter((row) => row.spaceTenantId === match.spaceId).map((row) => row.remoteId),
-    );
     for (const override of overrides) {
-      if (override.fields.recurrenceId === null || withItem.has(override.remoteId)) continue;
+      const state = outcome.stored.find((row) => row.remoteId === override.remoteId);
+      if (state === undefined || state.spaceTenantId === match.spaceId) continue;
       pass.boundOperations.push({
         target: candidate.target,
-        change: { kind: "create", live: outcome.paired, event: override },
+        change: { kind: "create", live: outcome.paired, event: override, isHeld: isHeldBack(state) },
       });
     }
   }
@@ -320,10 +318,10 @@ function newState(
   };
 }
 
-/** The member's own tenant, which a pass runs in. */
+/** The member's own tenant, in whose scope the bound states are written. */
 export function ownTenantId(): string {
   const scope = currentTenantScope();
-  if (scope?.kind !== "tenant") throw new Error("A calendar sync pass runs in the scope of a tenant");
+  if (scope?.kind !== "tenant") throw new Error("Bound states are written in the scope of a tenant");
   return scope.tenantId;
 }
 
@@ -476,7 +474,7 @@ async function pairOne(
         occurrenceId === undefined
           ? newState(target.calendarItemId, override, ownTenant, match.eventId)
           : newState(target.calendarItemId, override, match.spaceId, occurrenceId);
-      // The same pass decides about it; one that stops before leaves it to the next pass, which offers it by its mark.
+      // Held from the start: the copy can become the source before this pass applies it, or before the next one does.
       if (beside === null) state.baseSnapshot = heldBackSnapshot(state.baseSnapshot);
       if (former !== undefined) {
         state.baseSnapshot = withPairedCopy(state.baseSnapshot, pairedWithException(former));

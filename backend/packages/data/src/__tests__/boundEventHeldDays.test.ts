@@ -1029,6 +1029,36 @@ describe("a day changed in a copy before the copy followed the space", () => {
   );
 
   it.each([
+    { item: "opened", shown: "10:00 Dentist" },
+    { item: "renamed", shown: "09:00 Retro" },
+    { item: "exception", shown: "08:00 Weekly" },
+  ] as const)(
+    "meets the day of the space when the copy becomes the source while the pass pairs it: $item",
+    async ({ item, shown }) => {
+      const f = await changedCopy(item, "the pass");
+      HOOKS.beforeCreate = () => runDetachedAsSystem("test", f.takeOver);
+      await f.pair();
+
+      expect(await f.shown()).toEqual([shown]);
+      expect(await worlds.exceptionStates(f.world.b)).toEqual([
+        { remoteId: `copy-${DAY}`, spaceEventId: f.itemId, own: false, held: false },
+      ]);
+      if (item !== "opened") await f.isUntouched();
+    },
+  );
+
+  it("makes no item of a day the space trashed", async () => {
+    const f = await changedCopy("opened", "the pass");
+    const { a, b, owner } = f.world;
+    await worlds.trash(f.world, owner, f.itemId);
+    expect(await worlds.push(f.world, a, f.itemId)).toMatchObject({ kind: "sent" });
+    await f.pair();
+
+    expect(await f.shown()).toEqual([]);
+    expect(await worlds.exceptionStates(b)).toEqual(f.states);
+  });
+
+  it.each([
     { what: "both calendars have", inSource: true, stops: false },
     { what: "somebody only opened", inSource: false, stops: false },
     { what: "somebody only opened, after a pass that stopped", inSource: false, stops: true },
