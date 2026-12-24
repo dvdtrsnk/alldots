@@ -346,6 +346,39 @@ public enum TasksAction: Equatable, Sendable {
 public enum TasksEffect: Equatable, Sendable {
 
     case openDetails(taskId: String)
+    /// A new task whose details are not to open was stored.
+    case added
+    /// A new task that was not stored, for the person to send again.
+    case addRefused(RefusedTask)
+}
+
+/// What a new task held that was not stored.
+public struct RefusedTask: Equatable, Sendable {
+
+    // MARK: - Values
+    public var title: String
+    public var notes: String
+    public var date: String?
+    public var timeFrom: String?
+    public var projectId: String?
+    public var flagged: Bool
+
+    // MARK: - Init
+    public init(
+        title: String,
+        notes: String = "",
+        date: String? = nil,
+        timeFrom: String? = nil,
+        projectId: String? = nil,
+        flagged: Bool = false
+    ) {
+        self.title = title
+        self.notes = notes
+        self.date = date
+        self.timeFrom = timeFrom
+        self.projectId = projectId
+        self.flagged = flagged
+    }
 }
 
 public typealias TasksScreenModel = ScreenModel<TasksState, TasksAction, TasksEffect>

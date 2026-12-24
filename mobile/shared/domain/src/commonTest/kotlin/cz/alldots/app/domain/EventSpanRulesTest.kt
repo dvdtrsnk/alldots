@@ -24,10 +24,28 @@ class EventSpanRulesTest {
         assertEquals(event.copy(timeTo = "01:30", endDate = "2026-10-17"), end(event, "2026-10-17", "01:30"))
         assertEquals(event.copy(timeTo = "24:00"), end(event, "2026-10-17", "00:00"))
         assertEquals(event.copy(timeTo = "19:05"), end(event, "2026-10-16", "18:00"))
+        val party = event.copy(timeTo = "01:30", endDate = "2026-10-17")
+        assertEquals(party.copy(endDate = "2026-10-18"), end(party, "2026-10-18", null), "Keeps its time")
+        assertEquals(event.copy(timeTo = "19:05"), end(party, "2026-10-16", null), "Its time is before the start")
         val allDay = Schedule("2026-10-16", null, null)
         assertEquals(allDay.copy(endDate = "2026-10-18"), end(allDay, "2026-10-18", null))
         assertEquals(allDay, end(allDay, "2026-10-01", null))
         assertEquals(allDay, end(allDay, "someday", null))
+    }
+
+    @Test fun `an end typed as a time is the first such time after the start`() {
+        val evening = Schedule("2026-12-22", "19:00", "20:00")
+        val night = Schedule("2026-12-22", "19:00", "01:30", "2026-12-23")
+        assertEquals(evening.copy(timeTo = "21:00"), EventSpanRules.withEndTime(evening, "21:00"))
+        assertEquals(night, EventSpanRules.withEndTime(evening, "01:30"))
+        assertEquals(evening.copy(timeTo = "24:00"), EventSpanRules.withEndTime(evening, "00:00"))
+        assertEquals(evening.copy(timeTo = "23:00"), EventSpanRules.withEndTime(night, "23:00"))
+        assertEquals(night, EventSpanRules.withEndTime(evening.copy(timeTo = null), "01:30"))
+        assertEquals(evening, EventSpanRules.withEndTime(evening, "19:00"))
+        val trip = Schedule("2026-12-22", "10:00", "12:00", "2026-12-24")
+        assertEquals(trip.copy(timeTo = "09:00"), EventSpanRules.withEndTime(trip, "09:00"), "Keeps its last day")
+        val allDay = Schedule("2026-12-22", null, null)
+        assertEquals(allDay, EventSpanRules.withEndTime(allDay, "09:00"))
     }
 
     private fun end(schedule: Schedule, date: String, time: String?): Schedule =

@@ -364,7 +364,10 @@ class TasksViewModel internal constructor(
             publishSaving()
             ensureActive()
             when (result) {
-                is RepositoryResult.Failure -> update { it.copy(notice = result.kind) }
+                is RepositoryResult.Failure -> {
+                    update { it.copy(notice = result.kind) }
+                    emit(TasksEffect.AddRefused(action))
+                }
                 is RepositoryResult.Content -> {
                     val created = result.value
                     dependencies.undo.record(
@@ -373,7 +376,7 @@ class TasksViewModel internal constructor(
                         redo = itemUndo.restore(created.id),
                     )
                     load(Load.QUIET)
-                    if (action.openDetails) emit(TasksEffect.OpenDetails(created.id))
+                    emit(if (action.openDetails) TasksEffect.OpenDetails(created.id) else TasksEffect.Added)
                 }
             }
         }

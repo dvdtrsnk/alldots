@@ -96,8 +96,11 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var travelMinutes: Int?
     /// The link of an event.
     public var url: String
-    /// A change is on its way; without a connection only until the device has queued it.
+    /// Something the person did in the details is being written; without a connection only until the device has queued
+    /// it.
     public var saving: Bool
+    /// Why the repeat of a closed occurrence of a repeating task cannot be changed here; `nil` when it can.
+    public var repeatLock: RepeatLock?
 
     public init(
         phase: ItemDetailsPhase = .loading,
@@ -147,7 +150,8 @@ public struct ItemDetailsState: Equatable, Sendable {
         alertMinutes: Int? = nil,
         travelMinutes: Int? = nil,
         url: String = "",
-        saving: Bool = false
+        saving: Bool = false,
+        repeatLock: RepeatLock? = nil
     ) {
         self.phase = phase
         self.kind = kind
@@ -194,10 +198,18 @@ public struct ItemDetailsState: Equatable, Sendable {
         self.travelMinutes = travelMinutes
         self.url = url
         self.saving = saving
+        self.repeatLock = repeatLock
         self.parent = parent
         self.canHaveSubtasks = canHaveSubtasks
         self.subtasks = subtasks
     }
+}
+
+/// Why the repeat of an occurrence of a repeating task cannot be changed from its details: it is history, and its
+/// series is changed from the open occurrence.
+public enum RepeatLock: Equatable, Sendable, CaseIterable {
+
+    case done, skipped, missed
 }
 
 /// A task below the one the details show, `depth` levels under its direct subtasks. `date` is `yyyy-MM-dd`.
@@ -318,8 +330,9 @@ public enum ItemDetailsAction: Equatable, Sendable {
     /// A new start of an event on `date`, at `time` unless it is `nil`; the event lasts as long as it did, past
     /// midnight and over days too.
     case setStart(date: String, time: String?)
-    /// A new end of an event on `date`, at `time` unless it is `nil`; it stays after the start.
-    case setEnd(date: String, time: String?)
+    /// A new end of an event on `date`, at `time` unless it is `nil`; it stays after the start. Without a `date` it is
+    /// the first such time after the start, or on the last day of an event of a day or longer.
+    case setEnd(date: String?, time: String?)
     /// Minutes before its start an event alerts; `nil` is no alert.
     case setAlert(Int?)
     /// Minutes of travel before an event; `nil` is none.

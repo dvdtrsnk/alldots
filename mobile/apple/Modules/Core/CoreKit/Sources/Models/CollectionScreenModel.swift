@@ -1,22 +1,5 @@
 import Foundation
 
-/// Which collection a screen shows: a database, named by its canonical key (or, for a database a person created, by
-/// its id), and the items of it that belong. Projects, People, Companies, Events and Files are one screen over
-/// different targets.
-public enum CollectionTarget: Equatable, Sendable, Hashable, Codable {
-
-    /// Every item of the database. `ownerModuleId` is the module that owns it when the caller knows it without reading
-    /// the schema, as the overview row that opens a database by its id does: it tells the screen which app module's
-    /// switch it leaves for even when the app module is switched off before the schema read answers.
-    case whole(databaseKey: String?, databaseId: String?, ownerModuleId: String? = nil)
-    /// The items whose relation `relationKey` holds the item `itemId` (the files of a project). For a project,
-    /// `includeSubprojects` adds the items of the projects below it; it is set only when `itemId` is a project.
-    case ofItem(databaseKey: String, relationKey: String, itemId: String, includeSubprojects: Bool = false)
-    /// The items a filter selects, such as the filter of an item's related collection. `subtreeOf` is the project
-    /// whose subprojects' items the filter holds too, when it is such a related collection of a project.
-    case matching(databaseKey: String?, databaseId: String?, filterJson: String, subtreeOf: String? = nil)
-}
-
 public enum CollectionPhase: Equatable, Sendable {
 
     case loading, content, empty, error
@@ -243,6 +226,9 @@ public struct CollectionState: Equatable, Sendable {
     /// True while the list is sectioned by the values of its database's section property (a project's tags) and a
     /// row can be moved between those sections with `.moveToSection`.
     public var sectionsMovable: Bool
+    /// The property whose values the sections or the columns of a board are, when moving an item to another one writes
+    /// it.
+    public var sectionPropertyKey: String?
     public var activeFilterCount: Int
     public var hasMore: Bool
     public var loadingMore: Bool
@@ -250,12 +236,18 @@ public struct CollectionState: Equatable, Sendable {
     public var canCreate: Bool
     public var canUpload: Bool
     public var creating: Bool
+    /// A change of the items or the sections is being written or waits to be.
+    public var saving: Bool
     public var writeFailure: Failed?
+    public var uploadFailure: Failed?
     /// What the whole Projects database, whose projects nest, keeps besides its sections: the "Move under..." choice
     /// and the last refused move. The nested rows are in each section's `tree`.
     public var tree: ProjectTreeView?
     /// The collection as a table, once the screen asked for one with `.table(.show)`.
     public var table: CollectionTable?
+    /// The offer to close the active projects below one that was set to done or archived from the table, until it is
+    /// answered with `.table(.subprojects(_))`.
+    public var closeOffer: CloseOffer?
 
     public init(
         phase: CollectionPhase = .loading,
@@ -272,6 +264,7 @@ public struct CollectionState: Equatable, Sendable {
         sections: [CollectionSection] = [],
         filterSheet: FilterSheet? = nil,
         sectionsMovable: Bool = false,
+        sectionPropertyKey: String? = nil,
         activeFilterCount: Int = 0,
         hasMore: Bool = false,
         loadingMore: Bool = false,
@@ -279,9 +272,12 @@ public struct CollectionState: Equatable, Sendable {
         canCreate: Bool = false,
         canUpload: Bool = false,
         creating: Bool = false,
+        saving: Bool = false,
         writeFailure: Failed? = nil,
+        uploadFailure: Failed? = nil,
         tree: ProjectTreeView? = nil,
-        table: CollectionTable? = nil
+        table: CollectionTable? = nil,
+        closeOffer: CloseOffer? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -297,6 +293,7 @@ public struct CollectionState: Equatable, Sendable {
         self.sections = sections
         self.filterSheet = filterSheet
         self.sectionsMovable = sectionsMovable
+        self.sectionPropertyKey = sectionPropertyKey
         self.activeFilterCount = activeFilterCount
         self.hasMore = hasMore
         self.loadingMore = loadingMore
@@ -304,9 +301,12 @@ public struct CollectionState: Equatable, Sendable {
         self.canCreate = canCreate
         self.canUpload = canUpload
         self.creating = creating
+        self.saving = saving
         self.writeFailure = writeFailure
+        self.uploadFailure = uploadFailure
         self.tree = tree
         self.table = table
+        self.closeOffer = closeOffer
     }
 }
 
@@ -374,6 +374,8 @@ public enum CollectionAction: Equatable, Sendable {
 public enum CollectionEffect: Equatable, Sendable {
 
     case openItem(itemId: String, databaseKey: String?)
+    /// The new item last asked for was not stored; the state says why in its write failure.
+    case createRefused
     /// The collection's app module was switched off: the screen leaves the stack on its own.
     case close
 }

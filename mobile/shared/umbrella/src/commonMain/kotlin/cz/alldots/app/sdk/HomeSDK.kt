@@ -200,6 +200,7 @@ class HomeSDK(
                 auth.api.switchedOffAppModules,
                 work.details,
                 undo,
+                auth.api.appModulesLoaded,
             ),
         )
 

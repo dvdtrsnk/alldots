@@ -223,6 +223,25 @@ class CollectionSectionsTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `the state names the property a section is a value of and none for other sections`() =
+        runTest(dispatcher) {
+            val vm = open(tagged("p1", "Alpha", "a"))
+            assertEquals("tags", vm.state.value.sectionPropertyKey)
+            vm.onAction(CollectionAction.SelectLayout(CollectionLayout.BOARD))
+            runCurrent()
+            assertEquals("status", vm.state.value.sectionPropertyKey)
+            vm.close()
+
+            val plain = open(tagged("p1", "Alpha", "a"), schema = testSchema)
+            plain.onAction(CollectionAction.SelectSort(SortAxis.TITLE))
+            runCurrent()
+            assertNull(plain.state.value.sectionPropertyKey)
+            plain.onAction(CollectionAction.SelectSort(SortAxis.GROUP))
+            runCurrent()
+            assertEquals("status", plain.state.value.sectionPropertyKey)
+            plain.close()
+        }
+
     @Test fun `a database without the declaration is sectioned as before and reads no facet`() = runTest(dispatcher) {
         val vm = open(tagged("p1", "Alpha", "a"), schema = testSchema)
         assertTrue(vm.state.value.sections.none { it.kind == SectionKind.UNSORTED })

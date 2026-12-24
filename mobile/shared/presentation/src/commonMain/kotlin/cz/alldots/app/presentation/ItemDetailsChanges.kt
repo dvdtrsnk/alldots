@@ -106,7 +106,7 @@ internal object ItemDetailsChanges {
             is ItemDetailsAction.SetStart ->
                 EventSpanRules.withStart(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
             is ItemDetailsAction.SetEnd ->
-                EventSpanRules.withEnd(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
+                withEnd(current, action.date, action.time).takeIf { item.kind == ItemKind.EVENT }
             ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
             is ItemDetailsAction.SearchProjects,
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -125,6 +125,13 @@ internal object ItemDetailsChanges {
         }
         return next?.takeIf { it != current }?.let { ItemChange.Reschedule(it) }
     }
+
+    private fun withEnd(current: Schedule, date: String?, time: String?): Schedule? =
+        if (date != null) {
+            EventSpanRules.withEnd(current, date, time)
+        } else {
+            time?.let { EventSpanRules.withEndTime(current, it) }
+        }
 
     /** A series ends no earlier than the occurrence shown, which would otherwise be gone. */
     private fun seriesEnd(item: WorkItem, date: String?): ItemChange? {

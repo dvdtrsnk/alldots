@@ -14,16 +14,16 @@ struct RepeatRuleEditorPage: View {
 
     // MARK: - State
     @State private var draft: RepeatRule
-    @State private var ending: Ending
+    @State private var ending: RepeatEnding
     @State private var pickedDates: Set<DateComponents>
 
     init(state: ItemDetailsState, send: @escaping (ItemDetailsAction) -> Void, done: @escaping () -> Void) {
         self.state = state
         self.send = send
         self.done = done
-        let rule = RepeatRuleDraft.initialRule(state)
+        let rule = RepeatRule.initial(state.repeats, rule: state.repeatRule, day: state.date ?? IsoDay.today())
         _draft = State(initialValue: rule)
-        _ending = State(initialValue: rule.until != nil ? .onDate : rule.count != nil ? .afterCount : .never)
+        _ending = State(initialValue: rule.ending)
         _pickedDates = State(initialValue: Set(rule.dates.compactMap(RepeatRuleDraft.components)))
     }
 
@@ -40,7 +40,7 @@ struct RepeatRuleEditorPage: View {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier(TasksIdentifiers.repeatBasis)
                 Picker(selection: frequency) {
-                    ForEach(frequencies, id: \.self) { option in
+                    ForEach(draft.frequencies, id: \.self) { option in
                         Text(RepeatRuleDraft.frequencyTitle(option)).tag(option)
                     }
                 } label: {
@@ -48,7 +48,7 @@ struct RepeatRuleEditorPage: View {
                 }
                 .accessibilityIdentifier(TasksIdentifiers.repeatFrequency)
                 if draft.frequency != .dates {
-                    Stepper(value: $draft.interval, in: 1...maxInterval) {
+                    Stepper(value: $draft.interval, in: 1...draft.maxInterval) {
                         let every = RepeatRule(frequency: draft.frequency, interval: draft.interval)
                         Text(RepeatRuleFormatting.interval(every))
                     }
@@ -60,7 +60,7 @@ struct RepeatRuleEditorPage: View {
                 }
             }
             if !draft.afterCompletion { patternSection }
-            if allowsSkippingWeekends {
+            if draft.allowsSkippingWeekends {
                 Section {
                     Toggle(isOn: $draft.skipWeekends) {
                         Text("repeat.editor.skipWeekends", bundle: .module)
@@ -84,7 +84,7 @@ struct RepeatRuleEditorPage: View {
                 } label: {
                     Text("repeat.editor.save", bundle: .module)
                 }
-                .disabled(!isValid)
+                .disabled(!normalized.isValid)
                 .accessibilityIdentifier(TasksIdentifiers.repeatSave)
             }
         }
@@ -162,9 +162,9 @@ struct RepeatRuleEditorPage: View {
     private var endSection: some View {
         Section {
             Picker(selection: endingBinding) {
-                Text("repeat.editor.end.never", bundle: .module).tag(Ending.never)
-                Text("repeat.editor.end.onDate", bundle: .module).tag(Ending.onDate)
-                Text("repeat.editor.end.afterCount", bundle: .module).tag(Ending.afterCount)
+                Text("repeat.editor.end.never", bundle: .module).tag(RepeatEnding.never)
+                Text("repeat.editor.end.onDate", bundle: .module).tag(RepeatEnding.onDate)
+                Text("repeat.editor.end.afterCount", bundle: .module).tag(RepeatEnding.afterCount)
             } label: {
                 Text("repeat.editor.end", bundle: .module)
             }
@@ -188,7 +188,7 @@ struct RepeatRuleEditorPage: View {
 
     private var previewSection: some View {
         Section {
-            ForEach(preview, id: \.self) { day in
+            ForEach(normalized.preview(from: start), id: \.self) { day in
                 Text(WorkFormatting.longDayLabel(day, today: today))
                     .foregroundStyle(Theme.Colors.secondaryText)
             }
@@ -268,55 +268,25 @@ struct RepeatRuleEditorPage: View {
 // MARK: - Private
 private extension RepeatRuleEditorPage {
 
-    typealias Ending = RepeatRuleDraft.Ending
-
     var today: String { IsoDay.today() }
     var start: String { state.date ?? today }
     var startDate: Date { IsoDay.date(from: start) ?? .now }
 
-    var frequencies: [RepeatRule.Frequency] {
-        draft.afterCompletion ? [.daily, .weekly, .monthly, .yearly] : RepeatRule.Frequency.allCases
-    }
-
-    var maxInterval: Int {
-        switch draft.frequency {
-        case .daily, .dates: 365
-        case .weekly: 52
-        case .monthly: 24
-        case .yearly: 10
-        }
-    }
-
-    var allowsSkippingWeekends: Bool { RepeatRuleDraft.allowsSkippingWeekends(draft) }
-
     /// The draft as it is saved.
     var normalized: RepeatRule {
-        RepeatRuleDraft.normalized(draft, ending: ending, pickedDates: pickedDates, start: start)
+        draft.normalized(ending: ending, dates: pickedDates.compactMap(RepeatRuleDraft.day), day: start)
     }
-
-    var isValid: Bool {
-        let rule = normalized
-        switch rule.frequency {
-        case .weekly where !rule.afterCompletion: return !rule.weekdays.isEmpty
-        case .monthly where !rule.afterCompletion && rule.monthPattern == .days: return !rule.monthDays.isEmpty
-        case .dates: return !rule.dates.isEmpty
-        default: return true
-        }
-    }
-
-    var preview: [String] { isValid ? RepeatRulePreview.days(normalized, from: start) : [] }
 
     // MARK: - Bindings
     var afterCompletion: Binding<Bool> {
         Binding(get: { draft.afterCompletion }, set: { value in
-            draft = RepeatRuleDraft.settingBasis(draft, afterCompletion: value, date: state.date)
+            draft = draft.withBasis(afterCompletion: value, day: start)
         })
     }
 
     var frequency: Binding<RepeatRule.Frequency> {
         Binding(get: { draft.frequency }, set: { value in
-            draft = RepeatRuleDraft.switched(draft, to: value, date: state.date)
-            draft.interval = min(draft.interval, maxInterval)
+            draft = draft.switched(to: value, day: start)
         })
     }
 
@@ -343,7 +313,7 @@ private extension RepeatRuleEditorPage {
         })
     }
 
-    var endingBinding: Binding<Ending> {
+    var endingBinding: Binding<RepeatEnding> {
         Binding(get: { ending }, set: { value in
             ending = value
             if value == .onDate, draft.until == nil {
@@ -365,5 +335,5 @@ private extension RepeatRuleEditorPage {
         Binding(get: { draft.count ?? 1 }, set: { draft.count = $0 })
     }
 
-    func daysInMonth(_ month: Int) -> Int { RepeatRuleDraft.daysInMonth(month) }
+    func daysInMonth(_ month: Int) -> Int { RepeatRule.daysInMonth(month) }
 }

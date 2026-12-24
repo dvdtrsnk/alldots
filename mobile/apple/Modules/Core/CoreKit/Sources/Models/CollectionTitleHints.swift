@@ -43,7 +43,7 @@ public enum CollectionTitleHints {
         switch target {
         case .whole(let databaseKey, let databaseId, _): [databaseKey, databaseId].compactMap { $0 }
         case .ofItem(let databaseKey, _, _, _): [databaseKey]
-        case .matching(let databaseKey, let databaseId, _, _): [databaseKey, databaseId].compactMap { $0 }
+        case .matching(let databaseKey, let databaseId, _, _, _): [databaseKey, databaseId].compactMap { $0 }
         }
     }
 }

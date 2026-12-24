@@ -22,7 +22,7 @@ import kotlinx.coroutines.sync.withLock
  * was read before. An answer shows at once and stays shown until a read returns it, because the provider applies it
  * later. Invitees added or removed show at once, until the first read that starts after the server took the change
  * replaces them with what it holds. Answers and changes are sent one after another, and one the server refuses is
- * withdrawn and reported to [failed]. [changed] runs whenever what [shown] or [saving] returns may have changed.
+ * withdrawn and reported to [failed]. [changed] runs whenever [shown] or [saving] may have changed.
  */
 internal class EventAttendanceFlow(
     private val repository: EventAttendanceRepository,
@@ -36,9 +36,10 @@ internal class EventAttendanceFlow(
     private val pending = mutableListOf<InviteeChange>()
     private var job: Job? = null
     private val answers = Mutex()
+    private var pendingWrites = 0
 
-    /** The answers and changes the server has not answered yet. */
-    private var unanswered = 0
+    /** Whether an answer or a change of the invitees is being sent. */
+    val saving: Boolean get() = pendingWrites > 0
 
     /** The attendance as the sheet shows it; `null` until read and for an event without attendees it cannot invite to. */
     val shown: ItemAttendance?
@@ -46,9 +47,6 @@ internal class EventAttendanceFlow(
             ?.let { read -> pending.fold(read) { shown, change -> shown.changed(change.add, change.remove) } }
             ?.takeIf { it.attendees.isNotEmpty() || it.canInvite }
             ?.toItemAttendance(sent)
-
-    /** Whether an answer or a change of the invitees is on its way. */
-    val saving: Boolean get() = unanswered > 0
 
     /** The answer sent that no read has returned yet. */
     val sentReply: AttendanceReply? get() = sent?.toReply()
@@ -93,23 +91,9 @@ internal class EventAttendanceFlow(
         val current = attendance?.takeIf { it.allows(add, remove) } ?: return
         val change = InviteeChange(add, remove)
         pending += change
-        unanswered += 1
-        changed()
         val occurrence = onlyOccurrence && current.recurring && !current.invitesByMail
-        scope.launch {
-            answers.withLock {
-                val result = guarded { repository.changeInvitees(eventId(), add, remove, occurrence, mailboxId) }
-                ensureActive()
-                unanswered -= 1
-                when (result) {
-                    is RepositoryResult.Content -> {
-                        change.accepted = true
-                        changed()
-                    }
-                    is RepositoryResult.Failure -> refused(change, result.kind)
-                    null -> refused(change, FailureKind.UNAVAILABLE)
-                }
-            }
+        send({ repository.changeInvitees(eventId(), add, remove, occurrence, mailboxId) }) { refusal ->
+            if (refusal == null) change.accepted = true else pending.remove(change)
         }
     }
 
@@ -119,32 +103,33 @@ internal class EventAttendanceFlow(
         if (!current.canRespond) return
         val answer = reply.toAnswer()
         sent = answer
-        unanswered += 1
-        changed()
-        scope.launch {
-            answers.withLock {
-                val result = guarded { repository.respond(eventId(), answer, onlyOccurrence && current.recurring) }
-                ensureActive()
-                unanswered -= 1
-                when (result) {
-                    is RepositoryResult.Content -> changed()
-                    is RepositoryResult.Failure -> refused(answer, result.kind)
-                    null -> refused(answer, FailureKind.UNAVAILABLE)
-                }
-            }
+        send({ repository.respond(eventId(), answer, onlyOccurrence && current.recurring) }) { refusal ->
+            if (refusal != null && sent == answer) sent = null
         }
     }
 
-    private fun refused(answer: AttendanceAnswer, kind: FailureKind) {
-        if (sent == answer) sent = null
-        failed(kind)
+    /**
+     * Sends [call] once those before it are answered; [ended] then runs with the reason it was refused for, or `null`
+     * when the server took it.
+     */
+    private fun send(call: suspend () -> RepositoryResult<*>, ended: (FailureKind?) -> Unit) {
+        pendingWrites += 1
         changed()
-    }
-
-    private fun refused(change: InviteeChange, kind: FailureKind) {
-        pending.remove(change)
-        failed(kind)
-        changed()
+        scope.launch {
+            answers.withLock {
+                val result = guarded(call)
+                ensureActive()
+                pendingWrites -= 1
+                val refusal = when (result) {
+                    is RepositoryResult.Content -> null
+                    is RepositoryResult.Failure -> result.kind
+                    null -> FailureKind.UNAVAILABLE
+                }
+                ended(refusal)
+                refusal?.let(failed)
+                changed()
+            }
+        }
     }
 
     /** Whether [add] and [remove] change something that the attendance lets the person change. */

@@ -22,12 +22,19 @@ sealed interface ItemAction {
         data object DismissCloseOffer : Project
     }
 
-    /** Writes to the item's properties and values. */
+    /**
+     * Writes to the item's properties and values, one after the other: an edit made while another is being written, or
+     * before the item is read, waits for its turn. A value set again while it waits is written once, as it was set
+     * last.
+     */
     sealed interface Edit : ItemAction {
         /** Writes the title, sent when the person submits it. */
         data class Rename(val title: String) : Edit
 
-        /** Writes a text-like property (text, long text, link, date, time); an empty text clears it. */
+        /**
+         * Writes what the person typed into a text, long text, link, date, time or number property, read by the
+         * property's kind; an empty text clears it, and one that is no such value changes nothing.
+         */
         data class SetText(val propertyKey: String, val text: String) : Edit
 
         /** Writes a number property; `null` clears it. */
@@ -36,6 +43,9 @@ sealed interface ItemAction {
 
         /** Writes a select (one key or none) or multi-select (any number of keys). */
         data class SetChoices(val propertyKey: String, val keys: List<String>) : Edit
+
+        /** Chooses [key] in a select or multi-select, or takes it away when the item holds it once the edit is due. */
+        data class ToggleChoice(val propertyKey: String, val key: String) : Edit
 
         /** Writes a choice of the select or multi-select [propertyKey] itself, for every item of the database. */
         sealed interface Choice : Edit {
@@ -62,6 +72,9 @@ sealed interface ItemAction {
 
         /** Makes the value follow its source again. */
         data class Relink(val propertyKey: String) : Edit
+
+        /** Points a relation at the item [targetId], beside the others or in place of the one it holds. */
+        data class AddTarget(val propertyKey: String, val targetId: String) : Edit
         data class RemoveTarget(val propertyKey: String, val targetId: String) : Edit
     }
 
@@ -69,6 +82,8 @@ sealed interface ItemAction {
     sealed interface Picker : ItemAction {
         data class Open(val propertyKey: String) : Picker
         data class Search(val text: String) : Picker
+
+        /** Closes the picker and points its relation at the item, as [Edit.AddTarget] does. */
         data class Choose(val targetId: String) : Picker
         data object Close : Picker
     }

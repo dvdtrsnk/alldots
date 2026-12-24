@@ -492,14 +492,19 @@ class CollectionViewModelTest : MainDispatcherTest() {
     @Test fun `a blank title creates nothing and a failed creation is a write failure that can be dismissed`() =
         runTest(dispatcher) {
             val vm = open()
+            val received = mutableListOf<CollectionEffect>()
+            val collector = launch { vm.effects.collect { received += it } }
             vm.onAction(CollectionAction.Write.Create("   "))
             runCurrent()
             assertTrue(fake.creates.isEmpty())
+            assertTrue(received.isEmpty())
             fake.createAnswer = { failure(FailureKind.REJECTED) }
             vm.onAction(CollectionAction.Write.Create("X"))
             runCurrent()
             assertEquals(Failed(FailureKind.REJECTED), vm.state.value.writeFailure)
             assertFalse(vm.state.value.creating)
+            assertEquals(listOf<CollectionEffect>(CollectionEffect.CreateRefused), received)
+            collector.cancel()
             vm.onAction(CollectionAction.DismissWriteFailure)
             assertNull(vm.state.value.writeFailure)
             fake.createAnswer = { throw IllegalStateException("boom") }
@@ -520,16 +525,19 @@ class CollectionViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
-    @Test fun `unreadable upload data and a failed upload are write failures`() = runTest(dispatcher) {
+    @Test fun `unreadable upload data and a failed upload are upload failures`() = runTest(dispatcher) {
         val vm = open(key = "files")
         vm.onAction(CollectionAction.Write.Upload("a.pdf", "application/pdf", "***"))
-        assertEquals(Failed(FailureKind.INVALID_DATA), vm.state.value.writeFailure)
+        assertEquals(Failed(FailureKind.INVALID_DATA), vm.state.value.uploadFailure)
         assertTrue(fake.uploads.isEmpty())
         fake.uploadAnswer = { failure(FailureKind.UNAVAILABLE) }
         vm.onAction(CollectionAction.Write.Upload("a.pdf", "application/pdf", Base64.encode(byteArrayOf(1))))
         runCurrent()
-        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.writeFailure)
+        assertEquals(Failed(FailureKind.UNAVAILABLE), vm.state.value.uploadFailure)
+        assertNull(vm.state.value.writeFailure)
         assertEquals(1, fake.queries.size)
+        vm.onAction(CollectionAction.DismissWriteFailure)
+        assertNull(vm.state.value.uploadFailure)
         vm.close()
     }
 

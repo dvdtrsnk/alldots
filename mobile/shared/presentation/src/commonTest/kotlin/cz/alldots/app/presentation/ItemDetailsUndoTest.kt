@@ -139,6 +139,7 @@ class ItemDetailsUndoTest : MainDispatcherTest() {
             ItemDetailsAction.SelectCalendar("home"),
             ItemDetailsAction.SetStart("2026-10-17", null),
             ItemDetailsAction.SetEnd("2026-10-18", "01:00"),
+            ItemDetailsAction.SetEnd(null, "23:00"),
         ).forEach {
             vm.onAction(it)
             runCurrent()
@@ -152,18 +153,19 @@ class ItemDetailsUndoTest : MainDispatcherTest() {
                 ItemChange.Calendar("home"),
                 ItemChange.Reschedule(Schedule("2026-10-17", "19:00", "20:00")),
                 ItemChange.Reschedule(Schedule("2026-10-17", "19:00", "01:00", "2026-10-18")),
+                ItemChange.Reschedule(Schedule("2026-10-17", "19:00", "23:00")),
             ),
             written,
         )
-        repeat(4) {
+        repeat(5) {
             fake.undo.undo()
             runCurrent()
         }
-        assertEquals(ItemChange.Calendar("work"), changes[8].second)
+        assertEquals(ItemChange.Calendar("work"), changes[10].second)
         vm.onAction(ItemDetailsAction.SetAlert(5))
         vm.onAction(ItemDetailsAction.SelectCalendar("work"))
         runCurrent()
-        assertEquals(10, changes.size)
+        assertEquals(12, changes.size)
         vm.close()
     }
 

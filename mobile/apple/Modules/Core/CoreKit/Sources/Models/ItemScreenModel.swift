@@ -81,6 +81,18 @@ public enum PreviewStatus: Equatable, Sendable {
     case loading, ready, error
 }
 
+/// The picture that stands for an item: the property that holds it and the blob behind it.
+public struct ItemPicture: Hashable, Sendable {
+
+    public let propertyKey: String
+    public let blobId: String
+
+    public init(propertyKey: String, blobId: String) {
+        self.propertyKey = propertyKey
+        self.blobId = blobId
+    }
+}
+
 /// A downloaded file shown in full; `base64` holds its bytes once the status is `.ready`.
 public struct PreviewView: Equatable, Sendable {
 
@@ -223,6 +235,8 @@ public struct ItemState: Equatable, Sendable {
     public var deleted: Bool
     /// The colours a choice can be given, in the order they are offered.
     public var swatches: [CalendarSwatch]
+    /// Its picture among the `fields`; nil when it has none or the person took it away.
+    public var picture: ItemPicture?
 
     public init(
         phase: ItemPhase = .loading,
@@ -239,7 +253,8 @@ public struct ItemState: Equatable, Sendable {
         writeFailure: ItemWriteFailure? = nil,
         choiceFailure: ItemWriteFailure? = nil,
         deleted: Bool = false,
-        swatches: [CalendarSwatch] = []
+        swatches: [CalendarSwatch] = [],
+        picture: ItemPicture? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -256,6 +271,7 @@ public struct ItemState: Equatable, Sendable {
         self.choiceFailure = choiceFailure
         self.deleted = deleted
         self.swatches = swatches
+        self.picture = picture
     }
 }
 
@@ -273,14 +289,19 @@ public enum ItemAction: Equatable, Sendable {
     case project(Project)
     case navigate(Navigate)
 
-    /// Writes to the item's properties and values.
+    /// Writes to the item's properties and values. They are written one after the other: one made while another is
+    /// being written, or before the item is read, waits for its turn.
     public enum Edit: Equatable, Sendable {
 
         case rename(String)
+        /// What the person typed into a text, link, date, time or number property, read by the property's kind; an
+        /// empty text clears it, and one that is no such value changes nothing.
         case setText(propertyKey: String, text: String)
         case setNumber(propertyKey: String, number: Double?)
         case setFlag(propertyKey: String, isOn: Bool)
         case setChoices(propertyKey: String, keys: [String])
+        /// Chooses `key` in a select or multi-select, or takes it away when the item holds it once the edit is due.
+        case toggleChoice(propertyKey: String, key: String)
         /// Adds a new choice named `label` to a select or multi-select and sets it on the item, a multi-select keeping
         /// the choices it holds; a blank name changes nothing.
         case addChoice(propertyKey: String, label: String)
@@ -294,6 +315,8 @@ public enum ItemAction: Equatable, Sendable {
         case unlink(propertyKey: String)
         /// Makes the value follow its source again.
         case relink(propertyKey: String)
+        /// Points a relation at the item `targetId`, beside the others or in place of the one it holds.
+        case addTarget(propertyKey: String, targetId: String)
         case removeTarget(propertyKey: String, targetId: String)
     }
 

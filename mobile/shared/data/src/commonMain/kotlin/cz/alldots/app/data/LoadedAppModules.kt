@@ -122,6 +122,9 @@ internal class LoadedAppModules(private val api: AuthenticatedApi) {
         return api.offline == null || (account != null && loaded.load()?.account == account)
     }
 
+    /** [isLoaded], each time that changes. */
+    val known: Flow<Boolean> = loaded.flow.map { isLoaded() }.distinctUntilChanged()
+
     /**
      * Whether the window has to read the list again: no list of the account is loaded ([isLoaded]), or the last read
      * of it failed, after a connect or after a frame, so the loaded list may not be what the server holds. The sync

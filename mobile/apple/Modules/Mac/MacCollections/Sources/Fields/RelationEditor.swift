@@ -1,0 +1,160 @@
+import CoreKit
+import DesignSystem
+import MacKit
+import SwiftUI
+
+/// The items a relation holds, each with a way to open it and to take it away, and a search for another to point it
+/// at. Whether a new one replaces the old one or joins it is the relation's own nature, which the server knows.
+struct RelationEditor: View {
+
+    // MARK: - Dependencies
+    let field: FieldView
+    @ObservedObject var store: ItemStore
+    let save: (ItemAction.Edit) -> Void
+    let close: () -> Void
+    @Environment(\.macNavigator)
+    private var navigator
+
+    // MARK: - State
+    @State private var query = ""
+    @State private var current = 0
+
+    // MARK: - Body
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !targets.isEmpty {
+                VStack(spacing: 1) { ForEach(targets, id: \.id) { held($0) } }.padding(.vertical, 5)
+                Divider()
+            }
+            EditorSearchField(
+                text: $query,
+                prompt: Text("picker.search", bundle: .module),
+                move: { current = min(max(current + $0, 0), max(candidates.count - 1, 0)) },
+                submit: { if candidates.indices.contains(current) { choose(candidates[current]) } }
+            )
+            Divider()
+            list
+        }
+        .onChange(of: isReady, initial: true) { _, isReady in
+            if isReady { store.send(.picker(.open(propertyKey: field.propertyKey))) }
+        }
+        .onChange(of: query) { _, text in
+            current = 0
+            store.send(.picker(.search(text)))
+        }
+        .onDisappear { store.send(.picker(.close)) }
+    }
+}
+
+// MARK: - Subviews
+private extension RelationEditor {
+
+    func held(_ target: FieldTarget) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                close()
+                navigator.follow(.item(id: target.id, databaseKey: target.databaseKey))
+            } label: {
+                TargetPill(target: target)
+            }
+            .buttonStyle(.plain)
+            .help(Text("collection.open", bundle: .module))
+            Spacer(minLength: 4)
+            Button {
+                save(.removeTarget(propertyKey: field.propertyKey, targetId: target.id))
+            } label: { Image(systemName: "xmark") }
+                .buttonStyle(.macIcon)
+                .macHelp(Text("relation.remove", bundle: .module))
+                .accessibilityIdentifier(MacCollectionsIdentifiers.editorRemovePrefix + target.id)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(minHeight: 28)
+    }
+
+    @ViewBuilder var list: some View {
+        if store.state.phase == .error {
+            failed(store.state.failure.macMessage) { store.write(.retry) }
+        } else if let failure = store.state.picker?.failure {
+            failed(failure.kind.macMessage) { store.send(.picker(.open(propertyKey: field.propertyKey))) }
+        } else if candidates.isEmpty {
+            note(isSearching ? Text("picker.searching", bundle: .module) : Text("picker.empty", bundle: .module))
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 1) {
+                        ForEach(Array(candidates.enumerated()), id: \.element.id) { index, target in
+                            candidate(target, isCurrent: index == current)
+                        }
+                    }
+                    .padding(.vertical, 5)
+                }
+                .frame(maxHeight: 260)
+                .fixedSize(horizontal: false, vertical: true)
+                .onChange(of: current) { _, index in
+                    if candidates.indices.contains(index) { proxy.scrollTo(candidates[index].id) }
+                }
+            }
+        }
+    }
+
+    /// Why the item or what it can point at was not read.
+    func failed(_ message: String, retry: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: message).foregroundStyle(.secondary)
+            Button(action: retry) { Text("picker.retry", bundle: .module) }.controlSize(.small)
+        }
+        .padding(12)
+    }
+
+    func candidate(_ target: FieldTarget, isCurrent: Bool) -> some View {
+        EditorRow(isCurrent: isCurrent, action: { choose(target) }, content: {
+            ItemBadge(
+                title: target.title,
+                tint: Color(macHex: target.color) ?? Theme.Colors.appAccent,
+                isRound: DatabaseKey.isRound(target.databaseKey),
+                size: 19
+            )
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: target.title).lineLimit(1)
+                if target.path.count > 1 {
+                    Text(verbatim: ProjectPath.text(target.path.dropLast()))
+                        .font(MacTypography.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        })
+        .help(target.path.isEmpty ? target.title : ProjectPath.text(target.path))
+        .accessibilityIdentifier(MacCollectionsIdentifiers.editorCandidatePrefix + target.id)
+    }
+
+    func note(_ text: Text) -> some View {
+        text.foregroundStyle(.secondary).padding(.horizontal, 12).frame(minHeight: 36)
+    }
+}
+
+// MARK: - Relation
+private extension RelationEditor {
+
+    var isReady: Bool { store.state.phase == .content }
+
+    var isSearching: Bool { store.state.picker?.loading ?? true }
+
+    /// What the relation holds as the item says once it is read, which is ahead of the row it was opened from.
+    var targets: [FieldTarget] {
+        let content = store.state.fields.first { $0.propertyKey == field.propertyKey }?.content ?? field.content
+        if case .targets(let targets) = content { return targets }
+        return []
+    }
+
+    var candidates: [FieldTarget] {
+        let held = Set(targets.map(\.id))
+        return (store.state.picker?.candidates ?? []).filter { !held.contains($0.id) }
+    }
+
+    func choose(_ target: FieldTarget) {
+        save(.addTarget(propertyKey: field.propertyKey, targetId: target.id))
+        close()
+    }
+}

@@ -6,7 +6,9 @@ extension ItemAttendance {
     init(_ attendance: SharedSDK.ItemAttendance) {
         self.init(
             organizer: attendance.organizer.map(AttendanceOrganizer.init),
-            attendees: attendance.attendees.map(AttendanceAttendee.init),
+            attendees: attendance.attendees.map {
+                AttendanceAttendee($0, removalAddress: attendance.removableAddress(attendee: $0))
+            },
             canRespond: attendance.canRespond,
             recurring: attendance.recurring,
             answer: attendance.answer.map(AttendanceReply.init),
@@ -29,13 +31,14 @@ extension AttendanceOrganizer {
 // MARK: - AttendanceAttendee
 extension AttendanceAttendee {
 
-    init(_ attendee: SharedSDK.AttendanceAttendee) {
+    init(_ attendee: SharedSDK.AttendanceAttendee, removalAddress: String?) {
         self.init(
             name: attendee.name,
             address: attendee.address,
             status: AttendeeStatus(attendee.status),
             isSelf: attendee.isSelf,
-            personId: attendee.personId
+            personId: attendee.personId,
+            removalAddress: removalAddress
         )
     }
 }

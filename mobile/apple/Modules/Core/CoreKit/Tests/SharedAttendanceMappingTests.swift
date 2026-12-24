@@ -63,7 +63,8 @@ final class SharedAttendanceMappingTests: XCTestCase {
                     name: nil,
                     address: "eva@x.test",
                     status: .needsAction,
-                    personId: "p-eva"
+                    personId: "p-eva",
+                    removalAddress: "eva@x.test"
                 )
             ]
         )

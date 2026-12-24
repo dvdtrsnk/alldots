@@ -142,7 +142,7 @@ final class CalendarDeskTests: XCTestCase {
         await wait { leftEditor == nil && leftForm == nil }
     }
 
-    func testTheDeskOfTheAppIsAskedBeforeItEnds() {
+    func testTheDeskOfTheAppIsAskedBeforeItEnds() async {
         let (_, board) = page(desk: .shared)
         board.create(on: day, minutes: 600)
         board.newItem = CalendarNewItem(
@@ -151,7 +151,8 @@ final class CalendarDeskTests: XCTestCase {
         board.newItem?.title = "Trip"
         XCTAssertTrue(MacOpenWork.shared.hasWork)
         board.dropNewItem()
-        XCTAssertFalse(MacOpenWork.shared.hasWork)
+        // What the page sent before counts as on its way for a turn.
+        await wait { !MacOpenWork.shared.hasWork }
     }
 }
 

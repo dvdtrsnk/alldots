@@ -112,4 +112,10 @@ sealed interface TasksAction {
 
 sealed interface TasksEffect {
     data class OpenDetails(val taskId: String) : TasksEffect
+
+    /** A new task whose details are not to open was stored. */
+    data object Added : TasksEffect
+
+    /** The new [task] was not stored, for the person to send it again; the state says why in its notice. */
+    data class AddRefused(val task: TasksAction.Add) : TasksEffect
 }

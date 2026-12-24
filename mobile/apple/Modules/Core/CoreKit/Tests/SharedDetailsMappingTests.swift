@@ -294,6 +294,15 @@ extension SharedDetailsMappingTests {
 extension SharedDetailsMappingTests {
 
     @MainActor
+    func testDetailsMapsWhatLocksTheRepeatRule() {
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, done: true)).repeatLock, .done)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, skipped: true)).repeatLock, .skipped)
+        XCTAssertEqual(Details.state(detailsState(.content, repeat: .weekly, missed: true)).repeatLock, .missed)
+        XCTAssertNil(Details.state(detailsState(.content, repeat: .weekly)).repeatLock)
+        XCTAssertNil(Details.state(detailsState(.content, done: true)).repeatLock)
+    }
+
+    @MainActor
     func testDetailsMapWhatOnlyAnEventHas() throws {
         let state = Details.state(detailsState(.content, kind: .event))
         XCTAssertEqual(state.calendar, CoreKit.EntityRef(id: "k1", title: "Práce", color: "#007AFF"))
@@ -303,6 +312,8 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual([start?.date, start?.time], ["2026-10-16", "10:00"])
         let end = Details.action(.setEnd(date: "2026-10-17", time: nil)) as? SharedSDK.ItemDetailsActionSetEnd
         XCTAssertEqual([end?.date, end?.time], ["2026-10-17", nil])
+        let time = Details.action(.setEnd(date: nil, time: "01:00")) as? SharedSDK.ItemDetailsActionSetEnd
+        XCTAssertEqual([time?.date, time?.time], [nil, "01:00"])
         XCTAssertEqual((Details.action(.setAlert(5)) as? SharedSDK.ItemDetailsActionSetAlert)?.minutes, 5)
         XCTAssertNil(try XCTUnwrap(Details.action(.setAlert(nil)) as? SharedSDK.ItemDetailsActionSetAlert).minutes)
         XCTAssertEqual((Details.action(.setTravel(60)) as? SharedSDK.ItemDetailsActionSetTravel)?.minutes, 60)

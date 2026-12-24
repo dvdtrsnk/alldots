@@ -97,8 +97,9 @@ class ItemDetailsViewModel internal constructor(
     /** Grows with every write as it begins and as it is stored; an item read across that is older than the sheet's. */
     private var revision = 0
 
-    /** Whether anything the sheet sent is still on its way. */
-    private val saving: Boolean get() = pendingWrites > 0 || meeting?.saving == true
+    /** Whether anything the person did in the sheet is still being written. */
+    private val saving: Boolean
+        get() = pendingWrites > 0 || habit?.saving == true || subtasks?.saving == true || meeting?.saving == true
 
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
     private var scoped: ItemChange? = null

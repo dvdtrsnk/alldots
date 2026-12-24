@@ -7,13 +7,14 @@ import cz.alldots.app.domain.ItemDetail
 import cz.alldots.app.domain.ProjectContext
 
 /**
- * The state of a loaded item; what is open on top of it (page, preview, picker, deletion) carries over, and so does
- * the offer to close subprojects, as long as one of them is still active. [includeSubprojects] is what the detail's
- * related collections were read with.
+ * The state of a loaded item; what is open on top of it (page, preview, picker, deletion) carries over, and so do
+ * [ItemState.saving] and the offer to close subprojects, as long as one of them is still active. [includeSubprojects]
+ * is what the detail's related collections were read with.
  */
 internal fun itemState(detail: ItemDetail, previous: ItemState, includeSubprojects: Boolean = true): ItemState {
     val database = detail.database
     val title = (database.title?.let { detail.item.values[it.key] } as? FieldValue.Text)?.text.orEmpty()
+    val fields = detail.item.fieldViews(database)
     return previous.copy(
         phase = ItemPhase.CONTENT,
         failure = null,
@@ -26,13 +27,13 @@ internal fun itemState(detail: ItemDetail, previous: ItemState, includeSubprojec
             color = database.color,
             title = title,
         ),
-        fields = detail.item.fieldViews(database),
+        fields = fields,
+        picture = pictureAmong { key -> fields.firstOrNull { it.propertyKey == key }?.content },
         related = detail.related.map {
             val related = it.database
             RelatedView(related.id, related.key, related.name, related.icon, related.color, it.count)
         },
         project = detail.projects?.let { projectView(detail.item.id, it, previous.project, includeSubprojects) },
-        saving = false,
     )
 }
 

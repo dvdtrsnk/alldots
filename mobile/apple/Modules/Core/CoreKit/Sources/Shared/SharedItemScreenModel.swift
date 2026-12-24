@@ -61,7 +61,8 @@ extension SharedItemScreenModel {
             writeFailure: state.writeFailure.map(writeFailure),
             choiceFailure: state.choiceFailure.map(writeFailure),
             deleted: state.deleted,
-            swatches: state.swatches.map(CalendarSwatch.init)
+            swatches: state.swatches.map(CalendarSwatch.init),
+            picture: state.picture.map(ItemPicture.init)
         )
     }
 
@@ -110,6 +111,8 @@ extension SharedItemScreenModel {
             SharedSDK.ItemActionEditSetNumber(propertyKey: key, number: number.map { KotlinDouble(double: $0) })
         case .setFlag(let key, let isOn): SharedSDK.ItemActionEditSetFlag(propertyKey: key, on: isOn)
         case .setChoices(let key, let keys): SharedSDK.ItemActionEditSetChoices(propertyKey: key, keys: keys)
+        case .toggleChoice(let property, let key):
+            SharedSDK.ItemActionEditToggleChoice(propertyKey: property, key: key)
         case .addChoice(let key, let label): SharedSDK.ItemActionEditAddChoice(propertyKey: key, label: label)
         case .renameChoice(let property, let key, let label):
             SharedSDK.ItemActionEditRenameChoice(propertyKey: property, key: key, label: label)
@@ -118,6 +121,7 @@ extension SharedItemScreenModel {
         case .removeChoice(let property, let key): SharedSDK.ItemActionEditRemoveChoice(propertyKey: property, key: key)
         case .unlink(let key): SharedSDK.ItemActionEditUnlink(propertyKey: key)
         case .relink(let key): SharedSDK.ItemActionEditRelink(propertyKey: key)
+        case .addTarget(let key, let targetId): SharedSDK.ItemActionEditAddTarget(propertyKey: key, targetId: targetId)
         case .removeTarget(let key, let targetId):
             SharedSDK.ItemActionEditRemoveTarget(propertyKey: key, targetId: targetId)
         }
@@ -285,5 +289,13 @@ extension SharedItemScreenModel {
 
     static func closeOffer(_ offer: SharedSDK.CloseOffer) -> CloseOffer {
         CloseOffer(count: Int(offer.count))
+    }
+}
+
+// MARK: - Mapping of the picture
+extension ItemPicture {
+
+    init(_ picture: SharedSDK.ItemPicture) {
+        self.init(propertyKey: picture.propertyKey, blobId: picture.blobId)
     }
 }
