@@ -31,6 +31,7 @@ import {
   CalendarSyncConsentRequiredError,
   CalendarSyncProviderError,
   CalendarSyncReauthorizationRequiredError,
+  remoteAddressKey,
   type CalendarChanges,
   type CalendarSyncAdapter,
   type CalendarSyncAdapterRegistry,
@@ -50,6 +51,7 @@ import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResu
 import { syncWindow, type FetchedCalendar } from "./calendarSyncPass.js";
 import { mergedEtagOf, snapshotFields, withStoredDetails } from "./remoteEventPatch.js";
 import {
+  getCalendarSyncPassClaim,
   listBoundEventRemoteStates,
   listCalendarAccountsDueForSync,
   listEventRemoteRefs,
@@ -114,9 +116,9 @@ export interface CalendarAccountSyncOptions {
  *
  * A failure is recorded under the account's guard in its own transaction (status, failure streak, the account's
  * Semp problem `calendarSyncError`). A failed fetch leaves the calendars and Events as they were; a failure between
- * apply batches keeps the committed batches and the old cursors, so the next pass applies the rest. A provider or
- * unexpected failure is rethrown so the queue retries it; a refused credential or a missing grant is not, since only
- * the user can change it.
+ * apply batches keeps the committed batches, the old cursors and the pass's claim, so the next pass compares with no
+ * stored ETag and applies the rest. A provider or unexpected failure is rethrown so the queue retries it; a refused
+ * credential or a missing grant is not, since only the user can change it.
  */
 export async function handleCalendarAccountSyncTask(
   pool: Pool,
@@ -131,16 +133,20 @@ export async function handleCalendarAccountSyncTask(
     const account = await readCalendarSyncAccount(client, ids, accountItemId);
     if (account === null) return null;
     const tracked = await listSyncedAccountCalendars(client, ids, accountItemId);
+    const readSince = await readDatabaseTime(client);
+    const known = await listEventRemoteRefs(
+      client,
+      tracked.map((calendar) => calendar.calendarItemId),
+    );
     return {
-      readSince: await readDatabaseTime(client),
+      readSince,
       ids,
       account,
       syncMode: account.syncMode,
       tracked,
-      known: await listEventRemoteRefs(
-        client,
-        tracked.map((calendar) => calendar.calendarItemId),
-      ),
+      known,
+      // Read after the refs: a pass that stored one of them claimed the account before it did.
+      isLastPassUnfinished: (await getCalendarSyncPassClaim(client, accountItemId)) !== null,
       window: syncWindow(account.tenantTimeZone, new Date()),
     };
   });
@@ -164,9 +170,13 @@ export async function handleCalendarAccountSyncTask(
       const stored = cursors.get(calendar.remoteId);
       const cursor = stored ? { syncToken: stored.syncToken, ctag: stored.ctag } : null;
       const known = stored ? (prologue.known.get(stored.calendarItemId) ?? []) : [];
-      const answer = parseCalendarChanges(
-        await adapter.fetchChanges(calendar, cursor, { window: prologue.window, signal, known }),
+      // A pass stores a CalDAV series with the ETag of its whole resource before the changed days, so after one that did
+      // not store everything an ETag does not say that the days were read.
+      const compared = prologue.isLastPassUnfinished ? known.map((ref) => ({ ...ref, etag: null })) : known;
+      const read = parseCalendarChanges(
+        await adapter.fetchChanges(calendar, cursor, { window: prologue.window, signal, known: compared }),
       );
+      const answer = prologue.isLastPassUnfinished ? withoutStoredVersions(read, known) : read;
       if (stored === undefined) {
         fetched.push({ calendar, changes: answer, refetch: false });
         continue;
@@ -256,6 +266,21 @@ interface CalendarFetch {
   window: CalendarSyncWindow;
   tenantTimeZone: string;
   signal: AbortSignal;
+}
+
+/**
+ * What a server compared by ETags answered to refs without them, without the versions that are stored already: one could
+ * undo here what was changed and sent since it was read.
+ */
+function withoutStoredVersions(changes: CalendarChanges, known: readonly RemoteEventRef[]): CalendarChanges {
+  if (changes.full || changes.nextSyncState.syncToken !== null) return changes;
+  const stored = new Map(known.map((ref) => [ref.remoteId, ref]));
+  const addressOf = (href: string | null) => (href === null ? null : remoteAddressKey(href));
+  const isStored = ({ remoteId, href, etag }: RemoteEvent) => {
+    const ref = stored.get(remoteId);
+    return ref !== undefined && etag !== null && ref.etag === etag && addressOf(ref.href) === addressOf(href);
+  };
+  return { ...changes, upserts: changes.upserts.filter((event) => !isStored(event)) };
 }
 
 /** The changes with the deletions an earlier pass left to be applied (`isLeftBehind`), which the provider told once. */

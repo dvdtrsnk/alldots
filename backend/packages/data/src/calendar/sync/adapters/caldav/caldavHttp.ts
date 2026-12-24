@@ -22,6 +22,12 @@ const CALDAV_MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
+export class CalDavResponseTooLargeError extends CalendarSyncProviderError {
+  constructor() {
+    super("invalidResponse", "The CalDAV response is larger than the cap");
+  }
+}
+
 /** One message for a refused address and an unreachable server, so neither tells the caller which it was. */
 function caldavUnreachable(): CalendarSyncProviderError {
   return new CalendarSyncProviderError("providerUnavailable", "The CalDAV server could not be reached");
@@ -137,6 +143,16 @@ function followRedirect(scope: SessionScope, mayDelegate: boolean, to: URL, poli
   return true;
 }
 
+/** Gives up what is unread of a response's body, so that its connection does not stay open until the session closes. */
+async function releaseBody(cancel: () => Promise<void> | undefined): Promise<void> {
+  try {
+    await cancel();
+  } catch (error) {
+    // The caller goes on anyway; an unread body only keeps its socket until the session closes.
+    logger.warn({ errorName: error instanceof Error ? error.name : typeof error }, "CalDAV response body not released");
+  }
+}
+
 async function readCappedBody(response: Response, signal: AbortSignal, timeout: AbortSignal): Promise<Uint8Array> {
   const reader = response.body?.getReader();
   if (reader === undefined) return new Uint8Array();
@@ -158,7 +174,8 @@ async function readCappedBody(response: Response, signal: AbortSignal, timeout: 
       if (!(value instanceof Uint8Array)) throw new TypeError("The CalDAV response body is not a byte stream");
       total += value.byteLength;
       if (total > CALDAV_MAX_RESPONSE_BYTES) {
-        throw new CalendarSyncProviderError("invalidResponse", "The CalDAV response is larger than the cap");
+        await releaseBody(() => reader.cancel());
+        throw new CalDavResponseTooLargeError();
       }
       chunks.push(value);
     }
@@ -172,15 +189,6 @@ async function readCappedBody(response: Response, signal: AbortSignal, timeout: 
     offset += chunk.byteLength;
   }
   return body;
-}
-
-async function discardBody(response: Response): Promise<void> {
-  try {
-    await response.body?.cancel();
-  } catch (error) {
-    // The redirect is followed anyway; an unread body only keeps its socket until the session closes.
-    logger.warn({ errorName: error instanceof Error ? error.name : typeof error }, "CalDAV redirect body not released");
-  }
 }
 
 function requestUrl(input: string | URL | Request): URL {
@@ -227,7 +235,7 @@ function createSessionFetch(http: OutboundHttp, options: SessionOptions, record:
       }
       const location = response.headers.get("location");
       if (REDIRECT_STATUSES.has(response.status) && location !== null) {
-        await discardBody(response);
+        await releaseBody(() => response.body?.cancel());
         if (hop === CALDAV_MAX_REDIRECTS) {
           throw new CalendarSyncProviderError("invalidResponse", "The CalDAV server redirected too often");
         }
