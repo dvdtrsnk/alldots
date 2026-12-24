@@ -1,10 +1,21 @@
 # The look of the Mac app
 
 This is the design of `mobile/apple/Modules/Mac/*` and `mobile/apple/Projects/MacApp`. It says which surface is
-glass, which is content, the values both use, and what MacKit offers for them. A change to a surface brings it to
-the state described here. The decision behind it is
+glass, which is content, the values both use, and what MacKit has for them. The decision behind it is
 [`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`](../../docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md);
 how the app is built is in [`architecture.md`](architecture.md) (The Mac app).
+
+## State
+
+This is the target, written before the code. Until a line below is gone, the code does not have what it names, and
+code that lacks it is not a finding. The pull request that builds something takes its line out; the section goes with
+the last one.
+
+- The MacKit components, tokens and token values below (`MacColors`, `MacMetrics` and `MacTypography` have older ones).
+- The bars over the content: `MacBarInsets`, `safeAreaBar` in `macPage`, `macKeepsClearOfBars()` on the pages that
+  need it, and the look of the window.
+- The palette and the panels.
+- The areas: Calendar, Tasks, Collections, Inbox, Habits, Notes, Mail, Journal, Semp, Settings, Sleep, Recordings.
 
 ## Principles
 
@@ -51,6 +62,7 @@ unless the table of the area names it.
 | `sidebar` | `#F4F2EE` | `#0E0F10` | the tint of sidebar glass |
 | `floating` | `#FFFFFF` | `#232427` | a card, a field on a page, the tint of panel and bar glass |
 | `raised` | white, 95 % | white, 16 % | the active tab, the selected segment |
+| `actionBar` | `#EFEDEA` | `#323337` | the opaque capsule of actions in a panel |
 | `separator` | primary, 9 % | primary, 9 % | hairlines |
 
 Accent, today, destructive, sleep and project colours come from `Theme.Colors` and `MacProjectColors`.
@@ -173,7 +185,8 @@ empty part of it never reaches a row beneath, also when the row's mouse is an `N
 
 ## Components
 
-MacKit offers these. The signatures are the contract between the foundation and the areas.
+MacKit has these once its line under State is gone. The signatures are the contract between the foundation and the
+areas.
 
 ```swift
 // Style/MacGlass.swift
@@ -274,12 +287,18 @@ Rules for them:
 - The field is 60 high with `paletteField` type and no line under it. The scopes are `.macSegment` capsules.
 - Rows are 40 high (taller with a snippet), icon 26, title `paletteRow`; the selection is a fill of radius 12,
   8 from the edges.
-- The list keeps its height of 400 and fades at both ends with the soft edge.
-- The footer is 44 high over a hairline: what Return does stands at the trailing end in `.primary` with its key, the
-  other hints are `.secondary`, each key a `MacKeyCap`.
+- The list is 456 high and ends at the panel's bottom edge; there is no footer behind a line. It has a
+  `safeAreaPadding(.bottom, 64)`, so the last row and a row the arrows reach stop clear of the actions.
+- Rows fade out before they reach the actions: a mask on the list is opaque down to 64 above the bottom and clear from
+  44. The system's soft edge is not used here: inside a panel it draws a line and square corners.
+- The actions float at the trailing end, 10 from the panel's edges: a capsule 36 high, filled with `actionBar`, with a
+  stroke of primary at 12 %. It holds "Open" in `.primary` with its key and, after a divider, "New tab" in
+  `.secondary` with its key. The fill is opaque and not glass, as the capsule lies in the panel's glass.
+- The other hints (move, kind, close) stand at the leading end in `.secondary` without a shape. Each key is a
+  `MacKeyCap`. The hints and when they show do not change.
 - Sections, scopes, keys, recents and identifiers stay. The field takes the keyboard while the panel opens, so the
   panel starts at an opacity of 0.01, never 0.
-- Quick create (560) and move project (520) use the same panel.
+- Quick create (560) and move project (520) use the same panel and keep their own buttons.
 
 ## The areas
 

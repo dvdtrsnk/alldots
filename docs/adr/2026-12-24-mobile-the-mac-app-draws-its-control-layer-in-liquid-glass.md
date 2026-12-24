@@ -34,14 +34,16 @@ The alternatives, tried in prototypes:
 - Glass is the sidebar, the controls in the bars, floating bars and panels. Content is never glass, and glass never
   lies on glass. `mobile/docs/mac-design.md` names each surface, the tokens and the rules a reviewer checks.
 - The Mac app draws glass with SwiftUI's `glassEffect`, only through MacKit (`macGlass` and the components built on
-  it). The system draws popovers, menus and sheets. An area adds no material, shadow or floating shape of its own.
+  it). The system draws popovers, menus and sheets. An area adds no material, shadow or floating shape of its own, with
+  one exception: the bar material of the journal's day axis, under which AppKit pages scroll.
 - The shell keeps its own sidebar and strip. It lays the pages over the whole window and tells each page's hosting view
   through `additionalSafeAreaInsets` where the bars are. `macPage` adds the header with `safeAreaBar` and asks for the
   hard scroll edge at the top. An area pins its own bars the same way (`macPageBar`, `macBottomBar`).
 - AppKit scroll views, web views and views with headers of their own get neither insets nor the edge effect from
   SwiftUI. Such a page stays between the bars (`macKeepsClearOfBars()`).
-- The geometry is that of macOS 27 on both systems: the sidebar reaches the window's edges. Glass carries a tint of the
-  app's paper, so the brand's warm white and near black stay.
+- The geometry is that of macOS 27 on both systems: the sidebar reaches the window's edges. The glass
+  of the sidebar, of panels and of floating bars is tinted with the app's own surface colours, so the brand's warm white
+  and near black stay; the small controls in the bars are untinted.
 - DesignSystem, which the iPhone app shares, does not change.
 
 ## Consequences
