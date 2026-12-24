@@ -278,7 +278,10 @@ A change to any of these paths must keep the order:
 - **Rollup dependency vs. source archive:** `upsertRollupDependency` takes `FOR SHARE` on the source
   `databases` row; archive/restore's `UPDATE` of that row waits, then scans dependencies in a new
   statement.
-- **Approval item patch:** database row (`FOR SHARE NOWAIT`) → item row (`NOWAIT`).
+- **Approval item patch:** database row (`FOR SHARE NOWAIT`) → item row (`NOWAIT`) → for a patch that names
+  `recurrence`, with a wait: in a space the stored occurrences of the series when it closes the current task (id order)
+  → the `task_recurrence` row → the same occurrences again. A completion takes its locks behind the item row in the same
+  order.
 - **Pages:** host row → subpage rows (id order) → host document. The page title mirror, `page.rename`,
   `page.duplicate`, `page.createSubpage`, `page.replace` and host/page trash follow it. The mirror
   job locks only children whose `parentItemId` is its host.

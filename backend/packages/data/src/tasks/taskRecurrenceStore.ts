@@ -225,7 +225,9 @@ export async function listSeriesItemIds(client: Queryable, seriesIds: readonly s
 
 /**
  * Points the series at its next task. In a space each member's personal values of the previous task that the member
- * has not set on the next one are copied to it, so the series keeps them from one occurrence to the next.
+ * has not set on the next one are copied to it, so the series keeps them from one occurrence to the next. A next task
+ * created for the move ends with the values of the previous one; one that was stored before can differ, and its caller
+ * then lets the other stored occurrences follow (`followSeriesMove`).
  */
 export async function moveTaskRecurrenceToItem(
   client: PoolClient,
