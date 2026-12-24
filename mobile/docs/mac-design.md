@@ -256,8 +256,8 @@ Rules for them:
 - `macPage`, `macNotice`, `macPopover`, `macRow` and `MacReadingPage` keep their signatures. `macPage` wraps `actions`
   and the "…" menu in one `MacGlassGroup` and draws the Semp button as a circle beside it. In a panel at the side the
   close, open, back and step buttons are a group at the leading edge.
-- `actions` holds buttons with symbols. An action with text, or a state such as "Saving", stands before the group as
-  plain content. A header has at most three glass shapes.
+- `actions` holds buttons with symbols. An action with text, or a state such as "Saving", goes into the optional
+  `status:` slot of `macPage`, which stands before the group as plain content. A header has at most three glass shapes.
 - `.macIcon` fills a circle and `.macQuiet` a capsule under the pointer, so both sit inside a glass capsule.
 - `MacSearchField`, `MacSegmentTrack` and `macChip` are fills, so they work on a page, in a bar and in a panel.
 - `MacFloatingBar` is a capsule for one line and has radius `large` for more. The caller places it: an overlay at the
