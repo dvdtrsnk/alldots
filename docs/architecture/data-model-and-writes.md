@@ -321,7 +321,8 @@ empties the write registries.
     trashed item. It holds the item `FOR SHARE`, writes only the member's rows, runs `registerPersonalValueWriteHook`
     hooks in its transaction (the Events reminder ranges, an Event series' stored occurrences that follow its alert and
     travel time, a Tasks series' occurrences that follow its current task, the reminders resync, the Projects pin)
-    and announces an item invalidation addressed to that member alone after the commit. In a personal tenant the route updates the item itself.
+    and announces an item invalidation addressed to that member alone after the commit. In a personal tenant the
+    route updates the item itself.
   - A project that becomes done or archived loses every member's `pinned` and `pinnedOrder` rows; a pin without an
     order goes last among the member's own pins.
   - A member-less scope (the system writer, a job) reads and writes no personal value in a space. The user's purge
