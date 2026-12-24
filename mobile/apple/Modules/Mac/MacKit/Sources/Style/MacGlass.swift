@@ -47,7 +47,8 @@ private struct MacGlassModifier<GlassShape: Shape>: ViewModifier {
 }
 
 // MARK: - Group
-/// A capsule of `.macIcon` buttons. Nothing shows while it has no content.
+/// A capsule of `.macIcon` buttons, and after it a capsule of its own for each view with `macOwnGlass()`. Nothing shows
+/// while it has no content.
 public struct MacGlassGroup<Content: View>: View {
 
     // MARK: - Dependencies
@@ -60,14 +61,41 @@ public struct MacGlassGroup<Content: View>: View {
 
     // MARK: - Body
     public var body: some View {
-        Group(subviews: content.buttonStyle(.macIcon)) { buttons in
+        Group(subviews: content.buttonStyle(.macIcon)) { views in
+            let buttons = views.filter { !$0.containerValues.macHasOwnGlass }
             if !buttons.isEmpty {
-                HStack(spacing: 0) { buttons }
+                HStack(spacing: 0) { ForEach(buttons) { $0 } }
                     .padding(.horizontal, 2)
                     .frame(height: MacMetrics.Glass.group)
                     .macGlass(.control)
             }
+            ForEach(views.filter(\.containerValues.macHasOwnGlass)) { view in
+                view.frame(height: MacMetrics.Glass.group).macGlass(.control)
+            }
         }
+    }
+}
+
+// MARK: - Container values
+extension ContainerValues {
+
+    @Entry fileprivate var macHasOwnGlass = false
+}
+
+// MARK: - Environment
+extension EnvironmentValues {
+
+    /// The view is alone on a glass shape, which stands for the fill it draws elsewhere.
+    @Entry var macStandsOnOwnGlass = false
+}
+
+// MARK: - Own glass
+extension View {
+
+    /// Takes this view of a `MacGlassGroup`, such as the search field of a page header, out of the capsule of the
+    /// buttons.
+    public func macOwnGlass() -> some View {
+        environment(\.macStandsOnOwnGlass, true).containerValue(\.macHasOwnGlass, true)
     }
 }
 

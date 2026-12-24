@@ -10,6 +10,8 @@ public struct MacSearchField: View {
     @Binding private var text: String
     private let prompt: Text
     @FocusState private var isFocused: Bool
+    @Environment(\.macStandsOnOwnGlass)
+    private var isOnOwnGlass
 
     // MARK: - Init
     public init(text: Binding<String>, prompt: Text) {
@@ -33,8 +35,8 @@ public struct MacSearchField: View {
         .padding(.leading, 9)
         .padding(.trailing, 6)
         .frame(height: MacMetrics.Glass.group)
-        .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .capsule)
-        .macEdge(in: .capsule)
+        .background(Color.primary.opacity(isOnOwnGlass ? 0 : MacMetrics.Fill.hover), in: .capsule)
+        .macEdge(isDrawn: !isOnOwnGlass, in: .capsule)
         .overlay {
             if isFocused { Capsule().strokeBorder(Theme.Colors.appAccent.opacity(0.5), lineWidth: 2) }
         }

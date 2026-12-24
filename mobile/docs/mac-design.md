@@ -196,9 +196,14 @@ extension View {
     public func macGlass(_ role: MacGlassRole, in shape: some Shape = .capsule) -> some View
 }
 
-/// A capsule of `.macIcon` buttons. Nothing shows while it has no content.
+/// A capsule of `.macIcon` buttons, and after it a capsule for each view with `macOwnGlass()`. Nothing shows while it
+/// has no content.
 public struct MacGlassGroup<Content: View>: View {
     public init(@ViewBuilder content: () -> Content)
+}
+extension View {
+    /// Gives a view of a `MacGlassGroup`, such as the search field of a page header, a capsule of its own.
+    public func macOwnGlass() -> some View
 }
 
 /// The bar that floats over a page: a notice, a selection, a toast, a jump button with text.
@@ -255,9 +260,11 @@ Rules for them:
   and the "…" menu in one `MacGlassGroup` and draws the Semp button as a circle beside it. In a panel at the side the
   close, open, back and step buttons are a group at the leading edge.
 - `actions` holds buttons with symbols. An action with text, or a state such as "Saving", goes into the optional
-  `status:` slot of `macPage`, which stands before the group as plain content. A header has at most three glass shapes.
+  `status:` slot of `macPage`, which stands before the group as plain content. "Today" between its two arrows stays in
+  the group, as the three read as one control. A header has at most three glass shapes.
 - `.macIcon` fills a circle and `.macQuiet` a capsule under the pointer, so both sit inside a glass capsule.
-- `MacSearchField`, `MacSegmentTrack` and `macChip` are fills, so they work on a page, in a bar and in a panel.
+- `MacSearchField`, `MacSegmentTrack` and `macChip` are fills, so they work on a page, in a bar and in a panel. With
+  `macOwnGlass()` the glass is all a search field has.
 - `MacFloatingBar` is a capsule for one line and has radius `large` for more. The caller places it: an overlay at the
   bottom with 16 around it when it comes and goes, `macBottomBar` when it stays.
 - Glass shapes next to each other (the strip, a header) share one `GlassEffectContainer`.

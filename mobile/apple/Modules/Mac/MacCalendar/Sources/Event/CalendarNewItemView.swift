@@ -37,15 +37,15 @@ struct CalendarNewItemView: View {
             VStack(alignment: .leading, spacing: 10) {
                 kindPicker
                 heading
-                Divider()
+                CalendarLine()
                 schedule
                 options
-                Divider()
+                CalendarLine()
                 texts
                 if case .failed(let failure) = store.state.phase { problem(failure) }
             }
             .padding(14)
-            Divider()
+            CalendarLine()
             footer
         }
         .onChange(of: form.title, initial: true) { _, title in draft.title = title }
@@ -60,17 +60,20 @@ struct CalendarNewItemView: View {
 private extension CalendarNewItemView {
 
     var kindPicker: some View {
-        Picker(selection: $form.kind) {
-            Text("newItem.kind.event", bundle: .module).tag(NewItemKind.event)
-            Text("newItem.kind.task", bundle: .module).tag(NewItemKind.task)
-        } label: {
-            Text("newItem.kind", bundle: .module)
+        MacSegmentTrack {
+            kind(.event, "newItem.kind.event")
+            kind(.task, "newItem.kind.task")
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
+        .fixedSize()
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("newItem.kind", bundle: .module))
         .accessibilityIdentifier(MacCalendarIdentifiers.newItemKind)
+    }
+
+    func kind(_ kind: NewItemKind, _ title: LocalizedStringKey) -> some View {
+        Button { form.kind = kind } label: { Text(title, bundle: .module) }
+            .buttonStyle(.macSegment(isSelected: form.kind == kind))
     }
 
     var heading: some View {
@@ -80,7 +83,7 @@ private extension CalendarNewItemView {
                     Text(isEvent ? "newItem.name.event" : "newItem.name.task", bundle: .module)
                 }
                 .textFieldStyle(.plain)
-                .font(.system(size: 16, weight: .semibold))
+                .font(MacTypography.sectionTitle)
                 .focused($isNaming)
                 .macInitialFocus($isNaming)
                 .onSubmit(submit)
@@ -185,6 +188,7 @@ private extension CalendarNewItemView {
                 }
                 .labelsHidden()
                 .buttonStyle(.borderless)
+                .tint(.primary)
                 .fixedSize()
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemRepeat)
             }
@@ -229,6 +233,7 @@ private extension CalendarNewItemView {
             }
             .labelsHidden()
             .buttonStyle(.borderless)
+            .tint(.primary)
             .fixedSize()
             if let end = form.repeatEnd {
                 CalendarDateField(

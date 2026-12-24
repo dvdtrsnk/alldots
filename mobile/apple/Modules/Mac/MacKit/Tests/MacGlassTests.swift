@@ -14,6 +14,18 @@ final class MacGlassTests: XCTestCase {
         XCTAssertEqual(size(three), CGSize(width: 82, height: 28))
     }
 
+    func testAViewWithItsOwnGlassStandsBesideTheButtonsAndNotInTheirCapsule() {
+        for (count, width) in [(1, 138), (0, 100)] {
+            let header = HStack(spacing: 8) {
+                MacGlassGroup {
+                    ConditionalButtons(count: count)
+                    Color.clear.frame(width: 100).macOwnGlass()
+                }
+            }
+            XCTAssertEqual(size(header), CGSize(width: width, height: 28))
+        }
+    }
+
     func testAFloatingBarHasOneHeightForALineAndGrowsWithMore() {
         XCTAssertEqual(size(MacFloatingBar { Text(verbatim: "One") }).height, 40)
         XCTAssertEqual(size(MacFloatingBar { Button("One") {}.buttonStyle(.macPrimary) }).height, 40)

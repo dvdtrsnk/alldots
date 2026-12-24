@@ -1,6 +1,7 @@
 import AppKit
 import CoreKit
 import DesignSystem
+import MacKit
 import SwiftUI
 
 /// One period on a row of the axis: its text, behind the selected one a flat capsule in the deep accent, and a faint
@@ -60,7 +61,7 @@ final class JournalAxisCellFace {
         textSize = string.size()
         // The capsule is in gold when the selected period holds today, in the accent otherwise.
         pill.backgroundColor = NSColor(cell.today ? Theme.Colors.today : Theme.Colors.selection).cgColor
-        hover.backgroundColor = NSColor.labelColor.withAlphaComponent(Self.hoverOpacity).cgColor
+        hover.backgroundColor = NSColor.labelColor.withAlphaComponent(MacMetrics.Fill.hover).cgColor
         layOut()
         CATransaction.commit()
     }
@@ -147,7 +148,6 @@ final class JournalAxisCellFace {
     private static let verticalGap: CGFloat = 4
     /// The room between the text and the ends of its capsule.
     private static let pillPadding: CGFloat = 11
-    private static let hoverOpacity: CGFloat = 0.07
     /// How long the capsule takes to grow or shrink, and how small it is on a period that is not selected.
     private static let duration: CFTimeInterval = 0.25
     private static let shrunk: CGFloat = 0.2

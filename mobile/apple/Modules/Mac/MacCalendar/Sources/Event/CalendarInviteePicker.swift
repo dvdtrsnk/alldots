@@ -16,15 +16,16 @@ struct CalendarInviteePicker: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TextField(text: Binding(get: { state.query }, set: { store.send(.search($0)) })) {
-                Text("invitees.search", bundle: .module)
-            }
-            .textFieldStyle(.plain)
+            MacSearchField(
+                text: Binding(get: { state.query }, set: { store.send(.search($0)) }),
+                prompt: Text("invitees.search", bundle: .module)
+            )
             .focused($isSearching)
             .macInitialFocus($isSearching)
             .onSubmit { state.rows.first { $0.address != nil && !$0.picked }.map(choose) }
-            .padding(10)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacCalendarIdentifiers.inviteeSearch)
+            .padding(10)
             Divider()
             if !state.picked.isEmpty {
                 picked
