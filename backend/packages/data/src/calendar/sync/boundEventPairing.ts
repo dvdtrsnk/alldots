@@ -8,7 +8,7 @@ import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { NotFoundError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
-import { listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
+import { listActiveSpaceMemberships, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { withTransaction } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
@@ -101,6 +101,28 @@ async function readMatches(
   return matches;
 }
 
+/** The space Event of each UID in one space of the user's; none in a space the user left after `membership` was read. */
+async function readMatchesAsMember(
+  pool: Pool,
+  userId: string,
+  membership: { tenantId: string; role: MembershipRole },
+  lookups: readonly UidLookup[],
+): Promise<Map<string, SpaceEventMatch>> {
+  try {
+    return await runDetachedAsSystem("calendar-pairing", () =>
+      runInSpace(membership.tenantId, { userId, role: membership.role }, () =>
+        withTransaction(pool, (client) => readMatches(client, membership.tenantId, lookups)),
+      ),
+    );
+  } catch (error) {
+    if (error instanceof NotFoundError) return new Map();
+    throw error;
+  }
+}
+
+const listMemberships = (pool: Pool, userId: string) =>
+  runDetachedAsSystem("calendar-pairing", () => listActiveSpaceMemberships(pool, userId));
+
 /**
  * The space Event of each UID, from the first space of the user's memberships that holds one (a trashed, cancelled or
  * occurrence item is none). A space the user left while this ran has no match. Call it with no transaction open.
@@ -112,21 +134,28 @@ export async function findSpaceEventsByUid(
 ): Promise<Map<string, SpaceEventMatch>> {
   const found = new Map<string, SpaceEventMatch>();
   if (lookups.length === 0) return found;
-  const memberships = await runDetachedAsSystem("calendar-pairing", () => listActiveSpaceMemberships(pool, userId));
-  for (const membership of memberships) {
+  for (const membership of await listMemberships(pool, userId)) {
     const remaining = lookups.filter((lookup) => !found.has(lookup.uid));
     if (remaining.length === 0) break;
-    try {
-      const matches = await runDetachedAsSystem("calendar-pairing", () =>
-        runInSpace(membership.tenantId, { userId, role: membership.role }, () =>
-          withTransaction(pool, (client) => readMatches(client, membership.tenantId, remaining)),
-        ),
-      );
-      for (const [uid, match] of matches) found.set(uid, match);
-    } catch (error) {
-      // A membership that ended after the list was read is a space the user no longer sees.
-      if (!(error instanceof NotFoundError)) throw error;
-    }
+    for (const [uid, match] of await readMatchesAsMember(pool, userId, membership, remaining)) found.set(uid, match);
+  }
+  return found;
+}
+
+/**
+ * The space Event of each UID in every space of the user's memberships, in their order: a copy the first space's Event
+ * cannot take may be another space's. Call it with no transaction open.
+ */
+export async function listSpaceEventsInEverySpace(
+  pool: Pool,
+  userId: string,
+  uids: readonly string[],
+): Promise<SpaceEventMatch[]> {
+  if (uids.length === 0) return [];
+  const lookups = uids.map((uid) => ({ uid, recurrenceIds: [] }));
+  const found: SpaceEventMatch[] = [];
+  for (const membership of await listMemberships(pool, userId)) {
+    found.push(...(await readMatchesAsMember(pool, userId, membership, lookups)).values());
   }
   return found;
 }

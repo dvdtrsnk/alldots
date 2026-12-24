@@ -182,6 +182,12 @@ async function attach(world: World, remoteId = "lunch", privateDetails = false):
 
 const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
 
+/** `a` lets the space's other members change, through its calendar, the Events that calendar is the source of. */
+const letOthersWrite = (world: World) =>
+  runAsSystem("test", () =>
+    withTransaction(pool, (client) => setCalendarWriteThrough(client, world.space, world.a.userId, true)),
+  );
+
 const itemRow = z.object({
   id: z.uuid(),
   version: z.number(),
@@ -253,6 +259,13 @@ async function storedStateCount(person: Person, remoteId: string): Promise<numbe
   ]);
 }
 
+/** `a`, whose switch is on, attaches its lunch, then `b`'s provider lists the same event and `b` syncs. */
+async function writablePairedLunch(options: Parameters<typeof newWorld>[0] = {}, bEvent = lunch("lunch-b")) {
+  const paired = await pairedLunch(options, bEvent);
+  await letOthersWrite(paired.world);
+  return paired;
+}
+
 /** `a` attaches its lunch, then `b`'s provider lists the same event and `b` syncs. */
 async function pairedLunch(options: Parameters<typeof newWorld>[0] = {}, bEvent = lunch("lunch-b")) {
   const world = await newWorld(options);
@@ -282,7 +295,7 @@ describe("pairing a member's copy of a space Event by its UID", () => {
       { who: "a", role: "sourceOfTruth", state: "active" },
       { who: "b", role: "observer", state: "active" },
     ]);
-    expect(bindings[1]).toMatchObject({ writable: true, private_details: false });
+    expect(bindings[1]).toMatchObject({ writable: true, private_details: true });
     expect(await personalEventCount(world.b, "Lunch")).toBe(0);
     expect(await storedStateCount(world.b, "lunch-b")).toBe(0);
     expect(await boundRows(world.b)).toMatchObject([
@@ -398,6 +411,7 @@ describe("pairing a member's copy of a space Event by its UID", () => {
     async ({ first, then }) => {
       const world = await newWorld({ aEvents: [weekly("weekly")] });
       const masterId = await attach(world, "weekly");
+      await letOthersWrite(world);
       world.b.fake.putEvent("work", weekly("weekly-b"));
       await pass(world.b);
       const person = { a: world.a, b: world.b };
@@ -435,6 +449,7 @@ describe("pairing a member's copy of a space Event by its UID", () => {
     const organizer = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
     const world = await newWorld({ aEvents: [weekly("weekly")] });
     const masterId = await attach(world, "weekly");
+    await letOthersWrite(world);
     world.b.fake.putEvent("work", weekly("weekly-b", { organizer, attendees: [organizer], selfStatus: "accepted" }));
     await pass(world.b);
     world.b.fake.putEvent("work", exception("weekly-b-1", "weekly-b", "2026-12-16T09:00", "2026-12-16"));
@@ -454,7 +469,7 @@ describe("pairing a member's copy of a space Event by its UID", () => {
 
 describe("what each binding applies", () => {
   it("applies the same time change arriving through both members once, and ignores an older SEQUENCE", async () => {
-    const { world, eventId } = await pairedLunch();
+    const { world, eventId } = await writablePairedLunch();
     const moved = { date: "2026-12-11", timeFrom: "12:30", timeTo: "13:30" };
     world.a.fake.putEvent("work", lunch("lunch", moved, { sequence: 4, etag: '"lunch-2"' }));
     world.b.fake.putEvent("work", lunch("lunch-b", moved, { sequence: 4, etag: '"lunch-b-2"' }));
@@ -492,7 +507,7 @@ describe("what each binding applies", () => {
     },
     { what: "a viewer's binding", options: { bRole: "viewer" as const }, copy: () => ({}) },
   ])("writes no content to the space Event for $what and stores the state", async ({ options, copy }) => {
-    const { world, eventId } = await pairedLunch(options, lunch("lunch-b", {}, copy()));
+    const { world, eventId } = await writablePairedLunch(options, lunch("lunch-b", {}, copy()));
     const before = await spaceItem(world, eventId);
     world.b.fake.putEvent(
       "work",
@@ -520,7 +535,7 @@ describe("what each binding applies", () => {
       schedule: { date: "2026-12-10", timeFrom: "12:00", timeTo: "13:00", timeZone: "America/New_York" },
     },
   ])("brings the whole schedule of the observer's calendar when it $what", async ({ copy, schedule }) => {
-    const { world, eventId } = await pairedLunch();
+    const { world, eventId } = await writablePairedLunch();
     await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
       chokePoint.updateItem(
         {
@@ -549,6 +564,7 @@ describe("what each binding applies", () => {
   it("keeps the description and link out of the space for an observer of a binding with private details", async () => {
     const world = await newWorld();
     const eventId = await attach(world, "lunch", true);
+    await letOthersWrite(world);
     world.b.fake.putEvent("work", lunch("lunch-b"));
     await pass(world.b);
     expect((await bindingsOf(world, eventId))[1]).toMatchObject({ role: "observer", private_details: true });
@@ -673,9 +689,7 @@ describe("an observer beside the source of truth", () => {
     expect(await pushOf()).toEqual({ kind: "nothing" });
     expect(world.a.fake.writes.filter((write) => write.kind === "put")).toEqual([]);
 
-    await runAsSystem("test", () =>
-      withTransaction(pool, (client) => setCalendarWriteThrough(client, world.space, world.a.userId, true)),
-    );
+    await letOthersWrite(world);
     await editAs(world.b, { place: "Roof" });
     expect(await pushOf()).toEqual({ kind: "sent", operation: "update" });
 

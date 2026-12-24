@@ -1,7 +1,7 @@
 // The calendar sync's side table `calendar_event_push_state`: one row per Event with a local change for its provider.
 // This module is its only writer.
 import { z } from "zod";
-import type { Queryable } from "../../db/pool.js";
+import { requireSingleRow, type Queryable } from "../../db/pool.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import type { CalendarSyncIds } from "./calendarSyncStore.js";
@@ -126,6 +126,22 @@ export async function getEventPushState(
     attempts: row.attempts,
     lastErrorCode: row.last_error_code,
   };
+}
+
+/**
+ * Whether the provider misses a change of the series master or single Event or of an occurrence of the series, a
+ * trashed one (a cancelled day) included: its push waits, or ended as a conflict or a failure.
+ */
+export async function hasUnsentSeriesPush(client: Queryable, masterId: string): Promise<boolean> {
+  const { rows } = await client.query<{ unsent: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM calendar_event_push_state p
+         JOIN items i ON i.tenant_id = p.tenant_id AND i.id = p.event_item_id
+        WHERE p.status <> 'sent' AND (i.id = $1::uuid OR i.properties->>$2 = $1::text)
+     ) AS unsent`,
+    [masterId, EVENT_SERIES_ID_PROPERTY_KEY],
+  );
+  return requireSingleRow(rows, "unsent push lookup").unsent;
 }
 
 /** Forgets what the provider still needed of the Event; returns the rows deleted, none when it had no change yet. */

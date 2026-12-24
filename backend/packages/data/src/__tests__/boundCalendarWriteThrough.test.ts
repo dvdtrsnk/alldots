@@ -404,6 +404,64 @@ describe("a bound space Event's changes written through the member's calendar", 
     await expect(update(world.other, "editor", eventId, { timeFrom: "06:00" })).rejects.toMatchObject(REFUSED);
   });
 
+  it("guards the end of a repeat as the repeat itself, and sends it to no provider", async () => {
+    world.fake.putEvent(
+      "work",
+      remoteEvent("ending", {
+        name: "Ending",
+        date: "2026-12-02",
+        timeFrom: "09:00",
+        timeTo: "09:30",
+        timeZone: "Europe/Prague",
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      }),
+    );
+    await runAccountSyncPass(pool, world.member.tenantId, world.accountId, world.fake);
+    const eventId = await attach("ending");
+    // An end belongs to a rule of the app's own, so the member first makes the series one.
+    await update(world.member, "editor", eventId, { recurrence: { kind: "weekdays", days: ["wed"] } });
+    await push(eventId);
+    const sent = await pushState(eventId);
+    const puts = putsOf();
+    const updateAsAgent = (propertiesPatch: Record<string, unknown>) =>
+      inSpaceAs(world.other, "editor", () =>
+        chokePoint.updateItem(
+          { databaseId: world.spaceEventsDatabaseId, itemId: eventId, propertiesPatch },
+          undefined,
+          undefined,
+          { writerKind: "agent", onBehalfOfUserId: world.other.userId },
+        ),
+      );
+    const patchAsOther = (propertiesPatch: Record<string, unknown>) =>
+      update(world.other, "editor", eventId, propertiesPatch);
+    const endOf = async () => (await spaceItem(eventId)).properties.recurrenceEnd ?? null;
+
+    for (const write of [patchAsOther, updateAsAgent]) {
+      await expect(write({ recurrenceEnd: "2026-12-09" })).rejects.toMatchObject({ status: 403, ...REFUSED });
+    }
+    expect(await endOf()).toBeNull();
+
+    await update(world.member, "editor", eventId, { recurrenceEnd: "2026-12-16" });
+    expect(await endOf()).toBe("2026-12-16");
+    for (const write of [patchAsOther, updateAsAgent]) {
+      for (const recurrenceEnd of ["2026-12-09", null]) {
+        await expect(write({ recurrenceEnd })).rejects.toMatchObject({ status: 403, ...REFUSED });
+      }
+    }
+    expect(await endOf()).toBe("2026-12-16");
+
+    await setSwitch(true);
+    await patchAsOther({ recurrenceEnd: "2026-12-23" });
+    expect(await endOf()).toBe("2026-12-23");
+    await updateAsAgent({ recurrenceEnd: null });
+    expect(await endOf()).toBeNull();
+    await setSwitch(false);
+
+    expect(await pushState(eventId)).toEqual(sent);
+    expect(await push(eventId)).toEqual({ kind: "nothing" });
+    expect(putsOf()).toBe(puts);
+  });
+
   it("lets another editor change the member's own values, the project and the timeline without writing anything", async () => {
     const eventId = await attach("personal");
     const puts = putsOf();

@@ -9,6 +9,7 @@ import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { isDayGone, isPastEvent } from "../occurrenceReset.js";
+import { enqueueCalendarCopyLookup } from "./calendarAccountSyncEnqueue.js";
 import type { CalendarSyncIds } from "./calendarSyncStore.js";
 import { lostOccurrenceFields, notifyOverwritten } from "./eventOverwritten.js";
 import { deleteEventPushState, getEventPushState, isRestoredDayCode } from "./eventPushStore.js";
@@ -28,10 +29,10 @@ async function listUnheldOccurrences(client: PoolClient, eventsDatabaseId: strin
 
 /**
  * Trashes, as the calendar sync, each live occurrence item no provider holds whose day is none of the series any more,
- * except a past one, which took place. A change of either that waited for its push is lost and told, and forgotten; a
- * waiting restore, whose day the series may lack, goes on. `version` is the provider's of the series, `keptDays` the
- * days whose item the provider's own exceptions take next. The caller has written the series and holds its row and its
- * calendar.
+ * except a past one, which took place. A change of either that waited for its push is lost and told, and forgotten, and
+ * the UID of the series is looked up again, for that push may have kept it from being paired; a waiting restore, whose
+ * day the series may lack, goes on. `version` is the provider's of the series, `keptDays` the days whose item the
+ * provider's own exceptions take next. The caller has written the series and holds its row and its calendar.
  */
 export async function trashGoneDays(
   client: PoolClient,
@@ -50,6 +51,7 @@ export async function trashGoneDays(
   if (row === null || row.deletedAt !== null) return;
   const tenantZone = await getSystemTimezone(client);
   assertValidTimezone(tenantZone);
+  let forgotPush = false;
   for (const eventItemId of await listUnheldOccurrences(client, ids.eventsDatabaseId, series.eventItemId)) {
     const item = await lockItemById(client, ids.eventsDatabaseId, eventItemId);
     const day = item?.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY];
@@ -65,6 +67,7 @@ export async function trashGoneDays(
         await notifyOverwritten(client, target, fields.name, `deleted:${version ?? ""}`);
       }
       await deleteEventPushState(client, eventItemId);
+      forgotPush = true;
     }
     if (isPastEvent(item.properties, tenantZone)) continue;
     await itemDeleteWithClient(client, ids.eventsDatabaseId, eventItemId, {
@@ -72,4 +75,5 @@ export async function trashGoneDays(
       writer: CALENDAR_SYNC_WRITER,
     });
   }
+  if (forgotPush) await enqueueCalendarCopyLookup(client, series.eventItemId);
 }

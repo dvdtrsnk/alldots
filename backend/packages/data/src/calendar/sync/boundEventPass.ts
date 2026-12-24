@@ -14,7 +14,7 @@ import { getSystemTimezone } from "../../systemSettings.js";
 import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
 import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import { boundMasterIdOf } from "../boundEventWriteGuard.js";
-import { eventKeepsDetailsPrivate, insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
+import { insertActiveSpaceEventBinding } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
 import { dayOfStart } from "../syncedEventFields.js";
@@ -394,7 +394,7 @@ async function pairOne(
       role: invitationOf(event, pairing.ownAddresses) === null ? "observer" : "attendee",
       calendarItemId: target.calendarItemId,
       writable: !target.calendar.readOnly,
-      privateDetails: await eventKeepsDetailsPrivate(client, match.spaceId, match.eventId),
+      privateDetails: true,
     });
     const states = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     const others = states.filter(

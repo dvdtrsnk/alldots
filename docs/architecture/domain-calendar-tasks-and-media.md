@@ -167,7 +167,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   (`eventSeriesDatesInRange` and `eventSeriesOccursOn`, `calendar/eventSeries.ts`): the timeline expansion,
   materialization and proposal targets (a later day is `400` like a day the rule skips), the match of a transcript to an
   occurrence and `nextOccurrenceDate`. It is user-owned like the rule it ends, so a user may also set it through the
-  generic item routes. It is not sent to an account calendar's provider.
+  generic item routes; in a series bound to a member's calendar the write guard judges it as it judges `recurrence`
+  (*Writing a bound Event through*). It is not sent to an account calendar's provider.
 - The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, compared by day in
   the series' zone, so a day with a time names its occurrence whatever time the series has. Such a series has the list
   from its provider, the push of a cancelled occurrence, an attach, a split or the purge of a cancelled occurrence.
@@ -388,7 +389,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   its exceptions are no reason to refuse and stay behind. A meeting the account only
   attends is an `invitation` too, answered or not and with or without an Invitations item: the master's snapshot makes
   the account an attendee of an event someone else organizes, by the rule that gives a paired copy the role `attendee`
-  (`copyRoleOf`, `calendar/sync/syncedInvitations.ts`). `alreadyInSpace` is below. A page has content
+  (`copyRoleOf`, `calendar/sync/syncedInvitations.ts`). `alreadyInSpace` is below. While a `calendarAttendeesChange` job
+  of the Event waits, is being retried or runs, the answer is `409 conflict`, after every other refusal: that job finds
+  its guests' Event by the personal item. A page has content
   (`docs/pageContent.ts`) when it holds a block other than an empty text one, or an inline database (a trashed one
   included, because the removal would delete it or be refused) or a live subpage hangs under the item (one trashed
   earlier does not count, because it stays in the trash); a page that was opened and left empty has none. `projectId` is
@@ -423,8 +426,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     takes the binding. A link to one of them or a first page text that is not committed by then waits for the end of the
     transaction, and one of the two fails: the row is gone, or Postgres reports a deadlock. It moves nothing when
     an Event's version, provider snapshot or calendar, the live exceptions or plain days of the series or the version of
-    one, its cancelled days, or the choice of private details differs from what the attempt read, or when one of the
-    items has linked content, or a plain day an edge of its own, by then: an item is not removed unless it is as the
+    one, its cancelled days, or the binding's choice of private details differs from what the attempt read, or when one
+    of the items has linked content, a plain day an edge of its own or the Event a change of its guests on its way by
+    then: an item is not removed unless it is as the
     plan read it. The attach then starts
     over with a new plan, with at most three attempts in all.
   - A repeated space transaction holds the Event's bindings (its `sourceOfTruth` rows, ended ones included, then the
@@ -436,16 +440,18 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     exception the series no longer has. The item of an exception that is a plain day by then is set back to the space
     series instead, with the member's own values of the personal series, as the trash would cancel the day. A cancelled
     Event is trashed, without `description` and `url` when the attach is private, and a new one made under its key.
-  - The choice of the member's own request applies until one of its space transactions has committed: it gives every
-    active binding of the Event, the observers' included, the request's `private_details` (`setEventPrivateDetails`)
-    before the content is refreshed, the order in which a sync takes its binding and the item. Its later attempts and the
+  - The choice of the member's own request applies until one of its space transactions has committed: it gives the
+    member's own `sourceOfTruth` binding, and no other member's, the request's `private_details`
+    (`setBindingPrivateDetails`) before the content is refreshed, the order in which a sync takes its binding and the
+    item. Its later attempts and the
     job take the choice the binding has. A repeat that makes the details private also clears `description` and `url` of
     the live occurrence items of the series that it does not write.
   - An edit whose personal push was still waiting goes on as a bound push: the purge deletes the waiting push, so after
     the move a space transaction records one for the space Event, while the member's binding is still the active source.
     So does a cancelled day that the snapshot of the series does not name, whatever became of the personal push of its
     cancellation: the bound push of the series sends it.
-  - When the new plan is refused, or the request used its attempts, the attach is undone in one space transaction that
+  - When the new plan is refused, for a change of the guests on its way too, or the request used its attempts, the
+    attach is undone in one space transaction that
     holds the bindings and finds no bound state: every active binding of the Event ends and the Event is trashed with its
     occurrence items, not purged, for another member may have written into it. A private request first clears
     `description` and `url`. The answer is the refusal, or `409 conflict`; the queue retries the job instead.
@@ -482,16 +488,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   provider (*Writing a bound Event through*); the guard, the push and `GET` of the binding's switch read the Event's
   active `sourceOfTruth` binding.
   - An `observer` binding is a member's calendar copy of the event; its changes apply to the space Event only when the
-    calendar is `writable` and the UID of the copy (the series master's for an exception) is the `icalUid` of the space
-    Event's master. A read-only copy may be the space's own feed that the member subscribed to: it has the Event's UID,
+    calendar is `writable`, the UID of the copy (the series master's for an exception) is the `icalUid` of the space
+    Event's master and the source's member lets others change the Event (*What each binding applies*). A read-only copy
+    may be the space's own feed that the member subscribed to: it has the Event's UID,
     but arrives late and in UTC, and would revert newer changes. A copy with another UID, paired by an accepted merge
     proposal, is another event: its changes write nothing to the space, until a handover makes its binding the
     `sourceOfTruth`, whose changes apply whatever the UID. An `attendee` binding is a copy of an event someone else
-    organizes (the account is an attendee). An `observer` takes its `private_details` from the latest `sourceOfTruth`
-    binding of the Event, so what the attached member keeps private stays out of the space whoever's sync sees it. The
-    pairing holds the advisory lock `event-private-details:<space id>:<Event id>` shared from that read until it commits
-    and a repeated attach that sets the choice holds it exclusively, so the new binding gets the changed choice
-    whichever of them is first.
+    organizes (the account is an attendee). Every pairing makes its binding with `private_details` true, whatever the
+    source's is: only the member who attached the Event was asked, so `false` stands only on a `sourceOfTruth` binding
+    of that member, and the description and link of another member's copy stay out of the space.
   - Endings: leaving, removal or an account's deletion end all of the member's active bindings in the space in the
     transaction that ends the membership; a change of role to `viewer` ends only their `sourceOfTruth` bindings, so
     their `observer` and `attendee` bindings stay and write no content; an ownership transfer leaves all of them. The
@@ -500,8 +505,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     other than the cancellation of its Event or the settled push of its trash (a leave, a removal, an account's
     deletion, a change of role to `viewer`, the loss of the account or calendar, the erasure of a purged account), the
     Event's oldest (`created_at`) active
-    `observer` binding that is `writable` and whose member holds an `active` `owner` or `editor` membership becomes
-    its `sourceOfTruth` and takes the ended binding's `private_details`; an `attendee` binding never does. With no
+    `observer` binding that is `writable` and whose member holds an `active` `owner` or `editor` membership becomes its
+    `sourceOfTruth`; an `attendee` binding never does. A successor of the same member takes the ended binding's
+    `private_details`; another member's keeps them true, and the description and link the space has stay there. With no
     such binding the Event has none until one qualifies (below): it stays a space Event and nothing is written to a
     provider for it. The ending and the handover run in the transaction of the change that causes the ending. A
     member's sync pass sets `writable` on the member's active bindings of each calendar it lists to match that
@@ -524,8 +530,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     keeps its values until the next change on either side.
   - **Late takeover** (`calendar/calendarSourceTakeover.ts`). A binding that qualifies only after the source ended
     takes over too: when a live, not `cancelled` Event has an ended `sourceOfTruth` binding and no active one, the
-    oldest `observer` binding that qualifies as above becomes `sourceOfTruth` with the `private_details` of the latest
-    ended one. An Event that was never attached gets none. It runs in a transaction of the space after the pairing job
+    oldest `observer` binding that qualifies as above becomes `sourceOfTruth`, with the `private_details` of the latest
+    ended one when that is the same member's and true otherwise. An Event that was never attached gets none. It runs in
+    a transaction of the space after the pairing job
     handled a member, whether or not it paired a copy (so the retry of a failed run makes it), after the merge
     proposals' job handled a copy it found by its UID (its retry no longer finds one it paired, so a takeover that
     failed is left to the pass below), after an accepted merge proposal, after a member became an `editor` or the owner,
@@ -564,7 +571,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   wins. A match is written in one transaction of the member's personal tenant under the account's sync guard, which
   reads the membership `FOR SHARE` and writes nothing when it is no longer `active`: the binding (`attendee` when the
   account is an attendee of an event someone else organizes, `observer` otherwise, whatever the member's role, for the
-  calendar, `writable` the calendar's `readOnly` negated) and the remote event's bound state with its provider snapshot.
+  calendar, `writable` the calendar's `readOnly` negated, `private_details` true) and the remote event's bound state
+  with its provider snapshot.
   No Event or Invitations row is made. Nothing is written to the space Event at pairing. An override of a paired series
   becomes a bound state of the space series' occurrence item with the same `recurrenceId`; one with no occurrence item
   is a new exception (below). A binding has one remote master, so a remote event whose UID matches a space Event the
@@ -602,7 +610,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     before its occurrence items, and reads the plan again: a plan that changed, the version of a plain day included, fails the job,
     which the queue retries. Then, as the
     sync's pairing does, it writes the binding (`attendee` when the account is an attendee of an event someone else
-    organizes, else `observer`; `writable` the calendar's `readOnly` negated), moves the remote states to
+    organizes, else `observer`; `writable` the calendar's `readOnly` negated; `private_details` true), moves the remote
+    states to
     `bound_event_remote_state`, deletes and purges the invitation and the personal Events, plain days and exceptions
     first. Nothing is written to the space Event except the member's own values (`response`, `alertMinutes` and
     `travelMinutes`), and, the states having moved and the writer being
@@ -624,14 +633,27 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     has no occurrence item of the same `recurrenceId` in the space series. When the pairing
     transaction finds such content or such an edge that the plan did not, it fails the job like any other changed plan,
     and the retry leaves the copy personal.
+  - **Something unsent.** A copy also stays personal, for this job, the merge proposals' job and an accept, in the plan
+    and again in the pairing transaction, while the provider has not got something the member sent, which would be lost
+    with the personal Event: a push of the Event or of an exception, a trashed one (a cancelled day) included, that is
+    `pending`, `conflict` or `failed` (`hasUnsentSeriesPush`), or a `calendarInvitationRespond` job of its invitation or
+    `calendarAttendeesChange` job of the Event that waits, is being retried or runs (a job whose attempts are used up is
+    not on its way). The copy is paired later without a change at the provider: `calendarMergeProposals` with
+    `pairsOnly` (`enqueueCalendarCopyLookup`, key `calendar-copy-lookup:<Event id>`) looks the UID up again. It is
+    queued in the transaction that settles a push as `sent`, or that removes the push row at the reset of an occurrence
+    or with a day the series lost, and, when only a job keeps the copy personal, for a few minutes later, until none
+    does. A member who is in no space gets no such job. A copy whose push ended `conflict` or `failed` waits for its
+    next change to be sent.
   - **One copy per binding.** In this job, the merge proposals' job and an accept a copy also stays personal when the member has an active binding of the Event, in any role,
     through the copy's calendar, and of two copies with the UID in one calendar only one is paired. Two remote events
     under one binding could not be told apart: the deletion of the second would count as the deletion of the Event. The
     rule holds in the plan and in the pairing transaction, where a binding that another pairing committed meanwhile
     rolls the pairing back; the job's retry then leaves the copy personal. The pairing at the sync keeps the rule by the
     states: a binding without a remote master, as after a restore, takes the event.
-  - An Invitations item linked to the paired Event is deleted and purged with it, and its notifications are resolved.
-    Its `status` `accepted`, `tentative` or `declined` becomes the member's `response` on the space Event, written
+  - An Invitations item linked to the paired Event is deleted and purged with it, and its notifications are resolved. An
+    answer whose job is on its way keeps the copy personal (above), so the job finds the item it sends the answer of.
+    The item's `status` `accepted`, `tentative` or `declined` becomes the member's `response` on the space Event,
+    written
     before the personal step by the system writer in a space transaction of the member; `pending`, `acknowledged` and
     `cancelled` write no response.
 - **Merge proposals** (`calendar/eventMergeProposals.ts`, `calendar/eventMergeProposalAccept.ts`). A personal Event of an
@@ -646,8 +668,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     queues the tenant task `calendarMergeProposals` (affinity `api`, `calendar/calendarMergeProposalsJob.ts`) with their
     ids, which the queue retries on failure, so the pass neither makes proposals nor fails with them; the task handles
     the series masters and single Events among them (an exception, and an Event that is trashed, is no candidate). It
-    first looks their UIDs up in the member's spaces as the sync does and pairs a match as the pairing job does, the late
-    takeover included. That covers a space Event that was attached, or whose space the member joined, while the pass ran,
+    first looks their UIDs up in the member's spaces and pairs a match as the pairing job does, the late takeover
+    included; it goes through every space that holds the UID, for a copy one space's Event cannot take may pair with
+    another's (`listSpaceEventsInEverySpace`). With `pairsOnly` it ends there: that is the lookup once something the
+    member sent may have reached the provider (*Something unsent*). The pairing covers a space Event that was attached,
+    or whose space the member joined, while the pass ran,
     when its own pairing job ran before the batch committed the copy. Then it looks for a match of those that are still
     personal. The pairing job, after it paired the copies of a space Event by UID, looks for the member's other personal
     Events of that Event's day. The space is read as the member, one space at a time; the proposal and its notification are written in one transaction of the
@@ -668,17 +693,21 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     is neither an exception with a
     state of the same calendar nor a plain day, an exception without an occurrence item of the space series with its
     `recurrenceId`, an Event
-    that is no longer an account calendar's, a calendar through which the member already follows the space Event),
-    changing nothing. `POST /api/calendar/merge-proposals/:id/dismiss` marks
+    that is no longer an account calendar's, a calendar through which the member already follows the space Event, or
+    something the member sent that the provider has not got, *Something unsent*), changing nothing. A merge refused for
+    the last of them is accepted again once it is sent. `POST /api/calendar/merge-proposals/:id/dismiss` marks
     an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the tenant's
   user has an `active` binding of its space Event and calendar. The change of a live state runs as below for the
-  `sourceOfTruth` binding of an `owner` or `editor`, and for their `observer` binding that is `writable` and whose copy
-  has the UID of the space Event's master; every other binding, an `attendee` one and a viewer's included, writes no
-  content to the space Event and stores only its state. An observer's change of only the end or only the zone brings the
+  `sourceOfTruth` binding of an `owner` or `editor`, and for their `observer` binding that is `writable`, whose copy has
+  the UID of the space Event's master and whose Event has no active source, a source that is the member's own or a
+  source whose member's switch *write members' changes to my calendar* is on (`calendar_write_through`, read with the
+  membership `FOR SHARE` in the space transaction, below); every other binding, an `attendee` one and a viewer's
+  included, writes no content to the space Event and stores only its state, so a pass does not apply that change later
+  either. An observer's change of only the end or only the zone brings the
   whole schedule of the observer's calendar (*The binding's sync*), since a mix of two schedules stands in no calendar.
-  While a member's change of the Event waits for its push to the source's calendar, an observer's change is not written:
-  its state is stored and the push is queued. In a shared calendar the change is an echo, or the push merges it from the
+  While a member's change of the Event waits for its push to the source's calendar, the change of an observer that may
+  write is not written: its state is stored and the push is queued. In a shared calendar the change is an echo, or the push merges it from the
   source's calendar; the change of a separate copy is not applied then. The role, `writable` and `private_details` are
   read from the binding row as the space transaction locks it, not as the pass classified it. A remote event whose
   SEQUENCE is lower than the SEQUENCE in the binding's stored snapshot is ignored, so the same change arriving through
@@ -686,7 +715,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   writes nothing. A new exception of a bound series pairs with the live occurrence item the space has for its day,
   whoever made it: the one of the same `recurrenceId`, else the one whose `occurrenceDate` or `recurrenceId` names that
   day. The `sourceOfTruth` makes that item the provider's exception (below); any other binding only stores its state.
-  Without such an item only a binding that writes creates one, keeping the provider's `icalUid` and SEQUENCE; for any
+  Without such an item only a binding that writes creates one, keeping the provider's `icalUid` and SEQUENCE and, with
+  `private_details`, with the description and link of the space's series instead of its own; for any
   other binding the exception leaves no state and is a new one again when the provider lists it next. The series row is
   locked first, so two members' syncs, or a sync and a member who opens the occurrence, make one item. A deletion seen
   through the `sourceOfTruth` binding cancels the Event and ends every binding of it (below), unless the member moved
@@ -838,8 +868,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   the answer so the binding's state follows the provider's version.
 
 - **Writing a bound Event through** (`calendar/boundEventWriteGuard.ts`, `calendar/sync/boundEventPush*.ts`). The
-  member whose calendar is an Event's source of truth decides whether the other members, observers included, may
-  change it at the provider; nothing is written to an observer's or attendee's calendar.
+  member whose calendar is an Event's source of truth decides whether the other members, observers included, may change
+  it, in the app or by a change of their own copy that a sync brings (*What each binding applies*); nothing is written
+  to an observer's or attendee's calendar.
   - The switch is `tenant_memberships.calendar_write_through`, default false, reset to false whenever the membership
     becomes active again (a member who left with it on and was re-invited starts with it off). `GET` and `PUT
     /api/calendar/write-through` (space form only, 404 in the personal form; `read` and `write`, so a viewer's `PUT`
@@ -847,7 +878,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - The guard (hooks on update, delete and restore, registered in `domainWriteHooks.ts`) answers `403
     calendar_binding_read_only` to a write by a member other than the `sourceOfTruth` binding's member while that
     binding is `active` and that member's switch is off, when it changes one of `name`, `date`, `endDate`, `timeFrom`, `timeTo`, `place`,
-    `description`, `url` or `recurrence` of the bound Event or of an occurrence item of its series, trashes or
+    `description`, `url`, `recurrence` or `recurrenceEnd` of the bound Event or of an occurrence item of its series,
+    trashes or
     restores such an item, or moves it to another calendar (writes or deletes its `calendar` edge). A personal value (`alertMinutes`, `travelMinutes`), any other property or edge, and writes
     by the system writers (the calendar sync, the attach) pass. An occurrence item is created only by materialization,
     as an unchanged copy, so there is no create guard: its first change is guarded. The guard reads the binding, and
@@ -859,7 +891,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     calendar_binding_read_only` and no approval request is stored, and a request approved after the switch went off ends
     as `conflict` with that reason. A run has no acting user, so an agent is refused its owner's own bound Event too. For
     both, the refusal of a read-only account calendar is asked first.
-  - A permitted change of those keys by anyone (the member included) records a push intent in the space
+  - A permitted change of those keys by anyone (the member included), except of `recurrenceEnd` alone, which no provider
+    gets, records a push intent in the space
     (`bound_event_push_state`, one row per Event item: `operation` `update` or `delete`, `source_binding_id`, the
     `sourceOfTruth` binding the change was made under, `desired_revision`, `status`, `attempts`, a lease) in the write's
     transaction and queues `calendarBoundEventPush` (key `calendar-bound-event-push:<item id>`). A later change replaces

@@ -36,9 +36,10 @@ function activeMembership(pool: Pool, spaceId: string, userId: string) {
 /**
  * Pairs the member's personal Event of an `open` proposal into its space Event. 404 when the proposal is not open or the
  * member is no longer active in the space; 409 `event_not_mergeable` with a `reason` (`spaceEventGone`, `linkedContent`
- * as `CopyRefusal` names it, `notPairable` for any other Event that cannot be paired as a whole or whose calendar the
- * member already follows the space Event through), changing nothing. When the space Event ended while the accept waited,
- * the accept succeeds and the new binding ends at once, so the member's next sync pass gives the Event back.
+ * as `CopyRefusal` names it, `notPairable` for any other Event that cannot be paired as a whole, whose provider has not
+ * got something the member sent, or whose calendar the member already follows the space Event through), changing
+ * nothing. When the space Event ended while the accept waited, the accept succeeds and the new binding ends at once, so
+ * the member's next sync pass gives the Event back.
  */
 export async function acceptMergeProposal(
   pool: Pool,

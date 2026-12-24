@@ -35,10 +35,14 @@ const lunch = (remoteId: string, fields: Partial<Parameters<typeof remoteEvent>[
     { icalUid: UID, etag: `"${etag}"` },
   );
 
-/** `a` attached the event of their calendar `work`; `b`'s writable copy is an observer made before any copy of `a`. */
+/**
+ * `a`, who lets others write through their calendar, attached the event of their calendar `work`; `b`'s writable copy is
+ * an observer made before any copy of `a`.
+ */
 async function attachedLunch(options: { privateDetails?: boolean } = {}) {
   const world = await worlds.newWorld();
   const eventId = await worlds.attachRemote(world, world.a, lunch("lunch"), options);
+  await worlds.writeThrough(world, world.a, true);
   world.b.fake.putEvent("work", lunch("lunch-b"));
   await worlds.pass(world.b);
   return { world, eventId };
@@ -75,7 +79,7 @@ describe("the source member moves the event to another writable calendar of the 
     expect(await worlds.stored(eventId)).toEqual(before);
     expect(await worlds.bindings(world, eventId)).toEqual([
       { who: "a", calendar: "work", role: "sourceOfTruth", state: "ended", writable: true, privateDetails },
-      { who: "b", calendar: "work", role: "observer", state: "active", writable: true, privateDetails },
+      { who: "b", calendar: "work", role: "observer", state: "active", writable: true, privateDetails: true },
       { who: "a", calendar: "other", role: "sourceOfTruth", state: "active", writable: true, privateDetails },
     ]);
     expect(await worlds.boundStates(world.a)).toEqual([
@@ -90,6 +94,27 @@ describe("the source member moves the event to another writable calendar of the 
     expect(world.a.fake.event("other", "moved").fields).toMatchObject({ place: "Roof", timeFrom: "12:30" });
     expect(await worlds.personalEventCount(world.a, "Lunch")).toBe(0);
   });
+
+  it.each([{ privateDetails: false }, { privateDetails: true }])(
+    "applies a change of the new copy that comes in the same pass by the member's choice: $privateDetails",
+    async ({ privateDetails }) => {
+      const { world, eventId } = await attachedLunch({ privateDetails });
+      world.a.fake.putEvent("other", lunch("moved"));
+      await worlds.pass(world.a);
+      const own = { description: "Agenda", url: "https://agenda.example" };
+
+      // The pass reads the copy as an observer, and the deletion makes it the source before its change is applied.
+      world.a.fake.deleteEvent("work", "lunch");
+      world.a.fake.putEvent("other", lunch("moved", { ...own, place: "Roof" }, "moved-2"));
+      await worlds.pass(world.a);
+
+      const { place, description = null, url = null } = (await worlds.stored(eventId)).properties;
+      expect({ place, description, url }).toEqual({
+        place: "Roof",
+        ...(privateDetails ? { description: null, url: null } : own),
+      });
+    },
+  );
 
   it("cancels no exception of a series", async () => {
     const world = await worlds.newWorld();
@@ -128,19 +153,14 @@ describe("the source member moves the event to another writable calendar of the 
     await worlds.acceptMerge(world.a, eventId);
     world.a.fake.putEvent("spare", lunch("copy"));
     await worlds.pass(world.a);
-    // Raw SQL: an attach sets the choice on every binding of the Event, so no request leaves two that differ.
-    await admin.query(
-      "UPDATE space_event_bindings SET private_details = true WHERE event_id = $1 AND role = 'sourceOfTruth'",
-      [eventId],
-    );
 
     world.a.fake.deleteEvent("work", "lunch");
     await worlds.pass(world.a);
 
     expect(await worlds.bindings(world, eventId)).toMatchObject([
       { calendar: "work", role: "sourceOfTruth", state: "ended" },
-      { calendar: "other", role: "sourceOfTruth", state: "active", privateDetails: true },
-      { calendar: "spare", role: "observer", state: "active", privateDetails: false },
+      { calendar: "other", role: "sourceOfTruth", state: "active", privateDetails: false },
+      { calendar: "spare", role: "observer", state: "active", privateDetails: true },
     ]);
     expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBeNull();
   });

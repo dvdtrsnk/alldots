@@ -261,42 +261,6 @@ export async function insertActiveSpaceEventBinding(
   return { ...bindingOf(bindingRow.parse(rows[0])), inserted: false };
 }
 
-/**
- * Orders the transactions that rely on an Event's `private_details` (`shared`) and an attach that changes it on every
- * binding (`exclusive`), to the end of the transaction. It is no lock on the `sourceOfTruth` row, so a pairing and an
- * ending of the source do not wait for each other.
- */
-async function lockPrivateDetails(
-  client: PoolClient,
-  spaceId: string,
-  eventId: string,
-  mode: "shared" | "exclusive",
-): Promise<void> {
-  await client.query(
-    mode === "shared"
-      ? "SELECT pg_advisory_xact_lock_shared(hashtextextended($1::text, 0))"
-      : "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-    [`event-private-details:${spaceId}:${eventId}`],
-  );
-}
-
-/**
- * Whether the Event's description and link stay out of the space: the setting of its latest `sourceOfTruth` binding,
- * active or ended, so a member who pairs a copy later never writes what the attached member kept private. The setting
- * does not change before the caller's transaction ends (`lockPrivateDetails`).
- */
-export async function eventKeepsDetailsPrivate(client: PoolClient, spaceId: string, eventId: string): Promise<boolean> {
-  await lockPrivateDetails(client, spaceId, eventId, "shared");
-  const { rows } = await client.query<{ private_details: boolean }>(
-    `SELECT private_details FROM space_event_bindings
-      WHERE tenant_id = $1 AND event_id = $2 AND role = 'sourceOfTruth'
-      ORDER BY created_at DESC, id
-      LIMIT 1`,
-    [spaceId, eventId],
-  );
-  return rows[0]?.private_details === true;
-}
-
 /** Which of a space's active bindings end; the statements below take the conditions from constants only. */
 type Ending =
   | { kind: "memberSourceOfTruth"; userId: string }
@@ -342,25 +306,20 @@ export async function lockSourceRows(
 }
 
 /**
- * Gives every active binding of the Event the choice of its attach whether the description and link stay out of the
- * space. A pairing that already copied the setting (`eventKeepsDetailsPrivate`) is waited for, so its new binding is
- * changed too, and a later one copies the new setting.
- * Returns how many rows changed; none is valid, the Event may have no active binding.
+ * Gives the active binding the choice its member's repeated attach made whether the description and link stay out of
+ * the space. The caller holds the binding `FOR UPDATE`.
  */
-export async function setEventPrivateDetails(
+export async function setBindingPrivateDetails(
   client: PoolClient,
   spaceId: string,
-  eventId: string,
+  bindingId: string,
   privateDetails: boolean,
-): Promise<number> {
-  await lockPrivateDetails(client, spaceId, eventId, "exclusive");
-  await lockActiveEventBindings(client, spaceId, eventId);
+): Promise<void> {
   const result = await client.query(
-    `UPDATE space_event_bindings SET private_details = $3
-      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND private_details <> $3`,
-    [spaceId, eventId, privateDetails],
+    `UPDATE space_event_bindings SET private_details = $3 WHERE tenant_id = $1 AND id = $2 AND state = 'active'`,
+    [spaceId, bindingId, privateDetails],
   );
-  return result.rowCount ?? 0;
+  requireAffectedRows(result, "space event binding");
 }
 
 /** Whether the binding `o` with its member's membership `m` may become its Event's source of truth. */
@@ -390,13 +349,15 @@ export async function listEventsWithSuccessor(
 
 /**
  * Makes the Event's oldest active `observer` binding that is writable and whose member holds an active `owner` or
- * `editor` membership its `sourceOfTruth`, with the `private_details` of the latest ended one; nothing when the Event
- * has no ended `sourceOfTruth` binding, has an active one, or has no such observer. The caller holds `lockSourceRows`.
+ * `editor` membership its `sourceOfTruth`; nothing when the Event has no ended `sourceOfTruth` binding, has an active
+ * one, or has no such observer. A successor of the same member as the latest ended one takes over its
+ * `private_details`; another member's keeps the details private, for only the member who shared an Event chose to share
+ * theirs. The caller holds `lockSourceRows`.
  */
 async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: string): Promise<void> {
   await client.query(
     `WITH ended AS (
-       SELECT private_details FROM space_event_bindings
+       SELECT user_id, private_details FROM space_event_bindings
         WHERE tenant_id = $1 AND event_id = $2 AND role = 'sourceOfTruth' AND state = 'ended'
         ORDER BY ended_at DESC, id
         LIMIT 1
@@ -411,7 +372,9 @@ async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: st
         LIMIT 1
           FOR UPDATE OF o
      )
-     UPDATE space_event_bindings s SET role = 'sourceOfTruth', private_details = ended.private_details
+     UPDATE space_event_bindings s
+        SET role = 'sourceOfTruth',
+            private_details = s.user_id IS DISTINCT FROM ended.user_id OR ended.private_details
        FROM successor, ended
       WHERE s.id = successor.id`,
     [spaceId, eventId],

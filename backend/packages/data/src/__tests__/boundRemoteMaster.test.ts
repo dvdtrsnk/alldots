@@ -58,6 +58,7 @@ async function bind(role: "sourceOfTruth" | "observer", remoteId: string, others
     others: role === "observer" ? [] : others,
   });
   if (role === "sourceOfTruth") return { world, eventId, self: world.a };
+  await worlds.writeThrough(world, world.a, true);
   for (const listed of [event(remoteId), ...others]) world.b.fake.putEvent("work", listed);
   await worlds.pass(world.b);
   return { world, eventId, self: world.b };

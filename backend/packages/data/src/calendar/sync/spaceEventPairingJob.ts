@@ -23,6 +23,12 @@
 // series with its `recurrenceId`. So is a copy in a calendar through which the member follows the Event already, whatever
 // the binding's role: under one binding the deletion of the second copy would count as the deletion of the Event.
 //
+// So is a copy the provider has not got everything of, which would be lost with the personal Event: a change of the
+// Event or of an exception that waits for its push or whose push ended as a conflict or a failure, an answer to its
+// invitation or a change of its guests whose job is on its way. The push, once it settles as sent, queues a lookup of
+// the UID that pairs the copy (`enqueueCalendarCopyLookup`); a copy that waits only for a job is looked up again until
+// the job ended.
+//
 // After the copies of a UID are paired, the member's other personal Events that look like the space Event get a merge
 // proposal (`eventMergeProposals.ts`); the member's acceptance pairs one of them the same way (`pairMember` with the
 // Event as its source).
@@ -46,7 +52,6 @@ import { getActiveSpaceMembership, listSpaceMembers, type MembershipRole } from 
 import { getSpaceProfile } from "../../tenancy/spaceProfilesStore.js";
 import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import {
-  eventKeepsDetailsPrivate,
   insertActiveSpaceEventBinding,
   listActiveMemberBindings,
   listEventBindings,
@@ -65,7 +70,9 @@ import {
   REMINDER_KEYS,
 } from "../seriesDays.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
+import { hasWaitingAttendeesChange } from "./attendeesChangeJob.js";
 import { listSeriesOccurrences } from "./boundEventPairing.js";
+import { enqueueCalendarCopyLookup } from "./calendarAccountSyncEnqueue.js";
 import {
   bindEventRemoteStates,
   getEventAccountCalendar,
@@ -74,6 +81,8 @@ import {
   type CalendarSyncIds,
 } from "./calendarSyncStore.js";
 import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
+import { hasUnsentSeriesPush } from "./eventPushStore.js";
+import { hasWaitingInvitationRespond } from "./invitationRespondJob.js";
 import { copyRoleOf, lockInvitationOfEvent } from "./syncedInvitations.js";
 
 const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictObject({ userId: z.uuid() })]);
@@ -122,6 +131,7 @@ export class CalendarAlreadyBoundError extends ConflictError {
 /**
  * Why a personal Event stays personal: `linkedContent` is a transcript, task, file or page content of it or of a
  * stored occurrence, an edge of a stored day that the series does not have, or page content of its invitation.
+ * `notPairable` is every other reason, something the provider has not got yet included.
  */
 export type CopyRefusal = "linkedContent" | "notPairable";
 
@@ -222,13 +232,16 @@ function answerOf(status: unknown): NonNullable<PersonalCopy["invitation"]>["ans
   return ANSWERS.find((answer) => answer === status) ?? null;
 }
 
-/** The copy a state stands for, or why it stays personal. The invitation's row is locked after the Events'. */
-export async function readCopy(
+/**
+ * The copy a state stands for, or why it stays personal; `jobOnItsWay` when nothing but a waiting or running answer to
+ * its invitation or change of its guests keeps it so. The invitation's row is locked after the Events'.
+ */
+async function judgeCopy(
   client: PoolClient,
   ids: CalendarSyncIds,
   { spaceId, userId, event: target }: PairingTarget,
   state: Awaited<ReturnType<typeof listEventRemoteStatesByIcalUid>>[number],
-): Promise<PersonalCopy | CopyRefusal> {
+): Promise<PersonalCopy | CopyRefusal | "jobOnItsWay"> {
   const calendar = await getEventAccountCalendar(client, ids, state.eventItemId);
   const snapshot = baseSnapshotSchema.safeParse(state.baseSnapshot);
   if (state.deleted || calendar?.calendarItemId !== state.calendarItemId || !snapshot.success) return "notPairable";
@@ -238,6 +251,7 @@ export async function readCopy(
   const master = await getItemById(client, ids.eventsDatabaseId, state.eventItemId);
   const days = await readSeriesDays(client, ids, state.eventItemId, state.calendarItemId);
   if (master === null || days === null) return "notPairable";
+  if (await hasUnsentSeriesPush(client, master.id)) return "notPairable";
   if (await hasLinkedContent(client, ids, master.id, days)) return "linkedContent";
   const events = [{ eventItemId: master.id, spaceEventId: target.eventId, reminders: remindersOf(master.properties) }];
   for (const { item, remote } of days.exceptions) {
@@ -250,6 +264,8 @@ export async function readCopy(
   }
   const invitation = await lockInvitationOfEvent(client, state.eventItemId);
   if (invitation !== null && (await hasPageContent(client, [invitation.id]))) return "linkedContent";
+  if (invitation !== null && (await hasWaitingInvitationRespond(client, invitation.id))) return "jobOnItsWay";
+  if (await hasWaitingAttendeesChange(client, master.id)) return "jobOnItsWay";
   return {
     calendarItemId: state.calendarItemId,
     role: await copyRoleOf(client, ids, state.calendarItemId, {
@@ -268,16 +284,28 @@ export async function readCopy(
   };
 }
 
+/** The copy a state stands for, or why it stays personal; see `judgeCopy`. */
+export async function readCopy(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  target: PairingTarget,
+  state: Awaited<ReturnType<typeof listEventRemoteStatesByIcalUid>>[number],
+): Promise<PersonalCopy | CopyRefusal> {
+  const copy = await judgeCopy(client, ids, target, state);
+  return copy === "jobOnItsWay" ? "notPairable" : copy;
+}
+
 /**
  * The personal copies that have the Event's UID, one per calendar; a copy that stays personal is left out, and so is a
- * second one of a calendar.
+ * second one of a calendar. One that only waits for a job is looked up again later.
  */
 function copiesOfUid(target: PairingTarget): CopySource {
   return async (client, ids) => {
     const copies: PersonalCopy[] = [];
     for (const state of await listEventRemoteStatesByIcalUid(client, target.event.icalUid)) {
       if (copies.some((copy) => copy.calendarItemId === state.calendarItemId)) continue;
-      const copy = await readCopy(client, ids, target, state);
+      const copy = await judgeCopy(client, ids, target, state);
+      if (copy === "jobOnItsWay") await enqueueCalendarCopyLookup(client, state.eventItemId, { later: true });
       if (typeof copy !== "string") copies.push(copy);
     }
     return copies;
@@ -410,7 +438,6 @@ async function pairCopies(
   const current = await source(client, ids);
   if (!isDeepStrictEqual(current, planned)) throw changedWhilePairing();
   await input.beforePairing?.(client);
-  const privateDetails = await eventKeepsDetailsPrivate(client, spaceId, target.eventId);
   for (const copy of current) {
     const { inserted } = await insertActiveSpaceEventBinding(client, {
       spaceId,
@@ -419,7 +446,8 @@ async function pairCopies(
       role: copy.role,
       calendarItemId: copy.calendarItemId,
       writable: copy.writable,
-      privateDetails,
+      // Only an attach asks the member whether the space gets their description and link.
+      privateDetails: true,
     });
     if (!inserted) throw new CalendarAlreadyBoundError();
     const moved = await bindEventRemoteStates(client, spaceId, copy.events);

@@ -839,7 +839,7 @@ describe("listing, accepting and dismissing a proposal", () => {
   });
 
   it.each([{ privateDetails: true }, { privateDetails: false }])(
-    "accepts with the private details of the space event's source of truth: $privateDetails",
+    "keeps the details of the accepted copy private, with the source of truth's privateDetails $privateDetails",
     async ({ privateDetails }) => {
       const { world, eventId, proposal } = await worldWithProposal({ privateDetails });
 
@@ -851,7 +851,7 @@ describe("listing, accepting and dismissing a proposal", () => {
       );
       expect(rows).toEqual([
         { role: "sourceOfTruth", private_details: privateDetails },
-        { role: "observer", private_details: privateDetails },
+        { role: "observer", private_details: true },
       ]);
     },
   );

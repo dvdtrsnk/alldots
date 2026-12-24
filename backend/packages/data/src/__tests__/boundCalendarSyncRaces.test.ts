@@ -522,6 +522,7 @@ describe("a pass of a member whose bindings ended", () => {
     owner.fake.putEvent("work", weekly("owner-weekly", {}, uid));
     await worlds.pass(owner);
     const clubSeries = await attach(second, owner, "owner-weekly");
+    await worlds.writeThrough({ ...world, space: second }, owner, true);
     await worlds.attachRemote(world, a, weekly("a-weekly", {}, uid), {
       others: [exceptionOf("a-weekly", "2026-12-09", {}, uid)],
     });
@@ -1056,9 +1057,10 @@ describe("a push that waited for the member's account", () => {
 describe("a member's change that waits for its push", () => {
   const LUNCH = { icalUid: "lunch@provider.example" };
 
-  /** `a` attached the lunch and `b`'s own copy of it is paired as an observer. */
+  /** `a`, who lets others write, attached the lunch and `b`'s own copy of it is paired as an observer. */
   async function pairedLunch() {
     const world = await worlds.newWorld();
+    await worlds.writeThrough(world, world.a, true);
     const eventId = await worlds.attachRemote(world, world.a, timed("lunch-a", "Lunch", {}, LUNCH));
     world.b.fake.putEvent("work", timed("lunch-b", "Lunch", {}, LUNCH));
     await worlds.pass(world.b);
@@ -1927,9 +1929,13 @@ describe("a push that meets a deletion its account's pass has not seen", () => {
 describe("the locks of an observer's pass", () => {
   const LUNCH = { icalUid: "locked-lunch@provider.example" };
 
-  /** `b` observes the lunch `a` attached, and its calendar holds a newer version the next pass brings. */
+  /**
+   * `b` observes the lunch attached by `a`, who lets others write, and its calendar holds a newer version the next pass
+   * brings.
+   */
   async function observedLunch(bRole: "editor" | "viewer" = "editor") {
     const world = await worlds.newWorld({ bRole });
+    await worlds.writeThrough(world, world.a, true);
     const eventId = await worlds.attachRemote(world, world.a, timed("lunch-a", "Lunch", {}, LUNCH));
     world.b.fake.putEvent("work", timed("lunch-b", "Lunch", {}, LUNCH));
     await worlds.pass(world.b);

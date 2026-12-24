@@ -3,13 +3,13 @@
 // always; another owner or editor may only while that member's switch "write
 // members' changes to my calendar" is on, since their change is then written through the member's account. Otherwise
 // the write answers 403 `calendar_binding_read_only` before anything is stored. What the guard watches is what reaches
-// the provider: the Event's content keys (`GUARDED_BOUND_EVENT_KEYS`), its trash and restore, and the same of its
-// occurrence items, which only a change or a trash makes differ from the series (the copy that a first look at an
-// occurrence creates is unchanged). Personal values, the project edge and every other key pass. System writers pass:
-// the calendar sync and the binding bring the provider's state, and a derived write follows a change that was checked.
-// Moving the Event to another calendar (its `calendar` edge) is refused to the same writers: the member's calendar is
-// the Event's home. An agent's trash of the Event and delete of the edge wait for an approval, so the approval guards
-// refuse them by the same decision before a request is stored.
+// the provider and the end of a repeat: the Event's content keys (`GUARDED_BOUND_EVENT_KEYS`), its trash and restore,
+// and the same of its occurrence items, which only a change or a trash makes differ from the series (the copy that a
+// first look at an occurrence creates is unchanged). Personal values, the project edge and every other key pass. System
+// writers pass: the calendar sync and the binding bring the provider's state, and a derived write follows a change that
+// was checked. Moving the Event to another calendar (its `calendar` edge) is refused to the same writers: the member's
+// calendar is the Event's home. An agent's trash of the Event and delete of the edge wait for an approval, so the
+// approval guards refuse them by the same decision before a request is stored.
 //
 // The binding is read without a lock first (most writes are to Events with no binding), and for a writer other
 // than the member again under `FOR SHARE` after the member's membership row, the order the sync of a bound Event takes
@@ -40,12 +40,12 @@ import type { DatabaseRow } from "../types.js";
 import { accountCalendarEventDeleteApprovalGuard, edgeCalendarId } from "./accountCalendarWriteGuard.js";
 import { getSourceOfTruthBinding, type SpaceEventBinding } from "./calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
-import { EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
+import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 
 const CALENDAR_BINDING_READ_ONLY_CODE = "calendar_binding_read_only";
 
 /** The Event keys a provider stores that the member's calendar holds in the space too; `alertMinutes` is personal. */
-export const GUARDED_BOUND_EVENT_KEYS = [
+export const PUSHED_BOUND_EVENT_KEYS = [
   "name",
   "date",
   "endDate",
@@ -56,6 +56,9 @@ export const GUARDED_BOUND_EVENT_KEYS = [
   "url",
   EVENT_RECURRENCE_PROPERTY_KEY,
 ] as const;
+
+/** What the guard watches: also the end of a repeat, which ends the series for every member and reaches no provider. */
+const GUARDED_BOUND_EVENT_KEYS = [...PUSHED_BOUND_EVENT_KEYS, EVENT_RECURRENCE_END_PROPERTY_KEY] as const;
 
 export function isEventsDatabase(database: DatabaseRow): boolean {
   return database.system && database.ownerModuleId === EVENTS_MODULE_ID;

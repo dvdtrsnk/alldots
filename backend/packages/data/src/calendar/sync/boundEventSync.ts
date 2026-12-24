@@ -268,7 +268,7 @@ const ANY_CONTENT_PATCH: Readonly<Record<string, unknown>> = Object.fromEntries(
   ].map((key) => [key, null]),
 );
 
-/** The member's own values, which are personal in a space, and what a private binding never reads. */
+/** The member's own values, which are personal in a space, and what a private binding never writes there. */
 const PERSONAL_FIELD_KEYS = ["alertMinutes"] as const;
 const PRIVATE_DETAIL_KEYS = ["description", "url"] as const;
 
@@ -546,10 +546,10 @@ async function takeException(
 
 /**
  * The occurrence item of a bound series for a new exception of the provider: the one the space holds for the day
- * (`takeException`); else, when the binding may write, a new one that keeps the provider's UID and sequence and gets
- * every member's own values of the series, except `timelineVisibility`, which a read takes from the series. The series
- * row is locked first, so two members' syncs that meet the same exception, or a sync and a member who opens the
- * occurrence, make one item.
+ * (`takeException`); else, when the binding may write, a new one that keeps the provider's UID and sequence, has the
+ * series' description and link when the binding keeps its own out, and gets every member's own values of the series,
+ * except `timelineVisibility`, which a read takes from the series. The series row is locked first, so two members'
+ * syncs that meet the same exception, or a sync and a member who opens the occurrence, make one item.
  */
 async function createException(
   client: PoolClient,
@@ -577,6 +577,12 @@ async function createException(
   if (!writer.mayWrite) return { kind: "applied", spaceEventId: null };
   const properties = createProperties(fields, binding.masterEventId);
   dropUnshared(properties, binding.privateDetails);
+  if (binding.privateDetails) {
+    for (const key of PRIVATE_DETAIL_KEYS) {
+      const shared = text(master.properties[key]);
+      if (shared !== null) properties[key] = shared;
+    }
+  }
   const icalUid = text(event.icalUid) ?? text(master.properties.icalUid);
   if (icalUid !== null) properties.icalUid = icalUid;
   properties.icalSequence =
@@ -758,23 +764,24 @@ class EventSourceMovedError extends Error {}
 
 /**
  * Holds what a sync's write of an Event relies on besides the member's own membership, which the caller holds, and
- * binding, and answers the Event's active source of truth: the membership of the source's member, then the Event's
- * `sourceOfTruth` rows, ended ones included. An ending holds the same two when it waits for its successor, which may be
- * the member's own binding, so that binding is locked only after them.
+ * binding, and answers the Event's active source of truth and whether it lets the member change the Event: a source of
+ * another member's calendar only while that member's switch is on. It holds the membership of the source's member, then
+ * the Event's `sourceOfTruth` rows, ended ones included. An ending holds the same two when it waits for its successor,
+ * which may be the member's own binding, so that binding is locked only after them.
  */
 async function lockEventSource(
   client: PoolClient,
   { spaceId, masterEventId, userId }: BoundBinding,
   mode: "share" | "update",
-): Promise<SpaceEventBinding | null> {
+): Promise<{ source: SpaceEventBinding | null; admitsMember: boolean }> {
   const read = await getSourceOfTruthBinding(client, spaceId, masterEventId);
-  if (read !== null && read.userId !== null && read.userId !== userId) {
-    await getCalendarWriteThrough(client, spaceId, read.userId, { lock: "share" });
-  }
+  const otherUserId = read?.userId === userId ? null : (read?.userId ?? null);
+  const admitsMember =
+    otherUserId === null || (await getCalendarWriteThrough(client, spaceId, otherUserId, { lock: "share" }));
   await lockSourceRows(client, spaceId, [masterEventId], mode);
   const source = await getSourceOfTruthBinding(client, spaceId, masterEventId);
   if (source !== null && source.userId !== read?.userId) throw new EventSourceMovedError();
-  return source;
+  return { source, admitsMember: source === null || admitsMember };
 }
 
 /** Whether the copy an `observer` binding follows is the space Event itself: it has the UID of the Event's master. */
@@ -833,7 +840,8 @@ async function writeInSpace(
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
   if (events === null) throw new Error("The space has no Events database");
   if (change.kind === "create") await lockMembersWithValues(client, binding.masterEventId);
-  const source = await lockEventSource(client, binding, change.kind === "cancel" ? "update" : "share");
+  const lockMode = change.kind === "cancel" ? "update" : "share";
+  const { source, admitsMember } = await lockEventSource(client, binding, lockMode);
   if (change.kind === "cancel" && seriesRemoteIdOf(row) === null) {
     return applyMasterDeletion(client, events.id, change);
   }
@@ -856,8 +864,12 @@ async function writeInSpace(
   }
   const mayWrite =
     membership.role !== "viewer" &&
-    (isSource || (current.role === "observer" && current.writable && (await isSameEvent(client, events.id, binding))));
-  // The choice of the binding as it is held here, which a repeated attach may have changed since the pass read it.
+    (isSource ||
+      (admitsMember &&
+        current.role === "observer" &&
+        current.writable &&
+        (await isSameEvent(client, events.id, binding))));
+  // The setting of the binding as it is held here: it changes when the source moves to the member's other copy.
   const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };
   if (change.kind === "create") {
     return createException(client, events, { ...change, live }, { mayWrite, isSource, source });
@@ -1075,7 +1087,7 @@ async function underSource(
     const membership = await getActiveSpaceMembership(client, binding.spaceId, binding.userId, { lock: "share" });
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     if (membership === null || events === null) return;
-    const source = await lockEventSource(client, binding, "share");
+    const { source } = await lockEventSource(client, binding, "share");
     if (source?.id === binding.bindingId) await work(client, events);
   });
 }
