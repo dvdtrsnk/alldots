@@ -1,3 +1,4 @@
+import AppKit
 import DesignSystem
 import SwiftUI
 
@@ -7,10 +8,25 @@ public enum MacColors {
 
     /// Behind a page.
     public static let page = Color(light: 0xFDFCFB, dark: 0x151618)
-    /// The sidebar and the tab strip.
+    /// The tint of the sidebar's glass.
     public static let sidebar = Color(light: 0xF4F2EE, dark: 0x0E0F10)
-    /// A panel that floats over the window, a popover's inner card, a field on a page.
+    /// A card, a field on a page, the tint of the glass of bars and panels.
     public static let floating = Color(light: 0xFFFFFF, dark: 0x232427)
+    /// What stands out of a track inside glass: the active tab, the selected segment.
+    public static let raised = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        return NSColor(white: 1, alpha: isDark ? 0.16 : 0.95)
+    })
+    /// The opaque capsule of actions in a panel.
+    public static let actionBar = Color(light: 0xEFEDEA, dark: 0x323337)
     /// A hairline between two surfaces.
     public static let separator = Color.primary.opacity(0.09)
+    /// `.secondary` inside glass.
+    static let secondaryOnGlass = Color.primary.opacity(0.8)
+    /// `.tertiary` inside glass, for symbols and hints.
+    static let tertiaryOnGlass = Color.primary.opacity(0.45)
+    /// The edge of a button that is drawn with one.
+    static let outline = Color.primary.opacity(0.16)
+    /// The edge of a fill with Increase Contrast.
+    static let contrastEdge = Color.primary.opacity(0.4)
 }

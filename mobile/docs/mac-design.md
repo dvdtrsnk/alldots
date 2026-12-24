@@ -11,9 +11,8 @@ This is the target, written before the code. Until a line below is gone, the cod
 code that lacks it is not a finding. The pull request that builds something takes its line out; the section goes with
 the last one.
 
-- The MacKit components, tokens and token values below (`MacColors`, `MacMetrics` and `MacTypography` have older ones).
-- The bars over the content: `MacBarInsets`, `safeAreaBar` in `macPage`, `macKeepsClearOfBars()` on the pages that
-  need it, and the look of the window.
+- The bars over the content: `MacBarInsets`, `safeAreaBar`, the glass groups and the `status:` slot in `macPage`,
+  `macKeepsClearOfBars()` on the pages that need it, and the look of the window with a `tabStripHeight` of 42.
 - The palette and the panels.
 - The areas: Calendar, Tasks, Collections, Inbox, Habits, Notes, Mail, Journal, Semp, Settings, Sleep, Recordings.
   They change in parallel, so the round that checks them together takes this line out, not each area.
@@ -112,7 +111,8 @@ corner with its container is concentric: its radius is the container's minus the
 
 `pageTitle` 28 bold, `sectionTitle` 17 semibold, `body` 13, `bodyStrong` 13 medium, `caption` 11.5, `groupHeader`
 11.5 semibold, `paletteField` 22 regular, `paletteRow` 14, `reading(scale:)`. The selected row of a sidebar is
-semibold. Text on glass is `.primary` or `.secondary`; `.tertiary` is for symbols and hints only.
+semibold. Text on glass is `.primary` or `.secondary`; `.tertiary` is for symbols and hints only. Inside glass the
+system draws `.secondary` too faint to read, so `macGlass` sets it to primary at 80 % and `.tertiary` to 45 %.
 
 ### States
 
@@ -140,7 +140,7 @@ until the fade ends, so a fade is never longer than these.
 
 Glass has the shadow the system gives it and gets no other. An opaque place that floats (the peek, the Semp panel)
 has `MacMetrics.Shadow.place`: black 20 %, radius 16, x -3. A dragged row or card has `Shadow.drag`: black 18 %,
-radius 8, y 3. Content at rest has none.
+radius 8, y 3. `macShadow(_:)` draws them. Content at rest has none.
 
 ## Bars and the safe area
 
@@ -186,8 +186,7 @@ empty part of it never reaches a row beneath, also when the row's mouse is an `N
 
 ## Components
 
-MacKit has these once its line under State is gone. The signatures are the contract between the foundation and the
-areas.
+MacKit has these. The signatures are the contract between the foundation and the areas.
 
 ```swift
 // Style/MacGlass.swift
