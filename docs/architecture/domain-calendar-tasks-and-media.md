@@ -777,12 +777,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - The limits: two series are proposed whatever their rules, and an accept takes the days that only the member's series
     has out of their calendar. And when a member's copy with the Event's UID and another text takes over from their
     `sourceOfTruth` binding that was shared with its details (*Handover*), that copy brings its own description and link
-    into the space, each once it changes there and both with a day of a series that is changed there, and a change made
-    in the space replaces them at the member's provider. The UID says that it is the event the member shared.
-  - The details stay private, although the copy has the Event's UID, in two more cases: an event that took the place of a
-    deleted merged one in its calendar (`replaceMaster`) has its binding, which stays `merged`; and a copy that takes over
-    from a merged source takes the private details of that one, which no longer tells what the member had chosen before.
-    The space keeps the description and link it has, and the copy's go neither way.
+    into the space: with a move that carries over what the copies differ in (*A move between the source member's own
+    calendars*), else each once it changes there and both with a day of a series that is changed there. A change made in
+    the space replaces them at the member's provider. The UID says that it is the event the member shared.
+  - In two cases the details of a copy with the Event's UID stay private, although the member shared the Event with its
+    details: an event that took the place of a deleted merged one in its calendar (`replaceMaster`) has its binding, which
+    stays `merged`; and a copy that takes over from a merged source takes the private details of that one, which no longer
+    tells what the member had chosen before. The space keeps the description and link it has, and the copy's go neither
+    way.
 - **What each binding applies.** The classification of a member's bound states treats a state as live when the tenant's
   user has an `active` binding of its space Event and calendar. The change of a live state runs as below for the
   `sourceOfTruth` binding of an `owner` or `editor`, and for their `observer` binding that is `writable`, whose copy has
@@ -1016,7 +1018,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the operation and the binding, but not that the change is the restore of an occurrence (`restoredDay`) or waits for
     a pass (`seriesChanged`, `seriesRead`, `seriesHidden`), which a later change of the item keeps, and so does the intent
     a move of the source records under the new binding. With `privateDetails`, a change of
-    only `description` or `url` records nothing: they are the member's private note and never leave the space. A change
+    only `description` or `url` records nothing: the two never leave the space. A change
     that no `sourceOfTruth` binding admits, because the Event has none or because a handover committed after the guard's
     check gave it to a member who does not admit the write, records nothing, except that a trash is recorded with no
     binding while any binding of the Event is active.
@@ -1024,7 +1026,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     (however it did) before the job runs, first or as a retry, the change is dropped: the job opens no account, writes to
     no provider and settles the intent as `sent`, so a member who takes the Event over never gets a change or a deletion
     made under another's binding. The change stays in the space, and the next change made under the new binding sends the
-    Event as the space has it, the dropped change included. Only a move to the member's own copy with the Event's UID
+    Event as the space has it, the dropped change included, but for the description and the link when the new binding
+    keeps them private. Only a move to the member's own copy with the Event's UID
     records the waiting intents under the new binding (*A move between the source member's own calendars*).
   - The job runs as the space's tenant, and carries out the intent as the binding's member in three steps, in sequence,
     one transaction per scope: it reads the space Event and, in the member's personal tenant, the account and the item's

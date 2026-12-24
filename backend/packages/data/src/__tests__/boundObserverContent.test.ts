@@ -533,9 +533,11 @@ describe("the member's own copy that takes over from the event they shared", () 
   }
 
   describe.each(WAYS)("a merged one, when $way", ({ end }) => {
-    it("becomes the source with private details, and the takeover writes nothing into the space", async () => {
+    it("becomes the source with private details, and the takeover writes to neither the space nor the provider", async () => {
       const { world, a, seriesId } = await mergedCopy();
       const before = await worlds.stored(seriesId);
+      const written = () => a.fake.writes.filter(({ kind }) => kind !== "get");
+      const writtenBefore = written();
       await end(world);
 
       expect(await activeBindings(world, seriesId)).toMatchObject([
@@ -544,6 +546,11 @@ describe("the member's own copy that takes over from the event they shared", () 
       expect((await worlds.readBindings(world, a, seriesId)).privateDetails).toBe(true);
       expect(await worlds.stored(seriesId)).toEqual(before);
       expect(await worlds.occurrencesOf(seriesId)).toEqual([]);
+
+      await worlds.edit(world, a, seriesId, LATER);
+      expect(await inSpace(seriesId)).toEqual([LATER]);
+      expect(await worlds.pushes(world)).toEqual([]);
+      expect(written()).toEqual(writtenBefore);
     });
 
     it("keeps its description and link out of the space", async () => {
