@@ -118,7 +118,7 @@ extension TasksPage {
         )
     }
 
-    /// Stands before the glass of the actions, whose magnifying glass closes it meanwhile.
+    /// Stands before the glass of the actions, where a button that closes it takes the place of the magnifying glass.
     var searchField: some View {
         MacSearchField(text: $query, prompt: Text("tasks.search", bundle: .module))
             .focused($searchHasFocus)
