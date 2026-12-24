@@ -214,9 +214,10 @@ export function awaitsMerge({ baseSnapshot }: { baseSnapshot: Record<string, unk
 }
 
 /**
- * The snapshot of a provider's exception that the space does not have: the copy only follows the space series, or the
- * space gave the day up. The state names the member's own tenant and the space series, and every pass offers it again,
- * until the space has the day or the exception is gone. The mark is no part of the provider's version.
+ * The snapshot of a provider's exception that the space does not have as the member does: their copy followed the space
+ * series when a pass read it, or the space gave the day up. The state names the member's own tenant and the space series,
+ * and every pass offers it again, until the space has the day, the exception is gone or the binding ended. The mark is no
+ * part of the provider's version.
  */
 export function heldBackSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
   return { ...snapshot, heldBack: true };

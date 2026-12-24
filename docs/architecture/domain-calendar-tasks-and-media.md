@@ -484,11 +484,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - The move: each remote state leaves `event_remote_state` for `bound_event_remote_state` (`remote_id`, `remote_href`,
   `etag` and `base_snapshot` as in `event_remote_state`, keyed by `(calendar_item_id, remote_id)` instead of the Event,
   plus `space_tenant_id` and `space_event_id`; a tenant table). A state whose `space_tenant_id` is the member's own
-  tenant names no space Event of its own, only that of its series, and each pass takes it for a new exception of the
-  series. It is of an exception whose series is bound anew while the exception's own change has not been applied
-  (`bindEventRemoteStates`, `pairOne`), or of one that is held back because the space does not have the day as the
-  member does (*A day that is held back*). A state held back has the mark `heldBack` in its `base_snapshot`, which is no
-  part of the provider's version: whatever compares or restores a snapshot leaves it out. In
+  tenant names no space Event of its own, only that of its series, and each pass offers it to the series again. It is of
+  an exception whose series is bound anew while the exception's own change has not been applied
+  (`bindEventRemoteStates`, `pairOne`), or of one the space does not have as the member does (*A day that is held
+  back*). An exception held back has the mark `heldBack` in the `base_snapshot` of its state, which is no part of the
+  provider's version: whatever compares or restores a snapshot leaves it out. In
   the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a series
   before its occurrence items, as a sync pass does, the personal Event is deleted
   and purged at once, exceptions and plain days before their series and all of them trashed before the first is purged,
@@ -797,8 +797,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   source whose member's switch *write members' changes to my calendar* is on (`calendar_write_through`, read with the
   membership `FOR SHARE` in the space transaction, below); every other binding, an `attendee` one and a viewer's
   included, writes no content to the space Event and stores only its state, so a pass does not apply that change later
-  either. An observer's change of only the end or only the zone brings the
-  whole schedule of the observer's calendar (*The binding's sync*), since a mix of two schedules stands in no calendar.
+  either, unless it is held back (*A day that is held back*). An observer's change of only the end or only the zone
+  brings the whole schedule of the observer's calendar (*The binding's sync*), since a mix of two schedules stands in no calendar.
   While a member's change of the Event waits for its push to the source's calendar, the change of an observer that may
   write is not written: its state is stored and the push is queued. In a shared calendar the change is an echo, or the push merges it from the
   source's calendar; the change of a separate copy is not applied then. The role, `writable` and `private_details` are
@@ -818,30 +818,34 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   provider set an exception back to its series; one seen through another binding, unless it is taken over like that,
   ends only that binding, for a series master or single Event, and deletes its states; a deleted exception of such a
   binding deletes only its state.
-- **A day that is held back.** An exception that a member's calendar has of a series their copy only follows is no
-  change of the space: the space gets no item, notification or push of it, and no route tells another member. Its state
-  names the member's own tenant and the space's series, with the mark (*The move*), so the member's version is still
-  known as one the space does not have.
-  - What the state of a following copy's new exception, or of one held back, names depends on the space's day:
-    - no item, or an item with only what its series gives the day (`hasOnlySeriesContent`): it is held back. The item
-      is named instead for a copy with the Event's UID beside the member's own source that may write, since a move of the
-      source compares the days of the two copies by their items (`carryExceptions`);
+- **A day that is held back.** What a member changes on one day of a copy whose binding writes nothing to the space is no
+  change of the space: the space gets no item, notification or push of it, and no route tells another member. While the
+  space does not have the day either, the exception is held back: its state names the member's own tenant and the
+  space's series, with the mark (*The move*), so it stays known as a version the space does not have.
+  - What the state of a following copy's exception names depends on the space's day. The rule is for an exception no
+    state joins to an item, for one that is held back, and for a changed one whose binding may not write or whose item is live
+    no more:
+    - no item, or an item with only what its series gives the day (`hasOnlySeriesContent`): it is held back. But a
+      binding that may write makes the item the space does not have (above), and a copy with the Event's UID beside the
+      member's own source that may write names the item with the series' content, since a move of the source compares the
+      days of the two copies by their items (`carryExceptions`);
     - an item in the trash whose trash waits for its push, for a copy beside the member's own source: the trashed item,
       so that the day goes from both calendars;
     - an item with content of its own, a cancelled one included: that item. The space's version is shared content of the
       day and stands;
-    - the series is in the trash: the member's own tenant, without the mark.
+    - the series is in the trash: the member's own tenant, without the mark for one that was not held back before.
   - A pass offers every held exception again, from the stored snapshot or from the provider's newer version. A version
-    with other fields is a new exception; another address or ETag alone is none (`isHeldVersion`). While the copy
-    follows, the rule above decides again. Once the copy is the source, a held version:
+    that differs in anything but its address and ETag is a new exception (`isHeldVersion`). While the copy follows, the
+    rule above decides again. Once the copy is the source, a held version:
     - meets a live item with a change that waits for its push: the two are merged as a new exception that meets a waiting
       change is, although the series may leave the day out;
     - meets a live item without a waiting change: the item takes the exception's fields when it has only its series'
       content, and stays as it is otherwise. The state names it;
     - meets an item in the trash whose trash waits for its push: the state names the trashed item, and the push deletes
       the exception;
-    - finds no live item, and the space's series leaves the day out or the day's item is in the trash: no item is made
-      and the exception stays held back. The same holds for a copy that may write and still follows;
+    - finds no live item, and the space's series is in the trash or leaves the day out, or the day's item is in the
+      trash: no item is made and the exception stays held back. The same holds for a copy that may write and still
+      follows;
     - finds no item of a day the series has: it becomes the space's exception, as a new one does.
   - An exception that is gone at the provider takes its held state with it. When the binding ended, the exception comes
     back to the member's personal calendar with its series, from the stored snapshot when the provider sends nothing.

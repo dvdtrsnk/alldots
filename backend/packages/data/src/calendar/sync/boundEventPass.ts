@@ -532,7 +532,7 @@ function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: P
       // The deletion of the whole copy moves the source, which then compares the two.
       if (row.remoteId !== master.remoteId) after.delete(row.remoteId);
     } else {
-      // The state of an exception that has no item in the space yet names the member's own tenant.
+      // The state of an exception that no item of the space is joined to names the member's own tenant.
       const spaceTenantId = change.kind === "create" ? ownTenantId() : row.spaceTenantId;
       const { event } = change;
       after.set(event.remoteId, newState(row.calendarItemId, event, spaceTenantId, row.spaceEventId));
@@ -826,9 +826,10 @@ async function endGoneMark(
  * pass was prepared, a deletion deletes the state, a series' with its exceptions', and any other change releases the
  * whole series to the personal sync. A change that met a member's own waiting one stores nothing: the push of that one
  * merges both. Neither does one whose state a push stored anew since the pass was prepared, which may be the newer
- * version. In both cases the calendar's cursor stays and the next pass meets what the provider holds then. So it does
- * when the copy, which followed the Event in the space transaction, is the source by the second one: a new exception is
- * held back then, since a provider that compares versions does not list it again, and any other change stores nothing.
+ * version. In both cases the calendar's cursor stays and the next pass meets what the provider holds then. The cursor
+ * also stays when the copy followed the Event in the space transaction and is the source by the second one. A new
+ * exception is stored for the next pass then, marked as held back unless it is a second copy's, since a provider that
+ * compares versions does not list it again; any other change stores nothing.
  */
 export async function applyBoundOperation(
   pool: Pool,
@@ -893,20 +894,32 @@ export async function applyBoundOperation(
         pass.heldCalendars.add(calendarItemId);
         return null;
       }
+    }
+    const isHeld = outcome.heldBack === true;
+    if (change.kind === "update" && !isHeld) {
       const baseSnapshot =
         follows === undefined ? snapshotOf(event) : await followingSnapshot(client, row, event, follows === "brought");
       const stored = await updateBoundEventRemoteState(client, { ...answer, baseSnapshot });
       if (stored === 0) applyAsPersonal(pass, target, event);
     } else if (outcome.spaceEventId === null || isLate) {
+      if (
+        change.kind === "update" &&
+        (await deleteBoundEventRemoteStates(client, calendarItemId, [row.remoteId])) === 0
+      ) {
+        applyAsPersonal(pass, target, event);
+        return null;
+      }
       const snapshot =
         follows === undefined || isLate
           ? snapshotOf(event)
-          : await followingExceptionSnapshot(client, change.live, event, false);
+          : change.kind === "update"
+            ? await followingSnapshot(client, row, event, false)
+            : await followingExceptionSnapshot(client, change.live, event, false);
       // The move that made a second copy the source did not carry the day, so the next pass applies it as the source's.
-      const isHeldBackNow = isLate ? outcome.isSecondCopy !== true : outcome.heldBack === true;
+      const isMarked = isLate ? outcome.isSecondCopy !== true : isHeld;
       const state = {
         ...answer,
-        baseSnapshot: isHeldBackNow ? heldBackSnapshot(snapshot) : snapshot,
+        baseSnapshot: isMarked ? heldBackSnapshot(snapshot) : snapshot,
         spaceTenantId: ownTenantId(),
         spaceEventId: change.live.binding.masterEventId,
       };

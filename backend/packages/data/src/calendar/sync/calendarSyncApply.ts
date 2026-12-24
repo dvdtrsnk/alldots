@@ -395,8 +395,8 @@ async function preparePass(
     for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
     // personal sync, which treats it as one it does not know, or as deleted when a push and a later pass found it
-    // gone. Its state stays until the batch that handles it. So does one that names this tenant, of an exception the
-    // space has no item of: while its series is live, the pass offers it to the space again.
+    // gone. Its state stays until the batch that handles it. One that names this tenant, of an exception whose series
+    // is live, is offered to the space again as a bound change.
     const { live, ended } = await classifyBoundEvents(client, boundRows);
     endedBoundStates.push(...ended);
     const boundById = new Map(boundRows.map((row) => [row.remoteId, row]));

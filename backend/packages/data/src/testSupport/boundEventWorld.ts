@@ -81,7 +81,7 @@ const exceptionStateRow = z.object({
   remote_id: z.string(),
   space_event_id: z.uuid(),
   own: z.boolean(),
-  held: z.boolean(),
+  base_snapshot: z.looseObject({ heldBack: z.boolean().optional(), fields: z.record(z.string(), z.unknown()) }),
 });
 const pushRow = z.object({ event_item_id: z.uuid(), status: z.string() });
 
@@ -250,6 +250,16 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     const { remote_id: remoteId } = z.object({ remote_id: z.string() }).parse(rows[0]);
     await pass(person);
     return { seriesId: created.id, remoteId };
+  }
+
+  async function exceptionRows(person: Person) {
+    const { rows } = await admin.query(
+      `SELECT remote_id, space_event_id, space_tenant_id = tenant_id AS own, base_snapshot
+         FROM bound_event_remote_state
+        WHERE tenant_id = $1 AND base_snapshot->>'seriesRemoteId' IS NOT NULL ORDER BY remote_id`,
+      [person.tenantId],
+    );
+    return z.array(exceptionStateRow).parse(rows);
   }
 
   const readTimeline = async (from: string, to: string): Promise<TimelineEntry[]> => {
@@ -460,18 +470,16 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
 
     /** The person's bound states of exceptions: whether each names their own tenant (`own`) and is marked as held back. */
     async exceptionStates(person: Person) {
-      const { rows } = await admin.query(
-        `SELECT remote_id, space_event_id, space_tenant_id = tenant_id AS own,
-                coalesce((base_snapshot->>'heldBack')::boolean, false) AS held
-           FROM bound_event_remote_state
-          WHERE tenant_id = $1 AND base_snapshot->>'seriesRemoteId' IS NOT NULL ORDER BY remote_id`,
-        [person.tenantId],
-      );
-      return z
-        .array(exceptionStateRow)
-        .parse(rows)
-        .map((row) => ({ remoteId: row.remote_id, spaceEventId: row.space_event_id, own: row.own, held: row.held }));
+      return (await exceptionRows(person)).map((row) => ({
+        remoteId: row.remote_id,
+        spaceEventId: row.space_event_id,
+        own: row.own,
+        held: row.base_snapshot.heldBack === true,
+      }));
     },
+
+    /** The provider's versions that the person's bound states of exceptions hold. */
+    exceptionVersions: async (person: Person) => (await exceptionRows(person)).map((row) => row.base_snapshot),
 
     /** How many live personal Events of the person have this name. */
     async personalEventCount(person: Person, name: string): Promise<number> {
