@@ -276,6 +276,7 @@ class HomeSDK(
                 auth.api.switchedOffAppModules,
                 work.details,
                 undo,
+                modulesLoaded = auth.api.appModulesLoaded,
             ),
         )
 

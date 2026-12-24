@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
@@ -33,7 +34,9 @@ import kotlinx.coroutines.launch
  * already shows the failure of its read. Which app module a collection belongs to is known from its target before the
  * schema is read, by the database key or by [CollectionTarget.ownerModuleId], which a collection opened by its id (as
  * the overview opens one) carries; the database the first open finds is remembered for a retry. A collection whose
- * target names neither is attributed to its app module only once its schema read has answered with the database.
+ * target names neither is attributed to its app module only once its schema read has answered with the database. A
+ * database that is not found before the window has learned its app modules ([modulesLoaded]) is looked for again once
+ * it has.
  *
  * The whole Projects database also comes as a tree ([CollectionState.tree]): projects nest under one another through
  * their parent, and the tree needs every project to know where each one belongs, so that collection reads its whole
@@ -50,6 +53,7 @@ class CollectionViewModel internal constructor(
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     undo: CollectionUndo? = null,
     private val access: SpaceAccess? = null,
+    private val modulesLoaded: Flow<Boolean> = flowOf(true),
 ) : ScreenViewModel<CollectionState, CollectionAction, CollectionEffect>(
     CollectionState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
 ) {
@@ -77,21 +81,30 @@ class CollectionViewModel internal constructor(
     private val adding = CollectionWriteFlow(host, writes, config, { loaded?.opened?.database }, ::query, undo)
     private val reader = CollectionReader(reads, config)
     private val schema = CollectionSchemaFollower(reads, openCollection, config)
-    private val writing = WritingItems()
+    private val showSaving: () -> Unit = {
+        // Closing cancels the writes, and the state keeps its last value.
+        if (!isClosed) update { it.copy(saving = writing.isBusy || edits.isSaving || offers.isClosing) }
+    }
+    private val writing: WritingItems = WritingItems { showSaving() }
     private val tree = CollectionTreeFlow(host, writes, { loaded }, ::show, ::query, writing, undo)
+    private val edits: CollectionSectionEdits = CollectionSectionEdits(
+        host,
+        { openCollection(config.databaseKey, config.databaseId) },
+        reads,
+        writes,
+        { loaded },
+        ::show,
+        undo,
+        changed = { showSaving() },
+    )
+    private val offers: CollectionCloseOffers =
+        CollectionCloseOffers(host, reads, writes, ::query, changed = { showSaving() })
     private val sections = CollectionSectionChanges(
         tree,
         CollectionSectionMoves(host, writes, { loaded }, ::show, tree, writing, undo),
-        CollectionSectionEdits(
-            host,
-            { openCollection(config.databaseKey, config.databaseId) },
-            reads,
-            writes,
-            { loaded },
-            ::show,
-            undo,
-        ),
-        CollectionTableFlow(host, writes, { loaded }, ::show, ::change, writing, undo),
+        edits,
+        CollectionTableFlow(host, writes, { loaded }, ::show, ::change, writing, undo, offers),
+        offers,
     )
 
     init {
@@ -125,7 +138,7 @@ class CollectionViewModel internal constructor(
             CollectionAction.LoadMore -> loadMore()
             is CollectionAction.OpenItem -> emit(CollectionEffect.OpenItem(action.id, loaded?.opened?.database?.key))
             CollectionAction.DismissWriteFailure -> {
-                update { it.copy(writeFailure = null) }
+                update { it.copy(writeFailure = null, uploadFailure = null) }
                 tree.dismissRefusal()
             }
             is CollectionAction.Filter -> filter(action)
@@ -146,7 +159,9 @@ class CollectionViewModel internal constructor(
         facets = emptyList()
         update { CollectionState() }
         loadJob = viewModelScope.launch {
-            val opening = answer { openCollection(config.databaseKey, config.databaseId) }
+            val opening = answerOnceModulesLoaded(modulesLoaded) {
+                answer { openCollection(config.databaseKey, config.databaseId) }
+            }
             ensureActive()
             when (opening) {
                 is Answer.Rejected -> {
@@ -269,7 +284,9 @@ class CollectionViewModel internal constructor(
                 page.kind == FailureKind.NOT_FOUND && module != null && loaded != null ->
                     finish(CollectionState(), CollectionEffect.Close)
                 page.kind == FailureKind.NOT_FOUND && finishIfSwitchedOff(module, sinceOpening = true) -> Unit
-                else -> update { collectionFailure(page.kind, opened.database) }
+                else -> update {
+                    collectionFailure(page.kind, opened.database).copy(saving = it.saving, closeOffer = it.closeOffer)
+                }
             }
             // Rows read before the switch, arriving after it, are not shown.
             is Answer.Done -> if (!finishIfSwitchedOff(module)) {

@@ -61,6 +61,7 @@ extension SharedCollectionScreenModel {
             sections: state.sections.map(section),
             filterSheet: state.filterSheet.map(sheet),
             sectionsMovable: state.sectionsMovable,
+            sectionPropertyKey: state.sectionPropertyKey,
             activeFilterCount: Int(state.activeFilterCount),
             hasMore: state.hasMore,
             loadingMore: state.loadingMore,
@@ -68,11 +69,14 @@ extension SharedCollectionScreenModel {
             canCreate: state.canCreate,
             canUpload: state.canUpload,
             creating: state.creating,
+            saving: state.saving,
             writeFailure: state.writeFailure.map(Failed.init),
+            uploadFailure: state.uploadFailure.map(Failed.init),
             tree: state.tree.map(tree),
             inSpace: state.inSpace,
             readOnly: state.readOnly,
-            table: state.table.map(table)
+            table: state.table.map(table),
+            closeOffer: state.closeOffer.map(SharedItemScreenModel.closeOffer)
         )
     }
 
@@ -133,6 +137,7 @@ extension SharedCollectionScreenModel {
     static func effect(_ effect: any SharedSDK.CollectionEffect) -> CollectionEffect {
         switch onEnum(of: effect) {
         case .openItem(let open): .openItem(itemId: open.itemId, databaseKey: open.databaseKey)
+        case .createRefused: .createRefused
         case .close: .close
         }
     }
@@ -149,7 +154,7 @@ extension SharedCollectionScreenModel {
                 itemId: itemId,
                 includeSubprojects: includeSubprojects
             )
-        case .matching(let key, let id, let filterJson, let subtreeOf):
+        case .matching(let key, let id, let filterJson, let subtreeOf, _):
             SharedSDK.CollectionTargetMatching(
                 databaseKey: key,
                 databaseId: id,

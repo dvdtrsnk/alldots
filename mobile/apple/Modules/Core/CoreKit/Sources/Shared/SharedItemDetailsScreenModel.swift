@@ -63,6 +63,7 @@ extension SharedItemDetailsScreenModel {
         mapped.calendar = state.calendar.map(EntityRef.init)
         mapped.url = state.url
         mapped.saving = state.saving
+        mapped.repeatLock = state.repeatLock.map(repeatLock)
         return mapped
     }
 
@@ -128,6 +129,14 @@ extension SharedItemDetailsScreenModel {
         case .deleted: .deleted
         case .showPerson(let effect): .showPerson(personId: effect.personId)
         case .sharedToSpace(let effect): .sharedToSpace(spaceId: effect.spaceId, eventId: effect.eventId)
+        }
+    }
+
+    private static func repeatLock(_ lock: SharedSDK.RepeatLock) -> RepeatLock {
+        switch lock {
+        case .done: .done
+        case .skipped: .skipped
+        case .missed: .missed
         }
     }
 

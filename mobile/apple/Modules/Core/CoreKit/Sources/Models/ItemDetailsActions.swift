@@ -62,8 +62,9 @@ public enum ItemDetailsAction: Equatable, Sendable {
     /// A new start of an event on `date`, at `time` unless it is `nil`; the event lasts as long as it did, past
     /// midnight and over days too.
     case setStart(date: String, time: String?)
-    /// A new end of an event on `date`, at `time` unless it is `nil`; it stays after the start.
-    case setEnd(date: String, time: String?)
+    /// A new end of an event on `date`, at `time` unless it is `nil`; it stays after the start. Without a `date` it is
+    /// the first such time after the start, or on the last day of an event of a day or longer.
+    case setEnd(date: String?, time: String?)
     /// The link of an event; empty is none.
     case setUrl(String)
     /// Puts an event on the calendar.

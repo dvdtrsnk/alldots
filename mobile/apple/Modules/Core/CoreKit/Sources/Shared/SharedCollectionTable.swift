@@ -11,6 +11,9 @@ extension SharedCollectionScreenModel {
             cells: Dictionary(uniqueKeysWithValues: table.rows.map { row in
                 (row.itemId, Dictionary(uniqueKeysWithValues: row.cells.map { ($0.propertyKey, cell($0)) }))
             }),
+            pictures: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
+                row.picture.map { (row.itemId, ItemPicture($0)) }
+            }),
             sort: table.sort.map { ColumnSort(propertyKey: $0.propertyKey, isDescending: $0.descending) }
         )
     }
@@ -38,6 +41,8 @@ extension SharedCollectionScreenModel {
     static func tableAction(_ action: CollectionAction.Table) -> any SharedSDK.CollectionAction {
         switch action {
         case .show: SharedSDK.CollectionActionTableShow.shared
+        case .subprojects(.close): SharedSDK.CollectionActionTableSubprojectsClose.shared
+        case .subprojects(.leave): SharedSDK.CollectionActionTableSubprojectsLeave.shared
         case .sort(let sort):
             SharedSDK.CollectionActionTableSort(
                 propertyKey: sort?.propertyKey,
@@ -55,6 +60,13 @@ extension SharedCollectionScreenModel {
             SharedSDK.CollectionActionTableSetFlag(itemIds: ids, propertyKey: key, on: isOn)
         case .setChoices(let ids, let key, let keys):
             SharedSDK.CollectionActionTableSetChoices(itemIds: ids, propertyKey: key, keys: keys)
+        case .changeChoices(let ids, let key, let added, let removed):
+            SharedSDK.CollectionActionTableChangeChoices(
+                itemIds: ids,
+                propertyKey: key,
+                added: added,
+                removed: removed
+            )
         case .delete(let ids): SharedSDK.CollectionActionTableDelete(itemIds: ids)
         }
     }

@@ -172,6 +172,12 @@ class AuthenticatedApi(
      */
     val enabledAppModules: Flow<Set<AppModuleKey>> get() = loadedAppModules.enabled
 
+    /**
+     * Whether the window has learned the app modules of the signed-in account: until then the databases they own are
+     * left out of what the offline layer answers ([LoadedAppModules.isLoaded]).
+     */
+    val appModulesLoaded: Flow<Boolean> get() = loadedAppModules.known
+
     /** The session the calls go out with, or `null` when nobody is signed in. */
     fun session(): StoredSession? = storage.load()
 

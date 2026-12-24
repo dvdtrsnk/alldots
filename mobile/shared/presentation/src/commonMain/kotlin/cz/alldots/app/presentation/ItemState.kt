@@ -99,12 +99,12 @@ data class DeletionView(val loading: Boolean, val failure: Failed?, val impact: 
 data class ItemWriteFailure(val propertyKey: String?, val kind: FailureKind?)
 
 /**
- * Everything one item detail shows. [saving] is true while a write is in flight; [deleted] once the item is gone,
- * deleted or hidden because its app module was switched off. [writeFailure] is the last write that failed;
- * [choiceFailure] is the last write of a choice itself (added and set, renamed, recolored or removed) that did not go
- * through, kept apart so that only the place that manages choices shows it. The next write clears both. [swatches] are
- * the colours a choice can be given, in the order they are offered. [project] is set for a project whose neighbours
- * could be read.
+ * Everything one item detail shows. [saving] is true while an edit is being written or waits to be; [deleted] once the
+ * item is gone, deleted or hidden because its app module was switched off. [writeFailure] is the last write that
+ * failed; [choiceFailure] is the last write of a choice itself (added and set, renamed, recolored or removed) that did
+ * not go through, kept apart so that only the place that manages choices shows it. The next edit the person makes
+ * clears both; one that waited while the write failed does not. [swatches] are the colours a choice can be given, in
+ * the order they are offered. [picture] is among [fields]. [project] is set for a project whose neighbours could be read.
  */
 data class ItemState(
     val phase: ItemPhase = ItemPhase.LOADING,
@@ -130,4 +130,5 @@ data class ItemState(
     val readOnly: Boolean = false,
     /** Who created the item and who last changed it, in a space; `null` outside one or when neither is named. */
     val attribution: Attribution? = null,
+    val picture: ItemPicture? = null,
 )

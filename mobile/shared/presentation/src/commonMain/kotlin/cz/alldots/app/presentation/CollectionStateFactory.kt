@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionDatabase
 import cz.alldots.app.domain.CollectionItem
+import cz.alldots.app.domain.CollectionProperty
 import cz.alldots.app.domain.FacetResult
 import cz.alldots.app.domain.OpenedCollection
 import cz.alldots.app.domain.ProjectContext
@@ -29,11 +30,11 @@ internal class CollectionLoaded(
 
 /**
  * What the screen shows for [loaded] under [inputs], with the sheet's [facets] and the project [tree] when the
- * collection has one; the filter sheet, creation and write failure carry over. A list or gallery of a database that
- * declares a section property is sectioned by its values whatever it is ordered by; a board always keeps its status
- * columns. The list of the projects of a database that nests (`tree`) shows the projects of each of those sections as
- * a tree, and the gallery and the board keep them flat. [subtreeOf] is the project whose subprojects' items the list
- * holds, if it is such a list.
+ * collection has one; the filter sheet, creation, writes and their failures carry over. A list or gallery of a database
+ * that declares a section property is sectioned by its values whatever it is ordered by; a board always keeps its
+ * status columns. The list of the projects of a database that nests (`tree`) shows the projects of each of those
+ * sections as a tree, and the gallery and the board keep them flat. [subtreeOf] is the project whose subprojects' items
+ * the list holds, if it is such a list.
  */
 internal fun collectionState(
     loaded: CollectionLoaded,
@@ -72,16 +73,33 @@ internal fun collectionState(
         sections = shown,
         filterSheet = previous.filterSheet?.copy(groups = filterGroups(database, facets, inputs.selections)),
         sectionsMovable = movable,
+        sectionPropertyKey = database.movedProperty(sectioned, layout, axis)?.key,
         activeFilterCount = inputs.selections.count,
         hasMore = loaded.nextCursor != null,
         // The server gives a system-owned title itself, as to a day of the journal, and refuses an item that brings one.
         canCreate = database.title?.system == false && database.uploadProperty() == null,
         canUpload = database.uploadProperty() != null,
         creating = previous.creating,
+        saving = previous.saving,
         writeFailure = previous.writeFailure,
+        uploadFailure = previous.uploadFailure,
         tree = tree?.view(loaded),
         table = tableOf(loaded, inputs, previous.readOnly),
+        closeOffer = previous.closeOffer,
     )
+}
+
+/**
+ * The property a move to another section of [layout] writes: the one the list is [sectioned] by, else the one its
+ * groups are the values of; `null` for sections of another kind and for a property the person cannot write.
+ */
+private fun CollectionDatabase.movedProperty(
+    sectioned: CollectionProperty?,
+    layout: CollectionLayout,
+    axis: SortAxis?,
+): CollectionProperty? {
+    val grouped = layout == CollectionLayout.BOARD || axis == SortAxis.GROUP
+    return (sectioned ?: groupProperty().takeIf { grouped })?.takeIf { !it.system }
 }
 
 /** A collection that could not be shown: [kind] is `null` for an unexpected failure. */

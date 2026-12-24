@@ -54,6 +54,7 @@ final class SharedItemMappingTests: XCTestCase {
         XCTAssertTrue(mapped.deleted)
         XCTAssertEqual(mapped.writeFailure, ItemWriteFailure(propertyKey: "status", kind: .rejected))
         XCTAssertEqual(mapped.choiceFailure, ItemWriteFailure(propertyKey: "tags", kind: .unavailable))
+        XCTAssertEqual(mapped.picture, ItemPicture(propertyKey: "cover", blobId: "b1"))
         XCTAssertEqual(mapped.swatches, [CalendarSwatch(key: "green", hex: "#34C759")])
     }
 
@@ -183,7 +184,8 @@ final class SharedItemMappingTests: XCTestCase {
             inSpace: false,
             ownsSpace: false,
             readOnly: false,
-            attribution: nil
+            attribution: nil,
+            picture: nil
         )
         XCTAssertEqual(
             SharedItemScreenModel.state(state).project,
@@ -225,7 +227,8 @@ final class SharedItemMappingTests: XCTestCase {
             inSpace: false,
             ownsSpace: false,
             readOnly: false,
-            attribution: nil
+            attribution: nil,
+            picture: nil
         )
         let mapped = SharedItemScreenModel.state(state)
         XCTAssertEqual(mapped.phase, .error)
@@ -334,7 +337,8 @@ private extension SharedItemMappingTests {
             inSpace: inSpace,
             ownsSpace: ownsSpace,
             readOnly: readOnly,
-            attribution: attribution
+            attribution: attribution,
+            picture: SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1")
         )
     }
 

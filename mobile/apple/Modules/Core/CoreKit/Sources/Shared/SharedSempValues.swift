@@ -55,6 +55,11 @@ extension SempPhase {
 // MARK: - Targets
 extension SempTargetKind {
 
+    /// The kind of object the items of the database with the canonical key `databaseKey` are.
+    public init(databaseKey: String?) {
+        self.init(SharedSDK.SempThreadDataKt.targetKindOf(databaseKey: databaseKey))
+    }
+
     init(_ kind: SharedSDK.SempTargetKind) {
         self = kind.native
     }

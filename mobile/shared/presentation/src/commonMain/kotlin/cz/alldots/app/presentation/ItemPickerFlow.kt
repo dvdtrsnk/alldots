@@ -13,9 +13,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * Pointing a relation of the item at another item: a search over the target database, then the choice. A choice
- * replaces the target of a single-valued relation and is added to one that holds several ([holdsSeveral]). For a
- * relation of a database a person created, whose nature is not known, a refused replacement is added instead.
+ * Pointing a relation of the item at another item: a search over the target database, then the choice, which [chosen]
+ * takes with the key of the relation. [target] writes a choice: it replaces the target of a single-valued relation and
+ * is added to one that holds several ([holdsSeveral]). For a relation of a database a person created, whose nature is
+ * not known, a refused replacement is added instead.
  */
 internal class ItemPickerFlow(
     private val host: FlowHost<ItemState, ItemEffect>,
@@ -23,7 +24,7 @@ internal class ItemPickerFlow(
     private val writes: CollectionWrites,
     private val itemId: String,
     private val database: () -> CollectionDatabase?,
-    private val mutate: (String?, suspend () -> RepositoryResult<Any?>) -> Unit,
+    private val chosen: (ItemAction.Edit.AddTarget) -> Unit,
 ) {
     private var property: CollectionProperty? = null
     private var job: Job? = null
@@ -67,18 +68,17 @@ internal class ItemPickerFlow(
     }
 
     private fun choose(targetId: String) {
-        val chosen = property ?: return
+        val relation = property ?: return
         close()
-        val holdsSeveral = database()?.holdsSeveral(chosen.key) == true
-        mutate(chosen.key) {
-            if (holdsSeveral) return@mutate writes.link(itemId, chosen.key, targetId)
-            val set = writes.setRelation(itemId, chosen.key, targetId)
-            if (set is RepositoryResult.Failure && set.kind == FailureKind.REJECTED) {
-                writes.link(itemId, chosen.key, targetId)
-            } else {
-                set
-            }
-        }
+        chosen(ItemAction.Edit.AddTarget(relation.key, targetId))
+    }
+
+    /** Points the relation [key] at [targetId]. */
+    suspend fun target(key: String, targetId: String): RepositoryResult<Any?> {
+        if (database()?.holdsSeveral(key) == true) return writes.link(itemId, key, targetId)
+        val set = writes.setRelation(itemId, key, targetId)
+        val refused = set is RepositoryResult.Failure && set.kind == FailureKind.REJECTED
+        return if (refused) writes.link(itemId, key, targetId) else set
     }
 
     private fun close() {

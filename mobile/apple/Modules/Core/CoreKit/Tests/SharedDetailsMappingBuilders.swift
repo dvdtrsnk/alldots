@@ -135,6 +135,7 @@ extension SharedDetailsMappingTests {
         company: SharedSDK.EntityRef? = nil,
         projectLink: SharedSDK.ValueLink? = nil,
         peopleLink: SharedSDK.ValueLink? = nil,
+        done: Bool = false,
         skipped: Bool = false,
         missed: Bool = false,
         history: [SharedSDK.ItemHistoryEntry] = [],
@@ -179,7 +180,7 @@ extension SharedDetailsMappingTests {
         SharedSDK.ItemDetailsState(
             phase: phase, failure: failure,
             kind: kind, title: title,
-            done: false,
+            done: done,
             skipped: skipped,
             missed: missed,
             history: history,

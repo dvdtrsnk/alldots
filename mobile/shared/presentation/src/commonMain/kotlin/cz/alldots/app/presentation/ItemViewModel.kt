@@ -17,15 +17,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
 /**
- * One item of any database: its properties with the origin of every value that is not its own, its related
- * collections, its page, a preview of its file and the relation picker. A value that follows another item shows that
- * and is changed, unlinked or taken over again through the item's link endpoints; writing a followed value ends the
- * link, as the server decides. The page, the preview, the picker, the deletion and the writes of choices are flows
- * of their own over this ViewModel's state. A newer read supersedes an older one, and an answer that arrives after the
- * ViewModel was closed or superseded is dropped.
+ * One item of any database: its properties with the origin of every value that is not its own, its related collections,
+ * its page, a preview of its file and the relation picker. A value that follows another item shows that and is changed,
+ * unlinked or taken over again through the item's link endpoints; writing a followed value ends the link, as the server
+ * decides. The page, the preview, the picker, the deletion and the writes of choices are flows of their own over this
+ * ViewModel's state. Edits are written one after the other, each over the item as it was read after the one before, so
+ * an edit that comes too early waits ([WaitingEdits]). A newer read supersedes an older one, and an answer that arrives
+ * after the ViewModel was closed or superseded is dropped.
  *
  * An item of an app module's database leaves when the app module is switched off ([switchedOff]), unless it is gone
  * already: the state goes back to its start with [ItemState.deleted] set, so nothing of the item is shown,
@@ -34,7 +36,8 @@ import kotlinx.coroutines.launch
  * one that was opened while its app module was off already shows the failure of its read. While the first read is
  * under way the app module of the item is known only from [databaseKeyHint], the key of the database the caller
  * expects it in, which every route that opens an item from a collection or a relation passes; an item opened without
- * one is attributed to its app module once its read has answered with it.
+ * one is attributed to its app module once its read has answered with it. An item that is not found before the window
+ * has learned its app modules ([modulesLoaded]) is read again once it has.
  */
 class ItemViewModel internal constructor(
     private val itemId: String,
@@ -48,6 +51,7 @@ class ItemViewModel internal constructor(
     private val undo: CollectionUndo? = null,
     private val access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,
+    private val modulesLoaded: Flow<Boolean> = flowOf(true),
 ) : ScreenViewModel<ItemState, ItemAction, ItemEffect>(
     ItemState().inSpaceOf(access, access?.readOnly?.value == true),
 ) {
@@ -56,12 +60,23 @@ class ItemViewModel internal constructor(
     private var names: MemberNames? = null
     private var loadJob: Job? = null
     private var writeJob: Job? = null
+    private var writeRuns = false
+
+    /**
+     * From the start of a write until the item was read after it: the next edit needs the version and the values it
+     * left.
+     */
+    private var unsettled = false
+    private val waiting = WaitingEdits()
+
+    /** Whether the edit that is starting waited for others, so a failure that is shown is not its to clear. */
+    private var waited = false
     private val host = FlowHost<ItemState, ItemEffect>(viewModelScope, { state.value }, { update(it) }, { emit(it) })
     private val page = ItemPageFlow(host, reads, writes, itemId)
     private val preview = ItemPreviewFlow(host, reads)
     private val deletion = ItemDeletionFlow(host, reads, writes, itemId, undo)
     private val project = ItemProjectFlow(host, writes, itemId, { detail }) { load(quiet = true) }
-    private val picker = ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::mutate)
+    private val picker = ItemPickerFlow(host, findTargets, writes, itemId, { detail?.database }, ::take)
     private val choices = ItemChoiceFlow(host, reads, writes, { detail }, ::isBlocked) { key, call ->
         mutate(key, choice = true, call = call)
     }
@@ -96,7 +111,7 @@ class ItemViewModel internal constructor(
                 if (access != null) viewModelScope.launch { access.refresh() }
             }
             ItemAction.DismissWriteFailure -> update { it.copy(writeFailure = null, choiceFailure = null) }
-            is ItemAction.Edit -> edit(action)
+            is ItemAction.Edit -> take(action)
             is ItemAction.Picker -> picker.handle(action)
             is ItemAction.Page -> page.handle(action)
             is ItemAction.Preview -> preview.handle(action)
@@ -111,10 +126,15 @@ class ItemViewModel internal constructor(
         loadJob?.cancel()
         if (!quiet) {
             writeJob?.cancel()
-            update { ItemState() }
+            writeRuns = false
+            unsettled = false
+            detail = null
+            update { ItemState(saving = !waiting.isEmpty) }
         }
         loadJob = viewModelScope.launch {
-            val answered = answer { loadDetail(itemId, databaseKeyHint, project.includeSubprojects) }
+            val answered = answerOnceModulesLoaded(modulesLoaded) {
+                answer { loadDetail(itemId, databaseKeyHint, project.includeSubprojects) }
+            }
             ensureActive()
             when (answered) {
                 // An item another window or device deleted closes its screen, as a delete made here does.
@@ -126,6 +146,7 @@ class ItemViewModel internal constructor(
                     detail = answered.value
                     update { itemState(answered.value, it, project.includeSubprojects, readOnly, names) }
                     if (quiet) page.reread() else page.load()
+                    goOn()
                 }
             }
         }
@@ -134,12 +155,13 @@ class ItemViewModel internal constructor(
     /** A quiet read failed with [kind]: what is on screen stays, unless the item is gone. */
     private fun stayed(kind: FailureKind?) = when {
         kind == FailureKind.NOT_FOUND -> {
+            waiting.clear()
             update { it.copy(saving = false, deleted = true) }
             emit(ItemEffect.Close)
         }
         // The first read was superseded by this one, so nothing is on screen yet that could stay.
         state.value.phase == ItemPhase.LOADING -> update { itemFailure(kind) }
-        else -> update { it.copy(saving = false) }
+        else -> stayUnsettled(kind)
     }
 
     private fun failed(kind: FailureKind?) {
@@ -149,27 +171,68 @@ class ItemViewModel internal constructor(
         if (!isSwitchedOff) update { itemFailure(kind) }
     }
 
+    /** Starts [edit], or keeps it until the item is read and the edits before it are written. */
+    private fun take(edit: ItemAction.Edit) {
+        if (detail == null || unsettled) {
+            waiting.add(edit)
+            update { it.copy(saving = it.phase != ItemPhase.ERROR) }
+            // The read after the last write failed, so nothing else would let the edit go.
+            if (detail != null && !writeRuns && loadJob?.isActive != true) load(quiet = true)
+        } else {
+            edit(edit)
+        }
+    }
+
+    /**
+     * The item could not be read again for the reason [kind]. After a write its version is not known, so the edits that
+     * waited fail with the read; the next one reads the item first.
+     */
+    private fun stayUnsettled(kind: FailureKind?) {
+        if (writeRuns) return
+        val failure = ItemWriteFailure(null, kind).takeIf { !waiting.isEmpty }
+        waiting.clear()
+        update { it.copy(saving = false, writeFailure = failure ?: it.writeFailure) }
+    }
+
+    /** The item was read: when no write runs, the edits that waited go, up to the first that has something to write. */
+    private fun goOn() {
+        if (writeRuns || detail == null) return
+        unsettled = false
+        waited = true
+        while (!unsettled) edit(waiting.next { it.changes(detail?.database) } ?: break)
+        waited = false
+        update { it.copy(saving = unsettled) }
+    }
+
     private fun edit(action: ItemAction.Edit) {
+        // The space may have become read-only while the edit waited.
+        if (readOnly && action.editsOthers()) return
         when (action) {
             is ItemAction.Edit.Rename -> write(null, titleChange(detail?.database, action.title))
-            is ItemAction.Edit.SetText -> write(action.propertyKey, mapOf(action.propertyKey to textValue(action.text)))
+            is ItemAction.Edit.SetText ->
+                write(action.propertyKey, typedChange(detail?.database, action.propertyKey, action.text))
             is ItemAction.Edit.SetNumber ->
                 write(action.propertyKey, mapOf(action.propertyKey to action.number?.let { FieldValue.Number(it) }))
             is ItemAction.Edit.SetFlag ->
                 write(action.propertyKey, mapOf(action.propertyKey to FieldValue.Flag(action.on)))
             is ItemAction.Edit.SetMembers ->
                 write(action.propertyKey, mapOf(action.propertyKey to FieldValue.Members(action.userIds.distinct())))
-            is ItemAction.Edit.SetChoices ->
-                write(action.propertyKey, mapOf(action.propertyKey to choiceValue(action.keys))) {
-                    project.offerClose(action.propertyKey, action.keys)
-                }
+            is ItemAction.Edit.SetChoices -> choose(action.propertyKey, action.keys)
+            is ItemAction.Edit.ToggleChoice ->
+                detail?.toggled(action.propertyKey, action.key)?.let { choose(action.propertyKey, it) }
+            // Its writes go through [mutate] like those of every other edit, whose turn this is.
             is ItemAction.Edit.Choice -> choices.handle(action)
             is ItemAction.Edit.Unlink -> mutate(action.propertyKey) { writes.unlinkValue(itemId, action.propertyKey) }
             is ItemAction.Edit.Relink -> mutate(action.propertyKey) { writes.relinkValue(itemId, action.propertyKey) }
+            is ItemAction.Edit.AddTarget ->
+                mutate(action.propertyKey) { picker.target(action.propertyKey, action.targetId) }
             is ItemAction.Edit.RemoveTarget ->
                 mutate(action.propertyKey) { writes.unlinkEdge(itemId, action.propertyKey, action.targetId) }
         }
     }
+
+    private fun choose(propertyKey: String, keys: List<String>) =
+        write(propertyKey, mapOf(propertyKey to choiceValue(keys))) { project.offerClose(propertyKey, keys) }
 
     private fun navigate(action: ItemAction.Navigate) {
         when (action) {
@@ -213,34 +276,30 @@ class ItemViewModel internal constructor(
             state.value.fields.firstOrNull { it.propertyKey == propertyKey }?.editable == false
 
     /**
-     * Runs a write, then reads the item again so its values, origins and version are the server's. A refused write
-     * reads it again too: the usual refusal is a version another writer (Semp filling in a new book) moved on, and the
-     * person's next attempt must carry the version the server has now.
-     */
-    private fun mutate(propertyKey: String?, call: suspend () -> RepositoryResult<Any?>) =
-        mutate(propertyKey, choice = false, call = call)
-
-    /**
-     * [mutate], where the failure of a [choice] write is its [ItemState.choiceFailure] and [afterDone] runs when the
-     * write went through.
+     * Runs the write of the edit whose turn it is, one at a time as [take] and [goOn] hand them out, then reads the
+     * item again so its values, origins and version are the server's. A refused write reads it again too: the usual
+     * refusal is a version another writer (Semp filling in a new book) moved on, and the person's next attempt must
+     * carry the version the server has now. The failure of a [choice] write is its [ItemState.choiceFailure], and
+     * [afterDone] runs when the write went through.
      */
     private fun mutate(
         propertyKey: String?,
-        choice: Boolean,
+        choice: Boolean = false,
         afterDone: () -> Unit = {},
         call: suspend () -> RepositoryResult<Any?>,
     ) {
-        if (writeJob?.isActive == true) return
-        update { it.copy(saving = true, writeFailure = null, choiceFailure = null) }
+        writeRuns = true
+        unsettled = true
+        update {
+            if (waited) it.copy(saving = true) else it.copy(saving = true, writeFailure = null, choiceFailure = null)
+        }
         writeJob = viewModelScope.launch {
             val result = answer(call)
             ensureActive()
+            writeRuns = false
             if (result is Answer.Rejected) {
                 val failure = ItemWriteFailure(propertyKey, result.kind)
-                update {
-                    if (choice) it.copy(saving = false, choiceFailure = failure)
-                    else it.copy(saving = false, writeFailure = failure)
-                }
+                update { if (choice) it.copy(choiceFailure = failure) else it.copy(writeFailure = failure) }
             } else {
                 afterDone()
             }
@@ -261,6 +320,7 @@ private fun ItemAction.editsOthers(): Boolean = when (this) {
     is ItemAction.Edit.Choice,
     is ItemAction.Edit.Unlink,
     is ItemAction.Edit.Relink,
+    is ItemAction.Edit.AddTarget,
     is ItemAction.Edit.RemoveTarget,
     is ItemAction.Edit.SetMembers,
     -> true
@@ -275,6 +335,7 @@ private fun ItemAction.editsOthers(): Boolean = when (this) {
     is ItemAction.Edit.SetNumber,
     is ItemAction.Edit.SetFlag,
     is ItemAction.Edit.SetChoices,
+    is ItemAction.Edit.ToggleChoice,
     -> false
 }
 

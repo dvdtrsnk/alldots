@@ -47,13 +47,22 @@ public final class ScreenStore<State: Equatable & Sendable, Action: Sendable, Ef
 
     /// Sends `action`, which writes, and keeps the store until `isWriting` ends: a page that closes meanwhile would
     /// otherwise release the shared ViewModel and cancel the write with it.
-    public func send(_ action: Action, keepingWhile isWriting: @escaping @MainActor (State) -> Bool) {
+    public func send(
+        _ action: Action,
+        keepingWhile isWriting: @escaping @MainActor (State) -> Bool,
+        isRefused: @escaping @MainActor (State) -> Bool = { _ in false }
+    ) {
         send(action)
-        Task { @MainActor in
-            while isWriting(currentState) {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-        }
+        keep(while: isWriting, isRefused: isRefused)
+    }
+
+    /// Keeps the store of a page that goes away until `isWriting` ends. The end of the app waits for it too, and asks
+    /// the person when `isRefused` then says that it was not saved.
+    public func keep(
+        while isWriting: @escaping @MainActor (State) -> Bool,
+        isRefused: @escaping @MainActor (State) -> Bool = { _ in false }
+    ) {
+        MacPageWork.shared.keep(while: { isWriting(self.currentState) }, isRefused: { isRefused(self.currentState) })
     }
 
     /// Applies states and hands effects to `onEffect` until the surrounding task is cancelled. One observer at a time:

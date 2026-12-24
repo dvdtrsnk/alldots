@@ -61,7 +61,8 @@ public struct ColumnSort: Equatable, Sendable, Hashable {
 }
 
 /// A collection as a table: its title property, every other property a person can read as a column, and the cells of
-/// every item the sections show, by the item's id and the column's key. `sort` is nil while the collection is in one
+/// every item the sections show, by the item's id and the column's key, with the picture of each item that has one.
+/// `sort` is nil while the collection is in one
 /// of its own orders (`CollectionState.selectedSort`).
 public struct CollectionTable: Equatable, Sendable {
 
@@ -69,6 +70,7 @@ public struct CollectionTable: Equatable, Sendable {
     public let titleName: String
     public let columns: [CollectionColumn]
     public let cells: [String: [String: CollectionCell]]
+    public let pictures: [String: ItemPicture]
     public let sort: ColumnSort?
 
     public init(
@@ -76,12 +78,14 @@ public struct CollectionTable: Equatable, Sendable {
         titleName: String,
         columns: [CollectionColumn],
         cells: [String: [String: CollectionCell]],
+        pictures: [String: ItemPicture] = [:],
         sort: ColumnSort? = nil
     ) {
         self.titleKey = titleKey
         self.titleName = titleName
         self.columns = columns
         self.cells = cells
+        self.pictures = pictures
         self.sort = sort
     }
 }
@@ -96,13 +100,25 @@ extension CollectionAction {
         /// Orders the rows by a column, with no groups but those of the section property, or, with nil, as the
         /// collection orders them itself.
         case sort(ColumnSort?)
-        /// Writes a text-like property (text, long text, link, date, time) of every item, an empty text clearing it, or
-        /// their title, which a blank text leaves as it is.
+        /// Writes what the person typed into a text, link, date, time or number property of every item, read by the
+        /// property's kind: an empty text clears it, and one that is no such value changes nothing. Of the title, a
+        /// blank text changes nothing.
         case setText(itemIds: [String], propertyKey: String, text: String)
         case setNumber(itemIds: [String], propertyKey: String, number: Double?)
         case setFlag(itemIds: [String], propertyKey: String, isOn: Bool)
         case setChoices(itemIds: [String], propertyKey: String, keys: [String])
+        /// Chooses `added` and takes `removed` away in a select or multi-select, each item keeping its other choices.
+        case changeChoices(itemIds: [String], propertyKey: String, added: [String], removed: [String])
         /// Moves the items to the trash.
         case delete(itemIds: [String])
+        case subprojects(Subprojects)
+    }
+
+    /// The answer to `CollectionState.closeOffer`.
+    public enum Subprojects: Equatable, Sendable {
+
+        /// Sets every active project below the closed one to its status.
+        case close
+        case leave
     }
 }

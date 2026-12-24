@@ -40,6 +40,19 @@ final class SharedItemActionMappingTests: XCTestCase {
             SharedSDK.ItemActionEditSetChoices(propertyKey: "status", keys: ["done"])
         )
         XCTAssertEqual(
+            action(.toggleChoice(propertyKey: "tags", key: "a")),
+            SharedSDK.ItemActionEditToggleChoice(propertyKey: "tags", key: "a")
+        )
+        XCTAssertEqual(
+            action(.addTarget(propertyKey: "company", targetId: "c1")),
+            SharedSDK.ItemActionEditAddTarget(propertyKey: "company", targetId: "c1")
+        )
+    }
+
+    @MainActor
+    func testItemMapsEachEditOfAChoiceAndALink() {
+        let action = { SharedItemScreenModel.action(.edit($0)) as? NSObject }
+        XCTAssertEqual(
             action(.addChoice(propertyKey: "tags", label: "Client")),
             SharedSDK.ItemActionEditAddChoice(propertyKey: "tags", label: "Client")
         )

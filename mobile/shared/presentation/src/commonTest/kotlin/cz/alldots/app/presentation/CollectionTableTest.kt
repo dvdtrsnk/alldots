@@ -180,6 +180,127 @@ class CollectionTableTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `choices are added and taken away beside what each item holds in one step`() = runTest(dispatcher) {
+        fun tagged(item: CollectionItem, vararg keys: String) =
+            item.copy(values = item.values + ("tags" to FieldValue.Choices(keys.toList())))
+        val vm = open(tagged(alpha, "a", "b"), tagged(beta, "c"))
+        val kinds = mutableListOf<UndoKind>()
+        backgroundScope.launch { work.undo.recorded.collect { kinds += it } }
+        fake.updateAnswer = { RepositoryResult.Content(alpha.copy(values = emptyMap())) }
+        val ids = listOf("p1", "p2")
+        vm.onAction(CollectionAction.Table.ChangeChoices(ids, "tags", added = listOf("c"), removed = listOf("a")))
+        runCurrent()
+        assertEquals(
+            listOf<Pair<String, Map<String, FieldValue?>>>(
+                "p1" to mapOf("tags" to FieldValue.Choices(listOf("b", "c"))),
+            ),
+            fake.updates.map { it.first to it.third },
+        )
+        assertEquals(listOf(UndoKind.EDIT_ITEM), kinds)
+
+        fake.updates.clear()
+        vm.onAction(CollectionAction.Table.ChangeChoices(ids, "status", listOf("done"), emptyList()))
+        runCurrent()
+        assertEquals(
+            listOf(mapOf<String, FieldValue?>("status" to FieldValue.Choices(listOf("done")))),
+            fake.updates.filter { it.first == "p1" }.map { it.third },
+        )
+        vm.close()
+    }
+
+    @Test fun `a change of what is being written counts from it also after a read without it`() = runTest(dispatcher) {
+        fun tagged(vararg keys: String) =
+            alpha.copy(values = alpha.values + ("tags" to FieldValue.Choices(keys.toList())))
+        fun change(added: List<String>, removed: List<String> = emptyList()) =
+            CollectionAction.Table.ChangeChoices(listOf("p1"), "tags", added, removed)
+        val vm = open(tagged("a"))
+        val gate = CompletableDeferred<Unit>()
+        fake.updateAnswer = {
+            gate.await()
+            RepositoryResult.Content(tagged("a", "b").copy(version = "v2"))
+        }
+        vm.onAction(change(added = listOf("b")))
+        runCurrent()
+        // The server answers the list before it has the write, with a new name that another window gave the item.
+        val read = tagged("a").let { it.copy(values = it.values + ("name" to FieldValue.Text("Renamed"))) }
+        fake.queryAnswer = { _, _ -> page(read) }
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+
+        vm.onAction(change(added = listOf("c"), removed = listOf("a")))
+        val shown = vm.cell("p1", "tags").content as FieldContent.Choices
+        assertEquals(listOf("b", "c"), shown.options.map { it.key })
+        assertEquals("Renamed", vm.state.value.sections.single().rows.single().title)
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(
+            listOf(listOf("a", "b"), listOf("b", "c")),
+            fake.updates.map { (it.third["tags"] as FieldValue.Choices).keys },
+        )
+        assertEquals(listOf("v-p1", "v2"), fake.updates.map { it.second })
+        vm.close()
+    }
+
+    @Test fun `closing leaves the state as it was while a write runs`() = runTest(dispatcher) {
+        val vm = open()
+        fake.updateAnswer = { awaitCancellation() }
+        vm.onAction(edit("p1"))
+        runCurrent()
+        val last = vm.state.value
+        vm.close()
+        runCurrent()
+        assertTrue(last.saving)
+        assertEquals(last, vm.state.value)
+    }
+
+    @Test fun `saving lasts from the first write to the last one that waits`() = runTest(dispatcher) {
+        fake.schemaAnswer = { RepositoryResult.Content(testSchema.withDatabase(sectionedProjects)) }
+        val vm = open()
+        val gate = CompletableDeferred<Unit>()
+        fake.updateAnswer = {
+            gate.await()
+            RepositoryResult.Content(alpha.copy(version = "v2"))
+        }
+        assertFalse(vm.state.value.saving)
+        vm.onAction(edit("p1"))
+        assertTrue(vm.state.value.saving)
+        runCurrent()
+        vm.onAction(CollectionAction.Table.Delete(listOf("p1")))
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        assertTrue(vm.state.value.saving, "A read in between does not end it")
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("delete:p1"), fake.calls.filter { it.startsWith("delete:") })
+        assertFalse(vm.state.value.saving)
+
+        val option = CompletableDeferred<Unit>()
+        fake.updateOptionAnswer = { _, _, _ ->
+            option.await()
+            failure(FailureKind.REJECTED)
+        }
+        vm.onAction(CollectionAction.EditSection("a", label = "Home"))
+        runCurrent()
+        assertTrue(vm.state.value.saving)
+        option.complete(Unit)
+        runCurrent()
+        assertFalse(vm.state.value.saving)
+        vm.close()
+    }
+
+    @Test fun `a typed number is read by the kind of its column`() = runTest(dispatcher) {
+        val vm = open()
+        vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "budget", "many"))
+        vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "budget", "2,5"))
+        runCurrent()
+        assertEquals(
+            listOf(mapOf<String, FieldValue?>("budget" to FieldValue.Number(2.5))),
+            fake.updates.map { it.third },
+        )
+        vm.close()
+    }
+
     @Test fun `a refused item goes back and the others keep their value`() = runTest(dispatcher) {
         val vm = open()
         val gamma = beta.copy(values = beta.values + ("budget" to FieldValue.Number(7.0)), version = "v2")
