@@ -507,6 +507,26 @@ describe("CalDAV adapter against a fake server", () => {
       expect(requestsSince(before)).toEqual(["PROPFIND /calendars/owner/work/", "PROPFIND /calendars/owner/work/"]);
     });
 
+    it.each(["lunch.ics", "copy.ics"])(
+      "names an Event that two resources hold once, from the one it is stored from (%s)",
+      async (storedFrom) => {
+        server.putResource("work", "copy.ics", singleIcs("lunch-uid", "Lunch"));
+        const caldav = adapter();
+        const work = await calendarNamed(caldav, "Work");
+        const href = `${server.origin}/calendars/owner/work/${storedFrom}`;
+
+        const changes = await caldav.fetchChanges(
+          work,
+          { syncToken: null, ctag: null },
+          fetchOptions([{ remoteId: "lunch-uid", href, etag: null }]),
+        );
+
+        expect(changes.upserts.map((event) => event.remoteId).sort()).toEqual(SERIES_AND_LUNCH);
+        expect(changes.upserts.find((event) => event.remoteId === "lunch-uid")).toMatchObject({ href });
+        expect(changes.deletions).toEqual([]);
+      },
+    );
+
     it.each([
       [
         "an Event created",

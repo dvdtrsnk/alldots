@@ -1219,10 +1219,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
 
 - **Adapters.** `adapter.ts` is the contract: `listCalendars`, `fetchChanges(calendar, cursor, { window, known })` →
   `{ full, upserts, deletions, nextSyncState }` (`known`: the calendar's stored remote ids, hrefs and ETags, read with
-  the tracked calendars before the fetch, and without the ETags after a pass that did not finish, see *Pass*), `putEvent` (a new override names its series' `seriesRef`),
-  `deleteEvent`, `getEvent` (one Event as the provider has it now; a series whose ETag also stands for overrides the
-  answer does not name is marked `hasUnreadOverrides`) and the optional `moveEvent`, each honouring the pass's deadline
-  signal
+  the tracked calendars before the fetch, and without the ETags after a pass that did not finish, see *Pass*),
+  `putEvent` (a new override names its series' `seriesRef`), `deleteEvent`, `getEvent` (one Event as the provider has it
+  now; a series whose ETag also stands for overrides the answer does not name is marked `hasUnreadOverrides`) and the
+  optional `moveEvent`, each honouring the pass's deadline signal
   (5 min for the whole pass). A conditional write the provider refuses (412, a changed ETag), and an update of an
   Event the provider no longer has (404, 410), is the one `CalendarSyncEventConflictError` of every adapter, so the
   push reads the provider's version and a provider deletion wins; a delete of an Event already gone succeeds. A new
@@ -1344,9 +1344,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   server without a sync-token (Purelymail answers none, and no ctag either) is never asked to filter: an unchanged ctag
   is no change, otherwise every resource is listed with its ETag by PROPFIND `Depth: 1` (a truncated listing is
   `invalidResponse`), only a resource that is new or whose ETag differs from `known` is read by calendar-multiget (every
-  one when `known` has no ETags), and
-  a stored Event whose resource is no longer listed, or was read and no longer holds it, is a deletion (an incremental
-  answer, so the window does not bound it); a listed resource that was not answered or cannot be read deletes nothing.
+  one when `known` has no ETags), and a stored Event whose resource is no longer listed, or was read and no longer holds
+  it, is a deletion (an incremental answer, so the window does not bound it); a listed resource that was not answered or
+  cannot be read deletes nothing. Of two resources read with the same UID, each Event counts once: from the resource it is
+  stored from, else from the first.
   A resource that holds no Event is stored nowhere and read again by every pass that compares the ETags. In every
   listing, delta and multiget only 404 and 410 say that a member is gone. Any other failed member is asked for by
   multiget like a changed one, and when that does not answer its text either, the cursor makes the next pass read it
@@ -1365,10 +1366,10 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   after the same local Event, which is read and replaced with the fields, live again if it was cancelled. Deleting an
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
-  as when the day is back or the series starts at another time. A new override never replaces a live one: when the resource
-  as just read holds one of that occurrence, nothing is sent and the answer is `CalendarSyncEventConflictError`. This
-  needs no ETag. A resource with an Event that cannot be read does not tell its days, so a new override is not written
-  into it either (`invalidResponse`). A new override is a copy of the series without its rule,
+  as when the day is back or the series starts at another time. A new override never replaces a live one: when the
+  resource as just read holds one of that occurrence, nothing is sent and the answer is `CalendarSyncEventConflictError`.
+  This needs no ETag. A resource with an Event that cannot be read does not tell its days, so a new override is not
+  written into it either (`invalidResponse`). A new override is a copy of the series without its rule,
   extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an override replaces the
   series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. Where the
   series has an alert and the day has none, the copy leaves out every `DISPLAY` alarm, as the next one would be read back
@@ -1412,9 +1413,9 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   storing now, the fetch gets the stored refs without their ETags: a pass stores a CalDAV series with the ETag of its
   whole resource before its changed days, so that ETag does not say that the days were read. A CalDAV server without a
   sync token is then asked for every resource it lists, unless the ctag did not change, and what equals the stored version
-  writes nothing. The claim is read after the refs, so an ETag that another pass stored is never compared as that of a
-  finished one. Only the *Final* step clears the claim, so a second stop leaves it. Every other use of the refs keeps
-  their ETags.
+  writes nothing. The claim is read after the refs, so an ETag of a pass that has not finished is never compared. Of the
+  steps of a pass only *Final* clears the claim, so a second stop leaves it. Every other use of the refs keeps their
+  ETags.
 - **Apply** (`calendarSyncApply.ts`), in bounded transactions with no transaction held between them, each first taking
   the account's calendar sync guard (`calendarAccountSyncGuard.ts`, advisory lock
   `calendar-account-sync:v1:<tenant>:<account>`, at most 5 s, then the pass is skipped). *Prepare*: the account and its

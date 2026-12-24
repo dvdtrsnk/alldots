@@ -13,6 +13,7 @@ import {
   WEEKLY,
   type SeriesPlace,
 } from "../testSupport/calDavSeries.js";
+import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -125,21 +126,6 @@ async function changedAndStopped(s: Series): Promise<void> {
   expect(await claimOf(s)).not.toBeNull();
 }
 
-/** Until a statement of another connection waits for the lock of the stored remote events. */
-async function untilWaiting(): Promise<void> {
-  await expect
-    .poll(
-      async () => {
-        const { rows } = await admin.query<{ waiting: number }>(
-          "SELECT count(*)::int AS waiting FROM pg_locks WHERE NOT granted AND relation = 'event_remote_state'::regclass",
-        );
-        return rows[0]?.waiting;
-      },
-      { timeout: 20_000 },
-    )
-    .toBeGreaterThan(0);
-}
-
 const heldDay = (s: Series) => linesOf(s.day(DAY), "DTSTART", "DESCRIPTION", "LOCATION").sort();
 const dayWith = (place: string) => [
   "DESCRIPTION:Dentist",
@@ -230,26 +216,6 @@ describe.each(CASES)("after a pass that stopped before the day ($place, sync tok
     expect(await s.properties(dayId)).toMatchObject({ timeFrom: "15:00", description: "Dentist" });
   });
 
-  it("a push that ended after its write reached the provider finds that write again", async () => {
-    const s = await synced(place, { syncToken });
-    const dayId = await s.open(DAY);
-    await s.edit(dayId, { place: "Room B" });
-    await expectStopAt(place === "space" ? "boundDayVersion" : "personalDayVersion", () => s.push(dayId));
-    const written = s.day(DAY);
-    expect(linesOf(written, "LOCATION")).toEqual(["LOCATION:Room B"]);
-
-    expect(await s.push(dayId)).toEqual({ kind: "waiting", code: "seriesChanged" });
-    expect(s.day(DAY)).toEqual(written);
-    expect(await s.pass()).toMatchObject({ kind: "applied" });
-    await s.push(dayId);
-
-    expect(s.vevents()).toHaveLength(2);
-    expect(linesOf(s.day(DAY), "LOCATION")).toEqual(["LOCATION:Room B"]);
-    expect((await s.worlds.occurrencesOf(s.seriesId)).map(({ id }) => id)).toEqual([dayId]);
-    expect((await s.state(dayId)).base_snapshot).toMatchObject({ fields: { place: "Room B" } });
-    expect(await s.told()).toBe(0);
-  });
-
   it("a day cancelled and restored here is not written over the member's", async () => {
     const s = await synced(place, { syncToken });
     const dayId = await s.open(DAY);
@@ -262,10 +228,42 @@ describe.each(CASES)("after a pass that stopped before the day ($place, sync tok
 
     expect(heldDay(s)).toEqual(dayWith("Room A"));
     expect(await s.pass()).toMatchObject({ kind: "applied" });
-    await s.push(dayId);
+    expect(await s.push(dayId)).toMatchObject({ kind: place === "space" ? "sent" : "merged" });
     expect(heldDay(s)).toEqual(dayWith("Room A"));
+    expect(await s.properties(dayId)).toMatchObject({ timeFrom: "15:00", description: "Dentist" });
   });
 });
+
+describe.each([
+  ...CASES.map((options) => ({ ...options, etags: true })),
+  { place: "space", syncToken: false, etags: false },
+  { place: "personal", syncToken: false, etags: false },
+] as const)(
+  "a push that ended after its write reached the provider ($place, sync token $syncToken, ETags $etags)",
+  (options) => {
+    const { place } = options;
+
+    it("finds that write again", async () => {
+      const s = await synced(place, options);
+      const dayId = await s.open(DAY);
+      await s.edit(dayId, { place: "Room B" });
+      await expectStopAt(place === "space" ? "boundDayVersion" : "personalDayVersion", () => s.push(dayId));
+      const written = s.day(DAY);
+      expect(linesOf(written, "LOCATION")).toEqual(["LOCATION:Room B"]);
+
+      expect(await s.push(dayId)).toEqual({ kind: "waiting", code: "seriesChanged" });
+      expect(s.day(DAY)).toEqual(written);
+      expect(await s.pass()).toMatchObject({ kind: "applied" });
+      expect(await s.push(dayId)).toEqual({ kind: "merged", overwritten: [] });
+
+      expect(s.vevents()).toHaveLength(2);
+      expect(linesOf(s.day(DAY), "LOCATION")).toEqual(["LOCATION:Room B"]);
+      expect((await s.worlds.occurrencesOf(s.seriesId)).map(({ id }) => id)).toEqual([dayId]);
+      expect((await s.state(dayId)).base_snapshot).toMatchObject({ fields: { place: "Room B" } });
+      expect(await s.told()).toBe(0);
+    });
+  },
+);
 
 describe.each([{ place: "space" }, { place: "personal" }] as const)(
   "a CalDAV server without a sync token ($place)",
@@ -292,7 +290,7 @@ describe.each([{ place: "space" }, { place: "personal" }] as const)(
         const { rows } = await admin.query<{ items: string; notifications: string }>(
           `SELECT (SELECT string_agg(id || ':' || version, ',' ORDER BY id) FROM items WHERE tenant_id = ANY($1)) AS items,
                 (SELECT count(*) FROM notifications WHERE tenant_id = ANY($1)) AS notifications`,
-          [[tenantId, s.bound.space]],
+          [[tenantId, s.bound.b.tenantId, s.bound.space]],
         );
         return rows[0];
       };
@@ -315,6 +313,20 @@ describe.each([{ place: "space" }, { place: "personal" }] as const)(
       expect(await askedFor(s, () => s.pass())).toEqual([]);
     });
 
+    it("is synced again after an unfinished pass though two of its resources hold one event", async () => {
+      const s = await twoResources();
+      s.server.putResource("work", "a-copy.ics", LUNCH);
+      expect(await s.pass()).toMatchObject({ kind: "applied" });
+      await claim(s);
+
+      expect(await askedFor(s, async () => expect(await s.pass()).toMatchObject({ kind: "applied" }))).toEqual([
+        "a-copy.ics",
+        "lunch.ics",
+        "weekly.ics",
+      ]);
+      expect(await claimOf(s)).toBeNull();
+    });
+
     it("is asked for a day whose series another pass stored while this one read the stored events", async () => {
       const s = await synced(place, { syncToken: false });
       const dayId = await s.open(DAY);
@@ -326,7 +338,7 @@ describe.each([{ place: "space" }, { place: "personal" }] as const)(
         await other.query("BEGIN");
         await other.query("LOCK TABLE event_remote_state, bound_event_remote_state IN ACCESS EXCLUSIVE MODE");
         pass = s.pass();
-        await untilWaiting();
+        await waitForBackendBlockedBy(admin, await backendPid(other));
         // What another pass commits when it stops after the series. Written with the lock held, which would stop that pass.
         await other.query(
           "UPDATE calendar_account_sync_state SET apply_pass_id = gen_random_uuid() WHERE tenant_id = $1 AND account_item_id = $2",

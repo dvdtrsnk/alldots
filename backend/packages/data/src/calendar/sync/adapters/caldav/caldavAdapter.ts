@@ -128,6 +128,21 @@ function knownResources(known: readonly RemoteEventRef[]): Map<string, KnownReso
 }
 
 /**
+ * The Events of the resources, each once: of two resources with the same UID, which a client's copy can leave in one
+ * calendar, the one the Event is stored from counts, else the first.
+ */
+function eventsOnce(resources: readonly ParsedResource[], stored: ReadonlyMap<string, KnownResource>): RemoteEvent[] {
+  const events = new Map<string, RemoteEvent>();
+  for (const { href, events: held } of resources) {
+    const storedIds = stored.get(resourceKey(new URL(href)))?.remoteIds ?? [];
+    for (const event of held) {
+      if (!events.has(event.remoteId) || storedIds.includes(event.remoteId)) events.set(event.remoteId, event);
+    }
+  }
+  return [...events.values()];
+}
+
+/**
  * The cursor after a pass in which a listed resource was not answered, with which the next pass lists the resources again:
  * no sync-token, and an empty ctag, which counts as none. The sync stores the calendar's own ctag in place of `null`.
  */
@@ -135,7 +150,7 @@ const COMPARE_AGAIN: CalendarSyncCursor = { syncToken: null, ctag: "" };
 
 /**
  * The changes of a calendar whose server has no sync-token, by its ETags: every resource is listed with its ETag, only
- * a new resource, one stored without an ETag or one whose ETag differs from the stored Events' is fetched, and a stored
+ * a new resource, one `known` names no ETag of or one whose ETag differs from the stored Events' is fetched, and a stored
  * Event whose resource is no longer listed, or was read and no longer holds it, is deleted. A listed resource that was
  * not answered or cannot be read deletes nothing, and its Events keep their ETag. Like a resource that holds no Event (a
  * task, a cancelled Event), which is never stored, it is fetched again by every pass that compares the ETags. A resource
@@ -164,7 +179,7 @@ async function reconcileByEtags(
   }
   const { resources: answers, unread } = await fetchResources(session, url, changed);
   const resources = parseResources(answers);
-  const upserts = eventsOf(resources);
+  const upserts = eventsOnce(resources, stored);
   const upserted = new Set(upserts.map((event) => event.remoteId));
   const read = new Set([
     ...resources.map((resource) => resourceKey(new URL(resource.href))),
