@@ -34,6 +34,23 @@ final class CalendarSearchTests: XCTestCase {
         XCTAssertEqual(model.actions.last, .search("pl"))
     }
 
+    func testReturnPicksAPersonOnlyOnceTheSearchHasAnswered() async throws {
+        let (model, inviting) = inviting(InviteePickerState())
+        await show(CalendarInviteePicker(store: inviting.store))
+        try press("e", code: 14)
+        await until { model.actions == [.search("e")] }
+        let rows = [InviteeRow(kind: .personAddress, name: "Eva", address: "eva@example.test")]
+        // The rows of a text before are still there while the next one is searched.
+        for phase in [InviteeSearchPhase.searching, .ready] {
+            model.publish(InviteePickerState(query: "e", phase: phase, rows: rows))
+            await until { inviting.store.state.phase == phase }
+            try await Task.sleep(for: .milliseconds(50))
+            try press("\r", code: 36)
+            XCTAssertEqual(model.actions.count, phase == .ready ? 2 : 1)
+        }
+        XCTAssertEqual(model.actions.last, .toggle(address: "eva@example.test"))
+    }
+
     func testAChoiceOfPeopleThatIsOpenedAgainShowsItsSearch() async {
         let (model, inviting) = inviting(InviteePickerState(query: "eva", phase: .ready))
         await show(CalendarInviteePicker(store: inviting.store))

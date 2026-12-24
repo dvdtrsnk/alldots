@@ -135,7 +135,7 @@ private extension CalendarInviteePicker {
 
     /// Return takes the first address found that is not picked, once the rows are those of what is typed.
     func chooseFirst() {
-        guard state.query == query else { return }
+        guard state.phase == .ready, state.query == query else { return }
         state.rows.first { $0.address != nil && !$0.picked }.map(choose)
     }
 
