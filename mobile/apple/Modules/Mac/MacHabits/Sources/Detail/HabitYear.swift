@@ -37,7 +37,7 @@ struct HabitYear: View {
             footer
         }
         .padding(14)
-        .habitCard()
+        .macCard()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("habits.history", bundle: .module))
         .accessibilityValue(Text(verbatim: HabitFormatting.summary(columns)))

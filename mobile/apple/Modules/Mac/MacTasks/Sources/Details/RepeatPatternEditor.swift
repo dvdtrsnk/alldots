@@ -186,11 +186,11 @@ private struct DayToggle: View {
     var body: some View {
         Button(action: toggle) {
             Text(verbatim: title)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(MacTypography.caption.weight(.medium))
                 .foregroundStyle(isOn ? Color.white : .primary)
                 .frame(maxWidth: .infinity, minHeight: 26)
                 .background(
-                    isOn ? Theme.Colors.appAccent : Color.primary.opacity(0.06),
+                    isOn ? Theme.Colors.appAccent : Color.primary.opacity(MacMetrics.Fill.hover),
                     in: .rect(cornerRadius: MacMetrics.Radius.small)
                 )
                 .contentShape(.rect)

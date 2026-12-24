@@ -41,6 +41,7 @@ struct ItemDetailsPage: View {
     @State var showsHistory = false
     @State var openEditor: Editor?
     @State private var side = Side.details
+    @State private var gutter: CGFloat = 0
     /// The sides shown so far; each is made when it is first shown and then stays as it was.
     @State private var made: Set<Side> = [.details]
 
@@ -106,16 +107,16 @@ private extension ItemDetailsPage {
         case .loading: MacStatusView(.loading)
         case .failure(let failure): MacStatusView(.failure(failure) { send(.retry) })
         case .content:
-            VStack(spacing: 0) {
-                if hasPage { sideSwitch }
-                ZStack {
-                    if made.contains(.details) { layer(.details) { details } }
-                    if made.contains(.page) {
-                        layer(.page) { MacEmbeddedPage(.meeting(eventId: itemId)) }
-                    }
+            ZStack {
+                if made.contains(.details) { layer(.details) { details } }
+                if made.contains(.page) {
+                    layer(.page) { MacEmbeddedPage(.meeting(eventId: itemId)) }
                 }
             }
             .overlay(alignment: .bottom) { notice }
+            .macPageBar { if hasPage { sideSwitch } }
+            .macBottomBar { answerBar }
+            .holdsScrollBarGutter()
         }
     }
 
@@ -133,25 +134,36 @@ private extension ItemDetailsPage {
     }
 
     var sideSwitch: some View {
-        Picker(selection: Binding(
-            get: { side },
-            set: { new in
-                made.insert(new)
-                side = new
-            }
-        )) {
-            Text("details.title", bundle: .module).tag(Side.details)
-            Text("details.eventPage", bundle: .module).tag(Side.page)
-        } label: {
-            Text("details.sides", bundle: .module)
+        MacSegmentTrack {
+            sideButton(.details, "details.title")
+            sideButton(.page, "details.eventPage")
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text("details.sides", bundle: .module))
+        .accessibilityIdentifier(MacTasksIdentifiers.detailsSides)
         .frame(maxWidth: columnWidth, alignment: .leading)
         .padding(.horizontal, margin)
-        .padding(.vertical, 6)
-        .accessibilityIdentifier(MacTasksIdentifiers.detailsSides)
+        .frame(maxWidth: .infinity)
+        .padding(.trailing, gutter)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+    }
+
+    func sideButton(_ shown: Side, _ title: LocalizedStringKey) -> some View {
+        Button {
+            made.insert(shown)
+            side = shown
+        } label: {
+            Text(title, bundle: .module)
+        }
+        .buttonStyle(.macSegment(isSelected: side == shown))
+    }
+
+    /// Belongs to the details: the event's own page has nothing to answer.
+    @ViewBuilder var answerBar: some View {
+        if side == .details, let attendance = state.attendance, attendance.canRespond {
+            AttendanceAnswerBar(attendance: attendance, send: send)
+        }
     }
 
     var details: some View {
@@ -174,20 +186,17 @@ private extension ItemDetailsPage {
             }
             .frame(maxWidth: columnWidth, alignment: .leading)
             .padding(.horizontal, margin)
-            .padding(.top, placement == .tab ? 28 : 8)
+            .padding(.top, placement == .tab ? MacMetrics.Spacing.large : MacMetrics.Spacing.small)
             .padding(.bottom, 40)
             .frame(maxWidth: .infinity)
+            .measuresScrollBarGutter($gutter)
             .contentShape(.rect)
             .onTapGesture {
                 titleHasFocus = false
                 placeHasFocus = false
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let attendance = state.attendance, attendance.canRespond {
-                AttendanceAnswerBar(attendance: attendance, send: send)
-            }
-        }
+        .macEdgeOnceScrolled()
         .task { if !isEvent { send(.loadSubtasks) } }
     }
 
@@ -200,6 +209,7 @@ private extension ItemDetailsPage {
                 textIdentifier: MacTasksIdentifiers.notice,
                 actionIdentifier: MacTasksIdentifiers.noticeDismiss
             ) { send(.dismissNotice) }
+            .padding(16)
             .animation(reduceMotion ? nil : MacMetrics.animation, value: state.notice)
         }
     }
@@ -224,7 +234,7 @@ private extension ItemDetailsPage {
                 placeholder: String(localized: "details.titlePlaceholder", bundle: .module),
                 style: .init(
                     size: titleSize,
-                    weight: .semibold,
+                    weight: .bold,
                     color: isClosed ? .secondaryLabelColor : .labelColor,
                     isStruckThrough: isClosed
                 ),
@@ -270,7 +280,7 @@ private extension ItemDetailsPage {
         .accessibilityIdentifier(MacTasksIdentifiers.detailsMissed)
     }
 
-    var titleSize: CGFloat { placement == .tab ? 26 : 19 }
+    var titleSize: CGFloat { placement == .tab ? MacTypography.pageTitleSize : MacTypography.panelTitleSize }
 }
 
 // MARK: - State

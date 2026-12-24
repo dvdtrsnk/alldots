@@ -18,7 +18,7 @@ struct SearchPicker<Item: Identifiable, Label: View>: View {
     @ViewBuilder let label: (Item) -> Label
 
     // MARK: - State
-    @State private var isFocused = true
+    @FocusState private var isFocused: Bool
     @State private var cursor: Item.ID?
 
     // MARK: - Body
@@ -40,21 +40,10 @@ struct SearchPicker<Item: Identifiable, Label: View>: View {
 private extension SearchPicker {
 
     var field: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            WritingField(
-                text: $search,
-                placeholder: prompt,
-                isFocused: $isFocused,
-                keys: .init(onReturn: pickCurrent, onArrow: move),
-                identifier: fieldIdentifier
-            )
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 36)
+        MacSearchField(text: $search, prompt: Text(verbatim: prompt))
+            .pickerKeys($isFocused, move: move, submit: pickCurrent)
+            .accessibilityIdentifier(fieldIdentifier)
+            .padding(MacMetrics.Spacing.small)
     }
 
     @ViewBuilder var list: some View {
@@ -93,15 +82,41 @@ private extension SearchPicker {
 // MARK: - Actions
 private extension SearchPicker {
 
-    func move(_ step: Int) -> Bool {
-        guard !items.isEmpty else { return true }
+    func move(_ step: Int) {
+        guard !items.isEmpty else { return }
         let index = items.firstIndex { $0.id == cursor }
         let next = index.map { min(max($0 + step, 0), items.count - 1) } ?? (step > 0 ? 0 : items.count - 1)
         cursor = items[next].id
-        return true
     }
 
     func pickCurrent() {
         if let item = items.first(where: { $0.id == cursor }) { pick(item) }
+    }
+}
+
+// MARK: - Keys
+extension View {
+
+    /// The keys of a field over a list to pick from: it has the keyboard from the start and keeps it, the arrows `move`
+    /// over the rows by one and Return calls `submit`.
+    func pickerKeys(
+        _ isFocused: FocusState<Bool>.Binding,
+        move: @escaping (Int) -> Void,
+        submit: @escaping () -> Void
+    ) -> some View {
+        focused(isFocused)
+            .macInitialFocus(isFocused)
+            .onKeyPress(.upArrow) {
+                move(-1)
+                return .handled
+            }
+            .onKeyPress(.downArrow) {
+                move(1)
+                return .handled
+            }
+            .onSubmit {
+                submit()
+                isFocused.wrappedValue = true
+            }
     }
 }

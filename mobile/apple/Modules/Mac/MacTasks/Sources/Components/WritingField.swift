@@ -2,8 +2,8 @@ import AppKit
 import DesignSystem
 import SwiftUI
 
-/// A field that grows with its lines and has no frame of its own: a title, a note, a search or a time. It tells its
-/// owner of Return, Escape, Tab and the arrows, which a SwiftUI field on a Mac keeps for itself.
+/// A field that grows with its lines and has no frame of its own: a title, a note or a time. It tells its owner of
+/// Return, Escape, Tab and the arrows, which a SwiftUI field on a Mac keeps for itself.
 struct WritingField: NSViewRepresentable {
 
     // MARK: - Style

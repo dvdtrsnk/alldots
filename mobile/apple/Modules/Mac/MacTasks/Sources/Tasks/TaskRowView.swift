@@ -37,8 +37,9 @@ struct TaskRowView: View {
                 if isNarrow, hasMetadata { metadata }
             }
             .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !isNarrow { metadata.frame(height: Self.height) }
+            .frame(minWidth: isNarrow ? nil : Self.titleWidth, maxWidth: .infinity, alignment: .leading)
+            // Its short words are read whole before the title spreads out, which may take more lines.
+            if !isNarrow { metadata.frame(height: Self.height).layoutPriority(1) }
             flag.frame(height: Self.height)
         }
         .padding(.leading, 6 + Self.indentWidth * CGFloat(row.depth))
@@ -46,7 +47,7 @@ struct TaskRowView: View {
         .frame(minHeight: Self.height)
         .background(
             Theme.Colors.appAccent.opacity(isFresh ? 0.14 : 0),
-            in: .rect(cornerRadius: MacMetrics.Radius.small)
+            in: .rect(cornerRadius: MacMetrics.Radius.row)
         )
         .macRow(isSelected: isSelected)
         .onHover { isHovering = $0 }
@@ -58,6 +59,8 @@ struct TaskRowView: View {
 
     /// The height of a row with nothing under its title.
     static let height: CGFloat = 32
+    /// What the title keeps beside the project and the date.
+    private static let titleWidth: CGFloat = 160
     /// How far a subtask moves in per level: its mark stands under its parent's title.
     static let indentWidth: CGFloat = 31
 }
@@ -80,7 +83,7 @@ private extension TaskRowView {
 
     var title: some View {
         Text(verbatim: row.title)
-            .font(.system(size: 14))
+            .font(MacTypography.body)
             .foregroundStyle(isClosed ? Color.secondary : Color.primary)
             .strikethrough(row.skipped, color: .secondary)
             .lineLimit(3)
@@ -94,7 +97,7 @@ private extension TaskRowView {
         let parts = [trail, note].compactMap { $0 }
         guard !parts.isEmpty else { return nil }
         return Text(verbatim: parts.joined(separator: "  ·  "))
-            .font(.system(size: 12))
+            .font(MacTypography.caption)
             .foregroundStyle(.secondary)
     }
 
@@ -104,7 +107,7 @@ private extension TaskRowView {
             project
             when
         }
-        .font(.system(size: 12))
+        .font(MacTypography.caption)
     }
 
     @ViewBuilder var repeats: some View {
