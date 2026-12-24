@@ -868,12 +868,15 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       trash: no item is made and the exception stays held back. The same holds for a copy that may write and still
       follows;
     - finds no item of a day the series has: it becomes the space's exception, as a new one does.
-  - A trash or a change waits for its push here when that push goes to the calendar that is the source now. The state of
-    an exception that is stored for a merge, a held one or any other, keeps the fields and the ETag the provider sent
-    beside the merge base (`provided`), so that the member's calendar gets the day as they have it when the binding ends
-    before the push merged it. A version with values an Event rule refuses, which a move between the member's own
-    calendars leaves to a merge, is stored with the base alone: the member's calendar refuses it too, so the day comes
-    back with the values of the base unless the provider lists it again.
+  - A trash or a change waits for its push here when that push goes to the calendar that is the source now. When a
+    pass stores an exception of the binding for a merge, a held one or any other, its state keeps the fields and the ETag
+    the provider sent beside the merge base (`provided`), so that the member's calendar gets the day as they have it when
+    the binding ends before the push merged it. Two versions have the base alone, which the day then comes back with
+    unless the provider lists it again:
+    - one with values an Event rule refuses, which a move between the member's own calendars leaves to a merge: the
+      member's calendar refuses it too;
+    - one that a pass of the personal calendar stored for a merge with a waiting change, when the series is attached, or
+      paired with a space Event, before that change is sent.
   - An exception that is gone at the provider takes its held state with it. When the binding ended, the exception comes
     back to the member's personal calendar with its series, from the stored snapshot when the provider sends nothing.
   - A copy that became the source between the space transaction and the member's stores a new exception as held back and
