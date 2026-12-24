@@ -1,16 +1,19 @@
 // `event_merge_proposals`: a personal Event of an account calendar that looks like a live Event of one of the member's
-// spaces (the same name, date and start time, and both repeat or neither does) but has another UID gets an `open`
-// proposal and a notification in the member's personal tenant. Nothing merges on its own: the member accepts the proposal
-// (`eventMergeProposalAccept.ts`), which removes the row with the personal Event, or dismisses it here, which keeps the
-// row so the pair is not proposed again. This module is the table's only writer.
+// spaces but has another UID gets an `open` proposal and a notification in the member's personal tenant. Nothing merges on
+// its own: the member accepts the proposal (`eventMergeProposalAccept.ts`), which removes the row with the personal Event,
+// or dismisses it here, which keeps the row so the pair is not proposed again. This module is the table's only writer.
 //
 // Two triggers look for a match, each with no transaction open: the task `calendarMergeProposals`
 // (`calendarMergeProposalsJob.ts`), queued by the calendar sync for the personal Events a batch created, and the pairing
 // job of a space Event, for the member's personal Events. A personal Event in a calendar through which the member already
 // follows the space Event cannot be merged (`sync/spaceEventPairingJob.ts`), so it is not proposed.
-// Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as stored.
-// The `date` of a series is its first day, so by name, date and start alone it would look like a single Event of that day.
-// The rules of two series are not compared.
+// Two Events look alike when they have the same name, date and start time and neither repeats, or both repeat on the same
+// days. Names compare trimmed and ignoring case; the date and the start time (empty for an all-day Event) compare as
+// stored. The `date` of a series is its first day, so by name, date and start alone it would look like a single Event of
+// that day.
+// An accept removes the personal series as a whole, so a day the space series lacks would be gone from the member's
+// calendar. The days are compared (`eventSeriesDays.ts`) and not the rules, for one set of days is written in many ways,
+// and they are read only for a pair that agrees in everything else.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
@@ -20,11 +23,16 @@ import { NotFoundError } from "../errors.js";
 import { writeNotification } from "../notifications/notify.js";
 import { resolveNotificationsBySource } from "../notifications/notificationsStore.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
+import {
+  getActiveSpaceMembership,
+  listActiveSpaceMemberships,
+  type MembershipRole,
+} from "../tenancy/membershipsStore.js";
 import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
 import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { listActiveMemberBindings, memberBindingKey, type MemberBindingKey } from "./calendarBindingStore.js";
 import { isEventSeriesRow } from "./eventSeries.js";
+import { readSeriesCalendar, takesPlaceOnDaysOf, type SeriesCalendar } from "./eventSeriesDays.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { getEventRemoteState } from "./sync/calendarSyncStore.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "./syncedEventKeys.js";
@@ -32,7 +40,7 @@ import { EVENT_CANCELLED_PROPERTY_KEY } from "./syncedEventKeys.js";
 export const MERGE_PROPOSAL_SOURCE_TABLE = "event_merge_proposals";
 const NAME_MAX_CHARACTERS = 120;
 
-/** What identifies an Event as the same occasion: its name, day and start time, and whether it repeats. */
+/** What identifies an Event as the same occasion, but for the days of a series: name, day, start and whether it repeats. */
 interface EventSlot {
   name: string | null;
   date: string | null;
@@ -48,14 +56,18 @@ interface PersonalEventSlot extends EventSlot {
   uid: string | null;
 }
 
-/** A live space Event that looks like a personal Event of the member. */
-interface SpaceLookalike {
+/** A live space Event and a personal Event of the member that agree in all but the days of two series, not compared yet. */
+interface MergeCandidate {
   spaceId: string;
   spaceName: string;
   spaceEventId: string;
   eventItemId: string;
   calendarItemId: string;
   eventName: string;
+  /** Both are series. */
+  repeats: boolean;
+  /** The days of the space series; `null` for single Events, and when they are not known. */
+  spaceSeries: SeriesCalendar | null;
 }
 
 const slotRow = z.object({
@@ -73,7 +85,7 @@ function nameKey(name: string | null): string | null {
   return key === "" ? null : key;
 }
 
-function looksAlike(personal: PersonalEventSlot, space: EventSlot & { uid: string | null }): boolean {
+function agreesButForDays(personal: PersonalEventSlot, space: EventSlot & { uid: string | null }): boolean {
   const key = nameKey(personal.name);
   return (
     key !== null &&
@@ -84,6 +96,11 @@ function looksAlike(personal: PersonalEventSlot, space: EventSlot & { uid: strin
     personal.repeats === space.repeats &&
     (personal.uid === null || personal.uid !== space.uid)
   );
+}
+
+/** Whether the two Events of the pair look alike: single Events do. Runs in the member's personal tenant. */
+async function looksAlike(client: PoolClient, candidate: MergeCandidate): Promise<boolean> {
+  return !candidate.repeats || takesPlaceOnDaysOf(client, candidate.eventItemId, candidate.spaceSeries);
 }
 
 /** A series master or single Event the sync created in an account calendar: it has a remote state and is no exception. */
@@ -159,19 +176,24 @@ async function readSpaceSlots(
   });
 }
 
-async function readLookalikes(
+async function readCandidates(
   client: PoolClient,
   spaceId: string,
   personal: readonly PersonalEventSlot[],
-): Promise<SpaceLookalike[]> {
+): Promise<MergeCandidate[]> {
   const dates = [...new Set(personal.flatMap((slot) => (slot.date === null ? [] : [slot.date])))];
   const spaceEvents = await readSpaceSlots(client, dates);
   const pairs = personal.flatMap((slot) =>
-    spaceEvents.filter((spaceEvent) => looksAlike(slot, spaceEvent)).map((spaceEvent) => ({ slot, spaceEvent })),
+    spaceEvents.filter((spaceEvent) => agreesButForDays(slot, spaceEvent)).map((spaceEvent) => ({ slot, spaceEvent })),
   );
   if (pairs.length === 0) return [];
   const profile = await getSpaceProfile(client);
   if (profile === null) throw new Error("A space has no profile");
+  const series = new Map<string, SeriesCalendar | null>();
+  for (const { spaceEvent } of pairs) {
+    if (!spaceEvent.repeats || series.has(spaceEvent.id)) continue;
+    series.set(spaceEvent.id, await readSeriesCalendar(client, spaceEvent.id));
+  }
   return pairs.map(({ slot, spaceEvent }) => ({
     spaceId,
     spaceName: profile.name,
@@ -179,29 +201,32 @@ async function readLookalikes(
     eventItemId: slot.eventItemId,
     calendarItemId: slot.calendarItemId,
     eventName: slot.name ?? "",
+    repeats: slot.repeats,
+    spaceSeries: series.get(spaceEvent.id) ?? null,
   }));
 }
 
 /**
- * The live space Events of each space the user is an active member of that look like one of `personal`, read in the
- * space as the member. A space the user left while this ran has none. Call it with no transaction open.
+ * The live space Events of each space the user is an active member of that agree with one of `personal` in all but the
+ * days of two series, read in the space as the member. A space the user left while this ran has none. Call it with no
+ * transaction open.
  */
-async function findLookalikes(
+async function findCandidates(
   pool: Pool,
   userId: string,
   personal: readonly PersonalEventSlot[],
-): Promise<SpaceLookalike[]> {
+): Promise<MergeCandidate[]> {
   if (personal.length === 0) return [];
   const memberships = await runDetachedAsSystem("calendar-merge-proposals", () =>
     listActiveSpaceMemberships(pool, userId),
   );
-  const found: SpaceLookalike[] = [];
+  const found: MergeCandidate[] = [];
   for (const membership of memberships) {
     try {
       found.push(
         ...(await runDetachedAsSystem("calendar-merge-proposals", () =>
           runInSpace(membership.tenantId, { userId, role: membership.role }, () =>
-            withTransaction(pool, (client) => readLookalikes(client, membership.tenantId, personal)),
+            withTransaction(pool, (client) => readCandidates(client, membership.tenantId, personal)),
           ),
         )),
       );
@@ -217,7 +242,7 @@ async function findLookalikes(
 async function insertOpenProposal(
   client: PoolClient,
   eventsDatabaseId: string,
-  lookalike: SpaceLookalike,
+  candidate: MergeCandidate,
 ): Promise<string | null> {
   const { rows } = await client.query<{ id: string }>(
     `INSERT INTO event_merge_proposals (event_item_id, space_tenant_id, space_event_id)
@@ -226,7 +251,7 @@ async function insertOpenProposal(
         FOR SHARE OF i
      ON CONFLICT (tenant_id, event_item_id, space_tenant_id, space_event_id) DO NOTHING
      RETURNING id`,
-    [eventsDatabaseId, lookalike.eventItemId, lookalike.spaceId, lookalike.spaceEventId],
+    [eventsDatabaseId, candidate.eventItemId, candidate.spaceId, candidate.spaceEventId],
   );
   return rows[0]?.id ?? null;
 }
@@ -241,40 +266,41 @@ async function readBoundPairs(
   return (pair) => bound.has(memberBindingKey(pair));
 }
 
-function bindingKeyOf(pair: Pick<SpaceLookalike, "spaceId" | "spaceEventId" | "calendarItemId">): MemberBindingKey {
+function bindingKeyOf(pair: Pick<MergeCandidate, "spaceId" | "spaceEventId" | "calendarItemId">): MemberBindingKey {
   return { spaceId: pair.spaceId, eventId: pair.spaceEventId, calendarItemId: pair.calendarItemId };
 }
 
 /**
  * One transaction of the member's personal tenant per space: the membership is read `FOR SHARE` (a space the member
- * left gets no proposal), each pair without a proposal row gets an `open` one and its notification, and a pair that
- * has one, whatever its state, or whose calendar the member already follows the space Event through, is left alone.
+ * left gets no proposal), each pair that looks alike and has no proposal row gets an `open` one and its notification, and a
+ * pair that has one, whatever its state, or whose calendar the member already follows the space Event through, is left
+ * alone.
  */
-async function recordProposals(pool: Pool, userId: string, lookalikes: readonly SpaceLookalike[]): Promise<void> {
-  for (const spaceId of new Set(lookalikes.map((lookalike) => lookalike.spaceId))) {
+async function recordProposals(pool: Pool, userId: string, candidates: readonly MergeCandidate[]): Promise<void> {
+  for (const spaceId of new Set(candidates.map((candidate) => candidate.spaceId))) {
     await inPersonalTenantOf(pool, userId, async (client) => {
       if ((await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" })) === null) return;
       const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
       if (events === null) return;
-      const inSpace = lookalikes.filter((candidate) => candidate.spaceId === spaceId);
+      const inSpace = candidates.filter((candidate) => candidate.spaceId === spaceId);
       const isBound = await readBoundPairs(client, userId, inSpace.map(bindingKeyOf));
-      for (const lookalike of inSpace) {
-        if (isBound(bindingKeyOf(lookalike))) continue;
-        const proposalId = await insertOpenProposal(client, events.id, lookalike);
+      for (const candidate of inSpace) {
+        if (isBound(bindingKeyOf(candidate)) || !(await looksAlike(client, candidate))) continue;
+        const proposalId = await insertOpenProposal(client, events.id, candidate);
         if (proposalId === null) continue;
         await writeNotification(client, {
           userId,
           kind: "calendar_merge_proposed",
           bodyKey: "notification.calendar_merge_proposed.body",
           bodyParams: {
-            event: Array.from(lookalike.eventName).slice(0, NAME_MAX_CHARACTERS).join(""),
-            space: lookalike.spaceName,
+            event: Array.from(candidate.eventName).slice(0, NAME_MAX_CHARACTERS).join(""),
+            space: candidate.spaceName,
           },
-          linkHref: `?page=event&id=${lookalike.eventItemId}`,
+          linkHref: `?page=event&id=${candidate.eventItemId}`,
           sourceTable: MERGE_PROPOSAL_SOURCE_TABLE,
           sourceId: proposalId,
           transitionInstance: "proposed",
-          payload: { eventId: lookalike.eventItemId },
+          payload: { eventId: candidate.eventItemId },
         });
       }
     });
@@ -293,7 +319,7 @@ export async function proposeMergesOfPersonalEvents(
 ): Promise<void> {
   const personal = await inPersonalTenantOf(pool, userId, (client) => readPersonalSlots(client, eventItemIds));
   const proposable = personal.filter((slot) => nameKey(slot.name) !== null && slot.date !== null);
-  await recordProposals(pool, userId, await findLookalikes(pool, userId, proposable));
+  await recordProposals(pool, userId, await findCandidates(pool, userId, proposable));
 }
 
 /** A live space Event the pairing job handles, with the space's name. */
@@ -305,30 +331,60 @@ export interface MergeTarget extends EventSlot {
 }
 
 /**
+ * The days of a space series read in the space as the member; `null` as `readSeriesCalendar` answers it, and
+ * `NotFoundError` when the member left. Call it with no transaction open.
+ */
+export function readSpaceSeriesAsMember(
+  pool: Pool,
+  spaceId: string,
+  member: { userId: string; role: MembershipRole },
+  seriesId: string,
+): Promise<SeriesCalendar | null> {
+  return runDetachedAsSystem("calendar-merge-proposals", () =>
+    runInSpace(spaceId, member, () => withTransaction(pool, (client) => readSeriesCalendar(client, seriesId))),
+  );
+}
+
+/**
  * After the pairing job paired the member's copies of a space Event by UID: proposes a merge of each other personal Event
  * of the member that looks like it. Call it with no transaction open.
  */
-export async function proposeMergesOfSpaceEvent(pool: Pool, userId: string, target: MergeTarget): Promise<void> {
+export async function proposeMergesOfSpaceEvent(
+  pool: Pool,
+  member: { userId: string; role: MembershipRole },
+  target: MergeTarget,
+): Promise<void> {
+  const { userId } = member;
   if (nameKey(target.name) === null || target.date === null) return;
-  const lookalikes = await inPersonalTenantOf(pool, userId, async (client) => {
+  const slots = await inPersonalTenantOf(pool, userId, async (client) => {
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     if (events === null) return [];
     const { rows } = await client.query<Record<string, unknown>>(
       `${PERSONAL_SLOT_SELECT} AND i.properties->>'date' = $2 ORDER BY i.id`,
       [events.id, target.date],
     );
-    return personalSlotsOf(rows)
-      .filter((slot) => looksAlike(slot, { ...target, uid: target.icalUid }))
-      .map((slot): SpaceLookalike => ({
-        spaceId: target.spaceId,
-        spaceName: target.spaceName,
-        spaceEventId: target.eventId,
-        eventItemId: slot.eventItemId,
-        calendarItemId: slot.calendarItemId,
-        eventName: slot.name ?? "",
-      }));
+    return personalSlotsOf(rows).filter((slot) => agreesButForDays(slot, { ...target, uid: target.icalUid }));
   });
-  await recordProposals(pool, userId, lookalikes);
+  if (slots.length === 0) return;
+  let spaceSeries: SeriesCalendar | null = null;
+  try {
+    if (target.repeats) spaceSeries = await readSpaceSeriesAsMember(pool, target.spaceId, member, target.eventId);
+  } catch (error) {
+    // The member left the space meanwhile.
+    if (error instanceof NotFoundError) return;
+    throw error;
+  }
+  const candidates = slots.map((slot): MergeCandidate => ({
+    spaceId: target.spaceId,
+    spaceName: target.spaceName,
+    spaceEventId: target.eventId,
+    eventItemId: slot.eventItemId,
+    calendarItemId: slot.calendarItemId,
+    eventName: slot.name ?? "",
+    repeats: slot.repeats,
+    spaceSeries,
+  }));
+  await recordProposals(pool, userId, candidates);
 }
 
 /** An open proposal of the member's personal tenant. */

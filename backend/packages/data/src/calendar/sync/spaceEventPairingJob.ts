@@ -524,7 +524,7 @@ export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: u
       // Also when this run paired nothing: a retry finds the copies of the failed run paired already.
       await takeOverSpaceEventSource(pool, spaceId, event.eventId);
       spaceName ??= await readSpaceName(pool);
-      await proposeMergesOfSpaceEvent(pool, member.userId, { ...event, spaceId, spaceName });
+      await proposeMergesOfSpaceEvent(pool, member, { ...event, spaceId, spaceName });
     }
   }
 }
