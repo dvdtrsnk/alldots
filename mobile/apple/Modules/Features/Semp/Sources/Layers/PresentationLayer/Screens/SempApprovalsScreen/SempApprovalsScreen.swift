@@ -17,6 +17,7 @@ struct SempApprovalsScreen: View {
     var body: some View {
         content
             .navigationTitle(Text("semp.approvals.title", bundle: .module))
+            .inlineNavigationTitle()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(SempIdentifiers.approvals)
             .task { await viewModel.observe() }
@@ -57,7 +58,6 @@ private extension SempApprovalsScreen {
             }
             .padding(Theme.Spacing.medium)
         }
-        .background(Theme.Colors.groupedBackground)
     }
 
     var tabs: some View {

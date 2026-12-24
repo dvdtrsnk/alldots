@@ -20,6 +20,8 @@ struct AppScene: View {
     @StateObject private var composition: AppComposition
     @State private var rootNavigator = Navigator(configuration: .init())
     @State private var selectedTab: AppTab
+    /// Set by Semp's button of the tab bar and cleared at once, which moves the tab bar back to `selectedTab`.
+    @State private var sempSelected = false
     /// Where an item on a screen and the sheet of its details find each other, for the sheet to grow out of it.
     @Namespace private var itemZoom
     @Environment(\.horizontalSizeClass)
@@ -44,14 +46,19 @@ struct AppScene: View {
         let composition = composition
         let rootNavigator = $rootNavigator
         let selectedTab = $selectedTab
+        let sempSelected = $sempSelected
         let itemZoom = itemZoom
         SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) { user in
             Self.tabs(
                 composition,
                 rootNavigator: rootNavigator.wrappedValue,
                 selectedTab: selectedTab,
+                selection: SceneTab.selection(selectedTab, sempSelected: sempSelected, chat: composition.sempChat),
                 showsSempTab: showsSempTab
             )
+                .onChange(of: sempSelected.wrappedValue) { _, selected in
+                    if selected { sempSelected.wrappedValue = false }
+                }
                 .environment(\.itemZoomNamespace, itemZoom)
                 .modifier(LiveUpdates(models: composition.models))
                 .modifier(UndoBridge(model: composition.models.makeUndo()))
@@ -116,6 +123,7 @@ private extension AppScene {
         _ composition: AppComposition,
         rootNavigator: Navigator,
         selectedTab: Binding<AppTab>,
+        selection: Binding<SceneTab>,
         showsSempTab: Bool
     ) -> some View {
         // The banner sits above the tab view rather than in a top safe-area inset of it: iOS lays the tabs' navigation
@@ -123,7 +131,7 @@ private extension AppScene {
         VStack(spacing: 0) {
             SyncStatusBanner(viewModel: SyncStatusViewModel(model: composition.models.makeSyncStatus()))
             PauseChipHost(presenter: composition.pause, composition: composition)
-            TabView(selection: SceneTab.selection(selectedTab, chat: composition.sempChat)) {
+            TabView(selection: selection) {
                 Tab(value: SceneTab.area(.overview)) {
                     Self.stack(.overview, composition) { OverviewTab.root(composition) }
                 } label: {
