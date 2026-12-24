@@ -47,8 +47,8 @@ final class TableViewport {
 
     var visible = CGRect.zero
 
-    /// The part of `visible` that nothing covers: SwiftUI counts the scroll bars at the foot and at the trailing edge to
-    /// it, and the bar of the selection floats over the foot.
+    /// The part of `visible` that nothing covers. SwiftUI counts the scroll bars at the foot and at the trailing edge
+    /// to it, and the bar of the selection floats over the foot.
     static func inSight(_ visible: CGRect, scrollBar: CGFloat, isSelecting: Bool) -> CGRect {
         let foot = isSelecting ? max(CollectionMetrics.selectionBarRoom, scrollBar) : scrollBar
         return CGRect(

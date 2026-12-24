@@ -90,8 +90,13 @@ private extension CollectionSelectionBar {
             .fixedSize()
     }
 
+    /// The system draws the words of a menu fainter than those of a button, so they take the tone of the button beside.
     func label(_ column: CollectionColumn) -> some View {
-        Label { Text(verbatim: column.name) } icon: { Image(systemName: column.kind.symbol) }
+        Label {
+            Text(verbatim: column.name).foregroundStyle(Color.primary.opacity(0.8))
+        } icon: {
+            Image(systemName: column.kind.symbol)
+        }
     }
 
     private var shown: [CollectionColumn] {

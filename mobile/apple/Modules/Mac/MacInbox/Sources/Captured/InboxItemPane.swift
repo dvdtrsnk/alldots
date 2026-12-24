@@ -151,7 +151,7 @@ private extension InboxItemPane {
                 .macButton(.quiet)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .padding(.leading, -6)
+                .padding(.leading, -12)
                 .accessibilityIdentifier(MacInboxIdentifiers.itemAttach)
             }
         }
@@ -172,8 +172,9 @@ private extension InboxItemPane {
         }
         .menuStyle(.button)
         .macButton(.quiet)
+        .menuIndicator(.hidden)
         .fixedSize()
-        .padding(.leading, -6)
+        .padding(.leading, -12)
         .accessibilityLabel(Text("inbox.capture.type", bundle: .module))
         .accessibilityValue(Text(verbatim: typeText))
         .accessibilityIdentifier(MacInboxIdentifiers.itemType)
