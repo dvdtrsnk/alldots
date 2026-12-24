@@ -55,6 +55,7 @@ import { applyBoundChangeWithMove } from "./boundEventMove.js";
 import {
   boundDayOf,
   boundEventFields,
+  boundStartOf,
   deletedVersionOf,
   notifyOverwritten,
   overwrittenVersionOf,
@@ -669,7 +670,9 @@ function readRemoteVersion(
  * only when a sync pass read the calendar after a push met it and left the binding with this remote event. That of an
  * exception whose series is gone too is taken as the series'. When a pass gave the binding the event that replaced it,
  * or deleted its state, the push starts over with what is there by now. So does the restore of a day whose cancellation
- * was sent by a push that ended before it deleted the state: without the state it is sent as a new exception.
+ * was sent by a push that ended before it deleted the state: without the state it is sent as a new exception. The
+ * series' own occurrence of the day does not end such a restore when the exception had another start than that, as an
+ * extra date has: it is not what the member restored.
  */
 async function remoteGoneOf(
   context: PushContext,
@@ -691,7 +694,8 @@ async function remoteGoneOf(
     seriesRemoteIdOf(plan.state) === null
       ? "seriesGone"
       : await exceptionFateOf(context, adapter, plan.endpoint, { baseSnapshot }, series);
-  if (fate === "cancelled" && series !== undefined && isRestoredDayCode(context.lastErrorCode)) {
+  const isRestore = series !== undefined && isRestoredDayCode(context.lastErrorCode);
+  if (isRestore && (fate === "cancelled" || (fate === "reset" && !isAtSeriesStart(context, plan.state, series)))) {
     await storeInMemberTenant(context, plan, (client) =>
       deleteBoundEventRemoteStates(client, calendarItemId, [remoteId]),
     );
@@ -701,6 +705,11 @@ async function remoteGoneOf(
   if (current === null) return { kind: "replaced" };
   if (current.gone !== "confirmed") return { kind: "awaitsSync", plan };
   return { kind: "remoteGone", plan, deleted: series ?? plan.state, isReset: false };
+}
+
+/** Whether the exception's original start is the one that its series, as stored, has on the item's day. */
+function isAtSeriesStart({ target }: PushContext, exception: BoundRemoteEvent, series: BoundRemoteEvent): boolean {
+  return snapshotFields(exception.baseSnapshot).recurrenceId === boundStartOf(target.item.properties, series);
 }
 
 /** The provider's version merged against the base; the provider wins what changed on both sides. */

@@ -340,8 +340,9 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
 
   /**
    * Writes `body` onto `existing`, as just read. A `recurrence` in it replaces the event's whole list, so it gets the
-   * lines of the event that the Events model cannot hold (`keptRecurrenceLines`); `ifMatch` makes sure that they are
-   * the ones Google has when it replaces them.
+   * lines of the event that the Events model cannot hold (`keptRecurrenceLines`); `ifMatch`, the stored ETag or that of
+   * `existing`, makes sure that they are the ones Google has when it replaces them. Google sends an ETag with every
+   * event; without one the write is not conditional, as no other write of the event is.
    */
   private async writeOnto(
     calendar: RemoteCalendar,

@@ -535,10 +535,8 @@ it("a trashed single Event is deleted at the provider's current version", async 
 describe("on a CalDAV server", () => {
   const OWN_LINES = ["DESCRIPTION:Dentist first", "URL:https://day.example/"];
 
-  async function bound() {
-    const s = await syncedCalDavSeries(admin, pool, "space", {
-      vevents: [[...WEEKLY, "DESCRIPTION:Agenda"], movedDay(DAY, ...OWN_LINES)],
-    });
+  async function bound(vevents = [[...WEEKLY, "DESCRIPTION:Agenda"], movedDay(DAY, ...OWN_LINES)]) {
+    const s = await syncedCalDavSeries(admin, pool, "space", { vevents });
     // The fixture attaches with shared details; the choice is the binding's, and only an attach makes it.
     await admin.query("UPDATE space_event_bindings SET private_details = true WHERE tenant_id = $1", [s.bound.space]);
     return s;
@@ -562,12 +560,38 @@ describe("on a CalDAV server", () => {
 
   async function restoreDay(s: Series, id: string): Promise<void> {
     await s.restore(id);
+    await sendRestore(s, id);
+  }
+
+  async function sendRestore(s: Series, id: string): Promise<void> {
     for (let run = 0; run < 4; run += 1) {
       const { kind } = await s.push(id);
       if (kind === "sent" || kind === "merged") return;
       await s.pass();
     }
     throw new Error("The restore was not sent");
+  }
+
+  /** The push of the trash stops once the server has deleted the override, before the state is deleted. */
+  async function trashAndStopOf(s: Series, id: string): Promise<void> {
+    await s.trash(id);
+    const { imap } = s.adapters;
+    if (imap === undefined) throw new Error("The server has no CalDAV adapter");
+    const adapters: CalendarSyncAdapterRegistry = {
+      imap: (account) => {
+        const adapter = imap(account);
+        return {
+          ...adapter,
+          deleteEvent: async (...args) => {
+            await adapter.deleteEvent(...args);
+            throw new Error("stopped");
+          },
+        };
+      },
+    };
+    await expect(
+      runInTenant(s.bound.space, () => handleCalendarBoundEventPushTask(pool, { eventItemId: id }, { adapters })),
+    ).rejects.toThrow("stopped");
   }
 
   it.each([{ hasEtag: true }, { hasEtag: false }])(
@@ -622,24 +646,7 @@ describe("on a CalDAV server", () => {
     const s = await bound();
     try {
       const id = await s.open(DAY);
-      await s.trash(id);
-      const { imap } = s.adapters;
-      if (imap === undefined) throw new Error("The server has no CalDAV adapter");
-      const adapters: CalendarSyncAdapterRegistry = {
-        imap: (account) => {
-          const adapter = imap(account);
-          return {
-            ...adapter,
-            deleteEvent: async (...args) => {
-              await adapter.deleteEvent(...args);
-              throw new Error("stopped");
-            },
-          };
-        },
-      };
-      await expect(
-        runInTenant(s.bound.space, () => handleCalendarBoundEventPushTask(pool, { eventItemId: id }, { adapters })),
-      ).rejects.toThrow("stopped");
+      await trashAndStopOf(s, id);
       expect(s.day(DAY)).toBeUndefined();
 
       expect(await s.push(id)).toEqual({ kind: "sent", operation: "delete" });
@@ -647,6 +654,37 @@ describe("on a CalDAV server", () => {
       await s.pass();
       await restoreDay(s, id);
       expect(linesOf(s.day(DAY), "DESCRIPTION")).toEqual(["DESCRIPTION:Dentist first"]);
+    } finally {
+      await s.close();
+    }
+  });
+
+  // An extra date's exclusion names its own start, so the series still has its regular occurrence of that day.
+  it.each([
+    { what: "", passes: false },
+    { what: " and a pass", passes: true },
+  ])("an extra date restored after a stopped trash$what keeps what it was", async ({ passes }) => {
+    const s = await bound([
+      [...WEEKLY, "RDATE;TZID=Europe/Prague:20261209T150000"],
+      [
+        "SUMMARY:Extra lesson",
+        "RECURRENCE-ID;TZID=Europe/Prague:20261209T150000",
+        "DTSTART;TZID=Europe/Prague:20261209T150000",
+        "DTEND;TZID=Europe/Prague:20261209T160000",
+        "LOCATION:Room X",
+      ],
+    ]);
+    try {
+      const id = await s.open(DAY);
+      await trashAndStopOf(s, id);
+      await s.restore(id);
+      if (passes) await s.pass();
+
+      await sendRestore(s, id);
+      await s.pass();
+
+      expect(linesOf(s.day(DAY), "SUMMARY", "LOCATION")).toEqual(["SUMMARY:Extra lesson", "LOCATION:Room X"]);
+      expect(await s.properties(id)).toMatchObject({ name: "Extra lesson", place: "Room X", timeFrom: "15:00" });
     } finally {
       await s.close();
     }
