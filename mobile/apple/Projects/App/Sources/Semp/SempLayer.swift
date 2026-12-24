@@ -101,7 +101,7 @@ private extension SempLayer {
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(.primary)
                 .frame(width: bubbleFrame.width, height: bubbleFrame.height)
-                .background(.background, in: Circle())
+                .glassEffect(.regular, in: Circle())
                 .matchedTransitionSource(id: Self.zoomID, in: zoom) { source in
                     source.clipShape(RoundedRectangle(cornerRadius: bubbleFrame.width / 2))
                 }

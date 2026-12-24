@@ -4,8 +4,9 @@ import SwiftUI
 
 extension View {
 
-    /// Shows this view, the content of a full-screen cover, as a card just inside the display: the same small gap on
-    /// every side, corners concentric with the display's, and what the cover lies over visible in the gap.
+    /// Shows this view, the content of a full-screen cover, as a card of Liquid Glass just inside the display: the same
+    /// small gap on every side, corners concentric with the display's, and what the cover lies over visible in the gap
+    /// and through the glass. The view must draw no background of its own; those of its lists are hidden here.
     func sempChatCard() -> some View {
         modifier(SempChatCard())
     }
@@ -22,9 +23,9 @@ private struct SempChatCard: ViewModifier {
     func body(content: Content) -> some View {
         let shape = ConcentricRectangle(corners: .concentric(minimum: .fixed(Theme.Radius.card)))
         content
-            .background(.background)
+            .scrollContentBackground(.hidden)
             .clipShape(shape)
-            .overlay { shape.stroke(.separator, lineWidth: 1).allowsHitTesting(false) }
+            .background { Color.clear.glassEffect(.regular, in: shape) }
             .padding(Self.gap)
             .ignoresSafeArea()
             .presentationBackground(.clear)
