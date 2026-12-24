@@ -65,6 +65,11 @@ Two implementers asked for changes. Both issues were changed and approved again.
   - Not copying when the series moves was rejected: a value cleared for one day would then be gone from the whole series.
   - The proposal reached open occurrences only. A test showed the same return through a day that was closed ahead and opened again (stored `done`, the values changed on the series' task,
     opened, the occurrence before it completed), so the hook reaches every later occurrence. With that rule the test passed for both.
+  - The review of pull request #2418 found a race that the first rule of the locks left open. A rollover that closes another open occurrence never locked the series' current task. It could copy the old
+    values, move the series and commit after a member's write on that task had begun and before the hook read where the series stands. The rollover now locks the current task before it creates an occurrence.
+    It fails instead of waiting, because it holds the closed occurrence and the series row while a completion, a skip, an edit of the series or a trash holds the task and waits for them.
+    A run that fails keeps what it has done, one occurrence per transaction, and the job runs up to three times with a growing pause. Only a task held at the moment of each run would end it as `failed`,
+    and the next night would then do the rest. That is the bound an existing latest occurrence has today.
 - **sp-204c9996-c237-40a4-9e9b-395049ed5881.** The end of a one-day event over midnight belongs to the conversion and is now in the Task. The day of an edit of the following occurrences stays a
   limit, although an ordinary edit can meet it: a weekly event at 18:00 in New York, moved in Prague from 00:00 to 23:00 of the same day, goes to the day before for the rest of the series, and this week's occurrence is gone.
   - It takes a repeating event of another zone that no member's calendar holds any more, since a series of an account calendar or one bound to it refuses the split. The wrong day is shown after the save,
