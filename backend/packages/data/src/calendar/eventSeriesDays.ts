@@ -10,7 +10,7 @@ import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { eventSeriesDatesInRange, readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
 import { readTime } from "./eventTime.js";
-import { recurrenceDatesInZone, shiftDays } from "./recurrenceExpansion.js";
+import { recurrenceDatesInZone } from "./recurrenceExpansion.js";
 import { dayOfStart, EVENT_CANCELLED_PROPERTY_KEY, namesLocalStart, readEventTimeZone } from "./syncedEventFields.js";
 
 /** Both days inclusive. */
@@ -111,25 +111,18 @@ function shiftYears(day: string, years: number): string {
 }
 
 /**
- * Whether both take place on the same days, and on at least one, from the later of the earlier first day and a year before
- * `today` to two years after the latest of the first days and `today`. A year each way is compared at a time, because the
- * first days can lie thousands of years apart.
+ * Whether both take place on the same days, and on at least one, from a year before `today` to two years after the latest
+ * of the first days and `today`. An item can be moved to before the first day of its series, so the window does not begin
+ * there. First days more than two years apart, one before the window counted as its beginning, are not compared: a first
+ * day can be stored in the year 9999, and all days until then would be listed at once.
  */
 function onTheSameDays(one: SeriesCalendar, other: SeriesCalendar, today: string): boolean {
-  const [earlier = today, later = today] = [one.firstDay, other.firstDay].sort();
-  const yearAgo = shiftYears(today, -1);
-  const end = shiftYears(later > today ? later : today, 2);
-  let from = earlier > yearAgo ? earlier : yearAgo;
-  let hasDays = false;
-  for (;;) {
-    const yearOn = shiftYears(from, 1);
-    const window = { from, to: yearOn < end ? yearOn : end };
-    const days = one.daysIn(window);
-    if (!isDeepStrictEqual(days, other.daysIn(window))) return false;
-    hasDays ||= days.length > 0;
-    if (window.to === end) return hasDays;
-    from = shiftDays(window.to, 1);
-  }
+  const from = shiftYears(today, -1);
+  const [earlier = from, later = from] = [one.firstDay, other.firstDay].map((day) => (day > from ? day : from)).sort();
+  if (later > shiftYears(earlier, 2)) return false;
+  const window = { from, to: shiftYears(later > today ? later : today, 2) };
+  const days = one.daysIn(window);
+  return days.length > 0 && isDeepStrictEqual(days, other.daysIn(window));
 }
 
 /**

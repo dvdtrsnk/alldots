@@ -181,7 +181,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `recurrence` or `date`, except the calendar sync's. `null` removes the end. Every reader of a fixed rule stops at it
   (`eventSeriesDatesInRange` and `eventSeriesOccursOn`, `calendar/eventSeries.ts`): the timeline expansion,
   materialization and proposal targets (a later day is `400` like a day the rule skips), the match of a transcript to an
-  occurrence and `nextOccurrenceDate`. It is user-owned like the rule it ends, so a user may also set it through the
+  occurrence, `nextOccurrenceDate` and the comparison of two series (*Merge proposals*). It is user-owned like the rule it ends, so a user may also set it through the
   generic item routes; in a series bound to a member's calendar the write guard judges it as it judges `recurrence`
   (*Writing a bound Event through*). It is not sent to an account calendar's provider.
 - The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, compared by day in
@@ -740,16 +740,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   with a row in either state is not proposed again, so a dismissed pair stays dismissed; the row goes with its personal
   Event.
   - **The days of two series** (`calendar/eventSeriesDays.ts`). An accept removes the member's series as a whole, so two series
-    look alike only when they take place on the same days, and on at least one, from the later of the earlier first day
-    and the day one year before today to two years after the latest of the first days and today, today being the day in the
-    member's zone. The rules are not compared, for one set of days is written in many ways. The days of a series are those
+    look alike only when they take place on the same days, and on at least one, from one year before today to two years
+    after the latest of the first days and today, today being the day in the member's zone. First days more than two years
+    apart, one before that window counted as its beginning, are not alike without a comparison. The rules are not compared, for one set of days is written in many ways. The days of a series are those
     of its rule up to its end, without the excluded ones and without those for which an occurrence item is stored, live or
     trashed, and then the own `date` of every live occurrence item that is not `cancelled`; a day on which it takes place
     twice counts twice. Each series' days are taken in its own zone, with the readings of a rule the timeline and the
     materialization use and without the timeline's limit of entries. So a day excluded, cancelled, trashed or moved in one
     series only keeps the two apart, a change of name or time on its day does not, and an end after the window is not
-    seen. A rule outside the supported RRULE subset or a zone that cannot be read leaves the days unknown, and such a series
-    looks like no other. The days are read only for a pair that agrees in everything else: those of the space series in the
+    seen. Days are the ones an occurrence begins on; how many it lasts is not compared, as for two single Events. A rule outside the supported RRULE subset or a zone that cannot be read leaves the days unknown, and such a series,
+    like one that is `cancelled`, looks like no other. The days are read only for a pair that agrees in everything else: those of the space series in the
     space as the member, those of the personal one in the transaction that writes the proposal.
   - Two triggers look for a match, each with no transaction open. The transaction of a sync batch that creates Events
     queues the tenant task `calendarMergeProposals` (affinity `api`, `calendar/calendarMergeProposalsJob.ts`) with their
@@ -788,7 +788,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     by the transaction that pairs alone leaves the member's own values that were stored in the space before it. The days of
     the space series are read once, before the plan, so a later change of it counts as one made after the merge; those of
     the personal series are read by the plan and again by the transaction that pairs, under the locks of the series and its
-    stored days. A merge refused for something unsent is accepted again once it is sent, and one refused for the days once
+    live stored days. A merge refused for something unsent is accepted again once it is sent, and one refused for the days once
     they agree again. `POST /api/calendar/merge-proposals/:id/dismiss` marks
     an open proposal `dismissed` and resolves its notification. All three exist in the personal form only.
   - Copies with one UID are one meeting, so they pair (*Pairing a copy that existed before*) also when only one of them

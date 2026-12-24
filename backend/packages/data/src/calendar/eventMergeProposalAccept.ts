@@ -48,7 +48,7 @@ function activeMembership(pool: Pool, spaceId: string, userId: string) {
  * member's own values in the space when only the transaction that pairs refuses, which `pairMember` stores before it.
  *
  * The days of the space series are read once, before the plan; those of the personal series when it plans and again in the
- * transaction that pairs, which holds the series and its stored days. A change of the space series after that reading is a
+ * transaction that pairs, which holds the series and its live stored days. A change of the space series after that reading is a
  * change after the merge. When the space Event ended while the accept waited, the accept succeeds and the new binding ends
  * at once, so the member's next sync pass gives the Event back.
  */

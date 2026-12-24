@@ -242,8 +242,9 @@ const addCalendar = (person: Person, remoteId: string) =>
 const runPairing = (world: World, payload: { eventId: string } | { userId: string }) =>
   runInTenant(world.space, () => handleCalendarSpaceEventPairingTask(pool, payload));
 
-const setSpaceEvent = (eventId: string, patch: Record<string, unknown>) =>
-  admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [eventId, JSON.stringify(patch)]);
+/** Raw SQL, for what only a sync writes or no writer admits. */
+const setStored = (itemId: string, patch: Record<string, unknown>) =>
+  admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [itemId, JSON.stringify(patch)]);
 
 beforeAll(async () => {
   admin = getTestPool();
@@ -320,7 +321,7 @@ describe("proposing a merge at the sync", () => {
 
   it("proposes nothing for a cancelled space event", async () => {
     const world = await newWorld();
-    await setSpaceEvent(await attach(world), { cancelled: true });
+    await setStored(await attach(world), { cancelled: true });
 
     world.b.fake.putEvent("work", meeting("forwarded"));
     await pass(world.b);
@@ -578,11 +579,7 @@ async function worldOfSeries({ personal = {}, space = {} }: { personal?: SeriesS
   return { world, eventId, personalId };
 }
 
-/** Raw SQL: what a sync stores for a day its provider cancelled needs a provider that names it so. */
-const setStored = (itemId: string, patch: Record<string, unknown>) =>
-  admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [itemId, JSON.stringify(patch)]);
-
-/** The ways in which the second Thursday, 2026-12-17, is no day of a series. */
+/** The second Thursday, which a series loses in one of the ways below. */
 const LOST_DAY = "2026-12-17";
 const storeDay = (world: World, side: "personal" | "space", seriesId: string, day = LOST_DAY) =>
   side === "personal"
@@ -594,12 +591,18 @@ const EXCLUDED: SeriesSide = { fields: { exceptionDates: [`${LOST_DAY}T12:00`] }
 const cancelledDay = (side: "personal" | "space"): SeriesSide => ({
   change: async (world, seriesId) => setStored(await storeDay(world, side, seriesId), { cancelled: true }),
 });
+/** Raw SQL, as a sync leaves a day its provider cancelled: a trash in the app waits for its push, which alone refuses the accept. */
 const trashedDay = (side: "personal" | "space"): SeriesSide => ({
   change: async (world, seriesId) =>
     admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [await storeDay(world, side, seriesId)]),
 });
 const MOVED: SeriesSide = { exceptions: { [LOST_DAY]: { date: "2026-12-18" } } };
+const FIRST_MOVED_TO = (date: string): SeriesSide => ({ exceptions: { [DAY]: { date } } });
 const DAILY = "FREQ=DAILY";
+/** A daily series, with one day left out. */
+const dailyFrom = (date: string, without?: string): SeriesSide => ({
+  fields: { date, recurrenceRule: DAILY, ...(without === undefined ? {} : { exceptionDates: [`${without}T12:00`] }) },
+});
 const UNSUPPORTED: SeriesSide = { fields: { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH;WKST=MO" } };
 const unreadableZone: SeriesSide = { change: (_world, seriesId) => setStored(seriesId, { timeZone: "Nowhere/City" }) };
 const LONG_ENDED: SeriesSide = { fields: { date: "2025-01-02", recurrenceRule: "FREQ=WEEKLY;COUNT=3" } };
@@ -610,7 +613,7 @@ interface SeriesPair {
   space?: SeriesSide;
 }
 
-/** The first four are a weekly series of the member that would lose days to the space series. */
+/** The cases in which an accept would change the days of the member's weekly series. */
 const LOSING_DAYS: SeriesPair[] = [
   { what: "a monthly space series", space: { fields: { recurrenceRule: "FREQ=MONTHLY" } } },
   { what: "a space series that ended", space: { fields: { recurrenceRule: "FREQ=WEEKLY;UNTIL=20261217T235959Z" } } },
@@ -663,8 +666,19 @@ const ON_OTHER_DAYS: SeriesPair[] = [
   { what: "an end over a year ago of both", personal: LONG_ENDED, space: LONG_ENDED },
   {
     what: "one day's difference after the first hundred",
-    personal: { fields: { recurrenceRule: DAILY } },
-    space: { fields: { recurrenceRule: DAILY, exceptionDates: ["2027-05-01T12:00"] } },
+    personal: dailyFrom(DAY),
+    space: dailyFrom(DAY, "2027-05-01"),
+  },
+  {
+    what: "a first occurrence moved to different days before the series",
+    personal: FIRST_MOVED_TO("2026-12-08"),
+    space: FIRST_MOVED_TO("2026-12-07"),
+  },
+  { what: "a difference on the window's last day", personal: dailyFrom(DAY), space: dailyFrom(DAY, "2028-12-10") },
+  {
+    what: "a difference on the window's first day",
+    personal: dailyFrom("2025-01-02"),
+    space: dailyFrom("2025-01-02", "2025-12-01"),
   },
 ];
 
@@ -676,9 +690,15 @@ const ON_THE_SAME_DAYS: SeriesPair[] = [
     space: { fields: { recurrenceRule: "FREQ=WEEKLY" } },
   },
   {
-    what: "a provider's rule and one of the app",
-    personal: { fields: { recurrenceRule: "FREQ=WEEKLY;BYDAY=MO,TH" } },
-    space: { change: editRule },
+    what: "one end in the zone of the series, written in UTC here",
+    personal: { fields: { timeZone: "Asia/Tokyo", recurrenceRule: "FREQ=WEEKLY;UNTIL=20261231T030000Z" } },
+    space: { fields: { timeZone: "Asia/Tokyo", recurrenceRule: "FREQ=WEEKLY;UNTIL=20261231" } },
+  },
+  { what: "a difference on the day after the window", personal: dailyFrom(DAY), space: dailyFrom(DAY, "2028-12-11") },
+  {
+    what: "a difference on the day before the window",
+    personal: dailyFrom("2025-01-02"),
+    space: dailyFrom("2025-01-02", "2025-11-30"),
   },
   { what: "an end after the window", space: { fields: { recurrenceRule: "FREQ=WEEKLY;UNTIL=20310101" } } },
   { what: "a day excluded in both", personal: EXCLUDED, space: EXCLUDED },
@@ -1267,6 +1287,7 @@ describe("listing, accepting and dismissing a proposal", () => {
   it.each([
     { what: "the space series got another rule", side: "a" as const, fields: { recurrenceRule: "FREQ=MONTHLY" } },
     { what: "the space series begins a week later", side: "a" as const, fields: { date: "2026-12-17" } },
+    { what: "the space series begins in the last year there is", side: "a" as const, fields: { date: "9999-12-09" } },
     { what: "the personal series got another rule", side: "b" as const, fields: { recurrenceRule: DAILY } },
   ])("refuses to accept once $what, and accepts once the days agree again", async ({ side, fields }) => {
     const { world, eventId, proposal } = await worldWithWeeklyProposal();
@@ -1287,6 +1308,17 @@ describe("listing, accepting and dismissing a proposal", () => {
     await put({});
     expect(await acceptMergeProposal(pool, world.b.userId, proposal.id)).toEqual({ spaceId: world.space, eventId });
     expect(await proposalsOf(world.b)).toEqual([]);
+  });
+
+  it("refuses to accept once the personal series is cancelled, and changes nothing", async () => {
+    const { world, eventId, personalId, proposal } = await worldWithWeeklyProposal();
+    await setStored(personalId, { cancelled: true });
+    const before = { member: await stateOf(world, eventId), series: await spaceItem(eventId) };
+
+    await expect(acceptMergeProposal(pool, world.b.userId, proposal.id)).rejects.toMatchObject(NOT_PAIRABLE);
+
+    expect({ member: await stateOf(world, eventId), series: await spaceItem(eventId) }).toEqual(before);
+    expect(before.member.proposals).toEqual([proposal]);
   });
 
   it("refuses when the personal series loses a day while the accept waits to pair, and keeps only the member's own values", async () => {
@@ -1419,7 +1451,7 @@ describe("listing, accepting and dismissing a proposal", () => {
   );
 
   it.each([
-    { what: "cancelled", change: (eventId: string) => setSpaceEvent(eventId, { cancelled: true }) },
+    { what: "cancelled", change: (eventId: string) => setStored(eventId, { cancelled: true }) },
     {
       what: "trashed",
       change: (eventId: string) => admin.query("UPDATE items SET deleted_at = now() WHERE id = $1", [eventId]),
@@ -1716,7 +1748,7 @@ describe("listing, accepting and dismissing a proposal", () => {
         });
       });
       // Only a sync or an attach writes a UID.
-      await setSpaceEvent(event.id, { icalUid: "never-attached@provider.example" });
+      await setStored(event.id, { icalUid: "never-attached@provider.example" });
       return event.id;
     }
 
