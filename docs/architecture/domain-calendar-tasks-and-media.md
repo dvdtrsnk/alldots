@@ -1322,7 +1322,7 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   stored ETag, or without one on that of the version read; an event that is gone or cancelled at this read is a
   conflict. An event that had no rule at the last reading and has none here is sent without the recurrence.
   An exclusion that names an extra date at another start than the series has on that day, as after the series moved to
-  another time or became all-day, takes off no day of the rule. The Google and the CalDAV adapter leave it out of the
+  another time or became all-day, takes off no day the app shows. The Google and the CalDAV adapter leave it out of the
   `exceptionDates` like the date itself, so that the next change of the time does not move it onto a day of the rule.
 - **CalDAV** (`adapters/caldav/`, sync mode `imap`: iCloud and generic accounts). The protocol is `tsdav`'s request
   builders and multistatus parser (calendar-query and calendar-multiget go through its `davRequest`, since its own

@@ -206,7 +206,7 @@ function firstRuleOf(lines: readonly RecurrenceLine[]): RecurrenceLine | undefin
 }
 
 /** `series` for reading values in the kind they have: a day as one, a start with its time also in an all-day series. */
-function asWritten(series: GoogleSeries): GoogleSeries {
+export function asWritten(series: GoogleSeries): GoogleSeries {
   return { zone: series.zone ?? "UTC", allDay: false };
 }
 
@@ -226,6 +226,11 @@ interface GoogleRecurrence {
   rule: string | null;
   exceptionDates: string[];
   /**
+   * The extra dates (`RDATE`, read `asWritten`) at another start than the series has on that day. An exclusion that names
+   * one is that date's alone, and left out here like the date.
+   */
+  extraDatesApart: ReadonlySet<string>;
+  /**
    * Property names of the lines the Events model cannot hold (`RDATE`, `EXRULE`, a second `RRULE`). Their days are not
    * shown; `keptRecurrenceLines` says which of the lines a write of the schedule keeps.
    */
@@ -234,10 +239,7 @@ interface GoogleRecurrence {
   unreadable: number;
 }
 
-/**
- * The `RRULE` (without its prefix) and `EXDATE` values of a master's `recurrence` lines. An `EXDATE` value that names an
- * extra date at another start than the series has on that day is that date's alone, and left out here like the date.
- */
+/** The `RRULE` (without its prefix) and `EXDATE` values of a master's `recurrence` lines. */
 export function googleRecurrence(lines: string[], schedule: Schedule): GoogleRecurrence {
   const series = seriesOf(schedule);
   const parsed = lines.map(recurrenceLine);
@@ -245,11 +247,14 @@ export function googleRecurrence(lines: string[], schedule: Schedule): GoogleRec
   const result: GoogleRecurrence = {
     rule: firstRule?.value.trim() ?? null,
     exceptionDates: [],
+    extraDatesApart: new Set(
+      [...startsOf(parsed, "RDATE", asWritten(series))].filter(
+        (start) => start !== formatLocalStart({ date: dayOfStart(start), time: schedule.timeFrom }),
+      ),
+    ),
     unsupported: [],
     unreadable: 0,
   };
-  const extraDates = startsOf(parsed, "RDATE", asWritten(series));
-  const startOn = (date: string) => formatLocalStart({ date, time: schedule.timeFrom });
   for (const line of parsed) {
     if (line === firstRule) continue;
     if (line.name === "EXDATE") {
@@ -257,8 +262,7 @@ export function googleRecurrence(lines: string[], schedule: Schedule): GoogleRec
         const start = icalValueLocalStart(part, line.zone, series);
         const written = icalValueLocalStart(part, line.zone, asWritten(series));
         if (start === null || written === null) result.unreadable += 1;
-        else if (!extraDates.has(written) || written === startOn(dayOfStart(written)))
-          result.exceptionDates.push(start);
+        else if (!result.extraDatesApart.has(written)) result.exceptionDates.push(start);
       }
     } else {
       result.unsupported.push(line.name === "" ? "unnamed" : line.name.slice(0, 32));

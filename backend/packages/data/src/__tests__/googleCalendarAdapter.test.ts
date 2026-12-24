@@ -1586,22 +1586,51 @@ describe("Google Calendar adapter", () => {
         expect((await get())?.fields.exceptionDates).toEqual([start]);
       });
 
-      it.each([
+      describe.each([
         {
           what: "with a time, of an all-day series",
           start: { date: "2026-11-25" },
           extra: "20261205T010000Z",
+          original: { dateTime: "2026-12-05T01:00:00Z", timeZone: "America/New_York" },
           read: null,
         },
-        { what: "without a time, of a series with one", start: standup, extra: "20261205", read: null },
-        { what: "at another time than the series", start: standup, extra: "20261205T190000Z", read: null },
-        { what: "at the time of the series", start: standup, extra: "20261205T140000Z", read: ["2026-12-05T09:00"] },
-      ])("reads the exclusion of an extra date $what as $read", async ({ start, extra, read }) => {
-        google.on("GET", `/calendars/${PRIMARY}/events/read/instances`, () => ({ status: 200, body: { items: [] } }));
-        const recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=WE", `RDATE:${extra}`, `EXDATE:${extra}`];
-        const { get } = await reading({ ...single, start, recurrence });
+        {
+          what: "without a time, of a series with one",
+          start: standup,
+          extra: "20261205",
+          original: { date: "2026-12-05" },
+          read: null,
+        },
+        {
+          what: "at another time than the series",
+          start: standup,
+          extra: "20261205T190000Z",
+          original: { dateTime: "2026-12-05T14:00:00-05:00" },
+          read: null,
+        },
+        {
+          what: "at the time of the series",
+          start: standup,
+          extra: "20261205T140000Z",
+          original: { dateTime: "2026-12-05T09:00:00-05:00" },
+          read: ["2026-12-05T09:00"],
+        },
+      ])("an extra date $what", ({ start, extra, original, read }) => {
+        const instance = { id: "extra", status: "cancelled", recurringEventId: "read", originalStartTime: original };
 
-        expect((await get())?.fields.exceptionDates).toEqual(read);
+        it.each([
+          { by: "an EXDATE", lines: [`EXDATE:${extra}`], items: [] },
+          { by: "a cancelled instance", lines: [], items: [instance] },
+        ])(
+          `is ${read === null ? "no excluded day" : "an excluded day"} when $by excludes it`,
+          async ({ lines, items }) => {
+            google.on("GET", `/calendars/${PRIMARY}/events/read/instances`, () => ({ status: 200, body: { items } }));
+            const recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=WE", `RDATE:${extra}`, ...lines];
+            const { get } = await reading({ ...single, start, recurrence });
+
+            expect((await get())?.fields.exceptionDates).toEqual(read);
+          },
+        );
       });
 
       it("reads an event whose zone is an offset at the same instant in its calendar's zone", async () => {

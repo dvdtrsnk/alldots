@@ -29,6 +29,7 @@ import {
 } from "../../adapter.js";
 import { GoogleCalendarHttp, parseGoogleBody, type GoogleAccessTokenSource } from "./googleCalendarHttp.js";
 import {
+  asWritten,
   googleEventBody,
   googleEventSchema,
   googleLocalStart,
@@ -869,7 +870,8 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
 
   /**
    * A single event or a series master. Its exception dates are its `EXDATE` lines plus the original starts of its
-   * cancelled instances inside the window (both listings are bounded by it, so full and incremental agree).
+   * cancelled instances inside the window (both listings are bounded by it, so full and incremental agree), without
+   * those of an extra date at another start (`extraDatesApart`).
    */
   private masterEvent(
     event: GoogleEvent,
@@ -899,6 +901,8 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     for (const instance of cancelled) {
       if (instance.originalStartTime === undefined) continue;
       const start = googleLocalStart(instance.originalStartTime, series);
+      const written = googleLocalStart(instance.originalStartTime, asWritten(series));
+      if (written !== null && recurrence?.extraDatesApart.has(written)) continue;
       if (start !== null && start >= timeMin.slice(0, 10) && start < timeMax.slice(0, 10)) exceptionDates.push(start);
     }
     const mapped = googleRemoteEvent(event, context, { series: null, recurrence, exceptionDates });
