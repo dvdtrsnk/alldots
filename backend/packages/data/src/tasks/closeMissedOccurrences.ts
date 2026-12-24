@@ -1,9 +1,10 @@
 import type { PoolClient } from "pg";
 import { isDeepStrictEqual } from "node:util";
 import { createItemWithClient, rolloverTaskWithClient } from "../chokePoint/itemWrites.js";
-import { getItemById, lockItemByIdNowait } from "../chokePoint/itemsStore.js";
+import { lockItemByIdNowait } from "../chokePoint/itemsStore.js";
 import { TASK_SERIES_WRITER } from "../chokePoint/writerKind.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { copyItemMemberValues } from "../personalValues/memberPropertyValuesStore.js";
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { carriedAssignees } from "./carriedAssignees.js";
 import { firstOccurrenceAfter, firstStartOnOrAfter, latestOccurrenceOnOrBefore } from "./nextDueDate.js";
@@ -13,7 +14,9 @@ import { getTaskRecurrenceBySeriesId, moveTaskRecurrenceToItem } from "./taskRec
  * Closes an open occurrence of an active series whose next date has arrived as `missed` and stores the series' latest
  * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
  * stay virtual. A series that has ended leaves its last occurrence open. A created occurrence takes the assignees of the
- * series' current task, whichever occurrence is closed.
+ * series' current task and, in a space, every member's own values of it, whichever occurrence is closed. The series moves
+ * to the created occurrence unless its current task is the occurrence of a date after `today`. Before it creates one it
+ * locks the current task with `NOWAIT`: a member may hold that task and wait for this occurrence or the series.
  */
 export async function closeMissedOccurrence(
   client: PoolClient,
@@ -67,27 +70,16 @@ export async function closeMissedOccurrence(
   ) {
     throw new Error("Latest task occurrence changed during reservation");
   }
-  let preserveFuture = false;
-  if (!existing) {
-    const future = await client.query<{ id: string }>(
-      `SELECT id FROM items WHERE database_id = $1 AND id = $2 AND deleted_at IS NULL
-         AND properties->>'seriesId' = $3 AND properties->>'occurrenceDate' > $4`,
-      [databaseId, series.itemId, properties.seriesId, today],
-    );
-    const futureId = future.rows[0]?.id;
-    if (futureId) {
-      const reserved = await lockItemByIdNowait(client, databaseId, futureId);
-      if (
-        !reserved ||
-        reserved.deletedAt ||
-        reserved.properties.seriesId !== properties.seriesId ||
-        typeof reserved.properties.occurrenceDate !== "string" ||
-        reserved.properties.occurrenceDate <= today
-      )
-        throw new Error("Future task occurrence changed during reservation");
-      preserveFuture = true;
-    }
-  }
+  // Held until this transaction ends, so a member's change of own values on the series' current task is either committed
+  // and copied below or made after this rollover.
+  const seriesTask =
+    existing || series.itemId === itemId ? null : await lockItemByIdNowait(client, databaseId, series.itemId);
+  const preserveFuture =
+    seriesTask !== null &&
+    !seriesTask.deletedAt &&
+    seriesTask.properties.seriesId === properties.seriesId &&
+    typeof seriesTask.properties.occurrenceDate === "string" &&
+    seriesTask.properties.occurrenceDate > today;
   await rolloverTaskWithClient(client, { databaseId, itemId, status: "missed" });
   if (existing) return;
   const template = series.template;
@@ -108,8 +100,6 @@ export async function closeMissedOccurrence(
       previous.preset === "yearly")
       ? previous.preset
       : null;
-  const seriesTask =
-    series.itemId === itemId ? properties : (await getItemById(client, databaseId, series.itemId))?.properties;
   const created = await createItemWithClient(
     client,
     {
@@ -122,7 +112,7 @@ export async function closeMissedOccurrence(
         alarm: template.alarm,
         flagged: template.flagged,
         description: template.description,
-        ...(await carriedAssignees(client, seriesTask?.assignees)),
+        ...(await carriedAssignees(client, (seriesTask?.properties ?? properties).assignees)),
         status: "notDone",
         date: latest,
         seriesId: properties.seriesId,
@@ -136,5 +126,6 @@ export async function closeMissedOccurrence(
       writer: TASK_SERIES_WRITER,
     },
   );
-  if (!preserveFuture) await moveTaskRecurrenceToItem(client, properties.seriesId, created.id, series.itemId);
+  if (preserveFuture) await copyItemMemberValues(client, { fromItemId: series.itemId, toItemId: created.id });
+  else await moveTaskRecurrenceToItem(client, properties.seriesId, created.id, series.itemId);
 }
