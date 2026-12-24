@@ -1,10 +1,12 @@
 import "../domainWriteHooks.js";
 import type { Pool } from "pg";
-import { runAsSystem, runDetachedAsSystem } from "@alldots/shared";
+import { runAsSystem, runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { CalendarSyncEventConflictError, type RemoteEvent } from "../calendar/sync/adapter.js";
 import type { BoundChange } from "../calendar/sync/boundEventSync.js";
+import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import { FakeCalendarProvider, syncAccountCalendars } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
@@ -204,14 +206,18 @@ const toldOverwritten = ({ owner, a, b }: BoundWorld) =>
     [[owner.tenantId, a.tenantId, b.tenantId]],
   );
 
-/** Changes the day's title as the space's owner, and lets the push and the passes settle. */
+/** Changes the day's title as the space's owner. */
+const retitle = (f: Following, itemId: string) => worlds.edit(f.world, f.world.owner, itemId, { name: "Retro" });
+
+/** Changes the day's title, and lets the push and the passes settle. */
 async function rename(f: Following, itemId: string): Promise<string[]> {
-  await worlds.edit(f.world, f.world.owner, itemId, { name: "Retro" });
+  await retitle(f, itemId);
   return settle(() => f.push(itemId), f.pass);
 }
 
 describe("a day changed in a copy on a CalDAV server", () => {
   const OWN = [...WEEKLY, "DESCRIPTION:Own agenda"];
+  const AT_FIVE = ["DTSTART;TZID=Europe/Prague:20261209T170000", "DTEND;TZID=Europe/Prague:20261209T173000"];
 
   /** The member's own series, merged with the one they shared, in the calendar `other` of the server. */
   async function mergedAtServer(syncToken: boolean) {
@@ -311,6 +317,37 @@ describe("a day changed in a copy on a CalDAV server", () => {
     // Both of the member's series come back: the one they had shared, and the merged one with the day they moved.
     expect((await own()).sort()).toEqual([`${DAY} 09:00`, `${DAY} 15:00`]);
     expect(await s.worlds.exceptionStates(s.bound.a)).toEqual([]);
+  });
+
+  it("is not written over unseen when the member left before its merge and changes it here and there", async () => {
+    const { s, put, dayAtServer } = await mergedAtServer(true);
+    const { a, space } = s.bound;
+    put(OWN, movedDay(DAY, "DESCRIPTION:Dentist"));
+    await s.pass();
+    const id = await s.open(DAY);
+    s.server.deleteResource("work", "weekly.ics");
+    await s.pass();
+    await s.edit(id, { name: "Retro" });
+    await s.pass();
+    expect(await s.worlds.exceptionStates(a)).toMatchObject([{ spaceEventId: id, own: false }]);
+    await runAsSystem("test", () => leaveSpace(pool, space, a.userId));
+    await s.pass();
+
+    const { rows } = await admin.query(
+      `SELECT id, database_id AS "databaseId" FROM items
+        WHERE tenant_id = $1 AND deleted_at IS NULL AND properties->>'recurrenceId' IS NOT NULL`,
+      [a.tenantId],
+    );
+    const { id: itemId, databaseId } = z.object({ id: z.string(), databaseId: z.string() }).parse(rows[0]);
+    put(OWN, [...movedDay(DAY, "DESCRIPTION:Dentist").filter((line) => !line.startsWith("DT")), ...AT_FIVE]);
+    const push = await runInTenant(a.tenantId, async () => {
+      const change = { databaseId, itemId, propertiesPatch: { name: "Mine" } };
+      await createChokePoint(pool).updateItem(change, a.userId, a.userId, { writerKind: "user" });
+      return handleCalendarEventPushTask(pool, { eventItemId: itemId }, { adapters: s.adapters });
+    });
+
+    expect(push.kind).toBe("merged");
+    expect(dayAtServer()).toEqual(expect.arrayContaining(["SUMMARY:Mine", AT_FIVE[0]]));
   });
 });
 
@@ -448,13 +485,14 @@ describe("a day changed in the space between the takeover and the pass", () => {
   });
 
   it.each([
-    {
-      how: "changed",
-      change: (f: Following, id: string) => worlds.edit(f.world, f.world.owner, id, { name: "Retro" }),
-    },
-    { how: "trashed", change: (f: Following, id: string) => worlds.trash(f.world, f.world.owner, id) },
+    { how: "changed", inTrash: false, change: retitle },
+    { how: "trashed", inTrash: false, change: (f: Following, id: string) => worlds.trash(f.world, f.world.owner, id) },
+    { how: "read with its series in the trash", inTrash: true, change: retitle },
   ])("comes to the member's own calendar as they have it when they leave before a day $how is sent", async (row) => {
-    const f = await heldByViewer();
+    const f = await following("viewer");
+    if (row.inTrash) await worlds.trash(f.world, f.a, f.seriesId);
+    await f.change(f.moved(DAY));
+    if (row.inTrash) await worlds.restore(f.world, f.a, f.seriesId);
     const id = await f.open(f.a);
     await f.takeOver();
     await row.change(f, id);

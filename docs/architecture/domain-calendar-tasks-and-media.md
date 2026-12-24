@@ -845,8 +845,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     - meets an item in the trash whose trash waits for its push: the state names the trashed item, and the push deletes
       the exception. The state is stored for a merge, as one that meets a waiting change is, so the push of an item that
       is restored before merges the two;
-    - keeps, in a state stored for a merge, the provider's own fields beside the merge base (`heldFields`), so that the
-      member's calendar gets the day as they have it when the binding ends before the push merged it;
+    - keeps, in a state stored for a merge, the fields and the ETag the provider sent beside the merge base
+      (`provided`), so that the member's calendar gets the day as they have it when the binding ends before the push
+      merged it;
     - finds no live item, and the space's series is in the trash or leaves the day out, or the day's item is in the
       trash: no item is made and the exception stays held back. The same holds for a copy that may write and still
       follows;

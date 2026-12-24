@@ -209,11 +209,24 @@ export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFiel
 }
 
 /**
- * `mergeBaseSnapshot` of an exception that was held back, with the provider's own fields beside the base: no provider
- * lists it again, so the member's calendar gets it from here when the binding ends before a push merged it.
+ * `mergeBaseSnapshot` of a bound exception, with the fields and the ETag the provider sent beside the base. A pass that
+ * offered the exception from its stored version does not get it from the provider again, so the member's own calendar
+ * gets it from here when the binding ends before a push merged it (`providedVersion`).
  */
-export function heldMergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
-  return { ...mergeBaseSnapshot(event, mergeBase), heldFields: event.fields };
+export function boundMergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
+  return { ...mergeBaseSnapshot(event, mergeBase), provided: { fields: event.fields, etag: event.etag } };
+}
+
+const providedSchema = z.object({ fields: remoteEventFieldsSchema, etag: z.string().nullable() });
+
+/** What the provider sent of an exception that waits for its merge; `null` for any other state. */
+export function providedVersion({
+  baseSnapshot,
+}: {
+  baseSnapshot: Record<string, unknown>;
+}): Pick<RemoteEvent, "fields" | "etag"> | null {
+  const { success, data } = providedSchema.safeParse(baseSnapshot.provided);
+  return success ? data : null;
 }
 
 /** Whether no push has merged the provider's exception since the state was stored with a `mergeBaseSnapshot`. */

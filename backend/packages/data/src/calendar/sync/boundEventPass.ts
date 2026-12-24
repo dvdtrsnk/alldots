@@ -86,12 +86,12 @@ import {
   type BoundRemoteEvent,
 } from "./calendarSyncStore.js";
 import {
+  boundMergeBaseSnapshot,
   comparedFields,
   hasUnseenDetails,
   heldBackSnapshot,
-  heldMergeBaseSnapshot,
   isHeldBack,
-  mergeBaseSnapshot,
+  providedVersion,
   snapshotFields,
   snapshotOf,
   withSeriesDetails,
@@ -548,14 +548,15 @@ function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: P
 
 /**
  * The version a state holds, without what the sync marked it with: a bound remote event whose binding ended comes back
- * from it, and an exception that is held back is offered again, when the provider sent nothing newer. One that was held
- * back and waits for a merge comes back with its own fields, not with those it is to be merged against.
+ * from it, and an exception that is held back is offered again, when the provider sent nothing newer. One that waits
+ * for its merge comes back as the provider sent it, not with the fields it is to be merged against.
  */
 export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
   if (isLeftBehind(row)) return [];
-  const { awaitsMerge: _merge, heldBack: _held, heldFields, ...stored } = withoutPairedCopy(row.baseSnapshot);
-  const snapshot = baseSnapshotSchema.safeParse(heldFields === undefined ? stored : { ...stored, fields: heldFields });
-  return snapshot.success ? [{ ...snapshot.data, remoteId: row.remoteId, href: row.href, etag: row.etag }] : [];
+  const { awaitsMerge: _merge, heldBack: _held, provided: _sent, ...stored } = withoutPairedCopy(row.baseSnapshot);
+  const snapshot = baseSnapshotSchema.safeParse(stored);
+  const { remoteId, href, etag } = row;
+  return snapshot.success ? [{ ...snapshot.data, remoteId, href, etag, ...providedVersion(row) }] : [];
 }
 
 /**
@@ -932,13 +933,11 @@ export async function applyBoundOperation(
         follows === undefined
           ? snapshotOf(event)
           : await followingExceptionSnapshot(client, change.live, event, follows === "brought");
-      const isOffered = change.kind === "create" && change.isHeld === true;
-      const toMerge = isOffered ? heldMergeBaseSnapshot : mergeBaseSnapshot;
       const state = {
         ...answer,
         ...(mergeBase === undefined
           ? { baseSnapshot: snapshot }
-          : { etag: null, baseSnapshot: toMerge(event, mergeBase) }),
+          : { etag: null, baseSnapshot: boundMergeBaseSnapshot(event, mergeBase) }),
         spaceTenantId: change.live.binding.spaceId,
         spaceEventId: outcome.spaceEventId,
       };
