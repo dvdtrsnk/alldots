@@ -52,9 +52,23 @@ Asked by the implementing thread for its pull request #2450. The code was read a
 The third is granted as asked. The fourth was there before this issue and is about a change of the member's own that was not sent yet. It takes an attach or a pairing before the waiting change is sent, and the member's leaving before the merge. So it is named as a limit. It was
 found by reading; no test shows it.
 
+## A day changed before the copy was paired
+
+Asked by the controller of the program after the last review of pull request #2450. The tables hold for an exception that a pass reads after the pairing. One that the pairing itself met went past them: it named the item of its day at once, also an item that somebody had only
+opened. The first change of that day in the space after the takeover then replaced the member's time, title and place. Three paths did it: a pass that pairs by the UID (`pairOne`), the job `calendarSpaceEventPairing`, and an accepted merge (both `spaceEventPairingJob.ts`).
+The gap is older than this issue, but it is the loss this issue is about, so it belongs here. The implementing thread tried the repair at `3536ee27e`; it holds for all three, and no existing test changed.
+
+- *Why the pairing marks the day held back.* The pairing and the change of the space are two transactions. Without the mark, a pass that stops between them leaves a new exception, and when the copy is the source by the next pass, that one replaces an item with content of its own.
+- *Why not beside the member's own source.* There the days of both copies are the same member's, and `carryExceptions` compares them when the source moves. The job and an accepted merge do not tell such a copy from another, so they hold the day back there as well, and the next
+  pass decides by the tables.
+- *What stays as it was.* An item with content of its own is named. A copy with a changed day that has no item in the space is not paired by the job or a merge (`notPairable`).
+
+One loss found beside it is a limit: the source sets a day back to its series, the space changes the title of that day, and the source leaves before that is sent. When the member of the new source then changes the day, if only its time, their whole version replaces the title
+(`retakePatch`). The rule that takes such an item over whole is older than this issue, and the case takes all of these steps in this order.
+
 ## Spec change
 
-`issues/items/sp-47e8b1cf-e899-4fe2-92c8-e6d79e080a23.md`: the sentence before the first table, five of its rows and their order; one new row and two changed ones of the second table and the paragraph after it; Touches; one line of Out of scope; four acceptance criteria. Later the paragraph after the second table again, for the states without the member's version.
+`issues/items/sp-47e8b1cf-e899-4fe2-92c8-e6d79e080a23.md`: the sentence before the first table, five of its rows and their order; one new row and two changed ones of the second table and the paragraph after it; Touches; one line of Out of scope; four acceptance criteria. Later the paragraph after the second table again, for the states without the member's version. Last, for a day changed before the pairing: two paragraphs before the first table, the documents of Task 4, Touches, one limit in Out of scope and two acceptance criteria.
 
 ## Actor and model
 
