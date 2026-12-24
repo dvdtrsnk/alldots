@@ -10,6 +10,7 @@ import {
   serializeNewResource,
   changeAttendeeList,
   setAttendeeParticipation,
+  updateResource,
 } from "../sync/adapters/caldav/caldavIcal.js";
 import { CalendarSyncWriteUnsupportedError } from "../sync/adapter.js";
 
@@ -539,5 +540,113 @@ describe("changing the attendees of a CalDAV resource", () => {
     expect(() =>
       changeAttendeeList(resource(...OWN_SERIES), change({ add: [ANNA], recurrenceId: "2026-12-17T07:30" })),
     ).toThrow(CalendarSyncWriteUnsupportedError);
+  });
+});
+
+describe("writing the schedule of a series with lines the Events model does not hold", () => {
+  const RULE = "RRULE:FREQ=WEEKLY;BYDAY=WE";
+  const OTHERS = [
+    "RRULE:FREQ=MONTHLY;BYDAY=1FR",
+    "EXRULE:FREQ=MONTHLY;BYMONTHDAY=25",
+    "RDATE:20261205T140000Z,20261212T140000Z",
+  ];
+  const TIMES = ["DTSTART:20261202T090000Z", "DTEND:20261202T100000Z"];
+  const SERIES = resource(...TIMES, RULE, ...OTHERS);
+
+  const write = (text: string, change: Partial<RemoteEventFields>) =>
+    updateResource(text, { ...fieldsOf(text), ...change }).text;
+  const linesOf = (text: string, ...names: string[]) =>
+    text.split("\r\n").filter((line) => names.some((name) => new RegExp(`^${name}[;:]`).test(line)));
+  /** Without the rules of a generated VTIMEZONE, which follows the Event. */
+  const schedule = (text: string, ...names: string[]) => linesOf(text.split("BEGIN:VTIMEZONE")[0] ?? "", ...names);
+  const rulesOf = (text: string) => schedule(text, "RRULE", "EXRULE", "RDATE");
+  /** `text` with an override of the occurrence at `start`, a line's end such as `:20261205T140000Z`. */
+  const withOverride = (text: string, start: string, ...lines: string[]) =>
+    text.replace(
+      "END:VCALENDAR",
+      ["BEGIN:VEVENT", "UID:event-uid", `RECURRENCE-ID${start}`, `DTSTART${start}`, ...lines, "END:VEVENT"]
+        .concat("END:VCALENDAR")
+        .join("\r\n"),
+    );
+
+  it("keeps them in their order over two changes of the excluded days", () => {
+    const first = write(SERIES, { exceptionDates: ["2026-12-09T09:00"] });
+    const second = write(first, { exceptionDates: ["2026-12-09T09:00", "2026-12-16T09:00"] });
+
+    expect(rulesOf(first)).toEqual([RULE, ...OTHERS]);
+    expect(rulesOf(second)).toEqual([RULE, ...OTHERS]);
+    expect(linesOf(second, "EXDATE")).toEqual(["EXDATE:20261209T090000Z,20261216T090000Z"]);
+    expect(fieldsOf(second).recurrenceRule).toBe("FREQ=WEEKLY;BYDAY=WE");
+  });
+
+  it("replaces the first rule in its place", () => {
+    const changed = write(SERIES, { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" });
+
+    expect(rulesOf(changed)).toEqual(["RRULE:FREQ=WEEKLY;BYDAY=TH", ...OTHERS]);
+    expect(fieldsOf(changed).recurrenceRule).toBe("FREQ=WEEKLY;BYDAY=TH");
+  });
+
+  it("removes every rule when the Event has none", () => {
+    expect(rulesOf(write(SERIES, { recurrenceRule: null }))).toEqual(OTHERS.slice(1));
+  });
+
+  describe.each<{ written: string; times?: string[]; start: string; line: string; left: string; allDay?: true }>([
+    {
+      written: "in UTC",
+      start: ":20261205T140000Z",
+      line: "RDATE:20261205T140000Z,20261212T140000Z",
+      left: "RDATE:20261212T140000Z",
+    },
+    {
+      written: "in another zone than its exclusion",
+      start: ";TZID=Europe/Prague:20261205T150000",
+      line: "RDATE;TZID=America/New_York:20261205T090000,20261212T090000",
+      left: "RDATE;TZID=America/New_York:20261212T090000",
+    },
+    {
+      written: "as a period",
+      start: ":20261205T140000Z",
+      line: "RDATE;VALUE=PERIOD:20261205T140000Z/PT1H,20261212T140000Z/PT1H",
+      left: "RDATE;VALUE=PERIOD:20261212T140000Z/PT1H",
+    },
+    {
+      written: "as a day",
+      times: ["DTSTART;VALUE=DATE:20261202", "DTEND;VALUE=DATE:20261203"],
+      start: ";VALUE=DATE:20261205",
+      line: "RDATE;VALUE=DATE:20261205,20261212",
+      left: "RDATE;VALUE=DATE:20261212",
+      allDay: true,
+    },
+  ])("an extra date $written", ({ times = TIMES, start, line, left, allDay }) => {
+    const text = resource(...times, RULE, line);
+    const byExdate = resource(...times, RULE, line, `EXDATE${start}`);
+    const day = allDay ? "2026-12-05" : "2026-12-05T14:00";
+    const moved = { timeFrom: "10:00", timeTo: "11:00", timeZone: "UTC", exceptionDates: ["2026-12-05T10:00"] };
+
+    it.each([
+      { by: "an EXDATE value", cancelled: byExdate },
+      { by: "a cancelled override", cancelled: withOverride(text, start, "STATUS:CANCELLED") },
+    ])("excluded by $by goes at another start time, and stays excluded after another length", ({ cancelled }) => {
+      expect(fieldsOf(cancelled).exceptionDates).toEqual([day]);
+
+      const later = write(cancelled, moved);
+      expect(schedule(later, "RDATE", "EXDATE", "RECURRENCE-ID")).toEqual([left, "EXDATE:20261205T100000Z"]);
+
+      const longer = write(cancelled, { endDate: "2026-12-03" });
+      expect(schedule(longer, "RDATE")).toEqual([line]);
+      expect(fieldsOf(longer).exceptionDates).toEqual([day]);
+    });
+
+    it("stays when it has a live override as well as an EXDATE", () => {
+      const later = write(withOverride(byExdate, start, "SUMMARY:Extra"), moved);
+
+      expect(schedule(later, "RDATE", "SUMMARY")).toEqual([line, "SUMMARY:Extra"]);
+    });
+  });
+
+  it("does not leave an empty line of extra dates", () => {
+    const text = resource(...TIMES, RULE, "RDATE:20261205T140000Z", "EXDATE:20261205T140000Z");
+
+    expect(schedule(write(text, { exceptionDates: null }), "RDATE", "EXDATE")).toEqual([]);
   });
 });

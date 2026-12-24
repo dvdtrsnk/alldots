@@ -646,19 +646,51 @@ function startsZone(fields: RemoteEventFields): SeriesZone {
   return fields.timeFrom === null ? null : fields.timeZone;
 }
 
+/** Replaces the first rule in its place, as it is the one a pass reads, and keeps any other; `null` removes them all. */
+function writeRule(component: ICAL.Component, rule: string | null): void {
+  if (rule === null) {
+    component.removeAllProperties("rrule");
+    return;
+  }
+  const value = ICAL.Recur.fromString(rule);
+  const first = component.getFirstProperty("rrule");
+  if (first === null) component.addPropertyWithValue("rrule", value);
+  else first.setValue(value);
+}
+
+/**
+ * Removes the extra dates (`RDATE`) that the resource excludes and the `fields` about to be written do not, as when the
+ * series starts at another time and its exclusions with it: they would be back. One with a live override stays.
+ */
+function removeCancelledExtraDates(series: ICAL.Component, parts: ResourceParts, fields: RemoteEventFields): void {
+  const excluded = new Set(readExceptionDates(series, parts) ?? []);
+  for (const override of parts.overrides) excluded.delete(replacedStart(override, parts.zone) ?? "");
+  const stillExcluded = new Set(fields.exceptionDates ?? []);
+  for (const property of series.getAllProperties("rdate")) {
+    const values = property.getValues();
+    const kept = values.filter((value) => {
+      const start: unknown = value instanceof ICAL.Period ? value.start : value;
+      if (!(start instanceof ICAL.Time)) return true;
+      return (
+        !excluded.has(occurrenceStart(start, property, parts.zone)) ||
+        stillExcluded.has(occurrenceStart(start, property, startsZone(fields)))
+      );
+    });
+    if (kept.length === 0) series.removeProperty(property);
+    else if (kept.length < values.length) property.setValues(kept);
+  }
+}
+
 /** `cancelledByOverride`: the exception dates that need no `EXDATE`, as a cancelled override stands for them. */
 function writeRecurrence(
   component: ICAL.Component,
   fields: RemoteEventFields,
   cancelledByOverride: ReadonlySet<string> = new Set(),
 ): void {
-  component.removeAllProperties("rrule");
   component.removeAllProperties("exdate");
   component.removeAllProperties("recurrence-id");
   const zone = startsZone(fields);
-  if (fields.recurrenceRule !== null) {
-    component.addPropertyWithValue("rrule", ICAL.Recur.fromString(fields.recurrenceRule));
-  }
+  writeRule(component, fields.recurrenceRule);
   const excluded = (fields.exceptionDates ?? []).filter((start) => !cancelledByOverride.has(start));
   if (excluded.length > 0) {
     component.addProperty(timeProperty("exdate", excluded.map(localStartValue), zone));
@@ -735,6 +767,7 @@ function writeFields(root: ICAL.Component, component: ICAL.Component, fields: Re
   // The zone of the occurrence starts follows the Event's times.
   if (timesChanged || changed(RECURRENCE_KEYS)) {
     const isSeries = parts !== null && parts.master === component;
+    if (isSeries) removeCancelledExtraDates(component, parts, fields);
     writeRecurrence(component, fields, isSeries ? settleCancelledOverrides(parts, component, fields) : undefined);
   }
   if (changed(["alertMinutes"])) writeAlert(component, fields.alertMinutes);
