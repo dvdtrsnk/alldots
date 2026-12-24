@@ -1317,10 +1317,14 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   second `RRULE`, a line of an unknown name, an `EXDATE` value that cannot be read. So before a write with a recurrence
   onto an event Google has, the Google adapter reads the event (a repeated create has read it already) and sends these
   lines as Google has them, after its own (`keptRecurrenceLines`). When the rule was removed here, only the extra dates
-  stay, as the others belong to a series. The exclusion of an extra date stays in both cases, also when the series starts at
-  another time. The write is conditional on the stored ETag, or without one on that of the version read; an event that is
-  gone or cancelled at this read is a conflict. An event that had no rule at the last reading and has none here is sent
-  without the recurrence.
+  stay, as the others belong to a series. The exclusion of an extra date stays in both cases, also when the series
+  starts at another time; the next fetch then names it in the `exceptionDates` beside the day the push sent. In an
+  event whose times cannot be read every `EXDATE` stays. The write is conditional on the stored ETag, or without one on
+  that of the version read; an event that is gone or cancelled at this read is a conflict. An event that had no rule at
+  the last reading and has none here is sent without the recurrence.
+  An exclusion that is a day in a series with a time, or a start in an all-day one, as after a change between the two,
+  is no occurrence of the rule. Where it names an extra date, the Google and the CalDAV adapter leave it out of the
+  `exceptionDates` like the date itself.
 - **CalDAV** (`adapters/caldav/`, sync mode `imap`: iCloud and generic accounts). The protocol is `tsdav`'s request
   builders and multistatus parser (calendar-query and calendar-multiget go through its `davRequest`, since its own
   functions for them fail as a whole when one member did); every `tsdav` call gets the session fetch of `caldavHttp.ts`,

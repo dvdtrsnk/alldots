@@ -184,6 +184,18 @@ function exdateStarts(component: ICAL.Component, zone: SeriesZone): Set<string> 
   return excluded;
 }
 
+/** The starts of the series' extra dates (`RDATE`), as local starts in `zone`. */
+function extraDateStarts(component: ICAL.Component, zone: SeriesZone): Set<string> {
+  const starts = new Set<string>();
+  for (const property of component.getAllProperties("rdate")) {
+    for (const value of property.getValues()) {
+      const start: unknown = value instanceof ICAL.Period ? value.start : value;
+      if (start instanceof ICAL.Time) starts.add(occurrenceStart(start, property, zone));
+    }
+  }
+  return starts;
+}
+
 /** Whether the VEVENT stays in its resource as cancelled, so that the calendar has no such Event. */
 function isCancelled(component: ICAL.Component): boolean {
   return textOf(component, "status")?.trim().toUpperCase() === "CANCELLED";
@@ -195,14 +207,21 @@ function replacedStart(override: ICAL.Component, zone: SeriesZone): string | nul
   return value === null ? null : occurrenceStart(value.time, value.property, zone);
 }
 
-/** The starts a series leaves out: its `EXDATE`s and the occurrences whose override is cancelled. */
+/**
+ * The starts a series leaves out: its `EXDATE`s and the occurrences whose override is cancelled. One that is a day in a
+ * series with a time, or a start in an all-day one, is no occurrence of the rule; where it names an extra date it is
+ * that date's alone, and left out here like the date.
+ */
 function readExceptionDates(series: ICAL.Component, parts: ResourceParts): string[] | null {
   const excluded = exdateStarts(series, parts.zone);
   for (const override of parts.cancelledOverrides) {
     const start = replacedStart(override, parts.zone);
     if (start !== null) excluded.add(start);
   }
-  return excluded.size === 0 ? null : [...excluded].sort();
+  const isAllDay = firstTime(series, "dtstart")?.time.isDate === true;
+  const extraDates = extraDateStarts(series, parts.zone);
+  const ofRule = [...excluded].filter((start) => start.includes("T") !== isAllDay || !extraDates.has(start));
+  return ofRule.length === 0 ? null : ofRule.sort();
 }
 
 function isDisplayAlarm(alarm: ICAL.Component): boolean {
@@ -657,18 +676,6 @@ function writeRule(component: ICAL.Component, rule: string | null): void {
   else first.setValue(value);
 }
 
-/** The starts of the series' extra dates (`RDATE`), as local starts in `zone`. */
-function extraDateStarts(component: ICAL.Component, zone: SeriesZone): Set<string> {
-  const starts = new Set<string>();
-  for (const property of component.getAllProperties("rdate")) {
-    for (const value of property.getValues()) {
-      const start: unknown = value instanceof ICAL.Period ? value.start : value;
-      if (start instanceof ICAL.Time) starts.add(occurrenceStart(start, property, zone));
-    }
-  }
-  return starts;
-}
-
 /**
  * Takes the `EXDATE` values off the series that the Event's own replace. The exclusion of an extra date stays unless
  * the Event excludes that start too: the Event names its days at the start time of the series, an extra date keeps its
@@ -688,20 +695,6 @@ function removeReplacedExdates(component: ICAL.Component, excludedHere: Readonly
 }
 
 /**
- * The exception dates as an `EXDATE` holds them, all days for an all-day series and all starts for any other. The Event
- * can have both kinds, as a pass reads the exclusion of an extra date in the kind it has.
- */
-function writtenExclusions(fields: RemoteEventFields, cancelledByOverride: ReadonlySet<string>): string[] {
-  const starts = (fields.exceptionDates ?? [])
-    .filter((start) => !cancelledByOverride.has(start))
-    .map((start) => {
-      if (fields.timeFrom === null) return start.slice(0, 10);
-      return start.includes("T") ? start : `${start}T${fields.timeFrom}`;
-    });
-  return [...new Set(starts)];
-}
-
-/**
  * Writes the rule and the exclusions of the Event. What the Events model does not hold stays: `RDATE`, `EXRULE` and,
  * while the series has a rule, every `RRULE` but the first. The first keeps its place, as it is the one a pass reads.
  * `cancelledByOverride`: the exception dates that need no `EXDATE`, as a cancelled override stands for them.
@@ -713,9 +706,9 @@ function writeRecurrence(
 ): void {
   const zone = startsZone(fields);
   writeRule(component, fields.recurrenceRule);
-  const excluded = writtenExclusions(fields, cancelledByOverride);
-  removeReplacedExdates(component, new Set(excluded), zone);
+  removeReplacedExdates(component, new Set(fields.exceptionDates ?? []), zone);
   component.removeAllProperties("recurrence-id");
+  const excluded = (fields.exceptionDates ?? []).filter((start) => !cancelledByOverride.has(start));
   if (excluded.length > 0) {
     component.addProperty(timeProperty("exdate", excluded.map(localStartValue), zone));
   }

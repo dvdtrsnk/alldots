@@ -174,7 +174,10 @@ function icalValueLocalStart(value: string, zone: string | null, series: GoogleS
   return googleLocalStart({ dateTime: instant.toJSDate().toISOString(), timeZone: sourceZone }, series);
 }
 
-/** A line of `recurrence`: `head` is its name with the parameters, `zone` the one its values without a `Z` are in. */
+/**
+ * A line of `recurrence`: `head` is its name with the parameters, `zone` the one its `TZID` names. Without one, a value
+ * without a `Z` is in the series' zone.
+ */
 interface RecurrenceLine {
   text: string;
   head: string;
@@ -202,19 +205,40 @@ function firstRuleOf(lines: readonly RecurrenceLine[]): RecurrenceLine | undefin
   return lines.find(({ name, value }) => name === "RRULE" && value.trim() !== "");
 }
 
+/** `series` for reading values in the kind they have: a day as one, a start with its time also in an all-day series. */
+function asWritten(series: GoogleSeries): GoogleSeries {
+  return { zone: series.zone ?? "UTC", allDay: false };
+}
+
+/** The starts that the values of the lines `name` name; an `RDATE` value can be a period, `<start>/<end or duration>`. */
+function startsOf(lines: readonly RecurrenceLine[], name: string, series: GoogleSeries): Set<string> {
+  return new Set(
+    lines
+      .filter((line) => line.name === name)
+      .flatMap((line) =>
+        line.value.split(",").map((value) => icalValueLocalStart(value.split("/", 1)[0] ?? value, line.zone, series)),
+      )
+      .filter((start) => start !== null),
+  );
+}
+
 interface GoogleRecurrence {
   rule: string | null;
   exceptionDates: string[];
   /**
    * Property names of the lines the Events model cannot hold (`RDATE`, `EXRULE`, a second `RRULE`). Their days are not
-   * shown; a write of the schedule keeps the lines (`keptRecurrenceLines`).
+   * shown; `keptRecurrenceLines` says which of the lines a write of the schedule keeps.
    */
   unsupported: string[];
-  /** `EXDATE` values that could not be read; left out, and kept by a write of the schedule like the lines above. */
+  /** `EXDATE` values that could not be read; left out. A write of the schedule keeps them while the series has a rule. */
   unreadable: number;
 }
 
-/** The `RRULE` (without its prefix) and `EXDATE` values of a master's `recurrence` lines. */
+/**
+ * The `RRULE` (without its prefix) and `EXDATE` values of a master's `recurrence` lines. An `EXDATE` value that is a day
+ * in a series with a time, or a start in an all-day one, is no occurrence of the rule; where it names an extra date it is
+ * that date's alone, and left out here like the date.
+ */
 export function googleRecurrence(lines: string[], series: GoogleSeries): GoogleRecurrence {
   const parsed = lines.map(recurrenceLine);
   const firstRule = firstRuleOf(parsed);
@@ -224,13 +248,15 @@ export function googleRecurrence(lines: string[], series: GoogleSeries): GoogleR
     unsupported: [],
     unreadable: 0,
   };
+  const extraDates = startsOf(parsed, "RDATE", asWritten(series));
   for (const line of parsed) {
     if (line === firstRule) continue;
     if (line.name === "EXDATE") {
       for (const part of line.value.split(",")) {
         const start = icalValueLocalStart(part, line.zone, series);
-        if (start === null) result.unreadable += 1;
-        else result.exceptionDates.push(start);
+        const written = icalValueLocalStart(part, line.zone, asWritten(series));
+        if (start === null || written === null) result.unreadable += 1;
+        else if (written.includes("T") !== series.allDay || !extraDates.has(written)) result.exceptionDates.push(start);
       }
     } else {
       result.unsupported.push(line.name === "" ? "unnamed" : line.name.slice(0, 32));
@@ -257,19 +283,8 @@ export function keptRecurrenceLines(
   const hasRule = written.length > 0;
   const schedule = googleSchedule(event, context);
   const series = schedule === null ? null : seriesOf(schedule);
-  // Unlike `series`, this tells a day from a start on it, for a change between all-day and timed.
-  const exact: GoogleSeries = { zone: series?.zone ?? "UTC", allDay: false };
-  const startsOf = (given: readonly RecurrenceLine[], name: string, as: GoogleSeries) =>
-    new Set(
-      given
-        .filter((line) => line.name === name)
-        .flatMap((line) =>
-          line.value.split(",").map((value) => icalValueLocalStart(startOfPeriod(value), line.zone, as)),
-        )
-        .filter((start) => start !== null),
-    );
-  const extraDates = series === null ? new Set<string>() : startsOf(lines, "RDATE", series);
-  const excludedHere = startsOf(written.map(recurrenceLine), "EXDATE", exact);
+  const extraDates = series === null ? new Set() : startsOf(lines, "RDATE", series);
+  const excludedHere = series === null ? new Set() : startsOf(written.map(recurrenceLine), "EXDATE", asWritten(series));
   return lines.flatMap((line) => {
     if (line === firstRule) return [];
     if (line.name === "RDATE") return [line.text];
@@ -278,15 +293,10 @@ export function keptRecurrenceLines(
     const kept = line.value.split(",").filter((value) => {
       const start = icalValueLocalStart(value, line.zone, series);
       if (start === null) return hasRule;
-      return extraDates.has(start) && !excludedHere.has(icalValueLocalStart(value, line.zone, exact) ?? start);
+      return extraDates.has(start) && !excludedHere.has(icalValueLocalStart(value, line.zone, asWritten(series)));
     });
     return kept.length === 0 ? [] : [`${line.head}:${kept.join(",")}`];
   });
-}
-
-/** An `RDATE` value can be a period, `<start>/<end or duration>`. */
-function startOfPeriod(value: string): string {
-  return value.split("/", 1)[0] ?? value;
 }
 
 function participant(
@@ -395,7 +405,7 @@ function icalDay(date: string): string {
   return date.replaceAll("-", "");
 }
 
-/** The properties a write sends. `recurrence` is the whole list; absent, Google leaves the event's own as it is. */
+/** The properties a write sends. Google replaces its whole list with `recurrence`, and keeps it when that is absent. */
 export type GoogleEventBody = Record<string, unknown> & { recurrence?: string[] };
 
 /**

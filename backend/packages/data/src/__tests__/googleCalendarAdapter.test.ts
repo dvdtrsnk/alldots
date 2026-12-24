@@ -1068,9 +1068,7 @@ describe("Google Calendar adapter", () => {
         let held: Record<string, unknown> = { ...series, recurrence, ...given };
         const change = (properties: Record<string, unknown>) => {
           version += 1;
-          const etag = `"e-${version}"`;
-          held = { ...held, ...properties, etag };
-          return etag;
+          held = { ...held, ...properties, etag: `"e-${version}"` };
         };
         google
           .on("GET", `/calendars/${PRIMARY}/events/standup`, () => ({ status: 200, body: held }))
@@ -1088,7 +1086,7 @@ describe("Google Calendar adapter", () => {
         return run((adapter) => adapter.putEvent(calendar, event, signal()));
       }
 
-      it.each([
+      describe.each([
         { row: "extra dates and an excluding rule", lines: [RULE, EXCLUDED, EXTRA, EXCLUDING_RULE] },
         { row: "a second rule", lines: [RULE, SECOND_RULE, EXCLUDED] },
         {
@@ -1097,27 +1095,26 @@ describe("Google Calendar adapter", () => {
           kept: [UNREADABLE],
         },
         { row: "a line of an unknown name", lines: [RULE, EXCLUDED, "X-PAUSED:20261216"] },
-      ])("keeps $row, whatever of the schedule changes here", async ({ lines, kept }) => {
-        const others = kept ?? lines.filter((line) => line !== RULE && line !== EXCLUDED);
-        const held = holdSeries(lines);
-        const run = adapterIn(await createGoogleAccount(GRANT));
-        const linesAfter = async (change: Partial<RemoteEventFields>) => {
-          const etag = held.change({ recurrence: lines });
-          const event = { ref: { ...ref, etag }, fields: { ...fields, ...change }, base: fields };
-          await run((adapter) => adapter.putEvent(calendar, event, signal()));
-          return held.lines();
-        };
+      ])("a series with $row", ({ lines, kept = lines.filter((line) => line !== RULE && line !== EXCLUDED) }) => {
+        it.each([
+          { what: "its time", change: { timeTo: "09:45" }, own: [RULE, EXCLUDED] },
+          {
+            what: "a cancelled day",
+            change: { exceptionDates: ["2026-12-02T09:00", "2026-12-09T09:00"] },
+            own: [RULE, "EXDATE;TZID=America/New_York:20261202T090000,20261209T090000"],
+          },
+          { what: "a day that is back", change: { exceptionDates: null }, own: [RULE] },
+          {
+            what: "its rule",
+            change: { recurrenceRule: "FREQ=WEEKLY;BYDAY=WE,TH" },
+            own: ["RRULE:FREQ=WEEKLY;BYDAY=WE,TH", EXCLUDED],
+          },
+        ])("keeps it when $what changes here", async ({ change, own }) => {
+          const held = holdSeries(lines);
 
-        expect({
-          time: await linesAfter({ timeTo: "09:45" }),
-          cancelledDay: await linesAfter({ exceptionDates: ["2026-12-02T09:00", "2026-12-09T09:00"] }),
-          dayBack: await linesAfter({ exceptionDates: null }),
-          rule: await linesAfter({ recurrenceRule: "FREQ=WEEKLY;BYDAY=WE,TH" }),
-        }).toEqual({
-          time: [RULE, EXCLUDED, ...others],
-          cancelledDay: [RULE, "EXDATE;TZID=America/New_York:20261202T090000,20261209T090000", ...others],
-          dayBack: [RULE, ...others],
-          rule: ["RRULE:FREQ=WEEKLY;BYDAY=WE,TH", EXCLUDED, ...others],
+          await put({ ref, fields: { ...fields, ...change }, base: fields });
+
+          expect(held.lines()).toEqual([...own, ...kept]);
         });
       });
 
@@ -1185,6 +1182,16 @@ describe("Google Calendar adapter", () => {
         await put({ ref, fields: { ...base, ...change }, base });
 
         expect(held.lines()).toEqual(ends);
+      });
+
+      it("keeps the exclusion of an extra date with a time over a further change of a series that is all-day by then", async () => {
+        const lines = [RULE, "EXDATE;VALUE=DATE:20261205", EXTRA_EXCLUDED, EXTRA];
+        const held = holdSeries(lines, { start: { date: "2026-11-18" }, end: { date: "2026-11-19" } });
+        const base = { ...fields, timeFrom: null, timeTo: null, timeZone: null, exceptionDates: ["2026-12-05"] };
+
+        await put({ ref, fields: { ...base, endDate: "2026-11-19" }, base });
+
+        expect(held.lines()).toEqual(lines);
       });
 
       it("finds the exclusion of an extra date in whichever way Google writes the two", async () => {
@@ -1559,6 +1566,23 @@ describe("Google Calendar adapter", () => {
         const { get } = await reading({ ...single, recurrence: ["RRULE:FREQ=WEEKLY;BYDAY=WE", line] });
 
         expect((await get())?.fields.exceptionDates).toEqual([start]);
+      });
+
+      it.each([
+        {
+          series: "an all-day series",
+          start: { date: "2026-11-25" },
+          excluded: "2026-12-02",
+          extra: "20261205T010000Z",
+        },
+        { series: "a series with a time", start: standup, excluded: "2026-12-02T09:00", extra: "20261205" },
+      ])("leaves out the exclusion of an extra date that $series cannot have", async ({ start, excluded, extra }) => {
+        google.on("GET", `/calendars/${PRIMARY}/events/read/instances`, () => ({ status: 200, body: { items: [] } }));
+        const own = excluded.replaceAll(/[-:]/g, "").replace(/T(.*)$/, "T$100");
+        const recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=WE", `RDATE:${extra}`, `EXDATE:${extra}`, `EXDATE:${own}`];
+        const { get } = await reading({ ...single, start, recurrence });
+
+        expect((await get())?.fields.exceptionDates).toEqual([excluded]);
       });
 
       it("reads an event whose zone is an offset at the same instant in its calendar's zone", async () => {
