@@ -287,7 +287,7 @@ Rules for them:
   edges, so that their names stand over the icons of the rows.
 - Rows are 40 high (taller with a snippet), icon 26, title `paletteRow`; the selection is a fill of radius 12, 8 from
   the edges. An icon without a colour stands on a tile of `Fill.hover`.
-- The list is as high as its rows, and keeps its height while an answer is awaited. It is up to 456 high, less where the
+- The list is as high as its rows, and does not get lower while an answer is awaited. It is up to 456 high, less where the
   panel would come closer than 16 to the window's bottom edge (the smallest window is 600 high), and it ends at the
   panel's bottom edge; there is no footer behind a line. It has a `safeAreaPadding(.bottom, 64)`, so the last row and a
   row the arrows reach stop clear of the actions.
