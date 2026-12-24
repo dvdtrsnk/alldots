@@ -1348,13 +1348,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   it, is a deletion (an incremental answer, so the window does not bound it); a listed resource that was not answered or
   cannot be read deletes nothing. A multiget answer over the body cap is asked for again in halves, and a resource
   that is over it alone is left out like one that cannot be read, so the cursor goes on. The texts of an answer are
-  read before the next one is asked for and not kept, so the cap also bounds what a fetch holds of them. Events that are
-  together over 100 MiB of JSON are `invalidResponse`, like more than 25,000 of them. All Events of one UID, a series
-  and its days, come from one resource, though a calendar can hold two with it: from the one they are stored from as
-  long as it is listed and holds a live Event, so that when only the other one was read the answer names none of them;
-  else from the first other one. A server with a sync token has the choice made among the resources read: a delta that
-  names only the other one moves a single Event there; for a series it leads to a full fetch, which keeps the stored one
-  when it reads it. The other one is stored nowhere and read again by every pass that compares the ETags,
+  read before the next one is asked for and not kept, so the cap also bounds what a fetch holds of them. Events of one
+  calendar that are together over 100 MiB of JSON are `invalidResponse`, like more than 25,000 of them. All Events of
+  one UID, a series and its days, come from one resource, though a calendar can hold two with it: from the one they are
+  stored from as long as it is listed and holds a live Event, so that when only the other one was read the answer names
+  none of them; else from the first other one. A server with a sync token has the choice made among the resources read:
+  a delta that names only the other one moves a single Event there; for a series it leads to a full fetch, which keeps
+  the stored one when it reads it. The other one is stored nowhere and read again by every pass that compares the ETags,
   like a resource that holds no Event. In every
   listing, delta and multiget only 404 and 410 say that a member is gone. Any other failed member is asked for by
   multiget like a changed one, and when that does not answer its text either, the cursor makes the next pass read it
