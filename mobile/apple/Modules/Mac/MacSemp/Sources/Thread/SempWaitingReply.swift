@@ -24,7 +24,7 @@ struct SempWaitingReply: View {
                 hint(Text("semp.reply.givenUp.hint", bundle: .module))
                 HStack(spacing: 8) {
                     Button { send(.refresh) } label: { Text("semp.reply.checkAgain", bundle: .module) }
-                        .buttonStyle(.sempOutline)
+                        .macButton(.second())
                         .accessibilityIdentifier(MacSempIdentifiers.checkAgain)
                     detailsButton
                 }
@@ -53,7 +53,7 @@ struct SempWaitingReply: View {
 
     private var detailsButton: some View {
         Button { send(.open(.status)) } label: { Text("semp.reply.details", bundle: .module) }
-            .buttonStyle(.sempOutline)
+            .macButton(.second())
             .accessibilityIdentifier(MacSempIdentifiers.replyDetails)
     }
 }

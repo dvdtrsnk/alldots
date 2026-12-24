@@ -86,14 +86,12 @@ private extension SempRunPage {
                 } else {
                     Circle().fill(run.display.color).frame(width: 7, height: 7)
                 }
-                run.display.title.font(.system(size: 11.5, weight: .medium))
+                run.display.title
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
             .foregroundStyle(run.display.color)
-            .background(run.display.color.opacity(0.13), in: .rect(cornerRadius: 6))
+            .macChip(tint: run.display.color)
             Text(verbatim: run.title)
-                .font(.system(size: 18, weight: .semibold))
+                .font(MacTypography.sectionTitle)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }

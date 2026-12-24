@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -26,7 +25,6 @@ struct SempComposer: View {
     // MARK: - Properties
     @State private var recall = SempRecall()
     @State private var recalled: String?
-    @State private var isFocused = false
     @State private var dictation = 0
 
     // MARK: - Body
@@ -37,18 +35,14 @@ struct SempComposer: View {
                 text: $draft, placeholder: placeholder, identifier: MacSempIdentifiers.composerField,
                 fontSize: SempStyle.textSize * scale, isActive: isActive, focus: focus, dictation: dictation,
                 onKey: take
-            ) { isFocused = $0 }
+            )
                 .padding(.horizontal, 4)
             tools
         }
         .padding(.horizontal, 10)
         .padding(.top, 10)
         .padding(.bottom, 7)
-        .background(MacColors.floating, in: .rect(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14).strokeBorder(Color.primary.opacity(isFocused ? 0.2 : 0.11))
-        }
-        .shadow(color: .black.opacity(0.05), radius: 6, y: 2)
+        .macGlass(.bar, in: .rect(cornerRadius: SempStyle.composerRadius))
         .onChange(of: draft) { _, text in
             if text != recalled { recall.settle() }
         }
@@ -82,14 +76,10 @@ private extension SempComposer {
                 .macHelp(Text("semp.composer.dictate", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.dictate)
             Button(action: submit) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(canSend ? AnyShapeStyle(.white) : AnyShapeStyle(.tertiary))
-                    .frame(width: 26, height: 26)
-                    .background(canSend ? Theme.Colors.appAccent : Color.primary.opacity(0.07), in: Circle())
-                    .contentShape(Circle())
+                Image(systemName: "arrow.up").fontWeight(.semibold)
             }
-            .buttonStyle(.plain)
+            .buttonBorderShape(.circle)
+            .macButton(.primary)
             .disabled(!canSend)
             .macHelp(Text("semp.composer.send", bundle: .module))
             .accessibilityIdentifier(MacSempIdentifiers.send)

@@ -90,7 +90,7 @@ struct SempAgentRunView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(color)
                     .frame(width: 24, height: 24)
-                    .background(color.opacity(0.13), in: .rect(cornerRadius: 6))
+                    .background(color.opacity(0.13), in: .rect(cornerRadius: MacMetrics.Radius.small))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: run.title).font(MacTypography.body).lineLimit(1)
                     Text(verbatim: meta)

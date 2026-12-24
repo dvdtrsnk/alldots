@@ -91,7 +91,7 @@ private extension SempAgentPage {
         HStack(spacing: 12) {
             MacPageIconView(MacDestination.semp().kindIcon, size: 38)
             VStack(alignment: .leading, spacing: 1) {
-                Text("semp.agent.heading", bundle: .module).font(.system(size: 20, weight: .semibold))
+                Text("semp.agent.heading", bundle: .module).font(MacTypography.sectionTitle)
                 if let name = state.projectName {
                     Text(verbatim: name).font(MacTypography.body).foregroundStyle(.secondary)
                 }
@@ -105,7 +105,7 @@ private extension SempAgentPage {
             SempProblemLabel(String(localized: "semp.agent.changeFailed", bundle: .module))
             Spacer()
             Button { store.send(.dismissFailure) } label: { Text("semp.action.dismiss", bundle: .module) }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
         }
         .padding(12)
         .sempCard(tint: Theme.Colors.destructive)
@@ -118,7 +118,7 @@ private extension SempAgentPage {
             Text("semp.agent.partial", bundle: .module).font(MacTypography.body)
             Spacer()
             Button { store.send(.retry) } label: { Text("semp.action.retry", bundle: .module) }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
         }
         .padding(12)
         .sempCard(tint: Theme.Colors.sempWaiting)
@@ -308,11 +308,11 @@ private struct SempDriftCard: View {
                 }
                 if finding.canForbid {
                     Button { send(.resolveDrift(.forbid)) } label: { Text("semp.agent.drift.forbid", bundle: .module) }
-                        .buttonStyle(.sempOutline)
+                        .macButton(.second())
                         .accessibilityIdentifier(MacSempIdentifiers.driftForbid)
                 }
                 Button { send(.resolveDrift(.dismiss)) } label: { Text("semp.agent.drift.dismiss", bundle: .module) }
-                    .buttonStyle(.sempOutline)
+                    .macButton(.second())
                     .accessibilityIdentifier(MacSempIdentifiers.driftDismiss)
             }
             .padding(.top, 6)

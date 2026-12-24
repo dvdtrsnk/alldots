@@ -45,7 +45,7 @@ struct MailAttachmentTile: View {
             }
         }
         .padding(8)
-        .background(Color.primary.opacity(0.045), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .macCard()
         .contentShape(.rect)
         .onTapGesture(count: 2) { file.fileItemId.map(open) }
         .accessibilityElement(children: .contain)
@@ -54,7 +54,7 @@ struct MailAttachmentTile: View {
     @ViewBuilder private var action: some View {
         if let fileItemId = file.fileItemId {
             Button { open(fileItemId) } label: { Text("mail.attachment.open", bundle: .module) }
-                .controlSize(.small)
+                .macButton(.chip())
                 .accessibilityIdentifier(MacMailIdentifiers.attachmentOpenPrefix + file.id)
         } else if file.savePhase == .saving {
             Text("mail.attachment.saving", bundle: .module)

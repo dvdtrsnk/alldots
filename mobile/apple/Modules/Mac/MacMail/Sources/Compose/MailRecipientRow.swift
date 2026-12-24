@@ -106,7 +106,7 @@ private extension MailRecipientRow {
 
     func capsule(_ person: MailRecipient) -> some View {
         HStack(spacing: 5) {
-            Text(verbatim: person.label).font(MacTypography.body).lineLimit(1)
+            Text(verbatim: person.label).font(MacTypography.body)
             Button { store.send(.removeRecipient(address: person.address, field: field)) } label: {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
             }
@@ -114,9 +114,7 @@ private extension MailRecipientRow {
             .foregroundStyle(.secondary)
             .macHelp(Text(verbatim: mailText("mail.compose.to.remove", person.label)))
         }
-        .padding(.horizontal, 8)
-        .frame(height: 22)
-        .background(Theme.Colors.appAccent.opacity(0.13), in: .capsule)
+        .macChip(tint: Theme.Colors.appAccent)
         .help(person.address)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacMailIdentifiers.composeRecipientPrefix + person.address)
@@ -132,9 +130,9 @@ private extension MailRecipientRow {
         }
         .padding(5)
         .frame(width: 340)
-        .background(.regularMaterial, in: .rect(cornerRadius: MacMetrics.Radius.medium))
-        .overlay { RoundedRectangle(cornerRadius: MacMetrics.Radius.medium).strokeBorder(.separator) }
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        // Not glass: in the panel that creates a message it would lie on glass.
+        .macCard()
+        .macShadow(.drag)
     }
 
     func details(_ person: MailSuggestion) -> String {

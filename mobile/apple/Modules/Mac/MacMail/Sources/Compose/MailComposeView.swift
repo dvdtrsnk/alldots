@@ -41,7 +41,6 @@ struct MailComposeView: View {
     // MARK: - Body
     var body: some View {
         content
-            .background(MacColors.page)
             .onExitCommand(perform: onEscape)
             .observing(composition.store) { effect in
                 switch effect {
@@ -116,19 +115,19 @@ private extension MailComposeView {
             VStack(spacing: 0) {
                 recipients(.primary, "mail.compose.to", MacMailIdentifiers.composeTo)
                     .overlay(alignment: .topTrailing) { if !showsCopies { copiesButton } }
-                Divider()
+                line
                 if showsCopies {
                     recipients(.copy, "mail.compose.cc", MacMailIdentifiers.composeCc)
-                    Divider()
+                    line
                     recipients(.blindCopy, "mail.compose.bcc", MacMailIdentifiers.composeBcc)
-                    Divider()
+                    line
                 }
                 if state.senders.count > 1 {
                     sender
-                    Divider()
+                    line
                 }
                 subjectRow
-                Divider()
+                line
             }
             .padding(.horizontal, 18)
             // The suggestions of a recipient lie over the rows and the text below it.
@@ -138,12 +137,15 @@ private extension MailComposeView {
             )
                 .accessibilityIdentifier(MacMailIdentifiers.composeBody)
             if !state.attachments.isEmpty { files }
-            Divider()
+            line
             bottomBar
         }
         .overlay { if isDropTarget { dropHint } }
         .disabled(state.sendPhase == .sending || state.sendPhase == .sent)
     }
+
+    /// Between the rows. The system's own is too dark on the glass of the panel that creates a message.
+    var line: some View { MacColors.separator.frame(height: 1) }
 
     func recipients(_ field: MailRecipientField, _ title: LocalizedStringKey, _ identifier: String) -> some View {
         MailRecipientRow(
@@ -205,7 +207,7 @@ private extension MailComposeView {
         MailComposeLabel("mail.compose.subject") {
             TextField(text: $composition.subject) { EmptyView() }
                 .textFieldStyle(.plain)
-                .font(.system(size: 13, weight: .medium))
+                .font(MacTypography.bodyStrong)
                 .focused($focus, equals: .subject)
                 .onSubmit { textFocus += 1 }
                 .onKeyPress(keys: [.tab]) { press in

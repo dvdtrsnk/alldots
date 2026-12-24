@@ -73,9 +73,7 @@ private extension SempApprovalsPage {
         } label: {
             Text("semp.approvals.filter", bundle: .module)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .fixedSize()
+        .macSegments()
         .accessibilityIdentifier(MacSempIdentifiers.approvalsTabs)
     }
 
@@ -131,7 +129,7 @@ private extension SempApprovalsPage {
             details(item, isOpen: state.expanded.contains(item.id))
         })
         .overlay {
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
                 .strokeBorder(Theme.Colors.appAccent.opacity(cursor.current == item.id ? 0.55 : 0), lineWidth: 1.5)
         }
         .simultaneousGesture(TapGesture().onEnded { cursor.select(item.id) })
@@ -159,11 +157,10 @@ private extension SempApprovalsPage {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("semp.approvals.parameters", bundle: .module)
-                    .font(.system(size: 10, weight: .semibold))
-                    .kerning(0.5)
+                    .font(MacTypography.groupHeader)
                     .foregroundStyle(.secondary)
                 ForEach(item.argumentKeys, id: \.self) { key in
-                    Text(verbatim: key + " = \u{2022}\u{2022}\u{2022}").font(.system(size: 12, design: .monospaced))
+                    Text(verbatim: key + " = \u{2022}\u{2022}\u{2022}").font(MacTypography.caption.monospaced())
                 }
             }
             Text("semp.approvals.parameters.note", bundle: .module)
@@ -182,7 +179,7 @@ private extension SempApprovalsPage {
                 }
                 .accessibilityIdentifier(MacSempIdentifiers.approvalRun)
             }
-            .buttonStyle(.sempOutline)
+            .macButton(.second())
         }
         .padding(.leading, 13)
     }

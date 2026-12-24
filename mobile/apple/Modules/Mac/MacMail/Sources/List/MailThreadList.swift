@@ -53,6 +53,7 @@ private extension MailThreadList {
                 .padding(.horizontal, 6)
                 .padding(.bottom, MacMetrics.Spacing.medium)
             }
+            .macEdgeOnceScrolled()
             .onChange(of: workspace.cursor.current) { _, current in
                 if let current { proxy.scrollTo(current) }
             }

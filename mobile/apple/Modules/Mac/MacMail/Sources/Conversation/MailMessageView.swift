@@ -49,7 +49,7 @@ private extension MailMessageView {
             MailAvatar(name: message.fromName, address: message.fromAddress)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: message.fromName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    Text(verbatim: message.fromName).font(MacTypography.body.weight(.semibold)).lineLimit(1)
                     if message.expanded && message.fromAddress != message.fromName {
                         Text(verbatim: message.fromAddress)
                             .font(MacTypography.caption)

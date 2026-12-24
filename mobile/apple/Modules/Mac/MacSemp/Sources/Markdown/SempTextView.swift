@@ -255,7 +255,7 @@ private final class SempCopyCodeButton: NSButton {
         super.init(frame: NSRect(x: 0, y: 0, width: 26, height: 24))
         isBordered = false
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = MacMetrics.Radius.small
         image = Self.image("square.on.square")
         contentTintColor = .secondaryLabelColor
         toolTip = String(localized: "semp.code.copy", bundle: .module)
