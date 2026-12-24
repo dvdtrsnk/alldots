@@ -199,6 +199,8 @@ public enum MacGlassRole: Sendable { case control, bar, panel, sidebar }
 extension View {
     /// The one way to draw glass in the Mac app.
     public func macGlass(_ role: MacGlassRole, in shape: some Shape = .capsule) -> some View
+    /// The same for a panel in a window of its own that never is the key one.
+    public func macPanelGlass(_ role: MacGlassRole, in shape: some Shape = .capsule) -> some View
 }
 
 /// Buttons of the kind `.icon` in one capsule of glass. Nothing shows while it has no content.
@@ -292,8 +294,8 @@ Rules for them:
   bottom with 16 around it when it comes and goes, `macBottomBar` when it stays.
 - Glass shapes next to each other (the strip, a header) share one `GlassEffectContainer`.
 - `macGlass` is not on a view in a `ForEach` of a list, nor on anything a scroll view moves.
-- A panel in a window of its own (`NSPanel`, transparent, borderless) uses `macGlass` too: glass there samples the
-  window behind it. The panel's own `hasShadow` is off.
+- A panel in a window of its own that never is the key one (`NSPanel`, transparent, borderless) uses `macPanelGlass`:
+  the system draws glass there as in an inactive window, grey and without its shadow. The panel keeps `hasShadow`.
 
 ## The window
 
@@ -388,7 +390,8 @@ only in MacKit or MacShell.
 Do:
 
 - [ ] A control macOS has is the system's, through `macButton`, `macSegments` or `MacSearchField`.
-- [ ] Every glass shape comes from `macGlass`, `MacGlassGroup`, `MacFloatingBar` or `.macButton(.glass)`.
+- [ ] Every glass shape comes from `macGlass`, `macPanelGlass`, `MacGlassGroup`, `MacFloatingBar` or
+  `.macButton(.glass)`.
 - [ ] A bar over scrolling content is a `macPageBar` or a `macBottomBar`.
 - [ ] A page with its own headers, two scroll directions or an AppKit scroll view uses `macKeepsClearOfBars()`.
 - [ ] Radii, spacing, fonts, fills and shadows are tokens.
