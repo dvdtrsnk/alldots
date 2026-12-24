@@ -1,8 +1,11 @@
 package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
+import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.presentation.CalendarListPhase
+import cz.alldots.app.presentation.ItemDetailsPhase
+import cz.alldots.app.presentation.ItemDetailsState
 import cz.alldots.app.presentation.SearchAction
 import cz.alldots.app.presentation.SearchPhase
 import io.ktor.http.ContentType
@@ -17,6 +20,7 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -29,11 +33,14 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val OFFERED_WAIT_MILLIS = 10_000L
 private const val FAMILY_SPACE = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
 private const val FAMILY_PREFIX = "/api/spaces/$FAMILY_SPACE"
+private const val ATTENDANCE_PATH = "/api/calendar/events/dinner/attendance"
+private const val ATTENDANCE_DELAY_MILLIS = 200L
 private const val FAMILY_LIST =
     """{"spaces":[{"id":"$FAMILY_SPACE","role":"editor","timezone":"UTC","name":"Family","locale":"en"}]}"""
 private const val DATABASES = """{"tenant":{"timezone":"UTC","today":"2026-12-10"},"databases":[
@@ -42,6 +49,13 @@ private const val DATABASES = """{"tenant":{"timezone":"UTC","today":"2026-12-10
 private const val SLEEP_OFF = """{"items":[{"id":"sleep","version":"1","properties":{"enabled":false,
     "showInCalendar":false,"muteSemp":false,"alarmSound":"piano","alarmSnooze":false,"goalMinutes":480,
     "prepReminder":false,"prepReminderMinutes":30}}],"nextCursor":null}"""
+
+/** An event on an account's calendar, which can be shared to a space, and its open proposal to merge with one there. */
+private const val ACCOUNT_EVENT = """{"id":"dinner","databaseId":"events-db","version":"1",
+    "properties":{"name":"Dinner"},"relations":{"calendar":[
+    {"id":"work","title":"Work","properties":{"kind":"account","readOnly":false}}]}}"""
+private const val MERGE_PROPOSALS = """[{"id":"proposal","spaceId":"$FAMILY_SPACE","spaceName":"Family",
+    "spaceEventId":"family-dinner","spaceEventName":"Dinner"}]"""
 
 private const val NOTHING_STORED = """{"items":[],"nextCursor":null}"""
 
@@ -66,6 +80,9 @@ private fun tenantAnswer(path: String, owner: String): String? = when (path) {
     "/api/databases/calendars-db/query" -> calendarsOf(owner)
     "/api/databases/settings-db/query" -> SLEEP_OFF
     "/api/databases/plans-db/query" -> NOTHING_STORED
+    "/api/items/dinner" -> ACCOUNT_EVENT
+    "/api/events/dinner/merge-proposals" -> MERGE_PROPOSALS
+    ATTENDANCE_PATH -> """{"attendees":[{"name":"Eva","email":"eva@example.com"}]}"""
     else -> null
 }
 
@@ -80,6 +97,8 @@ private class TwoTenantServer {
                 handle {
                     val path = call.request.path()
                     asked += path
+                    // Whatever the sheet asks beside the attendance has come in before this is answered.
+                    if (path == ATTENDANCE_PATH) delay(ATTENDANCE_DELAY_MILLIS)
                     val answer = when {
                         path == "/api/spaces" -> FAMILY_LIST
                         path.startsWith(FAMILY_PREFIX) -> tenantAnswer(path.removePrefix(FAMILY_PREFIX), "family")
@@ -132,6 +151,17 @@ class OfferedSpacesLiveSDKTest {
         DevicePushSDK(sessionStorage = storage, offersSpaces = offersSpaces)
             .notifications.reminders("2026-12-10T08:00:00Z")?.map { it.itemId to it.spaceId }
 
+    /** The sheet of the event on an account's calendar, once [isShown] holds for it. */
+    private suspend fun eventSheet(offersSpaces: Boolean, isShown: (ItemDetailsState) -> Boolean): ItemDetailsState {
+        val sheet = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces)
+            .itemDetailsViewModel(ItemKind.EVENT, "dinner")
+        val shown = withTimeout(OFFERED_WAIT_MILLIS) {
+            sheet.state.first { it.phase == ItemDetailsPhase.CONTENT && isShown(it) }
+        }
+        sheet.close()
+        return shown
+    }
+
     @Test fun `an app with the screens of the spaces is offered what is in them with the space it is in`() =
         runBlocking<Unit> {
             assertEquals(listOf("own-task" to null, "family-task" to FAMILY_SPACE), foundTasks(offersSpaces = true))
@@ -143,6 +173,7 @@ class OfferedSpacesLiveSDKTest {
                 setOf("own-task" to null, "family-task" to FAMILY_SPACE),
                 reminders(offersSpaces = true)?.toSet(),
             )
+            assertTrue(eventSheet(offersSpaces = true) { it.mergeProposals.isNotEmpty() }.canShare)
         }
 
     @Test fun `an app without the screens of the spaces is offered its own items and reads nothing of a space`() =
@@ -150,6 +181,10 @@ class OfferedSpacesLiveSDKTest {
             assertEquals(listOf("own-task" to null), foundTasks(offersSpaces = false))
             assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
             assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
-            assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
+            assertFalse(eventSheet(offersSpaces = false) { it.attendance != null }.canShare)
+            assertTrue(
+                server.asked.none { it.startsWith("/api/spaces") || it.endsWith("/merge-proposals") },
+                "${server.asked}",
+            )
         }
 }

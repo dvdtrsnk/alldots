@@ -260,8 +260,7 @@ private extension JournalInboxRow {
     }
 
     func saveText() {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSaveText, text != item.text else { return }
+        guard canSaveText, let text = item.changedText(from: draft) else { return }
         capture.editText(of: item.id, to: text)
     }
 

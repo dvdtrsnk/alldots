@@ -46,7 +46,7 @@ struct JournalFailureAlerts: ViewModifier {
 }
 
 // MARK: - Copy
-private extension InboxItemChangeFailure {
+extension InboxItemChangeFailure {
 
     /// Why the change was not written: over the item's card in a space, else the text of the failure.
     var message: String {

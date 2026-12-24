@@ -2,9 +2,12 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.SpacesRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -68,6 +71,37 @@ class MemberAttributionTest : MainDispatcherTest() {
             vm.close()
         }
     }
+
+    @Test fun `an edit made while the names of a read are read stays and the next one names its version`() =
+        runTest(dispatcher) {
+            val namesRead = CompletableDeferred<Unit>()
+            var holdsNames = false
+            val spaces = object : SpacesRepository by FakeSpaces() {
+                override suspend fun members(spaceId: String) = FakeSpaces().members(spaceId).also {
+                    if (holdsNames) namesRead.await()
+                }
+            }
+            val vm = sheet("u1", "u1", directory = SpaceDirectory(FAMILY.id, spaces) { "u1" })
+            work.onUpdate = { item, change ->
+                RepositoryResult.Content(item.copy(title = (change as ItemChange.Title).text, version = "v2"))
+            }
+            holdsNames = true
+            // Only the members list read again names who changed the task meanwhile.
+            work.onLoad = { _, _ -> RepositoryResult.Content(aTask("t1", createdBy = "u1", lastEditedBy = "new")) }
+            work.elsewhere.emit(Unit)
+            runCurrent()
+
+            vm.onAction(ItemDetailsAction.SetTitle("Roof"))
+            runCurrent()
+            namesRead.complete(Unit)
+            runCurrent()
+            assertEquals("Roof", vm.state.value.title)
+
+            vm.onAction(ItemDetailsAction.SetTitle("New roof"))
+            runCurrent()
+            assertEquals("v2", work.updates.last().first.version)
+            vm.close()
+        }
 
     @Test fun `an item outside a space shows no attribution even when the server names the members`() =
         runTest(dispatcher) {

@@ -26,6 +26,16 @@ final class SharedJournalActionMappingTests: XCTestCase {
         XCTAssertEqual(open.attachmentId, "a1")
     }
 
+    func testTheTextOfAnInboxItemIsWrittenOnlyWhenItSaysSomethingElse() {
+        let cases: [(stored: String?, typed: String, written: String?)] = [
+            (nil, "", nil), (nil, " \n", nil), ("Milk", "Milk", nil), (" Milk\n", "Milk ", nil),
+            (nil, "Milk ", "Milk"), ("Milk", "Bread", "Bread"), ("Milk", " ", "")
+        ]
+        for (stored, typed, written) in cases {
+            XCTAssertEqual(JournalInboxItem(id: "i1", text: stored).changedText(from: typed), written, typed)
+        }
+    }
+
     func testTheStateCarriesTheAttachmentPreview() {
         let preview = SharedSDK.AttachmentPreviewState(attachmentId: "a1", phase: .opening, path: nil, failure: nil)
         let state = SharedJournalScreenModel.state(JournalKotlin.state(.content, attachment: preview))

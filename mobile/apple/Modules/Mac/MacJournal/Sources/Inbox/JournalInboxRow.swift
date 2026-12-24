@@ -273,7 +273,7 @@ private extension JournalInboxRow {
     /// The typed text stays until the item has it: a refused change is there again when the text is edited next.
     func endEditing(with text: String?) {
         isEditing = false
-        guard let text, text != item.text else {
+        guard let text = text.flatMap({ item.changedText(from: $0) }) else {
             typed = nil
             return
         }

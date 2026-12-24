@@ -416,15 +416,19 @@ class ItemDetailsViewModel internal constructor(
                         it.copy(phase = ItemDetailsPhase.ERROR, failure = result.kind)
                     }
                 }
-                is RepositoryResult.Content -> show(result.value)
+                is RepositoryResult.Content -> show(result.value, asOf)
             }
         }
     }
 
-    /** Shows [found], the item as it was just read, and reads what the sheet shows beside it. */
-    private suspend fun show(found: WorkItem) {
+    /**
+     * Shows [found], the item as it was read since [asOf], and reads what the sheet shows beside it. An item the sheet
+     * wrote past while the names of its members were read is dropped.
+     */
+    private suspend fun show(found: WorkItem, asOf: Int) {
         names = dependencies.directory?.namesFor(found.mentionedUsers(), names) ?: names
         currentCoroutineContext().ensureActive()
+        if (asOf != revision) return readBeside()
         item = found
         publish()
         showBindingRefusal()
@@ -455,7 +459,7 @@ class ItemDetailsViewModel internal constructor(
             ensureActive()
             when {
                 asOf != revision -> readBeside()
-                result is RepositoryResult.Content -> show(result.value)
+                result is RepositoryResult.Content -> show(result.value, asOf)
                 result is RepositoryResult.Failure && result.kind == FailureKind.NOT_FOUND ->
                     // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
                     when {
