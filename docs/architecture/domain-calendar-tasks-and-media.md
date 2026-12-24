@@ -105,7 +105,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - An Event's `date`, `timeFrom`, `endDate` and `timeTo` are wall-clock values in its `timeZone` (an IANA name);
   without one, in the tenant's zone (`getCalendarClock`). All-day days are not zoned. A timed Event that a member
   attaches to a space carries its zone there, because the space's may be another (*Calendar bindings*), and so does one
-  an Inbox card creates in a space whose zone is another. A Task has no zone; a card's timed Task is converted to the
+  an Inbox card creates in a space whose zone is another. The timeline and the subtitle of a global search result name an
+  Event's day and times on the tenant's clock (`scheduleInTenantZone`). A Task has no zone; a card's timed Task is converted to the
   space's (*Confirming a card into a space* in `domain-mail-and-inbox.md`).
 - `timeZone`, `recurrenceRule`, `exceptionDates` and `recurrenceId` are the provider fields of a synced Event:
   system-owned with no owner process (the sync writes them together with `seriesId`, and an Events pre-write

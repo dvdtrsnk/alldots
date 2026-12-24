@@ -15,6 +15,7 @@ import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { CALENDAR_SYNC_WRITER } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
 import { ValidationError } from "../errors.js";
 import { getOrCreateJournalItem } from "../journal/journalStore.js";
@@ -24,6 +25,7 @@ import { logger } from "../search/logger.js";
 import { searchItemGroups, type SearchItemGroupsInput } from "../search/searchItemsQuery.js";
 import { seedSystem } from "../seed/seedSystem.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { DEFAULT_TIMEZONE as TENANT_ZONE } from "../systemSettings.js";
 import { startTaskSeries } from "../testSupport/taskSeriesFixtures.js";
 import {
   createRuntimeRolePool,
@@ -787,6 +789,52 @@ describe("global search: the structured subtitle", () => {
       { kind: "timeRange", value: "11:00-12:00" },
       { kind: "people", value: "Adam Host", itemId: people[0] },
     ]);
+  });
+
+  it("shows an event that has its own zone with the day and the times of the tenant's clock, any other as stored", async () => {
+    const day = "2026-12-21";
+    const newYork = "America/New_York";
+    const cases: Array<{ properties: Record<string, unknown>; date: string; timeRange?: string }> = [
+      { properties: { timeFrom: "09:00", timeTo: "10:00", timeZone: newYork }, date: day, timeRange: "15:00-16:00" },
+      {
+        properties: { timeFrom: "19:30", timeTo: "20:30", timeZone: newYork },
+        date: "2026-12-22",
+        timeRange: "01:30-02:30",
+      },
+      { properties: { timeFrom: "17:00", timeTo: "18:00", timeZone: newYork }, date: day, timeRange: "23:00-24:00" },
+      {
+        properties: { timeFrom: "09:00", timeTo: "10:00", timeZone: TENANT_ZONE },
+        date: day,
+        timeRange: "09:00-10:00",
+      },
+      { properties: { timeFrom: "19:30", timeTo: "20:30" }, date: day, timeRange: "19:30-20:30" },
+      { properties: { timeZone: newYork }, date: day },
+    ];
+    const eventsId = await dbId("events");
+    const ids = await runInTenant(tenant, () =>
+      withTransaction(pool, async (client) => {
+        const created: string[] = [];
+        for (const { properties } of cases) {
+          const event = await createItemWithClient(
+            client,
+            { databaseId: eventsId, properties: { name: "Hovor", date: day, ...properties } },
+            { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: ["timeZone"] },
+          );
+          created.push(event.id);
+        }
+        return created;
+      }),
+    );
+
+    const items = groupOf(await search("hovor", { perGroupLimit: cases.length }), "event").items;
+
+    const partsOf = new Map(items.map((item) => [item.itemId, item.subtitleParts]));
+    expect(ids.map((id) => partsOf.get(id))).toEqual(
+      cases.map(({ date, timeRange }) => [
+        { kind: "date", value: date },
+        ...(timeRange === undefined ? [] : [{ kind: "timeRange", value: timeRange }]),
+      ]),
+    );
   });
 
   it("shows a project with its status only, not its company", async () => {

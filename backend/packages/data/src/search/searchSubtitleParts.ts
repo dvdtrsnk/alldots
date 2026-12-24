@@ -1,6 +1,9 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { SearchSubtitlePart } from "@alldots/shared";
+import { getCalendarClock } from "../calendarTime.js";
+import { readEventTimeZone, scheduleInTenantZone } from "../calendar/syncedEventFields.js";
+import { readSchedule } from "../calendar/timelineRead.js";
 import {
   COMPANIES_MODULE_ID,
   EVENTS_MODULE_ID,
@@ -105,6 +108,20 @@ function timeParts(properties: Record<string, unknown>): SearchSubtitlePart[] {
   return [to === null ? { kind: "time", value: from } : { kind: "timeRange", value: `${from}-${to}` }];
 }
 
+const isZonedEvent = ({ moduleId, properties }: SubtitleSource): boolean =>
+  moduleId === EVENTS_MODULE_ID && typeof readEventTimeZone(properties) === "string";
+
+/**
+ * An Event's properties with its day and times on the tenant's clock, as the timeline shows them; they are stored as
+ * wall clock in its own `timeZone`. A schedule that cannot be read stays as it is stored.
+ */
+function onTenantClock(properties: Record<string, unknown>, tenantZone: string): Record<string, unknown> {
+  const zone = readEventTimeZone(properties);
+  const schedule = readSchedule("event", properties);
+  if (zone === undefined || "invalidKey" in schedule) return properties;
+  return { ...properties, ...scheduleInTenantZone(schedule, zone, tenantZone) };
+}
+
 /** The preset when set from one, else the fixed rule's kind, or `floating` for every-n rules. */
 function recurrenceKey(properties: Record<string, unknown>): string | null {
   const parsed = recurrenceSchema.safeParse(properties.recurrence);
@@ -184,8 +201,9 @@ async function loadLinkedItems(
 /**
  * The `subtitleParts` of every source by item id, with a constant number of statements however many results. A
  * company gets the `relationship` marker `company`, since the closed kind set has no company kind. When a module
- * shows one linked item, it is the first by title. `visibleDatabaseIds` confines linked items to the tenant's
- * databases; items of `unreadableDatabaseIds` are never shown as links.
+ * shows one linked item, it is the first by title. An Event names its day and times on the tenant's clock.
+ * `visibleDatabaseIds` confines linked items to the tenant's databases; items of `unreadableDatabaseIds` are never
+ * shown as links.
  */
 export async function buildSubtitleParts(
   client: PoolClient,
@@ -199,9 +217,11 @@ export async function buildSubtitleParts(
     if (spec === undefined) return [];
     return linkedParts(kind, linked.get(`${source.id}:${spec.key}`) ?? [], spec.limit);
   };
+  const tenantZone = sources.some(isZonedEvent) ? (await getCalendarClock(client)).zone : null;
   const result = new Map<string, SearchSubtitlePart[]>();
   for (const source of sources) {
-    const { properties } = source;
+    const properties =
+      tenantZone !== null && isZonedEvent(source) ? onTenantClock(source.properties, tenantZone) : source.properties;
     const date = calendarDate(properties, "date");
     const dateParts: SearchSubtitlePart[] = date === null ? [] : [{ kind: "date", value: date }];
     const parts: SearchSubtitlePart[] = [];
