@@ -797,7 +797,7 @@ describe("CalDAV adapter against a fake server", () => {
         expect(read).toEqual(expect.arrayContaining([...uids, "lunch-uid", "standup-uid"]));
       });
 
-      it("are handed over answer by answer, and a refused answer leaves no connection open", async () => {
+      it("are handed over answer by answer", async () => {
         const files = ["big-1.ics", "big-2.ics", "big-3.ics"];
         for (const file of files) server.putResource("work", file, big(file, 4 * MIB));
         const start = new URL(server.origin);
@@ -822,7 +822,6 @@ describe("CalDAV adapter against a fake server", () => {
               ],
               unread: 0,
             });
-            await vi.waitFor(async () => expect(await server.openConnections()).toBe(1));
           },
         );
       });
@@ -843,6 +842,17 @@ describe("CalDAV adapter against a fake server", () => {
       });
     },
   );
+
+  it("gives up the connection of an answer over the response cap while the session goes on", async () => {
+    server.putResource("work", "big.ics", "a".repeat(20 * 1024 * 1024));
+    const start = new URL(server.origin);
+
+    await withCalDavSession(LOGIN, { signal: signal(), start, policy: LOOPBACK_LITERAL_POLICY }, async (session) => {
+      const answer = session.fetch(`${server.origin}${server.calendarPath("work")}big.ics`);
+      await expect(answer).rejects.toThrow("larger than the cap");
+      await vi.waitFor(async () => expect(await server.openConnections()).toBe(0));
+    });
+  });
 
   it("names an Event that two resources hold once in a full fetch and in a delta of a server with a sync token", async () => {
     server.putResource("work", "copy.ics", singleIcs("lunch-uid", "Lunch"));
