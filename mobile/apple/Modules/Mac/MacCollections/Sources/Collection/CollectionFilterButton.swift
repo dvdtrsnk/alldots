@@ -51,7 +51,7 @@ private struct FilterPanel: View {
                 Text("filter.title", bundle: .module).font(MacTypography.bodyStrong)
                 Spacer()
                 Button { send(.filter(.clearAll)) } label: { Text("filter.clear", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .opacity(hasFilters ? 1 : 0)
                     .disabled(!hasFilters)
                     .accessibilityIdentifier(MacCollectionsIdentifiers.filterClear)

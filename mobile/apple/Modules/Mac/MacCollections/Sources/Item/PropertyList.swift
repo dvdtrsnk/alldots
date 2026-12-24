@@ -32,7 +32,7 @@ struct PropertyList: View {
                         }
                     }
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .foregroundStyle(.tertiary)
                 .accessibilityIdentifier(MacCollectionsIdentifiers.moreProperties)
             }
@@ -206,7 +206,7 @@ private extension PropertyRow {
     @ViewBuilder var trailing: some View {
         if isHovering, let link {
             Button { openURL(link) } label: { Image(systemName: "arrow.up.right.square") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("field.openLink", bundle: .module))
                 .frame(height: 20)
         }

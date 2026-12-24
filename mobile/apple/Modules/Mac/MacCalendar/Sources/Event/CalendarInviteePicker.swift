@@ -9,20 +9,30 @@ struct CalendarInviteePicker: View {
 
     // MARK: - Dependencies
     @ObservedObject var store: CalendarInviting.Store
+
+    // MARK: - State
+    @State private var query: String
     @FocusState private var isSearching: Bool
 
     private var state: InviteePickerState { store.state }
+
+    // MARK: - Init
+    /// A choice that is opened again while its people are saved goes on with its search.
+    init(store: CalendarInviting.Store) {
+        self.store = store
+        _query = State(initialValue: store.currentState.query)
+    }
 
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             MacSearchField(
-                text: Binding(get: { state.query }, set: { store.send(.search($0)) }),
-                prompt: Text("invitees.search", bundle: .module)
+                text: $query,
+                prompt: String(localized: "invitees.search", bundle: .module),
+                onSubmit: chooseFirst
             )
             .focused($isSearching)
             .macInitialFocus($isSearching)
-            .onSubmit { state.rows.first { $0.address != nil && !$0.picked }.map(choose) }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacCalendarIdentifiers.inviteeSearch)
             .padding(10)
@@ -35,6 +45,7 @@ struct CalendarInviteePicker: View {
             Divider()
             footer
         }
+        .onChange(of: query) { _, text in store.send(.search(text)) }
     }
 }
 
@@ -122,6 +133,12 @@ private extension CalendarInviteePicker {
         }
     }
 
+    /// Return takes the first address found that is not picked, once the rows are those of what is typed.
+    func chooseFirst() {
+        guard state.phase == .ready, state.query == query else { return }
+        state.rows.first { $0.address != nil && !$0.picked }.map(choose)
+    }
+
     /// Someone without an address can only be written to in Messages.
     func choose(_ row: InviteeRow) {
         if let address = row.address {
@@ -156,7 +173,7 @@ private extension CalendarInviteePicker {
                     .font(MacTypography.caption).foregroundStyle(.red).lineLimit(2)
             }
             Button { store.send(.confirm) } label: { Text("invitees.confirm", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .disabled(!state.canConfirm || state.saving)
                 .accessibilityIdentifier(MacCalendarIdentifiers.inviteeConfirm)
         }

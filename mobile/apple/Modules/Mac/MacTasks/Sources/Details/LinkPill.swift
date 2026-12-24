@@ -54,7 +54,7 @@ private extension LinkPill {
         } label: {
             Text(title, bundle: .module)
         }
-        .buttonStyle(.macOutline())
+        .macButton(.second())
         .padding(.top, 2)
         .accessibilityIdentifier(MacTasksIdentifiers.linkAction)
     }

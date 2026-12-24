@@ -113,14 +113,14 @@ private extension TaskCard {
             .accessibilityAddTraits(draft.flagged ? .isSelected : [])
             Spacer(minLength: 8)
             Button(action: openDetails) { Image(systemName: "info.circle") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .disabled(isNew && draft.isBlank)
                 .macHelp(Text("tasks.editor.details", bundle: .module))
                 .accessibilityIdentifier(MacTasksIdentifiers.cardDetails)
             Button(action: submit) {
                 Text(isNew ? "tasks.editor.add" : "tasks.editor.done", bundle: .module)
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(draft.isBlank)
             .accessibilityIdentifier(MacTasksIdentifiers.cardSubmit)
         }

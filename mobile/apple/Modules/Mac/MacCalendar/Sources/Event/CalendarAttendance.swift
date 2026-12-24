@@ -55,7 +55,7 @@ struct CalendarAttendanceView: View {
         } label: {
             Image(systemName: "person.badge.plus")
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .macHelp(Text("details.invitees.add", bundle: .module))
         .accessibilityIdentifier(MacCalendarIdentifiers.invite)
         .macPopover(
@@ -161,15 +161,18 @@ struct CalendarAnswerBar: View {
 
     // MARK: - Body
     var body: some View {
-        MacSegmentTrack {
+        // The answer that is being asked about is marked already; without a choice the mark goes back.
+        // A click on the marked answer sets it again.
+        Picker(selection: Binding(get: { asking ?? attendance.answer }, set: answer)) {
             ForEach(AttendanceReply.allCases, id: \.self) { reply in
-                Button { answer(reply) } label: {
-                    Text(verbatim: Self.title(reply)).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.macSegment(isSelected: attendance.answer == reply))
-                .accessibilityIdentifier(MacCalendarIdentifiers.answer(reply))
+                Text(verbatim: Self.title(reply))
+                    .accessibilityIdentifier(MacCalendarIdentifiers.answer(reply))
+                    .tag(AttendanceReply?.some(reply))
             }
+        } label: {
+            EmptyView()
         }
+        .macSegments(fills: true)
         .padding(10)
         .confirmationDialog(
             Text("details.attendance.scope", bundle: .module),
@@ -185,7 +188,8 @@ struct CalendarAnswerBar: View {
         }
     }
 
-    private func answer(_ reply: AttendanceReply) {
+    private func answer(_ reply: AttendanceReply?) {
+        guard let reply else { return }
         if attendance.recurring {
             asking = reply
         } else {

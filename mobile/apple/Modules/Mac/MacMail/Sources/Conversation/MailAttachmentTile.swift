@@ -63,7 +63,7 @@ struct MailAttachmentTile: View {
                 .accessibilityIdentifier(MacMailIdentifiers.attachmentSavingPrefix + file.id)
         } else {
             Button(action: save) { Image(systemName: "square.and.arrow.down") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("mail.attachment.save", bundle: .module))
                 .accessibilityIdentifier(MacMailIdentifiers.attachmentSavePrefix + file.id)
         }

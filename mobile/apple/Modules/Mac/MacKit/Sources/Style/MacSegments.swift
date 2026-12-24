@@ -1,46 +1,19 @@
+import DesignSystem
 import SwiftUI
 
-/// Tabs of a page or a choice of a view. The buttons in it take `.macSegment(isSelected:)`.
-public struct MacSegmentTrack<Content: View>: View {
+// MARK: - Segments
+extension View {
 
-    // MARK: - Dependencies
-    private let content: Content
-
-    // MARK: - Init
-    public init(@ViewBuilder content: () -> Content) {
-        self.content = content()
-    }
-
-    // MARK: - Body
-    public var body: some View {
-        HStack(spacing: 2) { content }
-            .padding(2)
-            .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .capsule)
-    }
-}
-
-/// One choice of a `MacSegmentTrack`: raised while it is selected.
-public struct MacSegmentButtonStyle: ButtonStyle {
-
-    let isSelected: Bool
-
-    public func makeBody(configuration: Configuration) -> some View {
-        MacFilledLabel(configuration: configuration, shape: .capsule, isRaised: isSelected) {
-            configuration.label
-                .font(MacTypography.bodyStrong)
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .frame(minHeight: 24)
-        }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-// MARK: - Segment
-extension ButtonStyle where Self == MacSegmentButtonStyle {
-
-    public static func macSegment(isSelected: Bool) -> MacSegmentButtonStyle {
-        MacSegmentButtonStyle(isSelected: isSelected)
+    /// The tabs of a page, or a choice of a view beside other controls of a bar: the system's segmented control, as
+    /// high as they are. `size` is `.regular` where the words need the room. An identifier on the text of a choice
+    /// stays on its segment. It is as wide as its words, or as its place where it `fills` it. A click on the selected
+    /// segment sets the selection again.
+    public func macSegments(_ size: ControlSize = .large, fills: Bool = false) -> some View {
+        pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(size)
+            .buttonSizing(fills ? .flexible : .automatic)
+            .tint(Theme.Colors.appAccent)
+            .fixedSize(horizontal: !fills, vertical: true)
     }
 }

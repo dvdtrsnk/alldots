@@ -63,7 +63,7 @@ private extension RelationEditor {
             Button {
                 save(.removeTarget(propertyKey: field.propertyKey, targetId: target.id))
             } label: { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("relation.remove", bundle: .module))
                 .accessibilityIdentifier(MacCollectionsIdentifiers.editorRemovePrefix + target.id)
         }

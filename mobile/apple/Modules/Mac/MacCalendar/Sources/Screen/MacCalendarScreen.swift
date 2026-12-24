@@ -242,7 +242,7 @@ private extension MacCalendarScreen {
         Button { board.create(on: nil, minutes: nil) } label: { Image(systemName: "plus") }
             .macHelp(Text("calendar.new", bundle: .module))
             .accessibilityIdentifier(MacCalendarIdentifiers.new)
-        searchField.macOwnGlass()
+        searchField.macApart()
     }
 
     @ViewBuilder var badge: some View {
@@ -260,7 +260,7 @@ private extension MacCalendarScreen {
     }
 
     var searchField: some View {
-        MacSearchField(text: $query, prompt: Text("calendar.search", bundle: .module))
+        MacSearchField(text: $query, prompt: String(localized: "calendar.search", bundle: .module))
             .focused($isTyping)
             .onExitCommand { endSearch() }
             .frame(width: 170)

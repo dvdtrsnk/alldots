@@ -153,7 +153,7 @@ private extension JournalInboxRow {
             typeEmoji
         }
         .menuStyle(.button)
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .menuIndicator(.hidden)
         .fixedSize()
     }
@@ -221,7 +221,7 @@ private extension JournalInboxRow {
         } else {
             Menu { menu } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.button)
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .menuIndicator(.hidden)
                 .fixedSize()
                 // Never quite gone, which would take it from VoiceOver too.

@@ -19,12 +19,12 @@ struct InboxOutcomeView: View {
             Text(verbatim: text).lineLimit(1).truncationMode(.middle).help(outcome.title)
             if outcome.canOpen {
                 Button { desk.openResult() } label: { InboxKeyLabel(title: inboxText("inbox.toast.show"), key: "O") }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacInboxIdentifiers.toastShow)
             }
             if outcome.canUndo {
                 Button { desk.undo() } label: { InboxKeyLabel(title: inboxText("inbox.toast.undo"), key: "Z") }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacInboxIdentifiers.toastUndo)
             }
         }

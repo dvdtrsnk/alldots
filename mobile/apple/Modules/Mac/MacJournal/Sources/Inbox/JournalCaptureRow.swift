@@ -215,7 +215,7 @@ private extension View {
 
     /// A menu of the capture row: one symbol that fills under the pointer.
     func captureMenu() -> some View {
-        menuStyle(.button).buttonStyle(.macIcon).menuIndicator(.hidden).fixedSize()
+        menuStyle(.button).macButton(.icon).menuIndicator(.hidden).fixedSize()
     }
 }
 

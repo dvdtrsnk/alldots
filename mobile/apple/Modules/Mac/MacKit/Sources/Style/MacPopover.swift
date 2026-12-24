@@ -1,3 +1,4 @@
+import DesignSystem
 import SwiftUI
 
 // MARK: - Popover
@@ -37,7 +38,7 @@ private struct ShownPopover<Shown: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.popover(isPresented: isPresented, arrowEdge: edge) {
-            shown().frame(width: width, alignment: .leading).font(MacTypography.body)
+            shown().macShownContent(width: width)
         }
     }
 }
@@ -51,7 +52,23 @@ private struct ItemPopover<Item: Identifiable, Shown: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content.popover(item: item, arrowEdge: edge) { item in
-            shown(item).frame(width: width, alignment: .leading).font(MacTypography.body)
+            shown(item).macShownContent(width: width)
         }
+    }
+}
+
+// MARK: - Content
+private extension View {
+
+    /// The content starts from the app's defaults: a popover takes over the environment of the button it hangs on, with
+    /// its size, shape and tint.
+    func macShownContent(width: CGFloat) -> some View {
+        frame(width: width, alignment: .leading)
+            .font(MacTypography.body)
+            .buttonStyle(.automatic)
+            .buttonBorderShape(.automatic)
+            .controlSize(.regular)
+            .tint(Theme.Colors.appAccent)
+            .environment(\.macIsOnGlass, false)
     }
 }

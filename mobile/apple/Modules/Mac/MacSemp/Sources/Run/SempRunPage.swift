@@ -109,7 +109,7 @@ private extension SempRunPage {
                         Text("semp.run.retry", bundle: .module)
                     }
                 }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .disabled(state.retrying)
                 .accessibilityIdentifier(MacSempIdentifiers.runRetry)
             }

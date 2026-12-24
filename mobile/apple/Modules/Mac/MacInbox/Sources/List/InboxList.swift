@@ -101,7 +101,8 @@ private extension InboxList {
                 .foregroundStyle(desk.filter == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.Colors.appAccent))
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
+        .menuIndicator(.hidden)
         .fixedSize()
         .help(Text("inbox.filter", bundle: .module))
         .accessibilityIdentifier(MacInboxIdentifiers.filter)

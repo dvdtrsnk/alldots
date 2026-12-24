@@ -74,14 +74,14 @@ private extension CollectionHeaderView {
                         }
                     }
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(verbatim: state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…")
-                            .foregroundStyle(.primary)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
+                    // The system's menu button puts an image before the text, so the arrow is part of the text.
+                    let name = state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…"
+                    let arrow = Text(Image(systemName: "chevron.down")).font(.system(size: 9, weight: .bold))
+                    Text(verbatim: name + " ").foregroundStyle(.primary) + arrow
                 }
                 .menuStyle(.button)
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
+                .menuIndicator(.hidden)
                 .fixedSize()
             }
             .opacity(state.search.isEmpty ? 1 : 0.4)
@@ -130,7 +130,7 @@ private extension CollectionHeaderView {
             if state.layout == .list, state.table != nil { columnsButton }
             addButton
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
     }
 
     @ViewBuilder var search: some View {
@@ -246,7 +246,7 @@ private extension CollectionHeaderView {
                 } icon: { Image(systemName: "plus").font(.system(size: 11, weight: .bold)) }
                     .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .fixedSize()
             .padding(.leading, 8)
             .accessibilityIdentifier(MacCollectionsIdentifiers.add)
@@ -304,7 +304,7 @@ private struct ColumnsPanel: View {
             .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.top, 4)
             Button { preferences = TableColumnPreferences() } label: { Text("table.columns.reset", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .padding(6)
         }
         .font(MacTypography.body)

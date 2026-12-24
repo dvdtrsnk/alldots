@@ -40,10 +40,10 @@ struct InboxTextForm: View {
             HStack {
                 Spacer()
                 Button { desk.end(edit, saving: nil) } label: { Text("inbox.cancel", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .keyboardShortcut(.cancelAction)
                 Button { desk.end(edit, saving: trimmed) } label: { Text("inbox.save", bundle: .module) }
-                    .buttonStyle(.macPrimary)
+                    .macButton(.primary)
                     .keyboardShortcut(.return, modifiers: .command)
                     // An item needs a text or an attachment.
                     .disabled(trimmed.isEmpty && !edit.hasAttachments)

@@ -270,7 +270,7 @@ private extension SempConversation {
                 Text("semp.thread.loadOlder", bundle: .module)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .disabled(state.loadingOlder)
         .frame(maxWidth: .infinity)
         .padding(.bottom, 16)
@@ -351,7 +351,7 @@ private struct SempBar<Content: View>: View {
                 message
             }
             Button(action: close) { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("semp.notice.hide", bundle: .module))
                 .accessibilityIdentifier(MacSempIdentifiers.barClose)
         }

@@ -82,19 +82,19 @@ struct CalendarTitleBar: View {
 
     // MARK: - Views
     private var modes: some View {
-        MacSegmentTrack {
-            ForEach(CalendarBoard.Mode.allCases, id: \.self) { mode in
-                Button { board.show(mode) } label: { Text(verbatim: mode.words).frame(minWidth: 36) }
-                    .buttonStyle(.macSegment(isSelected: mode == board.mode))
-            }
-        }
-        .fixedSize()
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("calendar.view", bundle: .module))
-        .accessibilityIdentifier(MacCalendarIdentifiers.modes)
+        modePicker.macSegments().accessibilityIdentifier(MacCalendarIdentifiers.modes)
     }
 
     private var modeMenu: some View {
+        modePicker
+            .pickerStyle(.menu)
+            .labelsHidden()
+            .macButton(.second())
+            .fixedSize()
+            .accessibilityIdentifier(MacCalendarIdentifiers.modes)
+    }
+
+    private var modePicker: some View {
         Picker(selection: Binding(get: { board.mode }, set: { board.show($0) })) {
             ForEach(CalendarBoard.Mode.allCases, id: \.self) { mode in
                 Text(verbatim: mode.words).tag(mode)
@@ -102,16 +102,12 @@ struct CalendarTitleBar: View {
         } label: {
             Text("calendar.view", bundle: .module)
         }
-        .pickerStyle(.menu)
-        .labelsHidden()
-        .fixedSize()
-        .accessibilityIdentifier(MacCalendarIdentifiers.modes)
     }
 
     // MARK: - Turning
     /// Today between the arrows, which read as one control.
     private var turning: some View {
-        MacSegmentTrack {
+        ControlGroup {
             Button { board.page(-1) } label: { Image(systemName: "chevron.left") }
                 .macHelp(Text("calendar.previous", bundle: .module))
                 .accessibilityIdentifier(MacCalendarIdentifiers.previous)
@@ -122,7 +118,7 @@ struct CalendarTitleBar: View {
                 .macHelp(Text("calendar.next", bundle: .module))
                 .accessibilityIdentifier(MacCalendarIdentifiers.next)
         }
-        .buttonStyle(.macSegment(isSelected: false))
+        .controlSize(.large)
         .fixedSize()
     }
 }

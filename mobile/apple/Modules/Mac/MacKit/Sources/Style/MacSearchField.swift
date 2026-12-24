@@ -1,68 +1,82 @@
-import DesignSystem
+import AppKit
 import SwiftUI
 
-/// The field that searches or filters what is below it. It is a fill, so it stands on a page, in a bar and in a panel,
-/// and it is as wide as its place. `focused(_:)`, `onSubmit`, `onKeyPress` and `onExitCommand` go on it as on a
-/// `TextField`.
+/// The field that searches or filters what is below it: the system's search field, as wide as its place. `focused(_:)`,
+/// `onKeyPress` and `onExitCommand` go on it as on a `TextField`. Return calls `onSubmit`, since the modifier of that
+/// name does not reach an AppKit view.
+///
+/// The binding is the state of a view, which changes at once. One that reads a store tells of a letter only after the
+/// next one was typed, and the field would take that back: keep the text in `@State` and send it on with `onChange`.
 public struct MacSearchField: View {
 
     // MARK: - Dependencies
     @Binding private var text: String
-    private let prompt: Text
-    @FocusState private var isFocused: Bool
-    @Environment(\.macStandsOnOwnGlass)
-    private var isOnOwnGlass
+    private let prompt: String
+    private let onSubmit: (@MainActor () -> Void)?
 
     // MARK: - Init
-    public init(text: Binding<String>, prompt: Text) {
+    public init(text: Binding<String>, prompt: String, onSubmit: (@MainActor () -> Void)? = nil) {
         _text = text
         self.prompt = prompt
+        self.onSubmit = onSubmit
     }
 
     // MARK: - Body
     public var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField(text: $text, prompt: prompt.foregroundStyle(MacColors.secondaryOnGlass)) { prompt }
-                .textFieldStyle(.plain)
-                .font(MacTypography.body)
-                .focused($isFocused)
-            if !text.isEmpty { clearButton }
-        }
-        .padding(.leading, 9)
-        .padding(.trailing, 6)
-        .frame(height: MacMetrics.Glass.group)
-        .background(Color.primary.opacity(isOnOwnGlass ? 0 : MacMetrics.Fill.hover), in: .capsule)
-        .macEdge(isDrawn: !isOnOwnGlass, in: .capsule)
-        .overlay {
-            if isFocused { Capsule().strokeBorder(Theme.Colors.appAccent.opacity(0.5), lineWidth: 2) }
-        }
-        .contentShape(.capsule)
-        .onTapGesture { isFocused = true }
+        SystemSearchField(text: $text, prompt: prompt, onSubmit: onSubmit).controlSize(.large)
     }
 }
 
-// MARK: - Subviews
-private extension MacSearchField {
+private struct SystemSearchField: NSViewRepresentable {
 
-    var clearButton: some View {
-        Button {
-            text = ""
-            isFocused = true
-        } label: {
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .frame(width: 18, height: 18)
-                .contentShape(.rect)
+    @Binding var text: String
+    let prompt: String
+    let onSubmit: (@MainActor () -> Void)?
+
+    func makeCoordinator() -> MacSearchFieldCoordinator { MacSearchFieldCoordinator() }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.onChange = { text = $0 }
+        context.coordinator.onSubmit = onSubmit
+        let editor = field.currentEditor() as? NSTextView
+        // The field tells of a character only when an input method has composed it. Writing before would end that.
+        if field.stringValue != text, editor?.hasMarkedText() != true {
+            field.stringValue = text
+            editor?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
         }
-        .buttonStyle(.plain)
-        .macHelp(Text("search.clear", bundle: .module))
-        .accessibilityIdentifier(MacKitIdentifiers.searchClear)
-        // An identifier put on the whole field would otherwise replace this one.
-        .accessibilityElement(children: .contain)
+        field.placeholderString = prompt
+    }
+}
+
+@MainActor
+final class MacSearchFieldCoordinator: NSObject, NSSearchFieldDelegate {
+
+    // MARK: - Properties
+    var onChange: (String) -> Void = { _ in }
+    var onSubmit: (@MainActor () -> Void)?
+
+    // MARK: - NSSearchFieldDelegate
+    func controlTextDidChange(_ notification: Notification) {
+        guard let field = notification.object as? NSTextField else { return }
+        onChange(field.stringValue)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)):
+            onSubmit?()
+            return false
+        case #selector(NSResponder.cancelOperation(_:)):
+            // The field would empty itself first. Escape belongs to the place around it, as with a `TextField`.
+            control.nextResponder?.doCommand(by: selector)
+            return true
+        default: return false
+        }
     }
 }

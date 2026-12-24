@@ -89,7 +89,7 @@ struct MailSempDraftCard: View {
             Button { send(.sendDraft(body: reply.text)) } label: {
                 Text(state.sendPhase == .sending ? "mail.draft.sending" : "mail.draft.send", bundle: .module)
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(reply.text.isEmpty)
             .accessibilityIdentifier(MacMailIdentifiers.draftSend)
         }

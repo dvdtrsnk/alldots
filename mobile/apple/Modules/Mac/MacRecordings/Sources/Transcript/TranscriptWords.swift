@@ -51,7 +51,7 @@ private extension TranscriptWords {
             if !state.query.isEmpty {
                 Text(state.matchCount, format: .number).monospacedDigit().foregroundStyle(.secondary)
                 Button { store.send(.search("")) } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("transcript.search.clear", bundle: .module))
             }
         }
@@ -106,7 +106,7 @@ private extension TranscriptWords {
             Label { Text("transcript.follow", bundle: .module) } icon: { Image(systemName: "arrow.down.to.line") }
                 .foregroundStyle(.primary)
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .background(MacColors.floating, in: .capsule)
         .overlay { Capsule().strokeBorder(MacColors.separator) }
         .shadow(color: .black.opacity(0.14), radius: 8, y: 2)

@@ -48,7 +48,7 @@ private extension MailSignalsPage {
 
     var save: some View {
         Button { store.sendKeeping(.save) } label: { Text("mail.signals.save", bundle: .module) }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .disabled(!state.canSave)
             .accessibilityIdentifier(MacMailIdentifiers.signalsSave)
     }

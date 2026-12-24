@@ -20,7 +20,7 @@ struct SleepSchedules: View {
                     Button { edit(nil) } label: {
                         Label { Text("sleep.schedule.add", bundle: .module) } icon: { Image(systemName: "plus") }
                     }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacSleepIdentifiers.addPlan)
                 }
             }
@@ -162,7 +162,7 @@ private extension SleepScheduleEditor {
 
     @ViewBuilder var buttons: some View {
         Button { store.send(.draft(.discard)) } label: { Text("sleep.cancel", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacSleepIdentifiers.editorCancel)
         Button {
             // A new plan is named after its days, which the page writes in the person's language.
@@ -170,7 +170,7 @@ private extension SleepScheduleEditor {
         } label: {
             Text(draft.isNew ? "sleep.editor.add" : "sleep.save", bundle: .module)
         }
-        .buttonStyle(.macPrimary)
+        .macButton(.primary)
         .disabled(!draft.canSave)
         .accessibilityIdentifier(MacSleepIdentifiers.editorConfirm)
     }
@@ -179,7 +179,7 @@ private extension SleepScheduleEditor {
         Button(role: .destructive) { isConfirmingDelete = true } label: {
             Text("sleep.editor.delete", bundle: .module).foregroundStyle(Theme.Colors.destructive)
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .accessibilityIdentifier(MacSleepIdentifiers.deletePlan)
         .confirmationDialog(Text("sleep.editor.delete.confirm", bundle: .module), isPresented: $isConfirmingDelete) {
             Button(role: .destructive) { store.write(.draft(.deletePlan)) } label: {

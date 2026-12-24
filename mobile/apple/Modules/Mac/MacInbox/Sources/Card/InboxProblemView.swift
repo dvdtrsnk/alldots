@@ -26,7 +26,7 @@ struct InboxProblemView: View {
             }
             Spacer(minLength: 0)
             Button(action: dismiss) { Image(systemName: "xmark") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("inbox.dismiss", bundle: .module))
                 .accessibilityIdentifier(MacInboxIdentifiers.problemDismiss)
         }

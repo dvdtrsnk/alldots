@@ -67,7 +67,7 @@ private extension SleepNightPage {
                             Image(systemName: "bed.double")
                         }
                     }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .padding(.leading, -6)
                     .accessibilityIdentifier(MacSleepIdentifiers.openPlans)
                 }

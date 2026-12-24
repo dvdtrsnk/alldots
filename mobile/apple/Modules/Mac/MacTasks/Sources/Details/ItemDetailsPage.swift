@@ -134,12 +134,13 @@ private extension ItemDetailsPage {
     }
 
     var sideSwitch: some View {
-        MacSegmentTrack {
-            sideButton(.details, "details.title")
-            sideButton(.page, "details.eventPage")
+        Picker(selection: Binding(get: { side }, set: show)) {
+            Text("details.title", bundle: .module).tag(Side.details)
+            Text("details.eventPage", bundle: .module).tag(Side.page)
+        } label: {
+            Text("details.sides", bundle: .module)
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(Text("details.sides", bundle: .module))
+        .macSegments()
         .accessibilityIdentifier(MacTasksIdentifiers.detailsSides)
         .frame(maxWidth: columnWidth, alignment: .leading)
         .padding(.horizontal, margin)
@@ -149,14 +150,9 @@ private extension ItemDetailsPage {
         .padding(.bottom, 8)
     }
 
-    func sideButton(_ shown: Side, _ title: LocalizedStringKey) -> some View {
-        Button {
-            made.insert(shown)
-            side = shown
-        } label: {
-            Text(title, bundle: .module)
-        }
-        .buttonStyle(.macSegment(isSelected: side == shown))
+    func show(_ shown: Side) {
+        made.insert(shown)
+        side = shown
     }
 
     /// Belongs to the details: the event's own page has nothing to answer.

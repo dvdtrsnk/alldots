@@ -66,9 +66,7 @@ private extension CalendarNewItemView {
         } label: {
             Text("newItem.kind", bundle: .module)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.small)
+        .macSegments(.small)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier(MacCalendarIdentifiers.newItemKind)
     }
@@ -108,13 +106,10 @@ private extension CalendarNewItemView {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
-                CalendarDot(color: form.calendar?.color ?? "")
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
-            }
+            CalendarDot(color: form.calendar?.color ?? "").menuLabel
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .menuIndicator(.hidden)
         .fixedSize()
         .macHelp(Text(verbatim: CalendarItem.words("calendar.editor.calendar", form.calendar?.name ?? "")))
@@ -279,11 +274,11 @@ private extension CalendarNewItemView {
         HStack {
             Spacer()
             Button(action: cancel) { Text("newItem.cancel", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemCancel)
             Button(action: submit) { Text("newItem.add", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!form.hasTitle || store.state.phase == .saving)
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemAdd)

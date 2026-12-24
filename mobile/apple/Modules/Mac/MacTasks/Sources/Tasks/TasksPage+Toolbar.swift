@@ -9,17 +9,11 @@ extension TasksPage {
     /// The three lists with the number of open tasks, and under them what narrows the list, each part removable.
     var toolbar: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: MacMetrics.Spacing.small) {
-                tabs
-                Spacer(minLength: 0)
-                if state.phase == .content {
-                    Text(verbatim: TasksWords.openCount(state.openCount))
-                        .font(MacTypography.caption)
-                        .foregroundStyle(.secondary)
-                        .contentTransition(.numericText())
-                        .animation(motion, value: state.openCount)
-                        .accessibilityIdentifier(MacTasksIdentifiers.openCount)
-                }
+            // A narrow page has no room for the largest tabs beside the count.
+            ViewThatFits(in: .horizontal) {
+                tabsAndCount(.large)
+                tabsAndCount(.regular)
+                tabsAndCount(.small)
             }
             if state.filterActive { chips }
         }
@@ -31,13 +25,31 @@ extension TasksPage {
         .padding(.trailing, gutter)
     }
 
-    private var tabs: some View {
-        MacSegmentTrack {
-            ForEach(TasksTab.allCases, id: \.self) { tab in
-                Button { select(tab) } label: { Text(verbatim: tab.title) }
-                    .buttonStyle(.macSegment(isSelected: tab == shownTab))
-                    .accessibilityIdentifier(MacTasksIdentifiers.tabPrefix + tab.identifier)
+    private func tabsAndCount(_ size: ControlSize) -> some View {
+        HStack(spacing: MacMetrics.Spacing.small) {
+            tabs.macSegments(size)
+            Spacer(minLength: 0)
+            if state.phase == .content {
+                Text(verbatim: TasksWords.openCount(state.openCount))
+                    .font(MacTypography.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentTransition(.numericText())
+                    .animation(motion, value: state.openCount)
+                    .accessibilityIdentifier(MacTasksIdentifiers.openCount)
             }
+        }
+    }
+
+    private var tabs: some View {
+        Picker(selection: Binding(get: { shownTab }, set: select)) {
+            ForEach(TasksTab.allCases, id: \.self) { tab in
+                Text(verbatim: tab.title)
+                    .accessibilityIdentifier(MacTasksIdentifiers.tabPrefix + tab.identifier)
+                    .tag(tab)
+            }
+        } label: {
+            Text("tasks.title", bundle: .module)
         }
     }
 
@@ -70,7 +82,7 @@ extension TasksPage {
                 )
             }
             Button { narrow(.clearFilters) } label: { Text("tasks.clearFilters", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .accessibilityIdentifier(MacTasksIdentifiers.clearFilters)
         }
     }
@@ -120,19 +132,20 @@ extension TasksPage {
 
     /// Stands before the glass of the actions, where a button that closes it takes the place of the magnifying glass.
     var searchField: some View {
-        MacSearchField(text: $query, prompt: Text("tasks.search", bundle: .module))
-            .focused($searchHasFocus)
-            .macInitialFocus($searchHasFocus)
-            .onSubmit { searchHasFocus = false }
-            .onExitCommand(perform: closeSearch)
-            .onKeyPress(.downArrow) {
-                searchHasFocus = false
-                cursor.select(rowIds.first)
-                return .handled
-            }
-            .accessibilityIdentifier(MacTasksIdentifiers.searchField)
-            .frame(width: isNarrow ? 150 : 210)
-            .onChange(of: query) { _, text in store.send(.search(text)) }
+        MacSearchField(text: $query, prompt: String(localized: "tasks.search", bundle: .module)) {
+            searchHasFocus = false
+        }
+        .focused($searchHasFocus)
+        .macInitialFocus($searchHasFocus)
+        .onExitCommand(perform: closeSearch)
+        .onKeyPress(.downArrow) {
+            searchHasFocus = false
+            cursor.select(rowIds.first)
+            return .handled
+        }
+        .accessibilityIdentifier(MacTasksIdentifiers.searchField)
+        .frame(width: isNarrow ? 150 : 210)
+        .onChange(of: query) { _, text in store.send(.search(text)) }
     }
 
     func openSearch() {

@@ -106,7 +106,7 @@ private extension InboxCardPane {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.button)
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .menuIndicator(.hidden)
             .fixedSize()
             .macHelp(Text("inbox.more", bundle: .module))
@@ -122,7 +122,7 @@ private extension InboxCardPane {
             Spacer()
             if card.edited {
                 Button { perform(.reset) } label: { Text("inbox.reset", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacInboxIdentifiers.reset)
             }
         }

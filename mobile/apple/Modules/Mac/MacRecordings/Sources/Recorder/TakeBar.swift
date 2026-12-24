@@ -70,7 +70,7 @@ private extension TakeBar {
             Text("recorder.asking", bundle: .module).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             Button { TakeCenter.shared.cancelStart() } label: { Text("recorder.cancel", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .accessibilityIdentifier(MacRecordingsIdentifiers.cancel)
         case .recording, .paused: running
         case .saving, .uploading:
@@ -107,12 +107,12 @@ private extension TakeBar {
             Button { store.send(isPaused ? .resume : .pause) } label: {
                 Image(systemName: isPaused ? "record.circle" : "pause.fill")
             }
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .macHelp(Text(isPaused ? "recorder.resume" : "recorder.pause", bundle: .module))
             .accessibilityIdentifier(MacRecordingsIdentifiers.pause)
             stopButton
             Button { isDiscarding = true } label: { Image(systemName: "trash") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("recorder.discard", bundle: .module))
                 .accessibilityIdentifier(MacRecordingsIdentifiers.discard)
         }
@@ -120,7 +120,7 @@ private extension TakeBar {
 
     var openButton: some View {
         Button(action: open) { Image(systemName: "arrow.up.forward.app") }
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .macHelp(Text("recorder.open", bundle: .module))
             .accessibilityIdentifier(MacRecordingsIdentifiers.openPage)
     }
@@ -155,12 +155,12 @@ private extension TakeBar {
     @ViewBuilder var discardQuestion: some View {
         Text("recorder.discard.confirm", bundle: .module).frame(maxWidth: .infinity, alignment: .leading)
         Button { isDiscarding = false } label: { Text("recorder.discard.keep", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacRecordingsIdentifiers.keep)
         Button { store.send(.discard) } label: {
             Text("recorder.discard", bundle: .module).foregroundStyle(Theme.Colors.destructive)
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .accessibilityIdentifier(MacRecordingsIdentifiers.discardConfirm)
     }
 
@@ -173,18 +173,18 @@ private extension TakeBar {
             .accessibilityIdentifier(MacRecordingsIdentifiers.problem)
         if state.problem == .permissionDenied {
             Button { openPrivacySettings() } label: { Text("recorder.openSettings", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .accessibilityIdentifier(MacRecordingsIdentifiers.openSettings)
         }
         // Without a file there is nothing to throw away, only a message to close.
         Button { if state.problem == .uploadFailed { isDiscarding = true } else { store.send(.discard) } } label: {
             Text(state.problem == .uploadFailed ? "recorder.discard" : "recorder.close", bundle: .module)
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .accessibilityIdentifier(MacRecordingsIdentifiers.discard)
         if state.canRetry {
             Button { store.send(.retry) } label: { Text("recorder.retry", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .fixedSize()
                 .accessibilityIdentifier(MacRecordingsIdentifiers.retry)
         }

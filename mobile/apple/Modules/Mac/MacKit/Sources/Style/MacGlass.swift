@@ -42,13 +42,27 @@ private struct MacGlassModifier<GlassShape: Shape>: ViewModifier {
         content
             // The levels are colours: with the `.primary` style as the first one a `Text` keeps the system's others.
             .foregroundStyle(Color.primary, MacColors.secondaryOnGlass, MacColors.tertiaryOnGlass)
+            .environment(\.macIsOnGlass, true)
             .glassEffect(role.glass, in: shape)
     }
 }
 
+// MARK: - Environment
+extension EnvironmentValues {
+
+    /// This view lies on glass that `macGlass` drew.
+    @Entry var macIsOnGlass = false
+}
+
+// MARK: - Container values
+extension ContainerValues {
+
+    @Entry fileprivate var macStandsApart = false
+}
+
 // MARK: - Group
-/// A capsule of `.macIcon` buttons, and after it a capsule of its own for each view with `macOwnGlass()`. Nothing shows
-/// while it has no content.
+/// Buttons of the kind `.icon` in one capsule of glass, which outside a toolbar no system control draws. A view with
+/// `macApart()` stands in its place between the capsules. Nothing shows while it has no content.
 public struct MacGlassGroup<Content: View>: View {
 
     // MARK: - Dependencies
@@ -61,42 +75,40 @@ public struct MacGlassGroup<Content: View>: View {
 
     // MARK: - Body
     public var body: some View {
-        Group(subviews: content.buttonStyle(.macIcon)) { views in
-            let buttons = views.filter { !$0.containerValues.macHasOwnGlass }
-            if !buttons.isEmpty {
-                HStack(spacing: 0) { ForEach(buttons) { $0 } }
-                    .padding(.horizontal, 2)
-                    .frame(height: MacMetrics.Glass.group)
-                    .macGlass(.control)
+        Group(subviews: content.macButton(.icon)) { views in
+            ForEach(Self.pieces(of: views), id: \.first?.id) { piece in
+                if piece.first?.containerValues.macStandsApart == true {
+                    ForEach(piece) { $0 }
+                } else {
+                    HStack(spacing: 0) { ForEach(piece) { $0 } }
+                        .padding(.horizontal, 1)
+                        // A single narrow symbol, such as a chevron, still gets a circle.
+                        .frame(minWidth: MacMetrics.Glass.group)
+                        .frame(height: MacMetrics.Glass.group)
+                        .macGlass(.control)
+                }
             }
-            ForEach(views.filter(\.containerValues.macHasOwnGlass)) { view in
-                view.frame(height: MacMetrics.Glass.group).macGlass(.control)
+        }
+    }
+
+    private static func pieces(of views: SubviewsCollection) -> [[Subview]] {
+        views.reduce(into: []) { pieces, view in
+            let isApart = view.containerValues.macStandsApart
+            if !isApart, let last = pieces.last?.last, !last.containerValues.macStandsApart {
+                pieces[pieces.count - 1].append(view)
+            } else {
+                pieces.append([view])
             }
         }
     }
 }
 
-// MARK: - Container values
-extension ContainerValues {
-
-    @Entry fileprivate var macHasOwnGlass = false
-}
-
-// MARK: - Environment
-extension EnvironmentValues {
-
-    /// The view is alone on a glass shape, which stands for the fill it draws elsewhere.
-    @Entry var macStandsOnOwnGlass = false
-}
-
-// MARK: - Own glass
+// MARK: - Apart
 extension View {
 
-    /// Takes this view of a `MacGlassGroup`, such as the search field of a page header, out of the capsule of the
-    /// buttons.
-    public func macOwnGlass() -> some View {
-        environment(\.macStandsOnOwnGlass, true).containerValue(\.macHasOwnGlass, true)
-    }
+    /// Takes this view of a `MacGlassGroup` out of the capsules, because it brings a shape of its own: a search field,
+    /// or a button of the kind `.glass` for an action with text.
+    public func macApart() -> some View { containerValue(\.macStandsApart, true) }
 }
 
 // MARK: - Bar

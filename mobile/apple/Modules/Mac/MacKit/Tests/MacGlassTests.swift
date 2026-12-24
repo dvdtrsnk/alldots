@@ -9,26 +9,33 @@ final class MacGlassTests: XCTestCase {
     func testAGroupIsAsWideAsItsButtonsAndNothingWithoutAny() {
         XCTAssertEqual(size(MacGlassGroup { EmptyView() }), .zero)
         XCTAssertEqual(size(MacGlassGroup { ConditionalButtons(count: 0) }), .zero)
-        XCTAssertEqual(size(MacGlassGroup { ConditionalButtons(count: 1) }), CGSize(width: 30, height: 28))
+        XCTAssertEqual(size(MacGlassGroup { ConditionalButtons(count: 1) }), CGSize(width: 29, height: 28))
+        let chevron = MacGlassGroup { Button {} label: { Image(systemName: "chevron.left") } }
+        XCTAssertEqual(size(chevron), CGSize(width: 28, height: 28))
         let three = MacGlassGroup { ConditionalButtons(count: 2, hasMore: true) }
         XCTAssertEqual(size(three), CGSize(width: 82, height: 28))
     }
 
-    func testAViewWithItsOwnGlassStandsBesideTheButtonsAndNotInTheirCapsule() {
-        for (count, width) in [(1, 138), (0, 100)] {
-            let header = HStack(spacing: 8) {
-                MacGlassGroup {
-                    ConditionalButtons(count: count)
-                    Color.clear.frame(width: 100).macOwnGlass()
-                }
+    func testAViewApartKeepsItsPlaceBetweenTheCapsules() async {
+        let places = Places()
+        let row = HStack(spacing: 8) {
+            MacGlassGroup {
+                PlacedButton(id: "first", places: places)
+                PlacedButton(id: "apart", places: places).macApart()
+                PlacedButton(id: "last", places: places)
             }
-            XCTAssertEqual(size(header), CGSize(width: width, height: 28))
         }
+        let view = ShownView(row.coordinateSpace(.named(Places.space)), size: CGSize(width: 300, height: 60))
+        defer { view.close() }
+        await view.until { places.offsets.count == 3 }
+        XCTAssertEqual(places.offsets.sorted { $0.value < $1.value }.map(\.key), ["first", "apart", "last"])
+        // Three pieces with two gaps, where one capsule would have none.
+        XCTAssertEqual(size(row).width, 29 + 8 + 27 + 8 + 29)
     }
 
     func testAFloatingBarHasOneHeightForALineAndGrowsWithMore() {
         XCTAssertEqual(size(MacFloatingBar { Text(verbatim: "One") }).height, 40)
-        XCTAssertEqual(size(MacFloatingBar { Button("One") {}.buttonStyle(.macPrimary) }).height, 40)
+        XCTAssertEqual(size(MacFloatingBar { Button("One") {}.macButton(.primary) }).height, 40)
         XCTAssertGreaterThan(size(MacFloatingBar { Text(verbatim: "One\nTwo\nThree") }).height, 40)
     }
 
@@ -49,5 +56,27 @@ private struct ConditionalButtons: View {
     var body: some View {
         ForEach(0..<count, id: \.self) { _ in Button {} label: { Image(systemName: "plus") } }
         if hasMore { Button {} label: { Image(systemName: "ellipsis") } }
+    }
+}
+
+/// Where the buttons of a group ended up.
+@MainActor
+private final class Places {
+
+    static let space = "row"
+
+    var offsets: [String: CGFloat] = [:]
+}
+
+private struct PlacedButton: View {
+
+    let id: String
+    let places: Places
+
+    var body: some View {
+        Button {} label: { Image(systemName: "plus") }
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Places.space)).minX } action: { offset in
+                places.offsets[id] = offset
+            }
     }
 }

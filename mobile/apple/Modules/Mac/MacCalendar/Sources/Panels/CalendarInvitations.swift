@@ -43,8 +43,7 @@ struct CalendarInvitations: View {
         } label: {
             Text("invitations.tabs", bundle: .module)
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        .macSegments(.regular)
         .padding(10)
         .accessibilityIdentifier(MacCalendarIdentifiers.invitationTabs)
     }
@@ -145,7 +144,7 @@ private struct CalendarInvitationRow: View {
 
     private func button(_ reply: InvitationReply, _ title: LocalizedStringKey, id: String) -> some View {
         Button { answer(reply) } label: { Text(title, bundle: .module).frame(maxWidth: .infinity) }
-            .buttonStyle(.macOutline())
+            .macButton(.second())
             .accessibilityIdentifier(MacCalendarIdentifiers.invitationAnswer(id))
     }
 }

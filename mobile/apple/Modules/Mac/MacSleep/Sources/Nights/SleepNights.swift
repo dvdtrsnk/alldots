@@ -63,16 +63,16 @@ private extension SleepNights {
                 .padding(.leading, 6)
             Spacer()
             Button { move(by: -7) } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("sleep.nights.previous", bundle: .module))
                 .accessibilityIdentifier(MacSleepIdentifiers.nightsPrevious)
             Button { show(Self.first(for: calendar.state.today)) } label: {
                 Text("sleep.nights.thisWeek", bundle: .module)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacSleepIdentifiers.nightsToday)
             Button { move(by: 7) } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("sleep.nights.next", bundle: .module))
                 .accessibilityIdentifier(MacSleepIdentifiers.nightsNext)
         }

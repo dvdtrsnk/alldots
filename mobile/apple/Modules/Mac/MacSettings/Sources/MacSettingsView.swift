@@ -87,7 +87,7 @@ private extension MacSettingsView {
         HStack(spacing: 4) {
             if selection.row != selection {
                 Button { selection = selection.row } label: { Image(systemName: "chevron.left") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .keyboardShortcut("[")
                     .macHelp(Text("settings.back", bundle: .module))
                     .accessibilityIdentifier(MacSettingsIdentifiers.back)

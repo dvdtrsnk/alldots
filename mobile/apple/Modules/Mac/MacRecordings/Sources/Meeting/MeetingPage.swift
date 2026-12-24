@@ -145,7 +145,7 @@ private extension MeetingPage {
                         Image(systemName: "square.and.arrow.down")
                     }
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .disabled(center.take != nil)
                 .help(Text("meeting.import.subtitle", bundle: .module))
                 .accessibilityIdentifier(MacRecordingsIdentifiers.importButton)
@@ -170,7 +170,7 @@ private extension MeetingPage {
                     .foregroundStyle(.primary)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .disabled(center.take != nil)
         .accessibilityIdentifier(MacRecordingsIdentifiers.record)
     }

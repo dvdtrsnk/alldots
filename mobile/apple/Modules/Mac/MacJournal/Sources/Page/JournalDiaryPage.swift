@@ -139,7 +139,7 @@ private extension JournalDiaryPage {
             .macHelp(Text(verbatim: kind.previousTitle))
             .accessibilityIdentifier(MacJournalIdentifiers.previous)
         Button(action: goToday) { Text("journal.today", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacJournalIdentifiers.today)
         Button { diary.send(.turn(steps: 1)) } label: { Image(systemName: "chevron.right") }
             .macHelp(Text(verbatim: kind.nextTitle))

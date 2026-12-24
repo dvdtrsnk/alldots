@@ -34,7 +34,7 @@ struct InboxSourceView: View {
             .overlay(alignment: .topTrailing) {
                 if desk.isSourceChangeable(card) {
                     Button { desk.edit(.card(card.id)) } label: { Image(systemName: "pencil") }
-                        .buttonStyle(.macIcon)
+                        .macButton(.icon)
                         .macHelp(Text("inbox.item.edit", bundle: .module))
                         .opacity(isHovering ? 1 : 0)
                         .padding(6)

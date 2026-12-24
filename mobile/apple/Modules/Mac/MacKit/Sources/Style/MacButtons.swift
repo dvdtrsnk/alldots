@@ -1,152 +1,79 @@
 import DesignSystem
 import SwiftUI
 
-/// A small round button that shows one symbol, for page headers and the hover controls of rows. Give it a
-/// `macHelp(_:)`, which names it.
-public struct MacIconButtonStyle: ButtonStyle {
+/// The buttons of the Mac app: the system's styles in the app's sizes. macOS draws their shapes, hover, press, focus
+/// and the disabled state.
+public enum MacButtonKind: Sendable {
 
-    public func makeBody(configuration: Configuration) -> some View {
-        MacFilledLabel(configuration: configuration, shape: .circle, outline: .onRequest) {
-            configuration.label
-                .labelStyle(.iconOnly)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-        }
-    }
+    /// One symbol, in the capsule of a header or on a page. Give it a `macHelp(_:)`, which names it.
+    case icon
+    /// One symbol on a row, smaller than `icon`.
+    case rowIcon
+    /// Text without a shape until the pointer is over it. A `Toggle` with `.toggleStyle(.button)` keeps the shape while
+    /// it is on, as a scope of a search does.
+    case quiet
+    /// The one main button of a form or a popover, in the app's accent.
+    case primary
+    /// A second action beside the primary one, or a button on a card. `tint` colours its label and its fill. A `Toggle`
+    /// with `.toggleStyle(.button)` has the app's accent while it is on, which needs no `tint`: with one it is faint.
+    case second(tint: Color? = nil)
+    /// A small capsule for a `Menu` that changes a value, or for a `Toggle` with `.toggleStyle(.button)`.
+    case chip(tint: Color? = nil)
+    /// Text on glass of its own, beside the capsule of a header (`macApart()`).
+    case glass
+    /// One symbol on a circle of glass of its own.
+    case glassIcon
 }
 
-/// A text button without a frame until the pointer is over it.
-public struct MacQuietButtonStyle: ButtonStyle {
+// MARK: - Button
+extension View {
 
-    public func makeBody(configuration: Configuration) -> some View {
-        MacFilledLabel(configuration: configuration, shape: .capsule, outline: .onRequest) {
-            configuration.label
-                .font(MacTypography.body)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 24)
-        }
-    }
+    /// Draws the buttons, menus and button toggles in this view as `kind`. It is no `ButtonStyle`: a `Menu` ignores one
+    /// that is built on the system's.
+    public func macButton(_ kind: MacButtonKind) -> some View { modifier(MacButtonModifier(kind: kind)) }
 }
 
-/// The one main button of a form or a popover, in the app's accent.
-public struct MacPrimaryButtonStyle: ButtonStyle {
+private struct MacButtonModifier: ViewModifier {
 
-    @Environment(\.isEnabled)
-    private var isEnabled
+    let kind: MacButtonKind
+    @Environment(\.macIsOnGlass)
+    private var isOnGlass
 
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(MacTypography.bodyStrong)
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 28)
-            .background(
-                Theme.Colors.appAccent.opacity(configuration.isPressed ? 0.8 : 1),
-                in: .rect(cornerRadius: MacMetrics.Radius.row)
-            )
-            .opacity(isEnabled ? 1 : MacMetrics.disabledOpacity)
-            .contentShape(.rect)
-    }
-}
-
-/// A second action beside the primary one, or a button on a card: a hairline around its text.
-public struct MacOutlineButtonStyle: ButtonStyle {
-
-    let tint: Color?
-
-    public func makeBody(configuration: Configuration) -> some View {
-        MacFilledLabel(
-            configuration: configuration, shape: .rect(cornerRadius: MacMetrics.Radius.row), outline: .always
-        ) {
-            configuration.label
-                .font(MacTypography.bodyStrong)
-                .foregroundStyle(tint ?? .primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 28)
-        }
-    }
-}
-
-/// The face of a button that is no more than its label at rest: a fill under the pointer and while it is pressed, the
-/// raised fill of a selected segment, and an outline.
-struct MacFilledLabel<Face: InsettableShape, Content: View>: View {
-
-    // MARK: - Outline
-    enum Outline {
-
-        case never
-        /// While the person has macOS show the borders of buttons.
-        case onRequest
-        case always
-    }
-
-    // MARK: - Dependencies
-    let configuration: ButtonStyleConfiguration
-    let shape: Face
-    var isRaised = false
-    var outline = Outline.never
-    @ViewBuilder let content: Content
-    @State private var isHovering = false
-    @Environment(\.isEnabled)
-    private var isEnabled
-    @Environment(\.accessibilityShowButtonShapes)
-    private var showsShapes
-
-    // MARK: - Body
-    var body: some View {
-        content
-            .background(fill, in: shape)
-            .macEdge(
-                hasOutline ? MacColors.outline : nil,
-                isDrawn: isRaised || hasOutline,
-                in: shape
-            )
-            .contentShape(.rect)
-            .opacity(isEnabled ? 1 : MacMetrics.disabledOpacity)
-            .onHover { isHovering = $0 }
-    }
-
-    private var hasOutline: Bool {
-        switch outline {
-        case .never: false
-        case .onRequest: showsShapes
-        case .always: true
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        switch kind {
+        case .icon:
+            levels(content).buttonStyle(.accessoryBar).buttonBorderShape(.circle).controlSize(.large).tint(nil)
+        case .rowIcon:
+            levels(content).buttonStyle(.accessoryBar).buttonBorderShape(.circle).controlSize(.regular).tint(nil)
+        case .quiet:
+            // The system keeps 12 beside the text. In a layout the button takes 8, as beside the text of a row, and the
+            // shape under the pointer reaches over that.
+            levels(content).buttonStyle(.accessoryBar).buttonBorderShape(.capsule).controlSize(.regular).tint(nil)
+                .padding(.horizontal, -4)
+        case .primary:
+            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                .tint(Theme.Colors.appAccent)
+        case .second(let tint):
+            levels(content).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large).tint(tint)
+                .accentColor(Theme.Colors.appAccent)
+        case .chip(let tint):
+            levels(content).buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(tint)
+                .accentColor(Theme.Colors.appAccent)
+        case .glass:
+            content.buttonStyle(.glass).buttonBorderShape(.capsule).controlSize(.large).tint(nil)
+        case .glassIcon:
+            content.buttonStyle(.glass).buttonBorderShape(.circle).controlSize(.large).tint(nil)
         }
     }
 
-    private var fill: Color {
-        if isRaised { return MacColors.raised }
-        guard isEnabled else { return .clear }
-        if configuration.isPressed { return .primary.opacity(MacMetrics.Fill.pressed) }
-        return .primary.opacity(isHovering ? MacMetrics.Fill.hover : 0)
-    }
-}
-
-// MARK: - Styles
-extension ButtonStyle where Self == MacIconButtonStyle {
-
-    public static var macIcon: MacIconButtonStyle { MacIconButtonStyle() }
-}
-
-// MARK: - Quiet
-extension ButtonStyle where Self == MacQuietButtonStyle {
-
-    public static var macQuiet: MacQuietButtonStyle { MacQuietButtonStyle() }
-}
-
-// MARK: - Primary
-extension ButtonStyle where Self == MacPrimaryButtonStyle {
-
-    public static var macPrimary: MacPrimaryButtonStyle { MacPrimaryButtonStyle() }
-}
-
-// MARK: - Outline
-extension ButtonStyle where Self == MacOutlineButtonStyle {
-
-    /// A second action beside the primary one, or a button on a card. `tint` colours its label.
-    public static func macOutline(tint: Color? = nil) -> MacOutlineButtonStyle {
-        MacOutlineButtonStyle(tint: tint)
+    /// The system fills a button with the last of the foreground levels, and `macGlass` sets that one for text.
+    @ViewBuilder
+    private func levels(_ content: Content) -> some View {
+        if isOnGlass {
+            content.foregroundStyle(Color.primary, MacColors.secondaryOnGlass, MacColors.fillOnGlass)
+        } else {
+            content
+        }
     }
 }

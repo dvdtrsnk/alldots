@@ -268,7 +268,7 @@ private struct SempSaveLabel: View {
                 Button(action: retry) {
                     Text("semp.agent.save.failed", bundle: .module).foregroundStyle(Theme.Colors.destructive)
                 }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
             case .conflict: Text("semp.agent.save.conflict", bundle: .module).foregroundStyle(Theme.Colors.sempWaiting)
             }
         }
@@ -303,7 +303,7 @@ private struct SempDriftCard: View {
             HStack(spacing: 8) {
                 if finding.canAllow {
                     Button { send(.resolveDrift(.allow)) } label: { Text("semp.agent.drift.allow", bundle: .module) }
-                        .buttonStyle(.macPrimary)
+                        .macButton(.primary)
                         .accessibilityIdentifier(MacSempIdentifiers.driftAllow)
                 }
                 if finding.canForbid {

@@ -30,7 +30,7 @@ struct MacNoticeBar: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(MacKitIdentifiers.notice)
                 Button(action: dismiss) { Text("notice.dismiss", bundle: .module) }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacKitIdentifiers.noticeDismiss)
             }
         }
