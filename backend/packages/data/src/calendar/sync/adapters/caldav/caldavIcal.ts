@@ -1,7 +1,8 @@
 // iCalendar objects of a CalDAV calendar to and from the sync's Event payload, with ical.js. A resource holds one UID:
 // the series (or single Event) and the overrides of its occurrences. Writing back edits only the properties whose
 // modelled value changed, so everything else in the resource (attendees, other alarms, X- properties, VTIMEZONE)
-// stays as the server sent it.
+// stays as the server sent it. A new override has all of that from the series, but none of its display alarms when the
+// series has an alert and the day has none.
 import ICAL from "ical.js";
 import { DateTime, IANAZone } from "luxon";
 import { ruleText } from "../../../icalRecurrenceRuleText.js";
@@ -809,7 +810,7 @@ export function updateResource(text: string, fields: RemoteEventFields): { text:
     if (component === undefined && parts.master !== null) {
       const series = readSeries(parts.master, parts);
       component = addOverride(parts, parts.master, series, fields.recurrenceId);
-      // A day without an alert has none of the series' display alarms: the next one would be read as its alert.
+      // When the alert of the series goes, its other display alarms go too: the next one would be read as the day's.
       if (fields.alertMinutes === null && series.alertMinutes !== null) {
         for (const alarm of component.getAllSubcomponents("valarm").filter(isDisplayAlarm)) {
           component.removeSubcomponent(alarm);

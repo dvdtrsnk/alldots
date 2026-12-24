@@ -1311,8 +1311,11 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
   as when the day is back or the series starts at another time. A new override is a copy of the series without its rule,
   extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an override replaces the
-  series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. A
-  cancelled override of that start is written on instead and is live again; a resource without the series gets a bare one.
+  series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. Where the
+  series has an alert and the day has none, the copy leaves out every `DISPLAY` alarm, as the next one would be read back
+  as the day's alert; where the series has none either, for example as its first one rings at a fixed time, all of them
+  stay. A cancelled override of that start is written on instead and is live again; a resource without the series gets a
+  bare one.
   `getEvent` marks a series whose resource also holds live overrides (`hasUnreadOverrides`, never stored): they share its
   ETag and the answer does not name them, so a push that stored that ETag would say that every day was read. It keeps the
   former one instead (*Write-back*). The password connect route verifies a body's `caldavUrl` by the same discovery

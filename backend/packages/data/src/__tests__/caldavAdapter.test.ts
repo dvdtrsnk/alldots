@@ -738,20 +738,30 @@ describe("CalDAV adapter against a fake server", () => {
     });
 
     it.each([
-      { what: "without an alert has none", alertMinutes: null, displays: 0 },
-      { what: "with the series' alert has both", alertMinutes: 15, displays: 2 },
-    ])("a new override $what of the series' display alarms", async (alert) => {
+      { what: "a day without the series' alert has none", first: "TRIGGER:-PT15M", alertMinutes: null, displays: 0 },
+      { what: "a day with the series' alert has both", first: "TRIGGER:-PT15M", alertMinutes: 15, displays: 2 },
+      {
+        what: "a day of a series whose first one rings at a fixed time has both",
+        first: "TRIGGER;VALUE=DATE-TIME:20261118T070000Z",
+        alertMinutes: null,
+        displays: 2,
+      },
+    ])("of the display alarms of a series, $what", async ({ first, alertMinutes, displays }) => {
       const second = ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Review", "TRIGGER:-PT2H", "END:VALARM"];
-      const { caldav, work, dayFields, writeNew } = await review([...REVIEW.slice(0, -1), ...second, "END:VEVENT"]);
+      const event = [...REVIEW.slice(0, -1), ...second, "END:VEVENT"];
+      const { caldav, work, dayFields, writeNew } = await review(
+        event.map((line) => (line === "TRIGGER:-PT15M" ? first : line)),
+      );
       const [seriesBefore] = vevents();
-      const fields = dayFields("2026-11-25", { name: "Retro", alertMinutes: alert.alertMinutes });
+      expect(seriesBefore).toContain(first);
+      const fields = dayFields("2026-11-25", { name: "Retro", alertMinutes });
 
       const written = await writeNew(fields);
 
       const [series, override] = vevents();
       expect(series).toEqual(seriesBefore);
       const actions = override?.filter((line) => line.startsWith("ACTION:")).sort();
-      expect(actions).toEqual(["ACTION:AUDIO", ...Array<string>(alert.displays).fill("ACTION:DISPLAY")]);
+      expect(actions).toEqual(["ACTION:AUDIO", ...Array<string>(displays).fill("ACTION:DISPLAY")]);
       expect((await caldav.getEvent(work, written, options()))?.fields).toEqual(fields);
     });
 
