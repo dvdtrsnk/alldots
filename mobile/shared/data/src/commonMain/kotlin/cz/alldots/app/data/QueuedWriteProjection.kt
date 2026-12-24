@@ -54,13 +54,15 @@ internal class PendingWrite(val route: QueuedRoute, val request: ApiRequest, val
 
 /**
  * What a projection needs besides the answer: the ids of the databases by key (from the kept `GET /api/schema`), the
- * device's day, the title of each related item a write names, and the item each queued create made up, by its id.
+ * device's day, the title of each related item a write names, the item each queued create made up, by its id, and the
+ * name of the tenant's zone (from the same schema), `null` when it is not kept.
  */
 internal class ProjectionContext(
     val databases: Map<String, String>,
     val today: CalendarDay,
     val titles: Map<String, String>,
     val created: Map<String, JsonObject>,
+    val timezone: String? = null,
 )
 
 /**
@@ -152,7 +154,8 @@ internal object QueuedWriteProjection {
                 when {
                     node.isItem(id) -> {
                         val derived = derived(change, node.text("databaseId") == tasks, context.today)
-                        val properties = (node.objectAt("properties") ?: emptyMap()) + change + derived
+                        val before = node.objectAt("properties") ?: JsonObject(emptyMap())
+                        val properties = before + change.storedOver(before, context.timezone) + derived
                         JsonObject(node + ("properties" to JsonObject(properties)))
                     }
                     node.isEntry(id) -> JsonObject(node + change.entryFields())
@@ -325,9 +328,9 @@ internal fun parseJsonObject(text: String?): JsonObject? = text?.let {
 
 /**
  * Applies the queue of an account to the answers its reads get ([QueuedWriteProjection]), gathering what that needs
- * from the store: the database ids of the kept `GET /api/schema`, the kept objects of the items the writes relate to,
- * the item each queued create made up, and [today]. The writes applied are the acknowledged ones the answer's request
- * went out before, then the ones still waiting, in the order they were made.
+ * from the store: the database ids and the zone of the kept `GET /api/schema`, the kept objects of the items the writes
+ * relate to, the item each queued create made up, and [today]. The writes applied are the acknowledged ones the
+ * answer's request went out before, then the ones still waiting, in the order they were made.
  */
 internal class QueuedViews(private val store: OfflineStore, private val today: () -> String) {
     /**
@@ -351,7 +354,8 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         val related = writes.flatMap(::relatedIds).distinct().mapNotNull { id ->
             store.answers.newestObject(account, id, read.space)?.let { id to it }
         }.toMap()
-        val databases = databases(account, read.space)
+        val schema = schema(account, read.space)
+        val databases = schema.databases()
         val created = writes.mapNotNull { write ->
             val made = write.newId?.takeIf { write.route == QueuedRoute.CREATE_ITEM } ?: return@mapNotNull null
             val item =
@@ -360,14 +364,18 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
             item?.let { made to if (isTask) it.withTaskDefaults() else it }
         }.toMap()
         val titles = related.mapNotNull { (id, kept) -> kept.titleOf()?.let { id to it } }.toMap()
-        val context = ProjectionContext(databases, day, titles, created)
+        val context = ProjectionContext(databases, day, titles, created, schema?.objectAt("tenant")?.text("timezone"))
         return QueuedWriteProjection.apply(read, answer, writes, context)
     }
 
-    /** The database ids of the kept `GET /api/schema`, by canonical key; none when it is not kept. */
-    private suspend fun databases(account: String, space: String?): Map<String, String> {
-        val schema = store.answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
-        val databases = schema?.let { parseJsonObject(it.body)?.get("databases") as? JsonArray } ?: emptyList()
+    /** The kept `GET /api/schema`, or `null` when it is not kept. */
+    private suspend fun schema(account: String, space: String?): JsonObject? =
+        store.answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
+            ?.let { parseJsonObject(it.body) }
+
+    /** The database ids of [this] schema, by canonical key; none without one. */
+    private fun JsonObject?.databases(): Map<String, String> {
+        val databases = this?.get("databases") as? JsonArray ?: emptyList()
         return databases.mapNotNull { element ->
             val database = element as? JsonObject
             val key = database?.text("key")

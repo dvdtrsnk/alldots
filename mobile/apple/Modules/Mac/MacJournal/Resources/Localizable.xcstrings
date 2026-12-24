@@ -614,13 +614,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Karta položky je potvrzená do prostoru. Nejdřív ji vrať do Inboxu, potom položku uprav."
+            "value" : "Karta položky je potvrzená do prostoru, takže položku nejde změnit. Uprav to, co z karty v prostoru vzniklo."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Its card is confirmed into a space. Return the card to the Inbox first, then change the item."
+            "value" : "Its card is confirmed into a space, so the item can't be changed. Change what the card made in the space instead."
           }
         }
       }

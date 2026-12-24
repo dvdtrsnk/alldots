@@ -150,8 +150,8 @@ internal object ItemDetailsChanges {
                 if (action.timed) ScheduleRules.withDefaultStart(current) else ScheduleRules.withTimeFrom(current, null)
             is ItemDetailsAction.SetEnded ->
                 if (action.ended) ScheduleRules.withDefaultEnd(current) else ScheduleRules.withTimeTo(current, null)
-            is ItemDetailsAction.SetTimeFrom -> ScheduleRules.withTimeFrom(current, action.time)
-            is ItemDetailsAction.SetTimeTo -> ScheduleRules.withTimeTo(current, action.time)
+            is ItemDetailsAction.SetTimeFrom -> withTimeFrom(item, action.time)
+            is ItemDetailsAction.SetTimeTo -> withTimeTo(item, action.time)
             is ItemDetailsAction.SetAllDay ->
                 ScheduleRules.withAllDay(current, action.allDay).takeIf { item.kind == ItemKind.EVENT }
             is ItemDetailsAction.SetStart ->
@@ -194,8 +194,19 @@ internal object ItemDetailsChanges {
         return ItemChange.SeriesEnd(date).takeIf { possible && (date == null || day == null || date >= day) }
     }
 
+    private fun withTimeFrom(item: WorkItem, time: String): Schedule = when (item.kind) {
+        ItemKind.EVENT -> EventSpanRules.withStartAlone(item.schedule, time)
+        ItemKind.TASK -> ScheduleRules.withTimeFrom(item.schedule, time)
+    }
+
+    private fun withTimeTo(item: WorkItem, time: String): Schedule = when (item.kind) {
+        ItemKind.EVENT -> EventSpanRules.withEndAlone(item.schedule, time)
+        ItemKind.TASK -> ScheduleRules.withTimeTo(item.schedule, time)
+    }
+
     /** An event always has a day, so only a task loses it. */
     private fun withDate(item: WorkItem, date: String?): Schedule? = when {
+        date != null && item.kind == ItemKind.EVENT -> EventSpanRules.withDayAlone(item.schedule, date)
         date != null -> ScheduleRules.withDate(item.schedule, date)
         item.kind == ItemKind.TASK -> ScheduleRules.withDate(item.schedule, null)
         else -> null
