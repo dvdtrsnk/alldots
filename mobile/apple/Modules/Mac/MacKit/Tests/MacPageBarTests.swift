@@ -80,9 +80,9 @@ final class MacPageBarTests: XCTestCase {
         let scale = CGFloat(picture.pixelsWide) / view.host.bounds.width
         let middle = MacMetrics.pageHeaderHeight / 2
         func isPainted(from top: CGFloat, to bottom: CGFloat) -> Bool {
-            (Int(top * scale)..<Int(bottom * scale)).contains { y in
-                (0..<picture.pixelsWide).contains { x in
-                    (picture.colorAt(x: x, y: y)?.usingColorSpace(.genericGray)?.whiteComponent ?? 1) < 0.99
+            (Int(top * scale)..<Int(bottom * scale)).contains { row in
+                (0..<picture.pixelsWide).contains { column in
+                    (picture.colorAt(x: column, y: row)?.usingColorSpace(.genericGray)?.whiteComponent ?? 1) < 0.99
                 }
             }
         }

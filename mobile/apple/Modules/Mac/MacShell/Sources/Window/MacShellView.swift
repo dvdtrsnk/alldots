@@ -4,8 +4,8 @@ import MacKit
 import SwiftUI
 
 /// The content of one window of a signed-in person: the page with the peek and the Semp panel beside it, and over them
-/// the sidebar and the tabs, which the pages scroll under. In a narrow window the peek and the panel float over the page
-/// instead of squeezing it.
+/// the sidebar and the tabs, which the pages scroll under. In a narrow window the peek and the panel float over the
+/// page instead of squeezing it.
 public struct MacShellView: View {
 
     // MARK: - Dependencies

@@ -2,27 +2,11 @@ import AppKit
 import CoreKit
 import MacKit
 @testable import MacShell
-import SwiftUI
 import XCTest
 
 /// The places of a window keep the views of their pages, whatever the window looks like meanwhile.
 @MainActor
-final class MacShellViewTests: XCTestCase {
-
-    private static let suite = "MacShellViewTests"
-    private let defaults = UserDefaults(suiteName: suite) ?? .standard
-    private let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 1500, height: 800),
-        styleMask: [.titled, .fullSizeContentView],
-        backing: .buffered, defer: false
-    )
-
-    override func setUp() async throws { defaults.removePersistentDomain(forName: Self.suite) }
-
-    override func tearDown() async throws {
-        window.contentView = nil
-        window.close()
-    }
+final class MacShellViewTests: MacShellViewTestCase {
 
     func testTheSempPanelKeepsItsDraftWhenTheWindowGetsNarrowAndWhenItIsClosed() async throws {
         let model = try await show()
@@ -206,61 +190,6 @@ final class MacShellViewTests: XCTestCase {
         try await wait { draft.currentEditor() != nil }
     }
 
-    // MARK: - Bars
-    func testAPageLiesUnderTheBarsAndIsToldWhereTheyAre() async throws {
-        let model = try await show()
-        model.open(.item(kind: .task, id: "page"), .current)
-        let page = try await field()
-        let sidebar = CGFloat(MacShellPreferences.sidebarDefault)
-        try await wait { freeArea(of: page) == CGRect(x: sidebar, y: 0, width: 1500 - sidebar, height: 758) }
-        XCTAssertEqual(place(of: page), CGRect(x: 0, y: 0, width: 1500, height: 800))
-    }
-
-    func testAPageHasTheWholeWidthWhileTheSidebarIsHidden() async throws {
-        MacShellPreferences(defaults: defaults).isSidebarHidden = true
-        let model = try await show()
-        model.open(.item(kind: .task, id: "page"), .current)
-        let page = try await field()
-        try await wait { freeArea(of: page) == CGRect(x: 0, y: 0, width: 1500, height: 758) }
-    }
-
-    func testThePeekHasTheStripOverItAndNoSidebar() async throws {
-        let model = try await show()
-        model.open(.item(kind: .task, id: "peek"), .peek)
-        let peek = try await field()
-        let width = CGFloat(MacShellPreferences.peekDefault)
-        try await wait { freeArea(of: peek) == CGRect(x: 1500 - width, y: 0, width: width, height: 758) }
-        XCTAssertEqual(place(of: peek), CGRect(x: 1500 - width, y: 0, width: width, height: 800))
-    }
-
-    func testTheEmptyPartsOfTheStripAndOfTheSidebarTakeTheirClicksFromThePage() async throws {
-        let model = try await show()
-        model.open(.item(kind: .task, id: "page"), .current)
-        let page = try await field()
-        let place = try XCTUnwrap(pagesView(around: page))
-        let frame = try XCTUnwrap(window.contentView?.superview)
-        for point in [NSPoint(x: 1300, y: 780), NSPoint(x: 100, y: 780), NSPoint(x: 4, y: 400)] {
-            let hit = try XCTUnwrap(frame.hitTest(point))
-            XCTAssertFalse(hit.isDescendant(of: place), "\(point) hits \(hit)")
-        }
-        XCTAssertTrue(try XCTUnwrap(frame.hitTest(NSPoint(x: 900, y: 400))).isDescendant(of: place))
-    }
-
-    /// The part of the page of `field` that no bar covers, in the window from its bottom leading corner. The field is as
-    /// wide as that part and in the middle of its height.
-    private func freeArea(of field: NSView) -> CGRect {
-        let frame = rect(of: field)
-        return CGRect(x: frame.minX, y: 0, width: frame.width, height: frame.midY * 2)
-    }
-
-    private func rect(of view: NSView) -> CGRect { view.convert(view.bounds, to: nil) }
-
-    private func place(of view: NSView) -> CGRect? { pagesView(around: view).map(rect) }
-
-    private func pagesView(around view: NSView) -> MacPagesView? {
-        sequence(first: view, next: \.superview).lazy.compactMap { $0 as? MacPagesView }.first
-    }
-
     private var probe: MacDraftProbe.ProbeView? {
         views(in: window).lazy.compactMap { $0 as? MacDraftProbe.ProbeView }.first
     }
@@ -270,70 +199,5 @@ final class MacShellViewTests: XCTestCase {
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
             context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code
         ))
-    }
-
-    // MARK: - Showing
-    /// Pages with a field to write in, for Semp and for a task.
-    private enum FieldPages: MacAreaPages {
-
-        static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
-            switch destination {
-            case .semp, .item: AnyView(FieldPage())
-            default: nil
-            }
-        }
-    }
-
-    private struct FieldPage: NSViewRepresentable {
-
-        func makeNSView(context: Context) -> NSTextField { NSTextField() }
-
-        func updateNSView(_ view: NSTextField, context: Context) {}
-    }
-
-    private func show(_ script: (ScriptedScreenModelFactory) -> Void = { _ in }) async throws -> MacWindowModel {
-        let models = ScriptedScreenModelFactory()
-        script(models)
-        let shell = MacShellModel(
-            pages: MacPageFactory(models: models, areas: [FieldPages.self]),
-            preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
-        )
-        let model = MacWindowModel(shell: shell, destination: .inbox)
-        window.isReleasedWhenClosed = false
-        let controller = NSHostingController(rootView: MacShellView(window: model, shell: shell))
-        controller.sizingOptions = []
-        window.contentViewController = controller
-        window.setContentSize(NSSize(width: 1500, height: 800))
-        window.orderFrontRegardless()
-        try await settle()
-        return model
-    }
-
-    private var fields: [NSTextField] {
-        views(in: window).compactMap { $0 as? NSTextField }.filter(\.isEditable)
-    }
-
-    /// Every view of the window, the last ones of each view first.
-    private func views(in window: NSWindow?) -> [NSView] {
-        var waiting = window?.contentView.map { [$0] } ?? []
-        var found: [NSView] = []
-        while let view = waiting.popLast() {
-            found.append(view)
-            waiting += view.subviews
-        }
-        return found
-    }
-
-    @discardableResult
-    private func field() async throws -> NSTextField {
-        try await wait { !fields.isEmpty }
-        return try XCTUnwrap(fields.first)
-    }
-
-    private func settle() async throws { try await Task.sleep(for: .milliseconds(150)) }
-
-    private func wait(_ holds: () -> Bool) async throws {
-        for _ in 0..<300 where !holds() { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(holds())
     }
 }
