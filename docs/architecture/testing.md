@@ -218,7 +218,7 @@ isolation case.
   completeness check asks for the roles of a new personal route that names a space, so whoever adds one adds the case.
 - `tenantIsolationRealtime.test.ts` shows that a write in a space reaches the sockets of its members, a member's own
   values only that member's, and nobody else's; that only members open its docs and a viewer's updates are not stored;
-  and that both end with the membership and the space, on an open socket too.
+  that both end with the membership, on an open socket too, and that the space's frames end with the space.
   `tenantIsolationJobs.test.ts` runs the search, value link and
   heartbeat-action jobs of a space against the space's own rows, with the owner's personal tenant, another space and
   tenant zero as bystanders. It runs the pairing, reply and merge proposal jobs of the calendars with real work, a copy
