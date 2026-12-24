@@ -39,6 +39,7 @@ import { seedSystem } from "../seed/seedSystem.js";
 import { getProfileAccountSummary } from "../tenancy/profileAccountSummary.js";
 import { calendarResource, movedDay, syncedCalDavSeries, WEEKLY } from "../testSupport/calDavSeries.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 const USER_WRITER = { writerKind: "user" } as const;
@@ -568,18 +569,22 @@ describe("calendar sync of internet accounts", () => {
     expect((await remoteState()).events.map((row) => row.remote_id)).not.toContain("lunch");
   });
 
-  it("a full fetch trashes a stored Event of the window it does not list and the provider no longer has", async () => {
-    const fake = provider();
-    const accountId = await enableAndSync(fake);
-    const lunch = await itemByRemoteId("lunch");
-    // Forgetting the cursor makes the next fetch a full one; the provider lost the lunch meanwhile.
-    await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE remote_id = 'work'");
-    fake.deleteEvent("work", "lunch");
+  describe("with the stored Events inside the sync window", () => {
+    pinServerDay("2026-12-01");
 
-    const result = await runPass(accountId, fake);
+    it("a full fetch trashes a stored Event of the window it does not list and the provider no longer has", async () => {
+      const fake = provider();
+      const accountId = await enableAndSync(fake);
+      const lunch = await itemByRemoteId("lunch");
+      // Forgetting the cursor makes the next fetch a full one; the provider lost the lunch meanwhile.
+      await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE remote_id = 'work'");
+      fake.deleteEvent("work", "lunch");
 
-    expect(result).toMatchObject({ kind: "applied", cancelled: [{ eventItemId: lunch.id }] });
-    expect((await itemByRemoteId("standup")).deleted).toBe(false);
+      const result = await runPass(accountId, fake);
+
+      expect(result).toMatchObject({ kind: "applied", cancelled: [{ eventItemId: lunch.id }] });
+      expect((await itemByRemoteId("standup")).deleted).toBe(false);
+    });
   });
 
   it("a calendar the provider stops listing is cleaned up with its Events", async () => {
