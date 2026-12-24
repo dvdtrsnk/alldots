@@ -21,7 +21,7 @@ export interface SpaceEventBinding {
   calendarItemId: string;
   writable: boolean;
   privateDetails: boolean;
-  /** Made by an accepted merge proposal: the copy is another event than the space Event. */
+  /** Made by an accepted merge proposal, for a copy that was another event than the space Event; it never changes. */
   merged: boolean;
 }
 

@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import { runAsSystem } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
+import { getSourceOfTruthBinding, lockSourceRows, moveSourceToOwnCopy } from "../calendar/calendarBindingStore.js";
 import { googleRemoteEvent } from "../calendar/sync/adapters/google/googleCalendarMapping.js";
 import { withTransaction } from "../db/pool.js";
 import { setMembershipRole } from "../tenancy/membershipsStore.js";
@@ -616,6 +617,20 @@ describe("the member's own copy that takes over from the event they shared", () 
           ...(privateDetails ? LATER : OWN),
         });
       },
+    );
+  });
+
+  it("goes on with the private details it stored when the source moves to a merged copy", async () => {
+    const { world, seriesId } = await mergedCopy();
+    await runAsSystem("test", () =>
+      withTransaction(pool, async (client) => {
+        await lockSourceRows(client, world.space, [seriesId]);
+        const source = await getSourceOfTruthBinding(client, world.space, seriesId);
+        if (source === null) throw new Error("The series has no source");
+        const successor = await moveSourceToOwnCopy(client, world.space, seriesId, source);
+        expect(successor).toMatchObject({ merged: true, privateDetails: true });
+        expect(successor).toEqual(await getSourceOfTruthBinding(client, world.space, seriesId));
+      }),
     );
   });
 

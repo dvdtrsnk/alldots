@@ -505,8 +505,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 - `space_event_bindings` (global) holds a row per member's calendar copy that follows a space Event (the series master
   for a series): `id`, the member (`user_id`), their calendar (`calendar_item_id`, an item of their personal tenant,
   with no key), `role`, `writable` (the calendar is not read-only), `private_details`, `merged` (an accepted
-  merge proposal made the binding, so its copy is another event than the space Event; it does not change while the
-  binding lives), `state` `active` or `ended`. An Event may have several bindings; at most one active binding exists per
+  merge proposal made the binding, for a copy with another UID; it does not change while the binding lives, also when an
+  event with the Event's UID takes the place of that copy, *Pairing at the sync*), `state` `active` or `ended`. An Event may have several bindings; at most one active binding exists per
   Event, member and calendar, and at most one active `sourceOfTruth` per Event. The attach makes the
   `sourceOfTruth` binding, and only it is written to the provider (*Writing a bound Event through*); the guard, the push and `GET` of the binding's switch read the Event's
   active `sourceOfTruth` binding.
