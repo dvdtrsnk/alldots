@@ -17,8 +17,9 @@
 // (`applyBoundChangeInSpace`) and the member is notified in their personal tenant of what was lost. A merge the Event
 // rules refuse ends the push as `failed` with nothing written. Trashing the bound Event deletes the remote event; when
 // that push is settled, whatever its outcome, every binding of the Event ends with it. The trash of an exception first
-// keeps the member's own description, link and alert of the day with the state of the series, for the restore of the
-// day, whose new exception takes them; they never reach the space. An occurrence item the provider
+// keeps its description, link and alert with the state of the series, for the new exception that a restore of the day
+// makes: it takes the alert from there, and with private details the other two. Nothing is written from them to the
+// space. An occurrence item the provider
 // holds no override for has no remote state: `boundEventDayPush.ts` compares it with its series and writes the day.
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
@@ -468,7 +469,8 @@ async function markHeldDay(context: PushContext, recurrenceId: string | null): P
 
 /**
  * The restore ends on what the provider has of the day, its exception or the series' own occurrence, so what a trash
- * kept of it is of no use from here on. Before the push is settled, so that a stop in between leaves nothing kept.
+ * kept of it is of no use from here on. A push that has a state to settle does this before, so that its repeat after a
+ * stop does it too.
  */
 async function forgetRestoredDay(context: PushContext, plan: Extract<Executable, { kind: "update" }>): Promise<void> {
   const day = boundDayOf(context.target.item.properties);
@@ -601,6 +603,7 @@ async function keepDay(
   const values = current?.fields ?? baseFieldsOf(snapshotFields(state.baseSnapshot));
   await storeInMemberTenant(context, plan, async (client) => {
     const series = await seriesOfException(client, context, state);
+    // Without a state of the series the binding ended, and no restore reaches the provider any more.
     if (series !== null) await keepBoundSeriesDay(client, series, day, values, { onlyIfMissing: current === null });
   });
 }

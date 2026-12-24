@@ -1133,8 +1133,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `conflict`. When the provider has no such exception any more, the values of the stored snapshot are kept, unless the
     day is kept already, and nothing is deleted. Only for a state without an ETag the deletion is sent all the same,
     because the series can have the day again. Nothing is kept when the state or the version read hides its
-    details. The kept values are read by the push of a restore only and go to that member's provider alone: no row of
-    the space, notification or log has them.
+    details. The kept values are read by the push of a restore only and go to that member's provider alone: nothing is
+    written from them to the space, a notification or a log.
   - A restore of the Event before its trash is settled keeps the bindings; when the remote event was deleted by then, the
     source's binding stays without one, and nothing is sent for it, until a pairing job for the Event ends it. The
     restore of a series master or single Event that has or had a `sourceOfTruth` binding queues that job
@@ -1164,10 +1164,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       stored yet, a pass brings the exception first and takes it for the same item.
     - A trashed item becomes an exception date of the series, sent with the fields of the snapshot, so a waiting change
       of the series keeps its own push. The day is added to the `exceptionDates` of the space series and then to the
-      snapshot, so neither a pass nor a push of the series gives it back. A kept day is forgotten after that write: it
-      was of an exception the day no longer had. When the provider's series excludes the day already, nothing is sent
-      and the kept day stays.
-      A push that read the series before that is run again.
+      snapshot, so neither a pass nor a push of the series gives it back.
+      A push that read the series before that is run again. A kept day is forgotten after that write: it was of an
+      exception the day no longer had. When the provider's series excludes the day already, nothing is sent and the kept
+      day stays.
     - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
       change is told as lost with the series' version.
     - A write the provider refuses because its series, or that day of it, changed there, and one whose read shows

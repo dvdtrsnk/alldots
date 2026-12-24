@@ -1037,7 +1037,7 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_push_state TO alld
 -- to (the series master, or the occurrence item of an exception). Written by the calendar binding and read by the
 -- calendar sync, which creates no Event for a remote id held here. `kept_days`, on the state of a series: by the original
 -- day (`YYYY-MM-DD`), the `description`, `url` and `alertMinutes` of an exception that a trash in the space deleted at
--- the provider, for the restore of the day. They are the member's own and never reach the space.
+-- the provider, for the restore of the day. Nothing is written from them to the space.
 CREATE TABLE public.bound_event_remote_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     calendar_item_id uuid NOT NULL,

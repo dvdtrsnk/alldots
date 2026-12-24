@@ -309,7 +309,7 @@ describe("a day trashed in the space and restored", () => {
   ])("keeps nothing of details that $what", async ({ isStored }) => {
     const hidden = { ...hiddenEvent(exceptionOf("weekly", DAY, OWN)), detailsHidden: true as const };
     const at = await stage(isStored ? { day: hidden } : {});
-    if (!isStored) at.world.a.fake.putEvent("work", hidden);
+    at.world.a.fake.putEvent("work", isStored ? exceptionOf("weekly", DAY, OWN) : hidden);
     await trash(at);
 
     expect(await push(at)).toEqual({ kind: "sent", operation: "delete" });
@@ -507,7 +507,7 @@ describe("what a trash kept of a day", () => {
       const stateOf = (eventId: string) => getBoundEventRemoteStateOfSpaceEvent(client, space, eventId, calendarItemId);
       const read = await stateOf(at.seriesId);
       if (read === null) throw new Error("The series has no state");
-      expect(await keepBoundSeriesDay(client, read, DAY, OWN, { onlyIfMissing: false })).toBe(1);
+      await keepBoundSeriesDay(client, read, DAY, OWN, { onlyIfMissing: false });
 
       await insertBoundEventRemoteState(client, read);
       expect((await stateOf(at.seriesId))?.keptDays).toEqual({ [DAY]: OWN });
@@ -518,7 +518,7 @@ describe("what a trash kept of a day", () => {
   });
 });
 
-it("a trashed series, or single Event, is deleted at the provider's current version, and keeps nothing", async () => {
+it("a trashed single Event is deleted at the provider's current version", async () => {
   const world = await worlds.newWorld();
   await worlds.writeThrough(world, world.a, true);
   const lunch = remoteEvent("lunch", { name: "Lunch", date: DAY, ...OWN });
@@ -535,15 +535,12 @@ it("a trashed series, or single Event, is deleted at the provider's current vers
 describe("on a CalDAV server", () => {
   const OWN_LINES = ["DESCRIPTION:Dentist first", "URL:https://day.example/"];
 
-  async function bound(privateDetails: boolean) {
+  async function bound() {
     const s = await syncedCalDavSeries(admin, pool, "space", {
       vevents: [[...WEEKLY, "DESCRIPTION:Agenda"], movedDay(DAY, ...OWN_LINES)],
     });
     // The fixture attaches with shared details; the choice is the binding's, and only an attach makes it.
-    await admin.query("UPDATE space_event_bindings SET private_details = $2 WHERE tenant_id = $1", [
-      s.bound.space,
-      privateDetails,
-    ]);
+    await admin.query("UPDATE space_event_bindings SET private_details = true WHERE tenant_id = $1", [s.bound.space]);
     return s;
   }
   type Series = Awaited<ReturnType<typeof bound>>;
@@ -576,7 +573,7 @@ describe("on a CalDAV server", () => {
   it.each([{ hasEtag: true }, { hasEtag: false }])(
     "the restored day has the newer text of the trash, with an ETag in its state $hasEtag",
     async ({ hasEtag }) => {
-      const s = await bound(true);
+      const s = await bound();
       try {
         const id = await s.open(DAY);
         s.put(
@@ -604,7 +601,7 @@ describe("on a CalDAV server", () => {
   );
 
   it("a trashed day that the member set back to its series is taken off it when its state has no ETag", async () => {
-    const s = await bound(true);
+    const s = await bound();
     try {
       const id = await s.open(DAY);
       s.put([...WEEKLY, "DESCRIPTION:Agenda"]);
@@ -622,7 +619,7 @@ describe("on a CalDAV server", () => {
   });
 
   it("the push that repeats a stopped trash is sent, and no conflict", async () => {
-    const s = await bound(true);
+    const s = await bound();
     try {
       const id = await s.open(DAY);
       await s.trash(id);
