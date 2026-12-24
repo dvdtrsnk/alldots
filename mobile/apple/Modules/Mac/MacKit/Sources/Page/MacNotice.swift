@@ -15,7 +15,7 @@ extension View {
     }
 }
 
-private struct MacNoticeBar: View {
+struct MacNoticeBar: View {
 
     // MARK: - Dependencies
     let text: String
@@ -23,24 +23,17 @@ private struct MacNoticeBar: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
-            Text(verbatim: text)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier(MacKitIdentifiers.notice)
-            Button(action: dismiss) { Text("notice.dismiss", bundle: .module) }
-                .buttonStyle(.macQuiet)
-                .accessibilityIdentifier(MacKitIdentifiers.noticeDismiss)
+        MacFloatingBar {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
+                Text(verbatim: text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(MacKitIdentifiers.notice)
+                Button(action: dismiss) { Text("notice.dismiss", bundle: .module) }
+                    .macButton(.quiet)
+                    .accessibilityIdentifier(MacKitIdentifiers.noticeDismiss)
+            }
         }
-        .font(MacTypography.body)
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium).strokeBorder(MacColors.separator, lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
         .frame(maxWidth: 520)
     }
 }

@@ -17,7 +17,7 @@ final class TypingBeforeTheEndTests: XCTestCase {
     // MARK: - Tests
     func testATypedTitleIsSaved() async throws {
         var edits: [ItemAction.Edit] = []
-        try await type("New", in: ItemTitleField(title: "Old", size: 20) { edits.append($0) })
+        try await type("New", in: ItemTitleField(title: "Old", isNarrow: false) { edits.append($0) })
         let ends = await MacPageWork.shared.finish()
         XCTAssertTrue(ends)
         XCTAssertEqual(edits.first, .rename("New"))

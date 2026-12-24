@@ -1,6 +1,7 @@
 import AppKit
 import CoreKit
 import DesignSystem
+import MacKit
 
 /// Where dragged blocks would go: before the row `target`, `indent` levels deep.
 struct NoteDrop: Equatable {
@@ -77,7 +78,7 @@ extension NoteEditor {
             let size = (level == 2 ? 5 : 5.5) * style.scale
             let center = left + width / 2 - 3 * style.scale
             let rect = NSRect(x: center - size / 2, y: middle - size / 2, width: size, height: size)
-            NSColor.labelColor.set()
+            MacColors.text.set()
             switch level {
             case 0: NSBezierPath(ovalIn: rect).fill()
             case 1:
@@ -88,7 +89,7 @@ extension NoteEditor {
             }
         case .number(let label):
             let text = NSAttributedString(
-                string: label, attributes: [.font: style.markerFont, .foregroundColor: NSColor.labelColor]
+                string: label, attributes: [.font: style.markerFont, .foregroundColor: MacColors.text]
             )
             let size = text.size()
             text.draw(with: NSRect(x: left + width - size.width - 7 * style.scale, y: baseline, width: 0, height: 0))

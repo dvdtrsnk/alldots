@@ -25,6 +25,7 @@ struct MailComposePage: View {
             .frame(maxWidth: 860)
             .frame(maxWidth: .infinity)
             .background(MacColors.page)
+            .macKeepsClearOfBars()
             .macPage(title: title)
     }
 }

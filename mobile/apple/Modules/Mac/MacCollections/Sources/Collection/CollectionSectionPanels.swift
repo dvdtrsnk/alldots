@@ -1,4 +1,5 @@
 import CoreKit
+import MacKit
 import SwiftUI
 
 /// The panels a heading of the page shows under itself.
@@ -21,7 +22,7 @@ extension View {
         page: CollectionPageActions
     ) -> some View {
         self
-            .popover(isPresented: panels.isShown(\.adding, section.id), arrowEdge: .bottom) {
+            .macPopover(isPresented: panels.isShown(\.adding, section.id), width: NewItemPanel.width) {
                 let place = CollectionPageActions.CreationPlace.section(
                     id: section.id,
                     choice: section.kind == .option ? section.key : nil
@@ -36,7 +37,7 @@ extension View {
                     page.create(name, place)
                 }
             }
-            .popover(isPresented: panels.isShown(\.editing, section.id), arrowEdge: .bottom) {
+            .macPopover(isPresented: panels.isShown(\.editing, section.id), width: 318) {
                 AreaEditor(section: section, send: page.send) { panels.wrappedValue.editing = nil }
             }
     }

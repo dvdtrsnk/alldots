@@ -64,8 +64,7 @@ private extension MacStartPage {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .frame(height: 42)
-            .background(MacColors.floating, in: .rect(cornerRadius: 10))
-            .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(MacColors.separator) }
+            .macCard(radius: 21)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -84,8 +83,10 @@ private extension MacStartPage {
                     .font(MacTypography.body)
                     .padding(.horizontal, 10)
                     .frame(height: 34)
-                    .macRow(radius: 8)
-                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(MacColors.separator) }
+                    .macRow()
+                    .overlay {
+                        RoundedRectangle(cornerRadius: MacMetrics.Radius.row).strokeBorder(MacColors.separator)
+                    }
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(MacShellIdentifiers.startCreatePrefix + creation.id)

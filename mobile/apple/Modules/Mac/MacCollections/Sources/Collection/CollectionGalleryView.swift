@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -33,8 +32,10 @@ struct CollectionGalleryView: View {
                 .padding(.horizontal, CollectionMetrics.margin)
                 .padding(.top, 6)
                 .padding(.bottom, 60)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .macEdgeOnceScrolled()
             .onChange(of: cursor.cell) { _, cell in if let cell { proxy.scrollTo(cell.row) } }
         }
         .onMacKeyDown { press in key(press, rows: rows) }
@@ -144,12 +145,9 @@ private extension GalleryTile {
     var cover: some View {
         VStack(alignment: .leading, spacing: 7) {
             ItemPictureView(picture: picture) { MediaCover(title: row.title, subtitle: subtitle) }
-                .clipShape(.rect(cornerRadius: 8, style: .continuous))
-                .shadow(color: .black.opacity(0.16), radius: 6, y: 4)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Theme.Colors.appAccent, lineWidth: isCurrent ? 2.5 : 0)
-                }
+                .clipShape(.rect(cornerRadius: MacMetrics.Radius.row))
+                .macCard(radius: MacMetrics.Radius.row)
+                .keyboardRing(isShown: isCurrent, radius: MacMetrics.Radius.row)
                 .offset(y: isHovering ? -2 : 0)
                 .animation(MacMetrics.animation, value: isHovering)
             VStack(alignment: .leading, spacing: 2) {
@@ -193,18 +191,10 @@ private extension GalleryTile {
             .padding(12)
         }
         .frame(maxWidth: .infinity, minHeight: 124, alignment: .topLeading)
-        .background(
-            Color.primary.opacity(isHovering ? 0.055 : 0.03),
-            in: .rect(cornerRadius: MacMetrics.Radius.medium)
-        )
         .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium).strokeBorder(
-                isCurrent ? Theme.Colors.appAccent : Color.primary.opacity(0.07),
-                lineWidth: isCurrent ? 2 : 1
-            )
-        }
-        .contentShape(.rect)
+        .macRow(radius: MacMetrics.Radius.medium)
+        .macCard()
+        .keyboardRing(isShown: isCurrent, radius: MacMetrics.Radius.medium)
     }
 
     var subtitle: String? {

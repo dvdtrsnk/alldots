@@ -98,7 +98,7 @@ private extension SempStatusPage {
                 .background(color.opacity(0.14), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(healthy ? "semp.status.hero.ok" : "semp.status.hero.issues", bundle: .module)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(MacTypography.sectionTitle)
                 heroDetail(healthy: healthy)
                     .font(MacTypography.body)
                     .foregroundStyle(.secondary)
@@ -160,7 +160,7 @@ private extension SempStatusPage {
                 }
                 .font(MacTypography.groupHeader)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .padding(.leading, -4)
             .accessibilityIdentifier(MacSempIdentifiers.resolved)
             if state.historyOpen, !state.resolved.isEmpty {
@@ -243,13 +243,13 @@ private struct SempIssueRow: View {
                         }
                     }
                 }
-                .buttonStyle(.sempOutline)
+                .macButton(.second())
                 .disabled(issue.busy)
                 .accessibilityIdentifier(MacSempIdentifiers.issueFix)
             }
             if let link = issue.link {
                 Button { send(.open(issueId: issue.id)) } label: { linkLabel(link) }
-                    .buttonStyle(.sempOutline)
+                    .macButton(.second())
                     .accessibilityIdentifier(MacSempIdentifiers.issueLink)
             }
         }

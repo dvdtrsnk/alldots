@@ -106,7 +106,7 @@ struct InboxTimeForm: View {
             .accessibilityIdentifier(MacInboxIdentifiers.picker + ".time")
             Spacer()
             Button { onSave(ClockTime.string(from: time)) } label: { Text("inbox.save", bundle: .module) }
-                .buttonStyle(.macPrimary)
+                .macButton(.primary)
                 .keyboardShortcut(.defaultAction)
                 .accessibilityIdentifier(MacInboxIdentifiers.picker + ".time.save")
         }

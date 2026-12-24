@@ -1,4 +1,5 @@
 import DesignSystem
+import MacKit
 import SwiftUI
 
 /// A small label capsule: the account, the sender's relationship and project, or Semp's draft.
@@ -21,12 +22,10 @@ struct MailTag: View {
     var body: some View {
         HStack(spacing: 3) {
             if let symbol { Image(systemName: symbol).font(.system(size: 8, weight: .semibold)) }
-            Text(verbatim: text).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+            Text(verbatim: text)
         }
         .foregroundStyle(foreground)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 1.5)
-        .background(background, in: .capsule)
+        .macChip(tint: tint)
         .help(text)
     }
 
@@ -34,15 +33,15 @@ struct MailTag: View {
         switch style {
         case .neutral: AnyShapeStyle(Theme.Colors.secondaryText)
         case .person: AnyShapeStyle(Color(light: 0x0F6B76, dark: 0x6FD3DE))
-        case .draft: AnyShapeStyle(.background)
+        case .draft: AnyShapeStyle(Theme.Colors.appAccent)
         }
     }
 
-    private var background: Color {
+    private var tint: Color? {
         switch style {
-        case .neutral: Color.secondary.opacity(0.13)
-        case .person: Color.teal.opacity(0.14)
-        case .draft: Theme.Colors.brand.opacity(0.85)
+        case .neutral: nil
+        case .person: .teal
+        case .draft: Theme.Colors.appAccent
         }
     }
 }

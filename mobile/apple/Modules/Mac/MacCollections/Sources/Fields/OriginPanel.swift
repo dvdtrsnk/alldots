@@ -73,7 +73,7 @@ struct OriginPanel: View {
             case .derived: EmptyView()
             }
         }
-        .controlSize(.small)
+        .macButton(.second())
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

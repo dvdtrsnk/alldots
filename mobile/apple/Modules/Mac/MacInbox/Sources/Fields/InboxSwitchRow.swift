@@ -45,7 +45,7 @@ private extension InboxSwitchRow {
     /// The segments, or a menu where they do not fit beside the label.
     var segments: some View {
         ViewThatFits(in: .horizontal) {
-            values(namesNothing: false).pickerStyle(.segmented)
+            values(namesNothing: false).macSegments(.regular)
             // A menu without a value would be blank.
             values(namesNothing: !field.options.contains(where: \.selected)).pickerStyle(.menu)
         }
@@ -80,7 +80,12 @@ private extension InboxSwitchRow {
                         .frame(width: 18, height: 18)
                         .padding(3)
                         .overlay {
-                            if option.selected { Circle().strokeBorder(Color.primary.opacity(0.7), lineWidth: 1.5) }
+                            if option.selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .accessibilityHidden(true)
+                            }
                         }
                         .contentShape(.circle)
                 }

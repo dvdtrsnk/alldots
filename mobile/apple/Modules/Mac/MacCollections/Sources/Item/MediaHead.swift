@@ -19,10 +19,10 @@ struct MediaHead: View {
             ItemPictureView(picture: HeldPicture(itemId: header.itemId, picture: state.picture)) {
                 MediaCover(title: header.title, subtitle: meta.first, width: isNarrow ? 104 : 148)
             }
-            .clipShape(.rect(cornerRadius: 8, style: .continuous))
-            .shadow(color: .black.opacity(0.16), radius: 6, y: 4)
+            .clipShape(.rect(cornerRadius: MacMetrics.Radius.row))
+            .macCard(radius: MacMetrics.Radius.row)
             VStack(alignment: .leading, spacing: 10) {
-                ItemTitleField(title: header.title, size: isNarrow ? 20 : 26, commit: commit)
+                ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
                 if !meta.isEmpty {
                     Text(verbatim: meta.joined(separator: " · ")).font(MacTypography.body).foregroundStyle(.secondary)
                 }
@@ -42,7 +42,19 @@ private extension MediaHead {
 
     func field(_ key: String) -> FieldView? { state.fields.first { $0.propertyKey == key } }
 
+    /// The states as segments, or a menu where they do not fit beside the cover.
     func statusPicker(_ status: FieldView) -> some View {
+        ViewThatFits(in: .horizontal) {
+            if !isNarrow { statuses(status).macSegments() }
+            statuses(status).macSegments(.regular)
+            statuses(status).macSegments(.small)
+            statuses(status).pickerStyle(.menu).labelsHidden().fixedSize()
+        }
+        .disabled(!status.editable)
+        .accessibilityIdentifier(MacCollectionsIdentifiers.mediaStatus)
+    }
+
+    func statuses(_ status: FieldView) -> some View {
         Picker(selection: Binding(
             get: { status.firstChoice?.key },
             set: { (key: String?) in
@@ -51,11 +63,6 @@ private extension MediaHead {
         )) {
             ForEach(status.options, id: \.key) { Text(verbatim: $0.label).tag(String?.some($0.key)) }
         } label: { Text(verbatim: status.name) }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-            .disabled(!status.editable)
-            .accessibilityIdentifier(MacCollectionsIdentifiers.mediaStatus)
     }
 
     func stars(_ rating: FieldView) -> some View {

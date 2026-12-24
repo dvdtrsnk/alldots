@@ -8,6 +8,9 @@ struct SettingsForm<Content: View>: View {
     // MARK: - Dependencies
     @ViewBuilder let content: Content
 
+    // MARK: - State
+    @State private var available: CGFloat = 0
+
     static var width: CGFloat { 680 }
 
     // MARK: - Body
@@ -15,8 +18,12 @@ struct SettingsForm<Content: View>: View {
         Form { content }
             .formStyle(.grouped)
             .scrollContentBackground(.hidden)
-            .frame(maxWidth: Self.width)
-            .frame(maxWidth: .infinity)
+            .macEdgeOnceScrolled()
+            // The form's own margin of 20 leaves more room than the header needs under it.
+            .contentMargins(.top, -MacMetrics.Spacing.small, for: .scrollContent)
+            // The rows keep their column, and the form scrolls at the edge of the window and under its whole header.
+            .contentMargins(.horizontal, max((available - Self.width) / 2, 0), for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
     }
 }
 

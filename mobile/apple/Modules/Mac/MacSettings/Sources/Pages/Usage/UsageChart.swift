@@ -27,12 +27,6 @@ struct UsageChart: View {
                     .foregroundStyle(Theme.Colors.appAccent.opacity(shown == nil || shown == index ? 1 : 0.35))
                     .accessibilityLabel(Text(verbatim: UsageFormat.label(of: point.key)))
                     .accessibilityValue(Text(verbatim: AccountFormat.usd(point.costUsd)))
-                    .annotation(
-                        position: .top, spacing: 5,
-                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
-                    ) {
-                        if shown == index { tip(point) }
-                    }
             }
             if let cap = Self.shownCap(dailyCap, points: points) {
                 RuleMark(y: .value("usd", cap))
@@ -40,12 +34,22 @@ struct UsageChart: View {
                     .foregroundStyle(.secondary)
                     .annotation(position: .top, alignment: .trailing, spacing: 2) {
                         Text(verbatim: SettingsWords.text("usage.dailyLimit", AccountFormat.usd(cap)))
-                            .font(.system(size: 10.5))
+                            .font(MacTypography.caption)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 4)
                             // The bars go on behind the words.
                             .background(MacColors.page.opacity(0.85), in: .rect(cornerRadius: 3))
                     }
+            }
+            if let shown, points.indices.contains(shown) {
+                // A mark of its own after all the others: a mark covers the annotations of those before it.
+                PointMark(x: .value("day", points[shown].key), y: .value("usd", points[shown].costUsd))
+                    .symbolSize(0)
+                    .accessibilityHidden(true)
+                    .annotation(
+                        position: .top, spacing: 5,
+                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                    ) { tip(points[shown]) }
             }
         }
         .chartYScale(domain: 0...Self.top(points: points, cap: Self.shownCap(dailyCap, points: points)))
@@ -88,12 +92,11 @@ struct UsageChart: View {
     private func tip(_ point: UsagePointItem) -> some View {
         VStack(spacing: 0) {
             Text(verbatim: AccountFormat.usd(point.costUsd)).font(MacTypography.bodyStrong.monospacedDigit())
-            Text(verbatim: UsageFormat.label(of: point.key)).font(.system(size: 10.5)).foregroundStyle(.secondary)
+            Text(verbatim: UsageFormat.label(of: point.key)).font(MacTypography.caption).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.small))
-        .shadow(color: .black.opacity(0.16), radius: 5, y: 1)
+        .macCard(radius: MacMetrics.Radius.small)
     }
 
     private func index(at place: CGPoint, _ proxy: ChartProxy, _ geometry: GeometryProxy) -> Int? {

@@ -20,7 +20,7 @@ struct SempApprovalCard<Details: View>: View {
         VStack(alignment: .leading, spacing: 8) {
             header
             VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: item.title).font(.system(size: 14, weight: .semibold))
+                Text(verbatim: item.title).font(MacTypography.body.weight(.semibold))
                 if let target = item.target {
                     Text(verbatim: target).font(MacTypography.body).foregroundStyle(.secondary)
                 }
@@ -46,16 +46,12 @@ private extension SempApprovalCard {
     var header: some View {
         HStack {
             Text("semp.approval.wants", bundle: .module)
-                .font(.system(size: 10, weight: .semibold))
-                .kerning(0.5)
+                .font(MacTypography.groupHeader)
                 .foregroundStyle(.secondary)
             Spacer()
             Text(verbatim: item.riskLabel)
-                .font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
                 .foregroundStyle(item.risk.color)
-                .background(item.risk.color.opacity(0.13), in: .rect(cornerRadius: 5))
+                .macChip(tint: item.risk.color)
         }
     }
 
@@ -71,10 +67,10 @@ private extension SempApprovalCard {
                 }
                 HStack(spacing: 8) {
                     Button { decide(true) } label: { Text("semp.approval.approve", bundle: .module) }
-                        .buttonStyle(.macPrimary)
+                        .macButton(.primary)
                         .accessibilityIdentifier(MacSempIdentifiers.approve)
                     Button { decide(false) } label: { Text("semp.approval.reject", bundle: .module) }
-                        .buttonStyle(.sempOutline)
+                        .macButton(.second())
                         .accessibilityIdentifier(MacSempIdentifiers.reject)
                 }
             }

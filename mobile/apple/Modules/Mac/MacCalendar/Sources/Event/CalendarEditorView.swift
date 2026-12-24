@@ -104,7 +104,7 @@ private extension CalendarEditorView {
                     Text("newItem.name.prompt", bundle: .module)
                 }
                 .textFieldStyle(.plain)
-                .font(.system(size: 16, weight: .semibold))
+                .font(MacTypography.sectionTitle)
                 .strikethrough(state.done || state.skipped)
                 .lineLimit(1...4)
                 .focused($focus, equals: .title)
@@ -154,13 +154,10 @@ private extension CalendarEditorView {
                 .disabled(calendar.id == state.calendar?.id)
             }
         } label: {
-            HStack(spacing: 3) {
-                CalendarDot(color: state.calendar?.color ?? item.color)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .semibold))
-            }
+            CalendarDot(color: state.calendar?.color ?? item.color).menuLabel
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .menuIndicator(.hidden)
         .fixedSize()
         .disabled(!canEdit)
@@ -228,12 +225,12 @@ private extension CalendarEditorView {
             Spacer(minLength: 0)
             if canEdit {
                 Button { board.delete(item) } label: { Image(systemName: "trash") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("calendar.menu.delete", bundle: .module))
                     .accessibilityIdentifier(MacCalendarIdentifiers.editorDelete)
             }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
     }
@@ -263,5 +260,15 @@ struct CalendarDot: View {
             NSBezierPath(ovalIn: frame.insetBy(dx: 0.5, dy: 0.5)).fill()
             return true
         })
+    }
+
+    /// The label of the menu that changes the calendar. The system's menu button shows one image and one text, so the
+    /// arrows are the text.
+    @MainActor var menuLabel: some View {
+        Label {
+            Text(Image(systemName: "chevron.up.chevron.down")).font(.system(size: 8, weight: .semibold))
+        } icon: {
+            image
+        }
     }
 }

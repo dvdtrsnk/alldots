@@ -56,7 +56,7 @@ struct RecordingLine: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: row.name).font(.system(size: 13.5, weight: .medium)).lineLimit(1).help(row.name)
+                Text(verbatim: row.name).font(MacTypography.bodyStrong).lineLimit(1).help(row.name)
                 if let summary = row.shortSummary, !summary.isEmpty {
                     Text(verbatim: summary)
                         .font(MacTypography.caption)
@@ -101,15 +101,12 @@ struct RecordingChip: View {
             if row.processing, row.status != .error {
                 ProgressView().controlSize(.mini).accessibilityHidden(true)
             } else {
-                Image(systemName: symbol).font(.system(size: 10, weight: .medium)).accessibilityHidden(true)
+                Image(systemName: symbol).imageScale(.small).accessibilityHidden(true)
             }
             Text(verbatim: text).lineLimit(1)
         }
-        .font(MacTypography.caption)
         .foregroundStyle(color)
-        .padding(.horizontal, 7)
-        .frame(height: 20)
-        .background(color.opacity(0.12), in: .rect(cornerRadius: 5))
+        .macChip(tint: color)
         .help(text)
     }
 }

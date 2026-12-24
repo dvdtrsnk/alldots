@@ -58,50 +58,36 @@ struct CollectionHeaderView: View {
 // MARK: - Subviews
 private extension CollectionHeaderView {
 
-    /// The quick filters as tabs; those that do not fit go into a menu.
+    /// The quick filters as tabs; where they do not fit, one menu holds them all.
     @ViewBuilder var quickFilters: some View {
         if state.quickFilters.count > 1 {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 2) { ForEach(state.quickFilters) { quickFilter($0) } }.fixedSize()
-                Menu {
-                    ForEach(state.quickFilters) { chip in
-                        Button { page.send(.selectQuickFilter(chip.key)) } label: {
-                            if chip.key == state.selectedQuickFilter {
-                                Label { Text(verbatim: chip.label) } icon: { Image(systemName: "checkmark") }
-                            } else {
-                                Text(verbatim: chip.label)
-                            }
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(verbatim: state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…")
-                            .foregroundStyle(.primary)
-                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
-                    }
+                quickFilterPicker.macSegments()
+                quickFilterPicker.macSegments(.regular)
+                Menu { quickFilterPicker.pickerStyle(.inline) } label: {
+                    Text(verbatim: state.quickFilters.first { $0.key == state.selectedQuickFilter }?.label ?? "…")
                 }
                 .menuStyle(.button)
-                .buttonStyle(.macQuiet)
+                .macButton(.second())
                 .fixedSize()
             }
-            .opacity(state.search.isEmpty ? 1 : 0.4)
             .disabled(!state.search.isEmpty)
         }
     }
 
-    func quickFilter(_ chip: QuickFilterChip) -> some View {
-        let isSelected = chip.key == state.selectedQuickFilter
-        return Button { if !isSelected { page.send(.selectQuickFilter(chip.key)) } } label: {
-            Text(verbatim: chip.label)
-                .font(isSelected ? MacTypography.bodyStrong : MacTypography.body)
-                .foregroundStyle(isSelected ? .primary : .secondary)
-                .padding(.horizontal, 9)
-                .frame(height: 26)
-                .macRow(isSelected: isSelected)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier(MacCollectionsIdentifiers.quickFilterPrefix + chip.key)
+    var quickFilterPicker: some View {
+        Picker(selection: Binding(
+            get: { state.selectedQuickFilter },
+            set: { key in
+                if let key, key != state.selectedQuickFilter { page.send(.selectQuickFilter(key)) }
+            }
+        )) {
+            ForEach(state.quickFilters) { chip in
+                Text(verbatim: chip.label)
+                    .accessibilityIdentifier(MacCollectionsIdentifiers.quickFilterPrefix + chip.key)
+                    .tag(String?.some(chip.key))
+            }
+        } label: { Text("filter.quick", bundle: .module) }
     }
 
     @ViewBuilder var uploadProgress: some View {
@@ -130,38 +116,22 @@ private extension CollectionHeaderView {
             if state.layout == .list, state.table != nil { columnsButton }
             addButton
         }
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
     }
 
     @ViewBuilder var search: some View {
         if isSearching || !query.isEmpty || !state.search.isEmpty {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-                TextField(text: $query, prompt: searchPrompt) { searchPrompt }
-                    .textFieldStyle(.plain)
-                    .font(MacTypography.body)
-                    .focused($isSearchFocused)
-                    .macInitialFocus($isSearchFocused)
-                    .onEscape(isEnabled: isSearchFocused, endSearch)
-                    .onSubmit(leaveSearch)
-                    .onKeyPress(.downArrow) {
-                        leaveSearch()
-                        return .handled
-                    }
-                    .accessibilityIdentifier(MacCollectionsIdentifiers.searchField)
-                Button(action: endSearch) {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 11.5)).foregroundStyle(.tertiary)
+            MacSearchField(text: $query, prompt: searchPrompt, onSubmit: leaveSearch)
+                .focused($isSearchFocused)
+                .macInitialFocus($isSearchFocused)
+                .onEscape(isEnabled: isSearchFocused, endSearch)
+                .onKeyPress(.downArrow) {
+                    leaveSearch()
+                    return .handled
                 }
-                .buttonStyle(.plain)
-                .macHelp(Text("search.close", bundle: .module))
-            }
-            .padding(.horizontal, 8)
-            .frame(width: 220, height: 26)
-            .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.small))
-            .padding(.trailing, 4)
+                .accessibilityIdentifier(MacCollectionsIdentifiers.searchField)
+                .frame(width: 220)
+                .padding(.trailing, 4)
         } else {
             Button { isSearching = true } label: { Image(systemName: "magnifyingglass") }
                 .macHelp(Text("picker.search", bundle: .module))
@@ -169,8 +139,8 @@ private extension CollectionHeaderView {
         }
     }
 
-    var searchPrompt: Text {
-        state.header?.searchPlaceholder.map { Text(verbatim: $0) } ?? Text("picker.search", bundle: .module)
+    var searchPrompt: String {
+        state.header?.searchPlaceholder ?? String(localized: "picker.search", bundle: .module)
     }
 
     func leaveSearch() {
@@ -229,7 +199,7 @@ private extension CollectionHeaderView {
         Button { isChoosingColumns = true } label: { Image(systemName: "slider.horizontal.3") }
             .macHelp(Text("table.columns", bundle: .module))
             .accessibilityIdentifier(MacCollectionsIdentifiers.columnsButton)
-            .popover(isPresented: $isChoosingColumns, arrowEdge: .bottom) {
+            .macPopover(isPresented: $isChoosingColumns, width: 250) {
                 ColumnsPanel(
                     columns: preferences.ordered(state.table?.columns ?? [], databaseKey: state.header?.key),
                     databaseKey: state.header?.key,
@@ -246,11 +216,11 @@ private extension CollectionHeaderView {
                 } icon: { Image(systemName: "plus").font(.system(size: 11, weight: .bold)) }
                     .labelStyle(.titleAndIcon)
             }
-            .buttonStyle(.macPrimary)
+            .macButton(.primary)
             .fixedSize()
             .padding(.leading, 8)
             .accessibilityIdentifier(MacCollectionsIdentifiers.add)
-            .popover(isPresented: $isNaming, arrowEdge: .bottom) {
+            .macPopover(isPresented: $isNaming, width: NewItemPanel.width) {
                 NewItemPanel(
                     name: page.refusedTitle(.page),
                     databaseKey: state.header?.key,
@@ -304,11 +274,9 @@ private struct ColumnsPanel: View {
             .fixedSize(horizontal: false, vertical: true)
             Divider().padding(.top, 4)
             Button { preferences = TableColumnPreferences() } label: { Text("table.columns.reset", bundle: .module) }
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .padding(6)
         }
-        .font(MacTypography.body)
-        .frame(width: 250)
         .popoverContent()
     }
 

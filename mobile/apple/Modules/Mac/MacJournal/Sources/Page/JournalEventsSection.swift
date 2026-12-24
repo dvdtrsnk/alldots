@@ -77,7 +77,7 @@ struct JournalEventRow: View {
                     .frame(width: 9, height: 9)
                     .frame(width: JournalRowMetrics.symbolWidth)
                 Text(verbatim: event.title)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(MacTypography.bodyStrong)
                     .lineLimit(1)
                     .layoutPriority(1)
                 Text(verbatim: meta).font(MacTypography.body).foregroundStyle(.secondary).lineLimit(1)
@@ -142,7 +142,7 @@ struct JournalBirthdayRow: View {
                 .font(.system(size: 12))
                 .foregroundStyle(.green)
                 .frame(width: JournalRowMetrics.symbolWidth)
-            Text(verbatim: birthday.personName).font(.system(size: 13.5, weight: .medium)).lineLimit(1)
+            Text(verbatim: birthday.personName).font(MacTypography.bodyStrong).lineLimit(1)
             Text("journal.birthday", bundle: .module).font(MacTypography.body).foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }

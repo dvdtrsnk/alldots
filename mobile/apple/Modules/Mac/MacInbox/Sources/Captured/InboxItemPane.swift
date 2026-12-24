@@ -38,7 +38,7 @@ struct InboxItemPane: View {
                             Image(systemName: "arrow.up.forward")
                         }
                     }
-                    .buttonStyle(.inboxOutline)
+                    .macButton(.second())
                     .accessibilityIdentifier(MacInboxIdentifiers.itemTarget)
                 }
                 if isEditable { properties.padding(.top, 4) }
@@ -49,6 +49,7 @@ struct InboxItemPane: View {
             .padding(.bottom, 28)
             .frame(maxWidth: .infinity)
         }
+        .macEdgeOnceScrolled()
         .onGeometryChange(for: CGFloat.self) { InboxCardPane.margin(in: $0.size.width) } action: { margin = $0 }
         .captureFilePickers($picking) { desk.writing.read($0, to: item.id) }
         .task { desk.capture.send(.loadTypes) }
@@ -62,16 +63,11 @@ private extension InboxItemPane {
 
     var header: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: item.status.symbol).font(.system(size: 11, weight: .semibold))
-                Text(verbatim: item.status.title ?? inboxText("inbox.item.status.captured"))
-                    .font(.system(size: 12, weight: .semibold))
-            }
-            .foregroundStyle(item.status.tint)
-            .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(item.status.tint.opacity(0.14), in: .capsule)
-            .fixedSize()
+            InboxKindChip(
+                symbol: item.status.symbol,
+                title: item.status.title ?? inboxText("inbox.item.status.captured"),
+                tint: item.status.tint
+            )
             Spacer(minLength: 0)
             if isChanging { InboxDelayedSpinner() }
             Menu {
@@ -80,7 +76,7 @@ private extension InboxItemPane {
                 Image(systemName: "ellipsis")
             }
             .menuStyle(.button)
-            .buttonStyle(.macIcon)
+            .macButton(.icon)
             .menuIndicator(.hidden)
             .fixedSize()
             .macHelp(Text("inbox.more", bundle: .module))
@@ -111,11 +107,11 @@ private extension InboxItemPane {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
-        .background(Color.primary.opacity(0.04), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.medium))
         .overlay(alignment: .topTrailing) {
             if isEditable {
                 Button { perform(.editText) } label: { Image(systemName: "pencil") }
-                    .buttonStyle(.macIcon)
+                    .macButton(.icon)
                     .macHelp(Text("inbox.item.edit", bundle: .module))
                     .opacity(isHovering ? 1 : 0)
                     .padding(6)
@@ -152,10 +148,10 @@ private extension InboxItemPane {
                     Text("inbox.capture.attach", bundle: .module)
                 }
                 .menuStyle(.button)
-                .buttonStyle(.macQuiet)
+                .macButton(.quiet)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .padding(.leading, -6)
+                .padding(.leading, -12)
                 .accessibilityIdentifier(MacInboxIdentifiers.itemAttach)
             }
         }
@@ -175,9 +171,10 @@ private extension InboxItemPane {
             Text(verbatim: typeText)
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
+        .menuIndicator(.hidden)
         .fixedSize()
-        .padding(.leading, -6)
+        .padding(.leading, -12)
         .accessibilityLabel(Text("inbox.capture.type", bundle: .module))
         .accessibilityValue(Text(verbatim: typeText))
         .accessibilityIdentifier(MacInboxIdentifiers.itemType)

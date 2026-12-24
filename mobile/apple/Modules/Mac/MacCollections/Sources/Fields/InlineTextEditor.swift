@@ -1,5 +1,4 @@
 import AppKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -20,8 +19,8 @@ struct InlineTextEditor: View {
         InlineTextField(label: label, text: text, save: save, end: end)
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(MacColors.floating)
-            .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.Colors.appAccent, lineWidth: 2) }
+            .background(MacColors.floating, in: .rect(cornerRadius: MacMetrics.Radius.small))
+            .keyboardRing()
     }
 }
 

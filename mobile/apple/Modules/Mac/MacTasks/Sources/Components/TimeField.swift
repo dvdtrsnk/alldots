@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -53,7 +54,7 @@ struct TimeField: View {
         )
         .overlay {
             RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
-                .strokeBorder(Color.accentColor, lineWidth: isFocused ? 1.5 : 0)
+                .strokeBorder(Theme.Colors.appAccent.opacity(0.5), lineWidth: isFocused ? 2 : 0)
         }
         .contentShape(.rect)
         .onTapGesture { isFocused = true }

@@ -36,7 +36,7 @@ struct NewRowField: View {
         .padding(.horizontal, TableMetrics.cellPadding + 4)
         .frame(width: 420, height: TableMetrics.rowHeight)
         .background(
-            Color.primary.opacity(isInviting ? 0.04 : 0),
+            Color.primary.opacity(isInviting ? MacMetrics.Fill.hover : 0),
             in: .rect(cornerRadius: MacMetrics.Radius.small)
         )
         .contentShape(.rect)

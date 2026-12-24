@@ -99,7 +99,7 @@ private struct PillRow<Value, Pill: View>: View {
             ForEach(values.indices.prefix(count), id: \.self) { pill(values[$0]) }
             if values.count > count {
                 Text(verbatim: "+\(values.count - count)")
-                    .font(.system(size: 12, weight: .medium))
+                    .font(MacTypography.caption)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                     .fixedSize()
@@ -108,7 +108,7 @@ private struct PillRow<Value, Pill: View>: View {
     }
 }
 
-/// A checkbox as the Mac draws one, without being a control: the cell or the property around it takes the click.
+/// The system's checkbox as a mark: the cell, the row or the property around it takes the click and says its value.
 struct CheckMark: View {
 
     // MARK: - Dependencies
@@ -116,15 +116,13 @@ struct CheckMark: View {
 
     // MARK: - Body
     var body: some View {
-        RoundedRectangle(cornerRadius: 4, style: .continuous)
-            .fill(isOn ? AnyShapeStyle(Theme.Colors.appAccent) : AnyShapeStyle(.clear))
-            .strokeBorder(isOn ? AnyShapeStyle(.clear) : AnyShapeStyle(.tertiary), lineWidth: 1.2)
-            .overlay {
-                if isOn {
-                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                }
-            }
-            .frame(width: 15, height: 15)
+        Toggle(isOn: .constant(isOn)) { EmptyView() }
+            .toggleStyle(.checkbox)
+            .labelsHidden()
+            .tint(Theme.Colors.appAccent)
+            .focusable(false)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 
