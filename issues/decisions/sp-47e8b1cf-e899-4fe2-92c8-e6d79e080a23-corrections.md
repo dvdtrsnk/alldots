@@ -1,0 +1,49 @@
+# Corrections of the held days
+
+Correction of `sp-47e8b1cf-e899-4fe2-92c8-e6d79e080a23` ([shared-spaces-10 26/32]): the two tables of the Task, `## Touches`, the scope and the acceptance criteria. Asked by the implementing thread after its reviews. The six points were checked against its code at `667e93cbf`,
+and both tables were read against it for each kind of exception (new, held, changed), each kind of copy (one that may not write, one that may, one beside the member's own source, the source) and each state of the day and of the series.
+
+## Question
+
+1. The series is in the trash. Which exception keeps the mark?
+2. There is no item and the copy may write. Is the day held back?
+3. The member changes a day whose state names an item. Does the table hold for it?
+4. A held day meets a trash that waits for its push, and the item is restored, or the member leaves, before that push. What has the member?
+5. Which table decides for a copy beside the member's own source, when the day's trash waits?
+6. May two queries move to a new file?
+7. Does every combination have exactly one outcome after that?
+8. This issue and sp-3a7c3d30-6739-468d-a6f6-250796112161, which keeps the text of a trashed day, both say what becomes of a day in the trash. Do the two together keep the member's version?
+
+## Decision and reason
+
+Points 1 to 6 are granted as asked, 7 with changes of the text, which the code follows already.
+
+- *1.* Without the mark the next pass takes a day held back for a new one: a day that the space gave up comes back, and an item with content of its own is replaced.
+- *4.* A pass that offered the day from its stored version does not get it from the provider again. So a state that holds only the merge base has the member's version nowhere, and the binding's end would give the day at the series' time. The code keeps the version beside every
+  merge base of a bound exception, not only that of a held day; the text says so.
+- *6.* `boundEventSync.ts` would pass the limit of 900 lines of the lint rule.
+- *7.* As asked, some combinations still had two outcomes or none:
+
+  | Combination | Before | Now |
+  |---|---|---|
+  | the series is in the trash, and the day has a live item | two rows of the first table | the first row that fits decides, and that of the series comes first |
+  | the same, and the day's trash waits, beside the member's own source | two rows | a changed exception goes on naming the item, any other goes by the row of the series |
+  | the day's item is in a trash that waits for nothing, or that of any other copy | no row of the first table | *no live item* |
+  | a changed exception of a copy that may write, whose item is in the trash | "makes the item" | it is held back; only a new one makes an item |
+  | a held day of the source, or of a copy that may write, while the series is in the trash | no row of the second table, or that of a waiting change | a row of its own: nothing is made or changed |
+  | a held day changed at the provider while the series is in the trash | marked by the first table, a new exception by the second | a new exception, without a mark |
+  | a trash or a change that waits under an earlier source | not said | it waits for nothing |
+
+- *8.* The two fit together, and neither has to change for it. Until the push of the trash runs, the held version is whole: a restore merges it, and the end of the binding brings it back. When the push runs, it reads the exception first and keeps its description, link and
+  alert, for the state has no ETag; without an exception it keeps those of the merge base, which has the member's own. A restore after that gives these three back. The member's time, title and place are gone then: the space never had them, and a kept day has no
+  room for them. That takes a trash between the takeover and the next pass. It is named as a limit, since repairing it needs another content of the kept day.
+
+## Spec change
+
+`issues/items/sp-47e8b1cf-e899-4fe2-92c8-e6d79e080a23.md`: the sentence before the first table, five of its rows and their order; one new row and two changed ones of the second table and the paragraph after it; Touches; one line of Out of scope; four acceptance criteria.
+
+## Actor and model
+
+- Actor: `claude-delegated-by-david`
+- Model: `claude-opus-5-6`
+- Date: 2026-12-24
