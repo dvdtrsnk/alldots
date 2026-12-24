@@ -9,6 +9,7 @@ import { originalStartOf } from "../cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { hasOccurrenceAt, RESET_SYSTEM_KEYS, resetPatch } from "../occurrenceReset.js";
 import { dayOfStart } from "../syncedEventFields.js";
+import { enqueueCalendarCopyLookup } from "./calendarAccountSyncEnqueue.js";
 import { NOTIFIED_EVENT_FIELD_KEYS } from "./calendarChangeNotifications.js";
 import { deleteEventRemoteStates } from "./calendarSyncStore.js";
 import { deleteEventPushState } from "./eventPushStore.js";
@@ -22,7 +23,8 @@ export interface OccurrenceReset {
 
 /**
  * Makes the exception's item the plain occurrence of its series again and forgets its remote and push state, so that a
- * new exception of the day may take the item (`adoptLocalOccurrence`). `null`, with nothing written, when the item or
+ * new exception of the day may take the item (`adoptLocalOccurrence`); a push it no longer waits for may have kept the
+ * series from being paired, so its UID is looked up again. `null`, with nothing written, when the item or
  * its series is gone or the series here does not have the occurrence. The caller holds the item's calendar.
  */
 export async function resetPersonalOccurrence(
@@ -40,7 +42,7 @@ export async function resetPersonalOccurrence(
   if (start === null || !(await hasOccurrenceAt(client, series.properties, start))) return null;
   const patch = resetPatch(item.properties, series.properties, dayOfStart(start));
   await deleteEventRemoteStates(client, [eventItemId]);
-  await deleteEventPushState(client, eventItemId);
+  if ((await deleteEventPushState(client, eventItemId)) > 0) await enqueueCalendarCopyLookup(client, seriesId);
   const reset = await updateItemWithClient(
     client,
     { databaseId: eventsDatabaseId, itemId: eventItemId, propertiesPatch: patch },

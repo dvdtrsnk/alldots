@@ -285,6 +285,7 @@ describe("a provider's exception of a bound series", () => {
 
   it.each(OTHERS)("in $title pass changes nothing on the opened occurrence", async ({ bRole, attendee }) => {
     const world = await worlds.newWorld({ bRole });
+    await worlds.writeThrough(world, world.a, true);
     const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly"));
     const extra = { icalUid: "weekly@provider.example", ...participants(attendee) };
     world.b.fake.putEvent("work", weekly("copy", {}, extra));
@@ -344,6 +345,7 @@ describe("a provider's exception of a bound series", () => {
 
   it.each(OTHERS)("stays cancelled when only $title copy brings it back", async ({ bRole, attendee }) => {
     const world = await worlds.newWorld({ bRole });
+    await worlds.writeThrough(world, world.a, true);
     const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly"), {
       others: [exceptionOf("weekly", DAY)],
     });
@@ -1134,6 +1136,7 @@ describe("one day of a series written to its calendar", () => {
 
   it("is seen once by another member whose own calendar holds the same series", async () => {
     const world = await worlds.newWorld();
+    await worlds.writeThrough(world, world.a, true);
     const uid = { icalUid: "shared@provider.example" };
     const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly", {}, uid));
     world.b.fake.putEvent("work", weekly("copy", {}, uid));

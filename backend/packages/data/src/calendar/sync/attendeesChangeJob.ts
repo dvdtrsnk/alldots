@@ -8,7 +8,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import { getItemById } from "../../chokePoint/itemsStore.js";
-import { withTransaction, type Queryable } from "../../db/pool.js";
+import { requireSingleRow, withTransaction, type Queryable } from "../../db/pool.js";
 import { logger } from "../logger.js";
 import {
   CalendarSyncWriteUnsupportedError,
@@ -46,6 +46,10 @@ export const calendarAttendeesChangePayloadSchema = z.strictObject({
 });
 export type CalendarAttendeesChangePayload = z.infer<typeof calendarAttendeesChangePayloadSchema>;
 
+function attendeesQueueName(eventItemId: string): string {
+  return `calendar-attendees:${eventItemId}`;
+}
+
 /** Queued in the change's transaction, after the changes of the same Event queued before it. */
 export async function enqueueCalendarAttendeesChange(
   client: Queryable,
@@ -53,9 +57,24 @@ export async function enqueueCalendarAttendeesChange(
 ): Promise<void> {
   const payload = calendarAttendeesChangePayloadSchema.parse(input);
   await enqueueJob(client, CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE, payload, {
-    queueName: `calendar-attendees:${payload.eventItemId}`,
+    queueName: attendeesQueueName(payload.eventItemId),
     maxAttempts: MAX_ATTENDEES_CHANGE_ATTEMPTS,
   });
+}
+
+/**
+ * Whether a change of the guests of the series or single Event waits, is being retried or runs. A job whose attempts
+ * are used up keeps its row until it is pruned and is not on its way. Reads graphile-worker 0.17.3's `jobs` view.
+ */
+export async function hasWaitingAttendeesChange(client: Queryable, eventItemId: string): Promise<boolean> {
+  const { rows } = await client.query<{ waiting: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM graphile_worker.jobs
+        WHERE queue_name = $1 AND (locked_at IS NOT NULL OR attempts < max_attempts)
+     ) AS waiting`,
+    [attendeesQueueName(eventItemId)],
+  );
+  return requireSingleRow(rows, "attendees change job lookup").waiting;
 }
 
 export type AttendeesChangeResult = { kind: "changed" } | { kind: "failed"; reason: string };

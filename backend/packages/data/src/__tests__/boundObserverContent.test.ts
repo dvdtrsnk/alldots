@@ -6,14 +6,21 @@ import { runAsSystem } from "@alldots/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { googleRemoteEvent } from "../calendar/sync/adapters/google/googleCalendarMapping.js";
+import { withTransaction } from "../db/pool.js";
+import { setMembershipRole } from "../tenancy/membershipsStore.js";
 import { leaveSpace } from "../tenancy/spaceMembers.js";
-import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
+import {
+  remoteEvent,
+  runQueuedMergeProposalJobs,
+  runQueuedPairingJobs,
+} from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 // Which copies of a space Event write its content: the source of truth's always, an observer's only from a writable
-// calendar and with the Event's own UID.
+// calendar, with the Event's own UID and while the source of truth's member lets others write, and never the Event's
+// description or link.
 
 pinServerDay("2026-12-01");
 
@@ -93,7 +100,7 @@ describe("the space's own feed in an editor's account", () => {
     });
     const feed = await followFeed(world);
     expect(await worlds.bindings(world, eventId)).toEqual([
-      { who: "b", calendar: "feed", role: "observer", state: "active", writable: false, privateDetails: false },
+      { who: "b", calendar: "feed", role: "observer", state: "active", writable: false, privateDetails: true },
     ]);
 
     await worlds.edit(world, world.owner, eventId, { timeFrom: "11:00", timeTo: "12:00" });
@@ -120,6 +127,7 @@ describe("the space's own feed in an editor's account", () => {
       world.a,
       remoteEvent("lunch", { name: "Lunch", date: DAY, timeFrom: "12:00", timeTo: "13:00", timeZone: "Europe/Prague" }),
     );
+    await worlds.writeThrough(world, world.a, true);
     const feed = await followFeed(world);
     for (const name of ["Dinner", "Supper"]) {
       await worlds.edit(world, world.a, eventId, { name });
@@ -159,6 +167,7 @@ describe("a copy with the Event's UID in a writable calendar", () => {
   it("applies its provider's changes and new exceptions as an observer", async () => {
     const world = await worlds.newWorld();
     const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly"));
+    await worlds.writeThrough(world, world.a, true);
     const icalUid = await uidOf(seriesId);
     world.b.fake.putEvent("work", weekly("copy", {}, { icalUid }));
     await worlds.pass(world.b);
@@ -199,6 +208,7 @@ describe("a merged copy with another UID", () => {
     ]);
     const [exception] = await worlds.occurrencesOf(seriesId);
     if (exception === undefined) throw new Error("The series has no exception");
+    await worlds.writeThrough(world, world.a, true);
     return { world, seriesId, exceptionId: exception.id };
   }
 
@@ -242,5 +252,204 @@ describe("a merged copy with another UID", () => {
       "2026-12-09T09:00",
       "2026-12-16T09:00",
     ]);
+  });
+});
+
+describe("an observer's copy while the source of truth's member lets nobody else write", () => {
+  const CALL = { name: "Client call", place: "Room A", date: DAY, timeFrom: "12:00", timeTo: "13:00" };
+  const call = (remoteId: string, fields: Partial<typeof CALL> = {}, icalUid?: string) =>
+    remoteEvent(
+      remoteId,
+      { ...CALL, timeZone: "Europe/Prague", ...fields },
+      { etag: `"${randomUUID()}"`, ...(icalUid === undefined ? {} : { icalUid }) },
+    );
+
+  /** `a` attached the call, and `b` has a separate event with its UID. */
+  async function observedCall() {
+    const world = await worlds.newWorld();
+    const eventId = await worlds.attachRemote(world, world.a, call("call"));
+    const icalUid = await uidOf(eventId);
+    world.b.fake.putEvent("work", call("copy", {}, icalUid));
+    await worlds.pass(world.b);
+    return { world, eventId, icalUid };
+  }
+
+  it("changes neither the name nor the time, also not later, and nothing of it reaches the source's provider", async () => {
+    const { world, eventId, icalUid } = await observedCall();
+    const before = await worlds.stored(eventId);
+
+    world.b.fake.putEvent("work", call("copy", { name: "Moved by B", timeFrom: "07:00", timeTo: "08:00" }, icalUid));
+    await worlds.pass(world.b);
+    expect(await worlds.stored(eventId)).toEqual(before);
+    expect(await worlds.boundStates(world.b)).toEqual([{ calendar: "work", remoteId: "copy", spaceEventId: eventId }]);
+
+    await worlds.edit(world, world.a, eventId, { place: "Room C" });
+    expect(await worlds.push(world, world.a, eventId)).toEqual({ kind: "sent", operation: "update" });
+    expect(world.a.fake.event("work", "call").fields).toMatchObject({ ...CALL, place: "Room C" });
+
+    // The state holds the version the switch kept out, so only what changes after it applies.
+    await worlds.writeThrough(world, world.a, true);
+    await worlds.forgetCursors(world.b);
+    await worlds.pass(world.b);
+    expect((await worlds.stored(eventId)).properties).toMatchObject({ ...CALL, place: "Room C" });
+    world.b.fake.putEvent("work", call("copy", { name: "Renamed", timeFrom: "07:00", timeTo: "08:00" }, icalUid));
+    await worlds.pass(world.b);
+    expect((await worlds.stored(eventId)).properties.name).toBe("Renamed");
+  });
+
+  it("takes no day off the series, changes none and adds none", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly"), {
+      others: [exceptionOf("weekly", "2026-12-09")],
+    });
+    const icalUid = await uidOf(seriesId);
+    b.fake.putEvent("work", weekly("copy", {}, { icalUid }));
+    b.fake.putEvent("work", exceptionOf("copy", "2026-12-09", {}, { icalUid }));
+    await worlds.pass(b);
+    const days = () => worlds.timeline(world, a, "2026-12-01", "2026-12-24");
+    const before = await days();
+
+    b.fake.putEvent("work", weekly("copy", { exceptionDates: ["2026-12-16T09:00"] }, { icalUid }));
+    b.fake.putEvent("work", exceptionOf("copy", "2026-12-09", { timeFrom: "07:00", timeTo: "07:30" }, { icalUid }));
+    b.fake.putEvent("work", exceptionOf("copy", "2026-12-23", {}, { icalUid }));
+    await worlds.pass(b);
+
+    expect(await days()).toEqual(before);
+    expect(await worlds.occurrencesOf(seriesId)).toHaveLength(1);
+    // As a viewer's: no state of an exception the space has no item for.
+    expect((await worlds.boundStates(b)).map((state) => state.remoteId)).toEqual(["copy", "copy-2026-12-09"]);
+    await worlds.edit(world, a, seriesId, { place: "Room C" });
+    expect(await worlds.push(world, a, seriesId)).toEqual({ kind: "sent", operation: "update" });
+    const { fields } = a.fake.event("work", "weekly");
+    expect([fields.place, fields.exceptionDates ?? []]).toEqual(["Room C", []]);
+  });
+
+  it("applies when it is the source member's own second copy", async () => {
+    const world = await worlds.newWorld();
+    const eventId = await worlds.attachRemote(world, world.a, call("call"));
+    const icalUid = await uidOf(eventId);
+    world.a.fake.putEvent("other", call("second", {}, icalUid));
+    await worlds.pass(world.a);
+
+    const changed = call("second", { name: "Moved", timeFrom: "07:00", timeTo: "08:00" }, icalUid);
+    world.a.fake.putEvent("other", { ...changed, fields: { ...changed.fields, description: "A note of the copy" } });
+    await worlds.pass(world.a);
+
+    const { properties } = await worlds.stored(eventId);
+    expect(properties).toMatchObject({ name: "Moved", timeFrom: "07:00", timeTo: "08:00" });
+    expect(properties.description ?? null).toBeNull();
+  });
+
+  it("applies once the Event has no active source of truth", async () => {
+    const world = await worlds.newWorld({ bRole: "viewer" });
+    const eventId = await worlds.attachRemote(world, world.a, call("call"));
+    const icalUid = await uidOf(eventId);
+    world.b.fake.putEvent("work", call("copy", {}, icalUid));
+    await worlds.pass(world.b);
+    await runAsSystem("test", () => leaveSpace(pool, world.space, world.a.userId));
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => setMembershipRole(client, world.space, world.b.userId, "editor")),
+    );
+    expect((await worlds.bindings(world, eventId)).map(({ who, role, state }) => `${who} ${role} ${state}`)).toEqual([
+      "a sourceOfTruth ended",
+      "b observer active",
+    ]);
+
+    const changed = call("copy", { name: "Moved" }, icalUid);
+    world.b.fake.putEvent("work", { ...changed, fields: { ...changed.fields, description: "A note of the copy" } });
+    await worlds.pass(world.b);
+
+    const { properties } = await worlds.stored(eventId);
+    expect(properties.name).toBe("Moved");
+    expect(properties.description ?? null).toBeNull();
+  });
+});
+
+describe("the description and link of a member's separate copy", () => {
+  const SHARED = { description: "Agenda by A", url: "https://shared.example/a" };
+  const OWN = { description: "My own notes: bring the contract", url: "https://own.example/b" };
+  const LATER = { description: "Access code 4711", url: "https://own.example/new" };
+  const UID = "weekly@provider.example";
+  const OWN_UID = "own-weekly@provider.example";
+
+  /** How `b`'s own copy comes to follow the series `a` shares. */
+  const WAYS = [
+    { way: "at the sync after the share", uid: UID, isThere: false, pair: async () => undefined },
+    {
+      way: "by the job of the share",
+      uid: UID,
+      isThere: true,
+      pair: async (world: BoundWorld) => {
+        await runQueuedPairingJobs(admin, pool, world.space);
+      },
+    },
+    {
+      way: "by the lookup after the sync",
+      uid: UID,
+      isThere: true,
+      pair: async (world: BoundWorld) => {
+        await runQueuedMergeProposalJobs(admin, pool, world.b.tenantId);
+      },
+    },
+    {
+      way: "by an accepted merge",
+      uid: OWN_UID,
+      isThere: true,
+      pair: (world: BoundWorld, eventId: string) => worlds.acceptMerge(world.b, eventId),
+    },
+  ];
+
+  it.each(WAYS)("stays out of the space and at the member's provider, paired $way", async ({ uid, isThere, pair }) => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    const extra = { icalUid: uid };
+    const syncCopy = async (event: ReturnType<typeof remoteEvent>) => {
+      b.fake.putEvent("work", event);
+      await worlds.pass(b);
+    };
+    if (isThere) await syncCopy(weekly("copy", OWN, extra));
+    const seriesId = await worlds.attachRemote(world, a, weekly("weekly", SHARED));
+    await worlds.writeThrough(world, a, true);
+    if (!isThere) await syncCopy(weekly("copy", OWN, extra));
+    await pair(world, seriesId);
+    expect(await worlds.bindings(world, seriesId)).toMatchObject([
+      { who: "a", role: "sourceOfTruth", state: "active", privateDetails: false },
+      { who: "b", role: "observer", state: "active", privateDetails: true },
+    ]);
+    const shared = async (itemId: string) => {
+      const { description, url } = (await worlds.stored(itemId)).properties;
+      return { description, url };
+    };
+    // A merged copy has a UID of its own, so nothing of it applies before its member is the source.
+    const appliesAsObserver = uid === UID;
+
+    await syncCopy(weekly("copy", { ...LATER, place: "Room B" }, extra));
+    await syncCopy(exceptionOf("copy", "2026-12-09", LATER, extra));
+    expect((await worlds.stored(seriesId)).properties.place).toBe(appliesAsObserver ? "Room B" : "Room A");
+    expect(await shared(seriesId)).toEqual(SHARED);
+    const exceptions = await worlds.occurrencesOf(seriesId);
+    expect(exceptions).toHaveLength(appliesAsObserver ? 1 : 0);
+    for (const exception of exceptions) expect(await shared(exception.id)).toEqual(SHARED);
+
+    await runAsSystem("test", () => leaveSpace(pool, world.space, a.userId));
+    expect((await worlds.bindings(world, seriesId))[1]).toMatchObject({
+      who: "b",
+      role: "sourceOfTruth",
+      state: "active",
+      privateDetails: true,
+    });
+    await syncCopy(weekly("copy", { ...OWN, place: "Room C" }, extra));
+    await syncCopy(exceptionOf("copy", "2026-12-16", LATER, extra));
+    expect((await worlds.stored(seriesId)).properties.place).toBe("Room C");
+    expect(await shared(seriesId)).toEqual(SHARED);
+    const [added] = (await worlds.occurrencesOf(seriesId)).filter(
+      (item) => item.properties.recurrenceId === "2026-12-16T09:00",
+    );
+    expect(added?.properties).toMatchObject(SHARED);
+
+    await worlds.edit(world, b, seriesId, { name: "Retro" });
+    expect(await worlds.push(world, b, seriesId)).toEqual({ kind: "sent", operation: "update" });
+    expect(b.fake.event("work", "copy").fields).toMatchObject({ name: "Retro", ...OWN });
   });
 });

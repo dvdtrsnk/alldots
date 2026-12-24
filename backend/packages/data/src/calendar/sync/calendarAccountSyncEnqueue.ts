@@ -1,5 +1,8 @@
+import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
+import { getTenantUserId } from "../../auth/usersStore.js";
 import type { Queryable } from "../../db/pool.js";
+import { listActiveSpaceMemberships } from "../../tenancy/membershipsStore.js";
 
 export function calendarAccountSyncJobKey(accountItemId: string): string {
   return `calendar-account-sync:${accountItemId}`;
@@ -91,6 +94,38 @@ export async function enqueueCalendarMergeProposals(
   if (created.length === 0) return;
   const eventItemIds = created.map((event) => event.eventItemId);
   await enqueueJob(client, CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS, { eventItemIds }, { maxAttempts: 5 });
+}
+
+/** How long a copy that waits for a job of the calendar stays personal before it is looked up again. */
+const COPY_LOOKUP_DELAY_MS = 3 * 60_000;
+
+function calendarCopyLookupJobKey(eventItemId: string): string {
+  return `calendar-copy-lookup:${eventItemId}`;
+}
+
+/**
+ * Called in the personal tenant's scope, in the transaction after which the series or single Event may be paired with
+ * the space Event of its UID: the job looks the UID up and pairs the copy, and proposes no merge. `later`: a job of the
+ * copy is still on its way, so the lookup runs in a few minutes; it keeps the time of one that waits already, while one
+ * queued for now replaces it. No job for a person who is in no space.
+ */
+export async function enqueueCalendarCopyLookup(
+  client: PoolClient,
+  eventItemId: string,
+  { later = false }: { later?: boolean } = {},
+): Promise<void> {
+  const userId = await getTenantUserId(client);
+  if (userId === null || (await listActiveSpaceMemberships(client, userId)).length === 0) return;
+  await enqueueJob(
+    client,
+    CORE_TASK_NAMES.CALENDAR_MERGE_PROPOSALS,
+    { eventItemIds: [eventItemId], pairsOnly: true },
+    {
+      jobKey: calendarCopyLookupJobKey(eventItemId),
+      maxAttempts: 5,
+      ...(later ? { runAt: new Date(Date.now() + COPY_LOOKUP_DELAY_MS), jobKeyMode: "preserve_run_at" as const } : {}),
+    },
+  );
 }
 
 export type SpaceEventPairingTarget = { eventId: string } | { userId: string };

@@ -9,13 +9,23 @@ import { z } from "zod";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { attachEventToSpace } from "../calendar/calendarBinding.js";
-import { insertActiveSpaceEventBinding, setEventPrivateDetails } from "../calendar/calendarBindingStore.js";
+import {
+  getSourceOfTruthBinding,
+  insertActiveSpaceEventBinding,
+  lockActiveEventBindings,
+  setBindingPrivateDetails,
+} from "../calendar/calendarBindingStore.js";
 import { handleCalendarMergeProposalsTask } from "../calendar/calendarMergeProposalsJob.js";
 import { takeOverSpaceEventSource } from "../calendar/calendarSourceTakeover.js";
 import { createEventInCalendar } from "../calendar/defaultCalendarCreateHook.js";
+import {
+  createChangeEventInviteesRouteHandler,
+  createRespondToEventAttendanceRouteHandler,
+} from "../calendar/eventAttendanceRouteHandlers.js";
 import { formatOccurrenceId } from "../calendar/eventOccurrenceId.js";
 import { endEventSeries } from "../calendar/eventSeriesFuture.js";
 import type { CalendarSyncAdapter } from "../calendar/sync/adapter.js";
+import { handleCalendarAttendeesChangeTask } from "../calendar/sync/attendeesChangeJob.js";
 import { handleCalendarBoundEventPushTask } from "../calendar/sync/boundEventPushJob.js";
 import { calendarSpaceEventPairingJobKey } from "../calendar/sync/calendarAccountSyncEnqueue.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
@@ -367,6 +377,18 @@ const editPersonalEvent = (person: Person, itemId: string, propertiesPatch: Reco
   inTenant(person.tenantId, (client) => updateEvent(client, itemId, propertiesPatch, person.userId));
 
 const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+
+/** The person invites a guest to their own synced Event, which queues the change for the provider. */
+const inviteToOwnEvent = async (person: Person, itemId: string): Promise<void> => {
+  const invited = await runInTenant(person.tenantId, () =>
+    createChangeEventInviteesRouteHandler(pool)({
+      params: { id: itemId },
+      body: { add: [{ email: "guest@example.test" }] },
+      identity: { user: { id: person.userId } },
+    }),
+  );
+  expect(invited).toEqual({ status: 202, body: { queued: true } });
+};
 
 const runPairing = (world: World, payload: { eventId: string } | { userId: string }) =>
   runInTenant(world.space, () => handleCalendarSpaceEventPairingTask(pool, payload));
@@ -930,6 +952,42 @@ describe("the stored days of a member's copy of a series", () => {
     await runPairing(world, { eventId: masterId });
     if (pairs) expect(await boundRows(world.b)).toEqual([{ remote_id: "weekly-b", space_event_id: masterId }]);
     else await expectPersonal(world, masterId);
+  });
+
+  it.each([
+    {
+      what: "changed at a time the provider has not got",
+      send: (world: World, copyId: string) => editPersonalEvent(world.b, copyId, { place: "Room C" }),
+    },
+    {
+      what: "whose guests are being changed",
+      send: (world: World, copyId: string) => inviteToOwnEvent(world.b, copyId),
+    },
+    {
+      what: "whose invitation is being answered",
+      attended: { organizer: ORGANIZER, attendees: [ORGANIZER, { ...ORGANIZER, email: "me@example.test" }] },
+      send: (world: World, copyId: string) =>
+        runInTenant(world.b.tenantId, () =>
+          createRespondToEventAttendanceRouteHandler(pool)({
+            params: { id: copyId },
+            body: { response: "tentative" },
+            identity: { user: { id: world.b.userId } },
+          }),
+        ),
+    },
+  ])("fail the pairing that finds a copy $what, which stays personal", async ({ attended = {}, send }) => {
+    const world = await newWorld({ aEvents: [weekly("weekly")] });
+    world.b.fake.putEvent("work", { ...weekly("weekly-b"), ...attended });
+    await pass(world.b);
+    const masterId = await attach(world, "weekly");
+    const copyId = await personalEventId(world.b, "weekly-b");
+    betweenTheTransactions(() => send(world, copyId));
+
+    await expect(runPairing(world, { eventId: masterId })).rejects.toBeInstanceOf(ConflictError);
+
+    await expectPersonal(world, masterId);
+    await runPairing(world, { eventId: masterId });
+    await expectPersonal(world, masterId);
   });
 
   it("never lose a Journal link that commits after they were judged: the link or the pairing fails", async () => {
@@ -1716,22 +1774,28 @@ describe("the private details of an attach", () => {
   });
 
   it.each([
-    { first: false, repeat: true, after: hidden },
-    { first: true, repeat: false, after: secret },
+    { first: false, repeat: true, shared: hidden, after: hidden },
+    { first: true, repeat: false, shared: details, after: secret },
   ])(
-    "of an observer bound between a $first attach and its $repeat repeat are the repeat's",
-    async ({ first, repeat, after }) => {
+    "of a $first attach repeated with $repeat change for the attaching member alone, not for an observer bound in between",
+    async ({ first, repeat, shared, after }) => {
       const world = await worldWithDetails();
       const eventId = await unfinishedAttach(world, first);
+      await letOthersWrite(world);
       await runPairing(world, { userId: world.b.userId });
-      expect(await privacyOf(world, eventId)).toEqual([source(first), observer(first)]);
+      expect(await privacyOf(world, eventId)).toEqual([source(first), observer(true)]);
 
       await attachWith(world, repeat);
 
-      expect(await privacyOf(world, eventId)).toEqual([source(repeat), observer(repeat)]);
-      expect(await detailsAsB(world, eventId)).toEqual(repeat ? hidden : details);
-      world.b.fake.putEvent("work", lunchWith("lunch-b", secret, { etag: '"lunch-b-2"' }));
+      expect(await privacyOf(world, eventId)).toEqual([source(repeat), observer(true)]);
+      expect(await detailsAsB(world, eventId)).toEqual(shared);
+      const changed = lunchWith("lunch-b", secret, { etag: '"lunch-b-2"' });
+      world.b.fake.putEvent("work", { ...changed, fields: { ...changed.fields, place: "Canteen" } });
       await pass(world.b);
+      expect((await readAsB(world, eventId)).properties.place).toBe("Canteen");
+      expect(await detailsAsB(world, eventId)).toEqual(shared);
+      world.a.fake.putEvent("work", lunchWith("lunch", secret, { etag: '"lunch-2"' }));
+      await pass(world.a);
       expect(await detailsAsB(world, eventId)).toEqual(after);
     },
   );
@@ -1748,15 +1812,20 @@ describe("the private details of an attach", () => {
       const event = exception(remoteId, series, `${date}T09:00`, date);
       return { ...event, fields: { ...event.fields, ...details } };
     };
-    const world = await newWorld({ aEvents: [weekly("weekly"), moved("weekly-1", "weekly", "2026-12-09")] });
+    const series = (exceptionDates: string[] | null = null) => {
+      const event = weekly("weekly", exceptionDates);
+      return { ...event, fields: { ...event.fields, ...details } };
+    };
+    const world = await newWorld({ aEvents: [series(), moved("weekly-1", "weekly", "2026-12-09")] });
     world.b.fake.putEvent("work", weekly("weekly-b"));
     await pass(world.b);
     const seriesId = await unfinishedAttach(world, false, "weekly");
+    await letOthersWrite(world);
     await runPairing(world, { userId: world.b.userId });
     world.b.fake.putEvent("work", moved("weekly-b-2", "weekly-b", "2026-12-16"));
     await pass(world.b);
     world.a.fake.deleteEvent("work", "weekly-1");
-    world.a.fake.putEvent("work", weekly("weekly", ["2026-12-09T09:00"]));
+    world.a.fake.putEvent("work", series(["2026-12-09T09:00"]));
     await pass(world.a);
     const exceptions = async () => {
       const { rows } = await admin.query(
@@ -1850,40 +1919,37 @@ describe("the private details of an attach", () => {
   );
 
   it.each([{ choice: true }, { choice: false }])(
-    "pass from an attach with $choice to the copies the job pairs",
+    "of an attach with $choice are not those of the copies the job pairs, which stay private",
     async ({ choice }) => {
       const world = await worldWithDetails();
       const eventId = await attachWith(world, choice);
 
       await runPairing(world, { eventId });
 
-      expect(await privacyOf(world, eventId)).toEqual([source(choice), observer(choice)]);
+      expect(await privacyOf(world, eventId)).toEqual([source(choice), observer(true)]);
     },
   );
 
-  it("reach an observer whose pairing is open while the attach is repeated", async () => {
+  it("are the repeat's for the attaching member alone, also while the pairing of an observer is open", async () => {
     const world = await worldWithDetails();
     const eventId = await unfinishedAttach(world, false);
     const copyId = await personalEventId(world.b, "lunch-b");
-    // The pairing has read the setting and written its binding when it waits for this lock to move the copy's state.
+    // The pairing has written its binding when it waits for this lock to move the copy's state.
     const held = await holdTransaction(
       (fn) => runInTenant(world.b.tenantId, fn),
       pool,
       (client) => holdRemoteState(client, copyId),
     );
     const pairing = outcomeOf(runPairing(world, { userId: world.b.userId }));
-    let repeated: Promise<unknown>;
     try {
-      const pairingPid = await waitForBackendBlockedBy(admin, held.pid);
-      repeated = outcomeOf(attachWith(world, true));
-      await waitForBackendBlockedBy(admin, pairingPid);
+      await waitForBackendBlockedBy(admin, held.pid);
+      expect(await attachWith(world, true)).toBe(eventId);
     } finally {
       held.release();
     }
     await held.done;
 
     expect(await pairing).toBe("committed");
-    expect(await repeated).toBe("committed");
     expect(await privacyOf(world, eventId)).toEqual([source(true), observer(true)]);
   });
 
@@ -1895,7 +1961,9 @@ describe("the private details of an attach", () => {
     // What a private repeat does: the bindings first, then the item, with the takeover started in between.
     await runInSpace(world.space, { userId: world.a.userId, role: "editor" }, () =>
       withTransaction(pool, async (client) => {
-        await setEventPrivateDetails(client, world.space, eventId, true);
+        await lockActiveEventBindings(client, world.space, eventId);
+        const held = await getSourceOfTruthBinding(client, world.space, eventId);
+        await setBindingPrivateDetails(client, world.space, held?.id ?? "", true);
         takeover = outcomeOf(takeOverSpaceEventSource(pool, world.space, eventId));
         await waitForBackendBlockedBy(admin, await backendPid(client));
         const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
@@ -1990,35 +2058,21 @@ describe("the private details of an attach", () => {
         ),
       written: "Lunch (moved)",
     },
-  ])("become private for $what that a sync applies after it read the binding as public", async ({ event, written }) => {
+  ])("are the attached Event's own in $what that an observer's calendar brings", async ({ event, written }) => {
     const world = await worldWithDetails();
     const eventId = await attachWith(world, false);
+    await letOthersWrite(world);
     await runPairing(world, { eventId });
-    const held = await holdTransaction(
-      (fn) => runInSpace(world.space, { userId: world.a.userId, role: "editor" }, fn),
-      pool,
-      (client) => setEventPrivateDetails(client, world.space, eventId, true),
-    );
     world.b.fake.putEvent("work", event());
 
-    const syncing = outcomeOf(pass(world.b));
-    try {
-      await waitForBackendBlockedBy(admin, held.pid);
-    } finally {
-      held.release();
-    }
-    await held.done;
-    expect(await syncing).toBe("committed");
+    await pass(world.b);
 
-    const { rows } = await admin.query(
-      `SELECT i.properties->>'name' AS name, i.properties->>'description' AS description, i.properties->>'url' AS url
+    const { rows } = await admin.query<{ description: string | null; url: string | null }>(
+      `SELECT i.properties->>'description' AS description, i.properties->>'url' AS url
          FROM items i WHERE i.tenant_id = $1 AND i.properties->>'name' = $2`,
       [world.space, written],
     );
-    expect(rows).toHaveLength(1);
-    const row = z.object({ description: z.string().nullable(), url: z.string().nullable() }).parse(rows[0]);
-    expect(row.description).not.toBe(secret.description);
-    expect(row.url).not.toBe(secret.url);
+    expect(rows).toEqual([details]);
   });
 });
 
@@ -2407,7 +2461,8 @@ describe("an attach the member's request did not finish", () => {
       expect((await spaceItem(world, eventId)).properties.description ?? null).toBe(privateDetails ? null : note);
       expect(
         await count(
-          "SELECT count(*)::int AS n FROM space_event_bindings WHERE event_id = $1 AND private_details = $2",
+          `SELECT count(*)::int AS n FROM space_event_bindings
+            WHERE event_id = $1 AND private_details = (CASE role WHEN 'sourceOfTruth' THEN $2::boolean ELSE true END)`,
           [eventId, privateDetails],
         ),
       ).toBe(2);
@@ -2624,6 +2679,11 @@ describe("an attach the member's request did not finish", () => {
         change: async (world: World) => {
           await linkFile(world.a, await personalEventId(world.a, "weekly-1"));
         },
+      },
+      {
+        what: "gets a guest",
+        answer: { status: 409, code: "conflict" },
+        change: async (world: World) => inviteToOwnEvent(world.a, await personalEventId(world.a, "weekly")),
       },
     ];
 
@@ -3189,5 +3249,92 @@ describe("attaching a meeting the account only attends", () => {
       { who: "a", role: "sourceOfTruth" },
       { who: "b", role: "attendee" },
     ]);
+  });
+});
+
+describe("attaching an event whose guests are being changed", () => {
+  const attachItem = (world: World, eventId: string, projectId: string | null = null) =>
+    attachEventToSpace(pool, {
+      userId: world.a.userId,
+      eventId,
+      spaceId: world.space,
+      projectId,
+      privateDetails: false,
+    });
+
+  /** `a`'s queued change of guests, as the worker runs it. */
+  async function changeGuests(world: World): Promise<unknown> {
+    const { rows } = await admin.query(
+      `SELECT jobs.id::text AS id, tasks.identifier, jobs.payload FROM graphile_worker._private_jobs jobs
+         JOIN graphile_worker._private_tasks tasks ON tasks.id = jobs.task_id
+        WHERE tasks.identifier = $1 AND jobs.payload->>'tenantId' = $2`,
+      [CORE_TASK_NAMES.CALENDAR_ATTENDEES_CHANGE, world.a.tenantId],
+    );
+    expect(rows).toHaveLength(1);
+    const { id, payload } = queuedJobRow.parse(rows[0]);
+    const answer = await runInTenant(world.a.tenantId, () =>
+      handleCalendarAttendeesChangeTask(pool, payload.payload, { adapters: world.a.fake.registry() }),
+    );
+    const removed = await admin.query("DELETE FROM graphile_worker._private_jobs WHERE id = $1", [id]);
+    requireAffectedRows(removed, "queued job removal");
+    return answer;
+  }
+
+  async function expectNothingInSpace(world: World): Promise<void> {
+    expect(
+      await count("SELECT count(*)::int AS n FROM items WHERE tenant_id = $1 AND properties->>'name' = 'Dinner'", [
+        world.space,
+      ]),
+    ).toBe(0);
+    expect(await count("SELECT count(*)::int AS n FROM space_event_bindings WHERE tenant_id = $1", [world.space])).toBe(
+      0,
+    );
+  }
+
+  it("is refused for a new event until the provider has its guest, and then succeeds", async () => {
+    const world = await newWorld();
+    const { a } = world;
+    const calendarItemId = await calendarIdOf(a);
+    const dinner = await inTenant(a.tenantId, (client) =>
+      createEventInCalendar(
+        client,
+        { properties: { name: "Dinner", date: "2026-12-11", timeFrom: "18:00", timeTo: "19:00" } },
+        calendarItemId,
+        { writer: USER_WRITER, actingUserId: a.userId },
+      ),
+    );
+    await inviteToOwnEvent(a, dinner.id);
+
+    // The provider has not got the event itself yet, which no attach takes.
+    await expect(attachItem(world, dinner.id)).rejects.toMatchObject({ details: { reason: "notAccountCalendar" } });
+    await expect(changeGuests(world)).rejects.toThrow("not at the provider yet");
+    await runQueue(world);
+    await expect(attachItem(world, dinner.id)).rejects.toMatchObject({ status: 409, code: "conflict" });
+    await expectNothingInSpace(world);
+
+    expect(await changeGuests(world)).toEqual({ kind: "changed" });
+    const { eventId } = await attachItem(world, dinner.id);
+
+    expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "a", role: "sourceOfTruth" }]);
+    expect(a.fake.attendeeChanges).toEqual([
+      expect.objectContaining({
+        change: expect.objectContaining({ add: [expect.objectContaining({ email: "guest@example.test" })] }),
+      }),
+    ]);
+  });
+
+  it("is refused for another reason first", async () => {
+    const world = await newWorld();
+    const itemId = await personalEventId(world.a, "lunch");
+    await inviteToOwnEvent(world.a, itemId);
+
+    await expect(attachItem(world, itemId, randomUUID())).rejects.toMatchObject({ code: "validation_failed" });
+    await linkFile(world.a, itemId);
+    await expect(attachItem(world, itemId)).rejects.toMatchObject({
+      code: "event_not_attachable",
+      details: { reason: "linkedContent" },
+    });
+
+    expect(await attachedEventIds(world)).toEqual([]);
   });
 });

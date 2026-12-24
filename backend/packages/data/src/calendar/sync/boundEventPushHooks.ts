@@ -15,8 +15,8 @@ import { getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import type { ItemRow } from "../../types.js";
 import {
   boundMasterIdOf,
-  GUARDED_BOUND_EVENT_KEYS,
   isEventsDatabase,
+  PUSHED_BOUND_EVENT_KEYS,
   readActiveBinding,
   type ActiveSpaceEventBinding,
 } from "../boundEventWriteGuard.js";
@@ -82,7 +82,7 @@ export const boundEventPushItemUpdateHook: ItemUpdateHook = async ({
   writer,
 }) => {
   if (!isEventsDatabase(database) || isProviderStateWriter(writer.systemProcess)) return;
-  const changed = GUARDED_BOUND_EVENT_KEYS.filter(
+  const changed = PUSHED_BOUND_EVENT_KEYS.filter(
     (key) =>
       Object.hasOwn(propertiesPatch, key) &&
       (previous === undefined || !isDeepStrictEqual(previous[key] ?? null, item.properties[key] ?? null)),

@@ -169,7 +169,8 @@ Reference implementation: project agent guidance drift
   series before the snapshot in the member's tenant (`data/calendar/sync/boundEventDayPush.ts`). A sync pass of a bound
   member does not write over a pending intent of the Event's active source binding (checked under the Event's row lock):
   the source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the
-  push, which merges the provider's change in, an observer's pass stores its state and queues it. The exception is a
+  push, which merges the provider's change in, the pass of an observer that may write stores its state and queues it.
+  The exception is a
   pass that cancels the Event: the transaction that cancels it marks the intent and queues its push, and the change is
   told in the member's transaction that deletes the states, by the pass or, when that ended before, by the push or the
   next pass. With no intent pending, the source's pass reads the stored state of the event again while it holds that
@@ -305,8 +306,7 @@ A change to any of these paths must keep the order:
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |
-| `space-event-uid:<space uuid>:<iCalendar UID>` | the space transaction of an attach, after the membership and before `event-private-details`, the binding rows and any item (`data/calendar/calendarBinding.ts`). To the end of the transaction |
-| `event-private-details:<space uuid>:<event uuid>` | shared: a pairing that copies `private_details` to a new binding of a space Event, and the personal transaction of an attach that checks it. Exclusive: a repeated attach that sets it, changed or not, before the binding rows (`data/calendar/calendarBindingStore.ts`). To the end of the transaction |
+| `space-event-uid:<space uuid>:<iCalendar UID>` | the space transaction of an attach, after the membership and before the binding rows and any item (`data/calendar/calendarBinding.ts`). To the end of the transaction |
 | `inboxSpaceConfirm:<attempt uuid>` | the space transaction that creates the items of an Inbox card confirmed into the space, after the membership and before any item (`data/inbox/spaceConfirmItems.ts`). To the end of the transaction |
 | `alldots_password_reset_request:<user uuid>` | `requestPasswordReset`, after the tenant binding lock and before the recent-token count |
 

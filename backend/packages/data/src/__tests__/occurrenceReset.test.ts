@@ -928,6 +928,7 @@ describe("an opened day of a space series", () => {
   ])("is cancelled by an observer that may write the series, $what", async ({ waits, isEditedAgain }) => {
     const stage = await followStageOf("space");
     const { a, b } = stage.world;
+    await worlds.writeThrough(stage.world, a, true);
     const uid = { icalUid: "weekly@provider.example" };
     b.fake.putEvent("work", { ...running(), remoteId: "copy", ...uid });
     await worlds.pass(b);

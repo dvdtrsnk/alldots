@@ -43,7 +43,11 @@ import {
   type RemoteEventRef,
 } from "./adapter.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
-import { enqueueCalendarAccountSync, enqueueCalendarEventPush } from "./calendarAccountSyncEnqueue.js";
+import {
+  enqueueCalendarAccountSync,
+  enqueueCalendarCopyLookup,
+  enqueueCalendarEventPush,
+} from "./calendarAccountSyncEnqueue.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import {
   failureRecordOf,
@@ -250,15 +254,16 @@ async function runPush(
 ): Promise<CalendarEventPushResult> {
   const { plan } = prologue;
   if (plan.kind === "gone") return { kind: "nothing" };
-  if (plan.kind === "nothing" || plan.kind === "failed") {
+  if (plan.kind === "nothing") {
+    await withTransaction(pool, (client) => settleAsSent(client, prologue.ids, eventItemId, prologue.revision));
+    return plan;
+  }
+  if (plan.kind === "failed") {
     await withTransaction(pool, (client) =>
-      recordEventPushOutcome(client, eventItemId, prologue.revision, {
-        status: plan.kind === "nothing" ? "sent" : "failed",
-        errorCode: plan.kind === "failed" ? plan.code : null,
-      }),
+      recordEventPushOutcome(client, eventItemId, prologue.revision, { status: "failed", errorCode: plan.code }),
     );
-    if (plan.kind === "failed") logger.warn({ eventItemId, code: plan.code }, "Calendar event push failed");
-    return plan.kind === "nothing" ? { kind: "nothing" } : plan;
+    logger.warn({ eventItemId, code: plan.code }, "Calendar event push failed");
+    return plan;
   }
 
   if (plan.kind === "conflict") {
@@ -290,6 +295,22 @@ async function runPush(
 
 function recordConflict(client: PoolClient, eventItemId: string, revision: number): Promise<boolean> {
   return recordEventPushOutcome(client, eventItemId, revision, { status: "conflict", errorCode: "remoteConflict" });
+}
+
+/**
+ * Ends the push of `revision` as sent, unless a newer change was recorded. The copy may have stayed personal only for
+ * this push, so the UID of its series or single Event is looked up again.
+ */
+async function settleAsSent(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  eventItemId: string,
+  revision: number,
+): Promise<void> {
+  if (!(await recordEventPushOutcome(client, eventItemId, revision, { status: "sent", errorCode: null }))) return;
+  const item = await getItemById(client, ids.eventsDatabaseId, eventItemId);
+  const seriesId = textOf(item?.properties[EVENT_SERIES_ID_PROPERTY_KEY]);
+  await enqueueCalendarCopyLookup(client, seriesId ?? eventItemId);
 }
 
 /**
@@ -571,12 +592,8 @@ async function storeResult(
     await lockItemById(client, ids.eventsDatabaseId, eventItemId);
     const current = (await getEventPushState(client, eventItemId))?.desiredRevision === revision;
     const status = await write(client, current);
-    if (current && status !== null) {
-      await recordEventPushOutcome(client, eventItemId, revision, {
-        status,
-        errorCode: status === "conflict" ? "remoteConflict" : null,
-      });
-    }
+    if (current && status === "conflict") await recordConflict(client, eventItemId, revision);
+    if (current && status === "sent") await settleAsSent(client, ids, eventItemId, revision);
     return current;
   });
 }

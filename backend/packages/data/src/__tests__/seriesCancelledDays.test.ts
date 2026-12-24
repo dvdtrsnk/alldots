@@ -367,6 +367,7 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind", ({ ma
     const { seriesId, remoteId } = await make(world);
     await pushPersonal(a, await cancel(a, seriesId, DAY));
     const spaceSeriesId = await attach(world, remoteId);
+    await worlds.writeThrough(world, a, true);
     const icalUid = z.string().parse((await worlds.stored(spaceSeriesId)).properties.icalUid);
     b.fake.putEvent("work", weekly("copy", {}, { icalUid }));
     await worlds.pass(b);
@@ -393,6 +394,7 @@ describe.each(SERIES)("a day cancelled in Alldots of a series with $kind", ({ ma
     const { seriesId, remoteId } = await make(world);
     await pushPersonal(a, await cancel(a, seriesId, DAY));
     const spaceSeriesId = await attach(world, remoteId);
+    await worlds.writeThrough(world, a, true);
     const icalUid = z.string().parse((await worlds.stored(spaceSeriesId)).properties.icalUid);
     b.fake.putEvent("work", weekly("copy", { recurrenceRule: "FREQ=WEEKLY;INTERVAL=1;BYDAY=WE" }, { icalUid }));
     await worlds.pass(b);

@@ -152,8 +152,12 @@ const idRow = z.object({ id: z.uuid() });
 
 const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
 
-/** `a` attaches its lunch with private details, then each of `copies` syncs its copy of it, in that order. */
-async function attachedLunch(world: World, copies: ReadonlyArray<{ person: Person; remoteId: string }>) {
+/** `a` attaches its lunch, sharing its details by default, then each of `copies` syncs its copy of it, in that order. */
+async function attachedLunch(
+  world: World,
+  copies: ReadonlyArray<{ person: Person; remoteId: string }>,
+  privateDetails = false,
+) {
   const { rows } = await admin.query(
     "SELECT event_item_id AS id FROM event_remote_state WHERE tenant_id = $1 AND remote_id = 'lunch'",
     [world.a.tenantId],
@@ -163,7 +167,7 @@ async function attachedLunch(world: World, copies: ReadonlyArray<{ person: Perso
     eventId: idRow.parse(rows[0]).id,
     spaceId: world.space,
     projectId: null,
-    privateDetails: true,
+    privateDetails,
   });
   for (const { person, remoteId } of copies) {
     person.fake.putEvent("work", lunch(remoteId));
@@ -272,7 +276,7 @@ afterAll(async () => {
 
 describe("handing the source of truth over", () => {
   it.each(ENDINGS)(
-    "makes the observer's binding the source of truth, with the private details, when $what",
+    "makes the observer's binding the source of truth, whose details stay private, when $what",
     async ({ end }) => {
       const world = await newWorld();
       const eventId = await attachedLunch(world, [{ person: world.b, remoteId: "lunch-b" }]);
@@ -537,7 +541,7 @@ const QUALIFYING: ReadonlyArray<{
 ];
 
 describe("taking the source of truth over later", () => {
-  it("gives the source to a copy paired after it ended, with its private details, and pushes through it", async () => {
+  it("gives the source to a copy paired after it ended, whose details stay private, and pushes through it", async () => {
     const world = await newWorld();
     const eventId = await attachedLunch(world, []);
     await leave(world, world.a);
@@ -564,6 +568,35 @@ describe("taking the source of truth over later", () => {
     );
     expect(world.b.fake.event("work", "lunch-b").fields).toMatchObject({ place: "Roof" });
   });
+
+  it.each([{ choice: false }, { choice: true }])(
+    "gives the source back to the member whose source ended with their own choice of private details: $choice",
+    async ({ choice }) => {
+      const world = await newWorld();
+      const eventId = await attachedLunch(world, [], choice);
+      await demote(world, world.a.userId);
+      world.a.fake.putEvent("work", lunch("lunch", {}, { sequence: 4, etag: '"lunch-2"' }));
+      await pass(world.a);
+      expect(await bindings(world, eventId)).toEqual([
+        expect.objectContaining({ ...A_ENDED, privateDetails: choice }),
+        expect.objectContaining({ who: "a", role: "observer", state: "active", privateDetails: true }),
+      ]);
+
+      await asSystem(() =>
+        changeSpaceMemberRole(pool, {
+          spaceId: world.space,
+          actorUserId: world.owner.userId,
+          memberUserId: world.a.userId,
+          role: "editor",
+        }),
+      );
+
+      expect(await bindings(world, eventId)).toEqual([
+        expect.objectContaining({ ...A_ENDED, privateDetails: choice }),
+        expect.objectContaining({ who: "a", role: "sourceOfTruth", state: "active", privateDetails: choice }),
+      ]);
+    },
+  );
 
   it.each(QUALIFYING)("gives an event without a source to b when $what", async ({ role, readOnly, qualify }) => {
     const world = await newWorld({ b: role });
