@@ -93,8 +93,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   the per-tenant `UID` advisory lock and the Event row lock. Only a message from the stored `organizerEmail` may
   update (`sender_not_organizer`). `name` is never cleared. A refused Event write rolls back the whole email.
 - Trashing an Event mails a `CANCEL` to each guest with an `invitation`, sent or not, whoever writes: a person, an agent
-  or the calendar sync for a deletion at the provider; so does the withdrawal of one guest. Only the removal of a
-  personal Event for a calendar binding (`CALENDAR_BINDING_WRITER`) mails nobody, because the meeting goes on.
+  or the calendar sync for a deletion at the provider. Only the removal of a personal Event for a calendar binding
+  (`CALENDAR_BINDING_WRITER`) mails nobody, because the meeting goes on. Withdrawing one guest through the participant
+  writes (`replaceEventPeople`, `changeEventInvitees`) mails them a `CANCEL` too; a plain delete of the `people` relation
+  mails nobody.
 - The invitation delivery job reads its pool and transports from a binding the API queue runtime sets
   (`setEventInvitationDelivery`, `calendar/eventInvitationJob.ts`); see [Adjacent rules](#adjacent-rules).
 
@@ -381,9 +383,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `completedTasks` or `files` edge, no guest invited by e-mail and no content on its page; otherwise the answer is
   `409 event_not_attachable` with
   `details.reason` `notAccountCalendar`, `readOnlyCalendar`, `invitation` or `linkedContent`. A guest counts as invited
-  by e-mail while the `people` edge has an `invitation` that is not `declined`, sent or not (`linkedContent`): a
-  later change of the time or place of the personal Event is mailed to them, which a space Event does for nobody.
-  An occurrence item without
+  by e-mail while the `people` edge has an `invitation` that is not `declined`, sent or not (`linkedContent`).
+  A later change of the time or place is mailed to a guest whose invitation was sent, and one that is still to be sent
+  carries the Event as it is then; a space Event mails neither. An occurrence item without
   a remote state is no reason to refuse while it is a plain day (`readSeriesDays`, `calendar/seriesDays.ts`), as one
   that was only opened or that the provider set back to its series is: it is in the series' calendar, has no push that
   is `pending`, `conflict` or `failed`, its `date` is its `occurrenceDate`, and its `name`, `type`, `place`, `url`,
@@ -393,8 +395,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   is not lost with it: one the series does not have, on any relation and from either side, as another project, company
   or person, the same person in another role or with an invitation to that day, whatever its status, or the link of a
   Journal page to that day. The edges to its calendar and to
-  an invitation are judged as above. The `project`, `people` and `company` edges and the Journal links of the series and
-  its exceptions are no reason to refuse and stay behind. A meeting the account only
+  an invitation are judged as above. The `project` and `company` edges and the Journal links of the series and
+  its exceptions, and their `people` edges other than those of guests invited by e-mail (above), are no reason to refuse
+  and stay behind. A meeting the account only
   attends is an `invitation` too, answered or not and with or without an Invitations item: the master's snapshot makes
   the account an attendee of an event someone else organizes, by the rule that gives a paired copy the role `attendee`
   (`copyRoleOf`, `calendar/sync/syncedInvitations.ts`). `alreadyInSpace` is below. While a `calendarAttendeesChange` job
