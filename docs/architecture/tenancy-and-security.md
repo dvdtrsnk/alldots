@@ -1208,15 +1208,19 @@ decides what is pushed is always their own, read in their personal tenant.
     stays.
   - After that the id alone stays in these places of a space:
     - the payload of a decided approval request, which names its actor and records what was decided;
-    - items and views recorded as the result of a request, of a run's step or of another member's stored response;
+    - items, views and page summaries recorded as the result of a request, of a run's step or of another member's stored
+      response;
     - the arguments of an approval request or of a run's step that name the member, for example as an assignee;
     - the saved filters of a view (`views.config`);
     - the values of a `member` property that was deleted before the purge, which stay in `items.properties`;
-    - a queued job of the space that names the member (calendar pairing and reply, badge refresh, push dismissal), until
-      it has run or, once its attempts are used up, is pruned.
+    - a queued job of the space that names the member (calendar pairing and reply, badge refresh, push dismissal, the run
+      of a heartbeat that a member started, the sync of an MCP server copied to the space), until it has run or, once its
+      attempts are used up, is pruned. Such a sync that runs only after the purge writes the id into
+      `credential_access_log.actor_id` once more.
 
     Such an id resolves to nobody once the account is gone, and no name, address or personal value of the member is
-    recorded with it. `spaceDeletion.test.ts` lists every key to `tenant_memberships` and every tenant column whose name
+    recorded with it. Text that a member or an agent wrote, a run's task and result included, is content and stays as
+    written. `spaceDeletion.test.ts` lists every key to `tenant_memberships` and every tenant column whose name
     speaks of a user without such a key, and fails when a new one needs a decision.
   - Finalisation, in one transaction:
     1. assert that no tenant row remains;
