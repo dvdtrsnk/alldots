@@ -37,7 +37,7 @@ final class SpacesNavigationTests: XCTestCase {
         let calendar = SpacesStackSpy()
         context.register(calendar, for: .calendar)
 
-        context.open(.spaces)
+        context.open(.spaces, chat: SempChatPresenter())
 
         XCTAssertEqual(calendar.sheets, [.profile(opening: [.page(.spaces)])])
     }

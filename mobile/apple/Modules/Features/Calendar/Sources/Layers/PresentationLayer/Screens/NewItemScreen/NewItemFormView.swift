@@ -201,7 +201,7 @@ private extension NewItemFormView {
             NewItemTaskSchedule(form: $form)
         }
         NewItemRow(systemImage: "repeat", key: "newItem.repeat") {
-            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemOptions.taskRepeats)
+            NewItemRepeatMenu(repeatRule: $form.repeatRule, choices: NewItemRepeat.choices(for: .task))
         }
         .newItemCard()
         if !spaces.isEmpty {

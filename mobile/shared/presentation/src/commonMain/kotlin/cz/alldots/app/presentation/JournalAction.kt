@@ -1,19 +1,28 @@
 package cz.alldots.app.presentation
 
 sealed interface JournalAction {
+    /** An action that selects a period. */
+    sealed interface Move : JournalAction
+
     /** Reads the selected period again; a period already shown stays on screen until the answer replaces it. */
     data object Retry : JournalAction
 
     /** Shows the period of [kind] that starts on [start] (`YYYY-MM-DD`). */
-    data class Select(val kind: JournalPeriodKind, val start: String) : JournalAction
+    data class Select(val kind: JournalPeriodKind, val start: String) : Move
 
-    data object GoToday : JournalAction
+    /**
+     * Shows the period whose page holds the page [ref]: the period itself, for a week the month that lists it and for a
+     * quarter its year. A [ref] that names no period is ignored.
+     */
+    data class OpenPage(val ref: JournalPageRef) : Move
+
+    data object GoToday : Move
 
     /**
      * Shows the period of the selected kind [steps] periods after the selected one (before it for a negative
      * [steps]), as a turn of the page does.
      */
-    data class Turn(val steps: Int) : JournalAction
+    data class Turn(val steps: Int) : Move
 
     /**
      * Moves the windows of the time axis around [day] (`YYYY-MM-DD`), which the person dragged the axis to; the

@@ -8,7 +8,7 @@ final class MacAreasTests: XCTestCase {
     func testEveryPageOfTheAreasIsShownByExactlyOneOfThem() {
         let models = ScriptedScreenModelFactory()
         let pages: [MacDestination] = [
-            .note(itemId: "n"), .trash
+            .journal(), .calendar(), .invitations, .note(itemId: "n"), .trash
         ]
         for page in pages {
             let areas = MacAppComposition.areas.filter { $0.view(for: page, models: models) != nil }

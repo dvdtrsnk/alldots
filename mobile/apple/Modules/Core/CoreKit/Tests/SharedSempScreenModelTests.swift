@@ -117,7 +117,7 @@ final class SharedSempScreenModelTests: XCTestCase {
             if received.count == 3 { break }
         }
 
-        XCTAssertEqual(received, [.openHistory, .openRun(runId: "r", messageId: "m"), .openNewChat])
+        XCTAssertEqual(received, [.openHistory, .openRun(runId: "r", messageId: "m", spaceId: nil), .openNewChat])
     }
 
     func testReleasingABridgeClosesItsKotlinViewModel() throws {

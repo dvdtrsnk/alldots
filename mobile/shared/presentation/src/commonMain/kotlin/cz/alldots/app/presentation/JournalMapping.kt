@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.InlineRun
-import cz.alldots.app.domain.JournalAxisRow
 import cz.alldots.app.domain.JournalEvent
 import cz.alldots.app.domain.JournalInboxEntry
 import cz.alldots.app.domain.JournalQuarterPage
@@ -9,7 +8,6 @@ import cz.alldots.app.domain.JournalWeekPage
 import cz.alldots.app.domain.PageBlock
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageMarkdown
-import cz.alldots.app.domain.quarter
 
 private const val MAX_INDENT = 5
 
@@ -91,24 +89,4 @@ private fun inboxStatus(key: String?): JournalInboxStatus = when (key) {
     "rejected" -> JournalInboxStatus.REJECTED
     "invalid" -> JournalInboxStatus.INVALID
     else -> JournalInboxStatus.NONE
-}
-
-internal fun List<JournalAxisRow>.toState(): List<JournalAxisRowState> = map { row ->
-    JournalAxisRowState(
-        kind = row.type.toKind(),
-        cells = row.cells.map { cell ->
-            JournalAxisCellState(
-                kind = cell.type.toKind(),
-                start = cell.start.toString(),
-                year = cell.start.year,
-                quarter = cell.start.quarter(),
-                month = cell.start.month,
-                day = cell.start.day,
-                weekday = cell.start.isoDayOfWeek,
-                onPath = cell.onPath,
-                current = cell.current,
-                today = cell.today,
-            )
-        },
-    )
 }

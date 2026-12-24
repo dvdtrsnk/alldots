@@ -69,6 +69,7 @@ extension SharedJournalScreenModel {
         switch action {
         case .retry: SharedSDK.JournalActionRetry.shared
         case .select(let kind, let start): SharedSDK.JournalActionSelect(kind: kind.shared, start: start)
+        case .openPage(let ref): SharedSDK.JournalActionOpenPage(ref: ref.shared)
         case .goToday: SharedSDK.JournalActionGoToday.shared
         case .turn(let steps): SharedSDK.JournalActionTurn(steps: Int32(steps))
         case .showAxisAround(let day): SharedSDK.JournalActionShowAxisAround(day: day)

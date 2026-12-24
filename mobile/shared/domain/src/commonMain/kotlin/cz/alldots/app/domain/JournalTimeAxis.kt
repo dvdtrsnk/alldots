@@ -38,20 +38,42 @@ fun journalAxis(
     today: CalendarDay,
     around: CalendarDay = selectedStart,
 ): List<JournalAxisRow> {
-    val depth = JOURNAL_AXIS_LEVELS.indexOf(selectedType)
-    return JOURNAL_AXIS_LEVELS.mapIndexed { level, type ->
+    return JOURNAL_AXIS_LEVELS.map { type ->
         val cells = windowStarts(type, around).map { start ->
-            val onPath = level <= depth && start.startOf(type) == selectedStart.startOf(type)
-            JournalAxisCell(
-                type = type,
-                start = start,
-                onPath = onPath,
-                current = onPath && level == depth,
-                today = start.startOf(type) == today.startOf(type),
-            )
+            axisCell(type, start, selectedType, selectedStart, today)
         }
         JournalAxisRow(type, cells)
     }
+}
+
+/**
+ * The cell of [year], marked as [journalAxis] marks it. A wide screen shows more years than the window holds, and asks
+ * for the ones past its ends here.
+ */
+fun journalAxisYear(
+    year: Int,
+    selectedType: JournalPeriodType,
+    selectedStart: CalendarDay,
+    today: CalendarDay,
+): JournalAxisCell =
+    axisCell(JournalPeriodType.YEAR, CalendarDay(year, 1, 1), selectedType, selectedStart, today)
+
+private fun axisCell(
+    type: JournalPeriodType,
+    start: CalendarDay,
+    selectedType: JournalPeriodType,
+    selectedStart: CalendarDay,
+    today: CalendarDay,
+): JournalAxisCell {
+    val isOnLevel = JOURNAL_AXIS_LEVELS.indexOf(type) <= JOURNAL_AXIS_LEVELS.indexOf(selectedType)
+    val onPath = isOnLevel && start.startOf(type) == selectedStart.startOf(type)
+    return JournalAxisCell(
+        type = type,
+        start = start,
+        onPath = onPath,
+        current = onPath && type == selectedType,
+        today = start.startOf(type) == today.startOf(type),
+    )
 }
 
 /** Whether [day] lies in the years the axis spans around [around]. */

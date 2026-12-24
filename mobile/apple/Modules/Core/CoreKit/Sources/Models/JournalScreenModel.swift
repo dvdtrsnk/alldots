@@ -317,6 +317,9 @@ public enum JournalAction: Equatable, Sendable {
     case retry
     /// Shows the period of `kind` that starts on `start` (`YYYY-MM-DD`).
     case select(kind: JournalPeriodKind, start: String)
+    /// Shows the period whose page holds a page: the period itself, for a week the month that lists it and for a
+    /// quarter its year. A page of no period is ignored.
+    case openPage(JournalPageRef)
     case goToday
     /// Shows the period of the selected kind `steps` periods after the selected one, before it for a negative `steps`.
     case turn(steps: Int)

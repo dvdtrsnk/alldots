@@ -107,9 +107,9 @@ struct NewItemForm: Equatable {
         if let end = repeatEnd, end < newDay { repeatEnd = newDay }
     }
 
-    /// A repeat an event cannot keep, every year, becomes no repeat when a task becomes an event.
+    /// A repeat the new kind cannot have, as an event cannot repeat every year, becomes no repeat.
     mutating func fitRepeatToKind() {
-        if kind == .event, !NewItemOptions.eventRepeats.contains(repeatRule) { repeatRule = .never }
+        if !NewItemRepeat.choices(for: kind).contains(repeatRule) { repeatRule = .never }
     }
 }
 

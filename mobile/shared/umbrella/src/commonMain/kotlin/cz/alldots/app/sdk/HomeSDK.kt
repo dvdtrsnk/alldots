@@ -333,10 +333,12 @@ class HomeSDK(
         ),
         lostSpaces = auth.api.lostSpaces,
         spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
-        sharing = EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { spaceId ->
-            space(spaceId).catalog
+        sharing = if (offersSpaces) {
+            EventSharing(spacesRepository, HttpEventSharingRepository(auth.api)) { space(it).catalog }
+        } else {
+            null
         },
-        merges = HttpEventMergeRepository(auth.api),
+        merges = if (offersSpaces) HttpEventMergeRepository(auth.api) else null,
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
