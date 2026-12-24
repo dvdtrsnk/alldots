@@ -161,13 +161,12 @@ struct CalendarAnswerBar: View {
 
     // MARK: - Body
     var body: some View {
-        HStack(spacing: 6) {
+        MacSegmentTrack {
             ForEach(AttendanceReply.allCases, id: \.self) { reply in
                 Button { answer(reply) } label: {
                     Text(verbatim: Self.title(reply)).frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CalendarChoiceStyle(isChosen: attendance.answer == reply))
-                .accessibilityAddTraits(attendance.answer == reply ? .isSelected : [])
+                .buttonStyle(.macSegment(isSelected: attendance.answer == reply))
                 .accessibilityIdentifier(MacCalendarIdentifiers.answer(reply))
             }
         }
@@ -200,24 +199,5 @@ struct CalendarAnswerBar: View {
         case .tentative: String(localized: "details.attendance.tentative", bundle: .module)
         case .decline: String(localized: "details.attendance.decline", bundle: .module)
         }
-    }
-}
-
-/// One of a few answers beside each other, the chosen one in the app's accent.
-struct CalendarChoiceStyle: ButtonStyle {
-
-    let isChosen: Bool
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(MacTypography.bodyStrong)
-            .foregroundStyle(isChosen ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-            .padding(.horizontal, 8)
-            .frame(minHeight: 26)
-            .background(
-                isChosen ? Theme.Colors.appAccent : Color.primary.opacity(configuration.isPressed ? 0.14 : 0.07),
-                in: .rect(cornerRadius: MacMetrics.Radius.small)
-            )
-            .contentShape(.rect)
     }
 }

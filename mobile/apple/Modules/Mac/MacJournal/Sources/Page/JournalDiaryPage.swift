@@ -52,9 +52,7 @@ struct JournalDiaryPage: View {
             .macPage(
                 title: JournalDates.pageTitle(of: diary.state.selection),
                 breadcrumb: [MacCrumb(String(localized: "journal.title", bundle: .module))],
-                status: { todayButton },
-                actions: { steps },
-                menu: { EmptyView() }
+                actions: { actions }
             )
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(MacJournalIdentifiers.page)
@@ -121,7 +119,7 @@ private extension JournalDiaryPage {
     }
 
     var header: some View {
-        JournalHeader {
+        JournalHeader(paper: paper) {
             JournalAxis(
                 link: axis,
                 rows: diary.state.axis,
@@ -135,17 +133,14 @@ private extension JournalDiaryPage {
         }
     }
 
-    var todayButton: some View {
-        Button(action: goToday) { Text("journal.today", bundle: .module) }
-            .buttonStyle(.macQuiet)
-            .accessibilityIdentifier(MacJournalIdentifiers.today)
-    }
-
-    @ViewBuilder var steps: some View {
+    @ViewBuilder var actions: some View {
         let kind = diary.state.selection.kind
         Button { diary.send(.turn(steps: -1)) } label: { Image(systemName: "chevron.left") }
             .macHelp(Text(verbatim: kind.previousTitle))
             .accessibilityIdentifier(MacJournalIdentifiers.previous)
+        Button(action: goToday) { Text("journal.today", bundle: .module) }
+            .buttonStyle(.macQuiet)
+            .accessibilityIdentifier(MacJournalIdentifiers.today)
         Button { diary.send(.turn(steps: 1)) } label: { Image(systemName: "chevron.right") }
             .macHelp(Text(verbatim: kind.nextTitle))
             .accessibilityIdentifier(MacJournalIdentifiers.next)

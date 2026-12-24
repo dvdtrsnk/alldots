@@ -294,6 +294,12 @@ final class CalendarTimelineView: CalendarGridView {
 final class TimelineHoursScroll: NSScrollView {
 
     override static var isCompatibleWithResponsiveScrolling: Bool { false }
+
+    /// Always over the hours: AppKit puts the system's style back when a mouse comes or goes, and a bar beside the
+    /// hours would take its width from them and move them off their days.
+    override var scrollerStyle: NSScroller.Style {
+        didSet { if scrollerStyle != .overlay { super.scrollerStyle = .overlay } }
+    }
 }
 
 /// A view that measures from its top.

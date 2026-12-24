@@ -104,7 +104,7 @@ private extension CalendarEditorView {
                     Text("newItem.name.prompt", bundle: .module)
                 }
                 .textFieldStyle(.plain)
-                .font(.system(size: 16, weight: .semibold))
+                .font(MacTypography.sectionTitle)
                 .strikethrough(state.done || state.skipped)
                 .lineLimit(1...4)
                 .focused($focus, equals: .title)

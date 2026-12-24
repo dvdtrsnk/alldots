@@ -125,10 +125,12 @@ private extension MacCalendarScreen {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        // The width there is, not the one the columns ask for, says whether the page is narrow.
+        .frame(minWidth: 0, maxWidth: .infinity)
         .overlay(alignment: .leading) { if isNarrow, isPanelOut { floatingPanel } }
         .overlay(alignment: .trailing) {
             if isNarrow, isSearching {
-                search.modifier(CalendarFloating()).transition(.move(edge: .trailing).combined(with: .opacity))
+                search.modifier(CalendarFloating()).transition(.move(edge: .trailing))
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { new in
@@ -136,8 +138,8 @@ private extension MacCalendarScreen {
             if !isNarrow { isPanelOut = false }
         }
         .animation(MacMetrics.animation, value: showsPanel)
-        .animation(MacMetrics.animation, value: isPanelOut)
-        .animation(MacMetrics.animation, value: isSearching)
+        .animation(MacMetrics.panelAnimation, value: isPanelOut)
+        .animation(isNarrow ? MacMetrics.panelAnimation : MacMetrics.animation, value: isSearching)
         .clipped()
     }
 
@@ -157,7 +159,7 @@ private extension MacCalendarScreen {
                 .accessibilityHidden(true)
             panel.modifier(CalendarFloating())
         }
-        .transition(.move(edge: .leading).combined(with: .opacity))
+        .transition(.move(edge: .leading))
     }
 
     var search: some View {
@@ -225,24 +227,22 @@ private extension MacCalendarScreen {
         }
     }
 
-    var headerActions: some View {
-        HStack(spacing: 2) {
-            Button { togglePanel() } label: { Image(systemName: "sidebar.squares.left") }
-                .macHelp(Text("calendar.calendars", bundle: .module))
-                .accessibilityIdentifier(MacCalendarIdentifiers.panelToggle)
-            Button { showsInvitations = true } label: { Image(systemName: "tray") }
-                .overlay(alignment: .topTrailing) { badge }
-                .macHelp(Text("calendar.invitations", bundle: .module))
-                .accessibilityValue(Text(verbatim: "\(board.state.pendingInvitations)"))
-                .accessibilityIdentifier(MacCalendarIdentifiers.invitationsButton)
-                .macPopover(isPresented: $showsInvitations, width: 340) {
-                    CalendarInvitations(model: models.makeInvitations()).frame(height: 420)
-                }
-            Button { board.create(on: nil, minutes: nil) } label: { Image(systemName: "plus") }
-                .macHelp(Text("calendar.new", bundle: .module))
-                .accessibilityIdentifier(MacCalendarIdentifiers.new)
-            searchField.padding(.leading, 6)
-        }
+    @ViewBuilder var headerActions: some View {
+        Button { togglePanel() } label: { Image(systemName: "sidebar.squares.left") }
+            .macHelp(Text("calendar.calendars", bundle: .module))
+            .accessibilityIdentifier(MacCalendarIdentifiers.panelToggle)
+        Button { showsInvitations = true } label: { Image(systemName: "tray") }
+            .overlay(alignment: .topTrailing) { badge }
+            .macHelp(Text("calendar.invitations", bundle: .module))
+            .accessibilityValue(Text(verbatim: "\(board.state.pendingInvitations)"))
+            .accessibilityIdentifier(MacCalendarIdentifiers.invitationsButton)
+            .macPopover(isPresented: $showsInvitations, width: 340) {
+                CalendarInvitations(model: models.makeInvitations()).frame(height: 420)
+            }
+        Button { board.create(on: nil, minutes: nil) } label: { Image(systemName: "plus") }
+            .macHelp(Text("calendar.new", bundle: .module))
+            .accessibilityIdentifier(MacCalendarIdentifiers.new)
+        searchField.macOwnGlass()
     }
 
     @ViewBuilder var badge: some View {
@@ -260,26 +260,13 @@ private extension MacCalendarScreen {
     }
 
     var searchField: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(.secondary)
-            TextField(text: $query) { Text("calendar.search", bundle: .module) }
-                .textFieldStyle(.plain)
-                .font(MacTypography.body)
-                .focused($isTyping)
-                .onExitCommand { endSearch() }
-                .accessibilityIdentifier(MacCalendarIdentifiers.search)
-            if isSearching {
-                Button { endSearch() } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-                    .macHelp(Text("details.close", bundle: .module))
-            }
-        }
-        .padding(.horizontal, 7)
-        .frame(width: 170, height: 25)
-        .background(.primary.opacity(0.06), in: .rect(cornerRadius: MacMetrics.Radius.small))
-        .onChange(of: isTyping) { _, isTyping in if isTyping { isSearching = true } }
+        MacSearchField(text: $query, prompt: Text("calendar.search", bundle: .module))
+            .focused($isTyping)
+            .onExitCommand { endSearch() }
+            .frame(width: 170)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MacCalendarIdentifiers.search)
+            .onChange(of: isTyping) { _, isTyping in if isTyping { isSearching = true } }
     }
 }
 
@@ -333,14 +320,16 @@ private extension MacCalendarScreen {
     func words(_ key: String.LocalizationValue) -> String { String(localized: key, bundle: .module) }
 }
 
-/// What lies over the grid of a narrow page.
+/// What lies over the grid of a narrow page: a panel of glass, which keeps the clicks on it.
 private struct CalendarFloating: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(Color(nsColor: CalendarPalette.page))
-            .clipShape(.rect(cornerRadius: MacMetrics.Radius.small))
-            .shadow(color: .black.opacity(0.22), radius: 14, y: 3)
-            .padding(6)
+            .contentShape(shape)
+            .onTapGesture {}
+            .macGlass(.panel, in: shape)
+            .padding(MacMetrics.Spacing.small)
     }
+
+    private var shape: some Shape { .rect(cornerRadius: MacMetrics.Radius.large) }
 }

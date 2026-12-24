@@ -37,15 +37,15 @@ struct CalendarNewItemView: View {
             VStack(alignment: .leading, spacing: 10) {
                 kindPicker
                 heading
-                Divider()
+                CalendarLine()
                 schedule
                 options
-                Divider()
+                CalendarLine()
                 texts
                 if case .failed(let failure) = store.state.phase { problem(failure) }
             }
             .padding(14)
-            Divider()
+            CalendarLine()
             footer
         }
         .onChange(of: form.title, initial: true) { _, title in draft.title = title }
@@ -80,7 +80,7 @@ private extension CalendarNewItemView {
                     Text(isEvent ? "newItem.name.event" : "newItem.name.task", bundle: .module)
                 }
                 .textFieldStyle(.plain)
-                .font(.system(size: 16, weight: .semibold))
+                .font(MacTypography.sectionTitle)
                 .focused($isNaming)
                 .macInitialFocus($isNaming)
                 .onSubmit(submit)
@@ -185,6 +185,7 @@ private extension CalendarNewItemView {
                 }
                 .labelsHidden()
                 .buttonStyle(.borderless)
+                .tint(.primary)
                 .fixedSize()
                 .accessibilityIdentifier(MacCalendarIdentifiers.newItemRepeat)
             }
@@ -229,6 +230,7 @@ private extension CalendarNewItemView {
             }
             .labelsHidden()
             .buttonStyle(.borderless)
+            .tint(.primary)
             .fixedSize()
             if let end = form.repeatEnd {
                 CalendarDateField(

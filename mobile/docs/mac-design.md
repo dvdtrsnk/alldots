@@ -196,9 +196,14 @@ extension View {
     public func macGlass(_ role: MacGlassRole, in shape: some Shape = .capsule) -> some View
 }
 
-/// A capsule of `.macIcon` buttons. Nothing shows while it has no content.
+/// A capsule of `.macIcon` buttons, and after it a capsule for each view with `macOwnGlass()`. Nothing shows while it
+/// has no content.
 public struct MacGlassGroup<Content: View>: View {
     public init(@ViewBuilder content: () -> Content)
+}
+extension View {
+    /// Gives a view of a `MacGlassGroup`, such as the search field of a page header, a capsule of its own.
+    public func macOwnGlass() -> some View
 }
 
 /// The bar that floats over a page: a notice, a selection, a toast, a jump button with text.
@@ -255,9 +260,11 @@ Rules for them:
   and the "…" menu in one `MacGlassGroup` and draws the Semp button as a circle beside it. In a panel at the side the
   close, open, back and step buttons are a group at the leading edge.
 - `actions` holds buttons with symbols. An action with text, or a state such as "Saving", goes into the optional
-  `status:` slot of `macPage`, which stands before the group as plain content. A header has at most three glass shapes.
+  `status:` slot of `macPage`, which stands before the group as plain content. "Today" between its two arrows stays in
+  the group, as the three read as one control. A header has at most three glass shapes.
 - `.macIcon` fills a circle and `.macQuiet` a capsule under the pointer, so both sit inside a glass capsule.
-- `MacSearchField`, `MacSegmentTrack` and `macChip` are fills, so they work on a page, in a bar and in a panel.
+- `MacSearchField`, `MacSegmentTrack` and `macChip` are fills, so they work on a page, in a bar and in a panel. With
+  `macOwnGlass()` the glass is all a search field has.
 - `MacFloatingBar` is a capsule for one line and has radius `large` for more. The caller places it: an overlay at the
   bottom with 16 around it when it comes and goes, `macBottomBar` when it stays.
 - Glass shapes next to each other (the strip, a header) share one `GlassEffectContainer`.
@@ -319,7 +326,7 @@ tokens.
 | Habits | cards and titles take the tokens | `habitCard()` | the marks and their colours |
 | Notes | the format bar and the slash menu are `.bar` and `.panel` glass in their panels; the bar stays below the page header | `noteFloatingCard`, `NoteToolStyle`'s fills | the editor, selection, keys, block handles |
 | Mail | the list's header is a `macPageBar` of its column; the folder drawer is `.sidebar` glass without a dark scrim; the compose window keeps clear of its own bottom bar | `MailOutlineButtonStyle`, `MailNotice`, chip fills, the material of suggestions | columns, row mouse, web views and the colours of mail bodies |
-| Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` with a hairline, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
+| Journal | the diary keeps clear of the page header; the day axis over it is `.sidebar` glass in a `.rect` without its rim, with a hairline while text is under it, which lets the paper through, because AppKit pages scroll under it | card and form fills | pager, swipe, `topInset`, day texts |
 | Semp | the composer is `.bar` glass, radius 22, in a `macBottomBar`; the jump button is a `.control` circle; the toast a `MacFloatingBar` | `sempCard`, `SempOutlineButtonStyle`, literal radii | the timeline's anchoring, the chat column, approvals |
 | Settings | see The window; the trash notice is a `MacFloatingBar`; the sign-in card is `macCard(radius: Radius.palette)` | own primary button, usage chips, the gradient | forms, sheets, order |
 | Sleep | cards and titles take the tokens | `sleepCard` | the dial and its colours |
