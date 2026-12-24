@@ -1,9 +1,9 @@
 # Tenancy and security
 
 A tenant is a complete, isolated Alldots environment. It is either a user's personal tenant, 1:1 with that
-user, or a space that several users share through memberships. Tenants share nothing. All tenants live in one
-database and one schema. Postgres row-level security (RLS) isolates them, and a tenant scope that every
-process carries in memory selects the tenant.
+user, or a space that several users share through memberships. Tenants share no rows; the rows of a space name
+its members by their user ids. All tenants live in one database and one schema. Postgres row-level security
+(RLS) isolates them, and a tenant scope that every process carries in memory selects the tenant.
 
 Related documents:
 
@@ -433,6 +433,7 @@ Only these sources may supply a tenant identity:
 - a NOTIFY payload whose tenant Postgres computed in the publishing statement;
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
 - an MCP run credential;
+- the secret of a space's calendar feed link, whose hash selects the link's row and with it the space and the member;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
@@ -959,7 +960,8 @@ decides what is pushed is always their own, read in their personal tenant.
   acceptance, the email change confirmation (`emailChangeConfirm`), the external sign-in callback (`externalSignInCallback`) and handoff
   (`externalSignInHandoff`), the mail OAuth callback, the
   Google and Graph calendar webhooks, the Graph mail webhook) are throttled per
-  client address in process memory (`createClientIpThrottle` in
+  client address, and a space's calendar feed (`calendarFeed`) per hash of the link's token, in process memory
+  (`createClientIpThrottle` in
   `backend/services/alldots-api/src/clientIpThrottle.ts`, limits in `CLIENT_IP_THROTTLE_LIMITS`). The
   same throttle counts six signed-in actions per user id: an email change request, which mails a link
   (`emailChangeRequest`), mailbox credential verification, a mail
@@ -1014,13 +1016,15 @@ decides what is pushed is always their own, read in their personal tenant.
   by the answer that makes it. The public listener counts a well-formed token under `calendarFeed` per hash of the
   token before reading, and a token that is malformed, unknown, replaced, revoked, of a member who is no longer an
   `active` member of an `active` space or of a member whose own account is not `active` answers the same 404. A
-  suspension leaves the link's row, so the link answers again after a reactivation. No log holds the token: Caddy cuts
+  suspension leaves the link's row, so the link answers again after a reactivation. No log holds a token that opens a
+  feed: Caddy cuts
   the address after `/api/calendar/feeds/` in every line it writes (`deploy/Caddyfile`, `deploy/docker/Caddyfile`) and
   drops the `Location` of an answer, in which the redirect to HTTPS repeats the whole address. The API
   logs a path that can be a feed's through `loggablePath` (`calendarFeedHandler.ts`), which replaces the token. Another
   spelling of the path (`//api/calendar/feeds/<token>`, `/API/calendar/feeds/<token>`) is no feed, but its token works,
   so both also replace a token by its shape wherever it stands in a path: a run of 43 or more base64url characters, a
-  percent-encoded character counted as one of them. A UUID is shorter, so a path of ids is logged as it is.
+  percent-encoded character counted as one of them. A UUID is shorter, so a path of ids is logged as it is, and so is a
+  token that lost a character under such a spelling.
 - The channel token a Google webhook carries in `X-Goog-Channel-Token` is dropped from every line Caddy writes.
 
 ## Admin plane
