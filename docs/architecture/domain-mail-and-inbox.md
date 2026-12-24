@@ -1297,10 +1297,11 @@ on-demand content and attachment reads and the provider search.
   `rejected` with a `sourceDeleted` reason (so it leaves the stack and the tick leaves it alone), then trashes the
   item as the user.
 - Both are one transaction of the personal tenant, so neither undoes what a card made in a space. An item whose primary
-  card is confirmed into a space refuses every edit with 409 `inbox_card_in_space` and nothing changes; the person
-  reopens the card first. A deletion leaves the items in the space and discards the card without its results and mark, so
-  a later reopen of the discarded card does not reach the space; while the confirmation of one of the item's cards is
-  unfinished (`writing`), it is 409 `inbox_card_in_space` too.
+  card is confirmed into a space refuses every edit with 409 `inbox_card_in_space` and nothing changes until the card is
+  reopened, which the app offers only as the undo of a decision while the Inbox is still open; its text sends the person
+  to what the card made in the space. A deletion leaves the items in the space and discards the card without its results
+  and mark, so a later reopen of the discarded card does not reach the space; while the confirmation of one of the
+  item's cards is unfinished (`writing`), it is 409 `inbox_card_in_space` too.
 
 ### Proposal context
 
