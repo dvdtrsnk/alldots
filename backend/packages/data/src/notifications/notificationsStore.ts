@@ -177,7 +177,7 @@ export async function visitNotification(
  * order, as the erasure of a member does, so the two cannot deadlock on them.
  */
 export async function markAllNotificationsRead(client: PoolClient, userId: string): Promise<NotificationRow[]> {
-  const { rows } = await client.query<NotificationDbRow>(
+  const result = await client.query<NotificationDbRow>(
     `WITH unread AS (
        SELECT id FROM notifications
        WHERE read_at IS NULL AND id IN (
@@ -189,23 +189,19 @@ export async function markAllNotificationsRead(client: PoolClient, userId: strin
        ORDER BY id
        FOR NO KEY UPDATE
      )
-     UPDATE notifications n SET read_at = now()
-     FROM unread
-     WHERE n.id = unread.id
-     RETURNING ${NOTIFICATION_COLUMNS.split(", ")
-       .map((column) => `n.${column}`)
-       .join(", ")}`,
+     UPDATE notifications SET read_at = now()
+     WHERE id IN (SELECT id FROM unread)
+     RETURNING ${NOTIFICATION_COLUMNS}`,
     [userId],
   );
-  const updated = rows.map(mapRow);
-  if (updated.length > 0) {
-    runAfterCommit(client, () =>
-      notifyNotificationReadState({
-        userId,
-        notificationIds: updated.map((notification) => notification.id),
-      }),
-    );
-  }
+  if (result.rowCount === 0) return [];
+  const updated = result.rows.map(mapRow);
+  runAfterCommit(client, () =>
+    notifyNotificationReadState({
+      userId,
+      notificationIds: updated.map((notification) => notification.id),
+    }),
+  );
   return updated;
 }
 
