@@ -10,6 +10,7 @@ import { hashPassword } from "../auth/passwordHash.js";
 import { createUser } from "../auth/usersStore.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
 import { handleRemindersResyncTask, type RemindersResyncSender } from "../calendar/remindersResync.js";
 import { createRemindersFeedRouteHandler } from "../calendar/remindersFeedRouteHandler.js";
 import { withTransaction } from "../db/pool.js";
@@ -738,6 +739,37 @@ describe("the assignment of a task", () => {
     expect(await assignedTo(space.editor.userId, task.id)).toEqual([
       { title: `${space.owner.email} assigned you a task`, body: '"Plan"', link: `?page=task&id=${task.id}` },
     ]);
+  });
+
+  it("hands the recipient the assigner's id in the payload and leaves it out of the push", async () => {
+    const task = await asMember(space, space.owner, "owner", () =>
+      chokePoint.createItem({
+        databaseId: tasksDatabaseId,
+        properties: { name: "Plan", assignees: [space.editor.userId] },
+      }),
+    );
+
+    const listed = (await listUnreadNotificationsAcrossTenants(pool, space.editor.userId)).filter(
+      ({ sourceId }) => sourceId === task.id,
+    );
+    expect(listed.map(({ payload }) => payload)).toEqual([{ assignerUserId: space.owner.userId }]);
+    const sending = senders();
+    for (const { id } of listed) await fanOut(space.id, id, sending, fridayNoon);
+    for (const send of [sending.sendApns, sending.sendWebPush]) {
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(send.mock.calls[0]?.[1])).not.toContain(space.owner.userId);
+    }
+  });
+
+  it("writes none for a write without an acting user", async () => {
+    const task = await inSpace(space, (client) =>
+      createItemWithClient(client, {
+        databaseId: tasksDatabaseId,
+        properties: { name: "Plan", assignees: [space.editor.userId] },
+      }),
+    );
+
+    expect(await assignedTo(space.editor.userId, task.id)).toEqual([]);
   });
 
   it("writes none for an assignee who is kept, one for each added member, and another when a removed member returns", async () => {

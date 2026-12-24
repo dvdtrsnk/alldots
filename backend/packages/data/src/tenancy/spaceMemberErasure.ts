@@ -33,11 +33,36 @@ async function affected(client: PoolClient, sql: string, params: readonly unknow
 }
 
 /**
+ * Deletes the notifications of other members whose title names the user as the one who assigned a task. The lock keeps
+ * a push job of a recipient from adding a delivery between the two deletes.
+ */
+async function deleteAssignedNotifications(
+  client: PoolClient,
+  userId: string,
+): Promise<{ assignedPushDeliveries: number; assignedNotifications: number }> {
+  const { rows } = await client.query<{ id: string }>(
+    "SELECT id FROM notifications WHERE kind = 'task_assigned' AND payload ->> 'assignerUserId' = $1 FOR UPDATE",
+    [userId],
+  );
+  const ids = rows.map((row) => row.id);
+  return {
+    assignedPushDeliveries: await affected(
+      client,
+      "DELETE FROM push_deliveries WHERE notification_id = ANY($1::uuid[])",
+      [ids],
+    ),
+    assignedNotifications: await affected(client, "DELETE FROM notifications WHERE id = ANY($1::uuid[])", [ids]),
+  };
+}
+
+/**
  * Frees every key a user's membership of a space holds, so that the purge of the user's own tenant can delete the
  * membership rows, and keeps the content the user wrote:
  * - rows that exist for the user alone (notifications with their push deliveries, notification and app preferences,
  *   personal property values, problems, stored responses of repeated requests, the user's part of the change log) are
  *   deleted;
+ * - the `task_assigned` notifications of other members that name the user as the assigner are deleted with their push
+ *   deliveries; the assignment stays, and nobody is told;
  * - the user's attribution of items and pages (`created_by`, `last_edited_by`, `last_edited_by_user`) is cleared and
  *   their id is removed from every `member` value, so the content stays;
  * - rows that name the user as the actor or owner of content (agent runs, agent guidance, space invitations) name the
@@ -45,8 +70,12 @@ async function affected(client: PoolClient, sql: string, params: readonly unknow
  *   access of theirs name nobody; the event bindings of the user stay, ended and without a member;
  * - exports the user requested name the space's active owner and expire, so the expiry sweep deletes them with their
  *   files.
- * `mail_oauth_states` cascades with the membership. The payload of a decided approval request keeps the id of the actor
- * it was made for, and an item recorded as the result of a request, a run's step or a write keeps the ids it had.
+ * `mail_oauth_states` cascades with the membership.
+ *
+ * The id alone stays in: the payload of a decided approval request; items recorded as the result of a request, of a
+ * run's step or of another member's stored response; the arguments of an approval request or of a run's step that name
+ * the member; the saved filters of a view (`views.config`); the values of a `member` property that was deleted before
+ * the purge; and a queued job of the space that names the member, until it has run or is pruned.
  *
  * Runs from the purge, in system scope, one transaction per space in that space's scope. A space that is being deleted
  * is left to its own purge.
@@ -70,6 +99,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
               [userId],
             ),
             notifications: await affected(client, "DELETE FROM notifications WHERE user_id = $1", [userId]),
+            ...(await deleteAssignedNotifications(client, userId)),
             notificationPreferences: await affected(client, "DELETE FROM notification_preferences WHERE user_id = $1", [
               userId,
             ]),

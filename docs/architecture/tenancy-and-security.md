@@ -559,7 +559,8 @@ decides what is pushed is always their own, read in their personal tenant.
   push) in the same transaction for each added member other than the writer, linking to the task. A write without an
   acting user writes none. An occurrence of a series the Tasks module stores (`TASK_SERIES_WRITER`) carries over the
   assignees of the series' current task, which is no new assignment: it writes none, whoever completed or stored the
-  occurrence. The title and body hold at most 120 characters of the assigner's and of the task's name.
+  occurrence. The title and body hold at most 120 characters of the assigner's and of the task's name. The
+  notification's `payload` holds the assigner's id as `assignerUserId`, by which the purge of that account deletes it.
 - **Reminders.** `GET /api/calendar/reminders` serves the space form (`read`): each member's own personal values of
   alert, travel time, notifications and alarm, and their own `notify` value of the space calendar, decide what they are
   reminded of. The resync job of a space sends its silent push to the `active` iOS registrations of every `active`
@@ -1199,12 +1200,24 @@ decides what is pushed is always their own, read in their personal tenant.
     its file by the row and deletes both. A decision or resolution by the user
     (`approval_requests.decided_by`, `agent_guidance_drift_findings.resolved_by`) and the actor of a credential access
     (`credential_access_log.actor_id`) are cleared. The attribution of content (`items.created_by`, `items.last_edited_by`,
-    `docs.last_edited_by_user`) is cleared and the content stays. A decided approval request keeps the user id of its
-    actor in its payload, which records what was decided. An item that such a request, a step of a run or another
-    member's stored response recorded as its result keeps the ids it had. Such an id resolves to nobody once the
-    account is gone, and no name, address or personal value of the member is recorded with it. `spaceDeletion.test.ts` lists
-    every key to `tenant_memberships` and every tenant column whose name speaks of a user without such a key, and fails
-    when a new one needs a decision.
+    `docs.last_edited_by_user`) is cleared and the content stays. A `task_assigned` notification names the
+    member who assigned in its title, so every one whose `payload.assignerUserId` is the user is deleted with its push
+    deliveries, whoever received it and whether it is read, resolved or neither. These notifications are locked
+    `FOR UPDATE` before their deliveries are deleted, so a push job adds none in between. No realtime message, push
+    dismissal or badge refresh is sent, a push job that still waits finds no notification and ends, and the assignment
+    stays.
+  - After that the id alone stays in these places of a space:
+    - the payload of a decided approval request, which names its actor and records what was decided;
+    - items recorded as the result of a request, of a run's step or of another member's stored response;
+    - the arguments of an approval request or of a run's step that name the member, for example as an assignee;
+    - the saved filters of a view (`views.config`);
+    - the values of a `member` property that was deleted before the purge, which stay in `items.properties`;
+    - a queued job of the space that names the member (calendar pairing and reply, badge refresh, push dismissal), until
+      it has run or, once its attempts are used up, is pruned.
+
+    Such an id resolves to nobody once the account is gone, and no name, address or personal value of the member is
+    recorded with it. `spaceDeletion.test.ts` lists every key to `tenant_memberships` and every tenant column whose name
+    speaks of a user without such a key, and fails when a new one needs a decision.
   - Finalisation, in one transaction:
     1. assert that no tenant row remains;
     2. refuse to go on while one of the users has an `active` membership, or any membership in a space that is

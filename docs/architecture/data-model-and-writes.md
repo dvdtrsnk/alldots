@@ -297,7 +297,8 @@ empties the write registries.
   own transaction (`assertMemberValuesActive`) and refuses with 400 `validation_failed` unless each is `active`, so a
   member who leaves or is removed after the check waits for the write and a later write is refused. A value already
   stored stays when its member leaves or is removed; only the purge of the user's account removes the id
-  (`detachUsersFromSpaces`). The type has no conversion to or from another type, cannot be sorted by and has no facet; a
+  (`detachUsersFromSpaces`), and it does not reach the values of a deleted property, which stay in `items.properties`.
+  The type has no conversion to or from another type, cannot be sorted by and has no facet; a
   filter on it takes `in` (any of the given ids), `is_empty` and `is_not_empty` and refuses every other condition with 400.
   A space's Tasks have the user-owned `assignees` of this type; a personal tenant's do not.
 - A property marked `personal` (`properties.personal`, set by the seed only, never by a property write) holds one value
