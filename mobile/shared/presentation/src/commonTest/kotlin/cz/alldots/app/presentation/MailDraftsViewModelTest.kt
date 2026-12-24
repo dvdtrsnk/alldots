@@ -101,6 +101,26 @@ class MailDraftsViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a draft is discarded also when the list is closed right after`() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        val drafts = ScriptedMailDraftRepository(
+            unsent = MailCall(mailContent(listOf(mailDraft()))),
+            discard = MailCall({
+                gate.await()
+                mailContent(Unit)()
+            }),
+        )
+        val vm = factory(drafts).draftsViewModel()
+        runCurrent()
+        vm.onAction(MailDraftsAction.Discard("d1"))
+        runCurrent()
+        vm.close()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("d1"), drafts.discard.asked)
+        assertEquals(0, drafts.discard.cancellations)
+    }
+
     @Test fun `a draft of Semp is offered in its thread stays through a reload and is sent`() = runTest(dispatcher) {
         val drafts = ScriptedMailDraftRepository()
         val vm = factory(drafts).threadViewModel("t1")

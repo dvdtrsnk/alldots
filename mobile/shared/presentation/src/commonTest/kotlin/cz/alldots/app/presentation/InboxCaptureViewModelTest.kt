@@ -298,6 +298,13 @@ class InboxCaptureViewModelTest : MainDispatcherTest() {
         vm.onAction(InboxCaptureAction.EditText("i1", " ", "Milk"))
         runCurrent()
         assertEquals(listOf<String?>(""), items.edits.map { it.second.text })
+
+        items.onWrite = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(InboxCaptureAction.EditText("i1", "Bread", "Milk"))
+        runCurrent()
+        assertEquals(FailureKind.UNAVAILABLE, vm.state.value.changeFailure?.kind)
+        vm.onAction(InboxCaptureAction.EditText("i1", "Milk", "Milk"))
+        assertNull(vm.state.value.changeFailure, "It is the failure of an earlier change")
         vm.close()
     }
 
