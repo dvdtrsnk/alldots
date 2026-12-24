@@ -2,30 +2,18 @@ import CoreKit
 import ImageIO
 import SwiftUI
 
-/// Where the picture of an item is: the property that holds it and the blob behind it.
-struct ItemPicture: Hashable, Sendable {
+/// The picture of the item `itemId`, as a view of it asks for it.
+struct HeldPicture: Hashable, Sendable {
 
     // MARK: - Properties
     let itemId: String
-    let propertyKey: String
-    let blobId: String
-
-    /// The properties a picture is looked for in, the person's own choice of a cover before the one Semp found.
-    private static let keys = ["coverOverride", "cover", "photo"]
+    let picture: ItemPicture
 
     // MARK: - Init
-    /// The picture among the values of an item; nil when there is none or the person took the cover away.
-    init?(itemId: String, contentOf content: (String) -> FieldContent?) {
-        guard content("coverRemoved") != .flag(true) else { return nil }
-        for key in Self.keys {
-            if case .blob(let blobId, _, let mimeType, _)? = content(key), mimeType.hasPrefix("image/") {
-                self.itemId = itemId
-                propertyKey = key
-                self.blobId = blobId
-                return
-            }
-        }
-        return nil
+    init?(itemId: String, picture: ItemPicture?) {
+        guard let picture else { return nil }
+        self.itemId = itemId
+        self.picture = picture
     }
 }
 
@@ -45,31 +33,28 @@ final class ItemPictureLoader {
     private nonisolated static let pixels = 900
 
     // MARK: - Methods
-    func kept(_ picture: ItemPicture) -> CGImage? { images.object(forKey: picture.blobId as NSString) }
+    func kept(_ held: HeldPicture) -> CGImage? { images.object(forKey: held.picture.blobId as NSString) }
 
-    func image(of picture: ItemPicture, models: any ScreenModelFactory) async -> CGImage? {
-        if let kept = kept(picture) { return kept }
+    func image(of held: HeldPicture, models: any ScreenModelFactory) async -> CGImage? {
+        if let kept = kept(held) { return kept }
         await enter()
         defer { leave() }
         guard !Task.isCancelled else { return nil }
-        if let kept = kept(picture) { return kept }
-        let model = models.makeItem(itemId: picture.itemId, databaseKey: nil)
+        if let kept = kept(held) { return kept }
+        let model = models.makeItem(itemId: held.itemId, databaseKey: nil)
         var isAsked = false
         for await state in model.states() {
             if state.phase == .error { return nil }
             if state.phase == .content, !isAsked {
                 // The item may hold another picture, or none, by the time it is read.
-                let held = ItemPicture(itemId: picture.itemId) { key in
-                    state.fields.first { $0.propertyKey == key }?.content
-                }
-                guard held == picture else { return nil }
+                guard state.picture == held.picture else { return nil }
                 isAsked = true
-                model.send(.preview(.load(propertyKey: picture.propertyKey)))
+                model.send(.preview(.load(propertyKey: held.picture.propertyKey)))
             }
             guard let preview = state.preview, preview.status != .loading else { continue }
             guard let base64 = preview.base64 else { return nil }
             let image = await Task.detached { Self.decode(base64) }.value
-            if let image { images.setObject(image, forKey: picture.blobId as NSString) }
+            if let image { images.setObject(image, forKey: held.picture.blobId as NSString) }
             return image
         }
         return nil
@@ -107,7 +92,7 @@ final class ItemPictureLoader {
 struct ItemPictureView<Placeholder: View>: View {
 
     // MARK: - Dependencies
-    let picture: ItemPicture?
+    let picture: HeldPicture?
     @ViewBuilder let placeholder: Placeholder
     @Environment(\.screenModels)
     private var models

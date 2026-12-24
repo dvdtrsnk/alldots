@@ -1,8 +1,7 @@
 import CoreKit
 import Foundation
 
-/// The end of an event as it is typed next to its last day. The shared layer keeps the end after the start; which day a
-/// typed time means is decided here.
+/// How long an event lasts and on which day it ends, as its details show it.
 enum EventSpan {
 
     private static let dayMinutes = 24 * 60
@@ -16,16 +15,6 @@ enum EventSpan {
     /// The day the event ends when that is not the day it starts.
     static func lastDay(_ state: ItemDetailsState) -> String? { days(state) > 0 ? state.endDate : nil }
 
-    /// Ends the event at the time of day `time`: the first one after the start, so a time before it is on the next day,
-    /// or, for an event of a day or longer, on the last day it has. The time it starts at is no end.
-    static func end(at time: String, of state: ItemDetailsState) -> ItemDetailsAction? {
-        guard let first = state.date, let start = clock(state.timeFrom), let end = clock(time), end != start else {
-            return nil
-        }
-        if (minutes(state) ?? 0) >= dayMinutes { return .setEnd(date: state.endDate ?? first, time: time) }
-        return day(first, plus: end > start ? 0 : 1).map { .setEnd(date: $0, time: time) }
-    }
-
     /// Ends the event on `day`, nil being the day it starts, at the time it ends now. The shared layer moves an end
     /// that would then be before the start.
     static func end(on day: String?, of state: ItemDetailsState) -> ItemDetailsAction? {
@@ -38,12 +27,6 @@ enum EventSpan {
             return 0
         }
         return max(IsoDay.calendar.dateComponents([.day], from: first, to: last).day ?? 0, 0)
-    }
-
-    private static func day(_ day: String, plus days: Int) -> String? {
-        IsoDay.date(from: day)
-            .flatMap { IsoDay.calendar.date(byAdding: .day, value: days, to: $0) }
-            .map(IsoDay.string)
     }
 
     /// The minutes since midnight of `HH:mm`.

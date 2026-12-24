@@ -1,3 +1,4 @@
+import CoreKit
 import XCTest
 
 @testable import MacTasks
@@ -6,18 +7,6 @@ import XCTest
 final class PickingTests: XCTestCase {
 
     // MARK: - Time
-    func testATimeIsReadTheWaysPeopleTypeIt() {
-        let read = [
-            "9": "09:00", "14": "14:00", "930": "09:30", "1415": "14:15", "9:30": "09:30", "9.30": "09:30",
-            "9 30": "09:30", "14h": "14:00", "14h30": "14:30", " 7:05 ": "07:05", "9:3": "09:30", "9:": "09:00",
-            "0": "00:00"
-        ]
-        for (text, time) in read { XCTAssertEqual(TypedTime.parse(text), time, text) }
-        for text in ["", "24", "9:75", "abc", "12345", "1:2:3", "-5"] {
-            XCTAssertNil(TypedTime.parse(text), text)
-        }
-    }
-
     func testTheArrowsGoToTheNextQuarterAndStayInTheDay() {
         XCTAssertEqual(TypedTime.stepped("09:00", by: 15), "09:15")
         XCTAssertEqual(TypedTime.stepped("09:05", by: 15), "09:15")

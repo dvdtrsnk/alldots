@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import CoreKit
 import MacKit
@@ -29,11 +30,14 @@ final class ItemDetailsSession: ObservableObject {
         }
     }
 
-    /// Asks whether a change is for this event only or for the later ones too, and answers nil when it was cancelled.
-    typealias ScopeQuestion = @MainActor () async -> CalendarChangeScope?
+    /// Asks over a window whether a change is for this event only or for the later ones too, and answers nil when it
+    /// was cancelled.
+    typealias ScopeQuestion = @MainActor (NSWindow?) async -> CalendarChangeScope?
 
     // MARK: - Properties
     let store: ItemDetailsStore
+    /// The window that shows the details, or showed them last.
+    weak var window: NSWindow?
     /// The typed texts the shared model does not hold yet.
     @Published private(set) var drafts: [Field: String] = [:]
     /// Set by a skip to the next date until the date moves or something else is changed, so that its refusal is
@@ -50,7 +54,7 @@ final class ItemDetailsSession: ObservableObject {
     private var observations: Set<AnyCancellable> = []
 
     // MARK: - Init
-    init(_ model: any ItemDetailsScreenModel, ask: @escaping ScopeQuestion = ScopeAlert.ask) {
+    init(_ model: any ItemDetailsScreenModel, ask: @escaping ScopeQuestion = ScopeAlert.ask(over:)) {
         store = ScreenStore(model)
         self.ask = ask
         store.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &observations)
@@ -172,7 +176,7 @@ private extension ItemDetailsSession {
         guard !isAsking else { return }
         isAsking = true
         Task { [self] in
-            let scope = await ask()
+            let scope = await ask(window)
             isAsking = false
             store.send(scope.map(ItemDetailsAction.applyScope) ?? .cancelScope)
             let field = waiting

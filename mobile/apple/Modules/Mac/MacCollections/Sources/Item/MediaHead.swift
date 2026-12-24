@@ -16,7 +16,7 @@ struct MediaHead: View {
     // MARK: - Body
     var body: some View {
         HStack(alignment: .top, spacing: isNarrow ? 16 : 24) {
-            ItemPictureView(picture: ItemPicture(itemId: header.itemId) { field($0)?.content }) {
+            ItemPictureView(picture: HeldPicture(itemId: header.itemId, picture: state.picture)) {
                 MediaCover(title: header.title, subtitle: meta.first, width: isNarrow ? 104 : 148)
             }
             .clipShape(.rect(cornerRadius: 8, style: .continuous))

@@ -1,5 +1,4 @@
 import CoreKit
-import MacKit
 import XCTest
 
 @testable import MacTasks

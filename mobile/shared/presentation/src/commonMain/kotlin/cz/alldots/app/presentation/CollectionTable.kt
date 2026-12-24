@@ -31,8 +31,8 @@ data class CollectionCell(
     val origin: OriginView?,
 )
 
-/** The cells of the item [itemId], one per column and in the order of the columns. */
-data class CollectionTableRow(val itemId: String, val cells: List<CollectionCell>)
+/** The cells of the item [itemId], one per column and in the order of the columns, and the [picture] among them. */
+data class CollectionTableRow(val itemId: String, val cells: List<CollectionCell>, val picture: ItemPicture?)
 
 /** The column the person ordered the table by. */
 data class ColumnSort(val propertyKey: String, val descending: Boolean)
@@ -76,7 +76,7 @@ internal fun tableOf(loaded: CollectionLoaded, inputs: Inputs): CollectionTable?
         titleKey = title.key,
         titleName = title.name,
         columns = properties.mapNotNull { it.toColumn() },
-        rows = items.map { item -> CollectionTableRow(item.id, properties.map { item.cellOf(it) }) },
+        rows = items.map { it.rowOf(properties) },
         sort = inputs.column,
     )
 }
@@ -95,6 +95,11 @@ private fun CollectionProperty.toColumn(): CollectionColumn? = fieldKind()?.let 
         editable = isWritable(),
         sortable = kind in SORTABLE_KINDS,
     )
+}
+
+private fun CollectionItem.rowOf(properties: List<CollectionProperty>): CollectionTableRow {
+    val cells = properties.map(::cellOf)
+    return CollectionTableRow(id, cells, pictureAmong { key -> cells.firstOrNull { it.propertyKey == key }?.content })
 }
 
 private fun CollectionItem.cellOf(property: CollectionProperty): CollectionCell {

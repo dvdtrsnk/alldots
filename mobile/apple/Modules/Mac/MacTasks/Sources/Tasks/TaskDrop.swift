@@ -46,16 +46,18 @@ enum TaskDropRule {
     private static let edge = 0.28
 
     /// `lines` are the shown ones from top to bottom, `moving` the dragged tasks with the ones shown below them, and
-    /// `canNest` whether every dragged task may go under the task with the id.
+    /// `areLate` whether all of them are in the late group, and `canNest` whether every one may go under the task with
+    /// the id.
     static func place(
         at height: CGFloat,
         in lines: [TaskDropLine],
         moving: Set<String>,
+        areLate: Bool,
         canNest: (String) -> Bool
     ) -> TaskDropPlace? {
         guard let line = lines.last(where: { $0.minY <= height }) ?? lines.first else { return nil }
         let rows = lines.filter { $0.section == line.section && $0.rowId != nil }
-        guard line.section != .late || rows.contains(where: { isMoving($0, moving) }) else { return nil }
+        guard line.section != .late || areLate else { return nil }
         guard let id = line.rowId, let index = rows.firstIndex(of: line) else {
             return between(rows, before: 0, in: line, moving: moving)
         }

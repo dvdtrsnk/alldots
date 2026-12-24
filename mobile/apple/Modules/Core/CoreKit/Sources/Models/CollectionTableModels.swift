@@ -61,7 +61,8 @@ public struct ColumnSort: Equatable, Sendable, Hashable {
 }
 
 /// A collection as a table: its title property, every other property a person can read as a column, and the cells of
-/// every item the sections show, by the item's id and the column's key. `sort` is nil while the collection is in one
+/// every item the sections show, by the item's id and the column's key, with the picture of each item that has one.
+/// `sort` is nil while the collection is in one
 /// of its own orders (`CollectionState.selectedSort`).
 public struct CollectionTable: Equatable, Sendable {
 
@@ -69,6 +70,7 @@ public struct CollectionTable: Equatable, Sendable {
     public let titleName: String
     public let columns: [CollectionColumn]
     public let cells: [String: [String: CollectionCell]]
+    public let pictures: [String: ItemPicture]
     public let sort: ColumnSort?
 
     public init(
@@ -76,12 +78,14 @@ public struct CollectionTable: Equatable, Sendable {
         titleName: String,
         columns: [CollectionColumn],
         cells: [String: [String: CollectionCell]],
+        pictures: [String: ItemPicture] = [:],
         sort: ColumnSort? = nil
     ) {
         self.titleKey = titleKey
         self.titleName = titleName
         self.columns = columns
         self.cells = cells
+        self.pictures = pictures
         self.sort = sort
     }
 }

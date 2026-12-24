@@ -82,12 +82,14 @@ struct ItemDetailsPage: View {
                 case .deleted:
                     session.discard()
                     navigator.leave()
-                case .showPerson(let id): navigator.open(.collectionItem(id: id, databaseKey: "people"))
+                case .showPerson(let id):
+                    navigator.follow(.collectionItem(id: id, databaseKey: "people"), plain: .current)
                 }
             }
             // A field is left by Return, by a click beside it and by the keyboard moving on; each ends its focus.
             .onChange(of: titleHasFocus) { _, focused in if !focused { session.leave(.title) } }
             .onChange(of: placeHasFocus) { _, focused in if !focused { session.leave(.place) } }
+            .background { WindowReader { session.window = $0 }.accessibilityHidden(true) }
             .onAppear { session.resume() }
             .macSavesBeforeEnd { session.save() }
             .onDisappear { session.finish() }

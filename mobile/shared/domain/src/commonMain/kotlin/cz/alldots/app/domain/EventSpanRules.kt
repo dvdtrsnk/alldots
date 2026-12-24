@@ -44,6 +44,28 @@ object EventSpanRules {
         }
     }
 
+    /**
+     * Ends the event at the time of day [to] without naming a day: the first such time after the start, so one before
+     * it is on the next day, or, for an event of a day or longer, on the last day it has. The time it starts at is no
+     * end.
+     */
+    fun withEndTime(schedule: Schedule, to: String): Schedule {
+        val first = schedule.date?.let(CalendarDay::parse)
+        val start = ScheduleRules.minutes(schedule.timeFrom)
+        val end = ScheduleRules.minutes(to)
+        return if (first == null || start == null || end == null) {
+            schedule
+        } else {
+            val days = schedule.daysLong()
+            val length = days * DAY + (ScheduleRules.minutes(schedule.timeTo) ?: start) - start
+            when {
+                end == start -> schedule
+                length >= DAY -> schedule.endingAt(first, days * DAY + end)
+                else -> schedule.endingAt(first, if (end > start) end else DAY + end)
+            }
+        }
+    }
+
     /** This schedule, which starts on [first], ending [end] minutes after the midnight that begins [first]. */
     private fun Schedule.endingAt(first: CalendarDay, end: Int): Schedule {
         val days = (end - 1).floorDiv(DAY)

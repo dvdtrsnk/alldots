@@ -104,7 +104,7 @@ data class ItemWriteFailure(val propertyKey: String?, val kind: FailureKind?)
  * failed; [choiceFailure] is the last write of a choice itself (added and set, renamed, recolored or removed) that did
  * not go through, kept apart so that only the place that manages choices shows it. The next edit the person makes
  * clears both; one that waited while the write failed does not. [swatches] are the colours a choice can be given, in
- * the order they are offered. [project] is set for a project whose neighbours could be read.
+ * the order they are offered. [picture] is among [fields]. [project] is set for a project whose neighbours could be read.
  */
 data class ItemState(
     val phase: ItemPhase = ItemPhase.LOADING,
@@ -122,4 +122,5 @@ data class ItemState(
     val choiceFailure: ItemWriteFailure? = null,
     val deleted: Boolean = false,
     val swatches: List<CalendarSwatch> = CALENDAR_SWATCHES,
+    val picture: ItemPicture? = null,
 )

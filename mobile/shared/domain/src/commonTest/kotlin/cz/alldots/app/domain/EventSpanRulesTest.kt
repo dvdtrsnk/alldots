@@ -33,6 +33,21 @@ class EventSpanRulesTest {
         assertEquals(allDay, end(allDay, "someday", null))
     }
 
+    @Test fun `an end typed as a time is the first such time after the start`() {
+        val evening = Schedule("2026-12-22", "19:00", "20:00")
+        val night = Schedule("2026-12-22", "19:00", "01:30", "2026-12-23")
+        assertEquals(evening.copy(timeTo = "21:00"), EventSpanRules.withEndTime(evening, "21:00"))
+        assertEquals(night, EventSpanRules.withEndTime(evening, "01:30"))
+        assertEquals(evening.copy(timeTo = "24:00"), EventSpanRules.withEndTime(evening, "00:00"))
+        assertEquals(evening.copy(timeTo = "23:00"), EventSpanRules.withEndTime(night, "23:00"))
+        assertEquals(night, EventSpanRules.withEndTime(evening.copy(timeTo = null), "01:30"))
+        assertEquals(evening, EventSpanRules.withEndTime(evening, "19:00"))
+        val trip = Schedule("2026-12-22", "10:00", "12:00", "2026-12-24")
+        assertEquals(trip.copy(timeTo = "09:00"), EventSpanRules.withEndTime(trip, "09:00"), "Keeps its last day")
+        val allDay = Schedule("2026-12-22", null, null)
+        assertEquals(allDay, EventSpanRules.withEndTime(allDay, "09:00"))
+    }
+
     private fun end(schedule: Schedule, date: String, time: String?): Schedule =
         EventSpanRules.withEnd(schedule, date, time)
 }

@@ -53,8 +53,7 @@ private extension CollectionGalleryView {
     }
 
     var isIllustrated: Bool {
-        guard !isMedia, let cells = state.table?.cells else { return false }
-        return cells.contains { id, values in ItemPicture(itemId: id) { values[$0]?.content } != nil }
+        !isMedia && state.table?.pictures.isEmpty == false
     }
 
     var minimum: CGFloat { isMedia ? 132 : 150 }
@@ -72,7 +71,7 @@ private extension CollectionGalleryView {
     func tile(_ row: TableRow, rows: [TableRow]) -> some View {
         GalleryTile(
             row: row.row,
-            picture: ItemPicture(itemId: row.ref.id) { state.table?.cells[row.ref.id]?[$0]?.content },
+            picture: HeldPicture(itemId: row.ref.id, picture: state.table?.pictures[row.ref.id]),
             isIllustrated: isIllustrated,
             appearance: appearance,
             isMedia: isMedia,
@@ -118,7 +117,7 @@ private struct GalleryTile: View {
 
     // MARK: - Dependencies
     let row: CollectionRow
-    let picture: ItemPicture?
+    let picture: HeldPicture?
     /// Whether some item of the collection has a picture, so that every tile keeps the room of one.
     let isIllustrated: Bool
     let appearance: CollectionAppearance

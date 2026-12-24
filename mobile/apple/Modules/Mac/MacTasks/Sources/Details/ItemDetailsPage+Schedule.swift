@@ -184,7 +184,7 @@ extension ItemDetailsPage {
                 }
                 Text(verbatim: "–").foregroundStyle(.tertiary)
                 TimeField(part: .end, time: state.timeTo, identifier: MacTasksIdentifiers.detailsTimeTo) {
-                    if let end = EventSpan.end(at: $0, of: state) { send(end) }
+                    send(.setEnd(date: nil, time: $0))
                 }
                 lasts
             }

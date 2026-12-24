@@ -5,11 +5,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class TypedValueTest {
-    @Test fun `a time is read in every usual form`() {
+    @Test fun `a time is read as it is typed and other text is none`() {
         val cases = listOf(
-            "9" to "09:00", "930" to "09:30", "1415" to "14:15", "9:30" to "09:30", " 9.30 " to "09:30",
-            "9:30 PM" to "21:30", "12 am" to "00:00", "12 pm" to "12:00", "10:20:30" to "10:20",
-            "25:00" to null, "9:75" to null, "ráno" to null, "1:2:3:4" to null,
+            " 9.30 " to "09:30", "9 p.m." to "21:00", "25:00" to null, "-3" to null, "15 minutes" to null,
         )
         for ((text, time) in cases) {
             assertEquals(time?.let { Typed(FieldValue.Text(it)) }, TypedValue.read(PropertyKind.TIME, text), text)

@@ -33,6 +33,7 @@ final class SharedCollectionTableMappingTests: XCTestCase {
                     origin: ValueOrigin(kind: .derived, sources: [], brokenBy: nil)
                 )
             ]],
+            pictures: ["p1": ItemPicture(propertyKey: "cover", blobId: "b1")],
             sort: ColumnSort(propertyKey: "status", isDescending: true)
         ))
     }
@@ -122,11 +123,12 @@ private extension SharedCollectionTableMappingTests {
             editable: false,
             origin: SharedSDK.OriginView(kind: .derived, sources: [], brokenBy: nil)
         )
+        let picture = SharedSDK.ItemPicture(propertyKey: "cover", blobId: "b1")
         return SharedSDK.CollectionTable(
             titleKey: "name",
             titleName: "Name",
             columns: [status, file],
-            rows: [SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived])],
+            rows: [SharedSDK.CollectionTableRow(itemId: "p1", cells: [held, derived], picture: picture)],
             sort: SharedSDK.ColumnSort(propertyKey: "status", descending: true)
         )
     }

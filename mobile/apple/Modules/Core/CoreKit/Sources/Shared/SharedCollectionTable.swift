@@ -11,6 +11,9 @@ extension SharedCollectionScreenModel {
             cells: Dictionary(uniqueKeysWithValues: table.rows.map { row in
                 (row.itemId, Dictionary(uniqueKeysWithValues: row.cells.map { ($0.propertyKey, cell($0)) }))
             }),
+            pictures: Dictionary(uniqueKeysWithValues: table.rows.compactMap { row in
+                row.picture.map { (row.itemId, ItemPicture($0)) }
+            }),
             sort: table.sort.map { ColumnSort(propertyKey: $0.propertyKey, isDescending: $0.descending) }
         )
     }

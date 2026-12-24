@@ -17,7 +17,7 @@ final class TaskDropRuleTests: XCTestCase {
     ]
 
     private func place(_ height: CGFloat, moving: Set<String>, nests: Bool = true) -> TaskDropPlace? {
-        TaskDropRule.place(at: height, in: lines, moving: moving) { _ in nests }
+        TaskDropRule.place(at: height, in: lines, moving: moving, areLate: false) { _ in nests }
     }
 
     // MARK: - Between
@@ -69,14 +69,18 @@ final class TaskDropRuleTests: XCTestCase {
             TaskDropLine(section: .late, content: .row(id: "x", depth: 0), minY: 20, maxY: 50),
             TaskDropLine(section: .late, content: .row(id: "y", depth: 0), minY: 50, maxY: 80)
         ]
-        XCTAssertNil(TaskDropRule.place(at: 22, in: late, moving: ["a"]) { _ in true })
-        XCTAssertEqual(TaskDropRule.place(at: 22, in: late, moving: ["y"]) { _ in true }?.before, "x")
+        XCTAssertNil(TaskDropRule.place(at: 22, in: late, moving: ["a"], areLate: false) { _ in true })
+        XCTAssertNil(
+            TaskDropRule.place(at: 22, in: late, moving: ["y", "a"], areLate: false) { _ in true },
+            "a late task does not take one of today along"
+        )
+        XCTAssertEqual(TaskDropRule.place(at: 22, in: late, moving: ["y"], areLate: true) { _ in true }?.before, "x")
     }
 
     func testAGroupWithoutTasksTakesATask() {
         let empty = [TaskDropLine(section: .today, content: .header, minY: 0, maxY: 20)]
         XCTAssertEqual(
-            TaskDropRule.place(at: 10, in: empty, moving: ["a"]) { _ in true },
+            TaskDropRule.place(at: 10, in: empty, moving: ["a"], areLate: false) { _ in true },
             TaskDropPlace(section: .today, lineY: 20)
         )
     }

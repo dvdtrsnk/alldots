@@ -56,7 +56,7 @@ struct ScheduleEditor: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(TaskDateChoice.offered(on: .now), id: \.day) { offer in
+            ForEach(TaskDateChoice.offered(on: .now), id: \.choice) { offer in
                 PopoverRow(
                     isPicked: schedule.date == offer.day,
                     value: WorkFormatting.compactDay(offer.day, today: IsoDay.today()),

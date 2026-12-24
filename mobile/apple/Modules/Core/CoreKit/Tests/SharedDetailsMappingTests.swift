@@ -312,6 +312,8 @@ extension SharedDetailsMappingTests {
         XCTAssertEqual([start?.date, start?.time], ["2026-10-16", "10:00"])
         let end = Details.action(.setEnd(date: "2026-10-17", time: nil)) as? SharedSDK.ItemDetailsActionSetEnd
         XCTAssertEqual([end?.date, end?.time], ["2026-10-17", nil])
+        let time = Details.action(.setEnd(date: nil, time: "01:00")) as? SharedSDK.ItemDetailsActionSetEnd
+        XCTAssertEqual([time?.date, time?.time], [nil, "01:00"])
         XCTAssertEqual((Details.action(.setAlert(5)) as? SharedSDK.ItemDetailsActionSetAlert)?.minutes, 5)
         XCTAssertNil(try XCTUnwrap(Details.action(.setAlert(nil)) as? SharedSDK.ItemDetailsActionSetAlert).minutes)
         XCTAssertEqual((Details.action(.setTravel(60)) as? SharedSDK.ItemDetailsActionSetTravel)?.minutes, 60)

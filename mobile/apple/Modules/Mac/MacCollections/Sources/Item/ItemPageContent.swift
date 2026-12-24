@@ -80,11 +80,9 @@ private extension ItemPageContent {
     }
 
     /// The photo of an item that has one, such as a recipe, in place of its mark.
-    var photo: ItemPicture? {
+    var photo: HeldPicture? {
         guard header.databaseKey != DatabaseKey.files else { return nil }
-        return ItemPicture(itemId: header.itemId) { key in
-            state.fields.first { $0.propertyKey == key }?.content
-        }
+        return HeldPicture(itemId: header.itemId, picture: state.picture)
     }
 
     var fileType: String? {

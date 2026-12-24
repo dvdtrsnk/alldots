@@ -81,6 +81,18 @@ public enum PreviewStatus: Equatable, Sendable {
     case loading, ready, error
 }
 
+/// The picture that stands for an item: the property that holds it and the blob behind it.
+public struct ItemPicture: Hashable, Sendable {
+
+    public let propertyKey: String
+    public let blobId: String
+
+    public init(propertyKey: String, blobId: String) {
+        self.propertyKey = propertyKey
+        self.blobId = blobId
+    }
+}
+
 /// A downloaded file shown in full; `base64` holds its bytes once the status is `.ready`.
 public struct PreviewView: Equatable, Sendable {
 
@@ -223,6 +235,8 @@ public struct ItemState: Equatable, Sendable {
     public var deleted: Bool
     /// The colours a choice can be given, in the order they are offered.
     public var swatches: [CalendarSwatch]
+    /// Its picture among the `fields`; nil when it has none or the person took it away.
+    public var picture: ItemPicture?
 
     public init(
         phase: ItemPhase = .loading,
@@ -239,7 +253,8 @@ public struct ItemState: Equatable, Sendable {
         writeFailure: ItemWriteFailure? = nil,
         choiceFailure: ItemWriteFailure? = nil,
         deleted: Bool = false,
-        swatches: [CalendarSwatch] = []
+        swatches: [CalendarSwatch] = [],
+        picture: ItemPicture? = nil
     ) {
         self.phase = phase
         self.failure = failure
@@ -256,6 +271,7 @@ public struct ItemState: Equatable, Sendable {
         self.choiceFailure = choiceFailure
         self.deleted = deleted
         self.swatches = swatches
+        self.picture = picture
     }
 }
 

@@ -3,7 +3,6 @@ import Combine
 import CoreKit
 import MacKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// The tasks being dragged in one list, and where they would go. The drag itself is the system's, so a task can also be
 /// let go on Semp or on another app.

@@ -61,7 +61,8 @@ extension SharedItemScreenModel {
             writeFailure: state.writeFailure.map(writeFailure),
             choiceFailure: state.choiceFailure.map(writeFailure),
             deleted: state.deleted,
-            swatches: state.swatches.map(CalendarSwatch.init)
+            swatches: state.swatches.map(CalendarSwatch.init),
+            picture: state.picture.map(ItemPicture.init)
         )
     }
 
@@ -288,5 +289,13 @@ extension SharedItemScreenModel {
 
     static func closeOffer(_ offer: SharedSDK.CloseOffer) -> CloseOffer {
         CloseOffer(count: Int(offer.count))
+    }
+}
+
+// MARK: - Mapping of the picture
+extension ItemPicture {
+
+    init(_ picture: SharedSDK.ItemPicture) {
+        self.init(propertyKey: picture.propertyKey, blobId: picture.blobId)
     }
 }

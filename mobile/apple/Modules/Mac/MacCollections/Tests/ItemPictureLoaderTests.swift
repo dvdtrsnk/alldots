@@ -49,25 +49,12 @@ final class ItemPictureLoaderTests: XCTestCase {
     }
 
     // MARK: - Helpers
-    private func picture(_ blob: String) throws -> ItemPicture {
-        try XCTUnwrap(ItemPicture(itemId: "i1") { $0 == "cover" ? content(blob) : nil })
-    }
-
-    private func content(_ blob: String) -> FieldContent {
-        .blob(blobId: blob, filename: nil, mimeType: "image/gif", byteSize: 1)
+    private func picture(_ blob: String) throws -> HeldPicture {
+        try XCTUnwrap(HeldPicture(itemId: "i1", picture: ItemPicture(propertyKey: "cover", blobId: blob)))
     }
 
     private func item(_ blob: String, preview: PreviewView? = nil) -> ItemState {
-        let cover = FieldView(
-            propertyKey: "cover",
-            name: "Cover",
-            kind: .file,
-            content: content(blob),
-            options: [],
-            editable: true,
-            origin: nil
-        )
-        return ItemState(phase: .content, fields: [cover], preview: preview)
+        ItemState(phase: .content, preview: preview, picture: ItemPicture(propertyKey: "cover", blobId: blob))
     }
 
     private func preview(_ blob: String, _ status: PreviewStatus, _ base64: String?) -> PreviewView {

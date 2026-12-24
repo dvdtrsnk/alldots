@@ -49,6 +49,21 @@ final class MacPageWorkTests: XCTestCase {
         }
     }
 
+    func testAWriteThatTheModelReportsATurnLaterIsWaitedForToo() async {
+        let work = work(leaves: true)
+        var isWriting = false
+        Task { isWriting = true }
+        work.keep(while: { isWriting }, isRefused: { true })
+        XCTAssertTrue(work.hasWork)
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            isWriting = false
+        }
+        _ = await work.finish()
+        XCTAssertFalse(isWriting)
+        XCTAssertEqual(asked, 1)
+    }
+
     func testARefusalFromBeforeIsNotAskedAboutAgain() async {
         let work = work(leaves: false)
         var isWriting = true

@@ -49,9 +49,13 @@ extension TasksPage {
     private func dropPlace(at height: CGFloat) -> TaskDropPlace? {
         let dragged = Set(drag.ids)
         let nestTargets = rows.filter { dragged.contains($0.id) }.map { Set($0.nestTargets) }
-        return TaskDropRule.place(at: height, in: dropLines, moving: TaskBulk.withSubtasks(dragged, in: groups)) { id in
-            nestTargets.allSatisfy { $0.contains(id) }
-        }
+        let late = groups.first { $0.kind == .late }?.rows.map(\.id) ?? []
+        return TaskDropRule.place(
+            at: height,
+            in: dropLines,
+            moving: TaskBulk.withSubtasks(dragged, in: groups),
+            areLate: dragged.isSubset(of: late)
+        ) { id in nestTargets.allSatisfy { $0.contains(id) } }
     }
 
     /// The lines on the screen and just beside it: the place of one the lazy list let go of may be an old one.

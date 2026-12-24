@@ -34,7 +34,7 @@ struct TaskRowMenu: View {
         item(rows.allSatisfy(\.flagged) ? "tasks.row.unflag" : "tasks.row.flag", "flag", .toggleFlag)
         Divider()
         Menu {
-            ForEach(TaskDateChoice.offered(on: .now), id: \.day) { offer in
+            ForEach(TaskDateChoice.offered(on: .now), id: \.choice) { offer in
                 Button { perform(.move(day: offer.day)) } label: {
                     Label { Text(verbatim: offer.choice.title) } icon: { Image(systemName: offer.choice.symbol) }
                 }

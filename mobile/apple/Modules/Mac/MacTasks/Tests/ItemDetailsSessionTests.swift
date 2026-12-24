@@ -1,3 +1,4 @@
+import AppKit
 import CoreKit
 import MacKit
 import XCTest
@@ -14,7 +15,7 @@ final class ItemDetailsSessionTests: XCTestCase {
     )
 
     private func session(answering scope: CalendarChangeScope? = nil) -> ItemDetailsSession {
-        ItemDetailsSession(model) { scope }
+        ItemDetailsSession(model) { _ in scope }
     }
 
     private func settle() async {
@@ -45,7 +46,7 @@ final class ItemDetailsSessionTests: XCTestCase {
     func testAChangeClosesTheNoticeOfAnEarlierOneAndAReadDoesNot() {
         let state = ItemDetailsState(phase: .content, kind: .event, notice: Failed(kind: .rejected))
         let failed = AskingScreenModel(state: state)
-        let session = ItemDetailsSession(failed) { nil }
+        let session = ItemDetailsSession(failed) { _ in nil }
         session.send(.loadChoices)
         session.send(.setFlagged(true))
         XCTAssertEqual(failed.actions, [.loadChoices, .dismissNotice, .setFlagged(true)])
@@ -73,7 +74,7 @@ final class ItemDetailsSessionTests: XCTestCase {
     func testANoteIsSentAsItIsAndLeavesTheNoticeOfAFailedChange() {
         let state = ItemDetailsState(phase: .content, kind: .event, notice: Failed(kind: .rejected))
         let failed = AskingScreenModel(state: state)
-        ItemDetailsSession(failed) { nil }.write(note: "Bring the plans")
+        ItemDetailsSession(failed) { _ in nil }.write(note: "Bring the plans")
         XCTAssertEqual(failed.actions, [.setDescription("Bring the plans")])
     }
 
@@ -112,6 +113,22 @@ final class ItemDetailsSessionTests: XCTestCase {
         await settle()
         XCTAssertEqual(model.actions, [.setTitle("New"), .applyScope(.futureEvents)])
         XCTAssertEqual(session.drafts, [:])
+    }
+
+    func testTheQuestionIsAskedOverTheWindowOfTheDetails() async {
+        model.asks = true
+        let window = NSWindow(contentRect: .zero, styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        var asked: NSWindow?
+        let session = ItemDetailsSession(model) {
+            asked = $0
+            return nil
+        }
+        session.window = window
+        session.type("New", into: .title)
+        session.leave(.title)
+        await settle()
+        XCTAssertIdentical(asked, window)
     }
 
     func testDetailsLeftWithTheQuestionOpenSendTheOtherTextOnceItIsAnswered() async {

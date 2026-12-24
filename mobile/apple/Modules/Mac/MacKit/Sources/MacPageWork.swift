@@ -40,18 +40,22 @@ public final class MacPageWork {
         editings.append(Weak(editing: editing))
     }
 
-    /// Counts a write as on its way while `isWriting`; `isRefused` tells afterwards whether it was not saved. The
-    /// closures hold what they ask, so the ViewModel behind a page that closed lives until the write is answered.
+    /// Counts a write as on its way while `isWriting`; `isRefused` tells afterwards whether it was not saved. The model
+    /// may say that it writes only a turn after it was asked to, so it counts for that turn in any case. The closures
+    /// hold what they ask, so the ViewModel behind a page that closed lives until the write is answered.
     @discardableResult
     public func keep(
         while isWriting: @escaping @MainActor () -> Bool, isRefused: @escaping @MainActor () -> Bool = { false }
     ) -> Task<Void, Never> {
-        guard isWriting() else { return Task {} }
         writes += 1
+        let wasWriting = isWriting()
         return Task {
+            await Task.yield()
+            // Without a write the refusal is one of before, which the person was told.
+            let didWrite = wasWriting || isWriting()
             while isWriting() { try? await Task.sleep(for: Self.interval) }
             writes -= 1
-            if isRefused() { hasRefusal = true }
+            if didWrite, isRefused() { hasRefusal = true }
         }
     }
 
