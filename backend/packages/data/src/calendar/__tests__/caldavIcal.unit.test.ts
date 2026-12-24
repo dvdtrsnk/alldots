@@ -10,6 +10,7 @@ import {
   serializeNewResource,
   changeAttendeeList,
   setAttendeeParticipation,
+  updateResource,
 } from "../sync/adapters/caldav/caldavIcal.js";
 import { CalendarSyncWriteUnsupportedError } from "../sync/adapter.js";
 
@@ -539,5 +540,78 @@ describe("changing the attendees of a CalDAV resource", () => {
     expect(() =>
       changeAttendeeList(resource(...OWN_SERIES), change({ add: [ANNA], recurrenceId: "2026-12-17T07:30" })),
     ).toThrow(CalendarSyncWriteUnsupportedError);
+  });
+});
+
+describe("writing the schedule of a series with lines the Events model cannot hold", () => {
+  const RULE = "RRULE:FREQ=WEEKLY;BYDAY=WE";
+  const OTHERS = [
+    "RRULE:FREQ=MONTHLY;BYDAY=1FR",
+    "EXRULE:FREQ=MONTHLY;BYMONTHDAY=25",
+    "RDATE:20261205T090000Z,20261212T090000Z",
+  ];
+  const TIMES = ["DTSTART:20261202T090000Z", "DTEND:20261202T100000Z"];
+  const SERIES = resource(...TIMES, RULE, ...OTHERS);
+
+  const write = (text: string, change: Partial<RemoteEventFields>) =>
+    updateResource(text, { ...fieldsOf(text), ...change }).text;
+  const linesOf = (text: string, ...names: string[]) =>
+    text.split("\r\n").filter((line) => names.some((name) => new RegExp(`^${name}[;:]`).test(line)));
+  /** Without the rules of a generated VTIMEZONE, which follows the Event. */
+  const rulesOf = (text: string) => linesOf(text.split("BEGIN:VTIMEZONE")[0] ?? "", "RRULE", "EXRULE", "RDATE");
+
+  it("keeps the other rules and the extra dates in their order over two changes of the excluded days", () => {
+    const first = write(SERIES, { exceptionDates: ["2026-12-09T09:00"] });
+    const second = write(first, { exceptionDates: ["2026-12-09T09:00", "2026-12-16T09:00"] });
+
+    expect(rulesOf(first)).toEqual([RULE, ...OTHERS]);
+    expect(rulesOf(second)).toEqual([RULE, ...OTHERS]);
+    expect(linesOf(second, "EXDATE")).toEqual(["EXDATE:20261209T090000Z,20261216T090000Z"]);
+    expect(fieldsOf(second).recurrenceRule).toBe("FREQ=WEEKLY;BYDAY=WE");
+  });
+
+  it("replaces the first rule in its place", () => {
+    const changed = write(SERIES, { recurrenceRule: "FREQ=WEEKLY;BYDAY=TH" });
+
+    expect(rulesOf(changed)).toEqual(["RRULE:FREQ=WEEKLY;BYDAY=TH", ...OTHERS]);
+    expect(fieldsOf(changed).recurrenceRule).toBe("FREQ=WEEKLY;BYDAY=TH");
+  });
+
+  it("removes every rule when the Event has none any more, and leaves the rest", () => {
+    const excluded = write(SERIES, { exceptionDates: ["2026-12-05T09:00", "2026-12-09T09:00"] });
+    const ended = write(excluded, { recurrenceRule: null, exceptionDates: null });
+
+    expect(rulesOf(ended)).toEqual(OTHERS.slice(1));
+    expect(linesOf(ended, "EXDATE")).toEqual(["EXDATE:20261205T090000Z"]);
+  });
+
+  it.each<[string, string[], Partial<RemoteEventFields>, string[]]>([
+    [
+      "another start time",
+      ["EXDATE:20261205T090000Z,20261209T090000Z"],
+      { timeFrom: "10:00", timeTo: "11:00", exceptionDates: ["2026-12-05T10:00", "2026-12-09T10:00"] },
+      ["EXDATE:20261205T090000Z", "EXDATE:20261205T100000Z,20261209T100000Z"],
+    ],
+    [
+      "the same time in another zone",
+      ["EXDATE:20261205T090000Z"],
+      { timeZone: "Europe/Prague" },
+      ["EXDATE:20261205T090000Z", "EXDATE;TZID=Europe/Prague:20261205T090000"],
+    ],
+    ["another length", ["EXDATE:20261205T090000Z"], { timeTo: "11:00" }, ["EXDATE:20261205T090000Z"]],
+    ["a day of the rule back", ["EXDATE:20261209T090000Z"], { exceptionDates: null }, []],
+  ])("leaves an excluded extra date excluded, once, when the series gets %s", (_case, excluded, change, expected) => {
+    const written = write(resource(...TIMES, RULE, ...OTHERS, ...excluded), change);
+
+    expect(linesOf(written, "EXDATE")).toEqual(expected);
+    expect(rulesOf(written)).toEqual([RULE, ...OTHERS]);
+  });
+
+  it("finds the exclusion of an extra date that is written as a period", () => {
+    const extra = "RDATE;VALUE=PERIOD:20261205T090000Z/PT1H";
+    const text = resource(...TIMES, RULE, extra, "EXDATE:20261205T090000Z");
+    const moved = write(text, { timeFrom: "10:00", timeTo: "11:00", exceptionDates: ["2026-12-05T10:00"] });
+
+    expect(linesOf(moved, "EXDATE", "RDATE")).toEqual([extra, "EXDATE:20261205T090000Z", "EXDATE:20261205T100000Z"]);
   });
 });

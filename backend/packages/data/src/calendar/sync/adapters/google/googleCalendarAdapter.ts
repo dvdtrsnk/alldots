@@ -38,10 +38,12 @@ import {
   googleSchedule,
   hasSeriesContent,
   isCancelled,
+  keptRecurrenceLines,
   seriesOf,
   validZone,
   type GoogleCalendarContext,
   type GoogleEvent,
+  type GoogleEventBody,
   type GoogleSeries,
 } from "./googleCalendarMapping.js";
 
@@ -156,6 +158,10 @@ function refOfWritten(body: unknown): PutRemoteEventResult {
     etag: written.etag ?? null,
     icalUid: reportedIcalUid(written.iCalUID),
   };
+}
+
+function goneConflict(): CalendarSyncEventConflictError {
+  return new CalendarSyncEventConflictError("Google Calendar no longer has the Event the update was written to");
 }
 
 function invalidResponse(message: string): CalendarSyncProviderError {
@@ -323,7 +329,36 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
         : this.writeEvent(calendar, { method: "POST", body }, signal);
     }
     if (Object.keys(body).length === 0) return ref;
-    return this.writeEvent(calendar, { method: "PATCH", eventId: ref.remoteId, body, ifMatch: ref.etag }, signal);
+    if (body.recurrence === undefined) {
+      return this.writeEvent(calendar, { method: "PATCH", eventId: ref.remoteId, body, ifMatch: ref.etag }, signal);
+    }
+    const existing = await this.readEvent(calendar, ref.remoteId, signal);
+    if (existing === null || isCancelled(existing)) throw goneConflict();
+    return this.writeOnto(calendar, existing, body, ref.etag ?? existing.etag ?? null, signal);
+  }
+
+  /**
+   * Writes `body` onto `existing`, as just read. A `recurrence` in it replaces the event's whole list, so it gets the
+   * lines of the event that the Events model cannot hold (`keptRecurrenceLines`); `ifMatch` makes sure that they are
+   * the ones Google has when it replaces them.
+   */
+  private async writeOnto(
+    calendar: RemoteCalendar,
+    existing: GoogleEvent,
+    body: GoogleEventBody,
+    ifMatch: string | null,
+    signal: AbortSignal,
+  ): Promise<PutRemoteEventResult> {
+    const { recurrence } = body;
+    let written = body;
+    if (recurrence !== undefined && existing.recurrence !== undefined) {
+      const { start } = existing;
+      const needsCalendarZone = start?.dateTime !== undefined && validZone(start.timeZone) === null;
+      const calendarZone = needsCalendarZone ? (await this.calendarContext(calendar, signal))?.zone : null;
+      const context = { zone: calendarZone ?? null, defaultReminders: [] };
+      written = { ...body, recurrence: [...recurrence, ...keptRecurrenceLines(existing, context, recurrence)] };
+    }
+    return this.writeEvent(calendar, { method: "PATCH", eventId: existing.id, body: written, ifMatch }, signal);
   }
 
   /**
@@ -333,8 +368,8 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
   private async createNamed(
     calendar: RemoteCalendar,
     createKey: string,
-    created: Record<string, unknown>,
-    body: Record<string, unknown>,
+    created: GoogleEventBody,
+    body: GoogleEventBody,
     signal: AbortSignal,
   ): Promise<PutRemoteEventResult> {
     for (let generation = 0; generation < MAX_CREATE_ID_GENERATIONS; generation += 1) {
@@ -354,11 +389,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
       // A 409 for an id Google does not have is a clash of the iCalendar UID with another event.
       if (existing === null) throw new Error("Google Calendar refused the request with status 409");
       if (!isCancelled(existing)) {
-        return this.writeEvent(
-          calendar,
-          { method: "PATCH", eventId: id, body, ifMatch: existing.etag ?? null },
-          signal,
-        );
+        return this.writeOnto(calendar, existing, body, existing.etag ?? null, signal);
       }
     }
     // Every id of the Event was used and deleted in this calendar; Google names this one.
@@ -375,7 +406,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     calendar: RemoteCalendar,
     icalUid: string,
     createKey: string | null,
-    body: Record<string, unknown>,
+    body: GoogleEventBody,
     signal: AbortSignal,
   ): Promise<PutRemoteEventResult> {
     const marked =
@@ -408,16 +439,8 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
         candidate.extendedProperties?.private?.[CREATE_KEY_PROPERTY] === createKey,
     );
     if (existing === undefined) throw clash;
-    return this.writeEvent(
-      calendar,
-      {
-        method: "PATCH",
-        eventId: existing.id,
-        body: isCancelled(existing) ? { ...body, status: "confirmed" } : body,
-        ifMatch: existing.etag ?? null,
-      },
-      signal,
-    );
+    const restored = isCancelled(existing) ? { ...body, status: "confirmed" } : body;
+    return this.writeOnto(calendar, existing, restored, existing.etag ?? null, signal);
   }
 
   private async writeEvent(
@@ -444,7 +467,7 @@ export class GoogleCalendarAdapter implements CalendarSyncAdapter {
     );
     // Deleted at Google since the last sync: the caller reads it again and lets the deletion win.
     if (status === 404 || status === 410) {
-      throw new CalendarSyncEventConflictError("Google Calendar no longer has the Event the update was written to");
+      throw goneConflict();
     }
     return refOfWritten(body);
   }

@@ -169,41 +169,124 @@ function icalValueLocalStart(value: string, zone: string | null, series: GoogleS
   if (hour === undefined) return isDay(date) ? date : null;
   const sourceZone = utc === "Z" ? "UTC" : (zone ?? series.zone);
   if (sourceZone === null) return null;
-  return googleLocalStart({ dateTime: `${date}T${hour}:${minute}:${second}`, timeZone: sourceZone }, series);
+  const instant = instantIn(`${date}T${hour}:${minute}:${second}`, sourceZone);
+  if (instant === null) return null;
+  return googleLocalStart({ dateTime: instant.toJSDate().toISOString(), timeZone: sourceZone }, series);
+}
+
+/** A line of `recurrence`: `head` is its name with the parameters, `zone` the one its values without a `Z` are in. */
+interface RecurrenceLine {
+  text: string;
+  head: string;
+  name: string;
+  value: string;
+  zone: string | null;
+}
+
+function recurrenceLine(text: string): RecurrenceLine {
+  const colon = text.indexOf(":");
+  const head = colon < 0 ? text : text.slice(0, colon);
+  const [rawName = "", ...params] = head.split(";");
+  const tzid = params.find((param) => param.toUpperCase().startsWith("TZID="))?.slice("TZID=".length);
+  return {
+    text,
+    head,
+    name: rawName.trim().toUpperCase(),
+    value: colon < 0 ? "" : text.slice(colon + 1),
+    zone: validZone(tzid),
+  };
+}
+
+/** The line whose rule the Events model holds. */
+function firstRuleOf(lines: readonly RecurrenceLine[]): RecurrenceLine | undefined {
+  return lines.find(({ name, value }) => name === "RRULE" && value.trim() !== "");
 }
 
 interface GoogleRecurrence {
   rule: string | null;
   exceptionDates: string[];
-  /** Property names of the lines the Events model cannot hold (`RDATE`, `EXRULE`, a second `RRULE`). */
+  /**
+   * Property names of the lines the Events model cannot hold (`RDATE`, `EXRULE`, a second `RRULE`). Their days are not
+   * shown; a write of the schedule keeps the lines (`keptRecurrenceLines`).
+   */
   unsupported: string[];
-  /** `EXDATE` values that could not be read; left out. */
+  /** `EXDATE` values that could not be read; left out, and kept by a write of the schedule like the lines above. */
   unreadable: number;
 }
 
 /** The `RRULE` (without its prefix) and `EXDATE` values of a master's `recurrence` lines. */
 export function googleRecurrence(lines: string[], series: GoogleSeries): GoogleRecurrence {
-  const result: GoogleRecurrence = { rule: null, exceptionDates: [], unsupported: [], unreadable: 0 };
-  for (const line of lines) {
-    const colon = line.indexOf(":");
-    const head = colon < 0 ? line : line.slice(0, colon);
-    const [rawName = "", ...params] = head.split(";");
-    const name = rawName.trim().toUpperCase();
-    const value = colon < 0 ? "" : line.slice(colon + 1);
-    if (name === "RRULE" && result.rule === null && value.trim() !== "") {
-      result.rule = value.trim();
-    } else if (name === "EXDATE") {
-      const tzid = params.find((param) => param.toUpperCase().startsWith("TZID="))?.slice("TZID=".length) ?? null;
-      for (const part of value.split(",")) {
-        const start = icalValueLocalStart(part, validZone(tzid), series);
+  const parsed = lines.map(recurrenceLine);
+  const firstRule = firstRuleOf(parsed);
+  const result: GoogleRecurrence = {
+    rule: firstRule?.value.trim() ?? null,
+    exceptionDates: [],
+    unsupported: [],
+    unreadable: 0,
+  };
+  for (const line of parsed) {
+    if (line === firstRule) continue;
+    if (line.name === "EXDATE") {
+      for (const part of line.value.split(",")) {
+        const start = icalValueLocalStart(part, line.zone, series);
         if (start === null) result.unreadable += 1;
         else result.exceptionDates.push(start);
       }
     } else {
-      result.unsupported.push(name === "" ? "unnamed" : name.slice(0, 32));
+      result.unsupported.push(line.name === "" ? "unnamed" : line.name.slice(0, 32));
     }
   }
   return result;
+}
+
+/**
+ * The lines of `event` that a write of the schedule with the lines `written` has to repeat, as Google has them, since
+ * Google replaces the whole list and the Events model does not hold them. While `written` has a rule these are all but
+ * the first `RRULE` and the readable `EXDATE` values; without one, the extra dates (`RDATE`) alone, as the other lines
+ * belong to a series. In both cases the exclusion of an extra date stays unless `written` excludes that start too:
+ * `written` names the excluded days at the start time the series has here, an extra date keeps its own. With times that
+ * cannot be read, no `EXDATE` can be told from another, so each of them stays.
+ */
+export function keptRecurrenceLines(
+  event: GoogleEvent,
+  context: GoogleCalendarContext,
+  written: readonly string[],
+): string[] {
+  const lines = (event.recurrence ?? []).map(recurrenceLine);
+  const firstRule = firstRuleOf(lines);
+  const hasRule = written.length > 0;
+  const schedule = googleSchedule(event, context);
+  const series = schedule === null ? null : seriesOf(schedule);
+  // Unlike `series`, this tells a day from a start on it, for a change between all-day and timed.
+  const exact: GoogleSeries = { zone: series?.zone ?? "UTC", allDay: false };
+  const startsOf = (given: readonly RecurrenceLine[], name: string, as: GoogleSeries) =>
+    new Set(
+      given
+        .filter((line) => line.name === name)
+        .flatMap((line) =>
+          line.value.split(",").map((value) => icalValueLocalStart(startOfPeriod(value), line.zone, as)),
+        )
+        .filter((start) => start !== null),
+    );
+  const extraDates = series === null ? new Set<string>() : startsOf(lines, "RDATE", series);
+  const excludedHere = startsOf(written.map(recurrenceLine), "EXDATE", exact);
+  return lines.flatMap((line) => {
+    if (line === firstRule) return [];
+    if (line.name === "RDATE") return [line.text];
+    if (line.name !== "EXDATE") return hasRule ? [line.text] : [];
+    if (series === null) return [line.text];
+    const kept = line.value.split(",").filter((value) => {
+      const start = icalValueLocalStart(value, line.zone, series);
+      if (start === null) return hasRule;
+      return extraDates.has(start) && !excludedHere.has(icalValueLocalStart(value, line.zone, exact) ?? start);
+    });
+    return kept.length === 0 ? [] : [`${line.head}:${kept.join(",")}`];
+  });
+}
+
+/** An `RDATE` value can be a period, `<start>/<end or duration>`. */
+function startOfPeriod(value: string): string {
+  return value.split("/", 1)[0] ?? value;
 }
 
 function participant(
@@ -312,17 +395,18 @@ function icalDay(date: string): string {
   return date.replaceAll("-", "");
 }
 
+/** The properties a write sends. `recurrence` is the whole list; absent, Google leaves the event's own as it is. */
+export type GoogleEventBody = Record<string, unknown> & { recurrence?: string[] };
+
 /**
  * An Event's fields as the body of `events.insert` or `events.patch`. `zone` is the Event's zone, or its calendar's
  * when the Event has none. An empty field is sent as `null` or an empty list, so a patch clears what was removed; an
  * override carries no `recurrence`, since an instance has none of its own. With `base`, the event's fields as Google
- * has them, a property whose fields are as there is left out; the start, end and recurrence go together.
+ * has them, a property whose fields are as there is left out; the start, end and recurrence go together, but the
+ * recurrence stays out while the event has no rule on either side: what it may have at Google are lines the Events model
+ * does not hold. `recurrence` has only the lines the fields give (`keptRecurrenceLines`).
  */
-export function googleEventBody(
-  fields: RemoteEventFields,
-  zone: string,
-  base?: RemoteEventFields,
-): Record<string, unknown> {
+export function googleEventBody(fields: RemoteEventFields, zone: string, base?: RemoteEventFields): GoogleEventBody {
   const allDay = fields.timeFrom === null;
   let start: GoogleEventTime;
   let end: GoogleEventTime;
@@ -338,7 +422,7 @@ export function googleEventBody(
         ? { dateTime: `${shiftDays(endDay, 1)}T00:00:00`, timeZone: zone }
         : { dateTime: `${endDay}T${timeTo}:00`, timeZone: zone };
   }
-  const body: Record<string, unknown> = {
+  const body: GoogleEventBody = {
     summary: fields.name,
     location: fields.place,
     description: fields.description,
@@ -350,7 +434,8 @@ export function googleEventBody(
     },
     source: fields.url === null ? null : { title: fields.name ?? fields.url, url: fields.url },
   };
-  if (fields.recurrenceId === null) {
+  const hasNoRule = fields.recurrenceRule === null && base?.recurrenceRule === null;
+  if (fields.recurrenceId === null && !hasNoRule) {
     const lines = fields.recurrenceRule === null ? [] : [`RRULE:${fields.recurrenceRule}`];
     if (fields.recurrenceRule !== null && fields.exceptionDates !== null && fields.exceptionDates.length > 0) {
       lines.push(
