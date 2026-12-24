@@ -507,25 +507,129 @@ describe("CalDAV adapter against a fake server", () => {
       expect(requestsSince(before)).toEqual(["PROPFIND /calendars/owner/work/", "PROPFIND /calendars/owner/work/"]);
     });
 
-    it.each(["lunch.ics", "copy.ics"])(
-      "names an Event that two resources hold once, from the one it is stored from (%s)",
-      async (storedFrom) => {
-        server.putResource("work", "copy.ics", singleIcs("lunch-uid", "Lunch"));
+    describe("a series and its day that two resources hold", () => {
+      const COPY_ICS = STANDUP_ICS.replaceAll("20261125", "20261209");
+      const MASTER = "standup-uid";
+      const DAY = '["standup-uid","2026-11-25T09:00"]';
+      const COPY_DAY = '["standup-uid","2026-12-09T09:00"]';
+      const addressOf = (file: string) => `${server.origin}/calendars/owner/work/${file}`;
+      const refs = (file: string, etag: string | null, ...remoteIds: string[]) =>
+        remoteIds.map((remoteId) => ({ remoteId, href: addressOf(file), etag }));
+
+      async function changesFor(known: readonly RemoteEventRef[]) {
         const caldav = adapter();
         const work = await calendarNamed(caldav, "Work");
-        const href = `${server.origin}/calendars/owner/work/${storedFrom}`;
+        const changes = await caldav.fetchChanges(work, { syncToken: null, ctag: null }, fetchOptions(known));
+        const events = changes.upserts.filter(({ remoteId }) => remoteId.includes(MASTER));
+        return {
+          events: events.map(({ remoteId, href }) => [remoteId, href]),
+          deletions: changes.deletions,
+        };
+      }
 
-        const changes = await caldav.fetchChanges(
-          work,
-          { syncToken: null, ctag: null },
-          fetchOptions([{ remoteId: "lunch-uid", href, etag: null }]),
-        );
+      beforeEach(() => server.putResource("work", "copy.ics", COPY_ICS));
 
-        expect(changes.upserts.map((event) => event.remoteId).sort()).toEqual(SERIES_AND_LUNCH);
-        expect(changes.upserts.find((event) => event.remoteId === "lunch-uid")).toMatchObject({ href });
-        expect(changes.deletions).toEqual([]);
-      },
-    );
+      it.each([
+        ["standup.ics", DAY],
+        ["copy.ics", COPY_DAY],
+      ])("come from the resource they are stored from (%s) when both are read", async (file, day) => {
+        expect(await changesFor(refs(file, null, MASTER, day))).toEqual({
+          events: [
+            [MASTER, addressOf(file)],
+            [day, addressOf(file)],
+          ],
+          deletions: [],
+        });
+      });
+
+      /** Which Events of the series are stored from which resource after each of the steps, a pass after every one. */
+      async function storedAfter(steps: readonly { change?: () => void; withoutEtags?: boolean }[]): Promise<string[]> {
+        const caldav = adapter();
+        const work = await calendarNamed(caldav, "Work");
+        let known: RemoteEventRef[] = [];
+        const seen: string[] = [];
+        for (const { change, withoutEtags = false } of steps) {
+          change?.();
+          const compared = withoutEtags ? known.map((ref) => ({ ...ref, etag: null })) : known;
+          const answer = await caldav.fetchChanges(work, { syncToken: null, ctag: null }, fetchOptions(compared));
+          const upserts = refsOf(answer.upserts);
+          const replaced = new Set([...answer.deletions, ...upserts.map(({ remoteId }) => remoteId)]);
+          known = [...known.filter(({ remoteId }) => !replaced.has(remoteId)), ...upserts];
+          const series = known.filter(({ remoteId }) => remoteId.includes(MASTER));
+          seen.push(
+            series
+              .map(({ remoteId, href }) => `${remoteId} ${href?.split("/").at(-1)}`)
+              .sort()
+              .join(", "),
+          );
+        }
+        return seen;
+      }
+
+      const removeCopy = () => server.deleteResource("work", "copy.ics");
+      const putCopy = () => void server.putResource("work", "copy.ics", COPY_ICS);
+      const changeCopy = () =>
+        void server.putResource("work", "copy.ics", COPY_ICS.replace("SUMMARY:Standup", "SUMMARY:Copy"));
+      const FIRST = `${DAY} standup.ics, ${MASTER} standup.ics`;
+      const COPY = `${COPY_DAY} copy.ics, ${MASTER} copy.ics`;
+
+      it("stay with their resource over several passes, also when the other one changes", async () => {
+        expect(
+          await storedAfter([
+            { change: removeCopy },
+            { change: putCopy },
+            {},
+            { withoutEtags: true },
+            { change: changeCopy },
+            { change: changeCopy, withoutEtags: true },
+            {},
+          ]),
+        ).toEqual(Array.from({ length: 7 }, () => FIRST));
+      });
+
+      it.each([
+        ["is deleted", () => void server.deleteResource("work", "standup.ics")],
+        ["holds a task instead", () => void server.putResource("work", "standup.ics", TODO_ICS)],
+        [
+          "is cancelled",
+          () =>
+            void server.putResource(
+              "work",
+              "standup.ics",
+              STANDUP_ICS.replaceAll("SUMMARY:", "STATUS:CANCELLED\r\nSUMMARY:"),
+            ),
+        ],
+      ])("go to the other resource and stay there when theirs %s", async (_label, change) => {
+        for (const withoutEtags of [false, true]) {
+          server.putResource("work", "standup.ics", STANDUP_ICS);
+          removeCopy();
+          expect(
+            await storedAfter([{}, { change: putCopy }, { change, withoutEtags }, {}, { withoutEtags: true }]),
+          ).toEqual([FIRST, FIRST, COPY, COPY, COPY]);
+        }
+      });
+
+      it("do not get back a day that was set back in their resource and is changed only in the other", async () => {
+        const setBack = () => void server.putResource("work", "standup.ics", withoutLastVevent(STANDUP_ICS));
+        const alone = `${MASTER} standup.ics`;
+        const sameDayInCopy = () => void server.putResource("work", "copy.ics", STANDUP_ICS);
+        expect(
+          await storedAfter([
+            { change: removeCopy },
+            { change: sameDayInCopy },
+            { change: setBack, withoutEtags: true },
+            { withoutEtags: true },
+            {},
+          ]),
+        ).toEqual([FIRST, FIRST, alone, alone, alone]);
+      });
+
+      it("come from the first when none is stored", async () => {
+        const { events } = await changesFor([]);
+        expect(events.map(([remoteId]) => remoteId)).toEqual([MASTER, DAY]);
+        expect(new Set(events.map(([, href]) => href)).size).toBe(1);
+      });
+    });
 
     it.each([
       [
@@ -661,6 +765,73 @@ describe("CalDAV adapter against a fake server", () => {
     });
     await caldav.deleteEvent(work, { ...series, etag: override.etag }, signal());
     expect(await caldav.getEvent(work, series, options)).toBeNull();
+  });
+
+  describe.each([{ syncToken: true }, { syncToken: false }])(
+    "resources over the response cap (a server with a sync token: $syncToken)",
+    ({ syncToken }) => {
+      const MIB = 1024 * 1024;
+      const big = (uid: string, bytes: number) =>
+        singleIcs(uid, "Big").replace(
+          "END:VEVENT",
+          `ATTACH;ENCODING=BASE64;VALUE=BINARY:${"QUJD".repeat(bytes / 4)}\r\nEND:VEVENT`,
+        );
+
+      beforeEach(() => {
+        if (!syncToken) server.behaveLikePurelymail();
+        server.deleteResource("work", "todo.ics");
+      });
+
+      it("are read in smaller parts when only all of them together are", async () => {
+        const uids = ["big-1", "big-2", "big-3"];
+        for (const uid of uids) server.putResource("work", `${uid}.ics`, big(uid, 4 * MIB));
+        const caldav = adapter();
+        const work = await calendarNamed(caldav, "Work");
+
+        const changes = await caldav.fetchChanges(work, null, fetchOptions());
+
+        const read = changes.upserts.map((event) => event.remoteId);
+        expect(read).toEqual(expect.arrayContaining([...uids, "lunch-uid", "standup-uid"]));
+      });
+
+      it("are left out when one alone is, and the others are read and the cursor goes on", async () => {
+        const caldav = adapter();
+        const work = await calendarNamed(caldav, "Work");
+        const first = await caldav.fetchChanges(work, null, fetchOptions());
+        const known = refsOf(first.upserts);
+        server.putResource("work", "lunch.ics", big("lunch-uid", 11 * MIB));
+        server.putResource("work", "dinner.ics", singleIcs("dinner-uid", "Dinner"));
+
+        const changes = await caldav.fetchChanges(work, first.nextSyncState, fetchOptions(known));
+
+        expect(changes).toMatchObject({ full: false, upserts: [{ remoteId: "dinner-uid" }], deletions: [] });
+        expect(changes.nextSyncState.ctag).not.toBe("");
+        if (syncToken) expect(changes.nextSyncState.syncToken).not.toBe(first.nextSyncState.syncToken);
+      });
+    },
+  );
+
+  it("names an Event that two resources hold once in a full fetch and in a delta of a server with a sync token", async () => {
+    server.putResource("work", "copy.ics", singleIcs("lunch-uid", "Lunch"));
+    const caldav = adapter();
+    const work = await calendarNamed(caldav, "Work");
+    const lunches = (events: readonly RemoteEvent[]) => events.filter(({ remoteId }) => remoteId === "lunch-uid");
+
+    const first = await caldav.fetchChanges(work, null, fetchOptions());
+    expect(first.full).toBe(true);
+    expect(lunches(first.upserts)).toHaveLength(1);
+
+    server.putResource("work", "lunch.ics", singleIcs("lunch-uid", "Lunch"));
+    server.putResource("work", "copy.ics", singleIcs("lunch-uid", "Lunch"));
+    const delta = await caldav.fetchChanges(work, first.nextSyncState, fetchOptions(refsOf(first.upserts)));
+    expect(delta.full).toBe(false);
+    expect(delta.upserts).toMatchObject([{ remoteId: "lunch-uid", href: lunches(first.upserts)[0]?.href }]);
+
+    const other = lunches(first.upserts)[0]?.href?.endsWith("copy.ics") ? "lunch.ics" : "copy.ics";
+    server.putResource("work", other, singleIcs("lunch-uid", "Lunch moved"));
+    const otherOnly = await caldav.fetchChanges(work, delta.nextSyncState, fetchOptions(refsOf(first.upserts)));
+    expect(otherOnly.upserts).toMatchObject([{ remoteId: "lunch-uid", fields: { name: "Lunch moved" } }]);
+    expect(otherOnly.upserts[0]?.href).toMatch(new RegExp(`/${other}$`));
   });
 
   describe.each([{ etags: true }, { etags: false }])("a new override (a server with ETags: $etags)", ({ etags }) => {

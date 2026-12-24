@@ -22,6 +22,12 @@ const CALDAV_MAX_REDIRECTS = 3;
 const REDIRECT_STATUSES = new Set([301, 302, 307, 308]);
 const NULL_BODY_STATUSES = new Set([101, 204, 205, 304]);
 
+export class CalDavResponseTooLargeError extends CalendarSyncProviderError {
+  constructor() {
+    super("invalidResponse", "The CalDAV response is larger than the cap");
+  }
+}
+
 /** One message for a refused address and an unreachable server, so neither tells the caller which it was. */
 function caldavUnreachable(): CalendarSyncProviderError {
   return new CalendarSyncProviderError("providerUnavailable", "The CalDAV server could not be reached");
@@ -158,7 +164,7 @@ async function readCappedBody(response: Response, signal: AbortSignal, timeout: 
       if (!(value instanceof Uint8Array)) throw new TypeError("The CalDAV response body is not a byte stream");
       total += value.byteLength;
       if (total > CALDAV_MAX_RESPONSE_BYTES) {
-        throw new CalendarSyncProviderError("invalidResponse", "The CalDAV response is larger than the cap");
+        throw new CalDavResponseTooLargeError();
       }
       chunks.push(value);
     }

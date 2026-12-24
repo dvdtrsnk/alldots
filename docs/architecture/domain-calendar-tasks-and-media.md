@@ -1346,16 +1346,19 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   `invalidResponse`), only a resource that is new or whose ETag differs from `known` is read by calendar-multiget (every
   one when `known` has no ETags), and a stored Event whose resource is no longer listed, or was read and no longer holds
   it, is a deletion (an incremental answer, so the window does not bound it); a listed resource that was not answered or
-  cannot be read deletes nothing. Of two resources read with the same UID, each Event counts once: from the resource it is
-  stored from, else from the first.
-  A resource that holds no Event is stored nowhere and read again by every pass that compares the ETags. In every
-  listing, delta and multiget only 404 and 410 say that a member is gone. Any other failed member is asked for by
-  multiget like a changed one, and when that does not answer its text either, the cursor makes the next pass read it
-  again: a delta keeps its old token, a full fetch and an ETag comparison store neither a token nor a ctag to skip by.
-  A VEVENT with `STATUS:CANCELLED` is no Event. A cancelled series or single Event is one the provider no longer has,
-  with every override in its resource (`getEvent` answers `null`, a delta names what is stored of the resource as
-  deletions, an answer or an attendee change is `gone`), and a cancelled override is an exception date of its series.
-  Events are read and written with `ical.js`
+  cannot be read deletes nothing. A multiget answer over the body cap is asked for again in halves, and a resource
+  that is over it alone is left out like one that cannot be read, so the cursor goes on. All Events of one UID, a
+  series and its days, come from one resource, though a calendar can hold two with it: from the one they are stored from
+  as long as it is listed and holds a live Event, so that when only the other one was read the answer names none of
+  them; else from the first other one. A server with a sync token has the choice made among the resources read: a delta
+  that names only the other one moves the Events there. The other one is stored nowhere and read again by every pass
+  that compares the ETags, like a resource that holds no Event. In every listing, delta and multiget only 404 and
+  410 say that a member is gone. Any other failed member is asked for by multiget like a changed one, and when that does
+  not answer its text either, the cursor makes the next pass read it again: a delta keeps its old token, a full fetch
+  and an ETag comparison store neither a token nor a ctag to skip by. A VEVENT with `STATUS:CANCELLED` is no Event. A
+  cancelled series or single Event is one the provider no longer has, with every override in its resource (`getEvent`
+  answers `null`, a delta names what is stored of the resource as deletions, an answer or an attendee change is `gone`),
+  and a cancelled override is an exception date of its series. Events are read and written with `ical.js`
   (`caldavIcal.ts`): the remote id is the UID, an override's `["<uid>","<recurrence id>"]`; times are wall clock in
   the IANA zone of the `TZID` (vendor prefixes stripped; a zone only a VTIMEZONE defines is converted to `UTC`);
   the first display alarm before the start is `alertMinutes`. A write edits only the properties whose modelled value
@@ -1367,15 +1370,15 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
   as when the day is back or the series starts at another time. A new override never replaces a live one: when the
-  resource as just read holds one of that occurrence, nothing is sent and the answer is `CalendarSyncEventConflictError`.
-  This needs no ETag. A resource with an Event that cannot be read does not tell its days, so a new override is not
-  written into it either (`invalidResponse`). A new override is a copy of the series without its rule,
-  extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an override replaces the
-  series on its day, which would otherwise lose the organizer, the guests and all that the sync does not model. Where the
-  series has an alert and the day has none, the copy leaves out every `DISPLAY` alarm, as the next one would be read back
-  as the day's alert; where the series has none either, for example as its first one rings at a fixed time, all of them
-  stay. A cancelled override of that start is written on instead and is live again; a resource without the series gets a
-  bare one.
+  resource as just read holds one of that occurrence, nothing is sent and the answer is
+  `CalendarSyncEventConflictError`. This needs no ETag. A resource with an Event that cannot be read does not tell its
+  days, so a new override is not written into it either (`invalidResponse`). A new override is a copy of the series
+  without its rule, extra dates and exclusions, at the start of its occurrence, onto which the fields are written: an
+  override replaces the series on its day, which would otherwise lose the organizer, the guests and all that the sync
+  does not model. Where the series has an alert and the day has none, the copy leaves out every `DISPLAY` alarm, as the
+  next one would be read back as the day's alert; where the series has none either, for example as its first one rings
+  at a fixed time, all of them stay. A cancelled override of that start is written on instead and is live again; a
+  resource without the series gets a bare one.
   `getEvent` marks a series whose resource also holds live overrides (`hasUnreadOverrides`, never stored): they share
   its ETag and the answer does not name them, so a push or a pass that stored that ETag would say that every day was
   read. Both keep the former one instead (*Write-back*; the pass for a series that a full fetch did not list). The
@@ -1409,13 +1412,14 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   full for one year back to two years ahead (tenant zone); later fetches are incremental, except when the pass stored
   the calendar without a cursor (*Apply*, *Final*) or the adapter cannot go on from the cursor. A full fetch of a
   tracked calendar is followed by the reads of the stored Events it did not list (*Adapters*). While the account has the
-  claim of a pass (*Apply*), because the last one stopped, failed or was superseded while it stored or because another is
-  storing now, the fetch gets the stored refs without their ETags: a pass stores a CalDAV series with the ETag of its
+  claim of a pass (*Apply*), because the last one stopped, failed or was superseded while it stored or because another
+  is storing now, the fetch gets the stored refs without their ETags: a pass stores a CalDAV series with the ETag of its
   whole resource before its changed days, so that ETag does not say that the days were read. A CalDAV server without a
-  sync token is then asked for every resource it lists, unless the ctag did not change, and what equals the stored version
-  writes nothing. The claim is read after the refs, so an ETag of a pass that has not finished is never compared. Of the
-  steps of a pass only *Final* clears the claim, so a second stop leaves it. Every other use of the refs keeps their
-  ETags.
+  sync token is then asked for every resource it lists, unless the ctag did not change. Of its answer every version that
+  is stored already, by address and ETag, is left out (`withoutStoredVersions`), as an ordinary pass does not read it:
+  it could undo what was changed here and sent since the fetch. The claim is read after the refs, so an ETag of a pass
+  that has not finished is not compared while its claim stands. Of the steps of a pass only *Final* clears the claim, so
+  a second stop leaves it. Every other use of the refs keeps their ETags.
 - **Apply** (`calendarSyncApply.ts`), in bounded transactions with no transaction held between them, each first taking
   the account's calendar sync guard (`calendarAccountSyncGuard.ts`, advisory lock
   `calendar-account-sync:v1:<tenant>:<account>`, at most 5 s, then the pass is skipped). *Prepare*: the account and its
@@ -1546,10 +1550,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   - On CalDAV a day whose version there no pass can bring, for an Event rule refuses it, keeps that version: a change of
     the day here ends as `conflict` with nothing sent, or as `failed` (`invalidEvent` in a space, `unexpected` in a
     personal calendar) when a pass read the version again while the change waited.
-  - On a CalDAV server without a sync token a day that a stopped pass left unread stays unread until its resource changes
-    again, and a change of it here ends as `conflict` with nothing sent, in two orders of events: the server lists the
-    resource and does not answer it in the next pass; or a pass that had fetched before the member changed the day begins
-    to store after the stopped one stored the series, finishes and so clears the claim.
+  - On a CalDAV server without a sync token a day that a stopped pass left unread stays unread until its resource
+    changes again, and a change of it here ends as `conflict` with nothing sent, in two orders of events: the server
+    lists the resource and does not answer it in the next pass; or a pass that had fetched before the member changed the
+    day begins to store after the stopped one stored the series, finishes and so clears the claim.
+  - Of two resources with one UID in a CalDAV calendar the app shows one. Without a sync token a change of the other one
+    is not shown while the first is there; with a sync token a change of the other one alone makes the app show that
+    one. Nothing is removed at the provider.
   - A series with no day in the sync window is read by no pass on a CalDAV server with a sync token. After a push of the
     series that merged, or after the pass that read it alone when the member moved it out of the window, a push of a day
     without a stored version of its own therefore ends as `conflict` with nothing sent, while the resource holds live

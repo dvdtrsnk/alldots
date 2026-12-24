@@ -93,10 +93,6 @@ function parseResources(resources: readonly CalendarResourceText[]): ParsedResou
   return parsed;
 }
 
-function eventsOf(resources: readonly ParsedResource[]): RemoteEvent[] {
-  return resources.flatMap((resource) => resource.events);
-}
-
 /** The address an href is compared by: a server may percent-encode a path differently from one answer to the next. */
 function resourceKey(href: URL): string {
   try {
@@ -127,19 +123,38 @@ function knownResources(known: readonly RemoteEventRef[]): Map<string, KnownReso
   return resources;
 }
 
-/**
- * The Events of the resources, each once: of two resources with the same UID, which a client's copy can leave in one
- * calendar, the one the Event is stored from counts, else the first.
- */
-function eventsOnce(resources: readonly ParsedResource[], stored: ReadonlyMap<string, KnownResource>): RemoteEvent[] {
-  const events = new Map<string, RemoteEvent>();
-  for (const { href, events: held } of resources) {
-    const storedIds = stored.get(resourceKey(new URL(href)))?.remoteIds ?? [];
-    for (const event of held) {
-      if (!events.has(event.remoteId) || storedIds.includes(event.remoteId)) events.set(event.remoteId, event);
-    }
+/** The address that the stored Events of each UID are from: that of the series or single Event, else of an override. */
+function storedAddresses(known: readonly RemoteEventRef[]): Map<string, string> {
+  const addresses = new Map<string, string>();
+  for (const { remoteId, href } of known) {
+    if (href === null) continue;
+    const override = parseOverrideRemoteId(remoteId);
+    const uid = override?.[0] ?? remoteId;
+    if (override === null || !addresses.has(uid)) addresses.set(uid, resourceKey(new URL(href)));
   }
-  return [...events.values()];
+  return addresses;
+}
+
+/**
+ * The Events of the resources read, those of one UID all from one resource, though a client's copy can leave two with
+ * the same UID in a calendar: from the one they are stored from, else from the first. `isUnread` tells of an address
+ * that the calendar still lists and this pass did not read: the stored Events stay those of that resource.
+ */
+function eventsOf(
+  resources: readonly ParsedResource[],
+  known: readonly RemoteEventRef[],
+  isUnread: (address: string) => boolean = () => false,
+): RemoteEvent[] {
+  const addresses = storedAddresses(known);
+  const chosen = new Map<string, ParsedResource>();
+  for (const resource of resources) {
+    if (resource.events.length === 0) continue;
+    const storedFrom = addresses.get(resource.uid);
+    const isStoredFrom = storedFrom === resourceKey(new URL(resource.href));
+    if (!isStoredFrom && storedFrom !== undefined && isUnread(storedFrom)) continue;
+    if (isStoredFrom || !chosen.has(resource.uid)) chosen.set(resource.uid, resource);
+  }
+  return [...chosen.values()].flatMap((resource) => resource.events);
 }
 
 /**
@@ -179,12 +194,12 @@ async function reconcileByEtags(
   }
   const { resources: answers, unread } = await fetchResources(session, url, changed);
   const resources = parseResources(answers);
-  const upserts = eventsOnce(resources, stored);
-  const upserted = new Set(upserts.map((event) => event.remoteId));
   const read = new Set([
     ...resources.map((resource) => resourceKey(new URL(resource.href))),
     ...answers.filter((resource) => holdsNoEvent(resource.text)).map((resource) => resourceKey(resource.href)),
   ]);
+  const upserts = eventsOf(resources, known, (key) => listedKeys.has(key) && !read.has(key));
+  const upserted = new Set(upserts.map((event) => event.remoteId));
   const deletions = new Set<string>();
   for (const [key, resource] of stored) {
     if (listedKeys.has(key) && !read.has(key)) continue;
@@ -207,7 +222,7 @@ async function fullFetch(
   const { resources, unread } = await fetchResources(session, url, hrefs);
   return {
     full: true,
-    upserts: eventsOf(parseResources(resources)),
+    upserts: eventsOf(parseResources(resources), known),
     deletions: [],
     nextSyncState: unread > 0 ? COMPARE_AGAIN : version,
   };
@@ -237,7 +252,7 @@ async function fetchChanges(
         const cancelled = resources.filter((resource) => resource.events.length === 0);
         return {
           full: false,
-          upserts: eventsOf(resources),
+          upserts: eventsOf(resources, options.known),
           deletions: cancelled.flatMap(({ href }) => stored.get(resourceKey(new URL(href)))?.remoteIds ?? []),
           nextSyncState: { syncToken: unread > 0 ? cursor.syncToken : delta.syncToken, ctag: calendar.ctag },
         };

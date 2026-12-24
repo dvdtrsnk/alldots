@@ -1,3 +1,4 @@
+import { AsyncResource } from "node:async_hooks";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { runInTenant } from "@alldots/shared";
@@ -88,6 +89,7 @@ export async function startCalDavSeries(
   /** The VEVENTs the server holds, the series first. */
   const vevents = () => veventsOf(stored().text);
   let afterNextRead: (() => Promise<unknown>) | null = null;
+  let afterNextFetch: (() => Promise<unknown>) | null = null;
   const adapters: CalendarSyncAdapterRegistry = {
     imap: (account) => {
       const adapter = createCalDavAdapter({
@@ -102,6 +104,13 @@ export async function startCalDavSeries(
           afterNextRead = null;
           await act?.();
           return event;
+        },
+        fetchChanges: async (...args) => {
+          const changes = await adapter.fetchChanges(...args);
+          const act = afterNextFetch;
+          afterNextFetch = null;
+          await act?.();
+          return changes;
         },
       };
     },
@@ -120,6 +129,10 @@ export async function startCalDavSeries(
     /** Runs `act` once, after the next read of one Event was answered and before the reader goes on. */
     afterNextRead: (act: () => Promise<unknown>): void => {
       afterNextRead = act;
+    },
+    /** Runs `act` once, outside the pass's tenant, after the next fetch was answered and before the pass stores it. */
+    afterNextFetch: (act: () => Promise<unknown>): void => {
+      afterNextFetch = AsyncResource.bind(act);
     },
     /** The override of the occurrence of `day`. */
     day: (day: string): string[] | undefined =>

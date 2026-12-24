@@ -172,9 +172,10 @@ export async function handleCalendarAccountSyncTask(
       // A pass stores a CalDAV series with the ETag of its whole resource before the changed days, so after one that did
       // not store everything an ETag does not say that the days were read.
       const compared = prologue.isLastPassUnfinished ? known.map((ref) => ({ ...ref, etag: null })) : known;
-      const answer = parseCalendarChanges(
+      const read = parseCalendarChanges(
         await adapter.fetchChanges(calendar, cursor, { window: prologue.window, signal, known: compared }),
       );
+      const answer = prologue.isLastPassUnfinished ? withoutStoredVersions(read, known) : read;
       if (stored === undefined) {
         fetched.push({ calendar, changes: answer, refetch: false });
         continue;
@@ -264,6 +265,18 @@ interface CalendarFetch {
   window: CalendarSyncWindow;
   tenantTimeZone: string;
   signal: AbortSignal;
+}
+
+/**
+ * What a server compared by ETags answered to refs without them, without the versions that are stored already. With the
+ * ETags the pass would not have asked for these, and one could undo here what was changed and sent since it was read.
+ */
+function withoutStoredVersions(changes: CalendarChanges, known: readonly RemoteEventRef[]): CalendarChanges {
+  if (changes.full || changes.nextSyncState.syncToken !== null) return changes;
+  const stored = new Map(known.map((ref) => [ref.remoteId, ref]));
+  const isStored = ({ remoteId, href, etag }: RemoteEvent) =>
+    etag !== null && stored.get(remoteId)?.etag === etag && stored.get(remoteId)?.href === href;
+  return { ...changes, upserts: changes.upserts.filter((event) => !isStored(event)) };
 }
 
 /** The changes with the deletions an earlier pass left to be applied (`isLeftBehind`), which the provider told once. */

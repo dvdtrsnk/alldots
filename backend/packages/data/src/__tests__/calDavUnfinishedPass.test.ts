@@ -163,6 +163,33 @@ describe.each(CASES)("after a pass that stopped before the day ($place, sync tok
     expect(await askedFor(s, () => s.pass())).toEqual([]);
   });
 
+  it("the next pass brings a day never stored and one stored in an older version, after a push of a third", async () => {
+    const olderDay = "2026-12-23";
+    const newer = movedDay(olderDay, "DESCRIPTION:Dentist");
+    const older = newer.map((line) => line.replace("T15", "T14"));
+    const s = await synced(place, { ...options, vevents: [WEEKLY, older] });
+    const [neverStoredId, olderId, pushedId] = [
+      await s.open(DAY),
+      await s.open(olderDay),
+      await s.open("2026-12-16"),
+    ] as const;
+    expect(await s.properties(olderId)).toMatchObject({ timeFrom: "14:00" });
+    const { etag } = await s.state(olderId);
+    s.put(AGENDA, DENTIST, newer);
+    await stoppedPass(s);
+    expect((await s.state(s.seriesId)).etag).toBe(s.etag());
+    await s.edit(pushedId, { place: "Room B" });
+    expect(await s.push(pushedId)).toMatchObject({ kind: "sent" });
+    expect((await s.state(olderId)).etag).toBe(etag);
+
+    expect(await s.pass()).toMatchObject({ kind: "applied" });
+
+    const dentist = { timeFrom: "15:00", description: "Dentist" };
+    expect(await s.properties(neverStoredId)).toMatchObject(dentist);
+    expect(await s.properties(olderId)).toMatchObject(dentist);
+    expect(await s.properties(pushedId)).toMatchObject({ place: "Room B" });
+  });
+
   it.each([{ passFirst: false }, { passFirst: true }])(
     "a change of the day is merged with the member's (a pass before the change: $passFirst)",
     async ({ passFirst }) => {
@@ -325,6 +352,45 @@ describe.each([{ place: "space" }, { place: "personal" }] as const)(
         "weekly.ics",
       ]);
       expect(await claimOf(s)).toBeNull();
+    });
+
+    it("keeps an event where it is stored from while a second resource holds it, and a change made here", async () => {
+      const s = await synced(place, { syncToken: false });
+      const calendar = s.server.resource("work", "weekly.ics")?.text ?? "";
+      s.server.putResource("work", "a-copy.ics", calendar);
+      expect(await s.pass()).toMatchObject({ kind: "applied" });
+      await s.edit(s.seriesId, { place: "Room B" });
+      expect(await s.push(s.seriesId)).toMatchObject({ kind: "sent" });
+
+      await claim(s);
+
+      expect(await s.pass()).toMatchObject({ kind: "applied" });
+      expect(await claimOf(s)).toBeNull();
+      expect(await s.pass()).toMatchObject({ kind: "applied" });
+      expect(await s.pass()).toMatchObject({ kind: "applied" });
+
+      expect(await s.properties(s.seriesId)).toMatchObject({ place: "Room B" });
+      expect(linesOf(s.vevents()[0], "LOCATION")).toEqual(["LOCATION:Room B"]);
+      expect(s.server.resource("work", "a-copy.ics")?.text).toBe(calendar);
+    });
+
+    it("does not undo what is changed here while everything is read after an unfinished pass", async () => {
+      const s = await synced(place, { syncToken: false });
+      await claim(s);
+      s.afterNextFetch(async () => {
+        await s.trash(s.seriesId);
+        expect(await s.push(s.seriesId)).toMatchObject({ kind: "sent" });
+        await s.restore(s.seriesId);
+        expect(await s.push(s.seriesId)).toMatchObject({ kind: "sent" });
+      });
+
+      expect(await s.pass()).toMatchObject({ kind: "applied", added: [], changed: [], cancelled: [] });
+      expect(await s.pass()).toMatchObject({ kind: "applied", cancelled: [] });
+
+      const item = await s.worlds.stored(s.seriesId);
+      expect(item.properties).toMatchObject({ name: "Weekly", timeFrom: "09:00" });
+      expect(item.properties.cancelled ?? false).toBe(false);
+      expect(await s.worlds.occurrencesOf(s.seriesId)).toEqual([]);
     });
 
     it("is asked for a day whose series another pass stored while this one read the stored events", async () => {

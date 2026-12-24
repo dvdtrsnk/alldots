@@ -214,7 +214,7 @@ export interface CalendarSyncAdapter {
    * included (remote id, href, ETag): CalDAV compares its resources' ETags against them, and Microsoft sends an
    * occurrence among them as an override, though it is a plain occurrence of its series again. After a pass that did not
    * store everything, or while another pass is storing, all their ETags are `null`: a CalDAV server whose
-   * resources are compared by ETags is then asked for every one it lists.
+   * resources are compared by ETags is then asked for every one it lists, unless its ctag did not change.
    */
   fetchChanges(
     calendar: RemoteCalendar,
@@ -322,7 +322,8 @@ export class CalendarSyncConsentRequiredError extends Error {
 
 /**
  * A conditional write found the Event changed or gone at the provider (HTTP 412, or an ETag other than the one the
- * sync stored), or a new override met a version of its occurrence that is there already. Not a sync failure: the caller fetches the provider's version and decides again.
+ * sync stored), or a new override met a version of its occurrence that is there already. Not a sync failure: the caller
+ * fetches the provider's version and decides again, or waits for the pass that brings it.
  */
 export class CalendarSyncEventConflictError extends Error {
   constructor(message = "The Event changed at the provider since it was last synced") {
