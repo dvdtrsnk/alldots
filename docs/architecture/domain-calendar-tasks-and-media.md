@@ -486,11 +486,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   plus `space_tenant_id`, `space_event_id` and `kept_days`; a tenant table). `kept_days` is an object on the state of a
   series: by the original day (`YYYY-MM-DD`), the member's own `description`, `url` and `alertMinutes` of an exception
   that a trash in the space deleted at the provider (*Writing a bound Event through*). It is `{}` on a new state, a later
-  store of the same Event's state leaves it as it is, and it goes with the row. A state whose `space_tenant_id` is the member's own
-  tenant names no space Event: it is of an exception whose series is bound anew while the exception's own change has not
-  been applied (`bindEventRemoteStates`, `pairOne`), and the next pass takes it for a new exception of the series. In
-  the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a series
-  before its occurrence items, as a sync pass does, the personal Event is deleted
+  store of the same Event's state leaves it as it is, and it goes with the row. A state whose `space_tenant_id` is the
+  member's own tenant names no space Event: it is of an exception whose series is bound anew while the exception's own
+  change has not been applied (`bindEventRemoteStates`, `pairOne`), and the next pass takes it for a new exception of the
+  series. In the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a
+  series before its occurrence items, as a sync pass does, the personal Event is deleted
   and purged at once, exceptions and plain days before their series and all of them trashed before the first is purged,
   so the trash holds nothing to restore and no purge puts a day on the series that goes too. The page goes with the
   item, so between the delete and the purge of each item its page is checked again (`removePersonalItems`), with the
