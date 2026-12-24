@@ -38,9 +38,23 @@ Points 1 to 6 are granted as asked, 7 with changes of the text, which the code f
   alert, for the state has no ETag; without an exception it keeps those of the merge base, which has the member's own. A restore after that gives these three back. The member's time, title and place are gone then: the space never had them, and a kept day has no
   room for them. That takes a trash between the takeover and the next pass. It is named as a limit, since repairing it needs another content of the kept day.
 
+## Which states for a merge have no version of the member's
+
+Asked by the implementing thread for its pull request #2450. The code was read at `200353248` for every place that stores a state without an ETag, or with a merge base.
+
+| Where | Kept beside the base |
+|---|---|
+| a new or a held exception that meets a waiting change or a waiting trash (`applyBoundOperation`) | the member's version |
+| the same state when another event takes the place of its series (`takenOver`) | the new version. A state that waited for no merge gets none: the same pass applies the version, and a pass that stops before it keeps the cursor |
+| a version that an Event rule refuses, in a move between the member's own calendars (`writeUnlessRefused`, `leaveVersionToMerge`) | nothing. With the refused version beside it the end of the binding would offer that one to the member's calendar, which refuses it as well, and the day would be lost there. The base has the last valid values |
+| an exception that met a waiting change in the personal calendar (`adoptLocalOccurrence`), attached or paired before that change is sent (`bindEventRemoteStates`) | nothing. The personal pass does not keep the cursor for it, so a provider with a sync token does not send it again |
+
+The third is granted as asked. The fourth was there before this issue and is about a change of the member's own that was not sent yet. It takes an attach or a pairing before the waiting change is sent, and the member's leaving before the merge. So it is named as a limit. It was
+found by reading; no test shows it.
+
 ## Spec change
 
-`issues/items/sp-47e8b1cf-e899-4fe2-92c8-e6d79e080a23.md`: the sentence before the first table, five of its rows and their order; one new row and two changed ones of the second table and the paragraph after it; Touches; one line of Out of scope; four acceptance criteria.
+`issues/items/sp-47e8b1cf-e899-4fe2-92c8-e6d79e080a23.md`: the sentence before the first table, five of its rows and their order; one new row and two changed ones of the second table and the paragraph after it; Touches; one line of Out of scope; four acceptance criteria. Later the paragraph after the second table again, for the states without the member's version.
 
 ## Actor and model
 
