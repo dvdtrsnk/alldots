@@ -143,6 +143,18 @@ sp-67069851-d27d-47bf-bc7d-8823a0b392a8.
 The limits of the program, with the new ones of this pass, are in the handover under *Program summary*. Records that this pass
 found wrong or incomplete are listed in the handover too.
 
+The summary has 236 limits, each with its reason. Four agents looked for the reason in the handovers, the decisions, the specification and
+the architecture, and in the code where no record gives one; there the entry names the technical cause and claims no intention. They
+corrected eleven entries on the way, among them these:
+
+| Limit | What was wrong |
+| --- | --- |
+| A request that loses a deadlock | the server repeats it up to three times on every route behind the HTTP adapter, not only on the generic item routes |
+| Two copies of one event | the rule is one copy for each event and calendar, not for each member and event |
+| A new time kept out of the space | it comes from the provider of another member's calendar, not of the one who turns the switch on |
+| Waiting changes after a space is lost | unsent text of a note is deleted, not listed as refused |
+| Notifications iOS already shows | they stay until the person clears them or signs out, not until the app reads again |
+
 ## Not covered
 
 - What sp-7164d8b8-d52e-4e97-a51d-0c27595ebe68 covered and nothing changed since, and code equal to `develop`'s that no space reaches.
