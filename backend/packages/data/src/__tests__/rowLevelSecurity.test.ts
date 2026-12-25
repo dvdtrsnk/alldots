@@ -127,6 +127,7 @@ describe("row-level security as the runtime roles", () => {
         "calendar_push_channels",
         "tenant_app_modules",
         "moved_create_keys",
+        "moved_ids",
         "personal_space_links",
         "project_transfer_copies",
         "project_transfer_parked_rows",
