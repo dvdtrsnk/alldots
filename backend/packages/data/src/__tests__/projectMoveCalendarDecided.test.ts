@@ -2,13 +2,24 @@
 // provider or mail, a day that is in another project stays out of every calendar, and each event is the owner's again.
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { createRespondToEventAttendanceRouteHandler } from "../calendar/eventAttendanceRouteHandlers.js";
+import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
+import { ensureEventPage } from "../calendar/eventPages.js";
+import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
+import { readCalendarTimeline } from "../calendar/timelineRead.js";
+import { withTransaction } from "../db/pool.js";
+import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runBoundEventReply,
   runQueuedBoundEventPushes,
   runQueuedPairingJobs,
   syncAccountCalendars,
@@ -47,8 +58,7 @@ afterAll(async () => {
   await admin?.end();
 });
 
-const rows = async (sql: string, params: unknown[]) =>
-  (await admin.query<Record<string, unknown>>(sql, params)).rows;
+const rows = async (sql: string, params: unknown[]) => (await admin.query<Record<string, unknown>>(sql, params)).rows;
 
 const writesOf = (fake: FakeCalendarProvider) => fake.writes.filter(({ kind }) => kind !== "get");
 
@@ -207,7 +217,7 @@ describe("a day of a bound series that is in another project", () => {
     )[0]!.id as string;
     await runInSpace(spaceId, { userId: owner.userId, role: "owner" }, () =>
       createChokePoint(pool).updateItem(
-        { databaseId: eventsDatabase, itemId: series, propertiesPatch: { name: "Weekly renamed" } },
+        { databaseId: eventsDatabase, itemId: series, propertiesPatch: { name: "Weekly renamed", timeFrom: "07:00" } },
         owner.userId,
         owner.userId,
         USER,
@@ -215,16 +225,37 @@ describe("a day of a bound series that is in another project", () => {
     );
     await runQueuedBoundEventPushes(admin, pool, spaceId, fake.registry());
 
-    expect(master().fields.name).toBe("Weekly renamed");
+    expect(master().fields).toMatchObject({ name: "Weekly renamed", timeFrom: "07:00" });
     expect(master().fields.exceptionDates ?? []).toEqual([]);
     expect(writesOf(fake).map(({ kind }) => kind)).toEqual(["put"]);
+  });
+
+  it("sends the owner's change of the day as a write of that one day", async () => {
+    const before = fake.writes.length;
+    const eventsDatabase = (
+      await rows("SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'events'", [owner.tenantId])
+    )[0]!.id as string;
+    await runInTenant(owner.tenantId, async () => {
+      await createChokePoint(pool).updateItem(
+        { databaseId: eventsDatabase, itemId: day, propertiesPatch: { name: "Mine only" } },
+        owner.userId,
+        owner.userId,
+        USER,
+      );
+      await handleCalendarEventPushTask(pool, { eventItemId: day }, { adapters: fake.registry() });
+    });
+
+    const writes = fake.writes.slice(before).filter(({ kind }) => kind !== "get");
+    expect(writes.map(({ kind }) => kind)).toEqual(["put"]);
+    expect(master().fields.name).toBe("Weekly renamed");
+    expect(master().fields.exceptionDates ?? []).toEqual([]);
   });
 
   it("brings the provider's change of the day to the owner's item and no row of the space", async () => {
     fake.putEvent(
       "work",
       remoteEvent(
-        "weekly-13",
+        "weekly@2027-01-13T08:00",
         { name: "Moved day", date: "2027-01-13", timeFrom: "09:00", recurrenceId: "2027-01-13T08:00" },
         { seriesRemoteId: "weekly", icalUid: "weekly@provider.example" },
       ),
@@ -242,5 +273,171 @@ describe("a day of a bound series that is in another project", () => {
 
     expect((await propertiesOf(owner.tenantId, series))?.exceptionDates ?? []).toEqual([]);
     expect((await propertiesOf(owner.tenantId, day))?.seriesId).toBe(series);
+  });
+});
+
+describe("a day of a series somebody else organizes that is in another project", () => {
+  it("is deleted nowhere and written nowhere, through the move, a sync and the return", async () => {
+    const fake = provider();
+    const owner = await newShareOwner(admin, pool);
+    const weekly = {
+      name: "Boss weekly",
+      date: "2027-01-06",
+      timeFrom: "08:00",
+      recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+    };
+    fake.putEvent("work", remoteEvent("bossly", weekly, { organizer: BOSS, attendees: [ME] }));
+    const accountId = await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const [shared, other] = [(await owner.world.newChain(1))[0]!, (await owner.world.newChain(1))[0]!];
+    const series = await syncedEventId(admin, owner.tenantId, "bossly");
+    await owner.world.link("events", "project", series, shared);
+    const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-13", owner.userId));
+    await admin.query(
+      "DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+      [owner.tenantId, day, shared],
+    );
+    await owner.world.link("events", "project", day, other);
+
+    const spaceId = (await moveAfterTwoFailures(owner, shared)).spaceTenantId;
+    await runQueuedPairingJobs(admin, pool, spaceId);
+    await runQueuedBoundEventPushes(admin, pool, spaceId, fake.registry());
+    await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+    await bringBack(owner, shared);
+    await runAccountSyncPass(pool, owner.tenantId, accountId, fake);
+
+    expect(writesOf(fake)).toEqual([]);
+    expect((await propertiesOf(owner.tenantId, day))?.seriesId).toBe(series);
+  });
+});
+
+describe("a moved meeting somebody else organizes", () => {
+  it("takes the owner's answer, and only the answer reaches their provider", async () => {
+    const fake = provider();
+    const owner = await newShareOwner(admin, pool);
+    const invited = { ...ME, status: "needsAction" };
+    fake.putEvent(
+      "work",
+      remoteEvent(
+        "asked",
+        { name: "Asked", date: "2027-01-07", timeFrom: "10:00" },
+        { organizer: BOSS, attendees: [invited] },
+      ),
+    );
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const meeting = await syncedEventId(admin, owner.tenantId, "asked");
+    await owner.world.link("events", "project", meeting, projectId);
+    const spaceId = (await moveAfterTwoFailures(owner, projectId)).spaceTenantId;
+    await runQueuedPairingJobs(admin, pool, spaceId);
+
+    const answer = await runInSpace(spaceId, { userId: owner.userId, role: "owner" }, () =>
+      createRespondToEventAttendanceRouteHandler(pool)({
+        params: { id: meeting },
+        body: { response: "declined" },
+        identity: { user: { id: owner.userId } },
+      }),
+    );
+    expect(answer.status).toBe(202);
+    const replies = (await queuedJobs(admin)).filter((job) => job.task === CORE_TASK_NAMES.CALENDAR_BOUND_EVENT_REPLY);
+    for (const reply of replies) await runBoundEventReply(pool, reply.tenantId!, reply.payload, fake);
+
+    expect(writesOf(fake).map(({ kind }) => kind)).toEqual(["respond"]);
+  });
+});
+
+describe("the companion of a subscribed event", () => {
+  const townhall = (name: string) =>
+    [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Test//EN",
+      "BEGIN:VEVENT",
+      "UID:townhall@example.test",
+      `SUMMARY:${name}`,
+      "DTSTART:20270107T090000",
+      "DTEND:20270107T100000",
+      "END:VEVENT",
+      "END:VCALENDAR",
+      "",
+    ].join("\r\n");
+
+  let owner: ShareOwner;
+  let spaceId: string;
+  let calendarId: string;
+  let companion: string;
+
+  const databaseOf = async (tenantId: string, moduleId: string) =>
+    (await rows("SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = $2", [tenantId, moduleId]))[0]!
+      .id as string;
+
+  const importFeed = (name: string) =>
+    runInTenant(owner.tenantId, () =>
+      withTransaction(pool, (client) =>
+        importSubscribedEvents(client, { calendarItemId: calendarId, body: townhall(name) }),
+      ),
+    );
+
+  /** The names of the timeline's entries of the meeting's day. */
+  const namesIn = async (scope: "owner" | "space") => {
+    const read = () =>
+      withTransaction(pool, (client) =>
+        readCalendarTimeline(client, { from: "2027-01-07", to: "2027-01-07", shape: "full" }),
+      );
+    const timeline =
+      scope === "owner"
+        ? await runInTenant(owner.tenantId, read)
+        : await runInSpace(spaceId, { userId: owner.userId, role: "editor" }, read);
+    return timeline.items.flatMap((item) => ("title" in item && item.title.startsWith("Townhall") ? [item.title] : []));
+  };
+
+  beforeAll(async () => {
+    owner = await newShareOwner(admin, pool);
+    const calendars = await databaseOf(owner.tenantId, CALENDARS_MODULE_ID);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    calendarId = (
+      await runInTenant(owner.tenantId, () =>
+        withTransaction(pool, (client) =>
+          createItemWithClient(
+            client,
+            { databaseId: calendars, properties: { name: "Feed", color: "#8E8E93", kind: "subscription" } },
+            { allowedSystemKeys: ["kind"], systemOwnerProcess: CALENDAR_MODULE_ID },
+          ),
+        ),
+      )
+    ).id;
+    await importFeed("Townhall");
+    const feedRow = (
+      await rows("SELECT id FROM items WHERE tenant_id = $1 AND database_id = $2", [
+        owner.tenantId,
+        await databaseOf(owner.tenantId, SUBSCRIBED_EVENTS_MODULE_ID),
+      ])
+    )[0]!.id as string;
+    companion = (
+      await runInTenant(owner.tenantId, () =>
+        withTransaction(pool, (client) =>
+          ensureEventPage(client, feedRow, {
+            writer: USER,
+            actingUserId: owner.userId,
+            humanWriterUserId: owner.userId,
+          }),
+        ),
+      )
+    ).eventId;
+    await owner.world.link("events", "project", companion, projectId);
+    spaceId = (await moveAfterTwoFailures(owner, projectId)).spaceTenantId;
+  });
+
+  // The owner's timeline is their own tenant's entries together with the space's.
+  it("is once in its owner's timeline and once in the others'", async () => {
+    expect(await namesIn("owner")).toEqual([]);
+    expect(await namesIn("space")).toEqual(["Townhall"]);
+  });
+
+  it("follows a change of the feed", async () => {
+    await importFeed("Townhall moved");
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+
+    expect(await namesIn("owner")).toEqual([]);
+    expect(await namesIn("space")).toEqual(["Townhall moved"]);
   });
 });

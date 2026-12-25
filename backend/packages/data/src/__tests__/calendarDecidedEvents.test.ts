@@ -174,7 +174,10 @@ describe("a meeting somebody else organizes", () => {
 
   it("follows the organizer once and is marked cancelled with its page kept", async () => {
     const { world, eventId } = await foreignMeeting();
-    world.a.fake.putEvent("work", meeting({ etag: '"meeting-3"', sequence: 4, organizer: boss, attendees: [ME] }, { timeFrom: "15:00" }));
+    world.a.fake.putEvent(
+      "work",
+      meeting({ etag: '"meeting-3"', sequence: 4, organizer: boss, attendees: [ME] }, { timeFrom: "15:00" }),
+    );
     await kit.settle(world, [world.a]);
     expect((await kit.stored(eventId)).properties.timeFrom).toBe("15:00");
 
