@@ -150,7 +150,11 @@ internal object QueuedAnswers {
         return ApiResponse.Success(CREATED_STATUS, item.toString())
     }
 
-    /** The kept item with the change in the [field] of the request's body (`properties`, or the `values` of a member). */
+    /**
+     * The kept item with the change in the [field] of the request's body (`properties`, or the `values` of a member). Its
+     * version is [queuedAt]; in a space it is the kept item's, as a table names the version of its row in the next
+     * change of it, which tells what the person saw ([SeenValues]).
+     */
     private fun patched(
         request: ApiRequest,
         queuedAt: String,
@@ -161,9 +165,10 @@ internal object QueuedAnswers {
         val change = body(request)[field] as? JsonObject ?: JsonObject(emptyMap())
         val before = kept[id]
         val properties = JsonObject((before?.get("properties") as? JsonObject).orEmpty() + change)
+        val version = before?.get("version")?.takeIf { request.space != null } ?: JsonPrimitive(queuedAt)
         val item = JsonObject(
             (before ?: JsonObject(mapOf("id" to JsonPrimitive(id), "databaseId" to JsonPrimitive("")))) +
-                mapOf("properties" to properties, "version" to JsonPrimitive(queuedAt)),
+                mapOf("properties" to properties, "version" to version),
         )
         return ApiResponse.Success(OK_STATUS, item.toString())
     }
@@ -224,19 +229,21 @@ internal fun JsonObject.titleOf(): String? {
     return text(this["title"]) ?: text(properties?.get("name")) ?: text(properties?.get("title"))
 }
 
+/** The first JSON object in [this] tree, depth first, that [wanted] accepts. */
+internal fun JsonElement.firstObject(wanted: (JsonObject) -> Boolean): JsonObject? = when (this) {
+    is JsonObject -> if (wanted(this)) this else values.firstNotNullOfOrNull { it.firstObject(wanted) }
+    is JsonArray -> firstNotNullOfOrNull { it.firstObject(wanted) }
+    else -> null
+}
+
 /**
  * The first JSON object in [this] tree, depth first, whose `id` is [id] and that has `properties`: an item as the
  * answers of the offline set carry it. With [whole], only one that also names its `databaseId`, as the item answers
  * carry it and the target of a relation does not.
  */
-internal fun JsonElement.itemWithId(id: String, whole: Boolean = false): JsonObject? = when (this) {
-    is JsonObject -> {
-        val named = (this["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content == id
-        val item = named && this["properties"] is JsonObject && (!whole || this["databaseId"] is JsonPrimitive)
-        if (item) this else values.firstNotNullOfOrNull { it.itemWithId(id, whole) }
-    }
-    is JsonArray -> firstNotNullOfOrNull { it.itemWithId(id, whole) }
-    else -> null
+internal fun JsonElement.itemWithId(id: String, whole: Boolean = false): JsonObject? = firstObject { node ->
+    val named = (node["id"] as? JsonPrimitive)?.takeIf { it.isString }?.content == id
+    named && node["properties"] is JsonObject && (!whole || node["databaseId"] is JsonPrimitive)
 }
 
 private fun JsonObject?.orEmpty(): Map<String, JsonElement> = this ?: emptyMap()

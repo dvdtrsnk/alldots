@@ -193,7 +193,7 @@ extension SharedDetailsMappingTests {
             allDay: allDay,
             lengthMinutes: lengthMinutes.map { KotlinInt(int: $0) },
             repeat: repeats,
-            repeatRule: nil, seriesEnd: seriesEnd, canSkipOccurrence: false,
+            repeatRule: nil, repeatRevision: 3, seriesEnd: seriesEnd, canSkipOccurrence: false,
             project: project,
             people: people,
             files: files,

@@ -106,6 +106,9 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     val taskQueries = mutableListOf<Pair<TaskScope, String?>>()
     val created = mutableListOf<NewTask>()
     val updates = mutableListOf<Pair<WorkItem, ItemChange>>()
+
+    /** What each update, also of the later occurrences, was said to be made over; `null` for what its item holds. */
+    val updatedOver = mutableListOf<ItemChange?>()
     val deleted = mutableListOf<String>()
     val restored = mutableListOf<String>()
     var onRestore: suspend (String) -> RepositoryResult<Unit> = { RepositoryResult.Content(Unit) }
@@ -221,7 +224,12 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
     val itemRepository = object : ItemRepository {
         override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = onLoad(kind, id)
 
-        override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+        override suspend fun update(
+            item: WorkItem,
+            change: ItemChange,
+            over: ItemChange?,
+        ): RepositoryResult<WorkItem> {
+            updatedOver += over
             updates += item to change
             return onUpdate(item, change)
         }
@@ -241,7 +249,12 @@ class FakeWork(val calendarChanges: CalendarChanges = CalendarChanges()) {
             return onDeleteFollowing(item)
         }
 
-        override suspend fun updateFollowing(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+        override suspend fun updateFollowing(
+            item: WorkItem,
+            change: ItemChange,
+            over: ItemChange?,
+        ): RepositoryResult<WorkItem> {
+            updatedOver += over
             updatesFollowing += item to change
             return onUpdateFollowing(item, change)
         }

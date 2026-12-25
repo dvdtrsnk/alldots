@@ -155,7 +155,8 @@ internal class CollectionSectionMoves(
         moved: CollectionItem,
         value: FieldValue?,
     ) {
-        val saved = answer { writes.update(database, item.id, item.version, mapOf(property.key to value)) }
+        val shown = mapOf(property.key to item.values[property.key]).takeIf { writing.showsAnswer(item) }
+        val saved = answer { writes.update(database, item.id, item.version, mapOf(property.key to value), shown) }
         currentCoroutineContext().ensureActive()
         when (saved) {
             is Answer.Done -> {
@@ -166,7 +167,9 @@ internal class CollectionSectionMoves(
                     mapOf(property.key to value),
                 )
                 // The answer of a write that waits in the queue may hold the change alone.
-                replace(item.id) { saved.value.copy(values = moved.values + saved.value.values) }
+                val next = saved.value.copy(values = moved.values + saved.value.values)
+                writing.answered(next)
+                replace(item.id) { next }
             }
             is Answer.Rejected -> {
                 putBack(item, moved)

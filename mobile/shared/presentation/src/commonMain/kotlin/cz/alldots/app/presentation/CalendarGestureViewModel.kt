@@ -118,18 +118,20 @@ abstract class CalendarGestureViewModel internal constructor(
         }
         val (itemId, hostId) = target
         val following = scope == CalendarChangeScope.FUTURE_EVENTS
+        val from = scheduleShown(itemId)
         // A drop that moves the item itself leaves it held where it landed, as the system Calendar does, and still
         // held at its old place when the write is refused; one that puts a task into an event, or that answered which
         // occurrences it is for, lets go of it.
         val stillHeld = itemId.takeIf { hostId == null && action is CalendarAction.Gesture.EndDrag }
         update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = stillHeld, askingScope = null) }
-        queued(itemId, hostId, CalendarPlacing(itemId, schedule, following).takeIf { hostId == null }) { item, host ->
+        val placing = CalendarPlacing(itemId, schedule, following, from).takeIf { hostId == null }
+        queued(itemId, hostId, placing) { item, host ->
             when {
                 host != null -> edit.putTaskInEvent(item, host)
-                following -> edit.rescheduleFollowing(item, schedule).map { series ->
+                following -> edit.rescheduleFollowing(item, schedule, movedFrom(item, from)).map { series ->
                     writesShown.moved(item, series, schedule.date)
                 }
-                else -> edit.reschedule(item, schedule).then { undo?.rescheduled(item, schedule) }
+                else -> move(item, schedule, from)
             }
         }
     }
@@ -140,8 +142,8 @@ abstract class CalendarGestureViewModel internal constructor(
      * is left alone. A refused write is made once more after the window is read again.
      *
      * The move or the delete [placing] the write makes is drawn at once when the item is one of the window, and the
-     * drag that moved it ends; it goes back when the write does not happen. Any other write keeps the drag's preview until the window
-     * read after it is shown.
+     * drag that moved it ends; it goes back when the write does not happen. Any other write keeps the drag's preview
+     * until the window read after it is shown.
      */
     internal fun queued(
         itemId: String,
@@ -247,6 +249,25 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 }
+
+/** Where the calendar shows the item [itemId] now, the moves not read back yet included. */
+internal fun CalendarGestureViewModel.scheduleShown(itemId: String): CalendarSchedule? =
+    writesShown.scheduleOf(itemId) ?: entryOf(itemId)?.schedule
+
+/** Gives [item] the [schedule] the person moved it to from [from], where it was shown to them. */
+internal suspend fun CalendarGestureViewModel.move(
+    item: CalendarEntry,
+    schedule: CalendarSchedule,
+    from: CalendarSchedule?,
+): RepositoryResult<Unit> =
+    edit.reschedule(item, schedule, movedFrom(item, from)).then { undo?.rescheduled(item, schedule) }
+
+/**
+ * [from], where [item] was shown when the person moved it, when it was read somewhere else since; `null` when it is still
+ * there. A place it was only shown at, by a move that was not made, stands for the one before that move.
+ */
+private fun CalendarGestureViewModel.movedFrom(item: CalendarEntry, from: CalendarSchedule?): CalendarSchedule? =
+    from?.takeIf { it != item.schedule }?.let { writesShown.before(item.id, it) }?.takeIf { it != item.schedule }
 
 /** The state showing the [days] a move drawn ahead of the server left, which end its drag; itself without them. */
 private fun CalendarState.movedTo(days: List<CalendarDayState>?): CalendarState =

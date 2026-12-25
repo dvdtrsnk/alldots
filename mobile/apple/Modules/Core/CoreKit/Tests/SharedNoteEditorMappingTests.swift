@@ -15,11 +15,25 @@ final class SharedNoteEditorMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testATitleTypedOverAnotherOneNamesTheOneTheTypingBeganWith() throws {
+        for shown in [nil, "Plan"] {
+            let action = SharedNoteEditorScreenModel.action(.setTitle("Mine", shown: shown))
+            let rename = try XCTUnwrap(action as? SharedSDK.NoteEditorActionSetTitle)
+            XCTAssertEqual(rename.title, "Mine")
+            XCTAssertEqual(rename.shown, shown)
+        }
+    }
+
+    @MainActor
     func testTheEffectsMapToTheirSwiftCounterparts() {
         XCTAssertEqual(SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectClose.shared), .close)
         XCTAssertEqual(
-            SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectTextChanged(markdown: "Note")),
+            SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectTextChanged(markdown: "Note", shown: nil)),
             .textChanged("Note")
+        )
+        XCTAssertEqual(
+            SharedNoteEditorScreenModel.effect(SharedSDK.NoteEditorEffectTextChanged(markdown: "Note", shown: "Old")),
+            .textChanged("Note", shown: "Old")
         )
         XCTAssertEqual(
             SharedNoteEditorScreenModel.effect(

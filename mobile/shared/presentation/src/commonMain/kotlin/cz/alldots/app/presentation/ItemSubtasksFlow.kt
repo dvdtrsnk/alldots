@@ -13,6 +13,7 @@ import cz.alldots.app.domain.TaskRepository
 import cz.alldots.app.domain.TaskScope
 import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.singleLineTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -62,6 +63,9 @@ internal class ItemSubtasksFlow(
     private var pendingWrites = 0
     private val writes = Mutex()
     private val written = WrittenTasks()
+
+    /** What the ticks left that were answered while later ones waited. */
+    private val answered = AnsweredWrites()
 
     /** Whether a tick or a new subtask is being written. */
     val saving: Boolean get() = pendingWrites > 0
@@ -113,6 +117,7 @@ internal class ItemSubtasksFlow(
             ensureActive()
             if (result !is Answer.Done || pendingWrites > 0) return@launch
             below = result.value.map(written::notOlderThan).below(parent)
+            answered.clear()
             changed()
         }
     }
@@ -127,13 +132,15 @@ internal class ItemSubtasksFlow(
             {
                 // The write before this one may have left another version.
                 named = before.copy(version = below.named(id)?.version ?: before.version)
-                dependencies.undo.items.update(named, change)
+                dependencies.undo.items.update(named, change, answered.over(id, change, before.holding(change)))
             },
             refused = { show(before) },
         ) { saved ->
             written.record(id, named.version, saved)
+            answered.record(id, change, saved)
             // A tick that waits for this one keeps showing itself, on the version this one left.
             val latest = below.named(id)?.takeIf { pendingWrites > 0 }
+            if (latest == null) answered.taken(id)
             show(latest?.copy(version = saved.version) ?: saved)
             dependencies.undo.edited(before, saved, change)
         }

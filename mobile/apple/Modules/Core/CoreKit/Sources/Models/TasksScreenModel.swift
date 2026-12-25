@@ -328,8 +328,9 @@ public enum TasksAction: Equatable, Sendable {
     case delete(taskId: String)
     /// Moves the tasks, each with every task below it, to the trash as one gesture, which one undo takes back.
     case deleteAll(taskIds: [String])
-    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back.
-    indirect case batch([TasksAction])
+    /// The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. `shown`
+    /// is what the card showed of its task when it was opened, passed when the list shows the task otherwise by now.
+    indirect case batch([TasksAction], shown: ShownTask? = nil)
     /// Makes the task a subtask of the task shown above it on its level.
     case indent(taskId: String)
     /// Moves a subtask one level up.

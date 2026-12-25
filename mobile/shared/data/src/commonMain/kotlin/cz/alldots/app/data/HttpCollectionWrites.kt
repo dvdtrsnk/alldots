@@ -13,6 +13,7 @@ import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
@@ -62,30 +63,39 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         itemId: String,
         version: String,
         changes: Map<String, FieldValue?>,
+        over: Map<String, FieldValue?>?,
     ): RepositoryResult<CollectionItem> {
-        val encoded = JsonObject(
-            changes.mapValues { (key, value) -> encodeValue(database.property(key)?.kind ?: PropertyKind.TEXT, value) },
-        )
+        val encoded = database.encoded(changes)
+        val shown = over?.let { ShownValues(over = database.encoded(it)) }
         // In a space the member's own values go to the personal route, after the rest.
         val own = if (api.spaceId == null) emptySet() else changes.keys.filterTo(mutableSetOf()) {
             database.property(it)?.personal == true
         }
         val shared = JsonObject(encoded - own)
         val response = when {
-            own.isEmpty() -> patch(itemId, version, shared)
+            own.isEmpty() -> patch(itemId, version, shared, shown)
             shared.isEmpty() -> sendPersonal(itemId, JsonObject(encoded))
-            else -> patch(itemId, version, shared).takeIf { it is ApiResponse.Failure }
+            else -> patch(itemId, version, shared, shown).takeIf { it is ApiResponse.Failure }
                 ?: sendPersonal(itemId, JsonObject(encoded - shared.keys))
         }
         return decodeItem(response, database)
     }
 
-    private suspend fun patch(itemId: String, version: String, properties: JsonObject): ApiResponse {
+    private fun CollectionDatabase.encoded(values: Map<String, FieldValue?>) = JsonObject(
+        values.mapValues { (key, value) -> encodeValue(property(key)?.kind ?: PropertyKind.TEXT, value) },
+    )
+
+    private suspend fun patch(
+        itemId: String,
+        version: String,
+        properties: JsonObject,
+        shown: ShownValues?,
+    ): ApiResponse {
         val body = buildJsonObject {
             put("ifVersion", version)
             put("properties", properties)
         }
-        return api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString())
+        return api.send(HttpMethod.Patch, itemPath(itemId), body = body.toString(), shown = shown)
     }
 
     private suspend fun sendPersonal(itemId: String, values: JsonObject): ApiResponse {
@@ -93,16 +103,29 @@ class HttpCollectionWrites(private val api: AuthenticatedApi, private val reads:
         return api.send(HttpMethod.Put, "${itemPath(itemId)}/personal", body = body.toString())
     }
 
-    override suspend fun setRelation(itemId: String, propertyKey: String, targetId: String?): RepositoryResult<Unit> =
-        sendRelation(itemId, propertyKey, targetId).ignoreBody()
+    override suspend fun setRelation(
+        itemId: String,
+        propertyKey: String,
+        targetId: String?,
+        over: ShownTarget?,
+    ): RepositoryResult<Unit> = sendRelation(itemId, propertyKey, targetId, over).ignoreBody()
 
-    override suspend fun moveProject(projectId: String, parentId: String?): RepositoryResult<ProjectMoveOutcome> =
-        sendRelation(projectId, PROJECT_PARENT_KEY, parentId).projectMoveOutcome()
+    override suspend fun moveProject(
+        projectId: String,
+        parentId: String?,
+        over: ShownTarget?,
+    ): RepositoryResult<ProjectMoveOutcome> =
+        sendRelation(projectId, PROJECT_PARENT_KEY, parentId, over).projectMoveOutcome()
 
-    private suspend fun sendRelation(itemId: String, propertyKey: String, targetId: String?): ApiResponse {
+    private suspend fun sendRelation(
+        itemId: String,
+        propertyKey: String,
+        targetId: String?,
+        over: ShownTarget?,
+    ): ApiResponse {
         val body = buildJsonObject { put("targetItemId", targetId?.let(::JsonPrimitive) ?: JsonNull) }
         val path = "${itemPath(itemId)}/relations/${propertyKey.encodeURLPathPart()}"
-        return api.send(HttpMethod.Put, path, body = body.toString())
+        return api.send(HttpMethod.Put, path, body = body.toString(), shown = over?.of(propertyKey))
     }
 
     override suspend fun link(itemId: String, propertyKey: String, targetId: String): RepositoryResult<Unit> =

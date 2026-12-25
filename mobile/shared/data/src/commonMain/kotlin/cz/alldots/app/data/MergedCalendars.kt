@@ -69,11 +69,11 @@ private val byTime = compareBy<CalendarEntry>({ it.date }, { it.timeFrom != null
  * named in [CalendarWindow.unavailableSpaces], while a failed personal read fails the window. A write goes to the
  * tenant of the entry it is for; a new item is created in the tenant its draft names.
  *
- * Every schedule it takes and answers is on the person's clock: a space's are converted from the zone its timeline names
- * to the personal timeline's and back in a write of a schedule, which uses the zones of the last window read or, before one was
- * read, those of [zones]. A space that [zones] show to be in another zone is asked for a day more on each side; without
- * the person's zone there the request stays as it is. A space whose timeline names a zone the device does not know is
- * left out as unavailable and takes no write of a schedule.
+ * Every schedule it takes and answers is on the person's clock: a space's are converted from the zone its timeline
+ * names to the personal timeline's and back in a write of a schedule, which uses the zones of the last window read or,
+ * before one was read, those of [zones]. A space that [zones] show to be in another zone is asked for a day more on
+ * each side; without the person's zone there the request stays as it is. A space whose timeline names a zone the device
+ * does not know is left out as unavailable and takes no write of a schedule.
  */
 class MergedCalendarRepository(
     private val personal: CalendarRepository,
@@ -151,8 +151,13 @@ class MergedCalendarRepository(
         }
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        scheduling(entry.tenant) { clock -> reschedule(clock.stored(entry), clock.stored(schedule, entry)) }
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> = scheduling(entry.tenant) { clock ->
+        reschedule(clock.stored(entry), clock.stored(schedule, entry), over?.let { clock.stored(it, entry) })
+    }
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> =
         writer(entry).setTaskDone(entry, done)
@@ -182,8 +187,9 @@ class MergedCalendarRepository(
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> = scheduling(entry.tenant) { clock ->
-        rescheduleFollowing(clock.stored(entry), clock.stored(schedule, entry))
+        rescheduleFollowing(clock.stored(entry), clock.stored(schedule, entry), over?.let { clock.stored(it, entry) })
     }
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =

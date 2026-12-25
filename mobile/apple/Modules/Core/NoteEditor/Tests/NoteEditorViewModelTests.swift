@@ -49,7 +49,7 @@ final class NoteEditorViewModelTests: XCTestCase {
             variant: .full,
             model: model,
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
         let observing = Task { await viewModel.observe() }
         defer { observing.cancel() }
@@ -72,7 +72,7 @@ final class NoteEditorViewModelTests: XCTestCase {
             variant: .full,
             model: model,
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
         viewModel.edit(.delete(blockIds: ["a"]))
         viewModel.endEditing()
@@ -96,7 +96,7 @@ final class NoteEditorViewModelTests: XCTestCase {
             variant: .full,
             model: model,
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
         var editedWhenAnnounced: [String?] = []
         viewModel.willMoveEditing = { editedWhenAnnounced.append(viewModel.editingBlockId) }
@@ -123,7 +123,7 @@ final class NoteEditorViewModelTests: XCTestCase {
             variant: .full,
             model: model,
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
         viewModel.beginEditing("a", at: 0)
         XCTAssertFalse(viewModel.isClosing, "An effect nobody observed yet closes nothing")
@@ -144,7 +144,7 @@ final class NoteEditorViewModelTests: XCTestCase {
             variant: .full,
             model: model,
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
         XCTAssertEqual(viewModel.state.blocks.count, 1)
         // The shared ViewModel finished while the page was covered and nobody observed it.
@@ -169,7 +169,7 @@ final class NoteEditorViewModelTests: XCTestCase {
             variant: .full,
             model: model,
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in },
+            onTextChanged: { _, _ in },
             isEditable: isEditable
         )
         return (viewModel, model)
@@ -238,7 +238,7 @@ final class NoteEditorViewModelTests: XCTestCase {
                     variant: variant,
                     model: model,
                     router: NoSubpagesRouter(),
-                    onTextChanged: { _ in }
+                    onTextChanged: { _, _ in }
                 )
                 viewModel.beginEditing("a", at: 0)
                 let observing = Task { await viewModel.observe() }
@@ -262,17 +262,20 @@ final class NoteEditorViewModelTests: XCTestCase {
         for readOnly in [true, false] {
             var state = NoteEditorState(phase: .content, blocks: [NoteEditorBlock(id: "a", type: .text)], maxIndent: 5)
             state.readOnly = readOnly
-            let model = ScriptedNoteEditorScreenModel(state: state, effects: [.pendingMark(.bold), .textChanged("x")])
-            var written: [String] = []
+            let model = ScriptedNoteEditorScreenModel(
+                state: state,
+                effects: [.pendingMark(.bold), .textChanged("x"), .textChanged("y", shown: "old")]
+            )
+            var written: [[String?]] = []
             let viewModel = NoteEditorViewModel(
                 variant: .light,
                 model: model,
                 router: NoSubpagesRouter(),
-                onTextChanged: { written.append($0) }
+                onTextChanged: { written.append([$0, $1]) }
             )
             let observing = Task { await viewModel.observe() }
             defer { observing.cancel() }
-            try await eventually { written == ["x"] }
+            try await eventually { written == [["x", nil], ["y", "old"]] }
 
             XCTAssertEqual(viewModel.pendingMark == nil, readOnly)
         }

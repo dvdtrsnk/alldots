@@ -88,8 +88,11 @@ class HttpCalendarRepository(
         }
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        patch(entry, schedule.toProperties(entry.kind))
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> = patch(entry, schedule.toProperties(entry.kind), over?.toProperties(entry.kind))
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
         val status = if (done) CalendarEntry.STATUS_DONE else CalendarEntry.STATUS_OPEN
@@ -212,10 +215,15 @@ class HttpCalendarRepository(
      * starting on [schedule]'s day, and then gives that series [schedule]'s times, against the version the split
      * answered. A split of the first occurrence answers the series itself, which then moves as a whole. Answers the
      * series the split answered.
+     *
+     * In a space the person saw the schedule of the entry, or [over], which they moved it from. An occurrence stored on
+     * its own may have a schedule of its own, so what the device last knew of the series stands in its place, taken
+     * before the split; only with nothing kept of the series it is the entry's.
      */
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         val series = entry.seriesId
         val occurrence = entry.occurrenceDate
@@ -226,16 +234,19 @@ class HttpCalendarRepository(
             put("from", JsonPrimitive(occurrence.toString()))
             put("to", JsonPrimitive(schedule.date.toString()))
         }
+        val known = if (entry.isVirtualOccurrence) null else api.lastKnown(series)
+        val shown = known ?: (over ?: entry.schedule).toProperties(CalendarEntryKind.EVENT)
         val split = api.send(HttpMethod.Post, "/api/events/series/$series/split", body = body.toString())
             .decode<CalendarStoredItem>()
         return when (split) {
             is RepositoryResult.Failure -> split
             is RepositoryResult.Content -> {
-                val patch = ApiJson.encodeToString(
-                    CalendarPatchRequest(schedule.toProperties(CalendarEntryKind.EVENT), split.value.version),
-                )
-                api.send(HttpMethod.Patch, "/api/items/${split.value.id}", body = patch).ignoreBody().alsoChanged()
-                    .map { split.value.id }
+                val properties = schedule.toProperties(CalendarEntryKind.EVENT)
+                val patch = ApiJson.encodeToString(CalendarPatchRequest(properties, split.value.version))
+                val first = if (known != null) split.value.properties else properties
+                val seen = ShownValues(over = shown.movedTo(first, properties.keys))
+                api.send(HttpMethod.Patch, "/api/items/${split.value.id}", body = patch, shown = seen)
+                    .ignoreBody().alsoChanged().map { split.value.id }
             }
         }
     }
@@ -297,16 +308,23 @@ class HttpCalendarRepository(
     }
 
     /**
-     * Patches the stored item of [entry] with [properties], against the version the timeline gave; an entry that
-     * came without a version (a task listed inside an event) is patched without the check.
+     * Patches the stored item of [entry] with [properties], against the version the timeline gave; the server refuses
+     * the change of an entry that came without a version (a task listed inside an event). [over] holds what the person
+     * saw where the change writes, when the kept answers do not tell.
      */
-    private suspend fun patch(entry: CalendarEntry, properties: JsonObject): RepositoryResult<Unit> =
+    private suspend fun patch(
+        entry: CalendarEntry,
+        properties: JsonObject,
+        over: JsonObject? = null,
+    ): RepositoryResult<Unit> =
         when (val item = stored(entry)) {
             is RepositoryResult.Failure -> item
             is RepositoryResult.Content -> {
                 val version = item.value.version.takeIf { it.isNotEmpty() }
                 val body = ApiJson.encodeToString(CalendarPatchRequest(properties, version))
-                api.send(HttpMethod.Patch, "/api/items/${item.value.id}", body = body).ignoreBody().alsoChanged()
+                val shown = over?.let { ShownValues(over = it) }
+                api.send(HttpMethod.Patch, "/api/items/${item.value.id}", body = body, shown = shown)
+                    .ignoreBody().alsoChanged()
             }
         }
 

@@ -13,6 +13,7 @@ import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonObject
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -211,9 +212,11 @@ class AuthenticatedApi(
      * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
      * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
      * confirms an Inbox card into a space or takes that back, deletes something with a credential, starts or ends the
-     * sharing of a project, answers an invitation, or decides an approval request whose outcome is then followed. It is never queued and goes
-     * out only after every change that waits on the device ([OfflineLayer.sendLast]); with [afterSpaceTexts] the note
-     * texts of the spaces are among them, for a write after which the device loses a space.
+     * sharing of a project, answers an invitation, or decides an approval request whose outcome is then followed. It is
+     * never queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]); with
+     * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
+     * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;
+     * it is not sent.
      */
     suspend fun send(
         method: HttpMethod,
@@ -225,11 +228,12 @@ class AuthenticatedApi(
         requestTimeoutMillis: Long? = null,
         goesLast: Boolean = false,
         afterSpaceTexts: Boolean = false,
+        shown: ShownValues? = null,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val request = ApiRequest(
-            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId,
+            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown,
         )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline
@@ -248,6 +252,20 @@ class AuthenticatedApi(
             if (announces(method, path)) changes.announce()
         }
         return response
+    }
+
+    /**
+     * The properties of the item [itemId] of a space as the device last knew them: those of the newest kept answer,
+     * with what the person's own changes acknowledged since wrote. The changes that wait are sent first, no longer than
+     * for any read that follows writes. `null` in the personal tenant and when nothing of the item is kept.
+     */
+    internal suspend fun lastKnown(itemId: String): JsonObject? {
+        val space = spaceId
+        val layer = offline
+        val account = storage.load()?.let(::accountKey)
+        if (space == null || layer == null || account == null) return null
+        layer.writes.drained()
+        return layer.store.queue.lastKnown(account, itemId, space)
     }
 
     /**

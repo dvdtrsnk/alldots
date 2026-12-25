@@ -41,7 +41,7 @@ private struct InboxPageEditor: View {
             showsHandles: false,
             focus: note,
             text: field.text
-        ) { desk.write(note: $0, in: field, of: cardId) }
+        ) { text, _ in desk.write(note: text, in: field, of: cardId) }
             .inboxWriting()
     }
 }

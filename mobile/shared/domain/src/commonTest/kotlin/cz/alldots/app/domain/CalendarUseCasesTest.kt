@@ -51,6 +51,9 @@ internal class RecordingCalendarRepository(
     private val createAnswer: RepositoryResult<String> = RepositoryResult.Content("new"),
 ) : CalendarRepository {
     val calls = mutableListOf<String>()
+
+    /** Where each move was said to be made from, `null` for where its entry is. */
+    val movedOver = mutableListOf<CalendarSchedule?>()
     var lastRange: Pair<CalendarDay, CalendarDay>? = null
 
     /** The event a task cannot be put into, as the server would refuse it. */
@@ -68,8 +71,13 @@ internal class RecordingCalendarRepository(
         return window?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         calls += "reschedule ${entry.id}"
+        movedOver += over
         return RepositoryResult.Content(Unit)
     }
 
@@ -127,8 +135,10 @@ internal class RecordingCalendarRepository(
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         calls += "reschedule following ${entry.id} ${schedule.date} ${schedule.timeFrom}"
+        movedOver += over
         return RepositoryResult.Content("split")
     }
 
@@ -522,6 +532,19 @@ class CalendarUseCasesTest {
                 "reschedule following ${case.entry.id} ${moved.date} ${moved.timeFrom}",
             )
             assertEquals(if (case.reaches) written else emptyList(), repository.calls, case.name)
+        }
+    }
+
+    @Test fun `a move of one entry or of the later ones too names where the person moved it from`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val edit = EditCalendarEntry(repository)
+        val occurrence = entry(id = "s@d", seriesId = "s", occurrenceDate = DAY)
+        val moved = CalendarSchedule(DAY.plusDays(1), null, ClockTime(700), ClockTime(760))
+        for (from in listOf(null, CalendarSchedule(DAY.plusDays(2), null, ClockTime(600), null))) {
+            repository.movedOver.clear()
+            edit.reschedule(occurrence, moved, from)
+            edit.rescheduleFollowing(occurrence, moved, from)
+            assertEquals(listOf(from, from), repository.movedOver)
         }
     }
 

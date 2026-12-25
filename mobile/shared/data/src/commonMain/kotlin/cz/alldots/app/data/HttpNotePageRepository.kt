@@ -122,10 +122,11 @@ class HttpNotePageRepository(
         }
     }
 
-    override suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit> =
+    override suspend fun rename(pageItemId: String, title: String, over: String?): RepositoryResult<Unit> =
         api.send(
             HttpMethod.Patch,
             "/api/items/$pageItemId/page/title",
             body = buildJsonObject { put("title", title) }.toString(),
+            shown = over?.let { ShownValues(over = buildJsonObject { put("title", it) }) },
         ).ignoreBody()
 }

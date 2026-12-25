@@ -172,17 +172,26 @@ private class ScriptedTenant(
         return window
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    val shown = mutableListOf<CalendarSchedule>()
+
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         log += "$owner reschedule ${entry.id}"
         scheduled += entry to schedule
+        over?.let { shown += it }
         return RepositoryResult.Content(Unit)
     }
 
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         scheduled += entry to schedule
+        over?.let { shown += it }
         return RepositoryResult.Content("series")
     }
 
@@ -655,6 +664,16 @@ class MergedCalendarZonesTest {
                 assertEquals(times("14:00", "15:00"), london.drafts.single().schedule)
             }
         }
+
+    @Test fun `where the person moved an entry from is given to the space in its own times`() = runTest {
+        val event = timed("event", "11:00", "12:00").copy(tenant = inLondon)
+        val target = times("15:00", "16:00")
+        calendar.reschedule(event, target, over = times("13:00", "14:00"))
+        calendar.rescheduleFollowing(event, target, over = times("00:30", day = LATER))
+        calendar.reschedule(event, target)
+        calendar.rescheduleFollowing(event, target)
+        assertEquals(listOf(times("12:00", "13:00"), times("23:30")), london.shown)
+    }
 
     @Test fun `a write whose zones are not known fails and sends nothing`() = runTest {
         val event = timed("event", "11:00").copy(tenant = inLondon)

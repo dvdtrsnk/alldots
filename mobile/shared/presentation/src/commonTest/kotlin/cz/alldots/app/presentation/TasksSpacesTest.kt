@@ -49,7 +49,7 @@ private class FakeSpaceWork {
             RepositoryResult.Failure(FailureKind.NOT_FOUND)
 
         // The repository of a space answers an item that names no space, as the HTTP one does.
-        override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> {
+        override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> {
             updates += item.id to change
             return RepositoryResult.Content(item.copy(version = "next", tenant = Tenant.Personal))
         }
