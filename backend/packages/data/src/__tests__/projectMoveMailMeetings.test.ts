@@ -1,0 +1,386 @@
+// Meetings reached by mail move into a shared project: the guests of the owner's own meeting and a meeting somebody
+// else organizes. The mail stays with the owner; only the owner's own change of the meeting mails anybody.
+import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { createInvitationReplyAction } from "../calendar/invitationReplyAction.js";
+import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { withTransaction } from "../db/pool.js";
+import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
+import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
+import { createInvitationMail, ics, type MailTenant } from "../calendar/__tests__/invitationMailFixtures.js";
+import { runQueuedPairingJobs } from "../testSupport/accountCalendarFixture.js";
+import { guestMails, inviteGuestByEmail, type Guest } from "../testSupport/eventGuestFixture.js";
+import { setupMailAttachmentWorld } from "../testSupport/mailAttachmentFixtures.js";
+import {
+  clearQueue,
+  letLeaseRunOut,
+  newShareOwner,
+  prepareShare,
+  queuedJobs,
+  runTransfer,
+  runTransferStrictly,
+  transfersOf,
+  type ShareOwner,
+} from "../testSupport/projectTransferFixtures.js";
+import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+
+type Row = Record<string, unknown>;
+
+let admin: Pool;
+let pool: Pool;
+let mails: ReturnType<typeof guestMails>;
+
+beforeAll(async () => {
+  admin = getTestPool();
+  await resetDatabase(admin);
+  pool = await createRuntimeRolePool(admin, "alldots_data");
+  mails = guestMails(admin, pool);
+});
+
+afterAll(async () => {
+  mails?.close();
+  await pool?.end();
+  await admin?.end();
+});
+
+const rows = async (sql: string, params: unknown[] = []): Promise<Row[]> => (await admin.query<Row>(sql, params)).rows;
+
+const eventsDb = async (tenantId: string): Promise<string> =>
+  (await rows("SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'events'", [tenantId]))[0]!
+    .id as string;
+
+const propertiesOf = async (tenantId: string, id: string): Promise<Row> =>
+  (await rows("SELECT properties FROM items WHERE tenant_id = $1 AND id = $2", [tenantId, id]))[0]!.properties as Row;
+
+const invitationsOnEdges = async (tenantId: string, eventId: string): Promise<Row[]> =>
+  rows(
+    `SELECT metadata -> 'invitation' AS invitation FROM item_relations
+      WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND metadata ? 'invitation'`,
+    [tenantId, eventId],
+  );
+
+/** The mails and calendar answers that wait in the queue. */
+const outbound = async (): Promise<string[]> =>
+  (await queuedJobs(admin)).map((job) => job.task).filter((task) => /Invitation|mailSend|Reply/i.test(task));
+
+async function addMember(spaceId: string): Promise<ShareOwner> {
+  const member = await newShareOwner(admin, pool);
+  await runInTenant(spaceId, () =>
+    withTransaction(pool, (client) => activateMembership(client, spaceId, member.userId, "editor")),
+  );
+  return member;
+}
+
+async function move(owner: ShareOwner, projectId: string): Promise<string> {
+  const share = await prepareShare(admin, pool, owner, projectId);
+  await runTransferStrictly(pool, share.id);
+  return share.spaceTenantId;
+}
+
+async function bringBack(owner: ShareOwner, projectId: string): Promise<void> {
+  const back = await runAsSystem("test", () =>
+    startProjectShareEnd(pool, { userId: owner.userId, projectId, trash: false }),
+  );
+  await runTransferStrictly(pool, back.id);
+}
+
+async function newMeeting(owner: ShareOwner, projectId: string, name: string) {
+  const eventId = await owner.world.newLinkedItem("events", "project", projectId, {
+    name,
+    date: "2027-01-07",
+    timeFrom: "10:00",
+  });
+  const guest = await runInTenant(owner.tenantId, () =>
+    withTransaction(pool, (client) => inviteGuestByEmail(client, eventId)),
+  );
+  return { eventId, guest };
+}
+
+type Actor = { userId: string; role: "owner" | "editor" };
+
+/** A write of a member on the space's Event, as a route makes it. */
+const inSpace = <T>(spaceId: string, actor: Actor, work: () => Promise<T>): Promise<T> =>
+  runInSpace(spaceId, actor, work);
+
+const edit = async (spaceId: string, actor: Actor, eventId: string, patch: Row) => {
+  const databaseId = await eventsDb(spaceId);
+  return inSpace(spaceId, actor, () =>
+    createChokePoint(pool).updateItem(
+      { databaseId, itemId: eventId, propertiesPatch: patch },
+      actor.userId,
+      actor.userId,
+      {
+        writerKind: "user",
+      },
+    ),
+  );
+};
+
+const trash = async (spaceId: string, actor: Actor, eventId: string) => {
+  const databaseId = await eventsDb(spaceId);
+  return inSpace(spaceId, actor, () =>
+    createChokePoint(pool).softDeleteItem(databaseId, eventId, actor.userId, { writerKind: "user" }),
+  );
+};
+
+/** The space's jobs, then the messages they queued in the owner's tenant. */
+async function deliverChanges(spaceId: string): Promise<void> {
+  await runQueuedPairingJobs(admin, pool, spaceId);
+  await mails.send();
+}
+
+describe("guests of the owner's meeting", () => {
+  let owner: ShareOwner;
+  let member: ShareOwner;
+  let projectId: string;
+  let spaceId: string;
+  let meeting: { eventId: string; guest: Guest };
+  let unsent: { eventId: string; guest: Guest };
+  const asOwner = (): Actor => ({ userId: owner.userId, role: "owner" });
+  const asMember = (): Actor => ({ userId: member.userId, role: "editor" });
+  const factsOf = async (eventId: string) =>
+    (
+      await rows(
+        "SELECT lock, attendees, invited_by FROM event_calendar_facts WHERE tenant_id = $1 AND event_id = $2",
+        [spaceId, eventId],
+      )
+    )[0];
+
+  beforeAll(async () => {
+    owner = await newShareOwner(admin, pool);
+    projectId = (await owner.world.newChain(1))[0]!;
+    meeting = await newMeeting(owner, projectId, "Review");
+    await mails.send();
+    unsent = await newMeeting(owner, projectId, "Unsent");
+    await clearQueue(admin);
+    spaceId = await move(owner, projectId);
+    member = await addMember(spaceId);
+  });
+
+  it("moves them without a mail, keeping the invitations and the mailbox with the owner", async () => {
+    expect(await outbound()).toEqual([]);
+    expect(mails.sentTo(meeting.guest)).toEqual(["REQUEST"]);
+    expect(await invitationsOnEdges(spaceId, meeting.eventId)).toEqual([]);
+    expect(await factsOf(meeting.eventId)).toMatchObject({
+      lock: "guestsInvited",
+      invited_by: owner.userId,
+      attendees: [{ email: meeting.guest.email, status: "needsAction" }],
+    });
+    expect(
+      await rows("SELECT event_id FROM shared_event_mail WHERE tenant_id = $1 ORDER BY event_id", [owner.tenantId]),
+    ).toEqual([meeting.eventId, unsent.eventId].sort().map((event_id) => ({ event_id })));
+    expect(
+      await rows(
+        "SELECT 1 FROM items WHERE tenant_id = $1 AND database_id IN (SELECT id FROM databases WHERE tenant_id = $1 AND owner_module_id = 'mailboxes')",
+        [spaceId],
+      ),
+    ).toEqual([]);
+  });
+
+  it("lets no other member change or trash it, and mails nobody", async () => {
+    await expect(edit(spaceId, asMember(), meeting.eventId, { timeFrom: "09:00" })).rejects.toMatchObject({
+      code: "calendar_event_locked",
+      details: { reason: "guestsInvited" },
+    });
+    await expect(trash(spaceId, asMember(), meeting.eventId)).rejects.toMatchObject({
+      code: "calendar_event_locked",
+    });
+    await edit(spaceId, asMember(), meeting.eventId, { type: "meeting" });
+    await deliverChanges(spaceId);
+    expect(mails.sentTo(meeting.guest)).toEqual(["REQUEST"]);
+  });
+
+  it("stores a guest's answer by mail in the space, and mails nobody", async () => {
+    const uid = (await propertiesOf(spaceId, meeting.eventId)).icalUid as string;
+    const world = await setupMailAttachmentWorld(pool, owner.tenantId);
+    const reply = ics({ method: "REPLY", uid }).replace(
+      "ATTENDEE;CN=Me;PARTSTAT=NEEDS-ACTION:mailto:me@example.test",
+      `ATTENDEE;CN=Guest;PARTSTAT=ACCEPTED:mailto:${meeting.guest.email}`,
+    );
+    const replies = createInvitationMail(pool);
+    const emailId = await replies.receive(world, "reply-1", reply, meeting.guest.email);
+    await runInTenant(owner.tenantId, () =>
+      createInvitationReplyAction(pool, { storage: replies.storage })(
+        {
+          emailsDatabaseId: world.databases.emails,
+          eventsDatabaseId: world.databases.events,
+          peopleDatabaseId: world.databases.people,
+        },
+        { heartbeatId: "test", projectItemId: "test", itemId: emailId },
+      ),
+    );
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    expect(await factsOf(meeting.eventId)).toMatchObject({
+      attendees: [{ email: meeting.guest.email, status: "accepted" }],
+    });
+    expect(await outbound()).toEqual([]);
+  });
+
+  it("mails each sent guest one update when the owner moves it, and nothing for a change of its name", async () => {
+    await edit(spaceId, asOwner(), meeting.eventId, { name: "Review renamed" });
+    await deliverChanges(spaceId);
+    expect(mails.sentTo(meeting.guest)).toEqual(["REQUEST"]);
+
+    await edit(spaceId, asOwner(), meeting.eventId, { timeFrom: "09:00" });
+    await edit(spaceId, asOwner(), unsent.eventId, { timeFrom: "09:00" });
+    await deliverChanges(spaceId);
+    expect(mails.sentTo(meeting.guest)).toEqual(["REQUEST", "REQUEST"]);
+    expect(mails.sentTo(unsent.guest)).toEqual([]);
+  });
+
+  it("mails one cancellation when the owner trashes it", async () => {
+    await trash(spaceId, asOwner(), meeting.eventId);
+    await deliverChanges(spaceId);
+    expect(mails.sentTo(meeting.guest)).toEqual(["REQUEST", "REQUEST", "CANCEL"]);
+  });
+
+  it("mails nobody when a member leaves or is removed", async () => {
+    const other = await addMember(spaceId);
+    await runAsSystem("test", () => leaveSpace(pool, spaceId, other.userId));
+    await runAsSystem("test", () =>
+      removeSpaceMember(pool, { spaceId, actorUserId: owner.userId, memberUserId: member.userId }),
+    );
+    await deliverChanges(spaceId);
+    expect(await outbound()).toEqual([]);
+    expect(mails.sentTo(meeting.guest)).toHaveLength(3);
+  });
+
+  it("brings the invitations back to the edges without a mail, and mails the next change once", async () => {
+    await bringBack(owner, projectId);
+    expect(await outbound()).toEqual([]);
+    expect(await invitationsOnEdges(owner.tenantId, unsent.eventId)).toMatchObject([
+      { invitation: { email: unsent.guest.email, status: "pending" } },
+    ]);
+    expect(await rows("SELECT 1 FROM shared_event_mail WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+  });
+});
+
+describe("a move with an invitation still on its way", () => {
+  it("waits, and moves once the message is gone", async () => {
+    const owner = await newShareOwner(admin, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    await newMeeting(owner, projectId, "Waiting");
+    const share = await prepareShare(admin, pool, owner, projectId);
+
+    await runTransfer(pool, share.id);
+    expect(await transfersOf(admin, projectId)).toMatchObject([{ state: "preparing" }]);
+
+    await mails.send();
+    await letLeaseRunOut(admin, share.id);
+    await runTransferStrictly(pool, share.id);
+    expect(await transfersOf(admin, projectId)).toMatchObject([{ state: "done" }]);
+  });
+});
+
+describe("a meeting somebody else organizes", () => {
+  let owner: ShareOwner;
+  let member: ShareOwner;
+  let ownerMail: MailTenant;
+  let memberMail: MailTenant;
+  let spaceId: string;
+  let projectId: string;
+  let eventId: string;
+  const uid = "sprint-review@example.test";
+  let invitationMail: ReturnType<typeof createInvitationMail>;
+
+  const invitationOf = async (tenantId: string): Promise<Row> =>
+    (
+      await rows(
+        `SELECT i.id, i.properties FROM items i JOIN databases d ON d.id = i.database_id
+          WHERE i.tenant_id = $1 AND d.owner_module_id = 'invitations' AND i.properties->>'uid' = $2`,
+        [tenantId, uid],
+      )
+    )[0]!;
+
+  const eventsOf = async (tenantId: string): Promise<string[]> =>
+    (
+      await rows(
+        "SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id WHERE i.tenant_id = $1 AND d.owner_module_id = 'events'",
+        [tenantId],
+      )
+    ).map((row) => row.id as string);
+
+  beforeAll(async () => {
+    owner = await newShareOwner(admin, pool);
+    projectId = (await owner.world.newChain(1))[0]!;
+    invitationMail = createInvitationMail(pool);
+    ownerMail = { userId: owner.userId, world: await setupMailAttachmentWorld(pool, owner.tenantId) };
+    const mail = invitationMail;
+    await mail.deliver(ownerMail.world, "invite-0", ics());
+    await mail.respond(ownerMail, (await invitationOf(owner.tenantId)).id as string, "accepted");
+    [eventId] = (await eventsOf(owner.tenantId)) as [string];
+    await owner.world.link("events", "project", eventId, projectId);
+    await clearQueue(admin);
+    spaceId = await move(owner, projectId);
+    member = await addMember(spaceId);
+  });
+
+  it("moves it without a mail as locked, with the owner's answer as their own", async () => {
+    expect(await outbound()).toEqual([]);
+    expect(
+      await rows("SELECT lock, meeting_uid, invited_by, attendees FROM event_calendar_facts WHERE event_id = $1", [
+        eventId,
+      ]),
+    ).toEqual([{ lock: "organizedByOthers", meeting_uid: uid, invited_by: null, attendees: [] }]);
+    expect(
+      await rows("SELECT value FROM member_property_values WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3", [
+        spaceId,
+        eventId,
+        owner.userId,
+      ]),
+    ).toContainEqual({ value: "accepted" });
+  });
+
+  it("takes the organizer's update once, and ignores one from another address", async () => {
+    const mail = invitationMail;
+    const update = ics({ sequence: 1, dtStart: "DTSTART:20261022T130000Z", dtEnd: "DTEND:20261022T140000Z" });
+    await mail.deliver(ownerMail.world, "invite-other", update, "mallory@example.test");
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    expect((await propertiesOf(spaceId, eventId)).timeFrom).toBe("13:00");
+
+    await mail.deliver(ownerMail.world, "invite-1", update);
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    expect((await propertiesOf(spaceId, eventId)).timeFrom).toBe("15:00");
+    expect(await outbound()).toEqual([]);
+  });
+
+  it("makes no second Event for a member with the same meeting, and sends their one answer", async () => {
+    memberMail = { userId: member.userId, world: await setupMailAttachmentWorld(pool, member.tenantId) };
+    const mail = invitationMail;
+    await mail.deliver(memberMail.world, "member-invite", ics({ sequence: 1 }));
+    await clearQueue(admin);
+    await mail.respond(memberMail, (await invitationOf(member.tenantId)).id as string, "declined");
+
+    expect(await eventsOf(member.tenantId)).toEqual([]);
+    const jobs = await queuedJobs(admin);
+    expect(jobs.filter(({ task }) => /InvitationReply/i.test(task))).toHaveLength(1);
+    await runQueuedPairingJobs(admin, pool, member.tenantId);
+    expect(
+      await rows("SELECT value FROM member_property_values WHERE tenant_id = $1 AND item_id = $2 AND user_id = $3", [
+        spaceId,
+        eventId,
+        member.userId,
+      ]),
+    ).toEqual([{ value: "declined" }]);
+  });
+
+  it("is marked cancelled when the organizer cancels it", async () => {
+    await clearQueue(admin);
+    const mail = invitationMail;
+    await mail.deliver(ownerMail.world, "cancel-2", ics({ method: "CANCEL", sequence: 2 }));
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    expect((await propertiesOf(spaceId, eventId)).cancelled).toBe(true);
+    expect(await outbound()).toEqual([]);
+  });
+
+  it("returns to the owner without a mail", async () => {
+    await clearQueue(admin);
+    await bringBack(owner, projectId);
+    expect(await eventsOf(owner.tenantId)).toEqual([eventId]);
+    expect(await outbound()).toEqual([]);
+    expect(await rows("SELECT 1 FROM shared_event_mail WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+  });
+});

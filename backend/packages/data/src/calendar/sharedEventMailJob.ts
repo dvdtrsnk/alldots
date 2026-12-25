@@ -13,7 +13,7 @@ import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
-import { SYSTEM_WRITER } from "../chokePoint/writerKind.js";
+import { CALENDAR_SYNC_WRITER } from "../chokePoint/writerKind.js";
 import { requireSingleRow, withTransaction, type Queryable } from "../db/pool.js";
 import { upsertMemberValue } from "../personalValues/memberPropertyValuesStore.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
@@ -176,7 +176,7 @@ async function adoptMeeting(pool: Pool, { spaceId, eventId }: Meeting): Promise<
         await updateItemWithClient(
           client,
           { databaseId: events.id, itemId: eventId, propertiesPatch: { [EVENT_CANCELLED_PROPERTY_KEY]: true } },
-          { writer: SYSTEM_WRITER, allowedSystemKeys: [EVENT_CANCELLED_PROPERTY_KEY] },
+          { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: [EVENT_CANCELLED_PROPERTY_KEY] },
         );
       }
       return null;
