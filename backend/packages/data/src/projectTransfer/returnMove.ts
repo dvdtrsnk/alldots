@@ -42,6 +42,7 @@ import {
   insertKeptMail,
   linkKeptThreads,
   planKeptMail,
+  type KeptMailPlan,
   settleOwnThreadLinks,
   withoutKeptMailEdges,
 } from "./returnMail.js";
@@ -144,9 +145,9 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await takeBackTrashedRows(client, hiddenDatabases);
 
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
-  const blobIds = await adoptBlobs(client, content.blobs, preparedBlobs);
-  const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
   const mail = await planKeptMail(client, content, ownerUserId);
+  const blobIds = await adoptBlobs(client, blobsThatArrive(content, mail), preparedBlobs);
+  const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
   const {
     originals: folded,
     addressed,
@@ -159,7 +160,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await insertItems(client, arriving, systemIds, ownerUserId);
   await repointSubpages(client, arrivingIds, folded);
   const arrives = new Set(arrivingIds);
-  await insertKeptMail(client, content.mail, mail, blobIds, await readPreparedBlobs(client, transfer.id));
+  await insertKeptMail(client, content.mail, mail, blobIds);
   await restorePreparations(client, new Map([...content.preparations].filter(([itemId]) => arrives.has(itemId))));
   await rewriteBlobReferences(
     client,
@@ -288,6 +289,16 @@ async function mapCalendarProjects(
   );
   const own = rows[0];
   if (own) for (const id of spaceProjects) ids.set(id, own.id);
+}
+
+/** The blobs of the space but those only a message names that the owner has already. */
+function blobsThatArrive(content: SpaceContent, mail: KeptMailPlan): SpaceContent["blobs"] {
+  const named = new Set(content.blobReferences.map((reference) => reference.blobId));
+  const folded = new Set<string>();
+  for (const { messageItemId, blobId } of content.mail.attachments) {
+    if (blobId !== null) (mail.folded.has(messageItemId) ? folded : named).add(blobId);
+  }
+  return content.blobs.filter((blob) => named.has(blob.id) || !folded.has(blob.id));
 }
 
 /** The content with each item naming the owner's blobs. */

@@ -18,7 +18,13 @@ import {
   receiveMail,
   type MailAccount,
 } from "../testSupport/projectMailFixtures.js";
-import { endShare, shareWithEditor, type SharedProject } from "../testSupport/projectReturnFixtures.js";
+import {
+  asEditor,
+  endShare,
+  shareWithEditor,
+  spaceWorld,
+  type SharedProject,
+} from "../testSupport/projectReturnFixtures.js";
 import {
   newShareOwner,
   letLeaseRunOut,
@@ -368,6 +374,22 @@ describe("the place of a thread without a mailbox", () => {
     expect(await stored(received.emailId)).toEqual({ trashed: false });
   });
 
+  it("stays when its local project is purged while it is in a project of a space too", async () => {
+    const local = await unplaced("Local");
+    const received = await mailboxless("<also-shared@x>", local);
+    await admin.query(
+      `INSERT INTO personal_space_links (tenant_id, database_key, relation_key, item_a_tenant_id, item_a,
+         item_b_tenant_id, item_b) VALUES ($1, 'threads', 'project', $1, $2, $3, gen_random_uuid())`,
+      [owner.tenantId, received.threadItemId, shared.spaceId],
+    );
+    const { world } = owner;
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("projects"), local));
+
+    await world.run(() => world.cp.purgeExpiredTrashSubtree(local, new Date(Date.now() + 60_000)));
+
+    expect(await stored(received.emailId)).toEqual({ trashed: false });
+  });
+
   it("is erased when its last project is purged, and not while the project is only trashed", async () => {
     const gone = await unplaced("Gone");
     const received = await mailboxless("<purged@x>", gone);
@@ -414,5 +436,30 @@ describe("a return after the owner deleted the conversation", () => {
     expect(threads).toHaveLength(1);
     expect(threads[0]).toMatchObject({ messageCount: 1, mailboxes: [] });
     expect(threads[0]!.threadId).not.toBe(received.threadId);
+  });
+});
+
+describe("a project of a space that holds kept mail", () => {
+  it("can be purged, and the mail of the space stays", async () => {
+    const { world } = owner;
+    const root = await world.run(
+      async () =>
+        (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Purged" } })).id,
+    );
+    const sub = await world.newLinkedItem("projects", "parent", root, { name: "Purged sub" });
+    const received = await receive(owner, { id: "<in-space@x>", day: 8 });
+    await world.link("threads", "project", received.threadItemId, sub);
+    const kept = await shareWithEditor(admin, pool, owner, root, member);
+    await copyConversations(admin, pool);
+    const space = await spaceWorld(pool, kept);
+    const projects = space.databaseId("projects");
+
+    await asEditor(kept, async () => {
+      await space.cp.softDeleteItem(projects, sub);
+      await space.cp.purgeExpiredTrashSubtree(sub, new Date(Date.now() + 60_000));
+    });
+
+    expect(await count(kept.spaceId, "mail_threads WHERE tenant_id = $1")).toBe(1);
+    expect(await count(kept.spaceId, "items WHERE tenant_id = $1 AND id = $2", [sub])).toBe(0);
   });
 });

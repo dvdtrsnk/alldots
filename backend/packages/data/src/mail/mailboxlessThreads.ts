@@ -16,8 +16,13 @@ import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
 import { isSharedMailWriter } from "./sharedMail/sharedMailWriter.js";
 import { eraseItem, requireSpaceDatabaseId as requireDatabaseId } from "./sharedMail/spaceThreads.js";
 
-/** A thread all of whose messages are without a mailbox. */
-const MAILBOXLESS_SQL = `EXISTS (SELECT 1 FROM mail_message_meta m
+/**
+ * A thread of the tenant's own all of whose messages are without a mailbox. Not one a space keeps for its members,
+ * which has sources and is taken out by them.
+ */
+const MAILBOXLESS_SQL = `NOT EXISTS (SELECT 1 FROM shared_mail_sources s
+     WHERE s.tenant_id = t.tenant_id AND s.thread_id = t.id)
+   AND EXISTS (SELECT 1 FROM mail_message_meta m
      WHERE m.tenant_id = t.tenant_id AND m.thread_id = t.id AND m.mailbox_item_id IS NULL)
    AND NOT EXISTS (SELECT 1 FROM mail_message_meta m
      WHERE m.tenant_id = t.tenant_id AND m.thread_id = t.id AND m.mailbox_item_id IS NOT NULL)`;
@@ -35,7 +40,10 @@ interface MailboxlessThread {
   emailIds: string[];
 }
 
-/** Of the thread items named, the live mailbox-less ones that have no project, with their live messages. */
+/**
+ * Of the thread items named, the live mailbox-less ones that have no project, one of a space included, with their live
+ * messages.
+ */
 async function listUnplaced(client: PoolClient, threadItemIds: readonly string[]): Promise<MailboxlessThread[]> {
   const definitionId = await projectDefinitionId(client);
   if (definitionId === null) return [];
@@ -49,6 +57,9 @@ async function listUnplaced(client: PoolClient, threadItemIds: readonly string[]
         AND NOT EXISTS (SELECT 1 FROM item_relations r
               WHERE r.tenant_id = t.tenant_id AND r.relation_definition_id = $2
                 AND (r.item_a = t.item_id OR r.item_b = t.item_id))
+        AND NOT EXISTS (SELECT 1 FROM personal_space_links l
+              WHERE l.tenant_id = t.tenant_id AND l.database_key = 'threads' AND l.relation_key = 'project'
+                AND l.item_a = t.item_id)
       ORDER BY t.item_id`,
     [[...threadItemIds], definitionId],
   );
