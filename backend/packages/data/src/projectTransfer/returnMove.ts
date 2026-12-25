@@ -142,7 +142,11 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await takeBackTrashedRows(client, hiddenDatabases);
 
   const mail = await planKeptMail(client, content, ownerUserId);
-  const blobIds = await adoptBlobs(client, blobsThatArrive(content, mail), await readPreparedBlobs(client, transfer.id));
+  const blobIds = await adoptBlobs(
+    client,
+    blobsThatArrive(content, mail),
+    await readPreparedBlobs(client, transfer.id),
+  );
   const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
   const {
     originals: folded,

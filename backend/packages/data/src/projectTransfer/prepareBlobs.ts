@@ -33,7 +33,9 @@ interface LocatedBlob extends SourceBlob {
 async function readBlobsOfItems(client: PoolClient, itemIds: readonly string[]): Promise<LocatedBlob[]> {
   const references = await listBlobReferences(client, itemIds);
   const mail = await listMailBlobIds(client, itemIds);
-  const blobs = await readSourceBlobs(client, [...new Set([...references.map((reference) => reference.blobId), ...mail])]);
+  const blobs = await readSourceBlobs(client, [
+    ...new Set([...references.map((reference) => reference.blobId), ...mail]),
+  ]);
   const located: LocatedBlob[] = [];
   for (const blob of blobs) located.push({ ...blob, primary: await primaryRootForBlob(client, blob.id) });
   return located;

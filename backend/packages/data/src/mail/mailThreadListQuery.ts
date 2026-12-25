@@ -298,7 +298,9 @@ export async function listMailThreads(
   }
   // A thread without a mailbox is in no folder, so the project it came back with is where it shows.
   const inProject =
-    filters.box === "inbox" && filters.projectId ? ` OR ($6::uuid IS NOT NULL AND ${mailThreadPredicates.mailboxless})` : "";
+    filters.box === "inbox" && filters.projectId
+      ? ` OR ($6::uuid IS NOT NULL AND ${mailThreadPredicates.mailboxless})`
+      : "";
   const predicates: string[] = [
     `($4::uuid IS NOT NULL OR $8::uuid IS NOT NULL OR $9::uuid[] IS NOT NULL OR ${mailThreadPredicates[filters.box]}${inProject})`,
     `($8::uuid IS NULL OR l.thread_id = $8::uuid)`,

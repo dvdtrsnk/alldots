@@ -8,6 +8,8 @@ import { listMailThreads } from "../mail/mailThreadListQuery.js";
 import { getMailSummary } from "../mail/mailSummary.js";
 import { createMailThreadSpaceProjectSetRouteHandler } from "../mail/mailThreadSpaceProjectRoutes.js";
 import { getSpaceMailThreadDetail, listSpaceMailThreads } from "../mail/sharedMail/spaceReads.js";
+import { lockMailThreadMutation } from "../mail/mailThreadMutationGuard.js";
+import { moveIntoSpace } from "../projectTransfer/shareMove.js";
 import { listProjectMailThreadIds } from "../projectTransfer/shareMail.js";
 import { moveBackFromSpace } from "../projectTransfer/returnMove.js";
 import { TRANSFER_STEPS } from "../projectTransfer/transferSteps.js";
@@ -28,6 +30,7 @@ import {
 import {
   newShareOwner,
   letLeaseRunOut,
+  prepareShare,
   runTransfer,
   runTransferStrictly,
   transfersOf,
@@ -47,8 +50,7 @@ let unrelated: Awaited<ReturnType<typeof receiveMail>>;
 
 const receive = (account: MailAccount, sent: Parameters<typeof receiveMail>[2]) => receiveMail(pool, account, sent);
 
-const inSpace = <T>(work: () => Promise<T>): Promise<T> =>
-  runInTenant(shared.spaceId, () => work()) as Promise<T>;
+const inSpace = <T>(work: () => Promise<T>): Promise<T> => runInTenant(shared.spaceId, () => work();
 
 const spaceThreads = () => inSpace(() => listSpaceMailThreads(pool, new URL(`http://x/?projectId=${project}`)));
 
@@ -99,7 +101,8 @@ beforeAll(async () => {
   task = await world.newLinkedItem("tasks", "project", project, { name: "Plant" });
   await world.link("threads", "tasks", linked.threadItemId, task);
   file = await world.run(
-    async () => (await world.cp.createItem({ databaseId: world.databaseId("files"), properties: { name: "Sketch" } })).id,
+    async () =>
+      (await world.cp.createItem({ databaseId: world.databaseId("files"), properties: { name: "Sketch" } })).id,
   );
   await world.link("tasks", "files", task, file);
   await world.run(() =>
@@ -115,7 +118,7 @@ beforeAll(async () => {
   preview = await runInTenant(owner.tenantId, () =>
     withTransaction(pool, async (client) => (await listProjectMailThreadIds(client, [project])).length),
   );
-  ownerInbox = (await list(owner));
+  ownerInbox = await list(owner);
   shared = await shareWithEditor(admin, pool, owner, project, member);
   await copyConversations(admin, pool);
 });
@@ -135,9 +138,16 @@ describe("sharing a project with conversations", () => {
   it("leads from the task and to the file of the space", async () => {
     const threads = (await spaceThreads()).threads;
     const details = await Promise.all(
-      threads.map((thread) => inSpace(() =>
-        getSpaceMailThreadDetail(pool, { spaceId: shared.spaceId, userId: member.userId, role: "editor" }, thread.threadId, false),
-      )),
+      threads.map((thread) =>
+        inSpace(() =>
+          getSpaceMailThreadDetail(
+            pool,
+            { spaceId: shared.spaceId, userId: member.userId, role: "editor" },
+            thread.threadId,
+            false,
+          ),
+        ),
+      ),
     );
 
     expect(details.flatMap((detail) => detail.tasks.map((row) => row.id))).toEqual([task]);
@@ -155,7 +165,8 @@ describe("sharing a project with conversations", () => {
     const unread = await runInTenant(owner.tenantId, () => withTransaction(pool, getMailSummary));
 
     // The project is in the space now, so the personal list names none; everything else of the rows is as before.
-    const without = (rows: Awaited<ReturnType<typeof list>>) => rows.map((row) => ({ ...row, project: null, links: {} }));
+    const without = (rows: Awaited<ReturnType<typeof list>>) =>
+      rows.map((row) => ({ ...row, project: null, links: {} }));
     expect(without(await list(owner))).toEqual(without(ownerInbox));
     expect(unread.unreadInbox).toBe(3);
   });
@@ -233,31 +244,29 @@ describe("returning a project with conversations", () => {
   });
 
   it("leaves the owner their two threads and the member's third", async () => {
-    const threads = (await list(owner, { projectId: project }));
+    const threads = await list(owner, { projectId: project });
 
     expect(threads.map((thread) => thread.threadId).sort()).toHaveLength(3);
-    expect(threads.map((thread) => thread.threadId)).toEqual(
-      expect.arrayContaining([linked.threadId, filed.threadId]),
-    );
+    expect(threads.map((thread) => thread.threadId)).toEqual(expect.arrayContaining([linked.threadId, filed.threadId]));
   });
 
   it("moves the message only the member received into the owner's thread", async () => {
-    const mine = (await list(owner, { projectId: project })).find(
-      (thread) => thread.threadId === linked.threadId,
-    );
+    const mine = (await list(owner, { projectId: project })).find((thread) => thread.threadId === linked.threadId);
 
     expect(mine?.messageCount).toBe(2);
     expect(mine?.unread).toBe(true);
-    expect(
-      await count(owner.tenantId, "mail_message_meta WHERE tenant_id = $1 AND message_id = $2", ["<a@x>"]),
-    ).toBe(1);
+    expect(await count(owner.tenantId, "mail_message_meta WHERE tenant_id = $1 AND message_id = $2", ["<a@x>"])).toBe(
+      1,
+    );
   });
 
   it("keeps the third out of the folder lists and unread counts and finds it in search", async () => {
     const inbox = (await list(owner)).map((thread) => thread.threadId);
     const unread = await runInTenant(owner.tenantId, () => withTransaction(pool, getMailSummary));
-    const all = (await list(owner, { box: "all" }));
-    const third = all.find((thread) => ![linked.threadId, filed.threadId, unrelated.threadId].includes(thread.threadId));
+    const all = await list(owner, { box: "all" });
+    const third = all.find(
+      (thread) => ![linked.threadId, filed.threadId, unrelated.threadId].includes(thread.threadId),
+    );
 
     expect(inbox.sort()).toEqual([linked.threadId, filed.threadId, unrelated.threadId].sort());
     expect(unread.unreadInbox).toBe(3);
@@ -291,7 +300,7 @@ describe("returning a project with conversations", () => {
       });
     });
 
-    expect((await list(owner, { box: "all" }))).toHaveLength(3);
+    expect(await list(owner, { box: "all" })).toHaveLength(3);
     expect(
       await count(owner.tenantId, "items WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NOT NULL", [
         rows[0]!.item_id,
@@ -461,5 +470,57 @@ describe("a project of a space that holds kept mail", () => {
 
     expect(await count(kept.spaceId, "mail_threads WHERE tenant_id = $1")).toBe(1);
     expect(await count(kept.spaceId, "items WHERE tenant_id = $1 AND id = $2", [sub])).toBe(0);
+  });
+});
+
+describe("sharing a project with many conversations", () => {
+  const COUNT = 500;
+
+  it("moves without waiting for mail and then adds every one", { timeout: 240_000 }, async () => {
+    const { world } = owner;
+    const root = await world.run(
+      async () =>
+        (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Many" } })).id,
+    );
+    for (let i = 0; i < COUNT; i += 1) {
+      const received = await receive(owner, { id: `<many-${i}@x>`, day: 9 });
+      await world.link("threads", "project", received.threadItemId, root);
+    }
+    const share = await prepareShare(admin, pool, owner, root);
+
+    // A move that needed the mail guard or a thread's row would wait here past its lock timeout.
+    const signal = () => {
+      let resolve = () => {};
+      const promise = new Promise<void>((done) => (resolve = done));
+      return { promise, resolve };
+    };
+    const held = signal();
+    const release = signal();
+    const notYet = { name: "notYet", run: () => Promise.reject(new Error("The settle steps come later")) };
+    const holder = runInTenant(owner.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        await lockMailThreadMutation(client);
+        await client.query("SELECT 1 FROM mail_threads WHERE tenant_id = app_tenant_default() FOR UPDATE");
+        held.resolve();
+        await release.promise;
+      }),
+    );
+    await held.promise;
+    try {
+      await runTransfer(pool, share.id, {
+        ...TRANSFER_STEPS,
+        share: { prepare: [], move: moveIntoSpace, settle: [notYet] },
+      });
+    } finally {
+      release.resolve();
+      await holder;
+    }
+    expect((await transfersOf(admin, root))[0]?.state).toBe("settling");
+
+    await letLeaseRunOut(admin, share.id);
+    await runTransferStrictly(pool, share.id);
+
+    expect(await count(share.spaceTenantId, "shared_mail_sources WHERE tenant_id = $1")).toBe(COUNT);
+    expect(await count(share.spaceTenantId, "mail_threads WHERE tenant_id = $1")).toBe(COUNT);
   });
 });
