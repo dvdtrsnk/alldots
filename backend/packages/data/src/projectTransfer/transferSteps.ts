@@ -12,7 +12,8 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { SPACE_NAME_MAX_LENGTH } from "../tenancy/createSpace.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
-import type { ProjectTransfer, TransferDirection, TransferErrorCode } from "./transferStore.js";
+import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
+import { TransferFailedError, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
 
 /** One run of the job on one transfer, as its steps see it. A step enters each tenant of `transfer` on its own. */
 export interface TransferRun {
@@ -50,14 +51,6 @@ export interface TransferPlan {
 }
 
 export type TransferSteps = Readonly<Record<TransferDirection, TransferPlan>>;
-
-/** Ends a transfer that is `preparing` as `failed` with `code` instead of trying again. */
-export class TransferFailedError extends Error {
-  constructor(readonly code: TransferErrorCode) {
-    super(`The transfer cannot go on: ${code}`);
-    this.name = "TransferFailedError";
-  }
-}
 
 /** The project's name as the name of its space: trimmed, cut to the limit, and the neutral word when it has none. */
 async function spaceNameOf(projectName: unknown, locale: SupportedLocale): Promise<string> {
@@ -100,6 +93,6 @@ export const completeSpace: TransferStep = {
 };
 
 export const TRANSFER_STEPS: TransferSteps = {
-  share: { prepare: [completeSpace], settle: [] },
+  share: { prepare: [completeSpace], move: moveIntoSpace, settle: [queueSearchAfterShare] },
   return: { prepare: [], settle: [] },
 };

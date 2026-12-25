@@ -159,10 +159,11 @@ class MergedCalendarRepository(
         reschedule(clock.stored(entry), clock.stored(schedule, entry), over?.let { clock.stored(it, entry) })
     }
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> =
-        writer(entry).setTaskDone(entry, done)
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> =
+        writer(entry).setTaskDone(entry, done, over)
 
-    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> = writer(entry).skipTask(entry)
+    override suspend fun skipTask(entry: CalendarEntry, over: String?): RepositoryResult<Unit> =
+        writer(entry).skipTask(entry, over)
 
     /** A trace keeps the day its tenant stores: a time that is on another day there is refused. */
     override suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
@@ -195,11 +196,17 @@ class MergedCalendarRepository(
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
         writer(task).putTaskInEvent(task, event)
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
-        writer(task).completeTaskInEvent(task, event)
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> = writer(task).completeTaskInEvent(task, event, over)
 
-    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
-        writer(task).skipTaskInEvent(task, event)
+    override suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> = writer(task).skipTaskInEvent(task, event, over)
 
     override suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
         scheduling(task.tenant) { clock -> pullTaskOutOfEvents(clock.stored(task), clock.stored(schedule, task)) }

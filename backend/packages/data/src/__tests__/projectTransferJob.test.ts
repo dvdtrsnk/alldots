@@ -5,14 +5,9 @@ import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { runSeed } from "../db/runSeed.js";
 import { withTransaction } from "../db/pool.js";
 import { handleProjectTransferSweepTask } from "../projectTransfer/transferJob.js";
-import {
-  completeSpace,
-  TransferFailedError,
-  type TransferStep,
-  type TransferSteps,
-} from "../projectTransfer/transferSteps.js";
 import { logger } from "../projectTransfer/logger.js";
-import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
+import { completeSpace, type TransferStep, type TransferSteps } from "../projectTransfer/transferSteps.js";
+import { TransferFailedError, type ProjectTransfer } from "../projectTransfer/transferStore.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { acceptSpaceInvitation } from "../tenancy/spaceInvitations.js";
 import { listUserSpaces } from "../tenancy/spaceProfilesStore.js";
@@ -98,6 +93,11 @@ const preparing = (...prepare: TransferStep[]): TransferSteps => ({
   share: { ...STEPS_WITH_WAITING_MOVE.share, prepare },
   return: STEPS_WITH_WAITING_MOVE.return,
 });
+
+const STEPS_WITHOUT_MOVE: TransferSteps = {
+  share: { prepare: [completeSpace], settle: [] },
+  return: { prepare: [], settle: [] },
+};
 
 const failingStep: TransferStep = {
   name: "failing",
@@ -358,7 +358,7 @@ describe("failures", () => {
   it("end a share at once when no move is registered", async () => {
     const { projectId, transfer } = await newShare();
 
-    await runTransfer(pool, transfer.id);
+    await runTransfer(pool, transfer.id, STEPS_WITHOUT_MOVE);
 
     expect(await stored(projectId)).toMatchObject({ state: "failed", error_code: "move_missing", finished: true });
     expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("deleting");
@@ -592,7 +592,7 @@ it("the purge of the space keeps its transfers, and the purge of the owner's ten
   const leaving = await newShareOwner(adminPool, pool);
   const { projectId, transfer } = await newShare(leaving);
   const kept = await newShare();
-  await runTransfer(pool, transfer.id);
+  await runTransfer(pool, transfer.id, STEPS_WITHOUT_MOVE);
   expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("deleting");
   const root = await mkdtemp(join(tmpdir(), "project-transfer-purge-"));
   try {

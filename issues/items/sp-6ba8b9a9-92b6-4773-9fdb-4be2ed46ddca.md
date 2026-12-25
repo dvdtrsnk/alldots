@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca"
 title: "[shared-spaces-11 02/09] Move a project into its space in one transaction"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T08:59:48.114Z"
-updatedAt: "2026-12-25T12:36:12.423Z"
-closedAt: null
+updatedAt: "2026-12-25T14:49:02.258Z"
+closedAt: "2026-12-25T14:49:02.258Z"
 source: null
 approval: {"specSha256":"e51069e885fe86558fa3346579cb1f1a30b5fae7e27f8bc0cc1e334ef8f2a121","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:36:12.423Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"3d06812d4c5632028ea719e5658ce6bda2f184a1","at":"2026-12-25T14:49:02.258Z"}
 ---
 **Blocked by:** sp-5d51c99c-ced5-4ecb-b910-0a318cf3c165, sp-79abbc6b-da28-4115-9b39-5650078a8969
 

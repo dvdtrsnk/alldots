@@ -205,7 +205,7 @@ private class ScriptedTenant(
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         log += "$owner done ${entry.id}"
         return RepositoryResult.Content(Unit)
     }
@@ -230,7 +230,11 @@ private class ScriptedTenant(
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
         RepositoryResult.Content(Unit)
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> =
         RepositoryResult.Content(Unit)
 
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {
