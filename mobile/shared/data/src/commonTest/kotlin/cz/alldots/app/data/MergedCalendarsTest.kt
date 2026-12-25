@@ -166,17 +166,26 @@ private class ScriptedTenant(
         return window
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    val shown = mutableListOf<CalendarSchedule>()
+
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         log += "$owner reschedule ${entry.id}"
         scheduled += entry to schedule
+        over?.let { shown += it }
         return RepositoryResult.Content(Unit)
     }
 
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         scheduled += entry to schedule
+        over?.let { shown += it }
         return RepositoryResult.Content("series")
     }
 

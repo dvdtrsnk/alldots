@@ -30,6 +30,7 @@ import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.inverse
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.pathMatches
 import kotlinx.coroutines.CancellationException
@@ -106,8 +107,10 @@ class DetailRepositories(val attendance: EventAttendanceRepository, val habits: 
 
 /**
  * The Podrobnosti sheet of one task or event. Every edit shows at once and is written in turn, each naming the version
- * the one before it produced; a write that fails shows a notice and loads the item again, so that the sheet shows what
- * the server holds, unless another write is under way, which brings the item itself. Moving a personal event into a
+ * the one before it produced and, when the item was read again since, what the person saw where it writes; a write that
+ * fails shows a notice and loads the item again, so that the sheet shows what the server holds, unless another write is
+ * under way, which brings the item itself. In the personal tenant a refused change is first made once more over the item
+ * as it is then; in a space it is not, since it would replace what another member wrote. Moving a personal event into a
  * space and accepting its merge wait for the edits before them and are not sent after one that failed
  * ([ItemDetailsWrites]); until they end no edit is taken, and a notice says so. Text typed into a field arrives only
  * when it is committed. A change of the title, the place or the time of an occurrence of a repeating event first asks
@@ -156,7 +159,10 @@ class ItemDetailsViewModel internal constructor(
     private var seenRefusals = dependencies.access?.bindingRefusals?.value.orEmpty()
 
     /** The change waiting for the answer to [ItemDetailsState.askingScope]. */
-    private var scoped: ItemChange? = null
+    private var scoped: SheetChange? = null
+
+    /** The calendars, projects and parents picked since a write last ended with none behind it, as they were written. */
+    private val picked = mutableListOf<ItemChange.OneTarget>()
     // An event of a space has no meeting: its attendance, invitations and participants stay personal.
     private val meeting: EventAttendanceFlow? = if (kind == ItemKind.EVENT && dependencies.access == null) {
         EventAttendanceFlow(
@@ -348,11 +354,12 @@ class ItemDetailsViewModel internal constructor(
             inMyDay = dependencies.access != null,
             me = dependencies.directory?.me,
         ) ?: return
+        val made = SheetChange(change, (action as? ItemDetailsAction.Typed)?.over() ?: current.holding(change))
         if (current.asksScope(change)) {
-            scoped = change
+            scoped = made
             update { it.copy(askingScope = true) }
         } else {
-            write(current, change)
+            write(current, made)
         }
     }
 
@@ -479,15 +486,17 @@ class ItemDetailsViewModel internal constructor(
     }
 
     /**
-     * Writes [change] to [current]; [following] writes it to the later occurrences of its series too. [asking] is
-     * whether a question is still shown once the change is.
+     * Writes the change [made] to [current]; [following] writes it to the later occurrences of its series too. [asking]
+     * is whether a question is still shown once the change is.
      */
     private fun write(
         current: WorkItem,
-        change: ItemChange,
+        made: SheetChange,
         following: Boolean = false,
         asking: Boolean = state.value.askingScope,
     ) {
+        val change = made.change
+        val over = made.shownInsteadOf(current)
         item = current.applied(change)
         pendingWrites += 1
         revision += 1
@@ -504,12 +513,13 @@ class ItemDetailsViewModel internal constructor(
                     // A split moves the later occurrences by as far as the change moves this one, so it is measured
                     // from the occurrence as it was before the change, under the identity the writes before it left.
                     val target = if (following) current.copy(id = latest.id, version = latest.version) else latest
-                    val first = dependencies.items.guardedUpdate(target, change, following)
+                    val first = dependencies.items.guardedUpdate(target, change, following, over ?: pickedBefore(change))
                     // Refused, most often because the item changed elsewhere since it was read: the change the person
                     // just made is made once more against the item as the server holds it now. A split of a series
-                    // is not made again, since its refusal does not come from a version.
+                    // is not made again, since its refusal does not come from a version; neither is a change of a
+                    // space, which was compared with what another member wrote.
                     val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
-                    val result = if (!following && refused) {
+                    val result = if (!following && refused && dependencies.access == null) {
                         when (val fresh = guardedLoad()) {
                             is RepositoryResult.Content -> dependencies.items.guardedUpdate(fresh.value, change)
                             is RepositoryResult.Failure -> first
@@ -526,6 +536,7 @@ class ItemDetailsViewModel internal constructor(
                         is RepositoryResult.Content -> {
                             names = dependencies.directory?.namesFor(result.value.mentionedUsers(), names) ?: names
                             ensureActive()
+                            if (change is ItemChange.OneTarget) picked += change
                             accept(result.value)
                             dependencies.undo.edited(current, result.value, change, following)
                         }
@@ -544,6 +555,9 @@ class ItemDetailsViewModel internal constructor(
         }
     }
 
+    /** The one target this sheet wrote where [change] writes before it, which the item it shows does not hold yet. */
+    private fun pickedBefore(change: ItemChange): ItemChange? = picked.lastOrNull { it::class == change::class }
+
     private suspend fun guardedLoad(): RepositoryResult<WorkItem> = try {
         dependencies.items.load(kind, item?.id ?: itemId)
     } catch (cancelled: CancellationException) {
@@ -560,6 +574,7 @@ class ItemDetailsViewModel internal constructor(
         val latest = item
         revision += 1
         item = if (pendingWrites == 0 || latest == null) {
+            picked.clear()
             written
         } else {
             latest.copy(id = written.id, version = written.version, series = written.series)
@@ -712,13 +727,38 @@ private fun List<ProjectRef>.matching(search: String): List<ProjectRef> = filter
 private fun ItemDetailsState.searching(search: String, projects: List<ProjectRef>): ItemDetailsState =
     copy(projectSearch = search, projectChoices = projects.matching(search))
 
-/** Writes [change] to [target], with [following] to the later occurrences of its series too. */
+/** A [change] made in the sheet and the one that sets what the sheet [shown] where it writes, `null` when unknown. */
+private class SheetChange(val change: ItemChange, private val shown: ItemChange?) {
+
+    /** [shown] when [item] holds something else there, because it was read again since. */
+    fun shownInsteadOf(item: WorkItem): ItemChange? = shown?.takeIf { it != item.inverse(change) }
+}
+
+/** The change that sets what this item holds where [change] writes, the end of its series included. */
+private fun WorkItem.holding(change: ItemChange): ItemChange? =
+    if (change is ItemChange.SeriesEnd) ItemChange.SeriesEnd(seriesEnd) else inverse(change)
+
+/** The change that sets what the field showed when the person began to type this text, when the edit says it. */
+private fun ItemDetailsAction.Typed.over(): ItemChange? = shown?.let { text ->
+    when (this) {
+        is ItemDetailsAction.SetTitle -> ItemChange.Title(text)
+        is ItemDetailsAction.SetDescription -> ItemChange.Description(text)
+        is ItemDetailsAction.SetPlace -> ItemChange.Place(text)
+        is ItemDetailsAction.SetUrl -> ItemChange.Url(text)
+    }
+}
+
+/**
+ * Writes [change] to [target], which the person saw with [over] instead of its own value, with [following] to the later
+ * occurrences of its series too.
+ */
 private suspend fun ItemRepository.guardedUpdate(
     target: WorkItem,
     change: ItemChange,
     following: Boolean = false,
+    over: ItemChange? = null,
 ): RepositoryResult<WorkItem> = try {
-    if (following) updateFollowing(target, change) else update(target, change)
+    if (following) updateFollowing(over?.let(target::applied) ?: target, change) else update(target, change, over)
 } catch (cancelled: CancellationException) {
     throw cancelled
 } catch (_: Exception) {

@@ -1,5 +1,6 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.domain.ShownTarget
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -8,12 +9,13 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
 private const val ITEM_SEGMENT = 3
-private const val RELATION_KEY_SEGMENT = 5
+internal const val RELATION_KEY_SEGMENT = 5
 private const val CREATED_STATUS = 201
 internal const val IF_VERSION = "ifVersion"
 internal const val EXPECTED_TARGET = "expectedTargetItemId"
 private const val TARGET = "targetItemId"
 private const val TITLE = "title"
+private const val EVENT_SERIES_PATH = "/api/events/series/"
 
 /**
  * What a screen shows of the item a change of a space is made to, passed beside the request and never sent: [over], the
@@ -21,6 +23,10 @@ private const val TITLE = "title"
  * better than the newest answer kept; and [version], that of the item it shows, for a route whose request names none.
  */
 class ShownValues(val over: JsonObject? = null, val version: String? = null)
+
+/** [this] target as what a screen shows of the relation [key]. */
+internal fun ShownTarget.of(key: String) =
+    ShownValues(over = JsonObject(mapOf(key to (id?.let(::JsonPrimitive) ?: JsonNull))))
 
 /**
  * The values this write of a space sets, by property key, on the routes whose writes are compared with the server's
@@ -89,6 +95,12 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
     }
 }
 
+/** What [answer] of the server tells of this write that later changes of the item need. */
+internal fun ApiRequest.stored(answer: ApiResponse.Success): StoredAnswer {
+    val from = namedVersion()?.takeIf { comparedChange() != null }
+    return StoredAnswer(storedValues(answer), from, from?.let { parseJsonObject(answer.body)?.text("version") })
+}
+
 /** The first target of each relation this create sets, by key. */
 private fun ApiRequest.sentRelations(): Map<String, JsonElement> =
     (parseJsonObject(body)?.get("relations") as? JsonArray).orEmpty().mapNotNull { element ->
@@ -101,9 +113,19 @@ private fun ApiRequest.sentRelations(): Map<String, JsonElement> =
 internal fun QueuedWrite.itemId(ids: Map<String, String>): String? =
     (newId ?: segment(path, ITEM_SEGMENT))?.let { ids[it] ?: it }
 
-/** What the server stored for [key] when it acknowledged this write, `null` when the write did not tell. */
-internal fun SettledWrite.storedValue(key: String): JsonElement? =
-    stored[key] ?: JsonNull.takeIf { write.newId != null && stored.isNotEmpty() }
+/**
+ * What the server stored for [key], a property or a [relation], when it acknowledged this write; `null` when the write
+ * did not tell.
+ */
+internal fun SettledWrite.storedValue(key: String, relation: Boolean): JsonElement? =
+    stored[key] ?: JsonNull.takeIf { write.fills(relation) && stored.isNotEmpty() }
+
+/**
+ * Whether this write creates its item and so says what every property of it is, or with [relation] every relation. An
+ * occurrence of an event gets the relations of its series, which its answer does not name.
+ */
+private fun QueuedWrite.fills(relation: Boolean): Boolean =
+    newId != null && !(relation && path.startsWith(EVENT_SERIES_PATH))
 
 /**
  * [this] waiting write once the server acknowledged [settled], an own change of the same item: what the server stored for
@@ -112,14 +134,19 @@ internal fun SettledWrite.storedValue(key: String): JsonElement? =
 internal fun QueuedWrite.seenAfter(settled: SettledWrite, ids: Map<String, String>): QueuedWrite {
     val seen = before ?: return this
     if (space != settled.write.space || itemId(ids) != settled.write.itemId(ids)) return this
-    val stored = toRequest().comparedChange()?.keys.orEmpty()
-        .mapNotNull { key -> settled.storedValue(key)?.let { key to it } }.toMap()
+    val request = toRequest()
+    val stored = request.comparedChange()?.keys.orEmpty()
+        .mapNotNull { key -> settled.storedValue(key, request.setsRelation())?.let { key to it } }.toMap()
     return copy(before = seen + stored, over = over - stored.keys)
 }
 
-/** [this] refused write as it is sent again, over the server's values [replaced] that the person was shown. */
+/**
+ * [this] refused write as it is sent again, over the server's values [replaced] that the person was shown; as it was
+ * when it was refused for another reason.
+ */
 internal fun QueuedWrite.seeing(replaced: Map<String, JsonElement>): QueuedWrite {
     val seen = before ?: return this
+    if (replaced.isEmpty()) return this
     val request = toRequest().againstVersion(null)
     return copy(
         body = request.body,
@@ -138,10 +165,15 @@ internal fun JsonObject.targetOf(key: String, hidden: Boolean = false): JsonElem
 
 /**
  * Finds the values the person saw where a write of a space writes ([QueuedWrite.before], [QueuedWrite.over]), as the
- * write is appended to [queue]; [kept] lists the kept answers naming an item, the newest first. It runs under one hold
+ * write is appended to [queue]; [naming] lists the kept answers naming an item, the newest first. It runs under one hold
  * of the store's lock with the append, so no acknowledgment falls between the two.
  */
-internal class SeenValues(private val queue: QueueState, private val kept: (String) -> Sequence<KeptBody>) {
+internal class SeenValues(private val queue: QueueState, private val naming: (String) -> Sequence<KeptBody>) {
+    private val read = HashMap<String, Sequence<KeptBody>>()
+
+    /** The kept answers naming [item], each read from the disk once however many keys ask. */
+    private fun kept(item: String): Sequence<KeptBody> = read.getOrPut(item) { naming(item).remembered() }
+
     /** One value the person saw: the server's ([before]), or as a screen passed it ([over]); neither is unknown. */
     private class Seen(
         val before: JsonElement? = null,
@@ -164,12 +196,12 @@ internal class SeenValues(private val queue: QueueState, private val kept: (Stri
         val named = request.namedVersion() ?: shown?.version
         val versionless = named == null && QueuedRoute.of(request.method, request.path) == QueuedRoute.PATCH_ITEM
         if (change == null || item == null || versionless) return write
-        val own = OwnWrites(queue, item, write.space)
+        val own = OwnWrites(queue, item, write.space, relation = request.setsRelation())
         val over = shown?.over?.resolvedValues(queue.ids).orEmpty()
         val values = change.keys.associateWith { key ->
             own.waitingFor(key)?.let { waiting -> Seen(waiting.before?.get(key), waiting.over[key]) }
                 ?: over[key]?.let { passed -> own.storedFor(key, passed)?.let(::Seen) ?: Seen(over = passed) }
-                ?: seenIn(item, key, named, own, relation = request.setsRelation())
+                ?: seenIn(item, key, named, own)
         }
         val versions = values.values.map { it.version }.distinct()
         val conditional = if (request.setsRelation()) request else request.againstVersion(versions.singleOrNull())
@@ -181,17 +213,36 @@ internal class SeenValues(private val queue: QueueState, private val kept: (Stri
         )
     }
 
+    /**
+     * The properties of the item [itemId] of [space] in the newest answer kept of it, with what the own changes
+     * acknowledged since wrote laid over them; `null` when nothing of it is kept.
+     */
+    fun lastKnown(itemId: String, space: String): JsonObject? {
+        val item = queue.ids[itemId] ?: itemId
+        val (properties, since) = kept(item).firstNotNullOfOrNull { body ->
+            body.root.itemWithId(item, whole = true)?.objectAt("properties")?.let { it to body.since }
+        } ?: return null
+        return JsonObject(properties + OwnWrites(queue, item, space, relation = false).storedAfter(since))
+    }
+
     /** What the kept answers hold for [key] of [item] in the version [named], under the own changes since. */
-    private fun seenIn(item: String, key: String, named: String?, own: OwnWrites, relation: Boolean): Seen {
-        val madeUp = named != null && own.madeUp(named)
-        val held = if (madeUp) null else heldValue(item, key, named, relation, first = !own.settled(key))
-        val laidOver = own.newestStored(key, after = held?.since ?: 0)
+    private fun seenIn(item: String, key: String, named: String?, own: OwnWrites): Seen {
+        val served = named?.takeUnless(own::madeUp)
+        val first = !own.settled(key)
+        // A read may have replaced the answer in the version named before the screen that shows it was told. When only
+        // own changes lie between the two, the person saw what the newer one holds.
+        val followed = served?.let(own::followed)
+        val held = when (named) {
+            null, served -> heldValue(item, key, served, own.relation, first)
+                ?: followed?.let { heldValue(item, key, it.version, own.relation, first) }
+            else -> null
+        }
+        val laidOver = if (held == null && served != null) followed?.stored?.get(key) else own.newestStored(key, held?.since ?: 0)
         return when {
-            held != null && laidOver != null -> Seen(before = laidOver)
-            held != null -> Seen(before = held.value, version = held.version)
-            madeUp || named == null -> Seen(before = laidOver)
+            held != null && laidOver == null -> Seen(before = held.value, version = held.version)
+            laidOver != null || served == null -> Seen(before = laidOver)
             // Nothing hides a newer value from the person: the version they name is the one they saw.
-            else -> Seen(version = named.takeUnless { own.settled(key) })
+            else -> Seen(version = (followed?.version ?: served).takeIf { first })
         }
     }
 
@@ -203,7 +254,7 @@ internal class SeenValues(private val queue: QueueState, private val kept: (Stri
      */
     private fun heldValue(item: String, key: String, named: String?, relation: Boolean, first: Boolean): Held? {
         fun inItem(body: KeptBody): Held? =
-            body.root.firstObject { it.text("id") == item && it["databaseId"] is JsonPrimitive && it.names(named) }
+            body.root.firstObject { it.isRow(item) && it.names(named) }
                 ?.let { node ->
                     val value = if (relation) node.targetOf(key) else node.objectAt("properties")?.let { it[key] ?: JsonNull }
                     value?.let { Held(it, node.text("version"), body.since) }
@@ -221,27 +272,64 @@ internal class SeenValues(private val queue: QueueState, private val kept: (Stri
         }
     }
 
+    /** Whether [this] is the item [id] itself and not a relation's target, which carries no version. */
+    private fun JsonObject.isRow(id: String) =
+        text("id") == id && this["databaseId"] is JsonPrimitive && text("version") != null
+
     private fun JsonObject.names(version: String?) = version == null || text("version") == version
 }
 
-/** The person's own writes of [item] in [space] that [queue] holds: those that wait and those the server acknowledged. */
-private class OwnWrites(private val queue: QueueState, item: String, space: String?) {
+/** [this] sequence read once: what one walk read, the next ones get from memory. */
+private fun <T> Sequence<T>.remembered(): Sequence<T> {
+    val rest = iterator()
+    val known = mutableListOf<T>()
+    return sequence {
+        var next = 0
+        while (next < known.size || rest.hasNext()) {
+            if (next == known.size) known += rest.next()
+            yield(known[next])
+            next += 1
+        }
+    }
+}
+
+/** What own changes made of an item one after the other: its [version] after the last and what the server [stored]. */
+private class Followed(val version: String, val stored: Map<String, JsonElement>)
+
+/**
+ * The person's own writes of [item] in [space] that [queue] holds: those that wait and those the server acknowledged. The
+ * keys asked for are properties of the item or, with [relation], its relations.
+ */
+private class OwnWrites(private val queue: QueueState, item: String, space: String?, val relation: Boolean) {
     private val waiting = queue.writes.filter { it.space == space && it.itemId(queue.ids) == item }
     private val settled = queue.settled.filter { it.write.space == space && it.write.itemId(queue.ids) == item }
 
     /** The last write that waits and sets [key]; one that creates the item sets every key. */
-    fun waitingFor(key: String): QueuedWrite? = waiting.lastOrNull { it.newId != null || it.sent(key) != null }
+    fun waitingFor(key: String): QueuedWrite? = waiting.lastOrNull { it.fills(relation) || it.sent(key) != null }
 
     /** Whether an acknowledged write set [key]. */
-    fun settled(key: String): Boolean = settled.any { it.write.newId != null || it.write.sent(key) != null }
+    fun settled(key: String): Boolean = settled.any { it.write.fills(relation) || it.write.sent(key) != null }
 
     /** What the server stored for [key] when it acknowledged the last write numbered above [after] that tells. */
     fun newestStored(key: String, after: Long): JsonElement? =
-        settled.lastOrNull { it.seq > after && it.storedValue(key) != null }?.storedValue(key)
+        settled.lastOrNull { it.seq > after && it.storedValue(key, relation) != null }?.storedValue(key, relation)
+
+    /** What the server stored for the writes acknowledged after [seq], a later one over the ones before it. */
+    fun storedAfter(seq: Long): Map<String, JsonElement> =
+        settled.filter { it.seq > seq }.fold(emptyMap()) { all, write -> all + write.stored }
 
     /** What the server stored for the last acknowledged write that set [key] to exactly [value]. */
     fun storedFor(key: String, value: JsonElement): JsonElement? =
-        settled.lastOrNull { it.write.sent(key)?.sameAs(value) == true }?.storedValue(key)
+        settled.lastOrNull { it.write.sent(key)?.sameAs(value) == true }?.storedValue(key, relation)
+
+    /**
+     * What the acknowledged writes made of the item in [version], each against the version the one before it left;
+     * `null` when none was made against it.
+     */
+    fun followed(version: String): Followed? = settled.fold(null) { last: Followed?, write ->
+        val next = write.version?.takeIf { write.against == (last?.version ?: version) }
+        if (next == null) last else Followed(next, last?.stored.orEmpty() + write.stored)
+    }
 
     /** Whether [version] is the time one of these writes was queued, which the device answers in place of a version. */
     fun madeUp(version: String): Boolean = (waiting + settled.map { it.write }).any { it.queuedAt == version }

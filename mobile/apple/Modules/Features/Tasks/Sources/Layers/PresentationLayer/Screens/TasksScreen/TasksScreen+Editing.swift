@@ -32,7 +32,9 @@ extension TasksScreen {
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
             let actions = open.draft.actions(changing: row)
-            if !actions.isEmpty { viewModel.send(.batch(actions)) }
+            if !actions.isEmpty {
+                viewModel.send(.batch(actions, shown: ShownTask(row, changedIn: viewModel.state)))
+            }
         }
     }
 

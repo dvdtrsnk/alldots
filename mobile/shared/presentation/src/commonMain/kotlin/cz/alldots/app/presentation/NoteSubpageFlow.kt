@@ -129,14 +129,16 @@ internal class NoteSubpageFlow(
     /**
      * Names the page. It changes no block, so editing goes on meanwhile, and it outlives the editor as a write of the
      * page does. A subpage's own title is the last of its path, as the server titles every page of notes alike.
+     * [typedOver] is the title the person began to type over when the page was renamed elsewhere since.
      */
-    fun rename(title: String) {
+    fun rename(title: String, typedOver: String? = null) {
         val itemId = store.itemId ?: return
         if (!host.state.titleEditable || title == (askedTitle ?: host.state.title)) return
+        val shown = typedOver ?: askedTitle ?: host.state.path.lastOrNull()?.title ?: host.state.title
         askedTitle = title
         store.otherWrites.launch {
             val before = host.state.path.lastOrNull()?.title ?: host.state.title
-            val renamed = answer { pages.rename(itemId, title) }
+            val renamed = answer { pages.rename(itemId, title, over = shown) }
             if (askedTitle == title) askedTitle = null
             when (renamed) {
                 is Answer.Rejected ->

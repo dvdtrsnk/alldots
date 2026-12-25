@@ -151,8 +151,13 @@ class MergedCalendarRepository(
         }
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
-        scheduling(entry.tenant) { clock -> reschedule(clock.stored(entry), clock.stored(schedule, entry)) }
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> = scheduling(entry.tenant) { clock ->
+        reschedule(clock.stored(entry), clock.stored(schedule, entry), over?.let { clock.stored(it, entry) })
+    }
 
     override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> =
         writer(entry).setTaskDone(entry, done)
@@ -182,8 +187,9 @@ class MergedCalendarRepository(
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> = scheduling(entry.tenant) { clock ->
-        rescheduleFollowing(clock.stored(entry), clock.stored(schedule, entry))
+        rescheduleFollowing(clock.stored(entry), clock.stored(schedule, entry), over?.let { clock.stored(it, entry) })
     }
 
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =

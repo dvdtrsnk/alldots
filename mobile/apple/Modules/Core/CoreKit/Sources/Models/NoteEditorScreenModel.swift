@@ -217,7 +217,8 @@ public indirect enum NoteEditorAction: Equatable, Sendable {
     case typing(NoteEditorTyping)
     case blocks(NoteEditorBlockEdit)
     case tapBelow
-    case setTitle(String)
+    /// Names the page. `shown` is the title the person began to type over, passed when the page has another one by now.
+    case setTitle(String, shown: String? = nil)
     /// Writes a waiting change now, as the editor goes away.
     case flush
     /// The Markdown the owner of a note kept as text holds now, which may have changed elsewhere: shown in place

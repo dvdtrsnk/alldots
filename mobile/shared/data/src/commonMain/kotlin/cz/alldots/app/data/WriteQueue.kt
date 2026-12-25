@@ -98,13 +98,23 @@ internal data class RefusedText(val base: String?, val order: Long)
  * requests that went out before it ([KeptAnswer.acknowledged] below [seq]) still show it ([QueuedViews]), so what a
  * screen shows does not step back to before the write until the screen reads the server again. [stored] is what the
  * server stored for it, by property key ([ApiRequest.storedValues]), empty for the personal tenant: what the person saw
- * once it was acknowledged. What they saw before it is not kept with it.
+ * once it was acknowledged. [against] and [version] are the versions of the item it was written to and left, for a write
+ * of a space that names one. What the person saw before it is not kept with it.
  */
 @Serializable
 internal data class SettledWrite(
     val write: QueuedWrite,
     val seq: Long,
     val stored: Map<String, JsonElement> = emptyMap(),
+    val against: String? = null,
+    val version: String? = null,
+)
+
+/** What the answer to a write tells of its item, as [SettledWrite] keeps it; nothing for the personal tenant. */
+internal class StoredAnswer(
+    val values: Map<String, JsonElement> = emptyMap(),
+    val against: String? = null,
+    val version: String? = null,
 )
 
 /**
@@ -113,7 +123,7 @@ internal data class SettledWrite(
  * made to is called ([title]) and what it did ([change]), as far as the device knew them when it was dropped.
  * [inboxItem] is set for a change of a captured Inbox item that was refused over its card in a space. [replaced] holds
  * the server's values that a change of a space did not replace, by property key, as another member had written them
- * ([ValueComparison.replaced]).
+ * ([ValueComparison.replaced]), and [values] says them beside those of the change, for the list of refused changes.
  */
 @Serializable
 internal data class QueuedWriteFailure(
@@ -125,6 +135,7 @@ internal data class QueuedWriteFailure(
     val change: ChangeKind = ChangeKind.OTHER,
     val inboxItem: InboxItemRefusal? = null,
     val replaced: Map<String, JsonElement> = emptyMap(),
+    val values: List<KeptRefusedValue> = emptyList(),
 ) {
     /** What names the failure: the id of its write, or its time for one recorded without it. */
     val id: String get() = write?.id ?: at
@@ -200,6 +211,12 @@ internal class KeptQueue(private val store: OfflineStore) {
         it.copy(writes = it.writes + seen.of(write, shown))
     }
 
+    /** What the device last knew of the properties of the item [itemId] of [space] ([SeenValues.lastKnown]). */
+    suspend fun lastKnown(account: String, itemId: String, space: String): JsonObject? =
+        store.using(account, keeping = false) {
+            SeenValues(load(account)) { item -> store.answers.naming(account, item, space) }.lastKnown(itemId, space)
+        }
+
     /**
      * Removes the answered [write] and remembers it as acknowledged; [serverId] is the server's id of what it created.
      * When a write that created something gets an answer naming no id, the writes naming the id made for it are dropped
@@ -214,14 +231,14 @@ internal class KeptQueue(private val store: OfflineStore) {
         account: String,
         write: QueuedWrite,
         serverId: String?,
-        stored: Map<String, JsonElement> = emptyMap(),
+        stored: StoredAnswer = StoredAnswer(),
     ): QueueState? = change(account) {
         val made = write.newId
         val seq = it.acknowledged + 1
         val lost = write.space != null && it.writes.none { queued -> queued.id == write.id }
         val settles = !lost && (made == null || serverId != null)
         val ids = if (made != null && serverId != null) it.ids + (made to serverId) else it.ids
-        val settled = SettledWrite(write.withoutSeen(), seq, stored)
+        val settled = SettledWrite(write.withoutSeen(), seq, stored.values, stored.against, stored.version)
         val waiting = it.writes.filterNot { queued -> queued.id == write.id }
         it.copy(
             writes = if (settles) waiting.map { queued -> queued.seenAfter(settled, ids) } else waiting,
@@ -342,7 +359,7 @@ internal class KeptQueue(private val store: OfflineStore) {
         )
     }
 
-    /** Forgets the recorded failure [id], or with  every one; the queue as it was when there is no such one. */
+    /** Forgets the recorded failure [id], or without an id every one; the queue as it was when there is no such one. */
     suspend fun forgetFailures(account: String, id: String? = null): QueueState? = change(account) { state ->
         state.copy(failures = if (id == null) emptyList() else state.failures.filterNot { it.id == id })
     }
@@ -410,8 +427,9 @@ internal class KeptQueue(private val store: OfflineStore) {
     }
 }
 
-/** [this] failure without any value of its space, of what the person saw or of what was not replaced. */
-private fun QueuedWriteFailure.withoutValues() = copy(write = write?.withoutSeen(), replaced = emptyMap())
+/** [this] failure without any value of its space: the title of the item, what the person saw and what was not replaced. */
+private fun QueuedWriteFailure.withoutValues() =
+    copy(write = write?.withoutSeen(), title = null, replaced = emptyMap(), values = emptyList())
 
 private fun OfflineStore.queuePath(account: String) = "$root/$account/$QUEUE"
 

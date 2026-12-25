@@ -68,7 +68,11 @@ internal class RecordingCalendarRepository(
         return window?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         calls += "reschedule ${entry.id}"
         return RepositoryResult.Content(Unit)
     }
@@ -127,6 +131,7 @@ internal class RecordingCalendarRepository(
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         calls += "reschedule following ${entry.id} ${schedule.date} ${schedule.timeFrom}"
         return RepositoryResult.Content("split")

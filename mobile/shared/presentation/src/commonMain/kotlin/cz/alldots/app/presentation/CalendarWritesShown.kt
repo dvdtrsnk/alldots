@@ -170,17 +170,26 @@ internal class CalendarWritesShown {
         creations = creations.filterNot { it.entry.tenant == tenant }
     }
 
-    /** The days of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
-    private val days: List<CalendarDayState>?
+    /** Where the item [itemId] of the window is drawn, `null` when the window does not hold it. */
+    fun scheduleOf(itemId: String): CalendarSchedule? = drawn.orEmpty().firstOrNull { it.id == itemId }?.schedule
+
+    /** The entries of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
+    private val drawn: List<CalendarEntry>?
         get() {
-            val (shownWindow, from, to) = window ?: return null
+            val shownWindow = window?.first ?: return null
             val read = shownWindow.timeline.entries
             val readKeys = read.map(keyOf).toSet()
             val created = creations.map { it.entry.onCalendarOf(shownWindow.calendars) }
                 .filter { keyOf(it) !in readKeys }
-            val entries = (read + created).placedBy(listOfNotNull(asked).let { placings + it })
+            return (read + created).placedBy(listOfNotNull(asked).let { placings + it })
                 .let { placed -> editings.fold(placed) { drawn, editing -> drawn.editedBy(editing, keyOf) } }
-            return dayStatesOf(entries, from, to, CalendarColors(shownWindow.calendars), keyOf)
+        }
+
+    /** The days of the window shown with everything still drawn ahead of it, `null` before a window is shown. */
+    private val days: List<CalendarDayState>?
+        get() {
+            val (shownWindow, from, to) = window ?: return null
+            return dayStatesOf(drawn.orEmpty(), from, to, CalendarColors(shownWindow.calendars), keyOf)
         }
 }
 

@@ -75,7 +75,7 @@ extension SharedNoteEditorScreenModel {
         case .typing(let typing): Self.typing(typing)
         case .blocks(let edit): Self.blocks(edit)
         case .tapBelow: SharedSDK.NoteEditorActionTapBelow.shared
-        case .setTitle(let title): SharedSDK.NoteEditorActionSetTitle(title: title)
+        case .setTitle(let title, let shown): SharedSDK.NoteEditorActionSetTitle(title: title, shown: shown)
         case .flush: SharedSDK.NoteEditorActionFlush.shared
         case .showText(let markdown): SharedSDK.NoteEditorActionShowText(markdown: markdown)
         case .batch(let actions): SharedSDK.NoteEditorActionBatch(actions: actions.map(Self.action))

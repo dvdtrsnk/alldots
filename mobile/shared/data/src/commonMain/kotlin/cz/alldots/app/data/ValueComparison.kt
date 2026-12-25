@@ -74,9 +74,8 @@ internal class ValueComparison(
 
     private fun passes(key: String, held: JsonElement): Boolean {
         val seen = before[key] ?: over[key]
-        val set = listOfNotNull(change[key], storedChange[key]).any { held.holds(it) }
         return when {
-            set -> true
+            storedChange[key]?.let(held::holds) == true -> true
             seen == null -> held.isNone()
             key in before -> held.sameAs(seen) || movedByNight(key, held, seen)
             else -> held.holds(seen) || storedShown[key]?.sameAs(held) == true || movedByNight(key, held, seen)
@@ -97,10 +96,12 @@ internal class ValueComparison(
     }
 }
 
-/** The read of the item [request] writes, with its relations for a write of one. */
+/** The read of the item [request] writes, with the relation it sets for a write of one. */
 internal fun readingWrittenItem(request: ApiRequest): ApiRequest {
     val id = segment(request.path, ITEM_SEGMENT).orEmpty()
-    val query = if (request.setsRelation()) listOf("include" to "relations") else emptyList()
+    val relation = segment(request.path, RELATION_KEY_SEGMENT)?.takeIf { request.setsRelation() }
+    // The server expands a few relations at a time, so the one written is named.
+    val query = relation?.let { listOf("include" to "relations", "relations.$it" to "") }.orEmpty()
     return ApiRequest(HttpMethod.Get, "/api/items/$id", query, space = request.space)
 }
 

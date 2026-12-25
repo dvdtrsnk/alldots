@@ -19,6 +19,34 @@ internal fun titleChange(database: CollectionDatabase?, title: String): Map<Stri
 internal fun typedChange(database: CollectionDatabase?, key: String, text: String): Map<String, FieldValue?> =
     TypedValue.read(database?.property(key)?.kind ?: PropertyKind.TEXT, text)?.let { mapOf(key to it.value) }.orEmpty()
 
+/** The value the property [key] was shown with as [text], by its key; nothing for a text no value is shown as. */
+internal fun typedValue(database: CollectionDatabase?, key: String, text: String): Map<String, FieldValue?> =
+    if (key == database?.title?.key) {
+        mapOf(key to text.takeIf(String::isNotEmpty)?.let(FieldValue::Text))
+    } else {
+        typedChange(database, key, text)
+    }
+
+/**
+ * The value the person began to type over, by its property, when the edit says so: the title, or what the text they saw
+ * stands for.
+ */
+internal fun ItemAction.Edit.typedOver(database: CollectionDatabase?): Map<String, FieldValue?> = when (this) {
+    is ItemAction.Edit.Rename -> database?.title?.let { title -> shown?.let { typedValue(database, title.key, it) } }
+    is ItemAction.Edit.SetText -> shown?.let { typedValue(database, propertyKey, it) }
+    is ItemAction.Edit.SetNumber -> shown?.let { typedValue(database, propertyKey, it) }
+    is ItemAction.Edit.SetFlag,
+    is ItemAction.Edit.SetMembers,
+    is ItemAction.Edit.SetChoices,
+    is ItemAction.Edit.ToggleChoice,
+    is ItemAction.Edit.Choice,
+    is ItemAction.Edit.Unlink,
+    is ItemAction.Edit.Relink,
+    is ItemAction.Edit.AddTarget,
+    is ItemAction.Edit.RemoveTarget,
+    -> null
+}.orEmpty()
+
 /** Whether the edit writes anything: a blank name and a text that is no value of its property do not. */
 internal fun ItemAction.Edit.changes(database: CollectionDatabase?): Boolean = when (this) {
     is ItemAction.Edit.Rename -> titleChange(database, title).isNotEmpty()

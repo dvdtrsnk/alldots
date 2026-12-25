@@ -150,6 +150,24 @@ final class NoteEditorPageTests: XCTestCase {
         XCTAssertFalse(note.editor.isRenaming, "Named elsewhere since")
     }
 
+    func testATitleTypedWhileThePageIsRenamedElsewhereNamesTheOneItWasTypedOver() {
+        let model = model([line]) {
+            $0.path = [NoteEditorPathStep(itemId: "p", title: "Plan", databaseKey: "pages")]
+        }
+        let note = NoteEditorFixture(model: model)
+        note.editor.titleDraft = "Tr"
+        publish(model, to: note) { $0.path[0].title = "Eva's" }
+        note.editor.titleDraft = "Trip"
+        note.editor.rename()
+        XCTAssertEqual(model.actions.last, .setTitle("Trip", shown: "Plan"))
+
+        // The next one is typed over the title just sent, which the page does not have yet.
+        note.editor.titleDraft = "Trip to Brno"
+        publish(model, to: note) { $0.path[0].title = "Trip" }
+        note.editor.rename()
+        XCTAssertEqual(model.actions.last, .setTitle("Trip to Brno"))
+    }
+
     // MARK: - Ending
     /// Not `async`: as when the app ends, the main queue is free to run while the editor waits.
     func testTheOwnerOfANoteGetsTheLastTextBeforeTheAppEnds() {

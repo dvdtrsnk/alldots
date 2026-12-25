@@ -46,6 +46,8 @@ final class CalendarEditor: ObservableObject, Identifiable {
 
     // MARK: - Published Properties
     @Published private var typed: [Field: String] = [:]
+    /// What each field with a typed text showed when its person began to type, after a write of it the text written.
+    private var shown: [Field: String] = [:]
     @Published private(set) var isClosed = false
     /// The texts on their way to the shared details.
     private var sent: [Field: String] = [:]
@@ -93,7 +95,13 @@ final class CalendarEditor: ObservableObject, Identifiable {
     func text(_ field: Field) -> String { typed[field] ?? stored(field) }
 
     func binding(_ field: Field) -> Binding<String> {
-        Binding(get: { self.text(field) }, set: { if $0 != self.text(field) { self.typed[field] = $0 } })
+        Binding(get: { self.text(field) }, set: { self.type($0, into: field) })
+    }
+
+    private func type(_ text: String, into field: Field) {
+        guard text != self.text(field) else { return }
+        if typed[field] == nil { shown[field] = self.text(field) }
+        typed[field] = text
     }
 
     private func stored(_ field: Field) -> String { stored(field, in: store.state) }
@@ -118,12 +126,15 @@ final class CalendarEditor: ObservableObject, Identifiable {
             if isEmptied || sent[field] == nil { typed[field] = nil }
             return
         }
+        let held = stored(field, in: store.currentState)
+        let before = sent[field] == nil ? shown[field].flatMap { $0 == held ? nil : $0 } : nil
         sent[field] = trimmed
+        shown[field] = trimmed
         switch field {
-        case .title: enqueue(.setTitle(trimmed))
-        case .place: enqueue(.setPlace(trimmed))
-        case .url: enqueue(.setUrl(trimmed))
-        case .notes: enqueue(.setDescription(trimmed))
+        case .title: enqueue(.setTitle(trimmed, shown: before))
+        case .place: enqueue(.setPlace(trimmed, shown: before))
+        case .url: enqueue(.setUrl(trimmed, shown: before))
+        case .notes: enqueue(.setDescription(trimmed, shown: before))
         }
     }
 

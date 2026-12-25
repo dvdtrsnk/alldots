@@ -475,8 +475,7 @@ internal class QueueReplayer(
         return when (val outcome = replayOutcome(request, response, retried)) {
             is ReplayOutcome.Done -> {
                 val serverId = write.newId?.let { createdId(request, outcome.answer.body) }
-                val stored = request.storedValues(outcome.answer)
-                store.queue.complete(replaying.account, write, serverId, stored)?.let(publish)
+                store.queue.complete(replaying.account, write, serverId, request.stored(outcome.answer))?.let(publish)
                 waiters.complete(write.id, outcome.answer)
                 state.settledOrChanged(write)
                 true
@@ -512,8 +511,11 @@ internal class QueueReplayer(
         }
         return when {
             outcome is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, current)
-            replaced.isNotEmpty() ->
-                drop(replaying, FailureKind.REJECTED, ApiResponse.Failure(FailureKind.REJECTED, CONFLICT_STATUS), replaced)
+            item != null && replaced.isNotEmpty() -> {
+                val values = store.refusedValues(replaying.account, request, item, replaced)
+                val refusal = ApiResponse.Failure(FailureKind.REJECTED, CONFLICT_STATUS)
+                drop(replaying, FailureKind.REJECTED, refusal) { it.copy(replaced = replaced, values = values) }
+            }
             resent != null -> settle(replaying, resent, replaying.sender.send(resent), retried = true)
             compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
@@ -543,23 +545,22 @@ internal class QueueReplayer(
     }
 
     /**
-     * Drops the write with a failure of [kind] and the server's values it did not replace; its caller, if it still
-     * waits, gets [response]. Always goes on.
+     * Drops the write with a failure of [kind], to which [adding] adds what is known of it besides; its caller, if it
+     * still waits, gets [response]. Always goes on.
      */
     private suspend fun drop(
         replaying: Replaying,
         kind: FailureKind,
         response: ApiResponse?,
-        replaced: Map<String, JsonElement> = emptyMap(),
+        adding: (QueuedWriteFailure) -> QueuedWriteFailure = { it },
     ): Boolean {
         val write = replaying.write
         // A 403 refuses the change, not the session that UNAUTHORIZED stands for.
         val forbidden = (response as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
         val reason = if (forbidden && kind == FailureKind.UNAUTHORIZED) FailureKind.REJECTED else kind
         val refusal = (response as? ApiResponse.Failure)?.inboxItemRefusal(HttpMethod.parse(write.method))
-        val failure = store.failureOf(replaying.account, write, reason, clock.now())
-            .copy(inboxItem = refusal, replaced = replaced)
-        store.queue.drop(replaying.account, write, failure)?.let(publish)
+        val failure = store.failureOf(replaying.account, write, reason, clock.now()).copy(inboxItem = refusal)
+        store.queue.drop(replaying.account, write, adding(failure))?.let(publish)
         waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
         state.settledOrChanged(write)
         return true

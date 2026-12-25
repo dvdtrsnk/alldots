@@ -32,6 +32,20 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(model.actions, [.setTitle("New")])
     }
 
+    func testATextTypedWhileTheItemWasChangedElsewhereSaysWhatItsFieldShowed() {
+        let model = ScriptedItemDetailsScreenModel(
+            state: ItemDetailsState(phase: .content, kind: .event, title: "Old", place: "Office")
+        )
+        let session = ItemDetailsSession(model) { _ in nil }
+        session.type("Ne", into: .title)
+        session.type("Home", into: .place)
+        model.publish(ItemDetailsState(phase: .content, kind: .event, title: "Elsewhere", place: "Office"))
+        session.type("New", into: .title)
+        session.leave(.title)
+        session.leave(.place)
+        XCTAssertEqual(model.actions, [.setTitle("New", shown: "Old"), .setPlace("Home")])
+    }
+
     func testAnUnchangedAndACancelledTextAreNotSent() {
         let session = session()
         session.type("Old", into: .title)

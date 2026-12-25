@@ -18,18 +18,26 @@ final class SharedItemActionMappingTests: XCTestCase {
     @MainActor
     func testItemMapsEachEditAction() {
         let action = { SharedItemScreenModel.action(.edit($0)) as? NSObject }
-        XCTAssertEqual(action(.rename("New")), SharedSDK.ItemActionEditRename(title: "New"))
+        XCTAssertEqual(action(.rename("New")), SharedSDK.ItemActionEditRename(title: "New", shown: nil))
+        XCTAssertEqual(
+            action(.rename("New", shown: "Old")),
+            SharedSDK.ItemActionEditRename(title: "New", shown: "Old")
+        )
         XCTAssertEqual(
             action(.setText(propertyKey: "note", text: "x")),
-            SharedSDK.ItemActionEditSetText(propertyKey: "note", text: "x")
+            SharedSDK.ItemActionEditSetText(propertyKey: "note", text: "x", shown: nil)
+        )
+        XCTAssertEqual(
+            action(.setText(propertyKey: "note", text: "x", shown: "y")),
+            SharedSDK.ItemActionEditSetText(propertyKey: "note", text: "x", shown: "y")
         )
         XCTAssertEqual(
             action(.setNumber(propertyKey: "budget", number: 5.5)),
-            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: KotlinDouble(double: 5.5))
+            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: KotlinDouble(double: 5.5), shown: nil)
         )
         XCTAssertEqual(
-            action(.setNumber(propertyKey: "budget", number: nil)),
-            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: nil)
+            action(.setNumber(propertyKey: "budget", number: nil, shown: "3")),
+            SharedSDK.ItemActionEditSetNumber(propertyKey: "budget", number: nil, shown: "3")
         )
         XCTAssertEqual(
             action(.setFlag(propertyKey: "pinned", isOn: true)),

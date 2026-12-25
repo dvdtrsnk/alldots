@@ -13,7 +13,12 @@ sealed interface ItemDetailsAction {
 
     /** Loads the projects and people a person can pick, once. */
     data object LoadChoices : ItemDetailsAction
-    data class SetTitle(val title: String) : ItemDetailsAction
+
+    /** A text typed into a field; [shown] is the one the field showed when typing began, unless the sheet shows it. */
+    sealed interface Typed : ItemDetailsAction {
+        val shown: String?
+    }
+    data class SetTitle(val title: String, override val shown: String? = null) : Typed
     data object ToggleDone : ItemDetailsAction
 
     /** Tracks the repeating task as a habit, or stops. A task that does not repeat starts repeating every day. */
@@ -21,8 +26,8 @@ sealed interface ItemDetailsAction {
 
     /** The quick second tap on the check mark: the task will not be done. */
     data object Skip : ItemDetailsAction
-    data class SetDescription(val text: String) : ItemDetailsAction
-    data class SetPlace(val text: String) : ItemDetailsAction
+    data class SetDescription(val text: String, override val shown: String? = null) : Typed
+    data class SetPlace(val text: String, override val shown: String? = null) : Typed
     data class SetFlagged(val flagged: Boolean) : ItemDetailsAction
 
     /** How a task reminds of itself at its time; an event and a task without a day ignore it. */
@@ -113,7 +118,7 @@ sealed interface ItemDetailsAction {
     data class SetTravel(val minutes: Int?) : ItemDetailsAction
 
     /** The link of an event; empty is none. */
-    data class SetUrl(val url: String) : ItemDetailsAction
+    data class SetUrl(val url: String, override val shown: String? = null) : Typed
 
     /** Puts an event on the calendar [calendarId]. */
     data class SelectCalendar(val calendarId: String) : ItemDetailsAction

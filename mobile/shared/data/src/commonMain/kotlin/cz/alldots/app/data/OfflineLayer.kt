@@ -198,7 +198,10 @@ class OfflineLayer internal constructor(
      */
     override val status: Flow<OfflineStatus> =
         combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
-            val refused = queue.failures.map { RefusedChange(it.id, it.title, it.change, it.kind, it.inboxItem) }
+            val refused = queue.failures.map { failure ->
+                val values = failure.values.map { it.toDomain() }
+                RefusedChange(failure.id, failure.title, failure.change, failure.kind, failure.inboxItem, values)
+            }
             OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
         }.distinctUntilChanged()
 

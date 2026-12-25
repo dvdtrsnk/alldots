@@ -1008,7 +1008,10 @@ The shared layer keeps the answers of the offline set, the pages and the write q
 read them again behind, answer the writes they show from the queue at once (with or without a connection) and send
 them in order behind, list the writes the server refused for the person to send again or discard, and keep the text of
 note pages; a read outside the offline set waits until the queue is sent, and a frame of the sync socket ends the
-offline state. A read that asks for an answer while it is being read again behind has the request sent once more when a
+offline state. In a space a queued change of an item, a single relation, a repetition or a page title keeps the values
+its person saw (`QueuedWrite.before` and `over`, `SeenValues`) and is written only while the server still holds them
+(`ValueComparison`); otherwise the other member's value stays and the change is listed among the refused ones with both
+values (`docs/adr/2026-12-25-mobile-in-a-space-the-last-writer-does-not-win.md`). A read that asks for an answer while it is being read again behind has the request sent once more when a
 change overtook it, so the windows learn of the change (`ReadingAgain` in `OfflineLayer`)
 (`docs/adr/2026-11-23-mobile-keeps-the-answers-of-the-offline-set.md`,
 `docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md`).

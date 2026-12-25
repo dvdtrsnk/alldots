@@ -7,6 +7,7 @@ import cz.alldots.app.core.TasksTab
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.IsoDate
+import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemChanges
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.NewTask
@@ -310,7 +311,8 @@ class TasksViewModel internal constructor(
                     return@withLock null
                 }
                 val written = try {
-                    spaceRows.itemsOf(current, dependencies.items, dependencies.spaces).update(current, edit.change)
+                    spaceRows.itemsOf(current, dependencies.items, dependencies.spaces)
+                        .update(current, edit.change, edit.over)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -489,8 +491,8 @@ class TasksViewModel internal constructor(
         fun settled(edit: TaskWrite, stored: Boolean) {
             val inverse = edit.inverse
             if (stored && inverse != null) {
-                forward += itemUndo.change(edit.task.kind, edit.task.id, edit.change)
-                backward.addFirst(itemUndo.change(edit.task.kind, edit.task.id, inverse))
+                forward += itemUndo.change(edit.task.kind, edit.task.id, edit.change, over = inverse)
+                backward.addFirst(itemUndo.change(edit.task.kind, edit.task.id, inverse, over = edit.change))
             } else {
                 recordable = false
             }

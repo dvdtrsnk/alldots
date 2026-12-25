@@ -108,9 +108,10 @@ private struct LongTextEditor: View {
             }
             .macSavesOnLeaving {
                 guard draft != original else { return }
-                original = draft
+                defer { original = draft }
                 let edit = FieldDraft.edit(
                     saving: draft,
+                    over: original,
                     propertyKey: field.propertyKey,
                     content: field.content,
                     format: FieldFormat()

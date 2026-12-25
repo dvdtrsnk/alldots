@@ -118,6 +118,7 @@ abstract class CalendarGestureViewModel internal constructor(
         }
         val (itemId, hostId) = target
         val following = scope == CalendarChangeScope.FUTURE_EVENTS
+        val from = scheduleShown(itemId)
         // A drop that moves the item itself leaves it held where it landed, as the system Calendar does, and still
         // held at its old place when the write is refused; one that puts a task into an event, or that answered which
         // occurrences it is for, lets go of it.
@@ -126,10 +127,10 @@ abstract class CalendarGestureViewModel internal constructor(
         queued(itemId, hostId, CalendarPlacing(itemId, schedule, following).takeIf { hostId == null }) { item, host ->
             when {
                 host != null -> edit.putTaskInEvent(item, host)
-                following -> edit.rescheduleFollowing(item, schedule).map { series ->
+                following -> edit.rescheduleFollowing(item, schedule, from.unlessOf(item)).map { series ->
                     writesShown.moved(item, series, schedule.date)
                 }
-                else -> edit.reschedule(item, schedule).then { undo?.rescheduled(item, schedule) }
+                else -> move(item, schedule, from)
             }
         }
     }
@@ -247,6 +248,21 @@ abstract class CalendarGestureViewModel internal constructor(
         }
     }
 }
+
+/** Where the calendar shows the item [itemId] now, the moves not read back yet included. */
+internal fun CalendarGestureViewModel.scheduleShown(itemId: String): CalendarSchedule? =
+    writesShown.scheduleOf(itemId) ?: entryOf(itemId)?.schedule
+
+/** Gives [item] the [schedule] the person moved it to from [from], where it was shown to them. */
+internal suspend fun CalendarGestureViewModel.move(
+    item: CalendarEntry,
+    schedule: CalendarSchedule,
+    from: CalendarSchedule?,
+): RepositoryResult<Unit> =
+    edit.reschedule(item, schedule, from.unlessOf(item)).then { undo?.rescheduled(item, schedule) }
+
+/** This place of [item] when it was read somewhere else since; `null` when it is still there. */
+private fun CalendarSchedule?.unlessOf(item: CalendarEntry): CalendarSchedule? = takeIf { it != item.schedule }
 
 /** The state showing the [days] a move drawn ahead of the server left, which end its drag; itself without them. */
 private fun CalendarState.movedTo(days: List<CalendarDayState>?): CalendarState =

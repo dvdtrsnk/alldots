@@ -22,10 +22,11 @@ final class ItemDetailsSession: ObservableObject {
             }
         }
 
-        func edit(_ text: String) -> ItemDetailsAction {
+        /// `shown` is what the field showed when typing began, when the item holds something else by now.
+        func edit(_ text: String, shown: String?) -> ItemDetailsAction {
             switch self {
-            case .title: .setTitle(text)
-            case .place: .setPlace(text)
+            case .title: .setTitle(text, shown: shown)
+            case .place: .setPlace(text, shown: shown)
             }
         }
     }
@@ -40,6 +41,8 @@ final class ItemDetailsSession: ObservableObject {
     weak var window: NSWindow?
     /// The typed texts the shared model does not hold yet.
     @Published private(set) var drafts: [Field: String] = [:]
+    /// What each field with a draft showed when its person began to type.
+    private var shown: [Field: String] = [:]
     /// Set by a skip to the next date until the date moves or something else is changed, so that its refusal is
     /// explained in its own words.
     @Published private(set) var isSkipping = false
@@ -70,7 +73,10 @@ final class ItemDetailsSession: ObservableObject {
     /// The text `field` shows: what the person typed and has not had written yet, else what the shared model holds.
     func text(_ field: Field) -> String { drafts[field] ?? store.currentState[keyPath: field.value] }
 
-    func type(_ text: String, into field: Field) { drafts[field] = text }
+    func type(_ text: String, into field: Field) {
+        if drafts[field] == nil { shown[field] = self.text(field) }
+        drafts[field] = text
+    }
 
     /// Sends the text typed into `field`, which was just left, when it changed.
     func leave(_ field: Field) {
@@ -163,11 +169,12 @@ private extension ItemDetailsSession {
         if waiting == field { return true }
         guard !isDeleted else { return false }
         guard let typed = drafts[field] else { return false }
-        guard typed != store.currentState[keyPath: field.value] else {
+        let current = store.currentState[keyPath: field.value]
+        guard typed != current else {
             drafts[field] = nil
             return false
         }
-        send(field.edit(typed))
+        send(field.edit(typed, shown: shown[field].flatMap { $0 == current ? nil : $0 }))
         guard store.currentState.askingScope else {
             drafts[field] = nil
             return false

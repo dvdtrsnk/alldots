@@ -89,8 +89,10 @@ extension CollectionTableView {
 
     func commit(_ edit: ItemAction.Edit, row: TableRow) {
         let ids = cursor.targets(of: row.ref, in: shown.refs)
-        if case .rename(let title) = edit {
-            page.send(.table(.setText(itemIds: [row.ref.id], propertyKey: table.titleKey, text: title)))
+        if case .rename(let title, let shown) = edit {
+            let id = row.ref.id
+            let typedOver = shown.map { [id: $0] } ?? [:]
+            page.send(.table(.setText(itemIds: [id], propertyKey: table.titleKey, text: title, shown: typedOver)))
         } else {
             page.edit(edit, of: ids, on: row.ref.id)
         }

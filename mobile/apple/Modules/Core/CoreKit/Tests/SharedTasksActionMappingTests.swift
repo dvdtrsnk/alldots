@@ -88,6 +88,27 @@ final class SharedTasksActionMappingTests: XCTestCase {
     }
 
     @MainActor
+    func testTasksMapsWhatTheCardOfAGestureShowed() throws {
+        let row = TaskRow(
+            id: "t1", title: "Plan", notes: "Note", flagged: true, date: "2026-12-24",
+            timeFrom: "09:00", timeTo: "10:00", projectId: "p1"
+        )
+        let actions = [TasksAction.rename(taskId: "t1", title: "Mine")]
+        let batch = try XCTUnwrap(
+            Tasks.action(.batch(actions, shown: ShownTask(row))) as? SharedSDK.TasksActionBatch
+        )
+        XCTAssertEqual(
+            batch.shown,
+            SharedSDK.ShownTask(
+                title: "Plan", notes: "Note", date: "2026-12-24", timeFrom: "09:00", timeTo: "10:00",
+                projectId: "p1", flagged: true
+            )
+        )
+        let unchanged = try XCTUnwrap(Tasks.action(.batch(actions)) as? SharedSDK.TasksActionBatch)
+        XCTAssertNil(unchanged.shown)
+    }
+
+    @MainActor
     func testTasksMapsTheActionsOfOneGesture() throws {
         let batch = try XCTUnwrap(
             Tasks.action(.batch([.rename(taskId: "t1", title: "Nový"), .flag(taskId: "t1", flagged: true)]))

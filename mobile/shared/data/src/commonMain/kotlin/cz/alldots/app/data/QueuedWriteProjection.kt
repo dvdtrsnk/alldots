@@ -16,7 +16,6 @@ private const val OK_STATUS = 200
 private const val NOT_FOUND_STATUS = 404
 private const val DATABASE_SEGMENT = 3
 private const val ITEM_SEGMENT = 3
-private const val RELATION_KEY_SEGMENT = 5
 private const val RELATION_TARGET_SEGMENT = 6
 private const val SERIES_SEGMENT = 4
 private const val OCCURRENCE_DATE_SEGMENT = 6
@@ -242,7 +241,9 @@ internal object QueuedWriteProjection {
         return element.rewritten(change = { node ->
             val stored = node.text("kind") != null && node.text("seriesId") == series &&
                 node.text("occurrenceDate") == day
-            val storedFields = mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false))
+            // In a space the entry names the version of the item made up, not that of the series it was shown from.
+            val version = write.queuedAt.takeIf { write.request.space != null }?.let { "version" to JsonPrimitive(it) }
+            val storedFields = mapOf("id" to JsonPrimitive(made), "readOnly" to JsonPrimitive(false)) + listOfNotNull(version)
             if (stored) JsonObject(node + storedFields) else node
         })
     }

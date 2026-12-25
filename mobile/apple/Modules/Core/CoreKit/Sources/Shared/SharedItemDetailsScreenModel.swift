@@ -178,11 +178,11 @@ extension ItemDetailsAction {
         case .dismissNotice: SharedSDK.ItemDetailsActionDismissNotice.shared
         case .loadChoices: SharedSDK.ItemDetailsActionLoadChoices.shared
         case .searchProjects(let text): SharedSDK.ItemDetailsActionSearchProjects(text: text)
-        case .setTitle(let title): SharedSDK.ItemDetailsActionSetTitle(title: title)
+        case .setTitle(let title, let shown): SharedSDK.ItemDetailsActionSetTitle(title: title, shown: shown)
         case .toggleDone: SharedSDK.ItemDetailsActionToggleDone.shared
         case .skip: SharedSDK.ItemDetailsActionSkip.shared
-        case .setDescription(let text): SharedSDK.ItemDetailsActionSetDescription(text: text)
-        case .setPlace(let text): SharedSDK.ItemDetailsActionSetPlace(text: text)
+        case .setDescription(let text, let shown): SharedSDK.ItemDetailsActionSetDescription(text: text, shown: shown)
+        case .setPlace(let text, let shown): SharedSDK.ItemDetailsActionSetPlace(text: text, shown: shown)
         case .setFlagged(let flagged): SharedSDK.ItemDetailsActionSetFlagged(flagged: flagged)
         case .setReminder(let reminder): SharedSDK.ItemDetailsActionSetReminder(reminder: reminder.shared)
         case .setDate(let date): SharedSDK.ItemDetailsActionSetDate(date: date)
@@ -213,7 +213,7 @@ extension ItemDetailsAction {
         case .relink(let value): SharedSDK.ItemDetailsActionRelink(value: value.shared)
         case .setStart(let date, let time): SharedSDK.ItemDetailsActionSetStart(date: date, time: time)
         case .setEnd(let date, let time): SharedSDK.ItemDetailsActionSetEnd(date: date, time: time)
-        case .setUrl(let url): SharedSDK.ItemDetailsActionSetUrl(url: url)
+        case .setUrl(let url, let shown): SharedSDK.ItemDetailsActionSetUrl(url: url, shown: shown)
         case .selectCalendar(let id): SharedSDK.ItemDetailsActionSelectCalendar(calendarId: id)
         case .delete: SharedSDK.ItemDetailsActionDelete.shared
         case .deleteFollowing: SharedSDK.ItemDetailsActionDeleteFollowing.shared

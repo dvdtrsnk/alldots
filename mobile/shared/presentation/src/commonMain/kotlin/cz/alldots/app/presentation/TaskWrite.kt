@@ -14,7 +14,9 @@ import cz.alldots.app.domain.singleLineTitle
  * One write to [task]: the [change] the server is asked for and what the row shows until it answers ([optimistic]).
  * The tasks are read again after the answer when [reload] is set, and the task stays in the list a moment while done
  * tasks are hidden when it [lingers]. [inverse] is the change that puts the task back as it was and [undoKind] says
- * what the person did; without an [inverse] the write cannot be undone.
+ * what the person did; without an [inverse] the write cannot be undone. [over] is the change that would set what the
+ * person saw, for a write whose task shows something else by the time it is sent: the row shows the project just picked,
+ * so the one it showed before is named.
  */
 internal class TaskWrite(
     val task: WorkItem,
@@ -23,8 +25,31 @@ internal class TaskWrite(
     val lingers: Boolean = false,
     val inverse: ItemChange? = null,
     val undoKind: UndoKind? = null,
+    val over: ItemChange? = inverse?.takeIf { it is ItemChange.OneTarget },
     val optimistic: (WorkItem) -> WorkItem,
-)
+) {
+    /** This write, made in a card that showed [shown] of the task. */
+    fun over(shown: ShownTask): TaskWrite =
+        TaskWrite(task, change, reload, lingers, inverse, undoKind, shown.where(change, task) ?: over, optimistic)
+}
+
+/**
+ * The change that sets what [this] showed of [task] where [change] writes; `null` where the row still shows the same,
+ * whatever the server holds behind it, and for a change no card makes.
+ */
+private fun ShownTask.where(change: ItemChange, task: WorkItem): ItemChange? {
+    val day = task.effectiveDate ?: task.schedule.date
+    val now = task.schedule
+    return when {
+        change is ItemChange.Title && title != task.title -> ItemChange.Title(title)
+        change is ItemChange.Description && notes != task.description.trim() -> ItemChange.Description(notes)
+        change is ItemChange.Flagged && flagged != task.flagged -> ItemChange.Flagged(flagged)
+        change is ItemChange.Project && projectId != task.project?.id -> ItemChange.Project(projectId)
+        change is ItemChange.Reschedule && Triple(date, timeFrom, timeTo) != Triple(day, now.timeFrom, now.timeTo) ->
+            ItemChange.Reschedule(now.copy(date = date, timeFrom = timeFrom, timeTo = timeTo))
+        else -> null
+    }
+}
 
 /** A task of the screen's own list, not one a space shows below it: a drag neither moves among those nor numbers them. */
 private val isOwn: (WorkItem) -> Boolean = { it.tenant == Tenant.Personal }
@@ -42,6 +67,7 @@ internal fun TasksAction.taskWrites(
     this is TasksAction.MoveTask -> today?.let { writes(loaded.filter(isOwn), groups, it) }.orEmpty()
     this is TasksAction.MoveTasks -> today?.let { writes(loaded.filter(isOwn), groups, it) }.orEmpty()
     this is TasksAction.Batch -> actions.flatMap { it.taskWrites(loaded, projects, groups, today) }
+        .map { write -> shown?.let(write::over) ?: write }
     else -> listOfNotNull(taskWrite(loaded, projects, groups))
 }
 

@@ -145,6 +145,13 @@ Order inside the caller's transaction:
   `people/lastContact.ts` passes) leave both unchanged. `ifVersion` is compared with the
   locked row's `version`, never with a timestamp: two writes in one transaction-start millisecond
   still get distinct versions.
+- Three more writes take an optional expectation and check it in their own transaction, after the row lock of the item;
+  a mismatch writes nothing and is `409 version_conflict` with `details.currentItem`, and an absent field checks
+  nothing. The repetition of a task (`PUT` and `DELETE /api/tasks/:id/recurrence`, body and query) and the title of a
+  page (`PATCH /api/items/:id/page/title`) take `ifVersion`. A single relation (`PUT /api/items/:id/relations/:key`)
+  takes `expectedTargetItemId`, `null` for none, because an edge does not advance `items.version`; a stored target that
+  a read hides (in the trash, of an archived database or of a switched-off app module) counts as none, and the target
+  that is already set is a success.
 
 ### Pre-write transforms
 

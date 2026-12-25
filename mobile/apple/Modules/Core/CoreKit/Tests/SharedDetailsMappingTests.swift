@@ -274,6 +274,26 @@ final class SharedDetailsMappingTests: XCTestCase {
     }
 }
 
+// MARK: - Typed over
+extension SharedDetailsMappingTests {
+
+    @MainActor
+    func testDetailsMapsTheTextAFieldShowedWhenTypingBegan() {
+        typealias SDK = SharedSDK
+        XCTAssertNil((Details.action(.setTitle("A")) as? SDK.ItemDetailsActionSetTitle)?.shown)
+        XCTAssertEqual(
+            (Details.action(.setTitle("A", shown: "O")) as? SDK.ItemDetailsActionSetTitle)?.shown, "O"
+        )
+        XCTAssertEqual(
+            (Details.action(.setDescription("A", shown: "O")) as? SDK.ItemDetailsActionSetDescription)?.shown, "O"
+        )
+        XCTAssertEqual(
+            (Details.action(.setPlace("A", shown: "O")) as? SDK.ItemDetailsActionSetPlace)?.shown, "O"
+        )
+        XCTAssertEqual((Details.action(.setUrl("A", shown: "O")) as? SDK.ItemDetailsActionSetUrl)?.shown, "O")
+    }
+}
+
 // MARK: - Reminder
 extension SharedDetailsMappingTests {
 

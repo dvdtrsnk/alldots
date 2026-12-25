@@ -10,6 +10,7 @@ import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.ProjectMoveOutcome
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.UpdatePropertyOption
 import cz.alldots.app.domain.map
 
@@ -30,8 +31,8 @@ internal class CollectionUndo(
     ) {
         center.record(
             UndoKind.EDIT_ITEM,
-            undo = update(database, itemId, before),
-            redo = update(database, itemId, changes),
+            undo = update(database, itemId, before, over = changes),
+            redo = update(database, itemId, changes, over = before),
         )
     }
 
@@ -48,7 +49,11 @@ internal class CollectionUndo(
 
     /** A project put under [after], or at the top for `null`, from under [before]. */
     fun moved(projectId: String, before: String?, after: String?) {
-        center.record(UndoKind.MOVE_ITEM, undo = move(projectId, before), redo = move(projectId, after))
+        center.record(
+            UndoKind.MOVE_ITEM,
+            undo = move(projectId, before, from = after),
+            redo = move(projectId, after, from = before),
+        )
     }
 
     /** A choice of a property written as [after] over [before]; the schema is read again after either. */
@@ -70,8 +75,8 @@ internal class CollectionUndo(
         center.record(UndoKind.ADD_ITEM, undo = { writes.delete(itemId) }, redo = { items.restore(itemId) })
     }
 
-    private fun move(projectId: String, parentId: String?): UndoWrite = {
-        when (val moved = writes.moveProject(projectId, parentId)) {
+    private fun move(projectId: String, parentId: String?, from: String?): UndoWrite = {
+        when (val moved = writes.moveProject(projectId, parentId, over = ShownTarget(from))) {
             is RepositoryResult.Failure -> moved
             is RepositoryResult.Content -> when (moved.value) {
                 ProjectMoveOutcome.Moved -> RepositoryResult.Content(Unit)
@@ -84,11 +89,20 @@ internal class CollectionUndo(
         UpdatePropertyOption(reads, writes)(property, value.key, value.label, value.color, value.icon).map { }
     }
 
-    /** Reads the item as it is now, so the write names its version and a change made since is kept. */
-    fun update(database: CollectionDatabase, itemId: String, values: Map<String, FieldValue?>): UndoWrite = {
+    /**
+     * Writes [values] where the step left [over]. It reads the item as it is now, so the write names its version and
+     * a change made since to another property is kept; in a space one made since to the same property is kept too,
+     * and the write refused.
+     */
+    fun update(
+        database: CollectionDatabase,
+        itemId: String,
+        values: Map<String, FieldValue?>,
+        over: Map<String, FieldValue?>,
+    ): UndoWrite = {
         when (val read = reads.item(itemId, emptyList())) {
             is RepositoryResult.Failure -> read
-            is RepositoryResult.Content -> writes.update(database, itemId, read.value.version, values).map { }
+            is RepositoryResult.Content -> writes.update(database, itemId, read.value.version, values, over).map { }
         }
     }
 }

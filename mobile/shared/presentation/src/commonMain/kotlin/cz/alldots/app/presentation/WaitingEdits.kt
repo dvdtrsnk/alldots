@@ -1,24 +1,41 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.FieldValue
+
 /**
- * The edits of an item that wait for the write before them, in the order they were made. A value followed by a later
- * one of the same property, or a name by a later name, is not written.
+ * An [edit] that waits, with the values of the item its person saw: those [shown] when they made it, or what an own
+ * edit before it wrote since. A property without a value is not in the map; the map is `null` when the item was not
+ * read yet.
+ */
+internal class WaitingEdit(val edit: ItemAction.Edit, val shown: Map<String, FieldValue?>?)
+
+/**
+ * The edits of an item that wait for the write before them, in the order they were made, each with the values its
+ * person saw. A value followed by a later one of the same property, or a name by a later name, is not written.
  */
 internal class WaitingEdits {
-    private val edits = ArrayDeque<ItemAction.Edit>()
+    private val edits = ArrayDeque<WaitingEdit>()
 
     val isEmpty: Boolean get() = edits.isEmpty()
 
-    fun add(edit: ItemAction.Edit) {
-        edits += edit
+    /** Keeps [edit], made while the item was shown with the values [shown]. */
+    fun add(edit: ItemAction.Edit, shown: Map<String, FieldValue?>?) {
+        edits += WaitingEdit(edit, shown)
+    }
+
+    /** The person's edit before those that wait wrote [changes]: that is what they saw since, whatever was read. */
+    fun written(changes: Map<String, FieldValue?>) {
+        val later = edits.map { WaitingEdit(it.edit, it.shown?.plus(changes)) }
+        edits.clear()
+        edits += later
     }
 
     /** The next edit to write. One that [changes] nothing, as a blank name, replaces none before it. */
-    fun next(changes: (ItemAction.Edit) -> Boolean): ItemAction.Edit? {
+    fun next(changes: (ItemAction.Edit) -> Boolean): WaitingEdit? {
         while (true) {
             val edit = edits.removeFirstOrNull() ?: return null
-            val value = edit.replaced
-            if (value == null || edits.none { it.replaced == value && changes(it) }) return edit
+            val value = edit.edit.replaced
+            if (value == null || edits.none { it.edit.replaced == value && changes(it.edit) }) return edit
         }
     }
 

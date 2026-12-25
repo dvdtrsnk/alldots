@@ -215,7 +215,11 @@ sealed interface NoteEditorAction {
     /** Turns a block into a subpage titled with its text; an empty block's new subpage opens at once. */
     data class MakeSubpage(val blockId: String) : NoteEditorAction
     data class OpenPage(val blockId: String) : NoteEditorAction
-    data class SetTitle(val title: String) : NoteEditorAction
+
+    /**
+     * Names the page. [shown] is the title the person began to type over, passed when the page has another one by now.
+     */
+    data class SetTitle(val title: String, val shown: String? = null) : NoteEditorAction
 
     /** Writes a waiting change now, as the screen goes away. */
     data object Flush : NoteEditorAction

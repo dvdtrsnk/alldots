@@ -54,4 +54,19 @@ final class FieldDraftTests: XCTestCase {
         XCTAssertEqual(edit("4,5", .number(3.5)), .setText(propertyKey: "k", text: "4,5"))
         XCTAssertEqual(edit("", .clock("09:00")), .setText(propertyKey: "k", text: ""))
     }
+
+    func testADraftNamesTheTextItWasTypedOverOnceTheValueIsAnother() {
+        let edit = { (original: String, content: FieldContent) in
+            FieldDraft.edit(
+                saving: "Mine",
+                over: original,
+                propertyKey: "k",
+                content: content,
+                format: FieldFormat(calendar: self.calendar, locale: self.czech, now: self.now)
+            )
+        }
+        XCTAssertEqual(edit("Old", .text("Old")), .setText(propertyKey: "k", text: "Mine"))
+        XCTAssertEqual(edit("Old", .text("Eva's")), .setText(propertyKey: "k", text: "Mine", shown: "Old"))
+        XCTAssertEqual(edit("", .text("Eva's")), .setText(propertyKey: "k", text: "Mine", shown: ""))
+    }
 }
