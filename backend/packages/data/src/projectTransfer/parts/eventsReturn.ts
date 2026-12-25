@@ -23,7 +23,7 @@ import {
 } from "../../calendar/sync/eventPushStore.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
-import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "../systemSchema.js";
+import { readSystemSchema, requireDefinition, type SystemSchema } from "../systemSchema.js";
 import { NotPreparedError } from "../transferStorage.js";
 import { insertEdges } from "./edges.js";
 import { lockAccountOrWait } from "./eventAccounts.js";
@@ -49,7 +49,7 @@ export async function takeEventsBack(
   const { rows } = await client.query<{ id: string; master_id: string }>(
     `SELECT id, coalesce(properties->>$3, id::text) AS master_id FROM items
       WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND database_id = $2 ORDER BY id`,
-    [itemIds, requireDatabaseId(space, "events"), EVENT_SERIES_ID_PROPERTY_KEY],
+    [itemIds, space.databases.get("events") ?? null, EVENT_SERIES_ID_PROPERTY_KEY],
   );
   const events = rows.map((row) => ({ id: row.id, masterId: row.master_id }));
 
