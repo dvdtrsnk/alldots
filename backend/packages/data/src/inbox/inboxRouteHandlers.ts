@@ -80,6 +80,8 @@ import type { ItemRow } from "../types.js";
 import { isProposalOptionField, listProposalOptions, PROPOSAL_OPTION_FIELDS } from "./proposalOptions.js";
 import { readItemOrigin } from "./itemOriginsStore.js";
 import type { CustomRouteResult, RouteParams, RouteBody, RouteUser, RouteLocale } from "../customRoute.js";
+import { itemShownTo } from "../chokePoint/writeAnswer.js";
+import { PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import { requestUrl, requireBodyObject } from "../customRoute.js";
 
 /** `identity` and `req` are optional on the card routes. */
@@ -716,7 +718,11 @@ export function createChangeInboxItemTypeRouteHandler(pool: Pool) {
           { itemId, ...input, ...(actingUserId === undefined ? {} : { actingUserId }) },
         ),
     );
-    return { status: 200, body: result };
+    // Projected after the idempotent write, so a repeated key is answered as the person may read the card now.
+    const { card } = result;
+    const shown =
+      card === null ? null : await withTransaction(pool, (client) => itemShownTo(client, PERSON_READER, card));
+    return { status: 200, body: { ...result, card: shown } };
   };
 }
 

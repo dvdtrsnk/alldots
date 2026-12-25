@@ -15,6 +15,7 @@ import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppMo
 import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import { projectItemsForRead } from "./itemReadProjection.js";
+import { hideClosedRollupValuesForWriter } from "../agentGrants/closedSensitiveAggregationAccess.js";
 import { runPersonalValueWriteHooks } from "./hooks.js";
 import { updateItemWithClient } from "./itemWrites.js";
 import { SYSTEM_WRITER, type WriterIdentity } from "./writerKind.js";
@@ -102,7 +103,7 @@ export async function setPersonalValuesWithClient(
         writer,
       },
     );
-    return (await projectItemsForRead(client, [updated]))[0]!;
+    return (await hideClosedRollupValuesForWriter(client, writer, await projectItemsForRead(client, [updated])))[0]!;
   }
 
   const item = await readLiveItem(client, input.itemId);
@@ -131,7 +132,7 @@ export async function setPersonalValuesWithClient(
       memberOnly: true,
     }),
   );
-  return (await projectItemsForRead(client, [item]))[0]!;
+  return (await hideClosedRollupValuesForWriter(client, writer, await projectItemsForRead(client, [item])))[0]!;
 }
 
 /** A person's own values of an item of the tenant in scope, for a late request that names them beside shared ones. */

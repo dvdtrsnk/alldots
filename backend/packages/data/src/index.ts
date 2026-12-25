@@ -67,7 +67,7 @@ export { propertyDeleteWithClient } from "./chokePoint/propertyOps.js";
 export { viewDeleteWithClient } from "./chokePoint/viewOps.js";
 export { computeDeleteImpact, type DeleteImpact } from "./trash/deleteImpact.js";
 export { itemDeleteWithClient } from "./chokePoint/itemTrash.js";
-export { SYSTEM_WRITER, type WriterIdentity, type WriterKind } from "./chokePoint/writerKind.js";
+export * from "./chokePoint/exports.js";
 export {
   assertAgentDatabaseAccess,
   PERSON_READER,
