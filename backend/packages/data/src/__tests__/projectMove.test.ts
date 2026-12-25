@@ -141,7 +141,7 @@ describe("what arrives in the space", () => {
     const copies = new Set(rowsOf(ownerAfter, "project_transfer_copies").map((row) => row.copy_id));
     const moved = arrived.filter((row) => !copies.has(row.id));
     expect(moved.map((row) => row.id).sort()).toEqual(project.moved);
-    expect(arrived).toHaveLength(project.moved.length + 3);
+    expect(arrived).toHaveLength(project.moved.length + Object.keys(project.contacts).length);
     const left: Record<string, string[]> = {
       [project.projects.root]: ["tags", "pinned", "pinnedOrder"],
       [project.tasks.task]: ["notifications", "manualOrder"],
@@ -246,9 +246,9 @@ describe("what arrives in the space", () => {
     expect(changes(spaceChanges, "value_link_sources").added).toMatchObject([{ source_item_id: project.projects.sub }]);
   });
 
-  it("copies people and companies with their contact, and the owner's own person by name", () => {
+  it("copies people and companies with every value, and the owner's own person by name", () => {
     const copies = byId(changes(spaceChanges, "items").added);
-    const { person, self, company } = project.contacts;
+    const { person, self, company, employer } = project.contacts;
     expect(copies.get(copyOf(person))).toMatchObject({
       database_id: target.databases.get("people"),
     });
@@ -257,6 +257,10 @@ describe("what arrives in the space", () => {
       phones: "+420 111 222 333",
       contact: project.signalKey,
       emails: "petra@green.example",
+      relationship: "therapist",
+      birthday: "1951-02-03",
+      birthdayYearKnown: true,
+      lastContact: "2026-12-01",
     });
     const contact = rowsOf(spaceAfter, "properties").find(
       (row) => row.id === target.properties.get("people.contact")?.id,
@@ -270,7 +274,20 @@ describe("what arrives in the space", () => {
       ico: "12345678",
       web: "https://seeds.example",
     });
-    expect([person, self, company].some((id) => copies.has(id))).toBe(false);
+    expect(copies.get(copyOf(employer))?.properties).toEqual({ name: "Green Therapy", web: "https://green.example" });
+    const originals = [person, self, company, employer];
+    expect(originals.some((id) => copies.has(id))).toBe(false);
+    const people = [...copies.values()].filter((row) =>
+      ["people", "companies"].some((key) => row.database_id === target.databases.get(key)),
+    );
+    expect(people).toHaveLength(originals.length);
+  });
+
+  it("keeps with the owner the values each copy was made with", () => {
+    const copies = byId(changes(spaceChanges, "items").added);
+    const kept = rowsOf(ownerAfter, "project_transfer_copies").filter((row) => row.kind !== "database");
+    expect(kept).toHaveLength(4);
+    for (const row of kept) expect(row.base).toEqual(copies.get(row.copy_id)?.properties);
   });
 
   it("writes in no table beyond these", () => {
@@ -307,9 +324,14 @@ describe("the edges", () => {
     const nameOf = (schema: SystemSchema, id: unknown) =>
       [...schema.properties].find(([, { definition }]) => definition?.id === id && definition?.side === "a")?.[0] ?? id;
     // A stored day has no project of its own; in the space it gets the shared one.
-    const placed = arrived.filter((row) => !before.has(row.id));
-    expect(placed).toMatchObject([{ item_a: projects.root, item_b: tasks.storedDay, metadata: {} }]);
-    expect(nameOf(target, placed[0]?.relation_definition_id)).toBe("projects.tasks");
+    // The edge between two copies is a new one too.
+    const made = arrived
+      .filter((row) => !before.has(row.id))
+      .map((row) => [nameOf(target, row.relation_definition_id), row.item_a, row.item_b, row.metadata]);
+    expect(made.sort()).toEqual([
+      ["people.companies", copyOf(contacts.person), copyOf(contacts.employer), {}],
+      ["projects.tasks", projects.root, tasks.storedDay, {}],
+    ]);
     const moved = arrived.filter((row) => before.has(row.id));
     for (const row of moved) {
       const old = before.get(row.id);
@@ -575,7 +597,6 @@ describe("what nobody else notices", () => {
       expect(everything.replaceAll(`dig-${owner.tenantId}`, "")).not.toContain(id);
     }
     expect(everything).not.toContain("privateArea");
-    expect((spaceAfter.get("items") ?? []).join("\n")).not.toMatch(/relationship|birthday/);
   });
 
   it("sees the rows of one tenant in every statement, first the owner's and then the space's", () => {

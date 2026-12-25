@@ -1,5 +1,6 @@
 // The edges of a shared project: one inside it moves, one to a copied person or company leads to the copy, and one to
 // anything that stays becomes a pointer of the owner.
+import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { enqueueRollupRecomputeForEdge } from "../../rollup/recompute.js";
 import { requireRowCount } from "../movedRows.js";
@@ -116,6 +117,44 @@ export async function takeEdges(
       .map((edge) => (hostEvents.side === "a" ? edge.itemA : edge.itemB))
       .filter((id) => inSet.has(id)),
   };
+}
+
+/**
+ * The edges between a copied person and a copied company as new ones between the copies. The owner's own person takes
+ * none along.
+ */
+export async function readEdgesOfCopies(
+  client: PoolClient,
+  set: ProjectSet,
+  ids: ReadonlyMap<string, string>,
+): Promise<Edge[]> {
+  const { rows } = await client.query<{
+    relation_definition_id: string;
+    item_a: string;
+    item_b: string;
+    metadata: string;
+  }>(
+    `SELECT relation_definition_id, item_a, item_b, metadata::text AS metadata FROM item_relations
+      WHERE tenant_id = app_tenant_default() AND relation_definition_id = $3
+        AND ((item_a = ANY($1::uuid[]) AND item_b = ANY($2::uuid[])) OR (item_a = ANY($2::uuid[]) AND item_b = ANY($1::uuid[])))`,
+    [
+      set.personIds.filter((id) => id !== set.selfPersonId),
+      set.companyIds,
+      requireDefinition(set.schema, "people.companies").id,
+    ],
+  );
+  const counterpart = (id: string): string => {
+    const found = ids.get(id);
+    if (found === undefined) throw new Error("An edge of a copied person has no counterpart in the space");
+    return found;
+  };
+  return rows.map((row) => ({
+    id: randomUUID(),
+    definitionId: counterpart(row.relation_definition_id),
+    itemA: counterpart(row.item_a),
+    itemB: counterpart(row.item_b),
+    metadata: row.metadata,
+  }));
 }
 
 function toRow(edge: Edge): string {

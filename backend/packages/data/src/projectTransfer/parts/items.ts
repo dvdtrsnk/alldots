@@ -2,7 +2,6 @@
 // value links, the rows and the schema of its inline databases, and the copies of its people and companies.
 import type { PoolClient } from "pg";
 import { enqueueRollupBackfill } from "../../rollup/recompute.js";
-import { getSelfPersonId } from "../../selfPerson.js";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { insertCopies } from "../copiesStore.js";
 import { assertUnreferenced, insertRows, requireRowCount, takeRows } from "../movedRows.js";
@@ -11,15 +10,12 @@ import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { insertParkedRows, parkTakenRows } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
-import { insertEdges, placeTasks, takeEdges } from "./edges.js";
+import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
 import { insertInlineSchema, insertViews, readInlineSchema, takeInlineSchema, takeViews } from "./inlineDatabases.js";
 import { ITEMS_CLASSES } from "./itemsClasses.js";
 import type { PartInsert, TransferPart } from "./part.js";
 import { enqueueMovedTaskJobs, insertSeries, skipMovedDays, stripTrails, takeSeries } from "./series.js";
 import { insertValueLinks, takeValueLinks } from "./valueLinks.js";
-
-/** What a copy gets of its original; the person who shares gets the name alone. */
-const COPIED_KEYS = { person: ["name", "phones", "contact", "emails"], company: ["name", "ico", "web"] } as const;
 
 /** The names of a person's areas: never told to a space, and given back with the project. */
 const AREAS_KEY = "tags";
@@ -36,16 +32,16 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   const systemIds = mapSystemIds(set.schema, target);
   await assertItemsCross(client, set, target, systemIds);
 
-  const selfPersonId = await getSelfPersonId(client);
-  const options = await readUsedOptions(client, set, target, selfPersonId);
+  const options = await readUsedOptions(client, set, target);
   const personal = await readPersonalValues(client, set, target);
   const trails = await stripTrails(half, set);
   await parkAreas(half, set);
-  const copies = await readCopies(half, set, selfPersonId);
+  const copies = await readCopies(half, set);
   const ids = new Map([...systemIds, ...[...copies].map(([original, copy]) => [original, copy.id] as const)]);
 
   const inline = await readInlineSchema(client, set.databaseIds, new Set(systemIds.keys()));
   const edges = await takeEdges(half, set, inline, ids, new Set(copies.keys()));
+  const copiedEdges = await readEdgesOfCopies(client, set, ids);
   const links = await takeValueLinks(half, set);
   await keepMovedCreateKeys(client, set.itemIds, transfer.spaceTenantId);
   const createKeys = await takeRows(client, "idempotency_keys", "x.item_id = ANY($1::uuid[])", [set.itemIds]);
@@ -107,7 +103,7 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
     await insertValueLinks(into, links);
     await insertRows(into, "agent_database_grants", grants);
     await insertPersonalValues(into, personal, ownerUserId);
-    await insertEdges(into, edges.moved);
+    await insertEdges(into, [...edges.moved, ...copiedEdges]);
     await placeTasks(into, set, target);
     await enqueueMovedTaskJobs(into, set, edges.unhostedTaskIds);
     await enqueueRollups(into);
@@ -127,7 +123,10 @@ async function enqueueRollups(client: PoolClient): Promise<void> {
 
 const MAPPED_DATABASE = "coalesce(($2::jsonb ->> x.database_id::text)::uuid, x.database_id)";
 
-/** Throws for an item of a database the target does not have, and for a value the target has no property for. */
+/**
+ * Throws for a moved or copied item of a database the target does not have, and for a value the target has no property
+ * for: the schema of People and Companies is locked, so no person has a column of their own there.
+ */
 async function assertItemsCross(
   client: PoolClient,
   set: ProjectSet,
@@ -140,7 +139,7 @@ async function assertItemsCross(
        JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id
        LEFT JOIN LATERAL jsonb_each(i.properties) value ON d.system AND value.value <> 'null'
       WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[])`,
-    [set.itemIds],
+    [[...set.itemIds, ...set.personIds, ...set.companyIds]],
   );
   for (const row of rows) {
     if (set.databaseIds.includes(row.database_id)) continue;
@@ -160,13 +159,8 @@ interface UsedOption {
   option: string;
 }
 
-/** The options of system selects that a moved item or a copied person has, but for the areas of a project. */
-async function readUsedOptions(
-  client: PoolClient,
-  set: ProjectSet,
-  target: SystemSchema,
-  selfPersonId: string | null,
-): Promise<UsedOption[]> {
+/** The options of system selects that a moved or copied item has, but for the areas of a project. */
+async function readUsedOptions(client: PoolClient, set: ProjectSet, target: SystemSchema): Promise<UsedOption[]> {
   const { rows } = await client.query<{ database_key: string; property_key: string; key: string; option: string }>(
     `SELECT DISTINCT ON (${DATABASE_KEY_SQL}, p.key, option.value ->> 'key')
             ${DATABASE_KEY_SQL} AS database_key, p.key AS property_key, option.value ->> 'key' AS key, option.value::text AS option
@@ -175,15 +169,14 @@ async function readUsedOptions(
        JOIN properties p ON p.tenant_id = d.tenant_id AND p.database_id = d.id AND p.type IN ('select', 'multi_select')
        CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.config -> 'options', '[]')) option
       WHERE i.tenant_id = app_tenant_default() AND NOT (${DATABASE_KEY_SQL} = $3 AND p.key = $4)
-        AND (i.id = ANY($1::uuid[]) OR (i.id = ANY($2::uuid[]) AND p.key = ANY($5::text[])))
+        AND i.id = ANY($1::uuid[] || $2::uuid[])
         AND (i.properties -> p.key = option.value -> 'key' OR i.properties -> p.key @> jsonb_build_array(option.value -> 'key'))`,
     [
       set.itemIds,
       // The owner's own person takes no option along.
-      set.personIds.filter((id) => id !== selfPersonId),
+      [...set.personIds, ...set.companyIds].filter((id) => id !== set.selfPersonId),
       PROJECTS_MODULE_ID,
       AREAS_KEY,
-      COPIED_KEYS.person,
     ],
   );
   return rows.flatMap((row) => {
@@ -305,23 +298,23 @@ interface CopiedItem {
   properties: string;
 }
 
-/** The copies of the project's people and companies, by original. */
-async function readCopies(
-  { client, transfer }: TransferHalf,
-  set: ProjectSet,
-  selfPersonId: string | null,
-): Promise<Map<string, CopiedItem>> {
+/** The copies of the project's people and companies, by original: all values, but of the owner's own person the name. */
+async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): Promise<Map<string, CopiedItem>> {
   const copies = new Map<string, CopiedItem>();
   for (const [kind, databaseKey, originals] of [
     ["person", PEOPLE_MODULE_ID, set.personIds],
     ["company", COMPANIES_MODULE_ID, set.companyIds],
   ] as const) {
-    const ids = await insertCopies(client, transfer.spaceTenantId, kind, originals);
     const { rows } = await client.query<{ id: string; properties: string }>(
-      `SELECT i.id, coalesce((SELECT jsonb_object_agg(key, i.properties -> key) FROM unnest($2::text[]) key
-                               WHERE i.properties ? key AND (i.id IS DISTINCT FROM $3::uuid OR key = 'name')), '{}')::text AS properties
-         FROM items i WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[])`,
-      [originals, COPIED_KEYS[kind], selfPersonId],
+      `SELECT id, (CASE WHEN id = $2 THEN jsonb_build_object('name', properties -> 'name') ELSE properties END)::text AS properties
+         FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
+      [originals, set.selfPersonId],
+    );
+    const ids = await insertCopies(
+      client,
+      transfer.spaceTenantId,
+      kind,
+      rows.map((row) => ({ id: row.id, base: row.properties })),
     );
     for (const row of rows) {
       const id = ids.get(row.id);

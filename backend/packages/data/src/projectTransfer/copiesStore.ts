@@ -6,21 +6,28 @@ import { requireRowCount } from "./movedRows.js";
 /** `database` is the inline database that keeps the trashed rows of one that moved. */
 export type CopyKind = "person" | "company" | "database";
 
+export interface Original {
+  id: string;
+  /** The values the copy of a person or company is made with, as JSON text; `null` for a database. */
+  base: string | null;
+}
+
 /** Gives each original an id for its copy and returns the ids by original. */
 export async function insertCopies(
   client: PoolClient,
   spaceTenantId: string,
   kind: CopyKind,
-  originalIds: readonly string[],
+  originals: readonly Original[],
 ): Promise<Map<string, string>> {
-  if (originalIds.length === 0) return new Map();
+  if (originals.length === 0) return new Map();
   const result = await client.query<{ original_id: string; copy_id: string }>(
-    `INSERT INTO project_transfer_copies (space_tenant_id, kind, original_id, copy_id)
-     SELECT $1, $2, original, gen_random_uuid() FROM unnest($3::uuid[]) original
+    `INSERT INTO project_transfer_copies (space_tenant_id, kind, original_id, copy_id, base)
+     SELECT $1, $2, original.id, gen_random_uuid(), original.base::jsonb
+       FROM unnest($3::uuid[], $4::text[]) AS original (id, base)
      RETURNING original_id, copy_id`,
-    [spaceTenantId, kind, originalIds],
+    [spaceTenantId, kind, originals.map((original) => original.id), originals.map((original) => original.base)],
   );
-  requireRowCount(result, originalIds.length, "project_transfer_copies insert");
+  requireRowCount(result, originals.length, "project_transfer_copies insert");
   return new Map(result.rows.map((row) => [row.original_id, row.copy_id]));
 }
 

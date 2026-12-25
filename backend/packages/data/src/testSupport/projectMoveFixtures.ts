@@ -30,8 +30,9 @@ export const PRIVATE_TEXTS = {
   area: "PRIVATE area",
   phonesOfOwner: "PRIVATE own phone",
   contactOfOwner: "PRIVATE own contact",
-  birthday: "1951-02-03",
-  notes: "PRIVATE notes on a person",
+  companyOfOwner: "PRIVATE own company",
+  colleague: "PRIVATE colleague of a person",
+  mail: "PRIVATE mail of a person",
   diary: "PRIVATE diary",
   foreignProject: "PRIVATE foreign project",
   foreignSubtask: "PRIVATE subtask of a foreign project",
@@ -173,10 +174,10 @@ export async function createFullProject(pool: Pool, world: ProjectTreeWorld) {
     contact: signal.key,
     emails: "petra@green.example",
     relationship: "therapist",
-    birthday: PRIVATE_TEXTS.birthday,
+    birthday: "1951-02-03",
     birthdayYearKnown: true,
   });
-  await run(() => writePageTextBlocks(pool, person, [PRIVATE_TEXTS.notes]));
+  await run(() => writePageTextBlocks(pool, person, ["Notes on Petra"]));
   await world.link("projects", "people", root, person);
   await world.link("tasks", "people", task, person);
   const self = await item(people, {
@@ -192,6 +193,34 @@ export async function createFullProject(pool: Pool, world: ProjectTreeWorld) {
     web: "https://seeds.example",
   });
   await world.link("projects", "company", root, company);
+  // The person's company goes along, and nobody else of it; a project and a mail of the person stay.
+  const employer = await item(world.databaseId("companies"), { name: "Green Therapy", web: "https://green.example" });
+  const colleague = await item(people, { name: PRIVATE_TEXTS.colleague });
+  const ownCompany = await item(world.databaseId("companies"), { name: PRIVATE_TEXTS.companyOfOwner });
+  await world.link("people", "companies", person, employer);
+  await world.link("people", "companies", colleague, employer);
+  await world.link("people", "companies", self, ownCompany);
+  await world.link("projects", "people", foreignProject, person);
+  await inTransaction(async (client) => {
+    const contacted = await client.query(
+      `UPDATE items SET properties = properties || '{"lastContact":"2026-12-01"}' WHERE id = $1`,
+      [person],
+    );
+    requireAffectedRows(contacted, "the last contact of the person");
+    const sent = await client.query(
+      `WITH mail AS (
+         INSERT INTO items (database_id, properties)
+         SELECT id, jsonb_build_object('subject', $1::text) FROM databases WHERE owner_module_id = 'emails' RETURNING id
+       )
+       INSERT INTO item_relations (relation_definition_id, item_a, item_b)
+       SELECT rd.id, mail.id, $2 FROM mail
+         JOIN databases d ON d.owner_module_id = 'emails'
+         JOIN properties p ON p.database_id = d.id AND p.key = 'senderPeople'
+         JOIN relation_definitions rd ON rd.property_id_a = p.id`,
+      [PRIVATE_TEXTS.mail, person],
+    );
+    requireAffectedRows(sent, "the mail of the person");
+  });
 
   // What stays at the other end of an edge.
   const healthRecord = await item(world.databaseId("healthRecords"), { name: PRIVATE_TEXTS.healthRecord });
@@ -373,9 +402,9 @@ export async function createFullProject(pool: Pool, world: ProjectTreeWorld) {
       taskOfTrashedSub,
     },
     seriesId,
-    contacts: { person, self, company },
+    contacts: { person, self, company, employer },
     signalKey: signal.key,
-    staying: { healthRecord, mailThread, diary, event, row: stayingRow, databaseId: staying.id },
+    staying: { healthRecord, mailThread, diary, event, colleague, ownCompany, row: stayingRow, databaseId: staying.id },
     stayingRollups: { plants: plantsCount.id, work: workCount.id },
     plants: {
       databaseId: plants.id,

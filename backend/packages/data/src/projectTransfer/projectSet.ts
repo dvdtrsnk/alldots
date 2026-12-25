@@ -3,6 +3,7 @@
 // the preview of a share without any. Trashed items are never in it, and neither is what only they lead to.
 import type { PoolClient } from "pg";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { getSelfPersonId } from "../selfPerson.js";
 import { projectSubtreeIdsSql } from "../projects/projectTree.js";
 import type { TransferPart } from "./parts/part.js";
 import { readSystemSchema, requireDatabaseId, requireDefinition, type SystemSchema } from "./systemSchema.js";
@@ -13,9 +14,14 @@ export interface ProjectSet {
   itemIds: readonly string[];
   /** The live inline databases under those items, sorted. */
   databaseIds: readonly string[];
-  /** The live people and companies linked to those items, sorted; they are copied and stay. */
+  /**
+   * The live people and companies linked to those items, with the companies of those people, sorted; they are copied and
+   * stay.
+   */
   personIds: readonly string[];
   companyIds: readonly string[];
+  /** The owner's own person, of whom only the name is copied. */
+  selfPersonId: string | null;
   schema: SystemSchema;
 }
 
@@ -49,12 +55,17 @@ export async function readProjectSet(
     frontier = [...new Set(found)].filter((id) => !itemIds.has(id));
   }
   const moved = [...itemIds].sort();
+  const companiesId = requireDatabaseId(schema, COMPANIES_MODULE_ID);
+  const personIds = await listLinked(client, moved, requireDatabaseId(schema, PEOPLE_MODULE_ID));
+  const selfPersonId = await getSelfPersonId(client);
+  const others = personIds.filter((id) => id !== selfPersonId);
   return {
     rootItemId,
     itemIds: moved,
     databaseIds: [...databaseIds].sort(),
-    personIds: await listLinked(client, moved, requireDatabaseId(schema, PEOPLE_MODULE_ID)),
-    companyIds: await listLinked(client, moved, requireDatabaseId(schema, COMPANIES_MODULE_ID)),
+    personIds,
+    companyIds: await listLinked(client, [...moved, ...others], companiesId),
+    selfPersonId,
     schema,
   };
 }

@@ -33,9 +33,11 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - `projectSet.ts` says what belongs to the project: the project and its live subprojects, their live tasks with the
     subtasks and stored days of a series that have no project of their own, the inline databases of any of them with
     their rows, and what each part (`transferParts.ts`) adds. The trash stays with the owner.
-  - An edge inside the set moves. An edge to a person or a company leads to a copy in the space, which holds the name and
-    the contact only (a person's phones, preferred contact and email addresses; a company's number and web) and of the owner's
-    own person the name alone. Any other edge becomes a pointer of the owner (`personal_space_links`).
+  - An edge inside the set moves. An edge to a person or a company leads to a copy in the space with every value of the
+    original, and of the owner's own person with the name alone. The companies of a copied person are copied and linked
+    too, the people of a copied company are not, and nothing else that is linked to an original leaves a trace in the
+    copy. The original stays, and the owner keeps the values the copy was made with (`project_transfer_copies.base`).
+    Any other edge becomes a pointer of the owner (`personal_space_links`).
   - What the space keeps per member (pins, order, reminders) becomes the owner's own value there. What it has no place
     for, as the areas of a project, is parked with the owner (`project_transfer_parked_rows`). Rollups and other
     `computed` values are not carried: the space computes them anew. A stored day of a series whose current task is on the

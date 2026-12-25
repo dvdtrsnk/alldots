@@ -147,8 +147,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   tables of a personal tenant that hold what a project left behind when it moved into its space
   (`space_tenant_id`). A pointer (`personal_space_links`) is an edge between an item of the owner's and one of the space:
   the names of its relation (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and
-  metadata. A copy row names the person or company that stayed and its copy in the space, or the inline database that
-  moved and the hidden database its trashed rows stay in. A parked row is a row, or a part of one, that the space has no
+  metadata. A copy row names the person or company that stayed and its copy in the space with the values the copy was made
+  with (`base`), or the inline database that moved and the hidden database its trashed rows stay in. A parked row is a row, or a part of one, that the space has no
   place for (`table_name`, `parked_row`), kept for the way back. A create key names the item it made and the space the
   item is in now. An id of the space has no key, because it is a row of another tenant. Only `projectTransfer/` writes
   them, each through its own store.

@@ -195,7 +195,7 @@ export const ITEMS_CLASSES: PartClasses = {
     },
     project_transfer_copies: {
       class: "stays",
-      columns: { space_tenant_id: transferTenant, original_id: transferItem, copy_id: transferItem },
+      columns: { space_tenant_id: transferTenant, original_id: transferItem, copy_id: transferItem, base: [] },
     },
     project_transfer_parked_rows: {
       class: "stays",

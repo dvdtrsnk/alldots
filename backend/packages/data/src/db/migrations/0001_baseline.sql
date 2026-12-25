@@ -3048,14 +3048,17 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_mcp_grants TO alldots_
 
 -- What the move of a project copied instead of moving. A `person` and a `company` stay in the personal tenant
 -- (`original_id`) and have a copy in the space (`copy_id`). A `database` moved into the space (`original_id`) and has a
--- copy of its columns in the personal tenant (`copy_id`) that holds its trashed rows.
+-- copy of its columns in the personal tenant (`copy_id`) that holds its trashed rows. `base` holds the values the copy of
+-- a person or company was made with, by which a member's change is told from the owner's.
 CREATE TABLE public.project_transfer_copies (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     space_tenant_id uuid NOT NULL,
     kind text NOT NULL,
     original_id uuid NOT NULL,
     copy_id uuid NOT NULL,
+    base jsonb,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT project_transfer_copies_base_check CHECK (((base IS NULL) = (kind = 'database'::text)) AND ((base IS NULL) OR (jsonb_typeof(base) = 'object'::text))),
     CONSTRAINT project_transfer_copies_kind_check CHECK ((kind = ANY (ARRAY['person'::text, 'company'::text, 'database'::text])))
 );
 

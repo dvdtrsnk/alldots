@@ -285,7 +285,7 @@ async function keepTrashedRows(
     client,
     spaceTenantId,
     "database",
-    rows.map((row) => row.database_id),
+    rows.map((row) => ({ id: row.database_id, base: null })),
   );
   for (const [original, copy] of kept) {
     const inserted = await client.query(
