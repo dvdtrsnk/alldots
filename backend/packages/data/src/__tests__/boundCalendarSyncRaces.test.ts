@@ -2124,10 +2124,13 @@ describe("a series that moves to another address with a change of its own", () =
     }
   });
 
+  // Longer than an Event may have.
+  const DAYS_OF_YEAR = Array.from({ length: 366 }, (_, index) => `${index + 1},-${index + 1}`);
+  const LONG_RULE = `RRULE:FREQ=YEARLY;BYYEARDAY=${DAYS_OF_YEAR.join(",")}`;
   it.each([
-    { what: "is older than the stored one", lines: ["SEQUENCE:2"] },
-    { what: "an Event rule refuses", lines: ["SEQUENCE:6", "DTEND;TZID=Europe/Prague:20261202T083000"] },
-  ])("stays, and gets the space's change, when the version there $what", async ({ lines }) => {
+    { what: "is older than the stored one", lines: ["SEQUENCE:2"], skipped: 0, push: "sent" },
+    { what: "an Event rule refuses", lines: ["SEQUENCE:6", LONG_RULE], skipped: 1, push: "failed" },
+  ])("is found there by the push of a change when the version there $what", async ({ lines, skipped, push }) => {
     const s = await syncedCalDavSeries(admin, pool, "space", { vevents: [[...WEEKLY, "SEQUENCE:5"]] });
     try {
       const { seriesId } = s;
@@ -2135,7 +2138,7 @@ describe("a series that moves to another address with a change of its own", () =
       const kept = WEEKLY.filter((line) => !names.some((name) => line.startsWith(name)));
       s.server.deleteResource("work", "weekly.ics");
       s.server.putResource("work", "moved.ics", calendarResource(CALDAV_SERIES_ID, [...kept, ...lines]));
-      await s.pass();
+      expect(await s.pass()).toMatchObject({ skippedEvents: skipped });
       await s.edit(seriesId, { place: "Roof" });
       for (let round = 0; round < 4; round += 1) {
         await s.push(seriesId);
@@ -2145,8 +2148,8 @@ describe("a series that moves to another address with a change of its own", () =
       expect((await s.properties(seriesId)).cancelled ?? null).toBeNull();
       expect(await worlds.heldCopies(s.bound.a)).toEqual([]);
       const [series] = veventsOf(s.server.resource("work", "moved.ics")?.text ?? "");
-      expect(linesOf(series, "LOCATION")).toEqual(["LOCATION:Roof"]);
-      expect(await s.told()).toBe(0);
+      expect(linesOf(series, "LOCATION")).toEqual([`LOCATION:${push === "sent" ? "Roof" : "Room A"}`]);
+      expect(await worlds.pushes(s.bound)).toMatchObject([{ status: push }]);
     } finally {
       await s.close();
     }
