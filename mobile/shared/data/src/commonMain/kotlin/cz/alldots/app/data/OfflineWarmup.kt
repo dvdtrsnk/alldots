@@ -115,7 +115,7 @@ class OfflineWarmup(
     }
 
     /**
-     * Reads what the screens of the shared project of [space] show, while [online] holds and the space is not lost: its
+     * Reads what the screens of the shared project of [space] show, while [online] holds, the same account is signed in and the space is listed: its
      * schema, then the project's item, page info and page, which are left out when the device does not know which item
      * it is, then its task lists, projects, calendar windows and agenda, many in one request. Nothing of the person's
      * own is read of a space: no diary, sleep, Inbox, recordings or mail.
@@ -124,7 +124,8 @@ class OfflineWarmup(
         val day = CalendarDay.parse(today()) ?: return
         val account = account() ?: return
         val epoch = epochOf(space)
-        val reads = Reads { online() && epochOf(space) == epoch }
+        // A space that is not listed any more, or another account than the one this began for, ends the reads.
+        val reads = Reads { online() && account() == account && space in spaces() && epochOf(space) == epoch }
         val tenant = api.inSpace(space)
         val collections = HttpCollectionReads(tenant)
         reads.read { collections.schema() }

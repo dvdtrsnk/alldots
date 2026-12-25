@@ -59,7 +59,7 @@ internal suspend fun <T> AuthenticatedApi.batched(block: suspend CoroutineScope.
  * that is cancelled leaves the others waiting for theirs.
  */
 internal class BatchedReads(private val api: AuthenticatedApi, private val scope: CoroutineScope) : ReadCarrier() {
-    private class Entry(val request: ApiRequest, val token: String) {
+    private class Entry(val request: ApiRequest) {
         val answer = CompletableDeferred<ApiResponse?>()
         var askedAgain = 0
     }
@@ -69,9 +69,11 @@ internal class BatchedReads(private val api: AuthenticatedApi, private val scope
     private var timer: Job? = null
     private var ended = false
 
+    /** The session the batch opened under: a read of another one is not carried, nor sent with those of this one. */
+    private val token = api.session()?.token
+
     override suspend fun carry(request: ApiRequest): ApiResponse? {
-        val token = api.session()?.token?.takeIf { takes(request) }
-        val entry = token?.let { Entry(request, it) }
+        val entry = if (takes(request) && sameSession()) Entry(request) else null
         return if (entry != null && add(entry)) entry.answer.await() else null
     }
 
@@ -82,6 +84,8 @@ internal class BatchedReads(private val api: AuthenticatedApi, private val scope
         timer = null
         drain().forEach { it.answer.complete(null) }
     }
+
+    private fun sameSession(): Boolean = token != null && api.session()?.token == token
 
     private fun takes(request: ApiRequest): Boolean {
         if (request.extraHeaders.isNotEmpty() || request.requestTimeoutMillis != null) return false
@@ -147,8 +151,7 @@ internal class BatchedReads(private val api: AuthenticatedApi, private val scope
     /** The answers of [batch] in its order, or `null` when there are none for all of it. */
     private suspend fun read(batch: List<Entry>): List<BatchEntryDto>? {
         // What one account asked is not sent, and so not answered, under the session of another.
-        val token = api.session()?.token
-        if (batch.any { it.token != token }) return null
+        if (!sameSession()) return null
         val body = buildJsonObject {
             putJsonArray("entries") { batch.forEach { add(wireEntry(it.request)) } }
         }

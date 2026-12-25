@@ -204,6 +204,18 @@ class BatchedReadsTest {
         assertEquals("POST /api/items", server.requests.last())
     }
 
+    @Test fun `a read of a session that began after the batch opened goes out alone`() = runTest {
+        val api = api()
+
+        api.batched {
+            storage.save(StoredSession("https://s.example", "other"))
+            api.agenda(0)
+        }
+
+        assertEquals(0, server.batches.size)
+        assertEquals(listOf("GET $AGENDA?i=0"), server.requests)
+    }
+
     @Test fun `a caller that is cancelled leaves the others`() = runTest {
         val api = api()
 
