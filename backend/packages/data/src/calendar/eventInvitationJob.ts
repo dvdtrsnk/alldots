@@ -348,7 +348,11 @@ async function planSharedMessage(pool: Pool, payload: EventInvitationPayload, sp
   return withTransaction(pool, (client) => planFromMailbox(client, payload.mailboxId, read));
 }
 
-/** `sentAt` on the guest of the owner's row, with the updated `REQUEST` a change during the send asks for. */
+/**
+ * `sentAt` on the guest of the owner's row, and then the updated `REQUEST` a change during the send asks for. `sentAt`
+ * is committed before the space is read: a later change sees it and queues its own message, and an earlier one is in
+ * what is read. A retry with the same `sentAt` still asks, and the job key drops a message that already waits.
+ */
 async function recordSharedInvitationSent(
   pool: Pool,
   payload: EventInvitationPayload,
@@ -356,15 +360,14 @@ async function recordSharedInvitationSent(
   sentSequence: number,
   sentAt: Date,
 ): Promise<boolean> {
-  const userId = await withTransaction(pool, (client) => getTenantUserId(client));
-  if (userId === null) return false;
-  const live = await inSharedSpace(pool, spaceId, userId, (client) => readLiveSnapshot(client, payload.eventId));
-  if (live === null || typeof live === "string") return false;
-  return withTransaction(pool, async (client) => {
+  const written = await withTransaction(pool, async (client) => {
     const row = await getSharedEventMail(client, spaceId, payload.eventId, { lock: "update" });
-    const guest = row?.guests.find((candidate) => candidate.personId === payload.personId);
-    if (row === null || guest === undefined) return false;
+    const guest = row?.guests.find(
+      (candidate) => candidate.personId === payload.personId && candidate.invitation.email === payload.attendeeEmail,
+    );
+    if (row === null || guest === undefined) return null;
     const { invitation } = guest;
+    const first = invitation.sentAt === undefined || invitation.sentAt === sentAt.toISOString();
     await updateSharedGuests(
       client,
       spaceId,
@@ -373,19 +376,25 @@ async function recordSharedInvitationSent(
         candidate === guest ? { ...candidate, invitation: { ...invitation, sentAt: sentAt.toISOString() } } : candidate,
       ),
     );
-    if (invitation.sentAt === undefined && invitation.status !== "declined" && live.sequence > sentSequence) {
-      await enqueueEventInvitation(client, {
-        method: "REQUEST",
-        eventId: payload.eventId,
-        personId: payload.personId,
-        mailboxId: invitation.mailboxId,
-        attendeeEmail: invitation.email,
-        sequence: live.sequence,
-        spaceId,
-      });
-    }
-    return true;
+    return { invitation, first, userId: await getTenantUserId(client) };
   });
+  if (written === null) return false;
+  const { invitation, first, userId } = written;
+  if (!first || invitation.status === "declined" || userId === null) return true;
+  const live = await inSharedSpace(pool, spaceId, userId, (client) => readLiveSnapshot(client, payload.eventId));
+  if (live === null || typeof live === "string" || live.sequence <= sentSequence) return true;
+  await withTransaction(pool, (client) =>
+    enqueueEventInvitation(client, {
+      method: "REQUEST",
+      eventId: payload.eventId,
+      personId: payload.personId,
+      mailboxId: invitation.mailboxId,
+      attendeeEmail: invitation.email,
+      sequence: live.sequence,
+      spaceId,
+    }),
+  );
+  return true;
 }
 
 /**

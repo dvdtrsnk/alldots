@@ -101,9 +101,10 @@ export async function lockSharedEventMailByUid(client: PoolClient, icalUid: stri
 }
 
 /** Every row of the space in the tenant in scope. */
+/** The space's rows, locked until the transaction ends. */
 export async function listSharedEventMailOfSpace(client: PoolClient, spaceId: string): Promise<SharedEventMail[]> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT ${COLUMNS} FROM shared_event_mail WHERE space_tenant_id = $1 ORDER BY event_id`,
+    `SELECT ${COLUMNS} FROM shared_event_mail WHERE space_tenant_id = $1 ORDER BY event_id FOR UPDATE`,
     [spaceId],
   );
   return rows.map(rowOf);

@@ -133,20 +133,32 @@ function changeRow(
   pool: Pool,
   userId: string,
   meeting: SpaceMeeting,
-  change: { invite: readonly Invited[]; withdraw: readonly string[]; resend: readonly string[]; mailboxId?: string },
+  change: {
+    invite: readonly Invited[];
+    /** A guest is withdrawn by their address or by the person of the space, whose addresses may have changed since. */
+    withdraw: { emails: readonly string[]; personIds: readonly string[] };
+    resend: readonly string[];
+    mailboxId?: string;
+  },
 ): Promise<void> {
   const { spaceId, eventId } = meeting;
   return inPersonalTenantOf(pool, userId, async (client) => {
     const row = await getSharedEventMail(client, spaceId, eventId, { lock: "update" });
     if (row === null) throw new NotFoundError("Event not found");
-    const withdrawn = new Set(change.withdraw);
-    const removed = row.guests.filter((guest) => withdrawn.has(guest.invitation.email));
-    const kept = row.guests.filter((guest) => !withdrawn.has(guest.invitation.email));
+    const copies = await listCopies(client, spaceId, "person");
+    const addressesOut = new Set(change.withdraw.emails);
+    const peopleOut = new Set(change.withdraw.personIds.map((personId) => originalOf(copies, personId)));
+    const isOut = (guest: SharedGuest) => addressesOut.has(guest.invitation.email) || peopleOut.has(guest.personId);
+    const removed = row.guests.filter(isOut);
+    const kept = row.guests.filter((guest) => !isOut(guest));
     const addresses = new Set(kept.map((guest) => guest.invitation.email));
-    const added = change.invite.filter((invited) => !addresses.has(invited.email));
+    // A person is one guest: the queued messages are keyed by the person.
+    const invitedPeople = new Set(kept.map((guest) => guest.personId));
+    const added = change.invite.filter(
+      (invited) => !addresses.has(invited.email) && !invitedPeople.has(originalOf(copies, invited.personId)),
+    );
     const mailboxId =
       added.length === 0 ? null : await requireOwnMailbox(client, change.mailboxId ?? row.mailboxItemId ?? undefined);
-    const copies = await listCopies(client, spaceId, "person");
     const guests: SharedGuest[] = [...kept];
     for (const invited of added) {
       if (mailboxId === null) continue;
@@ -249,7 +261,7 @@ export async function replaceSharedEventPeople(
     : [];
   await changeRow(pool, input.actingUserId, meeting, {
     invite,
-    withdraw: removed.flatMap((personId) => people.get(personId)?.emails ?? []),
+    withdraw: { emails: [], personIds: removed },
     resend: [],
     mailboxId: input.mailboxId,
   });
@@ -287,7 +299,8 @@ export async function inviteSharedEventPerson(
   }
   const sent = await inPersonalTenantOf(pool, input.actingUserId, async (client) => {
     const row = await getSharedEventMail(client, meeting.spaceId, meeting.eventId);
-    return row?.guests.find((guest) => person.emails.includes(guest.invitation.email));
+    const original = originalOf(await listCopies(client, meeting.spaceId, "person"), person.personId);
+    return row?.guests.find((guest) => guest.personId === original || person.emails.includes(guest.invitation.email));
   });
   if (sent?.invitation.sentAt !== undefined) {
     throw new ConflictError(
@@ -298,7 +311,7 @@ export async function inviteSharedEventPerson(
   }
   await changeRow(pool, input.actingUserId, meeting, {
     invite: sent === undefined ? [{ personId: person.personId, name: person.name, email }] : [],
-    withdraw: [],
+    withdraw: { emails: [], personIds: [] },
     resend: sent === undefined ? [] : [sent.invitation.email],
     mailboxId: input.mailboxId,
   });
@@ -351,7 +364,7 @@ export async function changeSharedEventInvitees(
   const { meeting, invite, unlink, removed } = read;
   await changeRow(pool, input.actingUserId, meeting, {
     invite,
-    withdraw: removed,
+    withdraw: { emails: removed, personIds: unlink },
     resend: [],
     mailboxId: input.mailboxId,
   });
