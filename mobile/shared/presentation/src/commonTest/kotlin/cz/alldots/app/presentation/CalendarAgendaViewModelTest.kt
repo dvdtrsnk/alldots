@@ -18,6 +18,7 @@ import cz.alldots.app.domain.SearchRepository
 import cz.alldots.app.domain.SearchResult
 import cz.alldots.app.domain.SearchSubtitlePart
 import cz.alldots.app.domain.SpaceZones
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -199,6 +200,26 @@ class CalendarAgendaViewModelTest : MainDispatcherTest() {
                 ),
                 marks,
             )
+            vm.close()
+        }
+
+    @Test fun `an item listed as the person's own and then as a space's is listed once as the space has it`() =
+        runTest(dispatcher) {
+            val mine = agendaEntry("moved", CalendarEntryKind.EVENT, AGENDA_MONDAY, "14:00")
+            val theirs = mine.copy(title = "Theirs", tenant = Tenant.Space("s1"))
+            val task = agendaEntry("task", CalendarEntryKind.TASK, AGENDA_MONDAY).copy(tenant = Tenant.Space("s1"))
+            agenda.onPage = { cursor ->
+                val entries = if (cursor == null) listOf(mine) else listOf(theirs, task)
+                RepositoryResult.Content(CalendarAgendaPage(entries, "next".takeIf { cursor == null }))
+            }
+            val vm = viewModel()
+            runCurrent()
+
+            vm.onAction(CalendarAgendaAction.LoadMore)
+            runCurrent()
+
+            val listed = vm.state.value.days.flatMap { it.entries }
+            assertEquals(listOf("TASK", "Theirs"), listed.map { it.title })
             vm.close()
         }
 

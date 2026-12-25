@@ -114,7 +114,10 @@ class CalendarAgendaViewModel internal constructor(
 
     private fun show(page: CalendarAgendaPage) {
         cursor = page.nextCursor
-        entries = entries + page.entries.filter { it.toAgenda() != null }
+        // An item the person's own tenant and a space both answered, on whichever pages, is listed as the space has it.
+        val read = entries + page.entries.filter { it.toAgenda() != null }
+        val shared = read.filter { it.tenant is Tenant.Space }.mapTo(mutableSetOf()) { it.id }
+        entries = read.filter { it.tenant is Tenant.Space || it.id !in shared }
         unavailable = (unavailable + page.unavailableSpaces).distinct()
         publish {
             it.copy(
