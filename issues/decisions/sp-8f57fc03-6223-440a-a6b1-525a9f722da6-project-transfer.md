@@ -70,8 +70,10 @@ On 2026-12-25, with the real baseline in a throwaway PostgreSQL 18.4 (production
   parent is named without a foreign key, stayed behind without an error. Both are closed by the rules of section 2. A create key has to be
   reserved first and looked up in `moved_create_keys` afterwards; the other order makes a duplicate.
 - **A killed server process.** Ended in six phases of the small move and at three moments of the big one: no table differed from before.
+  Of 40 ended around the commit, 39 left the project whole in the space and one whole in the source. So after a lost connection the job
+  reads where the project is before it does anything.
 
-Not measured: PostgreSQL 16 on the production server, a commit whose answer is lost, and the return's shorter wait with the edges last. The
+Not measured: PostgreSQL 16 on the production server, a machine without other load, two moves at once, and the return's shorter wait with the edges last. The
 tests of sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca and sp-b76a935d-a98e-49ac-8805-76eccab2315e and the measurement of
 sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks longer than 10 seconds there is a finding.
 
