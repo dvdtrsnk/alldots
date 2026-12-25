@@ -222,9 +222,12 @@ export async function attachPreparedDoc(client: PoolClient, docId: string, itemI
     ),
     "docs attach",
   );
-  await client.query(
-    "UPDATE doc_snapshot_history SET represented_at = now() WHERE tenant_id = app_tenant_default() AND doc_id = $1",
-    [docId],
+  requireAffectedRows(
+    await client.query(
+      "UPDATE doc_snapshot_history SET represented_at = now() WHERE tenant_id = app_tenant_default() AND doc_id = $1",
+      [docId],
+    ),
+    "doc_snapshot_history attach",
   );
 }
 

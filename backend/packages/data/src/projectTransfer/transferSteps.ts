@@ -136,11 +136,15 @@ export const prepareShareContent: TransferStep = {
   },
 };
 
-/** Deletes the files the move left without a row, then forgets what was prepared. */
+/**
+ * Deletes the files the move left without a row, then forgets what was prepared. A share keeps the list of its pages,
+ * from which the return knows which originals lost their item in the space.
+ */
 export const settleTransferFiles: TransferStep = {
   name: "settleTransferFiles",
   async run({ pool, transfer, hold, storage }) {
     await settleBlobs(pool, transfer, storage, hold);
+    if (transfer.direction === "share") return;
     await runInTenant(transfer.personalTenantId, () =>
       withTransaction(pool, async (client) => {
         await hold(client);

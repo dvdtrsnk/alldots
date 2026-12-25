@@ -49,7 +49,10 @@ export async function purgeExpiredTrash(
           continue;
         }
         // A subpage of a shared project waits for its parent to come back.
-        if (err instanceof ConflictError && err.code === "project_shared") continue;
+        if (err instanceof ConflictError && err.code === "project_shared") {
+          logger.debug({ itemId: candidate.id }, "Skipped a trashed subpage of a shared project");
+          continue;
+        }
         logger.error({ err, itemId: candidate.id }, "Failed to purge trashed item");
         continue;
       }

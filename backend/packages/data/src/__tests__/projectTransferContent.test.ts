@@ -135,15 +135,17 @@ async function writeAndErase(itemId: string, sentence: string): Promise<void> {
 
 /** Every row of every table of the tenant, as one string with binary columns read as text. */
 async function everythingOf(tenantId: string): Promise<string> {
+  // `name` is a table of the catalog, quoted by Postgres.
   const { rows: tables } = await adminPool.query<{ name: string }>(
-    `SELECT table_name AS name FROM information_schema.columns
+    `SELECT format('%I', table_name) AS name FROM information_schema.columns
       WHERE table_schema = 'public' AND column_name = 'tenant_id'`,
   );
   const found: string[] = [];
   for (const { name } of tables) {
-    const { rows } = await adminPool.query<Record<string, unknown>>(`SELECT * FROM "${name}" WHERE tenant_id = $1`, [
-      tenantId,
-    ]);
+    const { rows } = await adminPool.query<Record<string, unknown>>(
+      `SELECT * FROM public.${name} WHERE tenant_id = $1`,
+      [tenantId],
+    );
     for (const row of rows) {
       for (const value of Object.values(row)) {
         found.push(Buffer.isBuffer(value) ? value.toString("utf8") : JSON.stringify(value));
