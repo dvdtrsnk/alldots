@@ -158,9 +158,10 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
-  never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
-  the space it has of its own is one transaction over both, because the project must be in exactly one of them at every
-  moment. Only `moveBetweenOwnTenants` opens it (*Scope API*), and both tenants belong to the same person.
+  never one transaction over both. There are two exceptions (*Pool paths*). The move of a project between its owner's
+  personal tenant and the space it has of its own is one transaction over both, because the project must be in exactly one
+  of them at every moment; both tenants belong to the same person. A shared project's copy of a person or company is made
+  and followed in one transaction over the original's tenant and the space, so a run that stops leaves nothing half done.
 - A card confirmed into a space, and its reopen, start and end in the personal tenant with the space in between
   (*Confirming a card into a space* in `domain-mail-and-inbox.md`). The first confirmation takes the space from the body;
   the settle job, a repeated confirmation and the reopen take it from the card, a row of the user's own personal tenant,
