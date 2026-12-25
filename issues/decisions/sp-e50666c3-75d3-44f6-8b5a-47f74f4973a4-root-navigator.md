@@ -17,7 +17,7 @@ Since `4102c4738` the signed-out screen puts a new root navigator into `AppScene
 
 ## Decision
 
-The view that shows the tabs of a signed-in session holds the root navigator in its own `@State`. One navigator, one provider, one life of the tabs. The composition still never holds it. The issue asks for the behavior first: when the trial shows another cause, the implementer repairs that one within the same files.
+The view that shows the tabs of a signed-in session holds the root navigator in its own `@State`. One navigator, one provider, one life of the tabs. The composition still never holds it. The accepted ADR `2026-10-24-app-owned-mobile-navigation-through-feature-routers.md` says that `AppScene` holds the navigator of the window. A new ADR narrows it in this point, as others in the repository do; the rest of the old one stays accepted, so it is neither edited nor marked as superseded. The issue asks for the behavior first: when the trial shows another cause, the implementer repairs that one within the same files.
 
 The parent is the program epic, as for the three defects of the preview. Epic 11 is the server side of shared projects, and its last issue checks that epic; this defect belongs to neither. It blocks no other issue.
 
