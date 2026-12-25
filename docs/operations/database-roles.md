@@ -71,8 +71,9 @@ The calendar side table `bound_event_remote_state` is a tenant table (row-level 
 space and the snapshot of its remote event, and the calendar sync workers keep using it through the side role.
 `bound_event_kept_days`, a tenant table of the member with the same grants, holds what a trash in the space kept of the
 days it deleted at the provider. Its `sync_nonce` is the key of the HMACs in `bound_event_sync_records`, a tenant table
-of the space with the same grants: what a sync last wrote from a member's copy into the space, readable only with the
-nonce in that member's tenant. The counterpart of the state,
+of the space with the same grants: what a sync last wrote from a member's copy into the space, as HMACs readable only
+with the nonce in that member's tenant, and, until that member is told, the former values of the item that the version
+replaced. The counterpart of the state,
 `space_event_bindings` is an identity table (below) and has no `alldots_side` grant.
 
 ## Identity tables

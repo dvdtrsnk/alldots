@@ -1183,11 +1183,19 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     again. A pass stores the state of a new exception before it offers it to the space (`storeNewExceptions`), so one
     that ended before it stored the version leaves a state that the next pass offers as new, and for which the push
     waits (*Writing a bound Event through*).
+  - **A value a member's version replaces is told to that member.** When a sync, a push or a move writes their version
+    into the item, and the item has another value in a shared field than the version their change was made on, they get
+    a `calendar_change_overwritten` in their personal tenant that names those values (`calendarChange.replaced`,
+    `replacedValues`). The fields and their comparison are those of a push, but a schedule with the same instants is no
+    other one; a value the day has only from its series, one a sync of the same copy brought and an empty one are not
+    told. The transaction that stores the state writes the notification. It is the only place that has the whole values;
+    a device message gets the first 500 characters of a body.
   - **The record of a version** (`calendar/sync/boundEventSyncRecord.ts`, `bound_event_sync_records`, a tenant table of
     the space). The space's transaction of a sync, a push or a move ends with one row per item and binding for each
     version it dealt with, but for the deletion of a series master or single Event, also when it had nothing to write: whether the copy was the source, whether the exception was
     gone, whether the member is still to be told of a value that waited or that a move gave up, and an HMAC of a constant and of each shared
-    field, with the `sync_nonce` of the member's state as the key. A copy that follows records only the fields it
+    field, with the `sync_nonce` of the member's state as the key. It also keeps, until the member is told, the former
+    values of the item that the version replaced (below). A copy that follows records only the fields it
     brought. Nothing is recorded of an exception that is held back or left to a merge, of a version whose
     item is in the trash, of private details, of the address or of the ETag, and nothing in the space tells a value it does not have.
     - The member's transaction that stores the version renews the nonce, and the record then says nothing. While its tag
@@ -1336,7 +1344,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     was changed again since the job read it, when that change's own push merges; the merged result is pushed when it
     still differs from the remote, both are stored with the ETag a personal push stores (*Internet account calendar
     sync*, *Write-back*: the former one while a CalDAV resource holds overrides of the series), and the member gets a
-    `calendar_change_overwritten` notification in their personal tenant when a change of theirs was lost. A provider's
+    `calendar_change_overwritten` notification in their personal tenant when a change of theirs was lost, with the
+    values the item had in the fields both changed. A provider's
     version an Event rule refuses settles the intent as `failed` (`invalidEvent`) at once, with nothing written on
     either side.
   - A provider's version whose details are hidden from the member (*Adapters*) is completed with the stored version
