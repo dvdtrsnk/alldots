@@ -14,6 +14,8 @@ import {
 } from "./mailThreadListQuery.js";
 import { matchesSearch } from "./mailThreadPredicates.js";
 import { parseMailSearchQuery, type ParsedMailSearchQuery } from "./search.js";
+import { listSharedMailSources } from "./sharedMail/sharedMailStore.js";
+import { spaceRequest } from "./sharedMail/spaceReads.js";
 
 // The `mail` group of global search: one entry per matching thread. Matching is the thread list's `matchesSearch`, so
 // the text and operators mean what they mean in `GET /api/mail/threads?q=`.
@@ -218,6 +220,16 @@ async function searchMailThreads(
     page.map((row) => row.thread_id),
     search.freeText,
   );
+  const member = spaceRequest();
+  const mine =
+    member === null
+      ? null
+      : new Map(
+          (await listSharedMailSources(client, { userId: member.userId })).map((source) => [
+            source.threadId,
+            source.sourceThreadId,
+          ]),
+        );
   const items = page.map((row): SearchMailResult => {
     const senderName = row.sender_name === "" ? row.sender_address : row.sender_name;
     return {
@@ -225,6 +237,7 @@ async function searchMailThreads(
       itemId: row.item_id,
       databaseId: emails.id,
       databaseKey: emails.database_key,
+      ...(mine === null ? {} : { mine: mine.get(row.thread_id) ?? null }),
       title: row.subject,
       subtitleParts: [
         ...(senderName === ""

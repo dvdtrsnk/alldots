@@ -184,6 +184,7 @@ export const CORE_TASK_NAMES = {
   CALENDAR_PUSH_CHANNELS_SWEEP: "calendarPushChannelsSweep",
   // Brings a space's copy of a thread of the personal tenant up to date; job key `share-mail:<tenant>:<space>:<thread>`.
   SHARE_MAIL_THREAD: "shareMailThread",
+  SHARE_MAIL_REPLY: "shareMailReply",
   // Unlinks and deletes the removed sources of a space's kept mail.
   SHARED_MAIL_SETTLE: "sharedMailSettle",
   // Deletes files of a space's kept mail that no blob names.
@@ -269,6 +270,7 @@ export const CORE_TASK_AFFINITY: Record<CoreTaskName, TaskAffinity> = {
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "api",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "api",
   [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "api",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "api",
   [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "api",
   [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "api",
 };
@@ -362,6 +364,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS]: "tenant",
   [CORE_TASK_NAMES.CALENDAR_PUSH_CHANNELS_SWEEP]: "system",
   [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: "tenant",
+  [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: "tenant",
   [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: "tenant",
   [CORE_TASK_NAMES.SHARED_MAIL_BYTES]: "tenant",
   [AGENT_TASK_NAMES.HEARTBEAT_FIRE_AGENT]: "tenant",
