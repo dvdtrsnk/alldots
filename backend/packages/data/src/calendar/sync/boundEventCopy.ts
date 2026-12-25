@@ -4,7 +4,6 @@
 // copy differs in from the source's as it was at the pairing. The record is kept in the copy's `base_snapshot`, next to
 // the provider's fields, by every version stored while the copy only follows the Event.
 import { createHash } from "node:crypto";
-import type { PoolClient } from "pg";
 import { z } from "zod";
 import { dayOfStart } from "../syncedEventFields.js";
 import type { CalendarSyncWindow, RemoteEvent, RemoteEventFields } from "./adapter.js";
@@ -22,7 +21,7 @@ import {
 import { isLeftBehind, seriesRemoteIdOf, type BoundChange, type LiveBoundEvent } from "./boundEventSync.js";
 import type { PreparedPass } from "./calendarSyncPass.js";
 import { baseSnapshotSchema, remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
-import { listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
+import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import { mergeBoundEventFields } from "./eventMerge.js";
 import {
   baseFieldsOf,
@@ -151,10 +150,11 @@ export function withPairedCopy(snapshot: Record<string, unknown>, pairedCopy: Pa
 
 /**
  * The snapshot as the provider's version alone, which is what another version is compared with: without the record of the
- * other copy and without the marks of a named day (`withDayBase`) and of a restored one (`withSentRestore`).
+ * other copy and without the marks of a named day (`withDayBase`), of a restored one (`withSentRestore`) and of one that is
+ * not offered yet (`unofferedSnapshot`).
  */
 export function withoutPairedCopy(marked: Record<string, unknown>): Record<string, unknown> {
-  const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, ...snapshot } = marked;
+  const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, unoffered: _new, ...snapshot } = marked;
   return snapshot;
 }
 
@@ -237,6 +237,8 @@ interface FollowingVersion {
   isBrought: boolean;
   isSameVersion: boolean;
   current: RemoteEventFields | null;
+  /** The state of the copy's series, for an exception. */
+  series: BoundRemoteEvent | null;
 }
 
 /**
@@ -244,25 +246,21 @@ interface FollowingVersion {
  * copy's own series gives the day of an exception by now. With `isSameVersion` only the address or the ETag is another,
  * and the state keeps the marks it has.
  */
-export async function followingSnapshot(
-  client: PoolClient,
+export function followingSnapshot(
   row: BoundRemoteEvent,
   event: RemoteEvent,
-  { isBrought, isSameVersion, current }: FollowingVersion,
-): Promise<Record<string, unknown>> {
+  { isBrought, isSameVersion, current, series }: FollowingVersion,
+): Record<string, unknown> {
+  const isException = seriesRemoteIdOf(row) !== null;
   let pairedCopy = pairedCopyOf(row);
-  const seriesRemoteId = seriesRemoteIdOf(row);
-  if (pairedCopy === null && isBrought && seriesRemoteId !== null) {
-    const [master] = await listBoundEventRemoteStates(client, [row.calendarItemId], [seriesRemoteId]);
-    pairedCopy = master === undefined ? null : pairedWithSeriesDay(master, row);
-  }
+  if (pairedCopy === null && isBrought && isException && series !== null) pairedCopy = pairedWithSeriesDay(series, row);
   if (pairedCopy !== null && hasUnseenDetails(row)) {
     pairedCopy = { ...pairedCopy, base: withFirstSeen(pairedCopy.base, event) };
   }
   const compared = comparedFields(row.baseSnapshot, event, { ...pairedCopy?.base }, true);
   const former = { ...row, baseSnapshot: { ...row.baseSnapshot, fields: compared } };
   const snapshot = snapshotOfFollowing(former, event, { pairedCopy, isBrought });
-  if (seriesRemoteId === null) return snapshot;
+  if (!isException) return snapshot;
   const base = isSameVersion ? dayBaseOf(row) : nextDayBase(row, event, { current, isBrought });
   return base === null ? snapshot : withDayBase(snapshot, base);
 }
@@ -306,10 +304,10 @@ export function ownSeriesDay({ boundOperations }: PassChanges, series: BoundRemo
 
 /**
  * The state `event` takes over from `row`: what was applied last stays the base, so its differences are applied, and a
- * day no pass has settled keeps its base and is still held back when it was.
+ * day no pass has settled keeps its base and is still held back, or not offered yet, when it was.
  */
 export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
-  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack } = row.baseSnapshot;
+  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack, unoffered } = row.baseSnapshot;
   return {
     ...row,
     remoteId: event.remoteId,
@@ -324,6 +322,7 @@ export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, even
       ...(pairedCopy === undefined ? {} : { pairedCopy }),
       ...(dayBase === undefined ? {} : { dayBase }),
       ...(heldBack === true ? { heldBack } : {}),
+      ...(unoffered === true ? { unoffered } : {}),
     },
   };
 }

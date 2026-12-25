@@ -66,6 +66,15 @@ export type TrackedCalendarsSnapshot = ReadonlyArray<
   Pick<StoredAccountCalendar, "calendarItemId" | "remoteId" | "syncToken" | "ctag">
 >;
 
+/** What a space has recorded of a version that no state names yet, for a run that stopped (`boundEventSyncRecord.ts`). */
+export interface OpenSyncRecord {
+  eventItemId: string;
+  isGone: boolean;
+  isNoticeDue: boolean;
+  /** Whether its binding is active. */
+  isLive: boolean;
+}
+
 export interface CalendarSyncApplyInput {
   accountItemId: string;
   ids: CalendarSyncIds;
@@ -73,6 +82,8 @@ export interface CalendarSyncApplyInput {
   /** The database's time before the pass read the first calendar. */
   readSince: string;
   fetched: readonly FetchedCalendar[];
+  /** The open records of the account's bound states as they were before the fetch, by the nonce of the state. */
+  openRecords?: ReadonlyMap<string, OpenSyncRecord>;
   /** How long each step waits for the account's guard before the pass is skipped. */
   guardWaitMs: number;
   /** Event operations per batch, `CALENDAR_SYNC_BATCH_EVENTS` by default. */
@@ -117,6 +128,8 @@ export interface PreparedPass {
   boundOperations: BoundOperation[];
   /** The bound states the pass read when it was prepared or stored since (`boundStateKey`); any other is newer. */
   knownBoundStates: Set<string>;
+  /** Those of `CalendarSyncApplyInput` that the pass takes up: not of an event whose deletion stays held. */
+  openRecords: ReadonlyMap<string, OpenSyncRecord>;
   /** The bound states whose binding had ended when the pass was prepared. */
   endedBoundStates: BoundRemoteEvent[];
   /**

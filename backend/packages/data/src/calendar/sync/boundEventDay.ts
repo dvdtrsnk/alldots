@@ -38,7 +38,8 @@ export function keysOf(field: DayField): readonly (keyof RemoteEventFields)[] {
   return field === "schedule" ? [...SCHEDULE_GROUP_KEYS, "timeZone"] : [field];
 }
 
-function isSame(field: DayField, one: EventContent, other: EventContent): boolean {
+/** Whether two versions have the same value of the field. */
+export function isSame(field: DayField, one: EventContent, other: EventContent): boolean {
   return field === "schedule" ? isSameSchedule(one, other) : textOf(one[field]) === textOf(other[field]);
 }
 
@@ -172,7 +173,7 @@ export type DayComparison =
   /** One no pass has settled: `row` is its state, with the version stored last. */
   | { kind: "unsettled"; base: DayBase; row: { baseSnapshot: Record<string, unknown> }; chosen: ChosenFields }
   /** One the space and the source agreed on in the version that `stored` are the fields of. */
-  | { kind: "settled"; stored: Record<string, unknown>; isGivenUp: boolean };
+  | { kind: "settled"; stored: Record<string, unknown> };
 
 /** The item of the space for the day, and its series. */
 export interface DayInSpace {
@@ -216,8 +217,7 @@ function sharedFields(privateDetails: boolean): readonly DayField[] {
  *   gives the day, a value of the base or that of the stored version, and no person wrote it there last. Where the item
  *   has the last one, the member's next value follows it. None when the item had content of its own as the state came to name it and has it now, but for the
  *   fields in which the provider's version differs from the stored one;
- * - of a settled one, those that differ from the stored version, and of an item that is not the exception's any more also
- *   those in which it has what its series gives.
+ * - of a settled one, those that differ from the stored version.
  */
 export function takenFields(event: DayVersion, comparison: DayComparison, day: DayInSpace): Set<DayField> {
   const { item, privateDetails } = day;
@@ -225,16 +225,8 @@ export function takenFields(event: DayVersion, comparison: DayComparison, day: D
   const given = givenInSpace(day);
   const shared = sharedFields(privateDetails);
   if (comparison.kind === "settled") {
-    const { stored, isGivenUp } = comparison;
-    const changes = boundProviderChanges(fields, stored, true);
-    const isHidden = (field: DayField) => event.detailsHidden === true && field !== "schedule";
-    return new Set(
-      shared.filter(
-        (field) =>
-          keysOf(field).some((key) => Object.hasOwn(changes, key)) ||
-          (isGivenUp && !isHidden(field) && isSame(field, item, given)),
-      ),
-    );
+    const changes = boundProviderChanges(fields, comparison.stored, true);
+    return new Set(shared.filter((field) => keysOf(field).some((key) => Object.hasOwn(changes, key))));
   }
   const { base } = comparison;
   const unseen = unseenDetails(event, comparison.kind === "new" ? null : comparison.row, base, item);
@@ -305,7 +297,7 @@ export function mergeBaseOfDay(
 }
 
 /** A value of the field that none of `versions` has. It is only compared with. */
-function neitherOf(field: DayField, versions: readonly EventContent[]): EventContent {
+export function neitherOf(field: DayField, versions: readonly EventContent[]): EventContent {
   const values = [null, "-", "--"].map((text) => ({ [field]: text }));
   const days = ["1970-01-01", "1970-01-02", "1970-01-03"].map((date) => allDayOn(date));
   const value = (field === "schedule" ? days : values).find((each: EventContent) =>

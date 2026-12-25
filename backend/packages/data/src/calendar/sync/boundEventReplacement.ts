@@ -23,6 +23,7 @@ import {
   deleteBoundEventRemoteStatesOfSeries,
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
+  newSyncNonce,
   type BoundRemoteEvent,
 } from "./calendarSyncStore.js";
 import { snapshotFields, snapshotOf, withSeriesDetails, withStoredDetails } from "./remoteEventPatch.js";
@@ -42,6 +43,7 @@ export function newState(
     baseSnapshot: snapshotOf(remote),
     spaceTenantId,
     spaceEventId,
+    nonce: newSyncNonce(),
   };
 }
 

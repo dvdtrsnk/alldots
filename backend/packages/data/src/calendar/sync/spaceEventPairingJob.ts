@@ -466,7 +466,7 @@ async function markUnsettledDays(client: PoolClient, { calendarItemId, events }:
     const base = newDayBase([ownSeriesFieldsOn(fieldsOf(master), recurrenceId)], exception.namedBeside);
     const marked = withDayBase(row.baseSnapshot, base);
     const baseSnapshot = exception.namedBeside === null ? heldBackSnapshot(marked) : marked;
-    await updateBoundEventRemoteState(client, { ...row, baseSnapshot });
+    await updateBoundEventRemoteState(client, { ...row, baseSnapshot }, { keepsNonce: true });
   }
 }
 

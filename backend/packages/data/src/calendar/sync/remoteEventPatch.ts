@@ -265,6 +265,19 @@ export function withSentRestore(snapshot: Record<string, unknown>): Record<strin
   return { ...snapshot, sentRestore: true };
 }
 
+/**
+ * The snapshot of an exception that a pass read for the first time and has not offered to the space yet: it stores the
+ * state before, so that what the space records of the exception has a nonce. A run that finds the mark after a stop takes
+ * the exception for one it reads for the first time. The mark is no part of the provider's version.
+ */
+export function unofferedSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
+  return { ...snapshot, unoffered: true };
+}
+
+export function isUnoffered({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.unoffered === true;
+}
+
 /** Whether the state still holds the version with which a push restored the day (`withSentRestore`). */
 export function isSentRestore({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
   return baseSnapshot.sentRestore === true;
@@ -335,7 +348,8 @@ export function isSameSchedule(one: Scheduled, other: Scheduled): boolean {
   return isSameZone && a.date === b.date && a.endDate === b.endDate && a.timeFrom === b.timeFrom && a.end === b.end;
 }
 
-function scheduleOf(event: Scheduled) {
+/** When the Event is, in the shape `isSameSchedule` compares: with the end it is stored with. */
+export function scheduleOf(event: Scheduled) {
   const [date, endDate, timeFrom, timeTo, timeZone] = [
     textOf(event.date),
     textOf(event.endDate),

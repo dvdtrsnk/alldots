@@ -85,6 +85,9 @@ import {
   type CopyMove,
   type NamedDay,
 } from "./boundEventSync.js";
+import { fingerprintOf, syncTagOf } from "./boundEventSyncRecord.js";
+import { recordScopeOf } from "./boundEventSyncResume.js";
+import { listSyncRecordsByTag, writeSyncRecord } from "./boundEventSyncRecordStore.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { refusedField } from "./calendarSyncPass.js";
 import { leaveVersionToMerge, listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -96,6 +99,7 @@ import {
   DETAIL_FIELD_KEYS,
   filledText,
   hasUnseenDetails,
+  isUnoffered,
   localEventFields,
   providedVersion,
   SCHEDULE_GROUP_KEYS,
@@ -136,6 +140,8 @@ interface Move extends MovedChanges {
   /** The new source as the sync writes for it. */
   binding: BoundBinding;
   successor: CopyMove["successor"];
+  /** The binding of the old copy, which the move ended. */
+  formerBindingId: string;
   spaceZone: string;
   /** The changes that waited for their push to the old copy's calendar, by Event. */
   waiting: ReadonlyMap<string, WaitingBoundEventPush>;
@@ -186,13 +192,14 @@ async function carryOverMove(
   client: PoolClient,
   { events, binding, source, successor }: CopyMove,
   leftVersions: LeftVersions,
-): Promise<MovedChanges & { comparedDays?: string[] }> {
+): Promise<MovedChanges & { comparedDays?: string[]; recordedIds?: string[] }> {
   const { spaceId, masterEventId: eventId, userId } = binding;
   const move: Move = {
     client,
     events,
     binding: { ...binding, bindingId: successor.id, privateDetails: successor.privateDetails },
     successor,
+    formerBindingId: source.id,
     spaceZone: await getSystemTimezone(client),
     waiting: new Map(),
     lost: [],
@@ -206,7 +213,9 @@ async function carryOverMove(
   const master = live ?? (await getItemById(client, events.id, eventId));
   if (master === null) return moved;
   const calendars = [source.calendarItemId, successor.calendarItemId];
-  const stored = await inPersonalTenantOf(pool, userId, (member) => listBoundEventRemoteStates(member, calendars));
+  const read = await inPersonalTenantOf(pool, userId, (member) => listBoundEventRemoteStates(member, calendars));
+  // One that the pass has not offered yet is none: it is offered after the move, as a new exception.
+  const stored = read.filter((state) => !isUnoffered(state));
   const left = stillLeft(stored, leftVersions, successor.calendarItemId);
   move.left = left;
   const states = stored.map((state) =>
@@ -224,15 +233,57 @@ async function carryOverMove(
   if (paired.calendarItemId !== source.calendarItemId || paired.version !== versionOfCopy(former)) {
     return moved;
   }
+  // The space has versions of these states that they do not name, of a run that stopped: the next version read tells them.
+  const open = await openStates(client, userId, [former.master, ...former.exceptions, next.master, ...next.exceptions]);
+  if (open.has(next.master) || [former.master, ...former.exceptions].some((state) => open.has(state))) return moved;
   if (live === null) {
     leaveTrashedCopy(move, { former, next }, pairedCopy.base, master.properties);
     if (unwritten.length > 0) throw new UnwrittenVersionsError(unwritten);
     return moved;
   }
   await carryMaster(move, master, { former, next }, pairedCopy.base);
-  const comparedDays = await carryExceptions(move, master, { former, next, window: paired.window });
+  const compared = await carryExceptions(move, master, { former, next, window: paired.window }, open);
   if (unwritten.length > 0) throw new UnwrittenVersionsError(unwritten);
-  return { ...moved, comparedDays };
+  const recordedIds = await recordCopy(move, [next.master, ...compared]);
+  return { ...moved, comparedDays: compared.map(({ remoteId }) => remoteId), recordedIds };
+}
+
+/** Those of the `states` whose version in the space is another than theirs, by the records of the member's bindings. */
+async function openStates(
+  client: PoolClient,
+  userId: string,
+  states: readonly BoundRemoteEvent[],
+): Promise<Set<BoundRemoteEvent>> {
+  const byTag = new Map(states.map((state) => [syncTagOf(state), state]));
+  const records = await listSyncRecordsByTag(client, userId, [...byTag.keys()]);
+  return new Set(records.flatMap(({ tag }) => byTag.get(tag) ?? []));
+}
+
+/**
+ * Records the versions of the new copy that the move dealt with, for a run that stops before the member's tenant ends the
+ * bases of their days: none that is left to a merge. Answers their remote ids.
+ */
+async function recordCopy(
+  { client, events, binding, successor, overwritten, left }: Move,
+  states: readonly BoundRemoteEvent[],
+): Promise<string[]> {
+  const scope = await recordScopeOf(client, events.id, binding);
+  const recorded: string[] = [];
+  for (const state of states) {
+    if (left.has(state.remoteId) || awaitsMerge(state)) continue;
+    const version = { fields: fieldsOf(state), detailsHidden: hiddenIn(state) };
+    await writeSyncRecord(client, {
+      eventItemId: state.spaceEventId,
+      bindingId: successor.id,
+      tag: syncTagOf(state),
+      fingerprint: fingerprintOf(state, version, scope),
+      isGone: false,
+      wasSource: true,
+      isNoticeDue: overwritten.some(({ eventItemId }) => eventItemId === state.spaceEventId),
+    });
+    recorded.push(state.remoteId);
+  }
+  return recorded;
 }
 
 /**
@@ -379,28 +430,29 @@ async function carryMaster(
 
 /**
  * The exceptions of both copies, by the day they stand for. One of the new copy that has no item in the space yet is left
- * to the sync, which creates it as the source's. `seriesBefore` is the space's series without what the move brought.
- * Answers the remote ids of the new copy's exceptions whose day it compared.
+ * to the sync, which creates it as the source's, and so is one among `open` (`openStates`). `seriesBefore` is the space's
+ * series without what the move brought. Answers the new copy's exceptions whose day it compared.
  */
 async function carryExceptions(
   move: Move,
   seriesBefore: ItemRow,
   { former, next, window }: { former: EventCopy; next: EventCopy; window: { start: string; end: string } },
-): Promise<string[]> {
+  open: ReadonlySet<BoundRemoteEvent>,
+): Promise<BoundRemoteEvent[]> {
   const { client, events, binding } = move;
-  const compared: string[] = [];
+  const compared: BoundRemoteEvent[] = [];
   const ownSeries = providedOf(next.master, fieldsOf(former.master));
   const formerDays = exceptionsByDay(former.exceptions);
   const nextDays = exceptionsByDay(next.exceptions);
   for (const [day, state] of nextDays) {
-    if (state.spaceTenantId !== binding.spaceId) continue;
+    if (state.spaceTenantId !== binding.spaceId || open.has(state)) continue;
     const item = await lockLiveItem(client, events, state.spaceEventId);
     const series = await getItemById(client, events.id, binding.masterEventId);
     if (item === null || series === null) {
       if (series !== null) leaveTrashedDay(move, state, pairedFieldsOf(state, formerDays.get(day)));
       continue;
     }
-    compared.push(state.remoteId);
+    compared.push(state);
     const formerState = formerDays.get(day);
     const fields = pairedFieldsOf(state, formerState);
     // Nor does the space hold the item as an exception while it names no start.
@@ -607,7 +659,8 @@ async function takeNewException(
 /**
  * The member set the day of an exception back or took it off with the move: its item gives back what it has of it
  * (`givenBackFields`), or is `cancelled` when the new copy's series or the space's does not have the day. A change of it
- * that waits is lost, and the item goes back to the series whole.
+ * that waits is lost, and the item goes back to the series whole. The record says so on the binding that ended, whose
+ * state goes with it.
  */
 async function dropException(
   move: Move,
@@ -639,6 +692,15 @@ async function dropException(
     return;
   }
   if (push !== undefined) move.lost.push(await pushedEvent(move, item, push));
+  await writeSyncRecord(client, {
+    eventItemId: item.id,
+    bindingId: move.formerBindingId,
+    tag: syncTagOf(state),
+    fingerprint: {},
+    isGone: true,
+    wasSource: true,
+    isNoticeDue: push !== undefined,
+  });
   if (hasDay) {
     await setBackToSeries(client, { item, series, day, givenBack: push === undefined ? givenBack : null }, binding);
     return;
