@@ -957,6 +957,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "readProposalWorkspaceContext",
   "readRecordingRequest",
   "readRequestTranslation",
+  "readReturnedPages",
   "readSempRefContext",
   "readSpaceSummary",
   "readSpeakerSuggestionContext",

@@ -140,7 +140,8 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   const { client, transfer } = half;
   const { ownerUserId, spaceTenantId } = transfer;
   // A member's subpage needs the owner's Pages database, which a tenant gets with its first subpage.
-  if (content.schema.databases.has(PAGES_MODULE_ID)) await ensurePagesDatabase(client);
+  const spacePages = content.schema.databases.get(PAGES_MODULE_ID);
+  if (content.items.some((item) => item.database_id === spacePages)) await ensurePagesDatabase(client);
   const target = await readSystemSchema(client);
   const unrestored = new Unrestored();
   const systemIds = mapSystemIds(content.schema, target);
