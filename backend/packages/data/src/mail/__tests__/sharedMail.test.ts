@@ -619,6 +619,44 @@ describe("the mail of a shared project", () => {
     expect(read.result).toContain("content of others");
   });
 
+  it("answers the same Message-ID for a message and its copy, and none for one that came without", async () => {
+    const stored = async () => {
+      const { items } = await withTransaction(pool, (client) =>
+        mailGlobalSearchGroup.prepare(undefined)(client, {
+          q: "hedge",
+          limit: 10,
+          humanActor: true,
+          buildQuery: () => ({ sql: "", params: [] }),
+        }),
+      );
+      return items.map((item) => ("messageId" in item ? item.messageId : undefined)).sort();
+    };
+    const { messageId: fromGraph } = toGraphMessageEnvelope({ id: "graph-1" });
+    const threads = [];
+    for (const [day, id] of ["<1@x.test>", "<no-message-id-uid-7@generated>", fromGraph].entries()) {
+      const { threadId } = await receive(editor, { id, day: day + 1, body: "hedge", from: `s${day}@x.test` });
+      await share(editor, threadId);
+      await runShare(editor, threadId);
+      threads.push(threadId);
+    }
+
+    expect(await inMember(editor, stored)).toEqual(["<1@x.test>", null, null]);
+    expect(await inSpaceAs(owner, stored)).toEqual(["<1@x.test>", null, null]);
+  });
+
+  it("refuses a conversation that is in Trash altogether and writes nothing", async () => {
+    const { threadId } = await receive(editor, { id: "<t@x.test>", day: 1, folders: ["inbox", "trash"] });
+
+    for (const dryRun of [true, false]) {
+      await expect(share(editor, threadId, project, dryRun)).rejects.toMatchObject({
+        code: "mail_thread_not_shareable",
+      });
+    }
+    expect(await mailRows()).toEqual([]);
+    const { rows } = await admin.query("SELECT 1 FROM personal_space_links");
+    expect(rows).toEqual([]);
+  });
+
   it.each(["while the bytes are copied", "while the provider is read"])(
     "brings nothing back when it is taken out %s",
     async (moment) => {
