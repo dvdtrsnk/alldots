@@ -184,7 +184,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored);
   await settleProposalsOfReturnedProject(client, spaceTenantId);
 
-  const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, target, transfer);
+  const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer);
   for (let i = 0; i < droppedLinks; i += 1) unrestored.add("pointers");
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
   await deleteMovedCreateKeys(client, spaceTenantId);
