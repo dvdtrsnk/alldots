@@ -1,8 +1,10 @@
 package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.LoadOlderSempMessages
 import cz.alldots.app.domain.LoadSempRunSteps
+import cz.alldots.app.domain.spaceId
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -50,6 +52,7 @@ class SempThreadViewModel internal constructor(
     private val session: SempSession,
     private val services: SempThreadServices,
     lostSpaces: Flow<String> = emptyFlow(),
+    private val tenants: ItemTenants = ItemTenants(),
 ) : ScreenViewModel<SempThreadState, SempThreadAction, SempThreadEffect>(initialData(origin).render()) {
     private val store = SempThreadStore(viewModelScope, initialData(origin)) { next -> update { next } }
     private val loader = SempThreadLoader(store, services.reader, services.older, services.now)
@@ -91,13 +94,19 @@ class SempThreadViewModel internal constructor(
         val effect = when (action) {
             is SempThreadAction.Open.Run -> SempThreadEffect.OpenRun(action.runId, action.messageId)
             is SempThreadAction.Open.HandoffRun -> handoffRun(action.messageId)
-            is SempThreadAction.Open.Change -> SempThreadEffect.OpenItem(action.itemId, action.databaseKey)
+            is SempThreadAction.Open.Change -> openItem(action.itemId, action.databaseKey)
             SempThreadAction.Open.Approvals -> SempThreadEffect.OpenApprovals
             SempThreadAction.Open.Status -> SempThreadEffect.OpenStatus
             SempThreadAction.Open.History -> SempThreadEffect.OpenHistory
             SempThreadAction.Open.NewChat -> SempThreadEffect.OpenNewChat
         }
         effect?.let(::emit)
+    }
+
+    /** The item in the space its change names, else in the one the window knows it to be in. */
+    private fun openItem(itemId: String, databaseKey: String?): SempThreadEffect.OpenItem {
+        val card = state.value.entries.asSequence().flatMap { it.changes }.firstOrNull { it.itemId == itemId }
+        return SempThreadEffect.OpenItem(itemId, databaseKey, card?.spaceId ?: tenants.of(itemId).spaceId)
     }
 
     private fun handoffRun(messageId: String): SempThreadEffect? =

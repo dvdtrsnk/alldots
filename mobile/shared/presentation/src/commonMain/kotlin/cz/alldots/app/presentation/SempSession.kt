@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.domain.SempRefInput
 import cz.alldots.app.domain.SempRefKind
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +44,8 @@ data class SempTarget(
     val databaseId: String?,
     val mailThreadId: String?,
     val runId: String?,
+    /** The space the object is in; `null` for the person's own. */
+    val spaceId: String? = null,
 ) {
     /** The [SempAttachment.key] this object is staged under; `null` when it cannot be sent. */
     val attachmentKey: String? get() = toRef()?.let { "${it.kind}:${it.id}" }
@@ -100,5 +103,7 @@ class SempSession {
 private fun SempTarget.toRef(): SempRefInput? = when (kind) {
     SempTargetKind.RUN -> runId?.let { SempRefInput(SempRefKind.AGENT_RUN, it, null) }
     SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) }
-    else -> itemId?.let { SempRefInput(SempRefKind.ITEM, it, databaseId) }
+    else -> itemId?.let {
+        SempRefInput(SempRefKind.ITEM, it, databaseId, spaceId?.let(Tenant::Space) ?: Tenant.Personal)
+    }
 }

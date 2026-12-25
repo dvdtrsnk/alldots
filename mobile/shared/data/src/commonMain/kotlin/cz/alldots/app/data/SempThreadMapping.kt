@@ -18,6 +18,7 @@ import cz.alldots.app.domain.SempThread
 import cz.alldots.app.domain.SempThreadKind
 import cz.alldots.app.domain.SempThreadRow
 import cz.alldots.app.domain.SempTickHeader
+import cz.alldots.app.domain.Tenant
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -130,6 +131,7 @@ private fun SempChangeDto.toDomain(): SempChange? {
         label = (resolved?.label as? JsonPrimitive)?.contentOrNull,
         databaseKey = resolved?.databaseKey,
         active = resolved?.state == "active",
+        tenant = spaceId?.let(Tenant::Space),
     )
 }
 

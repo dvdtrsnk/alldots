@@ -460,7 +460,14 @@ class HomeSDK(
     )
 
     /** The assistant: the chat and its history, the status of Semp, runs, approvals, a project's agent and the bubble. */
-    val semp: SempSDK = SempSDK(auth.api, syncChanges, spacesRepository, { spaceId -> space(spaceId).approvals })
+    val semp: SempSDK = SempSDK(
+        auth.api,
+        syncChanges,
+        spacesRepository,
+        { spaceId -> space(spaceId).approvals },
+        shared,
+        { spaceId -> space(spaceId).api },
+    )
 
     /** The habits: the series the person tracks, with their streaks and days. */
     val habits: HabitsSDK = HabitsSDK(auth.api)
