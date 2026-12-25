@@ -13,6 +13,9 @@ enum UITestServer {
     static let taskTitle = "UI test task"
     /// The name of the open project the server seeded in that space, which the owner owns.
     static let projectName = "UI test project"
+    /// The name of the owner's own project the server seeded with a subpage in its notes, and that subpage's title.
+    static let ownProjectName = "UI test own project one"
+    static let subpageTitle = "UI test subpage"
     /// The title of the all-day event the server seeded in that space's calendar, dated today.
     static let eventTitle = "UI test event"
 

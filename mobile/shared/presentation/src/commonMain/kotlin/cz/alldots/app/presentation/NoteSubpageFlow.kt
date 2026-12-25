@@ -132,10 +132,10 @@ internal class NoteSubpageFlow(
      */
     fun rename(title: String) {
         val itemId = store.itemId ?: return
-        if (!host.state.titleEditable || title == (askedTitle ?: host.state.title)) return
+        if (!host.state.titleEditable || title == (askedTitle ?: ownTitle())) return
         askedTitle = title
         store.otherWrites.launch {
-            val before = host.state.path.lastOrNull()?.title ?: host.state.title
+            val before = ownTitle()
             val renamed = answer { pages.rename(itemId, title) }
             if (askedTitle == title) askedTitle = null
             when (renamed) {
@@ -151,6 +151,8 @@ internal class NoteSubpageFlow(
             }
         }
     }
+
+    private fun ownTitle(): String = host.state.path.lastOrNull()?.title ?: host.state.title
 
     /** Moves the subpage copies the server made (pages [before] did not have) to [at] among the other blocks. */
     private fun placeCopies(before: List<NoteBlock>, at: Int) {
