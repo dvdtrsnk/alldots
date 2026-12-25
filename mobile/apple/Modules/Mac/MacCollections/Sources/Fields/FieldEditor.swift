@@ -56,8 +56,9 @@ private extension FieldEditor {
         case .select, .multiSelect:
             ChoiceEditor(field: field, store: store, save: save, commit: commit, close: close)
         case .date:
-            DateEditor(selected: selectedDay) { iso in
-                commit(.setText(propertyKey: field.propertyKey, text: iso ?? ""))
+            DateEditor(selected: selectedDay) { day, shown in
+                let key = field.propertyKey
+                commit(FieldDraft.edit(picking: day, over: shown, propertyKey: key, content: field.content))
                 close()
             }
         case .relation:

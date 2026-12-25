@@ -69,4 +69,16 @@ final class FieldDraftTests: XCTestCase {
         XCTAssertEqual(edit("Old", .text("Eva's")), .setText(propertyKey: "k", text: "Mine", shown: "Old"))
         XCTAssertEqual(edit("", .text("Eva's")), .setText(propertyKey: "k", text: "Mine", shown: ""))
     }
+
+    func testAPickedDayNamesTheOneItReplacesOnceTheValueIsAnother() {
+        let edit = { FieldDraft.edit(picking: $0, over: $1, propertyKey: "k", content: $2) }
+        let day = "2026-12-24"
+        XCTAssertEqual(edit(day, "2026-12-01", .day("2026-12-01")), .setText(propertyKey: "k", text: day))
+        XCTAssertEqual(edit(day, nil, .empty), .setText(propertyKey: "k", text: day))
+        XCTAssertEqual(
+            edit(day, "2026-12-01", .day("2026-12-05")),
+            .setText(propertyKey: "k", text: day, shown: "2026-12-01")
+        )
+        XCTAssertEqual(edit(nil, nil, .day("2026-12-05")), .setText(propertyKey: "k", text: "", shown: ""))
+    }
 }

@@ -30,6 +30,18 @@ enum FieldDraft {
         return .setText(propertyKey: propertyKey, text: draft, shown: original == stored ? nil : original)
     }
 
+    /// The edit that sets `day`, nil for none. It names `shown`, the day the person replaces, when the value is another
+    /// by now.
+    static func edit(
+        picking day: String?,
+        over shown: String?,
+        propertyKey: String,
+        content: FieldContent
+    ) -> ItemAction.Edit {
+        let stored: String? = if case .day(let iso) = content { iso } else { nil }
+        return .setText(propertyKey: propertyKey, text: day ?? "", shown: shown == stored ? nil : shown ?? "")
+    }
+
     /// The day a person typed, as `YYYY-MM-DD`: "24. 12.", "24.12.2026", "2026-12-24" or what the locale's own order
     /// writes. A day without a year is the one nearest to today.
     static func day(
