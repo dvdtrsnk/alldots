@@ -16,7 +16,8 @@ final class RecordingsMappingTests: XCTestCase {
         ]
         for (shared, expected) in phases {
             let state = SharedSDK.RecordingsState(
-                phase: shared, failure: nil, refreshing: false, recordings: [], readOnly: false
+                phase: shared, failure: nil, refreshing: false, recordings: [], readOnly: false,
+                unavailableProjects: []
             )
             XCTAssertEqual(SharedRecordingsScreenModel.state(state).phase, expected)
         }
@@ -43,9 +44,11 @@ final class RecordingsMappingTests: XCTestCase {
                 failure: .unavailable,
                 refreshing: true,
                 recordings: [recordingRow(status: .processing, pairing: .processing)],
-                readOnly: true
+                readOnly: true,
+                unavailableProjects: ["Chata"]
             )
         )
+        XCTAssertEqual(state.unavailableProjects, ["Chata"])
         XCTAssertEqual(state.failure, .unavailable)
         XCTAssertTrue(state.refreshing)
         XCTAssertTrue(state.readOnly)
@@ -59,12 +62,13 @@ final class RecordingsMappingTests: XCTestCase {
         let bare = RecordingRow(
             SharedSDK.RecordingRow(
                 id: "r2", name: "N", date: nil, durationSeconds: nil, status: nil, pairing: .none,
-                eventName: nil, shortSummary: nil
+                eventName: nil, shortSummary: nil, spaceId: "s1"
             )
         )
         XCTAssertNil(bare.durationSeconds)
         XCTAssertNil(bare.date)
         XCTAssertFalse(bare.processing)
+        XCTAssertEqual(bare.spaceId, "s1")
     }
 
     @MainActor
@@ -74,8 +78,10 @@ final class RecordingsMappingTests: XCTestCase {
         let open = SharedRecordingsScreenModel.action(.open(recordingId: "r1")) as? SharedSDK.RecordingsActionOpen
         XCTAssertEqual(open?.recordingId, "r1")
         XCTAssertEqual(
-            SharedRecordingsScreenModel.effect(SharedSDK.RecordingsEffectOpenTranscript(recordingId: "r1")),
-            .openTranscript(recordingId: "r1")
+            SharedRecordingsScreenModel.effect(
+                SharedSDK.RecordingsEffectOpenTranscript(recordingId: "r1", spaceId: "s1")
+            ),
+            .openTranscript(recordingId: "r1", spaceId: "s1")
         )
         XCTAssertEqual(SharedRecordingsScreenModel.effect(SharedSDK.RecordingsEffectClose.shared), .close)
     }
