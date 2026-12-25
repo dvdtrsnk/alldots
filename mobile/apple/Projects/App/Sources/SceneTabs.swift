@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import NavigatorUI
 import SwiftUI
 
@@ -23,11 +24,11 @@ struct SceneTabs: View {
     // MARK: - Body
     var body: some View {
         // NavigatorUI keeps the destination provider below in the root navigation state for as long as that state
-        // lives. So the tabs are built by a static function, whose closures capture only the composition, which holds
-        // no root navigation state: capturing `self` would make the root navigation state keep itself, the composition
-        // and its Kotlin SDK alive after the window closes. The provider captures the composition weakly as well,
-        // because the environment holding the root navigator can outlive the window: AppKit kept a closed macOS
-        // window's tab bar environment, root navigator included, alive in SceneLifetimeTests.
+        // lives. So the tabs are built by a static function, whose closures cannot capture `self`: the root navigation
+        // state would keep itself, the composition and its Kotlin SDK alive after the window closes. The provider
+        // captures only the composition, which holds no root navigation state, and captures it weakly, because the
+        // environment holding the root navigator can outlive the window: AppKit kept a closed macOS window's tab bar
+        // environment, root navigator included, alive in SceneLifetimeTests.
         Self.tabs(
             composition,
             rootNavigator: rootNavigator,

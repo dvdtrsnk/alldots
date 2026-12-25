@@ -81,7 +81,8 @@
   the composition weakly, because NavigatorUI keeps it in the root navigation
   state and a strong path back would keep a closed window's composition and
   Kotlin SDK alive.
-  (`docs/adr/2026-10-24-app-owned-mobile-navigation-through-feature-routers.md`)
+  (`docs/adr/2026-10-24-app-owned-mobile-navigation-through-feature-routers.md`,
+  `docs/adr/2026-12-25-mobile-the-root-navigator-lives-as-long-as-the-tabs-of-one-session.md`)
 - Every user-visible string, accessibility labels included, comes from the
   module's `Resources/Localizable.xcstrings` (`Text("key", bundle: .module)`,
   `String(localized:bundle:)`), with a translated Czech value and the dotted

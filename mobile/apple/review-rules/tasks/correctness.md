@@ -22,10 +22,10 @@ Check for correctness bugs and gaps:
    ViewModel's state, intent or routing without a test over a scripted model,
    a failure message without a `FailureMessageTests` case, a router or a
    change to `NavigationContext` or `NavigatorStackAdapter` without a
-   `NavigationTests` case, a change to how `AppScene` registers a stack,
-   presents a destination or provides its view without an
-   `AppSceneNavigationTests` case, or a new user flow that `SmokeFlowTests`
-   (`AlldotsUITests`) does not walk.
+   `NavigationTests` case, a change to how `SceneTabs` registers a stack,
+   presents a destination or provides the view `AppScene` builds for it
+   without an `AppSceneNavigationTests` case, or a new user flow that
+   `SmokeFlowTests` (`AlldotsUITests`) does not walk.
 8. A `swiftlint:disable` without a stated reason, or a rule relaxed or removed
    in `.swiftlint.yml` without the Task calling for it — medium: every module
    is held to that configuration.

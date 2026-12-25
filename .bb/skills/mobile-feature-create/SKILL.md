@@ -114,7 +114,7 @@ Keep each step compiling before you start the next. `<Name>` is the feature
 - [ ] `App<Name>Router` implementing `<Name>Routing` over `NavigationContext`,
       created in `AppComposition`.
 - [ ] For a new tab: an `AppTab` case, a `Tab(…, value: .<name>)` in
-      `AppScene`'s `TabView(selection:)` with its `ManagedNavigationStack` and
+      `SceneTabs`' `TabView(selection:)` with its `ManagedNavigationStack` and
       `composition.navigation.register(navigator, for: .<name>)` in its root's
       `onAppear`, a constant in `AppIdentifiers`, and `tab.<name>` in
       `Resources/Localizable.xcstrings`.

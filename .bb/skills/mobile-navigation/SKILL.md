@@ -149,7 +149,8 @@ that enqueues it. A new destination also needs its `@Serializable` route in
 
 ## 3. Apple: one stack per tab, one context per scene
 
-`AppScene` (`mobile/apple/Projects/App/Sources/AppScene.swift`) shows a
+`AppScene` (`mobile/apple/Projects/App/Sources/AppScene.swift`) shows
+`SceneTabs` (`SceneTabs.swift` beside it) while a person is signed in: a
 `TabView(selection:)` with one `Tab(…, value:)` per `AppTab`, and each tab one
 NavigatorUI `ManagedNavigationStack`. The selected tab is `AppScene`'s
 `@State`; the window opens on `.home` unless `init(composition:selectedTab:)`
@@ -161,8 +162,8 @@ navigator (the same `navigator.id`): the root registers on every `onAppear`,
 and a new adapter would forget what the stack holds.
 
 - `AppDestination` (`detail(itemId:)`, `about`) lists every pushed or presented
-  screen. `AppScene` provides the views in
-  `.onNavigationProvidedView(AppDestination.self) { destination in … }` in
+  screen. `AppScene.destinationView` builds the views and `SceneTabs` provides
+  them in `.onNavigationProvidedView(AppDestination.self) { destination in … }` in
   closure form, because a method reference there crashed the Swift 6.2.1
   compiler.
 - `AppHomeRouter.showDetail(itemId:)` calls

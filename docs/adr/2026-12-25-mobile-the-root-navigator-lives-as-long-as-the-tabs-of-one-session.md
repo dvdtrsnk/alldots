@@ -44,7 +44,7 @@ NavigatorUI captures the view that holds it, and the provider captures the compo
 
 ## Consequences
 
-- However a session began or ended, its tabs have a navigator with their provider. No order of
-  tasks between the signed-out screen and the tabs has to be right.
+- However a session began or ended, its tabs have a navigator with their provider, whatever the
+  order in which the signed-out screen's task and the first evaluation of the tabs run.
 - `AppSceneNextSessionTests` opens a page in each tab after a sign-in, after the sign-in of
   another person and after a restored session.
