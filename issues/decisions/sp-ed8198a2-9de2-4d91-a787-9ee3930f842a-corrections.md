@@ -16,7 +16,12 @@ Question: the controller accepted two refusals found while sp-ed8198a2-9de2-4d91
 4. **What a person sees of it** is not decided here. The preview of sp-5ba81059-535d-4c56-b30e-f5b11f5880d3 has counts and no reason for it, and the sheets have no text
    that says what to do. The controller was told what is missing; no text was made up.
 5. **Files.** Each list was compared with the branch's own commits, without what it took from 11/02 to 11/04. Every changed file is now covered. Files named and not
-   changed so far stay: a list says where an issue may work. In 11/06 also the document on tenancy.
+   changed so far stay: a list says where an issue may work. What the added
+   documents have to say is in *Documents* of 11/05 and 11/06.
+6. **Instructions the owner emptied in the space (11/06).** Task 3 decides by who saved the text last, and an emptied text has no row to say so. Options: *treat it as if nobody
+   had changed it* (rejected: the text from before the sharing would steer the agent again, against the owner's last word), *keep an empty row* (rejected: every reader
+   takes a row for instructions), **the version row records who emptied it** (chosen, as accepted by the controller). A heartbeat that waits for a review reaches no agent,
+   as the proposed text does.
 
 ## Exact changes
 
@@ -24,6 +29,7 @@ Line breaks inside a quote are written as `⏎`.
 
 `issues/items/sp-ed8198a2-9de2-4d91-a787-9ee3930f842a.md`:
 
+- ````` bound events that came with a project, their return, and recordings that move. ````` became ````` bound events that came with a project, their return, and recordings that move. `docs/architecture/data-model-and-writes.md`, *One write path*, where it says that a move does not carry `computed` values: those of files and transcriptions are the exception. `docs/architecture/transactions-and-side-effects.md`, *Mandatory lock orders*: where the move and the return take the sync guards of the calendar accounts. `````
 - ````` A day with another project than its series stays with a pointer. ````` became ````` A day with another project than its series stays with a pointer. A series bound to a connected calendar that has such a live day is refused (part `calendarEvents`) until sp-c07c84f7-756b-4e6a-b253-592796a9a1de: the series in the space could leave the day out only by an exception date, and its push would delete the provider's occurrence. `````
 - ````` until then the project is refused (part `mailEvents`) | ````` became ````` until then the project is refused (part `mailEvents`) |⏎| an event of a connected calendar that the provider does not have where it is (never created there, or moving out of it) and whose push is in conflict or failed | the project is refused (part `calendarEvents`); while that push is pending, the move waits | `````
 - ````` A push in conflict or failed goes along in that state. ````` became ````` A push in conflict or failed of an event that the provider has in its calendar goes along in that state. `````
@@ -35,6 +41,10 @@ Line breaks inside a quote are written as `⏎`.
 
 `issues/items/sp-cf3964fa-aba2-405c-9e58-85e55a9a4423.md`:
 
+- ````` the owner's `PUT` of a text or of `{ "proposed": "accept" | "discard" }` ends it. ````` became ````` the owner's `PUT` of a text or of `{ "proposed": "accept" | "discard" }` ends it.⏎- Instructions the owner emptied last in the space are the owner's last word too, and stay empty. An emptied text leaves no row, so `project_agent_guidance_versions.cleared_by` records who emptied it. `````
+- ````` it comes back switched off and marked for review. ````` became ````` it comes back switched off and marked for review, and reaches no agent until then. `````
+- ````` 0001_baseline.sql (`project_agent_guidance`, ````` became ````` 0001_baseline.sql (`project_agent_guidance`, `project_agent_guidance_versions.cleared_by`, `````
+- ````` `docs/architecture/data-model-and-writes.md`, *Storage*: the keys. ````` became ````` `docs/architecture/data-model-and-writes.md`, *Storage*: the keys. `docs/architecture/tenancy-and-security.md`, *Project spaces*, where it says that everything the seed did not make goes back: except the MCP servers of the space, which end with it. `````
 - ````` - backend/packages/data/src/projectTransfer/parts/{agent,agentNotifications}.ts, tests ````` became ````` - backend/packages/data/src/projectTransfer/parts/{agent,agentHeartbeats,agentNotifications,agentReturn,agentStops}.ts, backend/packages/data/src/projectTransfer/{movedRows,parkedRowsStore,returnMove,returnTake}.ts, backend/packages/data/src/__tests__/, backend/packages/data/src/testSupport/ `````
 - ````` - backend/packages/data/src/mcp/{mcpGrantsAdminStore,mcpToolInvocation}.ts, ````` became ````` - backend/packages/data/src/mcp/{mcpAgentPageGrants,mcpGrantsAdminStore,mcpToolInvocation,projectAgentSummary}.ts, backend/packages/data/src/agentRuns/agentRunsStore.ts, backend/packages/data/src/manifest/permissionManifest.ts, backend/packages/data/src/projects/projectHold.ts, `````
 - ````` - backend/services/alldots-api/src/ (the handler of the instructions) ````` became ````` - backend/services/alldots-api/src/ (the handler of the instructions, tests) `````
