@@ -11,15 +11,14 @@ import cz.alldots.app.domain.InboxValue
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.RepositoryResult
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /** Where an Inbox card goes: a shared project the person owns or the personal tenant, picked in its project field. */
 @OptIn(ExperimentalCoroutinesApi::class)

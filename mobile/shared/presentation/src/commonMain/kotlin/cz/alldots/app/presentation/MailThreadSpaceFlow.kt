@@ -5,6 +5,7 @@ import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
 import cz.alldots.app.domain.MailSpaceSharing
 import cz.alldots.app.domain.MailSpaceTask
+import cz.alldots.app.domain.MailThreadDetail
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SharedProject
 import cz.alldots.app.domain.mailAttempt
@@ -16,8 +17,7 @@ import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
 /**
- * The links of a thread to shared projects, and the task the person makes there. [links] and [suggestion] read what
- * the shown thread has; [wrote] runs once the server wrote a link or took one away, and the thread is read again.
+ * The links of a thread to shared projects, and the task the person makes there. [thread] reads the shown thread; [wrote] runs once the server wrote a link or took one away, and the thread is read again.
  * [reread] reads the thread again, with `true` after the write of a link failed, which the server may have
  * carried out all the same. A failure is state of the sheet it was asked from, or of the thread when that is closed.
  */
@@ -26,8 +26,7 @@ internal class MailThreadSpaceFlow(
     private val host: FlowHost<MailThreadState, MailThreadEffect>,
     private val threadId: String,
     private val sharing: MailSpaceSharing,
-    private val links: () -> List<MailSpaceProject>,
-    private val suggestion: () -> MailSpaceProject?,
+    private val thread: () -> MailThreadDetail?,
     private val wrote: (MailSpaceProject, linked: Boolean) -> Unit,
     private val reread: (linkUnsure: Boolean) -> Unit,
 ) {
@@ -41,6 +40,8 @@ internal class MailThreadSpaceFlow(
 
     /** The shared projects the person may edit, as last read. */
     private var writable: List<SharedProject> = emptyList()
+
+    private fun links(): List<MailSpaceProject> = thread()?.spaceProjects.orEmpty()
 
     /** The task that was sent last without a success, with the key a repetition of it carries again. */
     private var submission: Submission? = null
@@ -99,22 +100,26 @@ internal class MailThreadSpaceFlow(
 
     /**
      * Shows [linkedTo] as the links of the thread and reads their names, keeping the shown ones until they are read. A
-     * form of a task leaves with a link that cannot take the task, unless it is being made or says why it was not.
+     * form of a task leaves with a link that cannot take the task, unless it is being made, says why it was not, or
+     * [awaitsTask]: a task waits for this read and its form is where a refusal is said.
      */
-    fun show(linkedTo: List<MailSpaceProject>) {
+    fun show(linkedTo: List<MailSpaceProject>, awaitsTask: Boolean = false) {
         namesJob?.cancel()
         val shown = linkedTo.map { project ->
             val ref = project.toRef()
             host.state.space.links.firstOrNull { it.project == ref } ?: MailSpaceProjectView(ref)
         }
-        change { it.linkedTo(shown) }
+        change { it.linkedTo(shown, awaitsTask) }
         suggest()
         if (shown.isEmpty()) return
         namesJob = host.scope.launch {
             shown.forEach { view ->
                 val named = view.named(sharing)
                 ensureActive()
-                change { state -> state.linkedTo(state.links.map { if (it.project == named.project) named else it }) }
+                change { state ->
+                    val links = state.links.map { if (it.project == named.project) named else it }
+                    state.linkedTo(links, awaitsTask)
+                }
             }
         }
     }
@@ -125,7 +130,7 @@ internal class MailThreadSpaceFlow(
      */
     private fun suggest() {
         suggestionJob?.cancel()
-        val project = suggestion()?.takeIf { writes(it.spaceId) && it !in links() }
+        val project = thread()?.suggestedProject?.takeIf { writes(it.spaceId) && it !in links() }
         change { it.copy(suggested = it.suggested?.takeIf { shown -> shown.project == project?.toRef() }) }
         if (project == null) return
         suggestionJob = host.scope.launch {
@@ -326,10 +331,13 @@ internal class MailThreadSpaceFlow(
         change { it.copy(picker = it.picker?.let(transform)) }
 }
 
-private fun MailThreadSpaceState.linkedTo(projects: List<MailSpaceProjectView>): MailThreadSpaceState {
+private fun MailThreadSpaceState.linkedTo(
+    projects: List<MailSpaceProjectView>,
+    awaitsTask: Boolean,
+): MailThreadSpaceState {
     val form = taskForm?.let { form ->
         val link = projects.firstOrNull { it.project == form.project.project }
-        val keeps = link?.usable == true || creatingTask || form.failure != null
+        val keeps = link?.usable == true || creatingTask || form.failure != null || awaitsTask
         form.copy(project = link ?: form.project).takeIf { keeps }
     }
     return copy(links = projects, taskForm = form)

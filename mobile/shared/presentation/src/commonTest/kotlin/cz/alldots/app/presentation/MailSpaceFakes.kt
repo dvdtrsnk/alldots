@@ -2,8 +2,8 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.MailSharePreview
 import cz.alldots.app.core.MailContentUnavailable
+import cz.alldots.app.core.MailSharePreview
 import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole

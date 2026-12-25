@@ -83,8 +83,7 @@ class MailThreadViewModel internal constructor(
         host,
         threadId,
         sharing,
-        links = { detail?.spaceProjects.orEmpty() },
-        suggestion = { detail?.suggestedProject },
+        thread = { detail },
         wrote = ::wrote,
         reread = { unsure ->
             linkUnsure = linkUnsure || unsure
@@ -200,7 +199,7 @@ class MailThreadViewModel internal constructor(
         val shown = drafting.show(sempDraft)
         val open = expanded ?: loaded.defaultExpanded()
         expanded = open
-        space.show(loaded.spaceProjects)
+        space.show(loaded.spaceProjects, awaitsTask = waiting.any { it.forTask })
         update { loaded.toState(open, fetching.fetches, shown?.toSempDraft(), it) }
         open.forEach(fetching::fetchBody)
         // Opening a thread reads it; when the server refuses, the thread stays unread, which the list shows.
@@ -226,18 +225,25 @@ class MailThreadViewModel internal constructor(
     private fun handle(action: MailThreadSpaceAction) {
         when (action) {
             is MailThreadSpaceAction.OpenTaskForm ->
-                return throughLink(Waiting(action.project.toDomain(), forTask = true) { space.handle(action) })
-            is MailThreadSpaceAction.CreateTask -> {
-                val project = state.value.space.taskForm?.project?.project?.toDomain() ?: return
-                return throughLink(Waiting(project, forTask = true) { space.handle(action) })
+                throughLink(Waiting(action.project.toDomain(), forTask = true) { space.handle(action) })
+            is MailThreadSpaceAction.CreateTask -> createTask(action)
+            is MailThreadSpaceAction.Unlink -> {
+                waiting = waiting.filterNot { it.project == action.project.toDomain() }
+                space.handle(action)
             }
-            is MailThreadSpaceAction.Unlink -> waiting = waiting.filterNot { it.project == action.project.toDomain() }
-            MailThreadSpaceAction.CloseTaskForm -> waiting = waiting.filterNot { it.forTask }
+            MailThreadSpaceAction.CloseTaskForm -> {
+                waiting = waiting.filterNot { it.forTask }
+                space.handle(action)
+            }
             MailThreadSpaceAction.OpenPicker, MailThreadSpaceAction.RetryProjects, is MailThreadSpaceAction.Link,
             MailThreadSpaceAction.ConfirmLink, MailThreadSpaceAction.DismissLink, MailThreadSpaceAction.ClosePicker,
-            -> Unit
+            -> space.handle(action)
         }
-        space.handle(action)
+    }
+
+    private fun createTask(action: MailThreadSpaceAction.CreateTask) {
+        val project = state.value.space.taskForm?.project?.project?.toDomain() ?: return
+        throughLink(Waiting(project, forTask = true) { space.handle(action) })
     }
 
     /**

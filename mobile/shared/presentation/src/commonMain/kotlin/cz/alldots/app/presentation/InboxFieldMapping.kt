@@ -48,22 +48,6 @@ internal fun InboxModel.choicesFor(card: InboxCard, field: InboxField): List<Inb
         ?: field.optionsSource?.let { choices[choicesKey(card.id, it)] }.orEmpty()
 }
 
-/**
- * The choices of [field] the person can pick. A shared project is one only in the project field of a card that may go
- * into its space, and only when they own it; the project field a card got beside its editor has, besides those, "none".
- */
-internal fun InboxModel.offeredChoices(card: InboxCard, field: InboxField): List<InboxChoice> {
-    val all = choicesFor(card, field)
-    val projectField = field.key == InboxFieldKeys.PROJECT
-    val spaces = if (projectField && card.space != null) ownedSpaceIds() else emptySet()
-    val added = projectField && !card.hasProjectField()
-    return all.filter { if (it.spaceId == null) !added || it.none else it.spaceId in spaces }
-}
-
-/** The shared project the card goes into, as the one value of its project field; `null` for any other field. */
-private fun InboxModel.chosenShared(card: InboxCard, field: InboxField): ProjectRef? =
-    destinations[card.id]?.takeIf { field.key == InboxFieldKeys.PROJECT && card.space != null }?.project
-
 /** The ids of what the field holds now; a language that is not set is the automatic one. */
 internal fun InboxModel.selectedIds(card: InboxCard, field: InboxField): List<String> = when {
     chosenShared(card, field) != null -> listOfNotNull(chosenShared(card, field)?.id)

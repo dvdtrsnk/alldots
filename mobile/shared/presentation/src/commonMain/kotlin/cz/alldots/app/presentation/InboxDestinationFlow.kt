@@ -52,12 +52,8 @@ internal class InboxDestinationFlow(private val context: InboxFlowContext, priva
     fun pick(card: InboxCard, choice: InboxChoice): Boolean {
         val destination = model.destinationOf(choice)
         model.refusals.remove(card.id)
-        if (destination != null) {
-            model.destinations[card.id] = destination
-            return true
-        }
-        model.destinations.remove(card.id)
-        if (!card.hasProjectField()) return true
-        return model.owned.isNotEmpty() && choice.id == card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
+        if (destination != null) model.destinations[card.id] = destination else model.destinations.remove(card.id)
+        val held = model.owned.isNotEmpty() && choice.id == card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
+        return destination != null || !card.hasProjectField() || held
     }
 }

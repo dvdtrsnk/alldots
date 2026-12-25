@@ -24,8 +24,8 @@ import cz.alldots.app.domain.InboxSpaceReopening
 import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.InboxStack
 import cz.alldots.app.domain.InboxType
-import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.InboxValue
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.applying
 

@@ -6,6 +6,7 @@ import cz.alldots.app.domain.InboxAnswers
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardStatus
 import cz.alldots.app.domain.InboxChoice
+import cz.alldots.app.domain.InboxField
 import cz.alldots.app.domain.InboxFieldKeys
 import cz.alldots.app.domain.InboxSpaceProject
 import cz.alldots.app.domain.InboxType
@@ -178,28 +179,52 @@ internal class InboxModel {
      */
     fun adoptProposals() {
         if (owned.isEmpty()) return
+        cards.filter { it.id != confirming?.cardId && it.space != null }.forEach(::adoptProposal)
+    }
+
+    private fun adoptProposal(card: InboxCard) {
+        val source = fieldsOf(card).firstOrNull { it.key == InboxFieldKeys.PROJECT }?.optionsSource
+        val options = source?.let { choices[choicesKey(card.id, it)] }
+        val proposed = card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
+        if (options == null || card.id in looked && looked[card.id] == proposed) return
+        looked[card.id] = proposed
         val spaces = ownedSpaceIds()
-        for (card in cards) {
-            if (card.id == confirming?.cardId || card.space == null) continue
-            val source = fieldsOf(card).firstOrNull { it.key == InboxFieldKeys.PROJECT }?.optionsSource ?: continue
-            val options = choices[choicesKey(card.id, source)] ?: continue
-            val proposed = card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
-            if (card.id in looked && looked[card.id] == proposed) continue
-            looked[card.id] = proposed
-            if (proposed == null) continue
-            val choice = options.firstOrNull { it.id == proposed && it.spaceId in spaces } ?: continue
-            destinationOf(choice)?.let { destinations.getOrPut(card.id) { it } }
-        }
+        val choice = options.firstOrNull { it.id == proposed && it.spaceId in spaces }
+        choice?.let(::destinationOf)?.let { destinations.getOrPut(card.id) { it } }
     }
 
     /** The destination the option of a shared project stands for; `null` for any other choice. */
-    fun destinationOf(choice: InboxChoice): InboxDestination? {
-        val spaceId = choice.spaceId ?: return null
-        val id = choice.id ?: return null
-        val project = ProjectRef(id, choice.label, choice.color, spaceId = spaceId, isShared = isShared(id))
-        return InboxDestination(spaceId, project)
+    fun destinationOf(choice: InboxChoice): InboxDestination? = choice.spaceId?.let { spaceId ->
+        choice.id?.let { id ->
+            val project = ProjectRef(id, choice.label, choice.color, spaceId = spaceId, isShared = isShared(id))
+            InboxDestination(spaceId, project)
+        }
     }
 
     /** Whether [id] is the root of a shared project the person owns. */
     fun isShared(id: String?): Boolean = owned.any { it.id == id }
+
+    /**
+     * The choices of [field] the person can pick. A shared project is one only in the project field of a card that may go
+     * into its space, and only when they own it; the project field a card got beside its editor has, besides those, "none".
+     */
+    fun offeredChoices(card: InboxCard, field: InboxField): List<InboxChoice> {
+        val all = choicesFor(card, field)
+        val projectField = field.key == InboxFieldKeys.PROJECT
+        val spaces = if (projectField && card.space != null) ownedSpaceIds() else emptySet()
+        val added = projectField && !card.hasProjectField()
+        return all.filter { if (it.spaceId == null) !added || it.none else it.spaceId in spaces }
+    }
+
+    /** The shared project the card goes into, as the one value of its project field; `null` for any other field. */
+    fun chosenShared(card: InboxCard, field: InboxField): ProjectRef? =
+        destinations[card.id]?.takeIf { field.key == InboxFieldKeys.PROJECT && card.space != null }?.project
+
+    /** The owned shared project the card goes into; `null` for one that stays personal. */
+    fun destinationTarget(card: InboxCard): InboxSpaceTarget? {
+        val chosen = destinations[card.id]?.takeIf { card.space != null }
+        return owned.firstOrNull { it.space.id == chosen?.spaceId }?.let { shared ->
+            chosen?.let { InboxSpaceTarget(it.spaceId, shared.name, it.project) }
+        }
+    }
 }

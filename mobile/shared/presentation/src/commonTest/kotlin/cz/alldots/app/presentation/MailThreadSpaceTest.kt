@@ -8,24 +8,29 @@ import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.domain.MailSpaceItemRef
 import cz.alldots.app.domain.MailSpaceOutcome
 import cz.alldots.app.domain.MailSpaceProject
+import cz.alldots.app.domain.ProjectNode
 import cz.alldots.app.domain.ProjectTree
 import cz.alldots.app.domain.RepositoryResult
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
+import cz.alldots.app.domain.Tenant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 
 /** The link of a thread to a project of a space, and the task and the copies made through it. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailThreadSpaceTest : MailThreadSpaceFixture() {
+    /** The tree of the shared project of the person, which has no `p1` any more. */
+    private val withoutGarden = ProjectTree.of(listOf(ProjectNode("p0", "Dům", null, tenant = Tenant.Space("s1"))))
+
     @Test fun `the choice offers the open projects of the shared projects the person can edit`() =
         runTest(dispatcher) {
             val vm = open(unlinked)
@@ -207,7 +212,7 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
         val vm = open(gone, unlinked, writes = writes)
         assertEquals(MailSpaceProjectPhase.UNAVAILABLE, vm.link?.phase)
 
-        vm.space(MailThreadSpaceAction.Unlink(GARDEN_REF))
+        vm.space(MailThreadSpaceAction.Unlink(MailSpaceProjectRef("s1", "gone")))
         runCurrent()
 
         assertEquals(1, writes.unlinks.count)
@@ -228,7 +233,7 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
 
     @Test fun `what the device learns of the spaces reaches the open thread`() = runTest(dispatcher) {
         val current = catalog.tree
-        catalog.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
+        catalog.tree = RepositoryResult.Content(withoutGarden)
         catalog.open = RepositoryResult.Content(emptyList())
         val vm = open(linked)
         vm.space(MailThreadSpaceAction.OpenPicker)
@@ -348,6 +353,7 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
             send("Zavolat")
             send("Zavolat", "2026-12-24")
             send("Zavolat", "2026-12-24")
+            vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
             send("Zavolat", "2026-12-24")
 
             val keys = writes.tasks.asked.map { it.third.submissionKey }
@@ -379,7 +385,7 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
             val writes = ScriptedMailSpaceRepository(tasks = MailCall(spaceRefused(MailSpaceRefusal.NOT_FOUND)))
             val vm = open(linked, writes = writes)
             vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
-            catalog.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
+            catalog.tree = RepositoryResult.Content(withoutGarden)
             vm.space(MailThreadSpaceAction.CreateTask("Zavolat", null))
             runCurrent()
             assertEquals(MailSpaceProjectPhase.UNAVAILABLE, vm.link?.phase)
@@ -434,8 +440,9 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
         val writes = ScriptedMailSpaceRepository()
         val vm = open(mailDetail(messages, spaceProjects = listOf(MailSpaceProject("s1", "gone"))), writes = writes)
 
-        vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
-        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", GARDEN_REF))
+        val gone = MailSpaceProjectRef("s1", "gone")
+        vm.space(MailThreadSpaceAction.OpenTaskForm(gone))
+        vm.onAction(MailThreadAction.CopyAttachment("e3", "a1", gone))
         runCurrent()
 
         assertNull(vm.space.taskForm)
@@ -446,7 +453,7 @@ class MailThreadSpaceTest : MailThreadSpaceFixture() {
     @Test fun `the form of a task leaves when its space does not have the project any more`() = runTest(dispatcher) {
         val vm = open(linked)
         vm.space(MailThreadSpaceAction.OpenTaskForm(GARDEN_REF))
-        catalog.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
+        catalog.tree = RepositoryResult.Content(withoutGarden)
 
         changes.emit(Unit)
         runCurrent()

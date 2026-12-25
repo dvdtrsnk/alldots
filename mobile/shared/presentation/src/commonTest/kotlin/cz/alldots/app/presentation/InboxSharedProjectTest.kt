@@ -6,13 +6,15 @@ import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxField
 import cz.alldots.app.domain.InboxGroup
 import cz.alldots.app.domain.InboxSchema
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.applying
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
 /** The shared projects in the project field of an Inbox card. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -84,6 +86,11 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
     @Test fun `a shared option sets the destination and sends nothing until a personal one takes it back`() =
         runTest(dispatcher) {
             val inbox = ScriptedInbox(stackOf(proposing(card(), "p7")))
+            val sent = mutableListOf<List<List<String>>>()
+            inbox.onEdit = { edited, edit ->
+                sent += edit.relations.values.mapNotNull { it["project"] }.toList()
+                RepositoryResult.Content(edited.applying(edit).copy(version = "v1"))
+            }
             val vm = viewModel(inbox)
 
             chooseGarden(vm)
@@ -95,7 +102,7 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
             choosePersonal(vm)
             runCurrent()
             assertNull(vm.target())
-            assertEquals(listOf("edit a v0 [project]"), edits(inbox))
+            assertEquals(listOf(listOf(listOf("p1"))), sent)
             vm.close()
         }
 
