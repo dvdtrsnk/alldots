@@ -1492,7 +1492,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A push
   waiting for another member's calendar ends with its binding and is not sent. Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
-  provider. A state that names no returned Event is dropped and its calendar read in full by the next pass. The return
+  provider. Every other state of the space, one of another calendar
+  copy of a returned Event included, is dropped and its calendar read in full by the next pass. The return
   waits while a bound push is leased, a sync pass of the owner's account runs or a followed state is held for a deletion
   at the provider. No move deletes an event at a provider or sends a mail.
 
