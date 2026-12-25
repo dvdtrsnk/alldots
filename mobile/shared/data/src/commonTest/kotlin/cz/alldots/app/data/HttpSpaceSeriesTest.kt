@@ -398,15 +398,17 @@ class HttpSpaceSeriesTest {
             }
         }
 
-    @Test fun `the habit of a series is not sent from a space`() = runTest {
+    @Test fun `the habit of a series is sent to the space`() = runTest {
         val recorder = recorder()
         val habits = HttpHabitsRepository(recorder.api.inSpace(SPACE_A))
 
-        val set = habits.setTracked("s1", true)
-        val clear = habits.setTracked("s1", false)
+        habits.setTracked("s1", true)
+        habits.setTracked("s1", false)
 
-        assertEquals(RepositoryResult.Failure(FailureKind.NOT_FOUND), set)
-        assertEquals(set, clear)
-        assertTrue(recorder.requests.isEmpty())
+        val path = "/api/spaces/$SPACE_A/api/tasks/series/s1/habit"
+        assertEquals(
+            listOf("PUT $path", "DELETE $path"),
+            recorder.requests.map { "${it.method.value} ${it.url.encodedPath}" },
+        )
     }
 }

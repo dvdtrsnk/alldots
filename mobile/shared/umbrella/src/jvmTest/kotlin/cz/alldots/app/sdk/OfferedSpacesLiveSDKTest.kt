@@ -2,7 +2,9 @@ package cz.alldots.app.sdk
 
 import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.StoredSession
+import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.presentation.CalendarAgendaAction
 import cz.alldots.app.presentation.CalendarAgendaSearchPhase
 import cz.alldots.app.presentation.CalendarListPhase
@@ -35,6 +37,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -73,11 +76,18 @@ private fun calendarsOf(owner: String) = """{"items":[{"id":"$owner-calendar","v
     "name":"$owner","color":"#007AFF","notify":true,"hidden":false,"isDefault":false,"kind":"own"}}],
     "nextCursor":null}"""
 
+private const val PROJECT_DATABASE = """{"databases":[{"id":"projects-db","key":"projects"}]}"""
+
+private fun projectsOf(owner: String) = """{"items":[{"id":"$owner-project","databaseId":"projects-db",
+    "properties":{"name":"$owner"},"relations":{"parent":[]}}],"nextCursor":null}"""
+
 private const val NOTHING_FOUND = """{"groups":[]}"""
 
 /** One tenant's answers, whose task and calendar are named after [owner]. */
 private fun tenantAnswer(path: String, owner: String): String? = when (path) {
     "/api/schema" -> DATABASES
+    "/api/databases" -> PROJECT_DATABASE
+    "/api/databases/projects-db/query" -> projectsOf(owner)
     "/api/notification-preferences", "/api/badge-counts" -> "{}"
     "/api/search" -> searchOf(owner)
     "/api/calendar/timeline" -> timelineOf(owner)
@@ -203,6 +213,22 @@ class OfferedSpacesLiveSDKTest {
             assertEquals(listOf("own-calendar" to null), calendars(offersSpaces = false))
             assertEquals(listOf("own-task" to null), reminders(offersSpaces = false))
             assertTrue(server.asked.none { it.startsWith("/api/spaces") }, "${server.asked}")
+        }
+
+    @Test fun `an app without the screens of the spaces lists its own projects and asks for no space nor place`() =
+        runBlocking<Unit> {
+            val catalog = HomeSDK(sessionStorage = storage, offersSpaces = false).shared.catalog
+
+            val projects = withTimeout(OFFERED_WAIT_MILLIS) { catalog.projects() }
+
+            assertEquals(
+                listOf("own-project"),
+                assertIs<RepositoryResult.Content<List<ProjectRef>>>(projects).value.map { it.id },
+            )
+            assertTrue(
+                server.asked.none { it.startsWith("/api/spaces") || it.startsWith("/api/shared-projects") },
+                "${server.asked}",
+            )
         }
 
     @Test fun `the sheet of an event offers sharing and merging only in an app with the screens of the spaces`() =
