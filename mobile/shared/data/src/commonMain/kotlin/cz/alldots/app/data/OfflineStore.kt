@@ -257,7 +257,9 @@ internal class OfflineStore(
 
     /** An item of a write or a page shown in [space] that the server knows, the oldest write first. */
     suspend fun itemShownIn(account: String, space: String): String? =
-        using(account, keeping = false) { queue.itemShownIn(account, space) ?: pages.itemIn(account, space) }
+        using(account, keeping = false) {
+            queue.itemShownIn(account, space) ?: pages.itemIn(account, space, queue.unmade(account))
+        }
 
     /** Removes everything the device keeps for every account; the account in use keeps nothing afterwards. */
     suspend fun clear() = withContext(dispatcher) {

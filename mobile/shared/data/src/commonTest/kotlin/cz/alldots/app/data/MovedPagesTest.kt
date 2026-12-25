@@ -91,6 +91,42 @@ class MovedPagesTest : MovedItemsFixture() {
         assertTrue(device.waitingPages().isEmpty())
     }
 
+    @Test fun `a process that ends while two texts are merged still holds each line once`() = runTest {
+        var step = 1
+        var ended = true
+        while (ended) {
+            val test = MovedPagesTest()
+            ended = with(test) { crashWhileMerging(step) }
+            step += 1
+        }
+        assertTrue(step > 2, "the merge changes several files: $step")
+    }
+
+    /** As [crashAfter], with a page that holds a text of its own where the moved one goes. */
+    private suspend fun TestScope.crashWhileMerging(step: Int): Boolean {
+        val device = MovedDevice(this)
+        val old = device.open(MOVED_NOTE)
+        device.disconnect()
+        device.type(MOVED_NOTE, "Base\nFirst\n", old)
+        device.layer.store.pages.keep(account, KeptPage(MOVED_NOTE, "Base\n", "\"1\"", "Base\nSecond\n", FIRST_SPACE))
+        var changes = 0
+        device.layer.store.beforeFileChange = { if (++changes >= step) error("the process ends") }
+
+        val moved = runCatching { device.layer.itemMoved(account, MOVED_NOTE, null, FIRST_SPACE) }
+
+        val reopened = MovedDevice(this)
+        server.share()
+        reopened.reconnect()
+        reopened.layer.pages.writeWaiting()
+        runCurrent()
+        val page = server.row(MOVED_NOTE).page.orEmpty()
+        for (line in listOf("First", "Second")) {
+            assertEquals(1, page.lines().count { it == line }, "step $step: $line in $page")
+        }
+        assertTrue(reopened.waitingPages().isEmpty(), "step $step")
+        return moved.isFailure
+    }
+
     @Test fun `a process that ends after any file change still holds the text once`() = runTest {
         var step = 1
         var ended = true

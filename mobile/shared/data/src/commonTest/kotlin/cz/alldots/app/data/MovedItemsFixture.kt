@@ -105,6 +105,9 @@ internal class MovedServer {
     /** The status that answers a read of an item in the tenant it is in, `null` for the true answer. */
     var readAnswer: Int? = null
 
+    /** Whether the list of spaces names the project of each. */
+    var projectsNamed = true
+
     /** Items moved out of the project to where the member has no access: a `404` to them. */
     val movedOut = mutableSetOf<String>()
 
@@ -183,9 +186,10 @@ internal class MovedServer {
 
     private fun spaces(): Answer {
         val space = sharedIn?.takeIf { member }
+        val project = if (projectsNamed) ""","project":{"id":"$ROOT_PROJECT","name":"Cottage"}""" else ""
         val listed = space?.let {
             """{"id":"$it","role":"$role","timezone":"UTC","name":"Cottage","locale":"en","color":null,""" +
-                """"icon":null,"project":{"id":"$ROOT_PROJECT","name":"Cottage"}}"""
+                """"icon":null$project}"""
         }.orEmpty()
         return Answer(200, """{"spaces":[$listed]}""")
     }

@@ -170,6 +170,24 @@ class ReturnedSpaceTest : MovedItemsFixture() {
         assertEquals(1, device.moves.count { it.everything })
     }
 
+    @Test fun `a space without a named project is asked about an item the server knows`() = runTest {
+        server.share()
+        server.projectsNamed = false
+        val device = MovedDevice(this)
+        device.connect()
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        device.create("New", space = FIRST_SPACE)
+        server.writesDown = true
+        server.end()
+        server.reachable = true
+
+        device.connect()
+
+        assertEquals(listOf(null), device.queued().writes.map { it.shownIn })
+        assertTrue(device.status().refused.isEmpty())
+    }
+
     @Test fun `a change of the values of a member is sent after the sharing ended without being compared`() = runTest {
         server.share()
         server.row(MOVED_TASK).values["response"] = "accepted"
