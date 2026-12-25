@@ -19,10 +19,12 @@ import { getSystemTimezone } from "../systemSettings.js";
 import { assertValidTimezone } from "../timezone.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
+import { LAST_CONTACT_FLOOR_KEY, LAST_CONTACT_PROPERTY_KEY } from "./lastContactKeys.js";
+import { getTenantKind } from "../auth/usersStore.js";
 import { EMAILS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID, PEOPLE_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 
-export const LAST_CONTACT_PROPERTY_KEY = "lastContact";
+export { LAST_CONTACT_PROPERTY_KEY };
 
 const LAST_CONTACT_LANE = "people-last-contact";
 
@@ -297,7 +299,11 @@ export async function recomputePersonLastContact(
     }
     const zone = await readTenantZone(client);
     const latest = await latestContact(client, sources, personId, zone, nowMs);
-    const next = latest?.date ?? null;
+    const floor = person.computed[LAST_CONTACT_FLOOR_KEY];
+    // Only a copy in a space has a floor that counts: in a personal tenant the person is nobody's copy.
+    const least = typeof floor === "string" && (await getTenantKind(client)) === "space" ? floor : null;
+    const derived = latest?.date ?? null;
+    const next = least !== null && (derived === null || derived < least) ? least : derived;
     const stored = person.properties[LAST_CONTACT_PROPERTY_KEY];
     const current = typeof stored === "string" ? stored : null;
     if (next === current) return;
