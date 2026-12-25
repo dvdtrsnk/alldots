@@ -3,7 +3,9 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
+import { restoreItemWithClient } from "../chokePoint/itemTrash.js";
 import { withTransaction } from "../db/pool.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { lockMailThreadMutation } from "../mail/mailThreadMutationGuard.js";
 import { trashUnplacedAtBodyEnd } from "../mail/mailboxlessThreads.js";
 import { touchMailThreads } from "../mail/mailThreadChanges.js";
@@ -14,6 +16,7 @@ import {
   takeSharedMailRecords,
   type SharedMailSource,
 } from "../mail/sharedMail/sharedMailStore.js";
+import { requireSpaceDatabaseId } from "../mail/sharedMail/spaceThreads.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { listSpaceMembers } from "../tenancy/membershipsStore.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
@@ -322,21 +325,37 @@ export async function settleOwnThreadLinks(
   return dropped;
 }
 
+/** Whether an item arrived from the space in its trash. */
+const wasTrashed = (item: ReturnedItem): boolean =>
+  z.object({ deleted_at: z.string().nullable() }).parse(JSON.parse(item.row)).deleted_at !== null;
+
+/**
+ * Takes the owner's thread item out of the trash: the project showed the conversation, so it shows it after the return.
+ * Its messages are live already and no mailbox is written to.
+ */
+async function showOwnThread(client: PoolClient, threadItemId: string): Promise<void> {
+  const databaseId = await requireSpaceDatabaseId(client, THREADS_MODULE_ID);
+  await restoreItemWithClient(client, databaseId, threadItemId, createActionQueueAffinity());
+}
+
 /** Gives every kept conversation that has no project one of those it was added to. */
 export async function linkKeptThreads(
   client: PoolClient,
-  mail: TakenMail,
+  content: SpaceContent,
   plan: KeptMailPlan,
   target: SystemSchema,
   rootProjectId: string,
 ): Promise<void> {
+  const { mail } = content;
   if (mail.threads.length === 0) return;
+  const trashedInSpace = new Set(content.items.filter(wasTrashed).map((item) => item.id));
   const definition = requireDefinition(target, `${THREADS_MODULE_ID}.project`);
   for (const thread of mail.threads) {
     const own = plan.into.get(thread.id)?.map((row) => row.itemId) ?? [thread.itemId];
     const [projectId] = await readSourceProjects(client, mail, thread.id, rootProjectId);
     if (projectId === undefined) continue;
     for (const threadItemId of own) {
+      if (plan.into.has(thread.id) && !trashedInSpace.has(thread.itemId)) await showOwnThread(client, threadItemId);
       if (await hasProject(client, definition.id, threadItemId)) continue;
       const [itemA, itemB] = definition.side === "a" ? [threadItemId, projectId] : [projectId, threadItemId];
       await insertEdgeWithRoom(client, {

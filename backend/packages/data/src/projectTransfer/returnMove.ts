@@ -204,7 +204,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
   for (const bring of content.partReturns) await bring(half, ids);
-  await linkKeptThreads(client, content.mail, mail, target, transfer.projectItemId);
+  await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
   await settleReturnedValueLinks(client, parked.links);
   const trashAfter = transfer.trashAfter === true;
   await bringAgent(

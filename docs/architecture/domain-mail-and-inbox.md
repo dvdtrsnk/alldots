@@ -1022,6 +1022,8 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   - A kept conversation the owner added and whose thread still has a message folds into that thread: the messages the
     thread lacks move into it (matched by Message-ID, sender and date), the rest end with the space. The owner's thread
     gets the project as its `Threads.project` edge, and `moved_ids` names the space's thread and messages as the owner's.
+    That thread's item, when it is in the trash, is taken out of it, so the project shows the conversation as before;
+    a kept thread that was in the space's trash leaves it where it is. No mailbox is written to.
   - Every other one, also one only other members added, moves to the owner with its ids, text and attachments.
   - A thread gets one project: the one it has already, else the returned project, else another of the set.
   - Other members' links to the space are deleted in their tenants by the settle step `removeMemberMailLinks`; their
