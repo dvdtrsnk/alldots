@@ -16,7 +16,7 @@ internal fun MailMessage.isDraft() = folderPurpose == DRAFTS
 
 internal fun MailAddress.label() = name.ifBlank { address }
 
-private fun MailThreadTask.toItem() = MailTaskItem(
+internal fun MailThreadTask.toItem() = MailTaskItem(
     id = id,
     name = name,
     date = date,

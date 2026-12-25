@@ -48,6 +48,8 @@ internal class MailHeldDraft(private val drafts: MailDraftRepository) {
                 mailWrite { drafts.createPrefilled(prefill) }.also { if (it is MailWrite.Done) isTemporary = true }
             }
             is MailComposeStart.Draft -> mailAttempt { drafts.read(start.draftId) }.toWrite()
+            // A draft cannot yet be made of a project's message.
+            is MailComposeStart.ProjectReply -> MailWrite.Failed(null)
         }
         if (opened is MailWrite.Done) draft = opened.value
         return opened

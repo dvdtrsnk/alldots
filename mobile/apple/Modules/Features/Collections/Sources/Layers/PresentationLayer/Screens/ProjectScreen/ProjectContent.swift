@@ -134,7 +134,11 @@ private extension ProjectContent {
                 level: .two
             ),
             identifier: CollectionsIdentifiers.relatedPrefix + collection.databaseId
-        ) { send(.navigate(.openRelated(databaseId: collection.databaseId))) }
+        ) { send(
+                .navigate(
+                    .openRelated(databaseId: collection.databaseId, projectId: collection.projectMail?.projectId)
+                )
+            ) }
     }
 
     /// The notes of the project, edited in place under a divider.

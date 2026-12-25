@@ -36,6 +36,9 @@ class SharedContent(
 
     internal val copies: SharedCopies = SharedCopies(personal)
 
+    /** The ids the copies of the person's own people, companies, files and health records have in shared projects. */
+    suspend fun copyIds(): Set<String> = copies.copies(anew = true).copies.mapTo(mutableSetOf()) { it.copyId }
+
     /** The reads of the person's own tenant, for what another tenant's screen needs of it. */
     internal val personalReads: CollectionReads = HttpCollectionReads(personal)
 

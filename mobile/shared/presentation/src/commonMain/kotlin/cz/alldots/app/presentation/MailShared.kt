@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.core.SharedMailRef
 import cz.alldots.app.domain.MailLink
 import cz.alldots.app.domain.MailLinkBreaker
 import cz.alldots.app.domain.MailLinkKind
@@ -46,6 +47,16 @@ sealed interface MailComposeStart {
     ) : MailComposeStart
 
     data class Draft(val draftId: String) : MailComposeStart
+
+    /**
+     * A reply, reply-all or forward of the message [replyTo] of a shared project's mail, written in the person's own
+     * account: from the mailbox of their own conversation [ownThreadId] when they have one, else the default one.
+     */
+    data class ProjectReply(
+        val replyTo: SharedMailRef,
+        val mode: MailReplyMode,
+        val ownThreadId: String?,
+    ) : MailComposeStart
 }
 
 enum class MailReplyMode { REPLY, REPLY_ALL, FORWARD }

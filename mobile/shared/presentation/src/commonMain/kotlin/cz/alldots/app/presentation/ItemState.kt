@@ -26,7 +26,12 @@ data class RelatedView(
     val icon: String?,
     val color: String?,
     val count: Int,
+    /** The row is the mail of a shared project below this one; [name] stays that of the mail's database. */
+    val projectMail: ProjectMailLine? = null,
 )
+
+/** The shared project whose mail a related row is. */
+data class ProjectMailLine(val spaceId: String, val projectId: String, val projectName: String)
 
 enum class PageStatus { LOADING, READY, SAVING, CONFLICT, ERROR }
 

@@ -24,6 +24,7 @@ import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.PropertyOption
 import cz.alldots.app.domain.QUERY_ALL_LIMIT
 import cz.alldots.app.domain.QueryAllItems
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RelationTarget
 import cz.alldots.app.domain.RepositoryResult
@@ -822,6 +823,9 @@ class MergedCollectionReads(
         }
         if (targets.isEmpty()) return rows
         val schema = (schema() as? RepositoryResult.Content)?.value ?: return rows
+        // The mail of a shared project below is opened on its own, so it is not added to the person's own.
+        val below = if (copied.isEmpty()) projects.associateBy { Tenant.Space(it.space.id) as Tenant } else emptyMap()
+        val projectMail = mutableListOf<RelatedCollection>()
         val asked = targets.entries.toList()
         val answers = shared.reads.send(
             asked.map { (tenant, id) ->
@@ -841,6 +845,12 @@ class MergedCollectionReads(
             found.map(RelatedDto::toDomain).forEach { row ->
                 val key = row.databaseKey ?: return@forEach
                 val database = schema.database(key) ?: return@forEach
+                val project = below[target.key]
+                if (key == THREADS_KEY && project != null) {
+                    val mail = ProjectMailRef(project.space.id, target.value, project.name)
+                    projectMail += RelatedCollection(key, database.id, row.count, null, mail)
+                    return@forEach
+                }
                 val current = merged[key]
                 theirs += key
                 merged[key] = current?.copy(count = current.count + row.count)
@@ -861,7 +871,7 @@ class MergedCollectionReads(
                 if (listed is RepositoryResult.Content) merged[key] = row.copy(count = listed.value.size)
             }
         }
-        return merged.values.toList()
+        return merged.values + projectMail.sortedBy { it.projectMail?.projectName }
     }
 
     override suspend fun deleteImpact(itemId: String): RepositoryResult<DeleteImpact> = reads.deleteImpact(itemId)
@@ -872,6 +882,7 @@ class MergedCollectionReads(
 }
 
 private const val QUERY_ALL_PAGE = 200
+private const val THREADS_KEY = "threads"
 private const val SUBTREE = "relation_in_project_subtree"
 
 /** Every `(node type, value)` a filter tree compares a relation with. */

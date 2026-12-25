@@ -31,6 +31,9 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     /// The project of each agent page asked for, in order.
     private(set) var projectAgents: [String] = []
     private(set) var runs: [String] = []
+    /// The project of each mail list and the thread of each conversation asked for, in order.
+    private(set) var projectMail: [String] = []
+    private(set) var projectMailThreads: [String] = []
 
     // MARK: - Init
     init(overview: ScriptedOverviewScreenModel = ScriptedOverviewScreenModel(state: .loading)) {
@@ -101,6 +104,16 @@ final class RecordingSpaceModels: SpaceScreenModelFactory {
     func makeSempRun(runId: String, messageId: String?) -> any SempRunScreenModel {
         runs.append(runId)
         return ScriptedSempRunScreenModel(state: SempRunState(inSpace: true, phase: .loading))
+    }
+
+    func makeProjectMail(projectId: String) -> any ProjectMailScreenModel {
+        projectMail.append(projectId)
+        return ScriptedProjectMailScreenModel(state: ProjectMailState())
+    }
+
+    func makeProjectMailThread(threadId: String) -> any ProjectMailThreadScreenModel {
+        projectMailThreads.append(threadId)
+        return ScriptedProjectMailThreadScreenModel(state: ProjectMailThreadState())
     }
 
     func makeMemberPicker(chosen: [String]) -> any MemberPickerScreenModel {

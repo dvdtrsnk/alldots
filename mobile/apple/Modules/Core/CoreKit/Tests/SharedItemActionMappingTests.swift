@@ -139,7 +139,7 @@ final class SharedItemActionMappingTests: XCTestCase {
         XCTAssertEqual(action(.deletion(.confirm)) as? NSObject, SharedSDK.ItemActionDeletionConfirm.shared)
         XCTAssertEqual(
             action(.navigate(.openRelated(databaseId: "f"))) as? NSObject,
-            SharedSDK.ItemActionNavigateOpenRelated(databaseId: "f")
+            SharedSDK.ItemActionNavigateOpenRelated(databaseId: "f", projectId: nil)
         )
         XCTAssertEqual(
             action(.navigate(.openTarget(id: "a", databaseKey: "companies"))) as? NSObject,

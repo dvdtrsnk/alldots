@@ -13,9 +13,10 @@ internal sealed interface SyncFrame {
     /**
      * An `invalidate` frame of scope `item` or `relation`: an item of [databaseId], or one of its links, changed.
      * [itemId] is the item of an `item` frame, and `null` for a `relation` frame, which does not name the other end of
-     * the link.
+     * the link. [deleted] tells an `item` frame of an item that was deleted.
      */
-    data class DatabaseChanged(val databaseId: String, val itemId: String? = null) : SyncFrame
+    data class DatabaseChanged(val databaseId: String, val itemId: String? = null, val deleted: Boolean = false) :
+        SyncFrame
 
     /** A `notification` frame: a notification of [kind] was created or read for this person. */
     data class Notified(val kind: String) : SyncFrame
@@ -75,9 +76,20 @@ private val RELATION_OPS = setOf("put", "delete", "metadata")
 
 /**
  * The topics this frame raises. [databaseKeys] maps database ids to canonical keys; without it (the schema could not
- * be read) a database change raises every topic, so no screen misses one.
+ * be read) a database change raises every topic, so no screen misses one. A frame of the space [spaceId] never raises
+ * a topic of the person's mail: the mail of a shared project changes as any other content of the space does.
  */
-internal fun SyncFrame.topics(databaseKeys: Map<String, String>?): Set<SyncTopic> = when (this) {
+internal fun SyncFrame.topics(databaseKeys: Map<String, String>?, spaceId: String? = null): Set<SyncTopic> {
+    val topics = tenantTopics(databaseKeys)
+    if (spaceId == null) return topics
+    val ofMail = topics.any { it in MAIL_TOPICS } ||
+        (this is SyncFrame.DatabaseChanged && databaseKeys?.get(databaseId) in MAIL_DATABASE_KEYS)
+    return if (ofMail) topics - MAIL_TOPICS + SyncTopic.ITEMS else topics
+}
+
+private val MAIL_TOPICS = setOf(SyncTopic.MAIL_ACCOUNTS, SyncTopic.MAIL_THREADS)
+
+private fun SyncFrame.tenantTopics(databaseKeys: Map<String, String>?): Set<SyncTopic> = when (this) {
     is SyncFrame.DatabaseChanged ->
         if (databaseKeys == null) {
             SyncTopic.entries.toSet()
@@ -139,7 +151,8 @@ private fun itemFrame(frame: JsonObject): SyncFrame? {
     val databaseId = frame.text("databaseId")
     val itemId = frame.text("itemId")
     val valid = frame.text("updatedAt") != null && frame.text("op") in ITEM_OPS
-    return if (valid && databaseId != null && itemId != null) SyncFrame.DatabaseChanged(databaseId, itemId) else null
+    if (!valid || databaseId == null || itemId == null) return null
+    return SyncFrame.DatabaseChanged(databaseId, itemId, deleted = frame.text("op") == "delete")
 }
 
 private fun relationFrame(frame: JsonObject): SyncFrame? {

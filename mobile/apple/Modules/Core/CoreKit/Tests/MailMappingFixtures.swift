@@ -59,7 +59,7 @@ extension XCTestCase {
             emailId: "e1", fromName: "Petr", fromAddress: "p@x.cz", own: true, toNames: ["David"],
             date: "2026-10-20T12:41:00Z", bodyText: bodyText, preview: "Náhled", bodyPhase: bodyPhase,
             bodyFailure: bodyFailure, bodyUnavailable: bodyUnavailable, attachments: attachments, expanded: true,
-            ccNames: ["Jana"], bodyHtml: bodyHtml, remoteImages: remoteImages
+            ccNames: ["Jana"], bodyHtml: bodyHtml, remoteImages: remoteImages, missing: nil
         )
     }
 
