@@ -121,6 +121,7 @@ export const SPACE_EXPORT_TABLES = {
     "shared_event_mail",
     "shared_mail_messages",
     "shared_mail_sources",
+    "shared_project_places",
     "task_habits",
   ],
 } as const;

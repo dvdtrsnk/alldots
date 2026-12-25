@@ -208,6 +208,15 @@ export const ITEMS_CLASSES: PartClasses = {
         metadata: [],
       },
     },
+    shared_project_places: {
+      class: "stays",
+      columns: {
+        space_tenant_id: transferTenant,
+        project_item_id: transferItem,
+        parent_project_id: transferItem,
+        areas: [],
+      },
+    },
     project_returned_pages: { class: "stays", columns: { page_id: "item", item_id: transferItem } },
     project_returned_values: {
       class: "stays",
