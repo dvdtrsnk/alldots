@@ -61,6 +61,19 @@ final class SharingNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testADeletionThatEndsAfterTheSheetWasClosedLeavesOnlyTheProjectsOwnPageInFront() {
+        for (top, left) in [(project("p1", space: "s1"), true), (project("p2", space: "s1"), false)] {
+            let context = NavigationContext()
+            let stacks = registerAll(context)
+            context.push(top, in: .overview)
+
+            AppSharingRouter(context: context, tab: .overview, projectId: "p1").closeAbandonedProject()
+
+            XCTAssertEqual(stacks[.overview]?.pushed, left ? [] : [top])
+        }
+    }
+
+    @MainActor
     func testEachTargetOpensItsPlaceOverAnOpenSheet() {
         let targets: [(NotificationTarget, [AppDestination], [AppDestination])] = [
             (.projectInvitations, [], [.profile()]),

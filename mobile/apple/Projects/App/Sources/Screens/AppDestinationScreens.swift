@@ -228,7 +228,7 @@ struct ShellDestination: View {
         case .projectSharing(let projectId, let tab):
             SharingScreenFactory.sharing(
                 makeModel: { composition.models.makeProjectSharing(projectId: projectId) },
-                router: AppSharingRouter(context: composition.navigation, tab: tab)
+                router: AppSharingRouter(context: composition.navigation, tab: tab, projectId: projectId)
             )
         case .space, .tasks, .details, .collection, .collectionItem, .itemSheet, .sleepPlan, .sleepNight, .calendars,
              .invitations, .newItem, .notes, .inbox, .mailList, .mailThread, .mailFolders, .mailCompose,

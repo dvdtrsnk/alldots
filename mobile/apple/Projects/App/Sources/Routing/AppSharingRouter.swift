@@ -9,11 +9,14 @@ final class AppSharingRouter {
     // MARK: - Dependencies
     private let context: NavigationContext
     private let tab: AppTab
+    /// The project of the sheet; nil for a router of no sheet, which leaves no project.
+    private let projectId: String?
 
     // MARK: - Init
-    init(context: NavigationContext, tab: AppTab = .overview) {
+    init(context: NavigationContext, tab: AppTab = .overview, projectId: String? = nil) {
         self.context = context
         self.tab = tab
+        self.projectId = projectId
     }
 }
 
@@ -26,5 +29,9 @@ extension AppSharingRouter: SharingRouting {
 
     func closeProject() {
         context.closeProject(in: tab)
+    }
+
+    func closeAbandonedProject() {
+        if let projectId { context.closeProject(projectId, ifInFrontOf: tab) }
     }
 }
