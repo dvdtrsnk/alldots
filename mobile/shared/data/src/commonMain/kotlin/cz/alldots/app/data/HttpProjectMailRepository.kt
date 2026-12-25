@@ -93,7 +93,11 @@ class HttpProjectMailRepository(private val api: AuthenticatedApi) : ProjectMail
         val path = "/api/mail/threads/${threadId.encodeURLPathPart()}/project"
         return when (val response = api.send(HttpMethod.Delete, path, listOf("projectId" to projectId))) {
             is ApiResponse.Failure -> RepositoryResult.Failure(response.kind)
-            is ApiResponse.Success -> RepositoryResult.Content(Unit)
+            is ApiResponse.Success -> {
+                // The frame that names the conversation may not arrive, and nothing reads it again.
+                api.forgetMail(threadId)
+                RepositoryResult.Content(Unit)
+            }
         }
     }
 

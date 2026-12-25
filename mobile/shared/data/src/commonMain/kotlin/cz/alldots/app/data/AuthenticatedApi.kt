@@ -456,6 +456,13 @@ class AuthenticatedApi(
         return response
     }
 
+    /** Deletes what is kept of the conversation [threadId] of this space, which the person just took out. */
+    internal suspend fun forgetMail(threadId: String) {
+        val space = spaceId ?: return
+        val account = storage.load()?.let(::accountKey) ?: return
+        offline?.dropMail(account, space, MailGone.Named(setOf(threadId)))
+    }
+
     /** Reads the bytes at [path]; [maxBytes] and [requestTimeoutMillis] bound the read ([ApiClient.download]). */
     suspend fun download(path: String, maxBytes: Long? = null, requestTimeoutMillis: Long? = null): ApiBytesResponse {
         val stored = storage.load()
