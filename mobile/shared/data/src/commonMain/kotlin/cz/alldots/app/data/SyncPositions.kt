@@ -6,10 +6,10 @@ private const val CHANGES_PATH = "/api/sync/changes"
 private val CURSOR = Regex("[0-9]{1,18}")
 
 /**
- * What a tenant may have made stale. [applied] keeps the cursor the change goes up to, and is called once the change
+ * What a tenant may have made stale, and in a space what [mail] may have left it. [applied] keeps the cursor the change goes up to, and is called once the change
  * is applied: a connect that is stopped before that asks for the same changes again.
  */
-internal class Caught(val change: KeptChange, val applied: () -> Unit = {})
+internal class Caught(val change: KeptChange, val mail: MailGone? = null, val applied: () -> Unit = {})
 
 /**
  * How far the sync socket has read each tenant, by the space it is of (`null` for the personal one): the cursor of
@@ -73,12 +73,15 @@ internal class SyncPositions(
             askedBy != account() || !keepsCursors() -> Caught(KeptChange.Everything.inSpace(tenant.space))
             else -> {
                 val since = cursors[tenant.space]
-                val change = if (since == null || caughtUp.reset) {
+                val unknown = since == null || caughtUp.reset
+                val change = if (unknown) {
                     KeptChange.Everything.inSpace(tenant.space)
                 } else {
                     keptChangeOf(caughtUp.changes, tenant.space)
                 }
-                Caught(change) { keep(tenant.space, caughtUp.cursor, askedBy) }
+                Caught(change, mailGone(tenant.space, unknown, caughtUp.changes)) {
+                    keep(tenant.space, caughtUp.cursor, askedBy)
+                }
             }
         }
     }
@@ -103,7 +106,16 @@ internal class SyncPositions(
             answer == null || since == null || answer.reset -> KeptChange.Everything.inSpace(space)
             else -> keptChangeOf(answer.changes, space)
         }
-        return Caught(change) { answer?.let { keep(space, it.cursor, askedBy) } }
+        // A read that failed tells nothing: the next connect asks from the same cursor.
+        val mail = answer?.let { mailGone(space, since == null || it.reset, it.changes) }
+        return Caught(change, mail) { answer?.let { keep(space, it.cursor, askedBy) } }
+    }
+
+    /** What may be gone of the mail of [space]; all of it when the server could not tell the changes. */
+    private fun mailGone(space: String?, unknown: Boolean, changes: List<SyncChangeDto>): MailGone? = when {
+        space == null -> null
+        unknown -> MailGone.All
+        else -> mailGoneOf(changes)
     }
 
     private fun keep(space: String?, cursor: String, askedBy: String?) {

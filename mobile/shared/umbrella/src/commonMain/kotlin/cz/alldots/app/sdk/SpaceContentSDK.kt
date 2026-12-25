@@ -10,6 +10,7 @@ import cz.alldots.app.data.HttpCollectionReads
 import cz.alldots.app.data.HttpCollectionWrites
 import cz.alldots.app.data.HttpEventBindingRepository
 import cz.alldots.app.data.HttpHabitsRepository
+import cz.alldots.app.data.HttpProjectMailRepository
 import cz.alldots.app.data.HttpSearchRepository
 import cz.alldots.app.data.HttpSempApprovalRepository
 import cz.alldots.app.data.HttpSempProjectAgentRepository
@@ -51,6 +52,9 @@ import cz.alldots.app.presentation.MemberPickerViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
+import cz.alldots.app.presentation.ProjectMailThreadViewModel
+import cz.alldots.app.presentation.ProjectMailViewModel
+import cz.alldots.app.presentation.ProjectMailViewModelFactory
 import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.RecorderViewModel
 import cz.alldots.app.presentation.RecordingsViewModel
@@ -105,6 +109,16 @@ class SpaceContentSDK internal constructor(
 
     /** What the member may do in the space; a screen of it offers no edit while it can only read. */
     private val access = api.spaceAccess(spaceId)
+
+    private val projectMail = HttpProjectMailRepository(api)
+
+    /** Raised by what the server reports for the space and by the writes of its window. */
+    private val projectMailChanges =
+        merge(syncChanges.changes(SyncTopic.ITEMS, Tenant.Space(spaceId)), api.changes.events)
+
+    private val currentUserId: () -> String? = {
+        (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id
+    }
 
     /** The members of the space, and who of them is signed in. */
     internal val directory = SpaceDirectory(spaceId, spaces) {
@@ -216,6 +230,16 @@ class SpaceContentSDK internal constructor(
         HttpSempRunRepository(api),
         SempSpace(access, HttpSempSpaceAgentRepository(api, spaceId)),
     )
+
+    private val mailViewModels =
+        ProjectMailViewModelFactory(spaceId, projectMail, currentUserId, access.readOnly, projectMailChanges, lost)
+
+    /** The conversations in the mail of the project [projectId] of the space and of the projects below it. */
+    fun projectMailViewModel(projectId: String): ProjectMailViewModel = mailViewModels.projectMailViewModel(projectId)
+
+    /** A conversation of the mail of a project, by its thread or by its Threads item; [showsHtml] as in the mail. */
+    fun projectMailThreadViewModel(threadId: String, showsHtml: Boolean = false): ProjectMailThreadViewModel =
+        mailViewModels.projectMailThreadViewModel(threadId, showsHtml)
 
     /** The agent of the project [projectId] of the space. */
     fun projectAgentViewModel(projectId: String): SempProjectAgentViewModel = agents.projectAgentViewModel(projectId)

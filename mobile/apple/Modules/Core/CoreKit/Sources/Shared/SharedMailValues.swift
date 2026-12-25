@@ -91,6 +91,12 @@ extension MailComposeStart {
                 mode: MailReplyMode(reply.mode)
             )
         case .draft(let draft): self = .draft(draftId: draft.draftId)
+        case .projectReply(let reply):
+            self = .projectReply(
+                replyTo: SharedMailRef(spaceId: reply.replyTo.spaceId, emailId: reply.replyTo.emailId),
+                mode: MailReplyMode(reply.mode),
+                ownThreadId: reply.ownThreadId
+            )
         }
     }
 
@@ -100,6 +106,12 @@ extension MailComposeStart {
         case .reply(let sourceEmailId, let mailboxId, let mode):
             SharedSDK.MailComposeStartReply(sourceEmailId: sourceEmailId, mailboxId: mailboxId, mode: mode.shared)
         case .draft(let draftId): SharedSDK.MailComposeStartDraft(draftId: draftId)
+        case .projectReply(let replyTo, let mode, let ownThreadId):
+            SharedSDK.MailComposeStartProjectReply(
+                replyTo: SharedSDK.SharedMailRef(spaceId: replyTo.spaceId, emailId: replyTo.emailId),
+                mode: mode.shared,
+                ownThreadId: ownThreadId
+            )
         }
     }
 }

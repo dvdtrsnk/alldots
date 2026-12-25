@@ -128,7 +128,7 @@ sealed interface ItemAction {
     }
 
     sealed interface Navigate : ItemAction {
-        data class OpenRelated(val databaseId: String) : Navigate
+        data class OpenRelated(val databaseId: String, val projectId: String? = null) : Navigate
         data class OpenTarget(val id: String, val databaseKey: String?) : Navigate
 
         /** Opens an item only the person sees, in their own tenant. */

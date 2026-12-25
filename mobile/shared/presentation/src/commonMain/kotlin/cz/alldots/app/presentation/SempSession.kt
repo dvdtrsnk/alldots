@@ -102,8 +102,11 @@ class SempSession {
 
 private fun SempTarget.toRef(): SempRefInput? = when (kind) {
     SempTargetKind.RUN -> runId?.let { SempRefInput(SempRefKind.AGENT_RUN, it, null) }
-    SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) }
-    else -> itemId?.let {
-        SempRefInput(SempRefKind.ITEM, it, databaseId, spaceId?.let(Tenant::Space) ?: Tenant.Personal)
-    }
+    // A conversation of a project's mail has no thread of the person's mail: it is handed over as its item.
+    SempTargetKind.MAIL -> mailThreadId?.let { SempRefInput(SempRefKind.MAIL_THREAD, it, null) } ?: itemRef()
+    else -> itemRef()
+}
+
+private fun SempTarget.itemRef(): SempRefInput? = itemId?.let {
+    SempRefInput(SempRefKind.ITEM, it, databaseId, spaceId?.let(Tenant::Space) ?: Tenant.Personal)
 }

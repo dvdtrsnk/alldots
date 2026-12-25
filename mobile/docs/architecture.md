@@ -1488,6 +1488,19 @@ lists, projects, calendar windows and first agenda page. Nothing of the person's
 mail is asked of a space. Each tenant is read at most once every 30 minutes, so a project shared a minute ago is read at
 once, and one that is lost on the way ends its own reads only.
 
+The mail of a shared project (`ProjectMailRepository`, `HttpProjectMailRepository`) is kept in the store of its space
+and nowhere else: the list, a conversation and a message's content of the space form (`OfflineRoutes`, only with a
+space), so that they are read without a connection. No route of personal mail is asked for it, nothing in it is marked
+read, and it passes through no repository or cache of the personal mail, which outlive the loss of the project. The
+bytes of an attachment are never kept. Nothing of it is queued: saving an attachment, making a task and taking a
+conversation out fail without a connection. What is taken out of a project leaves the device (`OfflineStore.purgeMail`,
+over `OfflineStore.purge`, which drops the kept answers of a space that name any of a set of ids): the conversations a
+sync frame or a catch-up of the change log names, before the screens hear of the change, the one the server answers
+`404` to, and all of the space's mail when the log cannot be continued, which includes the first connect of the app
+after it starts, as the positions in the log are held in memory. It is read and kept again when a screen asks. A
+project that is lost takes its mail with everything else of its store, and an answer that arrives after either is
+neither shown as fresh nor kept.
+
 ## The project tree
 
 Projects form a tree through the `parent` relation of the Projects database, and the shared layer is the one place that

@@ -21,6 +21,7 @@ import cz.alldots.app.domain.PageContent
 import cz.alldots.app.domain.PropertyKind
 import cz.alldots.app.domain.QUERY_ALL_LIMIT
 import cz.alldots.app.domain.QueryAllItems
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RelatedAnswer
 import cz.alldots.app.domain.RelatedCollection
 import cz.alldots.app.domain.RepositoryResult
@@ -649,6 +650,12 @@ class MergedCollectionReads(
             is RepositoryResult.Failure -> return read
             is RepositoryResult.Content -> read.value
         }
+        val below = if (copies.of(itemId).isEmpty()) {
+            projects.associateBy { Tenant.Space(it.space.id) as Tenant }
+        } else {
+            emptyMap()
+        }
+        val projectMail = mutableListOf<RelatedCollection>()
         val asked = targets.entries.toList()
         val answers = shared.reads.send(
             asked.map { (tenant, id) ->
@@ -672,7 +679,16 @@ class MergedCollectionReads(
                     emptyList()
                 }
             }
-            theirs += merged.add(found, schema, mapOf(target.value to itemId))
+            val project = below[target.key]
+            val mailDatabase = schema.database(THREADS_KEY)
+            val (mail, ordinary) = found.partition { it.databaseKey == THREADS_KEY && project != null && mailDatabase != null }
+            if (project != null && mailDatabase != null) {
+                mail.forEach { row ->
+                    val ref = ProjectMailRef(project.space.id, target.value, project.name)
+                    projectMail += RelatedCollection(THREADS_KEY, mailDatabase.id, row.count, null, ref)
+                }
+            }
+            theirs += merged.add(ordinary, schema, mapOf(target.value to itemId))
         }
         if (!copies.isEmpty) {
             when (val read = recount(merged, theirs.filter { it in COPIED_DATABASES }, schema)) {
@@ -680,7 +696,7 @@ class MergedCollectionReads(
                 is RepositoryResult.Content -> unavailable += read.value
             }
         }
-        return RepositoryResult.Content(RelatedAnswer(merged.values.toList(), unavailable.toList()))
+        return RepositoryResult.Content(RelatedAnswer(merged.values.toList() + projectMail.sortedBy { it.projectMail?.projectName }, unavailable.toList()))
     }
 
     /**
@@ -719,6 +735,7 @@ class MergedCollectionReads(
     override suspend fun blob(blobId: String): RepositoryResult<BlobContent> = reads.blob(blobId)
 }
 
+private const val THREADS_KEY = "threads"
 private const val SUBTREE = "relation_in_project_subtree"
 
 /** Every `(node type, value)` a filter tree compares a relation with. */

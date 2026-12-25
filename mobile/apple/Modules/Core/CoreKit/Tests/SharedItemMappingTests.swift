@@ -318,7 +318,8 @@ private extension SharedItemMappingTests {
             fields: [statusField()],
             related: [
                 SharedSDK.RelatedView(
-                    databaseId: "f", databaseKey: "files", name: "Files", icon: "doc", color: nil, count: 3
+                    databaseId: "f", databaseKey: "files", name: "Files", icon: "doc", color: nil, count: 3,
+                    projectMail: nil
                 )
             ],
             page: SharedSDK.PageView(status: .ready, markdown: "# Notes", failure: nil),

@@ -104,7 +104,7 @@ extension SharedMailThreadScreenModel {
         }
     }
 
-    private static func message(_ item: SharedSDK.MailMessageItem) -> MailMessageItem {
+    static func message(_ item: SharedSDK.MailMessageItem) -> MailMessageItem {
         MailMessageItem(
             emailId: item.emailId,
             fromName: item.fromName,
@@ -121,7 +121,8 @@ extension SharedMailThreadScreenModel {
             expanded: item.expanded,
             ccNames: item.ccNames,
             bodyHtml: item.bodyHtml,
-            remoteImages: remoteImages(item.remoteImages)
+            remoteImages: remoteImages(item.remoteImages),
+            missing: item.missing.map(ProjectMailMissing.init)
         )
     }
 
@@ -178,7 +179,7 @@ extension SharedMailThreadScreenModel {
         }
     }
 
-    private static func task(_ item: SharedSDK.MailTaskItem) -> MailTaskItem {
+    static func task(_ item: SharedSDK.MailTaskItem) -> MailTaskItem {
         MailTaskItem(
             id: item.id,
             name: item.name,
@@ -233,6 +234,21 @@ extension MailThreadTarget {
         case .task(let id): SharedSDK.MailThreadTargetTask(taskId: id)
         case .file(let id): SharedSDK.MailThreadTargetFile(fileItemId: id)
         case .inSpace(let item): SharedSDK.MailThreadTargetInSpace(item: item.shared)
+        }
+    }
+}
+
+// MARK: - Missing text
+extension ProjectMailMissing {
+
+    init(_ missing: SharedSDK.ProjectMailMissing) {
+        switch missing {
+        case .pending: self = .pending
+        case .mailboxUnavailable: self = .mailboxUnavailable
+        case .reauthorizationRequired: self = .reauthorizationRequired
+        case .messageNotFound: self = .messageNotFound
+        case .providerUnreachable: self = .providerUnreachable
+        case .attachmentTooLarge: self = .attachmentTooLarge
         }
     }
 }

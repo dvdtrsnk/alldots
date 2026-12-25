@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
+private const val THREADS_KEY = "threads"
+
 /**
  * One item of any database: its properties with the origin of every value that is not its own, its related collections,
  * its page, a preview of its file and the relation picker. A value that follows another item shows that and is changed,
@@ -437,11 +439,28 @@ class ItemViewModel internal constructor(
                 emit(ItemEffect.OpenItem(action.id, action.databaseKey, tenantOfOpened(action.id).spaceId))
             is ItemAction.Navigate.OpenPersonalLink ->
                 emit(ItemEffect.OpenItem(action.itemId, action.databaseKey))
-            is ItemAction.Navigate.OpenRelated ->
-                detail?.related?.firstOrNull { it.database.id == action.databaseId }?.let {
-                    emit(ItemEffect.OpenCollection(it.database.id, it.database.key, it.filter?.json, it.relationKey))
-                }
+            is ItemAction.Navigate.OpenRelated -> openRelated(action)
         }
+    }
+
+    /**
+     * Opens a related collection. The mail of a project of a space is not a collection there: it opens as the
+     * project's conversations. [ItemAction.Navigate.OpenRelated.projectId] picks the row of a shared project below.
+     */
+    private fun openRelated(action: ItemAction.Navigate.OpenRelated) {
+        val current = detail ?: return
+        val row = current.related.firstOrNull {
+            it.database.id == action.databaseId && it.projectMail?.projectId == action.projectId
+        } ?: return
+        val spaceId = current.item.tenant.spaceId
+        val mail = row.projectMail
+        val effect = when {
+            mail != null -> ItemEffect.OpenProjectMail(mail.projectId, mail.spaceId)
+            row.database.key == THREADS_KEY && current.database.nestsProjects && spaceId != null ->
+                ItemEffect.OpenProjectMail(current.item.id, spaceId)
+            else -> ItemEffect.OpenCollection(row.database.id, row.database.key, row.filter?.json, row.relationKey)
+        }
+        emit(effect)
     }
 
     /**

@@ -189,14 +189,20 @@ class SyncSocket internal constructor(
             // must not be an answer that this frame closed. The list is read after the switch, so that the device
             // keeps a list that was read after the frame (the echo of this window's own switch comes this way too).
             if (parsed is SyncFrame.AppModulesChanged && space == null) switched()
+            if (space != null) parsed?.mailGone()?.let { gone -> dropMail(space, gone) }
             offline?.frameArrived(parsed.keptChange(space))
             if (parsed is SyncFrame.PageChanged) pages.changed(parsed.itemId)
             if (parsed is SyncFrame.DocMoved) pages.changed(parsed.itemId)
-            val topics = parsed?.topics(tenants.keysOf(space)).orEmpty()
+            val topics = parsed?.topics(tenants.keysOf(space), space).orEmpty()
             if (topics.isNotEmpty()) {
                 raised.trySend(space to topics)
                 if (parsed is SyncFrame.DocMoved) raised.trySend(parsed.movedTo.space to topics)
             }
+        }
+
+        private suspend fun dropMail(space: String, gone: MailGone) {
+            val account = api.session()?.let(::accountKey) ?: return
+            offline?.dropMail(account, space, gone)
         }
 
         private suspend fun switched() {

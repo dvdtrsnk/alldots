@@ -74,10 +74,14 @@ data class RelatedCollection(
     val databaseId: String,
     val count: Int,
     val filter: FilterTree?,
+    /** Set for the row of the mail of a shared project below a personal one, which stands beside the person's own. */
+    val projectMail: ProjectMailRef? = null,
 )
 
 /** What is connected to an item, and the names of the shared projects that did not answer for it. */
 data class RelatedAnswer(val collections: List<RelatedCollection>, val unavailableProjects: List<String> = emptyList())
+/** The mail of the shared project [projectId] of the space [spaceId], named [projectName]. */
+data class ProjectMailRef(val spaceId: String, val projectId: String, val projectName: String)
 
 /** A page of the item's own document as Markdown with the token a replace passes back. */
 data class PageContent(val markdown: String, val etag: String)

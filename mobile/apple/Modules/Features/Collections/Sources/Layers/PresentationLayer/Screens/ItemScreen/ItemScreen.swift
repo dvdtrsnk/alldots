@@ -241,7 +241,10 @@ struct RelatedSection: View {
         if !related.isEmpty {
             Section(header: Text("item.related", bundle: .module)) {
                 ForEach(related) { collection in
-                    Button { send(.navigate(.openRelated(databaseId: collection.databaseId))) } label: {
+                    Button {
+                        let projectId = collection.projectMail?.projectId
+                        send(.navigate(.openRelated(databaseId: collection.databaseId, projectId: projectId)))
+                    } label: {
                         HStack {
                             Image(systemName: CollectionIcon.symbol(for: collection.icon))
                                 .foregroundStyle(Color(hex: collection.color) ?? Theme.Colors.accent)

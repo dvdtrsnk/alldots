@@ -105,6 +105,7 @@ extension SharedItemScreenModel {
                 filterJson: open.filterJson,
                 relationKey: open.relationKey
             )
+        case .openProjectMail(let open): .openProjectMail(projectId: open.projectId, spaceId: open.spaceId)
         case .close: .close
         }
     }
@@ -186,7 +187,8 @@ extension SharedItemScreenModel {
 
     static func navigateAction(_ action: ItemAction.Navigate) -> any SharedSDK.ItemAction {
         switch action {
-        case .openRelated(let databaseId): SharedSDK.ItemActionNavigateOpenRelated(databaseId: databaseId)
+        case .openRelated(let databaseId, let projectId):
+            SharedSDK.ItemActionNavigateOpenRelated(databaseId: databaseId, projectId: projectId)
         case .openTarget(let id, let key): SharedSDK.ItemActionNavigateOpenTarget(id: id, databaseKey: key)
         case .openPersonalLink(let itemId, let key):
             SharedSDK.ItemActionNavigateOpenPersonalLink(itemId: itemId, databaseKey: key)
@@ -236,7 +238,10 @@ extension SharedItemScreenModel {
             name: related.name,
             icon: related.icon,
             color: related.color,
-            count: Int(related.count)
+            count: Int(related.count),
+            projectMail: related.projectMail.map {
+                ProjectMailLine(spaceId: $0.spaceId, projectId: $0.projectId, projectName: $0.projectName)
+            }
         )
     }
 

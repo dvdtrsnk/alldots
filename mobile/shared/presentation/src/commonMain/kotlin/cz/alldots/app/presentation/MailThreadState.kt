@@ -3,6 +3,7 @@ package cz.alldots.app.presentation
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailContentUnavailable
 import cz.alldots.app.core.MailRefusal
+import cz.alldots.app.core.ProjectMailMissing
 
 enum class MailThreadPhase { LOADING, CONTENT, ERROR }
 
@@ -63,6 +64,8 @@ data class MailMessageItem(
      */
     val bodyHtml: String? = null,
     val remoteImages: MailRemoteImages = MailRemoteImages.NONE,
+    /** Why a message of a shared project's mail has no text there; then only its [preview] is shown. */
+    val missing: ProjectMailMissing? = null,
 )
 
 /**

@@ -52,16 +52,41 @@ public struct RelatedView: Equatable, Sendable, Identifiable {
     public let icon: String?
     public let color: String?
     public let count: Int
+    /// Set for the row of the mail of a shared project below a personal one, which stands beside the person's own.
+    public let projectMail: ProjectMailLine?
 
-    public var id: String { databaseId }
+    public var id: String { projectMail.map { "\(databaseId)/\($0.projectId)" } ?? databaseId }
 
-    public init(databaseId: String, databaseKey: String?, name: String, icon: String?, color: String?, count: Int) {
+    public init(
+        databaseId: String,
+        databaseKey: String?,
+        name: String,
+        icon: String?,
+        color: String?,
+        count: Int,
+        projectMail: ProjectMailLine? = nil
+    ) {
         self.databaseId = databaseId
         self.databaseKey = databaseKey
         self.name = name
         self.icon = icon
         self.color = color
         self.count = count
+        self.projectMail = projectMail
+    }
+}
+
+/// The shared project `projectId` of the space `spaceId`, whose mail a related row counts.
+public struct ProjectMailLine: Equatable, Sendable {
+
+    public let spaceId: String
+    public let projectId: String
+    public let projectName: String
+
+    public init(spaceId: String, projectId: String, projectName: String) {
+        self.spaceId = spaceId
+        self.projectId = projectId
+        self.projectName = projectName
     }
 }
 
@@ -343,7 +368,8 @@ public enum ItemAction: Equatable, Sendable {
 
     public enum Navigate: Equatable, Sendable {
 
-        case openRelated(databaseId: String)
+        /// `projectId` picks the row of a shared project below.
+        case openRelated(databaseId: String, projectId: String? = nil)
         case openTarget(id: String, databaseKey: String?)
         /// Opens an item only the person sees, in their own tenant.
         case openPersonalLink(itemId: String, databaseKey: String?)
@@ -355,6 +381,8 @@ public enum ItemEffect: Equatable, Sendable {
     case openItem(itemId: String, databaseKey: String?, spaceId: String? = nil)
     /// Open the collection of the items a related collection holds; `filterJson` is passed back to the collection.
     case openCollection(databaseId: String, databaseKey: String?, filterJson: String?, relationKey: String?)
+    /// Open the conversations in the mail of the shared project `projectId` of the space `spaceId`.
+    case openProjectMail(projectId: String, spaceId: String)
     /// The item was deleted; its screen is to be closed.
     case close
 }

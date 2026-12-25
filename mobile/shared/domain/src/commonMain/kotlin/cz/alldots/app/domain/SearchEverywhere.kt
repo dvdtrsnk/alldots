@@ -39,7 +39,8 @@ data class SearchAnswer(val groups: List<SearchGroup>, val unavailableSpaces: Li
  * Searches [personal] and each of the [spaces] for the same text and merges what they find. The server orders by a rank
  * it does not answer, so the matches of a kind are interleaved: the first of each tenant, the personal one first, then
  * the second of each, cut to the kind's limit again; its total is the sum. A match found twice counts once, and a copy
- * whose original matched too is left out. A match of a space says it is of a shared project when it is one, and names
+ * whose original matched too is left out. A mail of a space is left out when the person's own mail matched the same
+ * message or the thread they added it from, and is then not counted; it is found in two spaces as two. A match of a space says it is of a shared project when it is one, and names
  * the project, else the space. A failed personal search fails the answer; a space that fails is left out and listed in
  * [SearchAnswer.unavailableSpaces].
  */
@@ -76,15 +77,21 @@ class SearchEverywhere(
         val ownIds = own.flatMap { it.results }.mapNotNull { it.itemId }.toSet()
         val groups = types.map { type ->
             val ownGroup = own.firstOrNull { it.type == type }
+            val ownMessages = ownGroup?.results.orEmpty().mapNotNull { it.messageId }.toSet()
+            val ownThreads = ownGroup?.results.orEmpty().mapNotNull { it.threadId }.toSet()
+            var dropped = 0
             val ofSpaces = found.mapNotNull { (space, groups) ->
                 groups.firstOrNull { it.type == type }?.let { group ->
-                    space to group.results.map { it.of(space) }
+                    val listed = group.results.filterNot {
+                        type == SearchGroupType.MAIL && (it.messageId in ownMessages || it.mine in ownThreads)
+                    }
+                    dropped += group.results.size - listed.size
+                    space to listed.map { it.of(space) }
                 }
             }
             val lists = listOf(ownGroup?.results.orEmpty()) + ofSpaces.map { it.second }
             val results = mutableListOf<SearchResult>()
             val seen = mutableSetOf<String>()
-            var dropped = 0
             for (place in 0 until (lists.maxOfOrNull { it.size } ?: 0)) {
                 for (list in lists) {
                     val result = list.getOrNull(place) ?: continue

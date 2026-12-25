@@ -51,6 +51,8 @@ private fun SearchResultDto.toDomain() = SearchResult(
     snippet = snippet,
     journalType = journal?.type,
     journalPeriod = journal?.period,
+    messageId = messageId,
+    mine = mine,
 )
 
 /** The kind of each wire name; a kind a later server adds is dropped, as it has no words yet. */
