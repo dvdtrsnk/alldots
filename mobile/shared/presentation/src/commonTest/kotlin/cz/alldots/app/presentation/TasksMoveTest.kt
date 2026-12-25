@@ -1,0 +1,174 @@
+package cz.alldots.app.presentation
+
+import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.ItemMoveRefusal
+import cz.alldots.app.core.ProjectRef
+import cz.alldots.app.domain.ItemChange
+import cz.alldots.app.domain.ItemMoveOutcome
+import cz.alldots.app.domain.ItemMovePreview
+import cz.alldots.app.domain.ItemMoveRepository
+import cz.alldots.app.domain.ItemMoveResult
+import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class FakeMoves : ItemMoveRepository {
+    val previews = mutableListOf<Pair<String, String?>>()
+    val moves = mutableListOf<Triple<String, String?, Tenant>>()
+    var previewAnswer: RepositoryResult<ItemMoveOutcome<ItemMovePreview>> =
+        RepositoryResult.Content(ItemMoveOutcome.Done(ItemMovePreview(true, null)))
+    var moveAnswer: RepositoryResult<ItemMoveOutcome<ItemMoveResult>> =
+        RepositoryResult.Content(ItemMoveOutcome.Done(ItemMoveResult.Moved))
+
+    override suspend fun preview(itemId: String, from: Tenant, projectId: String?) =
+        previewAnswer.also { previews += itemId to projectId }
+
+    override suspend fun move(itemId: String, from: Tenant, projectId: String?, to: Tenant) =
+        moveAnswer.also { moves += Triple(itemId, projectId, to) }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TasksMoveTest : MainDispatcherTest() {
+    private val fake = FakeWork()
+    private val shared = SharedProjectsFixture(fake)
+    private val moves = FakeMoves()
+
+    private fun tasks() = fake.factory(
+        lists = shared.lists,
+        me = { "u1" },
+        choices = ProjectChoices(Tenant.Personal, fake.catalog, moves),
+    ).tasksViewModel({ WORK_TODAY }, TasksStart())
+
+    private fun row(vm: TasksViewModel, id: String) = vm.state.value.groups.flatMap { it.rows }.first { it.id == id }
+
+    private data class Row(val from: Tenant, val project: ProjectRef?, val to: ProjectRef?, val moves: Boolean)
+
+    @Test fun `a project of the same tenant is an edit and any other one a move`() = runTest(dispatcher) {
+        val space = Tenant.Space("s1")
+        val cases = listOf(
+            Row(Tenant.Personal, null, OWN_PROJECT, moves = false),
+            Row(space, SHARED_PROJECT, SHARED_SUBPROJECT, moves = false),
+            Row(Tenant.Personal, OWN_PROJECT, null, moves = false),
+            Row(space, SHARED_PROJECT, null, moves = true),
+            Row(Tenant.Personal, OWN_PROJECT, SHARED_PROJECT, moves = true),
+            Row(space, SHARED_PROJECT, OWN_PROJECT, moves = true),
+            Row(space, SHARED_PROJECT, OTHER_SHARED, moves = true),
+        )
+        cases.forEach { case ->
+            fake.updates.clear()
+            moves.previews.clear()
+            shared.tasks = listOf(aTask("t", project = case.project).copy(tenant = case.from))
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(TasksAction.MoveToProject("t", case.to?.id))
+            runCurrent()
+
+            if (case.moves) {
+                assertEquals(listOf<Pair<String, String?>>("t" to case.to?.id), moves.previews, "$case")
+                assertTrue(fake.updates.isEmpty(), "$case")
+                assertEquals(case.project?.id, row(vm, "t").projectId, "$case")
+                assertTrue(moves.moves.isEmpty(), "nothing is written before the confirmation")
+            } else {
+                assertEquals(listOf<ItemChange>(ItemChange.Project(case.to?.id)), fake.updates.map { it.second })
+                assertTrue(moves.previews.isEmpty(), "$case")
+            }
+        }
+    }
+
+    @Test fun `a confirmed move replaces the tenant and project of the row and is no undo step`() =
+        runTest(dispatcher) {
+            shared.tasks = listOf(aTask("t", project = OWN_PROJECT))
+            val vm = tasks()
+            runCurrent()
+            vm.onAction(TasksAction.MoveToProject("t", SHARED_PROJECT.id))
+            runCurrent()
+
+            shared.tasks = listOf(aTask("t", project = SHARED_PROJECT).inSpace())
+            val revision = fake.undo.revision.value
+            vm.onAction(TasksAction.ConfirmMove)
+            runCurrent()
+
+            assertEquals(listOf(Triple("t", SHARED_PROJECT.id as String?, Tenant.Space("s1") as Tenant)), moves.moves)
+            assertEquals("s1", row(vm, "t").spaceId)
+            assertEquals(ItemMoveView(), vm.state.value.move)
+            assertEquals(revision, fake.undo.revision.value)
+        }
+
+    @Test fun `a batch writes the other changes first and moves nothing when one failed`() = runTest(dispatcher) {
+        shared.tasks = listOf(aTask("t", project = OWN_PROJECT))
+        val vm = tasks()
+        runCurrent()
+        val batch = TasksAction.Batch(
+            listOf(TasksAction.Rename("t", "New"), TasksAction.MoveToProject("t", SHARED_PROJECT.id)),
+        )
+
+        fake.onUpdate = { _, _ -> RepositoryResult.Failure(FailureKind.REJECTED) }
+        vm.onAction(batch)
+        runCurrent()
+        assertTrue(moves.previews.isEmpty())
+
+        fake.onUpdate = { item, _ -> RepositoryResult.Content(item) }
+        vm.onAction(batch)
+        runCurrent()
+        assertEquals(1, moves.previews.size)
+        assertEquals(ItemChange.Title("New"), fake.updates.last().second)
+    }
+
+    @Test fun `tasks moved together ask one after the other and a dismissal drops the rest`() = runTest(dispatcher) {
+        shared.tasks = listOf("a", "b", "c").map { aTask(it, project = OWN_PROJECT) }
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(TasksAction.Batch(listOf("a", "b", "c").map { TasksAction.MoveToProject(it, SHARED_PROJECT.id) }))
+        runCurrent()
+        assertEquals(listOf("a"), moves.previews.map { it.first })
+
+        vm.onAction(TasksAction.ConfirmMove)
+        runCurrent()
+        assertEquals(listOf("a", "b"), moves.previews.map { it.first })
+
+        vm.onAction(TasksAction.DismissMove)
+        runCurrent()
+        assertEquals(listOf("a", "b"), moves.previews.map { it.first })
+        assertEquals(1, moves.moves.size)
+    }
+
+    @Test fun `a refusal and a missing connection are shown and the row stays`() = runTest(dispatcher) {
+        val cases = listOf<Pair<RepositoryResult<ItemMoveOutcome<ItemMovePreview>>, ItemMoveView>>(
+            RepositoryResult.Content(ItemMoveOutcome.Refused(ItemMoveRefusal.OWNER_REQUIRED))
+                to ItemMoveView(refusal = ItemMoveRefusal.OWNER_REQUIRED),
+            RepositoryResult.Failure(FailureKind.UNAVAILABLE) to ItemMoveView(failure = FailureKind.UNAVAILABLE),
+        )
+        cases.forEach { (answer, shown) ->
+            shared.tasks = listOf(aTask("t", project = OWN_PROJECT))
+            moves.previewAnswer = answer
+            val vm = tasks()
+            runCurrent()
+
+            vm.onAction(TasksAction.MoveToProject("t", SHARED_PROJECT.id))
+            runCurrent()
+
+            assertEquals(shown, vm.state.value.move)
+            assertNull(row(vm, "t").spaceId)
+        }
+    }
+
+    @Test fun `a project the person can only read is refused without a request`() = runTest(dispatcher) {
+        shared.tasks = listOf(aTask("t", project = OWN_PROJECT))
+        val vm = tasks()
+        runCurrent()
+
+        vm.onAction(TasksAction.MoveToProject("t", READ_ONLY_PROJECT.id))
+        runCurrent()
+
+        assertEquals(ItemMoveRefusal.READ_ONLY, vm.state.value.move.refusal)
+        assertTrue(moves.previews.isEmpty())
+    }
+}
