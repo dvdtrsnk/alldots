@@ -3,7 +3,7 @@ import { getBlocksMap, readPageBlocks } from "@alldots/block-model";
 import * as Y from "yjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { runAsSystem, runInTenant, runMemberlessContentWork } from "@alldots/shared";
+import { runInTenant, runMemberlessContentWork } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import { mutateDoc } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
@@ -75,13 +75,11 @@ async function drain(): Promise<number> {
 }
 
 async function runJob(job: { task: string; tenantId: string | null; payload: unknown }): Promise<void> {
-  if (job.task === CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER) {
-    await runAsSystem("test", () => handleSyncSharedCopiesOfMemberTask(pool, job.payload));
-    return;
-  }
   const tenantId = job.tenantId;
   if (tenantId === null) throw new Error("A copy is followed without a tenant");
-  await runMemberlessContentWork(() => runInTenant(tenantId, () => handleSyncSharedCopyTask(pool, job.payload)));
+  const handler =
+    job.task === CORE_TASK_NAMES.SYNC_SHARED_COPY ? handleSyncSharedCopyTask : handleSyncSharedCopiesOfMemberTask;
+  await runMemberlessContentWork(() => runInTenant(tenantId, () => handler(pool, job.payload)));
 }
 
 async function copyOf(tenantId: string, originalId: string): Promise<string> {

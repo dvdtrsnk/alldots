@@ -3,6 +3,8 @@
 // run. See docs/architecture/data-model-and-writes.md#one-owner-one-writer.
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
+import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
+import { requireSingleRow } from "../db/pool.js";
 import { tenantLane } from "../tenancy/tenantLane.js";
 import { isProjectSpace } from "./transferStore.js";
 import { hasFollowedOriginals, listFollowedOriginals } from "./copiesStore.js";
@@ -57,10 +59,17 @@ export async function queueCopiesOfReturningMember(
   userId: string,
 ): Promise<void> {
   if (!(await isProjectSpace(client, spaceTenantId))) return;
-  await enqueueJob(
-    client,
-    CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER,
-    { spaceId: spaceTenantId, userId },
-    { jobKey: `shared-copies-of-member:${spaceTenantId}:${userId}` },
+  const { rows } = await client.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE id = $1", [userId]);
+  const personalTenantId = requireSingleRow(rows, "user personal tenant").tenant_id;
+  // A job runs in the tenant of the scope that queued it, and the caller's is the space or nobody's.
+  await runDetachedAsSystem("shared-copy", () =>
+    runInTenant(personalTenantId, () =>
+      enqueueJob(
+        client,
+        CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER,
+        { spaceId: spaceTenantId },
+        { jobKey: `shared-copies-of-member:${spaceTenantId}:${userId}` },
+      ),
+    ),
   );
 }

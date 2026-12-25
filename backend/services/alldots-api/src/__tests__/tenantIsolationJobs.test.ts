@@ -1158,7 +1158,55 @@ async function movedShares(transferIds: string[]) {
   return rows;
 }
 
+/**
+ * A person of the tenant with a number its copy, in a space of the tenant's own user, does not have yet. The space is
+ * no tenant the cases compare.
+ */
+async function seedFollowedCopy(tenant: Tenant) {
+  const spaceId = await createSpace(pool, { ownerUserId: tenant.userId, name: `Space ${randomUUID()}` });
+  const space = { tenantId: spaceId, userId: tenant.userId };
+  const person = async (where: Tenant, properties: Record<string, string>) => {
+    const databaseId = await moduleDatabaseId(where, "people");
+    return (await inTenant(where, () => chokePoint.createItem({ databaseId, properties }))).id;
+  };
+  const originalId = await person(tenant, { name: "Petra", phones: "1" });
+  const copyId = await person(space, { name: "Petra" });
+  // Raw SQL: only a share or a bring-in records a copy, and both need a whole project.
+  await adminPool.query(
+    `INSERT INTO project_transfer_copies (tenant_id, space_tenant_id, kind, original_id, copy_id, base)
+     VALUES ($1, $2, 'person', $3, $4, '{"name": "Petra"}')`,
+    [tenant.tenantId, spaceId, originalId, copyId],
+  );
+  return { spaceId, originalId };
+}
+
+async function expectCopyFollowed(payload: Payload): Promise<void> {
+  const { rows } = await adminPool.query(
+    `SELECT i.properties ->> 'phones' AS phones FROM project_transfer_copies c
+       JOIN items i ON i.tenant_id = c.space_tenant_id AND i.id = c.copy_id WHERE c.space_tenant_id = $1`,
+    [str(payload, "spaceId")],
+  );
+  expect(rows).toEqual([{ phones: "1" }]);
+}
+
 const cases: Record<string, TaskCase> = {
+  [CORE_TASK_NAMES.SYNC_SHARED_COPY]: {
+    tenancy: "tenant",
+    seed: seedFollowedCopy,
+    async expectDone(_tenant, payload) {
+      await expectCopyFollowed(payload);
+    },
+  },
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: {
+    tenancy: "tenant",
+    async seed(tenant) {
+      const { spaceId } = await seedFollowedCopy(tenant);
+      return { spaceId };
+    },
+    async expectDone(_tenant, payload) {
+      await expectCopyFollowed(payload);
+    },
+  },
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: {
     tenancy: "tenant",
     async seed(tenant) {
