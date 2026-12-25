@@ -23,7 +23,8 @@ export function adaptViewConfig(raw: Record<string, unknown>, crossing: ViewCros
   return isDeepStrictEqual(adapted, raw) ? null : adapted;
 }
 
-function replaceIds(value: unknown, ids: ReadonlyMap<string, string>): unknown {
+/** `value` with every string that is an id of `ids` replaced by its counterpart, however deep it stands. */
+export function replaceIds(value: unknown, ids: ReadonlyMap<string, string>): unknown {
   if (typeof value === "string") return ids.get(value.toLowerCase()) ?? value;
   if (Array.isArray(value)) return value.map((entry) => replaceIds(entry, ids));
   if (typeof value !== "object" || value === null) return value;

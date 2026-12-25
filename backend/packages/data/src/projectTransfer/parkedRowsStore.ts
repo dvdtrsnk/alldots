@@ -70,9 +70,14 @@ const PARKED_ROWS = {
   }),
   /** An edge of a relation that left while both its ends stay. */
   item_relations: z.object({ id, relation_definition_id: id, item_a: id, item_b: id, metadata: json }),
+  /** The owner's private note of an item that came back, kept until the item is shared again. */
+  private_notes: z.object({ item_id: id, value: z.unknown() }),
   agent_database_grants: z.object({ project_item_id: id, database_id: id, access: z.string() }),
-  /** A view that stays and lost its creator, or one that moved and lost a creator, or what its columns or filters named. */
-  views: z.object({ id, config: json.optional(), creator_project_item_id: id.optional() }),
+  /**
+   * A view that stays and lost its creator, or one that moved and lost a creator, or what its columns or filters named:
+   * `config` as it was and `adapted` as the space got it.
+   */
+  views: z.object({ id, config: json.optional(), adapted: json.optional(), creator_project_item_id: id.optional() }),
   view_items: z.object({ view_id: id, item_id: id, position: z.number() }),
   /**
    * The reminders in the template of a series that moved, which are its owner's own, and the days a series that stays
@@ -85,6 +90,7 @@ const PARKED_ROWS = {
 } as const;
 
 export type ParkedTable = keyof typeof PARKED_ROWS;
+export const PARKED_TABLES: readonly string[] = Object.keys(PARKED_ROWS);
 export type ParkedRow<T extends ParkedTable> = z.infer<(typeof PARKED_ROWS)[T]>;
 
 /** Parks rows given as JSON text; `itemId` is the moved item a row belongs to, or `null`. */
@@ -111,7 +117,7 @@ export async function insertParkedRows(
 export async function parkTakenRows(
   client: PoolClient,
   spaceTenantId: string,
-  table: Exclude<ParkedTable, "items" | "views">,
+  table: Exclude<ParkedTable, "items" | "views" | "private_notes">,
   itemColumn: "item_id" | "project_item_id" | "source_item_id" | null,
   where: string,
   params: readonly unknown[],
@@ -142,4 +148,27 @@ export async function listParkedRows<T extends ParkedTable>(
   );
   const shape: z.ZodType<ParkedRow<T>> = PARKED_ROWS[table] as unknown as z.ZodType<ParkedRow<T>>;
   return rows.map((row) => shape.parse(row.parked_row));
+}
+
+/** Removes what was parked for the space of a project, but the private notes, which wait for the next sharing. */
+export async function deleteParkedRows(client: PoolClient, spaceTenantId: string): Promise<void> {
+  await client.query(
+    `DELETE FROM project_transfer_parked_rows
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND table_name <> 'private_notes'`,
+    [spaceTenantId],
+  );
+}
+
+/** Takes the private notes of the named items, whichever space they came from. */
+export async function takePrivateNotes(
+  client: PoolClient,
+  itemIds: readonly string[],
+): Promise<ParkedRow<"private_notes">[]> {
+  const { rows } = await client.query<{ parked_row: unknown }>(
+    `DELETE FROM project_transfer_parked_rows
+      WHERE tenant_id = app_tenant_default() AND table_name = 'private_notes' AND item_id = ANY($1::uuid[])
+      RETURNING parked_row`,
+    [itemIds],
+  );
+  return rows.map((row) => PARKED_ROWS.private_notes.parse(row.parked_row));
 }

@@ -12,6 +12,7 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { SPACE_NAME_MAX_LENGTH } from "../tenancy/createSpace.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { moveBackFromSpace, queueSearchAfterReturn } from "./returnMove.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
 import { TransferFailedError, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
 
@@ -94,5 +95,5 @@ export const completeSpace: TransferStep = {
 
 export const TRANSFER_STEPS: TransferSteps = {
   share: { prepare: [completeSpace], move: moveIntoSpace, settle: [queueSearchAfterShare] },
-  return: { prepare: [], settle: [] },
+  return: { prepare: [], move: moveBackFromSpace, settle: [queueSearchAfterReturn] },
 };
