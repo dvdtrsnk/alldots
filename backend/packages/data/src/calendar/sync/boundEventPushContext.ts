@@ -18,6 +18,7 @@ import {
 } from "./boundEventPushStore.js";
 import { withoutPairedCopy } from "./boundEventCopy.js";
 import { seriesRemoteIdOf, type BoundBinding } from "./boundEventSync.js";
+import type { SyncRecord } from "./boundEventSyncRecord.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { openCalendarSyncAdapter } from "./calendarAccountSyncJob.js";
@@ -44,6 +45,8 @@ export interface BoundPushTarget extends PushedSpaceEvent {
   calendarItemId: string;
   /** Whether the binding is the Event's active source: a change of any other reaches no provider. */
   isSource: boolean;
+  /** What the space last recorded of the Event for the binding, before the member's tenant was read. */
+  record: SyncRecord | null;
 }
 
 /** The revision the job claimed. */
@@ -110,16 +113,18 @@ export async function storeInMemberTenant<T>(
 
 /**
  * Stores the version of `state` the provider holds. Nothing is stored for an exception a pass left behind under another
- * series since the push read it (`isLeftBehind`): the provider deleted it after that version.
+ * series since the push read it (`isLeftBehind`): the provider deleted it after that version. `keepsNonce` as in
+ * `updateBoundEventRemoteState`.
  */
 export async function storeVersion(
   client: PoolClient,
   state: BoundRemoteEvent,
   version: Parameters<typeof updateBoundEventRemoteState>[1],
+  { keepsNonce = false }: { keepsNonce?: boolean } = {},
 ): Promise<void> {
   const [current] = await listBoundEventRemoteStates(client, [state.calendarItemId], [state.remoteId]);
   if (current === undefined || seriesRemoteIdOf(current) !== seriesRemoteIdOf(state)) return;
-  await updateBoundEventRemoteState(client, version);
+  await updateBoundEventRemoteState(client, version, { keepsNonce });
 }
 
 /** The snapshot of `event`, the version this push sent. */

@@ -63,6 +63,7 @@ export const SPACE_EXPORT_TABLES = {
   technicalState: [
     "bound_event_push_state",
     "bound_event_remote_state",
+    "bound_event_sync_records",
     "calendar_account_sync_state",
     "calendar_event_push_state",
     "calendar_feed_state",

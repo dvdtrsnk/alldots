@@ -200,34 +200,41 @@ export function comparedFields(
 
 /**
  * The snapshot of a provider's exception whose day has a change here that waits for its push: `mergeBase`, what the day
- * was before that change, in place of the exception's fields. Stored without an ETag, so that the push reads the
- * exception and merges it with the change. Every snapshot stored over it is a provider's version without the mark.
- * Of an exception whose details are hidden it keeps those the series has at the provider, as any new one does.
+ * was before that change, in place of the exception's fields, which are beside it with their ETag (`providedVersion`): a
+ * pass that offers the exception from its state, as when its series was shared or a binding ended before a push merged
+ * it, does not get it from the provider again. Stored without an ETag, so that the push reads the exception and merges
+ * it with the change. Every snapshot stored over it is a provider's version without the mark. Of an exception whose
+ * details are hidden it keeps those the series has at the provider, as any new one does.
  */
 export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
   const fields = event.detailsHidden === true ? withKnownFields(mergeBase, event.fields) : mergeBase;
-  return { ...snapshotOf({ ...event, fields }), awaitsMerge: true };
+  const provided = { fields: event.fields, etag: event.etag };
+  return { ...snapshotOf({ ...event, fields }), awaitsMerge: true, provided };
 }
 
-/**
- * `mergeBaseSnapshot` of a bound exception, with the fields and the ETag the provider sent beside the base. A pass that
- * offered the exception from its stored version does not get it from the provider again, so the member's own calendar
- * gets it from here when the binding ends before a push merged it (`providedVersion`).
- */
-export function boundMergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
-  return { ...mergeBaseSnapshot(event, mergeBase), provided: { fields: event.fields, etag: event.etag } };
-}
+const providedSchema = z.object({
+  fields: remoteEventFieldsSchema,
+  etag: z.string().nullable(),
+  /** An Event rule refused the version, as it would in the member's own calendar. */
+  isRefused: z.literal(true).optional(),
+});
 
-const providedSchema = z.object({ fields: remoteEventFieldsSchema, etag: z.string().nullable() });
-
-/** What the provider sent of an exception that waits for its merge; `null` for any other state. */
+/** What the provider sent of an event that waits for its merge; `null` for any other state. */
 export function providedVersion({
   baseSnapshot,
 }: {
   baseSnapshot: Record<string, unknown>;
 }): Pick<RemoteEvent, "fields" | "etag"> | null {
   const { success, data } = providedSchema.safeParse(baseSnapshot.provided);
-  return success ? data : null;
+  return success ? { fields: data.fields, etag: data.etag } : null;
+}
+
+/** `providedVersion` for the member's own calendar: a refused one stays out, so that the last valid version is there. */
+export function validProvidedVersion(state: {
+  baseSnapshot: Record<string, unknown>;
+}): Pick<RemoteEvent, "fields" | "etag"> | null {
+  const { success, data } = providedSchema.safeParse(state.baseSnapshot.provided);
+  return success && data.isRefused === true ? null : providedVersion(state);
 }
 
 /** Whether no push has merged the provider's exception since the state was stored with a `mergeBaseSnapshot`. */
@@ -241,28 +248,12 @@ export function awaitsMerge({ baseSnapshot }: { baseSnapshot: Record<string, unk
  * and every pass offers it again, until the space has the day, the exception is gone or the binding ended. The mark is no
  * part of the provider's version.
  */
-export function heldBackSnapshot({ dayBase: _named, ...snapshot }: Record<string, unknown>): Record<string, unknown> {
+export function heldBackSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
   return { ...snapshot, heldBack: true };
 }
 
 export function isHeldBack({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
   return baseSnapshot.heldBack === true;
-}
-
-/**
- * The snapshot of an exception that names an item of the space which had only its series' content when a pass read it,
- * while the member's copy followed the Event. `base` is what the copy's own series gives the day, with each value a sync
- * of the copy has brought into the space since: what the exception differs in from it, the space does not have. The first
- * pass that finds the copy to be the source of truth settles the day (`settleNamedDay`). The mark is no part of the
- * provider's version.
- */
-export function withDayBase(snapshot: Record<string, unknown>, base: RemoteEventFields): Record<string, unknown> {
-  return { ...snapshot, dayBase: base };
-}
-
-/** The base of a day whose state has the mark of `withDayBase`, `null` for any other state. */
-export function dayBaseOf({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): RemoteEventFields | null {
-  return baseSnapshot.dayBase === undefined ? null : remoteEventFieldsSchema.parse(baseSnapshot.dayBase);
 }
 
 /**
@@ -272,6 +263,19 @@ export function dayBaseOf({ baseSnapshot }: { baseSnapshot: Record<string, unkno
  */
 export function withSentRestore(snapshot: Record<string, unknown>): Record<string, unknown> {
   return { ...snapshot, sentRestore: true };
+}
+
+/**
+ * The snapshot of an exception that a pass read for the first time and has not offered to the space yet: it stores the
+ * state before, so that what the space records of the exception has a nonce. A run that finds the mark after a stop takes
+ * the exception for one it reads for the first time. The mark is no part of the provider's version.
+ */
+export function unofferedSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
+  return { ...snapshot, unoffered: true };
+}
+
+export function isUnoffered({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.unoffered === true;
 }
 
 /** Whether the state still holds the version with which a push restored the day (`withSentRestore`). */
@@ -344,7 +348,8 @@ export function isSameSchedule(one: Scheduled, other: Scheduled): boolean {
   return isSameZone && a.date === b.date && a.endDate === b.endDate && a.timeFrom === b.timeFrom && a.end === b.end;
 }
 
-function scheduleOf(event: Scheduled) {
+/** When the Event is, in the shape `isSameSchedule` compares: with the end it is stored with. */
+export function scheduleOf(event: Scheduled) {
   const [date, endDate, timeFrom, timeTo, timeZone] = [
     textOf(event.date),
     textOf(event.endDate),

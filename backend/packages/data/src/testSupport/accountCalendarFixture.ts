@@ -120,6 +120,29 @@ export function withoutDeletions(
   };
 }
 
+/** The provider as a pass sees it that lists nothing; it answers for an event it is asked for, unless `answers` is false. */
+export function listingNothing(
+  fake: FakeCalendarProvider,
+  { answers = true }: { answers?: boolean } = {},
+): CalendarSyncAdapterRegistry {
+  const adapter = fake.adapter();
+  return {
+    imap: () => ({
+      ...adapter,
+      fetchChanges: async (...args) => ({
+        ...(await adapter.fetchChanges(...args)),
+        full: false,
+        upserts: [],
+        deletions: [],
+      }),
+      getEvent: async (...args) => {
+        if (!answers) throw new Error("The provider does not answer");
+        return adapter.getEvent(...args);
+      },
+    }),
+  };
+}
+
 const queuedJobRow = z.object({
   id: z.string(),
   max_attempts: z.number(),

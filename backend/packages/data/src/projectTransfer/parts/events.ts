@@ -368,6 +368,10 @@ export const eventsPart: TransferPart = {
           kept_days: [],
         },
       },
+      bound_event_sync_records: {
+        class: "rebuilt",
+        columns: { event_item_id: "item", binding_id: [], fingerprint: [] },
+      },
       event_merge_proposals: {
         class: "rebuilt",
         columns: {

@@ -1629,10 +1629,11 @@ describe("deleting spaces and the accounts of their members", () => {
       "idempotent_responses.user_id", // Deleted.
       "sync_changes.user_id", // Deleted.
     ];
-    /** A writer kind, a module, a process, an item, a time or a flag, never a user. */
+    /** A writer kind, a module, a process, an item, a time, a flag or the names of fields, never a user. */
     const NAMES_NO_USER = [
       "agent_runs.triggered_by",
       "approval_requests.requested_at",
+      "bound_event_push_state.person_fields",
       "calendar_account_sync_state.manual_sync_requested_at",
       "credential_access_log.actor_type",
       "databases.owner_module_id",

@@ -99,6 +99,8 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
   document still belongs to its item.
 - A deadlock, a lock that is not given within 5 seconds, or a file or page that changed since it was prepared rolls the move back,
   and the job tries again.
+- The Inbox cards that name an item and the columns of the inline databases are locked before the items, the tree locks (shared) and the
+  edges after them. That is the order most writers use; for the others the rule above holds, and the writer is repeated by the API.
 
 ## 3. What belongs to a project
 
@@ -107,13 +109,18 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
   event when they have none; files; pages and their subpages; inline databases with schema, views and rows. The set is the one the
   last reading under locks gives, not the union of the readings.
 - **The trash stays with the owner.** A person who deleted something before sharing did not share it. A link from the trash into the
-  project becomes a pointer. A cancelled day of a series goes along as an exception date.
+  project becomes a pointer. A cancelled day of a series goes along as an exception date,
+  and so does a stored day that stays because its own project is elsewhere; a stored day that moves without its series becomes a skipped date
+  of the owner's series. The trashed rows of an inline database stay in a hidden database with its plain columns, since a row
+  cannot be without one.
 - **A file used elsewhere too**, and every **person and company**, is copied and gets a new id; the owner's side keeps the map from the
-  original to the copy. A copied person has the name, phones, contact and e-mail addresses, a company its name, number and address on the web. The
-  relationship, the birthday, the notes page and the last contact stay with the original.
+  original to the copy. A copied person or company has every value and the notes page (owner's decision of 2026-12-25), and a
+  person's companies are copied too; what else is linked to it stays with the original. The map keeps the values the copy was made with, to tell later who changed what.
 - **An edge that is cut becomes a pointer** in the owner's tenant with two ends of the form (tenant, item), unless the other end has a
   copy; then the edge to the copy is the truth. A later transfer of either end rewrites the pointer.
-- **Rows that have no place in a space** are parked in the owner's tenant, from a closed list of tables with typed readers.
+- **Rows that have no place in a space** are parked in the owner's tenant, from a closed list of tables with typed readers. So is
+  the part of a row that names something on the other side: a condition of a view, an event in a task's trail, a relation of an inline
+  database to one that stays.
 - **Pages cross as a new document** with their present content. The stored state of a page holds every text ever deleted from it,
   and the sync socket sends that state to whoever may read the page. The new document is the state after Yjs garbage collection. The
   original document with its history stays in the owner's tenant, no longer tied to an item, and nobody else can reach it, whoever owns
@@ -126,9 +133,11 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
 - The agent's instructions and heartbeats move. A heartbeat gets a new id and the time it was due; the original is kept for the
   history, points to its successor and is neither listed nor switched on. Old runs, chats and decided approvals stay in the owner's
   tenant.
-- Events follow the rules of the attach: local ones move; ones of a writable calendar that the owner organizes move and stay bound to it,
-  with a change that waits for its push; events somebody else organizes, events of read-only calendars and events with guests invited by
-  mail stay with the owner behind a pointer.
+- Every event moves (owner's decision of 2026-12-25). One of a writable calendar that the owner organizes stays bound to it as `sourceOfTruth`, with a change that waits for its
+  push; with guests it is locked (`guestsInvited`): only a person whose own calendar has the same event with the right to change it changes its calendar fields. One that somebody else organizes, or of a read-only or subscribed calendar, is bound to a source that no code can write to (`mirror`). For one whose guests or organizer are
+  reached by mail, mailbox and invitations stay in the owner's tenant. The rows are moved and no hook runs, so nobody is mailed and nothing is deleted at a provider.
+- Mail does not cross in the transaction. The thread stays with the owner behind a pointer, and a step after the move copies it into the space; see section 4a of
+  the decision on shared projects.
 
 ## 4. Preparation
 
@@ -150,13 +159,15 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
 
 - It takes everything the space holds, not a walk from the root: what members added without a project comes too. It locks the space's
   tenant row and all its memberships first and ends them in the same commit, so nobody can write beside it.
-- A file, person or company that has an original folds into it. Only empty fields of an original are filled; a differing value is written
-  to its notes. A member must not be able to change the owner's address book. A blob whose bytes the owner's tenant already holds is
+- A file, person or company that has an original folds into it. Only what a member changed counts; it fills an empty field of the original, and a differing value
+  is written to its notes. A member must not be able to change the owner's address book. The notes page returns as any page does. A blob whose bytes the owner's tenant already holds is
   mapped to that one.
 - A page gets its original document back with the changes of the shared time appended, so its history is whole.
 - Instructions that differ and were not last saved by the owner wait for the owner's review, and a heartbeat that is new or changed comes
   back switched off. In a personal tenant an agent may write to nearly everything.
-- Pointers become edges where the relation has room; parked rows are put back where their other end still exists. What cannot be restored is
+- A copied mail thread whose original the owner has is erased and its pointer becomes an edge; any other moves to the owner as mail without a mailbox.
+- Pointers become edges where the relation has room; parked rows are put back where their other end still exists
+  and nothing that was changed in the shared time is overwritten by them. What cannot be restored is
   named in the report of the return.
 - Authorship, assignees and personal values of others are cleared, and the version of a changed item rises.
 - Deleting a shared project is the return and the trash in one commit. Agents stay off.
@@ -175,7 +186,8 @@ membership and the role as for any request in a space, translates the ids of dat
 same route there and says in the answer where the item lives now. A read gets `410 item_moved` with the space, so that a screen
 opens the right one. An item that only is the target of a write (a personal task linked to a moved project) makes a pointer, or is
 mapped to its copy. A create whose first answer was lost gets the item it made. A write whose space has ended by a return follows into the
-owner's personal tenant for as long as the account exists.
+owner's personal tenant for as long as the account exists. The space is purged by then, so the return keeps in the owner's tenant which id and which
+key became which (`moved_ids`), for everything it had to renumber or rename.
 
 Reason: the waiting changes of a device name databases, properties, options and other waiting items. A phone cannot translate them, and
 one entry sent back and forth would hold its whole queue. On the server there is one place, the map of copies is at hand, and a phone that
@@ -188,6 +200,8 @@ the plain `404` as today.
 - A subpage in the trash whose page is shared can be restored only after the sharing ended; it is not purged before.
 - The bytes of a project's files are stored twice while it is prepared.
 - Another member's name at a change or a task is lost with the return.
+- A view that was changed in the shared time keeps the change and not the conditions it lost on the way into the space. A stored day of a series
+  that had neither a project nor a parent keeps the project it was given.
 
 ## Actor and model
 

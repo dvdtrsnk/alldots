@@ -2,6 +2,7 @@
 // calendar) and `event_remote_state` (per synced Event). This module writes them, moves an Event's remote state into
 // `bound_event_remote_state`, and reads that one, writes the provider's answers there and deletes from it. The marks of
 // held deletions there, and the times from which passes read an account, are written by `heldDeletionStore.ts`.
+import { randomBytes } from "node:crypto";
 import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -516,6 +517,8 @@ export interface BoundRemoteEvent {
   spaceTenantId: string;
   /** The space Event the remote event applies to: the series master, or the occurrence item of an exception. */
   spaceEventId: string;
+  /** The key of what the space has recorded of the version (`boundEventSyncRecord.ts`), in base64. */
+  nonce: string;
   /**
    * On the state of a series master or single Event: since when the provider has the remote event no more, while the
    * deletion is held (`markBoundEventGone`), in the database's own notation.
@@ -543,10 +546,16 @@ const boundRemoteRow = z.object({
   space_tenant_id: z.uuid(),
   space_event_id: z.uuid(),
   kept_days: z.record(z.string(), keptDaySchema),
+  sync_nonce: z.instanceof(Buffer),
 });
 
 const BOUND_REMOTE_COLUMNS =
-  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days";
+  "calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days, sync_nonce";
+
+/** A key for a state that no record of the space fits. */
+export function newSyncNonce(): string {
+  return randomBytes(32).toString("base64");
+}
 
 function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
   const row = boundRemoteRow.parse(raw);
@@ -559,6 +568,7 @@ function boundRemoteOf(raw: Record<string, unknown>): BoundRemoteEvent {
     baseSnapshot,
     spaceTenantId: row.space_tenant_id,
     spaceEventId: row.space_event_id,
+    nonce: row.sync_nonce.toString("base64"),
     ...(typeof goneSince === "string" ? { goneSince } : {}),
     ...(Object.keys(row.kept_days).length === 0 ? {} : { keptDays: row.kept_days }),
   };
@@ -653,7 +663,7 @@ export async function listBoundEventRemoteStatesOfAccount(
 }
 
 /**
- * Removes the base of a day the space did not have (`withDayBase`) from states of the calendar, whatever else they hold.
+ * Settles days of the calendar: removes their base (`withDayBase`) from the states, whatever else they hold.
  * Returns the rows changed, none when no state holds one by now.
  */
 export async function forgetBoundDayBases(
@@ -673,16 +683,29 @@ export async function forgetBoundDayBases(
 const KEPT_MARK = `CASE WHEN base_snapshot ? 'goneSince'
                  THEN jsonb_build_object('goneSince', base_snapshot->'goneSince') ELSE '{}'::jsonb END`;
 
-/** Stores the provider's answer of a bound remote event; returns the rows changed, none when the state is gone. */
+/**
+ * Stores the provider's answer of a bound remote event; returns the rows changed, none when the state is gone. The nonce
+ * is a new one, which ends what the space recorded of the version, unless `keepsNonce`: for a write that follows none in
+ * the space.
+ */
 export async function updateBoundEventRemoteState(
   client: Queryable,
   input: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "href" | "etag" | "baseSnapshot">,
+  { keepsNonce }: { keepsNonce: boolean },
 ): Promise<number> {
   const result = await client.query(
     `UPDATE bound_event_remote_state
-        SET remote_href = $3, etag = $4, base_snapshot = $5::jsonb || ${KEPT_MARK}
+        SET remote_href = $3, etag = $4, base_snapshot = $5::jsonb || ${KEPT_MARK},
+            sync_nonce = COALESCE(decode($6, 'base64'), sync_nonce)
       WHERE calendar_item_id = $1 AND remote_id = $2`,
-    [input.calendarItemId, input.remoteId, input.href, input.etag, JSON.stringify(input.baseSnapshot)],
+    [
+      input.calendarItemId,
+      input.remoteId,
+      input.href,
+      input.etag,
+      JSON.stringify(input.baseSnapshot),
+      keepsNonce ? null : newSyncNonce(),
+    ],
   );
   return result.rowCount ?? 0;
 }
@@ -702,6 +725,27 @@ export async function moveBoundEventRemoteState(
     [read.calendarItemId, read.remoteId, read.href, href],
   );
   return result.rowCount ?? 0;
+}
+
+/**
+ * Ends what the space recorded of the calendar's states of `remoteIds`, which hold it by now. Returns the new nonce of
+ * each by its remote id.
+ */
+export async function renewSyncNonces(
+  client: Queryable,
+  calendarItemId: string,
+  remoteIds: readonly string[],
+): Promise<Map<string, string>> {
+  const nonces = new Map(remoteIds.map((remoteId) => [remoteId, newSyncNonce()]));
+  const { rows } = await client.query<{ remote_id: string }>(
+    `UPDATE bound_event_remote_state s SET sync_nonce = decode(renewed.nonce, 'base64')
+       FROM unnest($2::text[], $3::text[]) AS renewed(remote_id, nonce)
+      WHERE s.calendar_item_id = $1 AND s.remote_id = renewed.remote_id
+      RETURNING s.remote_id`,
+    [calendarItemId, [...nonces.keys()], [...nonces.values()]],
+  );
+  const stored = new Set(rows.map((row) => row.remote_id));
+  return new Map([...nonces].filter(([remoteId]) => stored.has(remoteId)));
 }
 
 /**
@@ -792,13 +836,15 @@ export async function forgetBoundSeriesDay(
 export async function insertBoundEventRemoteState(client: Queryable, input: BoundRemoteEvent): Promise<void> {
   await client.query(
     `INSERT INTO bound_event_remote_state AS s
-       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb)
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, kept_days,
+        sync_nonce)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb, decode($9, 'base64'))
      ON CONFLICT (tenant_id, calendar_item_id, remote_id) DO UPDATE SET
        kept_days = CASE WHEN s.space_tenant_id = EXCLUDED.space_tenant_id AND s.space_event_id = EXCLUDED.space_event_id
                         THEN s.kept_days ELSE EXCLUDED.kept_days END,
        remote_href = EXCLUDED.remote_href, etag = EXCLUDED.etag, base_snapshot = EXCLUDED.base_snapshot,
-       space_tenant_id = EXCLUDED.space_tenant_id, space_event_id = EXCLUDED.space_event_id`,
+       space_tenant_id = EXCLUDED.space_tenant_id, space_event_id = EXCLUDED.space_event_id,
+       sync_nonce = EXCLUDED.sync_nonce`,
     [
       input.calendarItemId,
       input.remoteId,
@@ -811,6 +857,7 @@ export async function insertBoundEventRemoteState(client: Queryable, input: Boun
       input.spaceTenantId,
       input.spaceEventId,
       JSON.stringify(input.keptDays ?? {}),
+      input.nonce,
     ],
   );
 }
@@ -877,18 +924,25 @@ export async function bindEventRemoteStates(
   const result = await client.query(
     `WITH moved AS (
        DELETE FROM event_remote_state e
-        USING unnest($1::uuid[], $2::uuid[]) AS b(event_item_id, space_event_id)
+        USING unnest($1::uuid[], $2::uuid[], $4::text[]) AS b(event_item_id, space_event_id, nonce)
         WHERE e.event_item_id = b.event_item_id
-       RETURNING e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot, b.space_event_id
+       RETURNING e.calendar_item_id, e.remote_id, e.remote_href, e.etag, e.base_snapshot, b.space_event_id, b.nonce
      ), left_behind AS (
        UPDATE bound_event_remote_state s SET space_tenant_id = s.tenant_id
          FROM moved
         WHERE s.calendar_item_id = moved.calendar_item_id AND s.base_snapshot->>'seriesRemoteId' = moved.remote_id
      )
      INSERT INTO bound_event_remote_state
-       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id)
-     SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, $3::uuid, space_event_id FROM moved`,
-    [bindings.map((b) => b.eventItemId), bindings.map((b) => b.spaceEventId), spaceTenantId],
+       (calendar_item_id, remote_id, remote_href, etag, base_snapshot, space_tenant_id, space_event_id, sync_nonce)
+     SELECT calendar_item_id, remote_id, remote_href, etag, base_snapshot, $3::uuid, space_event_id,
+            decode(nonce, 'base64')
+       FROM moved`,
+    [
+      bindings.map((b) => b.eventItemId),
+      bindings.map((b) => b.spaceEventId),
+      spaceTenantId,
+      bindings.map(() => newSyncNonce()),
+    ],
   );
   return result.rowCount ?? 0;
 }

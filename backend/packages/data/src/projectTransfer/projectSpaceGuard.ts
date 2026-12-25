@@ -144,33 +144,37 @@ export const projectSpaceEdgeWriteHook: RelationEdgeWriteHook = async ({
 const itemsToPlace = new TransactionLocal<Set<string>>(() => new Set());
 const PLACE_ITEMS = Symbol("project space placement");
 
-function placeAtBodyEnd(client: PoolClient, itemIds: readonly string[]): void {
+/** Reads no profile in a managed transaction: `placeItems` does, once for all of its items. */
+async function placeAtBodyEnd(client: PoolClient, itemIds: readonly string[]): Promise<void> {
   const noted = itemsToPlace.get(client);
-  if (!noted) throw new Error("An item gets its place in a project space only in a managed transaction");
+  if (!noted) {
+    if ((await getProjectSpaceRoot(client)) === null) return;
+    throw new Error("An item gets its place in a project space only in a managed transaction");
+  }
   for (const itemId of itemIds) noted.add(itemId);
   runAtBodyEndOnce(client, PLACE_ITEMS, placeItems);
 }
 
 /** A new item. Judged at the end of the transaction, after the caller linked it to a project or a parent task. */
 export const projectSpaceItemCreateHook: ItemCreateHook = async ({ client, database, item }) => {
-  if (isPlaced(database)) placeAtBodyEnd(client, [item.id]);
+  if (isPlaced(database)) await placeAtBodyEnd(client, [item.id]);
 };
 
 /** An item whose project was purged while it was in the trash. */
 export const projectSpaceItemRestoreHook: ItemRestoreHook = async ({ client, database, item }) => {
-  if (isPlaced(database)) placeAtBodyEnd(client, [item.id]);
+  if (isPlaced(database)) await placeAtBodyEnd(client, [item.id]);
 };
 
 /** Both ends of a removed edge: a cleared project, a cleared parent project, or a subtask taken out of its task. */
 export const projectSpaceEdgeChangedHook: RelationEdgeChangedHook = async ({ client, op, itemA, itemB }) => {
-  if (op === "delete") placeAtBodyEnd(client, [itemA, itemB]);
+  if (op === "delete") await placeAtBodyEnd(client, [itemA, itemB]);
 };
 
 /** What a purged project held; the purge removes the edges itself, without the edge hooks. */
 export const projectSpaceProjectPurgePreLockHook: ItemPurgePreLockHook = async ({ client, itemId }) => {
   if ((await getProjectSpaceRoot(client)) === null) return;
   const edges = await relationsStore.listAllRelationsForItem(client, itemId);
-  placeAtBodyEnd(
+  await placeAtBodyEnd(
     client,
     edges.map((edge) => (edge.itemA === itemId ? edge.itemB : edge.itemA)),
   );
@@ -180,7 +184,7 @@ export const projectSpaceProjectPurgePreLockHook: ItemPurgePreLockHook = async (
 export const projectSpaceTaskPurgePreLockHook: ItemPurgePreLockHook = async ({ client, itemId }) => {
   if ((await getProjectSpaceRoot(client)) === null) return;
   const taskTreeId = await getTaskTreeDefinitionId(client);
-  if (taskTreeId !== null) placeAtBodyEnd(client, await listTaskDescendantIds(client, taskTreeId, itemId));
+  if (taskTreeId !== null) await placeAtBodyEnd(client, await listTaskDescendantIds(client, taskTreeId, itemId));
 };
 
 function isPlaced(database: { system: boolean; ownerModuleId: string | null }): boolean {
