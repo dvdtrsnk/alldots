@@ -155,6 +155,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   place for (`table_name`, `parked_row`), kept for the way back. A create key names the item it made and the space the
   item is in now. An id of the space has no key, because it is a row of another tenant. Only `projectTransfer/` writes
   them, each through its own store.
+- `project_returned_pages` and `project_returned_values` are tenant tables of a personal tenant that say what returned
+  projects left at the owner's people and companies.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
@@ -356,10 +358,14 @@ the space. Members keep working until the move.
   takes away. The same commit makes the space `deleting` and writes `settling`. A space that holds content of a part
   the move cannot carry ends the return as `failed` with `project_not_shareable`, with the space unchanged.
 - **What comes back.** A copy of a person or a company folds into its original with what a member changed in it, told
-  by the values the copy was made with: an empty field is filled, and a value that differs is written to the original's
-  notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
+  by the values the copy was made with: an empty field is filled, and a value that differs is written to a returned page
+  under the original, named after the project, except a last contact, of which the later date holds. That page also gets
+  what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
   another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
+- **What a copy never takes along.** A copy made for another project gets no returned page or anything under it, and
+  none of the values a return filled into a field or companies it linked (`project_returned_values`). The project they
+  came from gets them again. A value the owner removes and enters anew is theirs and goes to every project.
 - **The space is left empty.** The purge of a space whose project went back first checks that only rows of its seed are
   left. When anything else is there it logs `project_space_not_empty` and purges nothing in that run: it moves those
   rows the same way for an `active` owner, and waits while the account is not active. The space of an owner whose

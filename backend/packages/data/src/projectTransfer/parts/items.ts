@@ -17,6 +17,7 @@ import { keepMovedCreateKeys } from "../movedCreateKeysStore.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { insertParkedRows, parkTakenRows, takePrivateNotes } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
+import { readWithheldValues, withoutWithheld } from "../returnedValuesStore.js";
 import { DATABASE_KEY_SQL, mapSystemIds, requireDatabaseId, type SystemSchema } from "../systemSchema.js";
 import { insertEdges, placeTasks, readEdgesOfCopies, takeEdges } from "./edges.js";
 import { insertInlineSchema, insertViews, readInlineSchema, takeInlineSchema, takeViews } from "./inlineDatabases.js";
@@ -27,6 +28,8 @@ import { insertValueLinks, takeValueLinks } from "./valueLinks.js";
 
 /** The names of a person's areas: never told to a space, and given back with the project. */
 const AREAS_KEY = "tags";
+
+const propertiesSchema = z.record(z.string(), z.unknown());
 
 export const itemsPart: TransferPart = {
   name: "items",
@@ -40,11 +43,11 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   const systemIds = mapSystemIds(set.schema, target);
   await assertItemsCross(client, set, target, systemIds);
 
-  const options = await readUsedOptions(client, set, target);
   const personalValues = await readPersonalValues(client, set, target);
   const trails = await stripTrails(half, set);
   await parkAreas(half, set);
   const copies = await readCopies(half, set);
+  const options = await readUsedOptions(client, set, target, copies);
   const ids = new Map([...systemIds, ...[...copies].map(([original, copy]) => [original, copy.id] as const)]);
   const personal = [...personalValues, ...(await takeKeptNotes(client, set, target, copies))];
 
@@ -170,7 +173,12 @@ export interface UsedOption {
 }
 
 /** The options of system selects that a moved or copied item has, but for the areas of a project. */
-async function readUsedOptions(client: PoolClient, set: ProjectSet, target: SystemSchema): Promise<UsedOption[]> {
+async function readUsedOptions(
+  client: PoolClient,
+  set: ProjectSet,
+  target: SystemSchema,
+  copies: ReadonlyMap<string, CopiedItem>,
+): Promise<UsedOption[]> {
   const { rows } = await client.query<{ database_key: string; property_key: string; key: string; option: string }>(
     `SELECT DISTINCT ON (${DATABASE_KEY_SQL}, p.key, option.value ->> 'key')
             ${DATABASE_KEY_SQL} AS database_key, p.key AS property_key, option.value ->> 'key' AS key, option.value::text AS option
@@ -178,15 +186,18 @@ async function readUsedOptions(client: PoolClient, set: ProjectSet, target: Syst
        JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id AND d.system
        JOIN properties p ON p.tenant_id = d.tenant_id AND p.database_id = d.id AND p.type IN ('select', 'multi_select')
        CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.config -> 'options', '[]')) option
+       -- A copy shows what it is made with, which is less than its original holds.
+       CROSS JOIN LATERAL (SELECT coalesce($5::jsonb -> i.id::text, i.properties) -> p.key AS value) crossing
       WHERE i.tenant_id = app_tenant_default() AND NOT (${DATABASE_KEY_SQL} = $3 AND p.key = $4)
         AND i.id = ANY($1::uuid[] || $2::uuid[])
-        AND (i.properties -> p.key = option.value -> 'key' OR i.properties -> p.key @> jsonb_build_array(option.value -> 'key'))`,
+        AND (crossing.value = option.value -> 'key' OR crossing.value @> jsonb_build_array(option.value -> 'key'))`,
     [
       set.itemIds,
       // The owner's own person takes no option along.
       [...set.personIds, ...set.companyIds, ...set.fileCopyIds].filter((id) => id !== set.selfPersonId),
       PROJECTS_MODULE_ID,
       AREAS_KEY,
+      JSON.stringify(Object.fromEntries([...copies].map(([id, copy]) => [id, JSON.parse(copy.properties)]))),
     ],
   );
   return rows.flatMap((row) => {
@@ -375,6 +386,7 @@ interface CopiedItem {
  * the name.
  */
 async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): Promise<Map<string, CopiedItem>> {
+  const originalIds = [...set.personIds, ...set.companyIds, ...set.fileCopyIds];
   const copies = new Map<string, CopiedItem>();
   for (const [kind, databaseKey, originals] of [
     ["person", PEOPLE_MODULE_ID, set.personIds],
@@ -387,13 +399,24 @@ async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): 
         ORDER BY id FOR UPDATE`,
       [originals, set.selfPersonId],
     );
+    // Read once the rows are locked, so it matches them.
+    const withheld = await readWithheldValues(client, set.rootItemId, originalIds);
+    const made = rows.map((row) => {
+      // Else the row's own text, whose numbers no parse rounds.
+      const left = withheld.get(row.id);
+      if (!left) return row;
+      return {
+        id: row.id,
+        properties: JSON.stringify(withoutWithheld(propertiesSchema.parse(JSON.parse(row.properties)), left)),
+      };
+    });
     const ids = await insertCopies(
       client,
       transfer.spaceTenantId,
       kind,
-      rows.map((row) => ({ id: row.id, base: row.properties })),
+      made.map((row) => ({ id: row.id, base: row.properties })),
     );
-    for (const row of rows) {
+    for (const row of made) {
       const id = ids.get(row.id);
       if (id !== undefined) copies.set(row.id, { id, databaseKey, properties: row.properties });
     }

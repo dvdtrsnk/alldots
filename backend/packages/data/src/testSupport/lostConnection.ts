@@ -123,3 +123,12 @@ export function stoppingAfterCommit(target: Pool, transactions: number): Pool {
     },
   });
 }
+
+/** `target` on which `work` runs after every statement, outside the caller's tenant, before the caller goes on. */
+export function afterEachStatement(target: Pool, work: (statement: string) => Promise<unknown>): Pool {
+  return interceptingQueries(target, () => async (statement, run) => {
+    const result = await run();
+    if (typeof statement === "string") await runDetachedAsSystem("test", () => work(statement));
+    return result;
+  });
+}

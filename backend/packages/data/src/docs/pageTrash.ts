@@ -12,6 +12,7 @@ import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemT
 import type { WriterIdentity, WriterKind } from "../chokePoint/writerKind.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { CreatedBy, ItemRow } from "../types.js";
+import { isReturnedPage } from "../projectTransfer/returnedPagesStore.js";
 import { assertParentNotShared } from "./detachedParent.js";
 import { mutateDocWithClient } from "./docPersistence.js";
 import { getDocByItemId } from "./docsStore.js";
@@ -118,9 +119,11 @@ export async function collectSubpageTree(client: PoolClient, rootItemId: string)
   return tree;
 }
 
+/** The document that holds the page's block; `null` for one without, as a page a sharing left. */
 async function parentPageDocId(client: PoolClient, page: ItemRow): Promise<string | null> {
   const parentItemId: unknown = page.properties.parentItemId;
   if (typeof parentItemId !== "string" || !UUID_RE.test(parentItemId)) return null;
+  if (await isReturnedPage(client, page.id)) return null;
   const doc = await getDocByItemId(client, parentItemId);
   return doc?.kind === "page" ? doc.id : null;
 }

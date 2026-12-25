@@ -8,6 +8,7 @@ import {
   asEditor,
   endShare,
   purgeDeletedTenants,
+  returnedPagesOf,
   rowCounts,
   shareWithEditor,
   spaceWorld,
@@ -153,7 +154,7 @@ describe("a project that comes back", () => {
     expect(rows).toHaveLength(1);
   });
 
-  it("leaves the originals of people and companies once and notes only what the editor changed", async () => {
+  it("leaves the originals of people and companies once, with what the editor changed on a returned page", async () => {
     const items = await itemsOf(owner.tenantId);
     const people = [...items.values()].filter((item) => item.database === "people" && !item.trashed);
     expect(people.map((item) => item.properties.name).sort()).toEqual([
@@ -170,13 +171,18 @@ describe("a project that comes back", () => {
       // The later of the two dates holds.
       lastContact: "2027-01-01",
     });
-    const page = JSON.stringify(
-      await runInTenant(owner.tenantId, () =>
-        withTransaction(pool, (client) => readPageMarkdown(client, project.contacts.person)),
-      ),
-    );
+    const [returned, ...others] = await returnedPagesOf(adminPool, owner.tenantId, project.contacts.person);
+    expect(others).toEqual([]);
+    const markdown = async (itemId: string) =>
+      JSON.stringify(
+        await runInTenant(owner.tenantId, () => withTransaction(pool, (client) => readPageMarkdown(client, itemId))),
+      );
+    const page = await markdown(returned ?? "");
     for (const noted of ["+420 999 999 999", "1960-05-06", "friend"]) expect(page).toContain(noted);
     for (const unsaid of ["petra@green.example", "petra@new.example", "2027-01-01"]) expect(page).not.toContain(unsaid);
+    for (const noted of ["+420 999 999 999", "1960-05-06"]) {
+      expect(await markdown(project.contacts.person)).not.toContain(noted);
+    }
   });
 
   it("lets mail find the person the editor made by the address", async () => {
