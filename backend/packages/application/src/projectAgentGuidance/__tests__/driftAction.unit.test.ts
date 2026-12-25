@@ -619,7 +619,7 @@ describe("createAgentGuidanceDriftAction (issue #85)", () => {
     expect(notifications.created).toHaveLength(0);
   });
 
-  it("fails cleanly with no writes when guidance disappears before the write transaction", async () => {
+  it("ends with no writes when guidance disappears before the write transaction", async () => {
     const guidance = fakeGuidance(baseGuidanceRow());
     const findings = fakeFindings();
     const notifications = fakeNotifications();
@@ -643,7 +643,7 @@ describe("createAgentGuidanceDriftAction (issue #85)", () => {
       clock: () => new Date("2026-02-01T00:00:00.000Z"),
     });
 
-    await expect(action({ projectItemId: "project-1" })).rejects.toBeInstanceOf(GuidanceMissingError);
+    await expect(action({ projectItemId: "project-1" })).resolves.toBeUndefined();
     expect(findings.rows.size).toBe(0);
     expect(notifications.created).toHaveLength(0);
   });

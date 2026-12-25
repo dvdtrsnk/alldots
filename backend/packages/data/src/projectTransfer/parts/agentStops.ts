@@ -5,6 +5,8 @@ import { finishAgentRun } from "../../agentRuns/agentRunsStore.js";
 import { publishApprovalRequestChange } from "../../mcp/approvalRequestRealtime.js";
 import { terminalizeApprovalRequestAsConflict } from "../../mcp/approvalRequestsStore.js";
 import { resolveNotificationsBySource } from "../../notifications/notificationsStore.js";
+import { requireAffectedRows } from "../../db/pool.js";
+import { logger } from "../logger.js";
 
 /** The runs a move stops: those of the named projects and those of the named heartbeats. */
 export interface MovedRuns {
@@ -40,10 +42,13 @@ export async function closeApprovals(client: PoolClient, runs: MovedRuns): Promi
   );
   for (const approval of rows) {
     if (approval.status === "pending") {
-      await client.query(
-        `UPDATE approval_requests SET status = 'rejected', decided_at = now(), execution_result_jsonb = $2::jsonb
+      requireAffectedRows(
+        await client.query(
+          `UPDATE approval_requests SET status = 'rejected', decided_at = now(), execution_result_jsonb = $2::jsonb
           WHERE id = $1 AND status = 'pending'`,
-        [approval.id, JSON.stringify({ error: { code: "version_conflict", details: PROJECT_MOVED } })],
+          [approval.id, JSON.stringify({ error: { code: "version_conflict", details: PROJECT_MOVED } })],
+        ),
+        "closed approval",
       );
     } else {
       await terminalizeApprovalRequestAsConflict(client, approval.id, PROJECT_MOVED);
@@ -59,7 +64,7 @@ export async function closeApprovals(client: PoolClient, runs: MovedRuns): Promi
  * cancelled, so no attempt follows it.
  */
 export async function takeDueTimes(client: PoolClient, heartbeatIds: readonly string[]): Promise<Map<string, string>> {
-  const { rows } = await client.query<{ heartbeat_id: string; scheduled_for: Date }>(
+  const { rows, rowCount: freed } = await client.query<{ heartbeat_id: string; scheduled_for: Date }>(
     `DELETE FROM heartbeat_occurrences o
       WHERE o.tenant_id = app_tenant_default() AND o.heartbeat_id = ANY($1::uuid[])
         AND o.status IN ('queued', 'running')
@@ -67,11 +72,12 @@ export async function takeDueTimes(client: PoolClient, heartbeatIds: readonly st
       RETURNING o.heartbeat_id, o.scheduled_for`,
     [heartbeatIds],
   );
-  await client.query(
+  const { rowCount: cancelled } = await client.query(
     `UPDATE heartbeat_occurrences SET status = 'cancelled'
       WHERE tenant_id = app_tenant_default() AND heartbeat_id = ANY($1::uuid[]) AND status IN ('queued', 'running')`,
     [heartbeatIds],
   );
+  logger.info({ step: "occurrences", freed, cancelled }, "project_transfer_agent");
   const due = new Map<string, string>();
   for (const row of rows) {
     const at = row.scheduled_for.toISOString();

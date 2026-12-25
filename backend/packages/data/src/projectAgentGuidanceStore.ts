@@ -84,11 +84,15 @@ export const projectAgentGuidanceStore: ProjectAgentGuidanceStore<PoolClient> = 
 export interface GuidanceProposal {
   markdown: string;
   version: string;
-  byName: string;
+  byName: string | null;
 }
 
 export async function loadGuidanceProposal(tx: PoolClient, projectItemId: string): Promise<GuidanceProposal | null> {
-  const { rows } = await tx.query<{ proposed_markdown: string; proposed_version: Date; proposed_by_name: string }>(
+  const { rows } = await tx.query<{
+    proposed_markdown: string;
+    proposed_version: Date;
+    proposed_by_name: string | null;
+  }>(
     `SELECT proposed_markdown, proposed_version, proposed_by_name
      FROM project_agent_guidance WHERE project_item_id = $1 AND proposed_markdown IS NOT NULL`,
     [projectItemId],
@@ -99,14 +103,16 @@ export async function loadGuidanceProposal(tx: PoolClient, projectItemId: string
     : null;
 }
 
-/** Ends the proposed text of a row the caller holds locked; a row without one is left as it is. */
-export async function clearGuidanceProposal(tx: PoolClient, projectItemId: string): Promise<void> {
-  await tx.query(
+/**
+ * Ends the proposed text of a row the caller holds locked and says whether it had one. The caller announces the change.
+ */
+export async function clearGuidanceProposal(tx: PoolClient, projectItemId: string): Promise<boolean> {
+  const { rowCount } = await tx.query(
     `UPDATE project_agent_guidance SET proposed_markdown = NULL, proposed_version = NULL, proposed_by_name = NULL
      WHERE project_item_id = $1 AND proposed_markdown IS NOT NULL`,
     [projectItemId],
   );
-  publishProjectAgentInvalidation(tx, projectItemId);
+  return (rowCount ?? 0) > 0;
 }
 
 /**

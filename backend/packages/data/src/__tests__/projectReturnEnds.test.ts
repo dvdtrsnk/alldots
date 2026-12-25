@@ -358,7 +358,6 @@ describe("a return that leaves content no part can bring back", () => {
   const contents: [string, (space: SpaceWorld) => Promise<unknown>][] = [
     ["an event", (space) => addTo(space, "events", { date: "2027-02-01" })],
     ["a transcript", (space) => addTo(space, "transcripts")],
-    ["an agent's server", (space) => addTo(space, "mcpServers")],
   ];
   const addTo = (space: SpaceWorld, moduleId: string, properties: Record<string, unknown> = {}): Promise<unknown> =>
     space.cp.createItem({ databaseId: space.databaseId(moduleId), properties: { name: "Held", ...properties } });

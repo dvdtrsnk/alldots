@@ -16,6 +16,7 @@ import { pointNotificationsToSpace, resolveDriftNotifications } from "./agentNot
 import { closeApprovals, closeRuns, listWorkingRuns, takeDueTimes } from "./agentStops.js";
 import type { ColumnClass, PartInsert, TransferPart } from "./part.js";
 import { replaceIds } from "./viewConfigTransfer.js";
+import { requireAffectedRows } from "../../db/pool.js";
 
 const HISTORY = "names the item for the owner's history";
 
@@ -316,9 +317,12 @@ async function takeGuidance(
     ]);
     await projectAgentGuidanceVersionStore.lock(client, row.project_item_id);
     const version = await projectAgentGuidanceVersionStore.next(client, row.project_item_id, row.updated_at);
-    await client.query(
-      "DELETE FROM project_agent_guidance WHERE tenant_id = app_tenant_default() AND project_item_id = $1",
-      [row.project_item_id],
+    requireAffectedRows(
+      await client.query(
+        "DELETE FROM project_agent_guidance WHERE tenant_id = app_tenant_default() AND project_item_id = $1",
+        [row.project_item_id],
+      ),
+      "moved instructions",
     );
     if (row.markdown !== "") moved.push({ ...row, updated_at: version });
   }
@@ -347,10 +351,13 @@ async function takeHeartbeats(
       last_error: null,
       carried_outcome: null,
     };
-    await client.query(
-      `UPDATE project_heartbeats SET transferred_to = $2, enabled = false, next_fire_at = NULL
+    requireAffectedRows(
+      await client.query(
+        `UPDATE project_heartbeats SET transferred_to = $2, enabled = false, next_fire_at = NULL
         WHERE tenant_id = app_tenant_default() AND id = $1`,
-      [original.id, copy.id],
+        [original.id, copy.id],
+      ),
+      "original heartbeat",
     );
     await insertParkedRows(client, transfer.spaceTenantId, "project_heartbeats", [
       {

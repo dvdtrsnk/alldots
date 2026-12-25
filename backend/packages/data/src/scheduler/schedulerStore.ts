@@ -494,13 +494,18 @@ export async function updateHeartbeatRule(
       ? await computeNextFireAtNow(client, rule, moduleRuleKinds)
       : null;
 
-  const { rows } = await client.query<HeartbeatDbRow>(
+  const updated = await client.query<HeartbeatDbRow>(
     `UPDATE project_heartbeats
-        SET rule = $2::jsonb, next_fire_at = $3, updated_by = $4, review_required = false
+        SET rule = $2::jsonb, next_fire_at = $3,
+            updated_by = CASE WHEN $4::uuid = $5::uuid AND updated_by IS DISTINCT FROM $5::uuid THEN updated_by ELSE $4::uuid END
       WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, JSON.stringify(rule), nextFireAt, currentActingUserId()],
+    [id, JSON.stringify(rule), nextFireAt, currentActingUserId(), await getTenantOwnerUserId(client)],
   );
-  return announceUserHeartbeatChange(client, mapRow(requireSingleRow(rows, "project_heartbeats row"), moduleRuleKinds));
+  requireAffectedRows(updated, "heartbeat rule");
+  return announceUserHeartbeatChange(
+    client,
+    mapRow(requireSingleRow(updated.rows, "project_heartbeats row"), moduleRuleKinds),
+  );
 }
 
 export const HEARTBEAT_NAME_MAX_LENGTH = 200;
@@ -569,12 +574,14 @@ export async function setHeartbeatEnabled(
 ): Promise<HeartbeatRow> {
   if (!enabled) {
     // Disabling must not depend on the rule parsing: a heartbeat of a deactivated module must be disable-able.
-    const { rows } = await client.query<HeartbeatDbRow>(
-      `UPDATE project_heartbeats SET enabled = false, next_fire_at = NULL, updated_by = $2, review_required = false
+    const { rows, rowCount } = await client.query<HeartbeatDbRow>(
+      `UPDATE project_heartbeats
+          SET enabled = false, next_fire_at = NULL,
+              updated_by = CASE WHEN $2::uuid = $3::uuid AND updated_by IS DISTINCT FROM $3::uuid THEN updated_by ELSE $2::uuid END
         WHERE id = $1 RETURNING ${COLUMNS}`,
-      [id, currentActingUserId()],
+      [id, currentActingUserId(), await getTenantOwnerUserId(client)],
     );
-    if (!rows[0]) throw new NotFoundError(`Heartbeat ${id} not found`);
+    if (!rowCount || !rows[0]) throw new NotFoundError(`Heartbeat ${id} not found`);
     return announceUserHeartbeatChange(client, mapRow(rows[0], moduleRuleKinds, { tolerateUnknownRuleKind: true }));
   }
 
@@ -584,12 +591,19 @@ export async function setHeartbeatEnabled(
     ? await computeNextFireAtNow(client, heartbeat.rule, moduleRuleKinds)
     : null;
 
-  const { rows } = await client.query<HeartbeatDbRow>(
-    `UPDATE project_heartbeats SET enabled = true, next_fire_at = $2, updated_by = $3, review_required = false
+  const updated = await client.query<HeartbeatDbRow>(
+    `UPDATE project_heartbeats
+        SET enabled = true, next_fire_at = $2, review_required = false,
+            updated_by = CASE WHEN $3::uuid = $4::uuid AND updated_by IS DISTINCT FROM $4::uuid AND NOT review_required
+                              THEN updated_by ELSE $3::uuid END
       WHERE id = $1 RETURNING ${COLUMNS}`,
-    [id, nextFireAt, currentActingUserId()],
+    [id, nextFireAt, currentActingUserId(), await getTenantOwnerUserId(client)],
   );
-  return announceUserHeartbeatChange(client, mapRow(requireSingleRow(rows, "project_heartbeats row"), moduleRuleKinds));
+  requireAffectedRows(updated, "heartbeat enabled");
+  return announceUserHeartbeatChange(
+    client,
+    mapRow(requireSingleRow(updated.rows, "project_heartbeats row"), moduleRuleKinds),
+  );
 }
 
 /** Called in the same transaction as the `timezone` settings write. */

@@ -33,7 +33,7 @@ export const projectAgentGuidanceVersionStore = {
 
   async record(tx: PoolClient, projectItemId: string, version: Date): Promise<void> {
     const result = await tx.query(
-      `UPDATE project_agent_guidance_versions SET last_version = $2
+      `UPDATE project_agent_guidance_versions SET last_version = $2, cleared_by = NULL
        WHERE tenant_id = app_tenant_default() AND project_item_id = $1`,
       [projectItemId, version],
     );

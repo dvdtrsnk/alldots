@@ -4,6 +4,7 @@ import type { Pool } from "pg";
 import { Ajv } from "ajv";
 import {
   createRuntimeRolePool,
+  createTestProjectItem,
   createTestTenant,
   getOrCreateTickThread,
   getTenantZeroId,
@@ -75,7 +76,7 @@ async function createGrantedTool(connectionConfig: McpConnectionConfig, tool: Co
     toolSchema: tool.inputSchema,
     description: tool.description ?? null,
   });
-  const projectItemId = randomUUID();
+  const projectItemId = await createTestProjectItem(pool);
   await withTransaction(pool, (client) =>
     setProjectMcpGrantForAgentPage(client, { projectItemId, mcpToolRegistrationId: registration.id, granted: true }),
   );
@@ -560,7 +561,7 @@ describe("MCP invoke adapter (issue #128)", () => {
             toolSchema: SEARCH_TOOL.inputSchema,
             description: SEARCH_TOOL.description ?? null,
           });
-          const projectItemId = randomUUID();
+          const projectItemId = await createTestProjectItem(runtimePool);
           await withTransaction(runtimePool, (client) =>
             setProjectMcpGrantForAgentPage(client, {
               projectItemId,

@@ -269,7 +269,7 @@ empties the write registries.
   and the purge sweep.
   Creating a database runs no DDL; deleting one (`deleteDatabaseWithItems`) deletes its remaining items
   and then the row, in the caller's transaction.
-- The keys of rows that leave with a project and come back lead with `tenant_id`, so a row another tenant keeps under
+- The keys under which both tenants of a project's move keep rows lead with `tenant_id`, so a row another tenant keeps under
   the same ids and row-level security hides never blocks the move: the primary keys of `project_agent_guidance` and
   `project_mcp_grants`, and the unique keys of a project's drift heartbeat and of `agent_guidance_drift_findings`.
 - A `file` or `image` value and the preparation of a transcription in `computed` name blobs of the item's own tenant.

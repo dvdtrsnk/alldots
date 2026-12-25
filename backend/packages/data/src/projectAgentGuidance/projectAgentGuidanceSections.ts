@@ -23,6 +23,7 @@ import { guidanceDriftHeartbeatStore } from "../guidanceDrift/guidanceDriftHeart
 import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { holdLiveProject } from "../projects/projectHold.js";
 import { resolveGuidanceDriftProblem } from "../semp/guidanceProblemWriter.js";
+import { publishProjectAgentInvalidation } from "../projectAgent/projectAgentInvalidation.js";
 
 const empty = (): ProjectAgentGuidanceSections => ({
   purpose: "",
@@ -178,6 +179,8 @@ export async function decideGuidanceProposal(
   } else if (!existing.markdown) {
     // A row that held only the proposed text goes with it.
     await projectAgentGuidanceStore.delete(tx, input.projectItemId);
+  } else {
+    publishProjectAgentInvalidation(tx, input.projectItemId);
   }
   return loadGuidanceSections(tx, input.projectItemId);
 }

@@ -1,6 +1,8 @@
 // The part `agent` on the way back. Nothing another person wrote or changed last runs before the owner confirmed it: such
 // instructions are only proposed, such a heartbeat comes back switched off and marked for review, and no grant of a tool
 // returns to a project where either waits.
+import { getAgentRunReplyOutcome } from "../../agentRuns/agentRunDetail.js";
+import { deriveRunDisplayStatus } from "../../agentRuns/agentRunDisplayStatus.js";
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import {
@@ -17,6 +19,8 @@ import { isAsMade, mapIds } from "./agent.js";
 import { insertHeartbeats, lockHeartbeats, type MovedHeartbeat } from "./agentHeartbeats.js";
 import { bringNotifications, readSpaceNotifications, resolveDriftNotifications } from "./agentNotifications.js";
 import { closeApprovals, closeRuns, listWorkingRuns, takeDueTimes } from "./agentStops.js";
+import { requireAffectedRows } from "../../db/pool.js";
+import { logger } from "../logger.js";
 
 interface SpaceGuidance {
   project_item_id: string;
@@ -88,9 +92,14 @@ async function readLastOutcomes(
   for (const last of await listLastFinishedOccurrenceRuns(client, heartbeatIds)) {
     const run = await getAgentRun(client, last.runId);
     if (!run) throw new Error("The run of the latest occurrence of a heartbeat is missing");
+    const replyOutcome = run.status === "done" ? await getAgentRunReplyOutcome(client, run) : null;
     outcomes.set(last.heartbeatId, {
       at: last.scheduledFor,
-      status: run.status === "error" ? "failed" : "ok",
+      status:
+        deriveRunDisplayStatus({ status: run.status, replyOutcome: replyOutcome?.outcome ?? null }, { pending: 0 }) ===
+        "error"
+          ? "failed"
+          : "ok",
       errorCode: run.errorCode,
     });
   }
@@ -118,11 +127,12 @@ export async function bringAgent(
   await settleDriftHeartbeats(client, returned.itemIds);
   await bringGrants(client, returned, unrestored);
   if (returned.trashAfter) {
-    await client.query(
+    const { rowCount: switchedOff } = await client.query(
       `UPDATE project_heartbeats SET enabled = false, next_fire_at = NULL
         WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,
       [returned.itemIds],
     );
+    logger.info({ step: "trashedHeartbeats", switchedOff }, "project_transfer_agent");
   }
   await finishHandoffs(client, returned.spaceTenantId, agent.handoffRuns);
   await resolveDriftNotifications(client, returned.itemIds);
@@ -199,18 +209,21 @@ async function bringHeartbeats(client: PoolClient, agent: SpaceAgent, returned: 
     const before = parked.get(heartbeat.id);
     const originalId = originals.get(heartbeat.id);
     if (before && originalId !== undefined && isAsMade(heartbeat, before.made)) {
-      await client.query(
-        `UPDATE project_heartbeats
+      requireAffectedRows(
+        await client.query(
+          `UPDATE project_heartbeats
             SET transferred_to = NULL, enabled = $2, next_fire_at = $3, last_fired_at = coalesce($4, last_fired_at),
                 carried_outcome = coalesce($5::jsonb, carried_outcome)
           WHERE tenant_id = app_tenant_default() AND id = $1`,
-        [
-          originalId,
-          before.enabled,
-          before.enabled ? heartbeat.next_fire_at : null,
-          heartbeat.last_fired_at,
-          heartbeat.carried_outcome,
-        ],
+          [
+            originalId,
+            before.enabled,
+            before.enabled ? heartbeat.next_fire_at : null,
+            heartbeat.last_fired_at,
+            heartbeat.carried_outcome,
+          ],
+        ),
+        "returned heartbeat as made",
       );
       continue;
     }
@@ -229,34 +242,38 @@ async function bringHeartbeats(client: PoolClient, agent: SpaceAgent, returned: 
       added.push({ ...values, id: randomUUID(), transferred_to: null });
       continue;
     }
-    await client.query(
-      `UPDATE project_heartbeats
+    requireAffectedRows(
+      await client.query(
+        `UPDATE project_heartbeats
           SET transferred_to = NULL, name = $2, rule = $3::jsonb, action_config = $4::jsonb, enabled = $5,
               review_required = $6, next_fire_at = $7, updated_by = $8,
               last_fired_at = coalesce($9, last_fired_at), carried_outcome = coalesce($10::jsonb, carried_outcome)
         WHERE tenant_id = app_tenant_default() AND id = $1`,
-      [
-        originalId,
-        values.name,
-        values.rule,
-        values.action_config,
-        values.enabled,
-        values.review_required,
-        values.next_fire_at,
-        values.updated_by,
-        values.last_fired_at,
-        values.carried_outcome,
-      ],
+        [
+          originalId,
+          values.name,
+          values.rule,
+          values.action_config,
+          values.enabled,
+          values.review_required,
+          values.next_fire_at,
+          values.updated_by,
+          values.last_fired_at,
+          values.carried_outcome,
+        ],
+      ),
+      "returned changed heartbeat",
     );
   }
   await insertHeartbeats(client, added);
-  await client.query(
+  const { rowCount: unmatched } = await client.query(
     `UPDATE project_heartbeats
         SET transferred_to = NULL, enabled = false, next_fire_at = NULL,
             review_required = action_id <> $2
       WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[]) AND transferred_to IS NOT NULL`,
     [returned.itemIds, AGENT_GUIDANCE_DRIFT_ACTION_ID],
   );
+  logger.info({ step: "originalsWithoutCopy", unmatched }, "project_transfer_agent");
 }
 
 /** The drift heartbeat follows the active instructions of its project. */

@@ -12,17 +12,19 @@ import { setProjectMcpGrantForAgentPage } from "../mcp/mcpAgentPageGrants.js";
 import { resolveGrantedMcpTool } from "../mcp/mcpToolInvocation.js";
 import { upsertMcpToolRegistration } from "../mcp/mcpToolRegistrationsStore.js";
 import { insertSpaceHandoff } from "../semp/sempSpaceHandoffsStore.js";
-import {
-  decideGuidanceProposal,
-  loadGuidanceSections,
-  saveGuidanceSections,
-} from "../projectAgentGuidance/projectAgentGuidanceSections.js";
+import { createProjectAgentGuidanceSaveRouteHandler } from "../projectAgentGuidance/projectAgentGuidanceRouteHandlers.js";
+import { getProjectAgentSummary } from "../mcp/projectAgentSummary.js";
+import { createProjectHeartbeatsRouteHandler } from "../scheduler/projectHeartbeatsRoute.js";
+import { loadGuidanceSections, saveGuidanceSections } from "../projectAgentGuidance/projectAgentGuidanceSections.js";
 import {
   createHeartbeat,
   getFireableHeartbeat,
   getHeartbeatForProject,
   listHeartbeatsByProject,
+  setHeartbeatEnabled,
   sweepDueHeartbeats,
+  updateHeartbeatName,
+  updateHeartbeatRule,
   updateHeartbeatTask,
 } from "../scheduler/schedulerStore.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
@@ -265,13 +267,17 @@ describe("a project with an agent that is shared", () => {
   it("points an unread notification to the space and resolves what was waiting", async () => {
     const rows = await rowsOf(
       owner.tenantId,
-      `SELECT source_table, resolved_at IS NOT NULL AS resolved, payload ->> 'spaceId' AS space
+      `SELECT source_table, resolved_at IS NOT NULL AS resolved, link_href
          FROM notifications WHERE tenant_id = $1 AND source_id IN ($2, $3) ORDER BY source_table`,
       [history.runId, history.approvalId],
     );
     expect(rows).toEqual([
-      { source_table: "agent_runs", resolved: false, space: shared.spaceId },
-      { source_table: "approval_requests", resolved: true, space: null },
+      {
+        source_table: "agent_runs",
+        resolved: false,
+        link_href: `/projects/${projectId}?space=${shared.spaceId}`,
+      },
+      { source_table: "approval_requests", resolved: true, link_href: `?page=task&id=${projectId}` },
     ]);
   });
 });
@@ -348,6 +354,29 @@ describe("instructions emptied in the space", () => {
   });
 });
 
+describe("instructions emptied, written again and then emptied by an editor", () => {
+  it("leaves the owner's instructions", async () => {
+    const { id } = await newAgentProject();
+    const save = async (client: PoolClient, actorUserId: string, purpose: string) => {
+      const current = await loadGuidanceSections(client, id);
+      await saveGuidanceSections(client, {
+        actorUserId,
+        projectItemId: id,
+        sections: sections(purpose),
+        expectedUpdatedAt: current.updatedAt,
+      });
+    };
+    await asOwner(pool, owner, (client) => save(client, owner.userId, ""));
+    await asOwner(pool, owner, (client) => save(client, owner.userId, OWNER_INSTRUCTIONS));
+    const shared = await share(id);
+    await inSpace(shared, (client) => save(client, editor.userId, ""));
+    await comeBack(id);
+    expect(await guidanceOf(owner.tenantId, id)).toEqual([
+      { markdown: expect.stringContaining(OWNER_INSTRUCTIONS), proposed_markdown: null },
+    ]);
+  });
+});
+
 describe("what another person changed in the space", () => {
   async function changedByEditor(): Promise<{ id: string; setup: AgentSetup }> {
     const project = await newAgentProject();
@@ -377,8 +406,15 @@ describe("what another person changed in the space", () => {
 
   const open = (projectId: string) => asOwner(pool, owner, (client) => loadGuidanceSections(client, projectId));
   const decide = (projectId: string, decision: "accept" | "discard") =>
-    asOwner(pool, owner, (client) =>
-      decideGuidanceProposal(client, { actorUserId: owner.userId, projectItemId: projectId, decision }),
+    runInTenant(
+      owner.tenantId,
+      () =>
+        createProjectAgentGuidanceSaveRouteHandler(pool)({
+          params: { id: projectId },
+          body: { proposed: decision },
+          identity: { user: { id: owner.userId } },
+        }),
+      owner.userId,
     );
 
   let id: string;
@@ -418,10 +454,62 @@ describe("what another person changed in the space", () => {
       text: expect.stringContaining(THEIRS),
       savedByName: expect.any(String),
     });
-    await decide(id, "accept");
+    expect(await decide(id, "accept")).toMatchObject({ status: 200 });
     const after = await open(id);
     expect(after.sections.purpose).toBe(THEIRS);
     expect(after.proposed).toBeNull();
+  });
+
+  it("answers a decision with nothing proposed with the current instructions", async () => {
+    expect(await decide(id, "discard")).toMatchObject({
+      status: 409,
+      body: { error: { code: "version_conflict", details: { current: { proposed: null } } } },
+    });
+  });
+
+  it.each([
+    ["renamed", (client: PoolClient, heartbeatId: string) => updateHeartbeatName(client, heartbeatId, "Mine")],
+    [
+      "rescheduled",
+      (client: PoolClient, heartbeatId: string) =>
+        updateHeartbeatRule(client, heartbeatId, { kind: "dailyTime", at: "09:00" }),
+    ],
+    ["switched off", (client: PoolClient, heartbeatId: string) => setHeartbeatEnabled(client, heartbeatId, false)],
+  ])("keeps waiting once the owner %s it", async (_name, change) => {
+    const project = await changedByEditor();
+    await asOwner(pool, owner, (client) => change(client, project.setup.dailyId));
+    const daily = (await heartbeatsOf(owner.tenantId, project.id)).find((row) => row.id === project.setup.dailyId);
+    expect(daily).toMatchObject({ enabled: false, review_required: true });
+    await share(project.id);
+    await comeBack(project.id);
+    const again = (await heartbeatsOf(owner.tenantId, project.id)).find((row) => row.id === project.setup.dailyId);
+    expect(again).toMatchObject({ enabled: false, review_required: true });
+  });
+
+  it("runs again once the owner switches it on", async () => {
+    const project = await changedByEditor();
+    await asOwner(pool, owner, (client) => setHeartbeatEnabled(client, project.setup.dailyId, true));
+    expect(await asOwner(pool, owner, (client) => getFireableHeartbeat(client, project.setup.dailyId))).not.toBeNull();
+  });
+
+  it("still waits when the owner only switched off and on what an editor rewrote", async () => {
+    const { id: projectId, setup: agent } = await newAgentProject();
+    const shared = await share(projectId);
+    const daily = (await heartbeatsOf(shared.spaceId, projectId)).find((row) => row.name === "Daily");
+    await inSpace(shared, (client) => updateHeartbeatTask(client, daily?.id ?? "", THEIRS));
+    await runInTenant(
+      shared.spaceId,
+      () => withTransaction(pool, (client) => setHeartbeatEnabled(client, daily?.id ?? "", false)),
+      owner.userId,
+    );
+    await runInTenant(
+      shared.spaceId,
+      () => withTransaction(pool, (client) => setHeartbeatEnabled(client, daily?.id ?? "", true)),
+      owner.userId,
+    );
+    await comeBack(projectId);
+    const back = (await heartbeatsOf(owner.tenantId, projectId)).find((row) => row.id === agent.dailyId);
+    expect(back).toMatchObject({ enabled: false, review_required: true });
   });
 
   it("can be discarded, and leaves the owner's instructions", async () => {
@@ -569,12 +657,99 @@ describe("what the space did before the sharing ended", () => {
       });
       await finishAgentRun(client, run.id, "error", "internal");
     });
+    await finishWithIncompleteReply(id, "Watching");
     await adminPool.query(
       `INSERT INTO notifications (tenant_id, user_id, kind, title, link_href, source_table, source_id, transition_instance)
        VALUES ($1, $2, 'automation_error', 'Failed', $3, 'items', $4, 'once')`,
-      [shared.spaceId, owner.userId, `/projects/${id}`, id],
+      [shared.spaceId, owner.userId, `/projects/${id}?space=${shared.spaceId}`, id],
     );
     await comeBack(id);
+  });
+
+  /** A run that ended `done` with a reply whose tool call failed, which reads as a failure. */
+  async function finishWithIncompleteReply(projectId: string, name: string): Promise<void> {
+    const heartbeat = (await heartbeatsOf(shared.spaceId, projectId)).find((row) => row.name === name);
+    const [threadId, occurrenceId] = [randomUUID(), randomUUID()];
+    await adminPool.query("INSERT INTO semp_threads (id, tenant_id, kind, heartbeat_id) VALUES ($1, $2, 'tick', $3)", [
+      threadId,
+      shared.spaceId,
+      heartbeat?.id,
+    ]);
+    await adminPool.query(
+      `INSERT INTO heartbeat_occurrences (id, tenant_id, heartbeat_id, scheduled_for, rule_snapshot, status)
+       VALUES ($1, $2, $3, now(), '{"kind":"dailyTime","at":"07:00"}', 'running')`,
+      [occurrenceId, shared.spaceId, heartbeat?.id],
+    );
+    const runId = await inSpace(shared, async (client) => {
+      const run = await createAgentRun(client, {
+        projectItemId: projectId,
+        heartbeatId: heartbeat?.id,
+        heartbeatOccurrenceId: occurrenceId,
+        threadId,
+        triggeredBy: "heartbeat",
+        task: "report",
+      });
+      await finishAgentRun(client, run.id, "done", "Done");
+      return run.id;
+    });
+    const step = {
+      kind: "tool",
+      toolName: "forecast",
+      label: { key: "tool", params: {} },
+      detail: { key: "tool", params: {} },
+      status: "error",
+      startedAt: new Date().toISOString(),
+      durationMs: 1,
+    };
+    await adminPool.query(
+      `INSERT INTO semp_messages (tenant_id, thread_id, role, agent_run_id, status, steps)
+       VALUES ($1, $2, 'assistant', $3, 'done', $4)`,
+      [shared.spaceId, threadId, runId, JSON.stringify([step])],
+    );
+  }
+
+  const listedOutcomes = async (projectId: string) => {
+    const route = createProjectHeartbeatsRouteHandler(pool);
+    const response = await runInTenant(
+      owner.tenantId,
+      () => route({ params: { id: projectId }, identity: { user: { locale: "en" } } }),
+      owner.userId,
+    );
+    return response.body;
+  };
+
+  it("is listed and counted as failing until a run of the owner supersedes it", async () => {
+    expect(await listedOutcomes(id)).toMatchObject({
+      rows: expect.arrayContaining([
+        expect.objectContaining({ name: "Daily", lastOccurrence: expect.objectContaining({ status: "failed" }) }),
+        expect.objectContaining({ name: "Watching", lastOccurrence: expect.objectContaining({ status: "failed" }) }),
+      ]),
+    });
+    const failing = async () =>
+      (await asOwner(pool, owner, (client) => getProjectAgentSummary(client, id))).attention.failingHeartbeats;
+    expect(await failing()).toBe(2);
+    const occurrenceId = randomUUID();
+    await adminPool.query(
+      `INSERT INTO heartbeat_occurrences (id, tenant_id, heartbeat_id, scheduled_for, rule_snapshot, status)
+       VALUES ($1, $2, $3, now() + interval '1 minute', '{"kind":"dailyTime","at":"07:00"}', 'running')`,
+      [occurrenceId, owner.tenantId, setup.dailyId],
+    );
+    await asOwner(pool, owner, async (client) => {
+      const run = await createAgentRun(client, {
+        projectItemId: id,
+        heartbeatId: setup.dailyId,
+        heartbeatOccurrenceId: occurrenceId,
+        triggeredBy: "heartbeat",
+        task: "report",
+      });
+      await finishAgentRun(client, run.id, "done", "Done");
+    });
+    expect(await listedOutcomes(id)).toMatchObject({
+      rows: expect.arrayContaining([
+        expect.objectContaining({ name: "Daily", lastOccurrence: expect.objectContaining({ status: "ok" }) }),
+      ]),
+    });
+    expect(await failing()).toBe(1);
   });
 
   it("goes along as the last outcome of its heartbeat", async () => {
@@ -601,11 +776,11 @@ describe("what the space did before the sharing ended", () => {
   it("brings the owner's unread notification along, naming no space", async () => {
     const rows = await rowsOf(
       owner.tenantId,
-      `SELECT link_href, payload ->> 'spaceId' AS space FROM notifications
+      `SELECT link_href FROM notifications
         WHERE tenant_id = $1 AND source_table = 'items' AND source_id = $2`,
       [id],
     );
-    expect(rows).toEqual([{ link_href: `/projects/${id}`, space: null }]);
+    expect(rows).toEqual([{ link_href: `/projects/${id}` }]);
   });
 
   it("finishes the hand-off of the chat to the space", async () => {

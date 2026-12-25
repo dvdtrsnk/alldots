@@ -3,6 +3,7 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { resolveNotificationsBySource } from "../../notifications/notificationsStore.js";
+import { logger } from "../logger.js";
 
 /** An unread notification `n` of user `$1` whose link names one of the items `$2`. */
 const OPENS_ITEM_SQL = `n.tenant_id = app_tenant_default() AND n.user_id = $1 AND n.read_at IS NULL
@@ -27,7 +28,9 @@ export async function pointNotificationsToSpace(
   input: { ownerUserId: string; itemIds: readonly string[]; spaceTenantId: string },
 ): Promise<void> {
   await client.query(
-    `UPDATE notifications n SET payload = n.payload || jsonb_build_object('spaceId', $3::text) WHERE ${OPENS_ITEM_SQL}`,
+    `UPDATE notifications n
+        SET link_href = n.link_href || CASE WHEN strpos(n.link_href, '?') > 0 THEN '&' ELSE '?' END || 'space=' || $3::text
+      WHERE ${OPENS_ITEM_SQL}`,
     [input.ownerUserId, input.itemIds, input.spaceTenantId],
   );
 }
@@ -67,15 +70,15 @@ export async function bringNotifications(
   spaceTenantId: string,
   spaceRows: readonly string[],
 ): Promise<void> {
-  await client.query(
-    `UPDATE notifications SET payload = payload - 'spaceId'
-      WHERE tenant_id = app_tenant_default() AND payload ->> 'spaceId' = $1`,
+  const { rowCount: unnamed } = await client.query(
+    `UPDATE notifications SET link_href = regexp_replace(link_href, '[?&]space=' || $1, '')
+      WHERE tenant_id = app_tenant_default() AND strpos(link_href, 'space=' || $1) > 0`,
     [spaceTenantId],
   );
+  logger.info({ step: "notificationLinks", unnamed }, "project_transfer_agent");
   for (const text of spaceRows) {
     const row = notificationSchema.parse(JSON.parse(text));
-    const payload = { ...row.payload };
-    delete payload.spaceId;
+    const linkHref = row.link_href.replace(new RegExp(`[?&]space=${spaceTenantId}`), "");
     await client.query(
       `INSERT INTO notifications
          (user_id, kind, title, link_href, source_table, source_id, transition_instance, created_at, payload, body)
@@ -85,12 +88,12 @@ export async function bringNotifications(
         row.user_id,
         row.kind,
         row.title,
-        row.link_href,
+        linkHref,
         row.source_table,
         row.source_id,
         row.transition_instance,
         row.created_at,
-        payload,
+        row.payload,
         row.body,
       ],
     );

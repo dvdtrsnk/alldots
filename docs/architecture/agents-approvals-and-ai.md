@@ -235,7 +235,9 @@ The project set on a mail thread never takes part in a send decision.
   run's project and writable. Activation is never a grant.
 - `project_mcp_grants` is granted by one writer: `setProjectMcpGrant` (`backend/packages/data/src/mcp/mcpGrantsAdminStore.ts`,
   off the package's public surface) reached only by `PATCH /api/projects/:projectItemId/mcp-grants/:mcpToolRegistrationId`.
-  The only other write, `resetMcpToolPermissions` of a space's ownership transfer, switches grants off. In a space the
+  The return of a shared project restores the owner's parked grants (`bringGrants` in
+  `projectTransfer/parts/agentReturn.ts`), and `resetMcpToolPermissions` of a space's ownership transfer switches grants
+  off. In a space the
   route, the grant list, the reclassification and the sync are the owner's, over the space's own servers.
   Confirm routes, sync jobs, agent tools, `/mcp`, credentials and heartbeats never grant; an MCP card's project
   selection only pre-fills read-class tools on the client. A grant decides visibility, approval decides execution.
@@ -771,13 +773,14 @@ it**, since an agent of a personal tenant writes to every database of its person
   runs as before the sharing. A changed one takes the space's values when the owner changed it last
   (`project_heartbeats.updated_by`); otherwise, like one a member made, and like an original whose copy is gone, it is
   switched off with `review_required`. Such a heartbeat is in no agent's manifest or listing and fires in no way until
-  the owner changes its state, rule or task. The drift heartbeat follows the active instructions. Each heartbeat keeps
+  the owner switches it on or rewrites its task; switching it off, renaming or rescheduling it confirms nothing, and
+  none of these by the owner takes over `updated_by` from another person. The drift heartbeat follows the active instructions. Each heartbeat keeps
   how its last run in the space ended (`carried_outcome`); the runs end and are purged with the space.
 - **Back, grants and copies.** A parked grant returns when its server and tool still exist and neither instructions nor a
   heartbeat of the project wait for the owner. The space's own MCP servers are purged with it. A sharing ended with
   `trash` leaves every heartbeat of the project off.
-- **Notifications and chats.** An unread notification of the owner that opens a moved item names the space in
-  `payload.spaceId` while the item is there, and none afterwards; what the space told the owner about a returned item
+- **Notifications and chats.** The link of an unread notification of the owner that opens a moved item names the space
+  (`space=<id>`) while the item is there, and none afterwards; what the space told the owner about a returned item
   comes along. Nothing is pushed again. A hand-off of a chat to the space that waits for its report is finished.
 
 ## Voice and speech
