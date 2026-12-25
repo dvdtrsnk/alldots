@@ -9,7 +9,11 @@ import { createActionQueueAffinity } from "../scheduler/actions.js";
 import { lockMailThreadMutation } from "../mail/mailThreadMutationGuard.js";
 import { trashUnplacedAtBodyEnd } from "../mail/mailboxlessThreads.js";
 import { touchMailThreads } from "../mail/mailThreadChanges.js";
-import { readThreadWithAliases } from "../mail/sharedMail/personalConversation.js";
+import {
+  listKeptSourceMessages,
+  listThreadsWithKeptMessages,
+  readThreadWithAliases,
+} from "../mail/sharedMail/personalConversation.js";
 import { getSharedMailRuntime, handleShareMailThreadTask } from "../mail/sharedMail/shareMailThreadJob.js";
 import {
   listUnfilledSourceThreads,
@@ -104,38 +108,26 @@ export interface KeptMailPlan {
   messageItemIds: ReadonlySet<string>;
 }
 
-/**
- * The owner's thread of the conversation while it still has a message; its item being in the trash hides none of them.
- */
+/** The owner's thread of the conversation while it has a message that may be kept; its item may be in the trash. */
 async function readLiveOwnThread(client: PoolClient, sourceThreadId: string): Promise<OwnThread | null> {
   const thread = await readThreadWithAliases(client, sourceThreadId);
   if (thread === null) return null;
-  const { rows } = await client.query(
-    `SELECT 1 FROM mail_message_meta m
-       JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.deleted_at IS NULL
-      WHERE m.tenant_id = app_tenant_default() AND m.thread_id = $1 LIMIT 1`,
-    [thread.threadId],
-  );
-  return rows.length > 0 ? { threadId: thread.threadId, itemId: thread.itemId } : null;
+  const kept = await listThreadsWithKeptMessages(client, [thread.threadId]);
+  return kept.length > 0 ? { threadId: thread.threadId, itemId: thread.itemId } : null;
 }
 
-/** The live messages of the threads, by what makes a message the same one in two mailboxes. */
+const messageKey = (messageId: string, sender: string | null, date: string | null): string =>
+  JSON.stringify([messageId, sender, date]);
+
+/** The messages of the threads that may be kept, by what makes a message the same one in two mailboxes. */
 async function readOwnMessages(client: PoolClient, threadIds: readonly string[]): Promise<Map<string, string>> {
-  const { rows } = await client.query<{
-    item_id: string;
-    message_id: string;
-    sender: string | null;
-    date: string | null;
-  }>(
-    `SELECT m.item_id, m.message_id, lower(btrim(m.envelope->'from'->>'address')) AS sender,
-            NULLIF(i.properties->>'date', '') AS date
-       FROM mail_message_meta m
-       JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.deleted_at IS NULL
-      WHERE m.tenant_id = app_tenant_default() AND m.thread_id = ANY($1::uuid[])
-      ORDER BY m.item_id`,
-    [[...threadIds]],
-  );
-  return new Map(rows.map((row) => [JSON.stringify([row.message_id, row.sender, row.date]), row.item_id]));
+  const own = new Map<string, string>();
+  for (const threadId of threadIds) {
+    for (const message of await listKeptSourceMessages(client, threadId)) {
+      own.set(messageKey(message.messageId, normalized(message.envelope.from?.address), message.date), message.emailId);
+    }
+  }
+  return own;
 }
 
 const dateOf = (items: ReadonlyMap<string, ReturnedItem>, itemId: string): string | null => {
@@ -168,7 +160,7 @@ export async function planKeptMail(
     const has = await readOwnMessages(client, [...own.keys()]);
     for (const message of mail.messages) {
       if (message.threadId !== thread.id) continue;
-      const key = JSON.stringify([message.messageId, message.sender, dateOf(items, message.itemId)]);
+      const key = messageKey(message.messageId, message.sender, dateOf(items, message.itemId));
       const ownItemId = has.get(key);
       if (ownItemId !== undefined) folded.set(message.itemId, ownItemId);
     }
@@ -281,24 +273,27 @@ async function hasProject(client: PoolClient, definitionId: string, threadItemId
 
 /**
  * Leaves each thread of the owner at most one link to the space, which becomes its `Threads.project` edge: none where
- * it has a project already, else the returned project before another. A link of an addition the owner took out ends.
+ * it has a project already, else the returned project before another. A link ends where the owner took the addition
+ * out, and where their thread has nothing left that may be kept, so that the copy stands for it.
  */
 export async function settleOwnThreadLinks(
   client: PoolClient,
   spaceTenantId: string,
   content: SpaceContent,
+  plan: KeptMailPlan,
   target: SystemSchema,
   transfer: { ownerUserId: string; projectItemId: string },
 ): Promise<number> {
+  const stands = new Set([...plan.into.values()].flat().map((own) => own.threadId));
   for (const source of content.mail.sources) {
-    if (source.userId !== transfer.ownerUserId || source.removedAt === null) continue;
+    if (source.userId !== transfer.ownerUserId) continue;
     const thread = await readThreadWithAliases(client, source.sourceThreadId);
-    if (thread === null) continue;
+    if (thread === null || (source.removedAt === null && stands.has(thread.threadId))) continue;
     await deleteMailThreadLinks(client, {
       threadItemId: thread.itemId,
       spaceId: spaceTenantId,
       projectId: source.projectId,
-      askedNotAfter: source.removedAt,
+      ...(source.removedAt === null ? {} : { askedNotAfter: source.removedAt }),
     });
   }
   const definition = requireDefinition(target, `${THREADS_MODULE_ID}.project`);

@@ -496,6 +496,27 @@ describe("a return after the owner deleted the conversation", () => {
     expect(threads[0]!.threadId).not.toBe(received.threadId);
   });
 
+  it("brings the copy back when the owner moved theirs to the mailbox's Trash", async () => {
+    const { world } = owner;
+    const { root, received } = await sharedWithOneConversation("Mailbox trash", "<mail-trash@x>");
+    const { inbox, trash } = owner.mailbox.folders;
+    await admin.query(
+      `UPDATE item_relations SET item_a = CASE WHEN item_a = $3 THEN $4 ELSE item_a END,
+              item_b = CASE WHEN item_b = $3 THEN $4 ELSE item_b END
+        WHERE tenant_id = $1 AND (item_a, item_b) IN (($2, $3), ($3, $2))`,
+      [owner.tenantId, received.emailId, inbox, trash],
+    );
+
+    await bringBack(root);
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("emails"), received.emailId));
+    await world.run(() => world.cp.purgeExpiredTrashSubtree(received.emailId, AFTER_RETENTION()));
+
+    const threads = await list(owner, { projectId: root });
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({ messageCount: 1, mailboxes: [] });
+    expect(threads[0]!.threadId).not.toBe(received.threadId);
+  });
+
   it("takes the owner's thread out of the trash when its messages are live", async () => {
     const { world } = owner;
     const { root, received } = await sharedWithOneConversation("Binned thread", "<binned-thread@x>");
