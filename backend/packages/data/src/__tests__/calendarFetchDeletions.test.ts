@@ -175,6 +175,13 @@ async function fullPass(adapters = provider.registry(), passTimeoutMs?: number) 
   return pass(adapters, passTimeoutMs);
 }
 
+/** The passes after which no deletion of a source's copy is held any more; none for a personal Event's. */
+async function decideHeldDeletions(): Promise<void> {
+  if ((await worlds.heldCopies(member)).length === 0) return;
+  await pass();
+  await pass();
+}
+
 async function personalRemoteIds(): Promise<string[]> {
   const { rows } = await admin.query(
     "SELECT remote_id AS id FROM event_remote_state WHERE tenant_id = $1 ORDER BY remote_id",
@@ -260,6 +267,7 @@ describe.each(KINDS)("a full fetch that does not list a %s Event", (kind) => {
     await fullPass();
 
     expect(provider.reads).toEqual(["finished"]);
+    await decideHeldDeletions();
     await expectGone(kind, itemId, "finished");
   });
 
@@ -273,6 +281,7 @@ describe.each(KINDS)("a full fetch that does not list a %s Event", (kind) => {
 
     provider.answers.clear();
     await pass();
+    await decideHeldDeletions();
     await expectGone(kind, itemId, "gone");
     expect((await workCursor()).sync_token).not.toBeNull();
   });
@@ -330,12 +339,13 @@ describe.each(KINDS)("a full fetch that does not list a %s Event", (kind) => {
         code: "invalidResponse",
       });
     }
-    await expectGone(kind, gone, "gone");
     await expectStays(kind, listed, "listed");
     expect(await nameOf(listed)).toBe("Renamed");
     expect([...provider.reads].sort()).toEqual(["gone", "malformed", "moved", "unreadable"]);
     // Nothing was left for a next pass, so it is an incremental one.
     expect((await workCursor()).sync_token).not.toBeNull();
+    await decideHeldDeletions();
+    await expectGone(kind, gone, "gone");
   });
 
   it.each<[string, (signal: AbortSignal) => Promise<never>, { status: string; last_error_code: string }]>([
@@ -396,9 +406,11 @@ describe.each(KINDS)("a full fetch that does not list a %s Event", (kind) => {
 
   it("reads 100 of 101 deleted Events in one pass and the last one in the next", async () => {
     const itemIds = await synced(kind, BULK);
+    /** Those deleted, or found deleted while the deletion is held. */
     const goneCount = async () => {
       const stored = await Promise.all(itemIds.map((itemId) => worlds.stored(itemId)));
-      return stored.filter((item) => item.deleted || item.properties.cancelled === true).length;
+      const deleted = stored.filter((item) => item.deleted || item.properties.cancelled === true).length;
+      return deleted + (await worlds.heldCopies(member)).length;
     };
     for (const event of BULK) member.fake.deleteEvent("work", event.remoteId);
     await fullPass();
@@ -408,9 +420,13 @@ describe.each(KINDS)("a full fetch that does not list a %s Event", (kind) => {
 
     provider.reads.length = 0;
     await pass();
-    expect(provider.reads).toHaveLength(1);
+    // The deletions that are held are read again beside the last one.
+    expect(provider.reads).toHaveLength(kind === "space" ? 101 : 1);
     expect(await goneCount()).toBe(101);
     expect((await workCursor()).sync_token).not.toBeNull();
+    for (let passes = 0; passes < 3; passes += 1) await pass();
+    expect(await worlds.heldCopies(member)).toEqual([]);
+    expect(await goneCount()).toBe(101);
   }, 240_000);
 });
 
@@ -433,6 +449,7 @@ describe.each(KINDS)("an unlisted exception of a %s series", (kind) => {
     expect(await fullPass()).toMatchObject({ kind: "applied" });
 
     expect(provider.reads).toEqual(failure === null ? ["series", exception.remoteId] : ["series"]);
+    if (failure === null) await decideHeldDeletions();
     const stored = await worlds.stored(occurrence.id);
     const isGone = stored.deleted || stored.properties.cancelled === true;
     expect(isGone).toBe(failure === null);
@@ -440,6 +457,7 @@ describe.each(KINDS)("an unlisted exception of a %s series", (kind) => {
       await expectStays(kind, seriesId, "series");
       provider.answers.clear();
       await fullPass();
+      await decideHeldDeletions();
     }
     await expectGone(kind, seriesId, "series");
     await expectGone(kind, occurrence.id, exception.remoteId);
@@ -533,10 +551,14 @@ describe.each(KINDS)("the push of a change of a %s Event the provider answers as
       provider.answers.set("dinner", () => Promise.reject(new CalendarSyncProviderError("providerUnavailable")));
       expect(await fullPass()).toMatchObject({ kind: "applied" });
       await expectStays(kind, itemId, "dinner");
+      expect(await push()).toEqual({ kind: "waiting", code: "remoteEventGone" });
       provider.answers.clear();
+      await pass();
+      await pass();
+      expect(await push()).toEqual({ kind: "nothing" });
+    } else {
+      expect(await push()).toMatchObject({ kind: "merged", overwritten: ["name"] });
     }
-
-    expect(await push()).toMatchObject({ kind: "merged", overwritten: ["name"] });
 
     await expectGone(kind, itemId, "dinner");
   });

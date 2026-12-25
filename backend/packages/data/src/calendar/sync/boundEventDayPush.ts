@@ -31,6 +31,7 @@ import { boundDayFields, boundStartOf, tellCancelledChange } from "./boundEventO
 import {
   adapterFor,
   calendarOf,
+  holdFoundDeletion,
   isStoredVersion,
   retryPush,
   sentSnapshot,
@@ -222,19 +223,20 @@ async function waitForSeries(
   return { kind: "waiting", code: kind === "awaitRule" ? SERIES_HIDDEN_PUSH_CODE : SERIES_CHANGED_PUSH_CODE };
 }
 
-/** Writes the provider in the member's scope; `null` when it has another version of the series. */
+/** Writes the provider in the member's scope; what it has instead when that is another version of the series, or none. */
 function putUnlessChanged(
   context: PushContext,
   { endpoint, series }: DayTarget,
   input: PutRemoteEventInput,
-): Promise<PutRemoteEventResult | null> {
+): Promise<PutRemoteEventResult | "changed" | "seriesGone"> {
   return inPersonalTenantScopeOf(context.pool, context.target.userId, async () => {
     const adapter = await adapterFor(context, endpoint);
     // Without a stored ETag the write is not conditional, and with one it may replace details that nobody has seen, so
     // the provider's version is read first.
     if (series.etag === null || hasUnseenDetails(series)) {
       const remote = await readPushedEvent(adapter, endpoint.remote, series, context);
-      if (remote === null || !isStoredVersion(remote, series)) return null;
+      if (remote === null) return "seriesGone";
+      if (!isStoredVersion(remote, series)) return "changed";
       // Only the excluded day of a series whose rule is known names nothing that is hidden.
       if (remote.detailsHidden === true && input.ref === null) refuseHiddenWrite();
     }
@@ -242,7 +244,7 @@ function putUnlessChanged(
       return await adapter.putEvent(endpoint.remote, input, context.signal);
     } catch (error) {
       if (!(error instanceof CalendarSyncEventConflictError)) throw error;
-      return null;
+      return "changed";
     }
   });
 }
@@ -268,9 +270,10 @@ async function createDay(
     // already when the restore was made comes back by no pass.
     const isNews = !hadPass(context) && !isRestoredDayCode(context.lastErrorCode);
     if (!(error instanceof CalendarSyncWriteUnsupportedError) || !isNews) throw error;
-    ref = null;
+    ref = "changed" as const;
   }
-  if (ref === null) return waitForSeries(context, plan);
+  if (ref === "seriesGone") return holdFoundDeletion(context, plan, series);
+  if (ref === "changed") return waitForSeries(context, plan);
   const written = ref;
   const { calendarItemId, remoteId: seriesRemoteId } = series;
   const isHeld = await inPersonalTenantScopeOf(context.pool, target.userId, () =>
@@ -329,7 +332,8 @@ async function cancelDay(
   const { series, day, fields } = plan;
   const base = baseFieldsOf(snapshotFields(series.baseSnapshot));
   const ref = fields === null ? null : await putUnlessChanged(context, plan, { ref: refOf(series), fields, base });
-  if (fields !== null && ref === null) return waitForSeries(context, plan);
+  if (ref === "seriesGone") return holdFoundDeletion(context, plan, series);
+  if (ref === "changed") return waitForSeries(context, plan);
   await writeAsSource(context.pool, sourceBindingOf(context), context.target.masterId, (properties) => ({
     [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: exceptionDatesWith(properties, [day]),
   }));

@@ -4,14 +4,15 @@
 // copy differs in from the source's as it was at the pairing. The record is kept in the copy's `base_snapshot`, next to
 // the provider's fields, by every version stored while the copy only follows the Event.
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { dayOfStart, type LocalStart } from "../syncedEventFields.js";
 import type { CalendarSyncWindow, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
-import { seriesRemoteIdOf, type BoundChange, type LiveBoundEvent } from "./boundEventSync.js";
+import { isLeftBehind, seriesRemoteIdOf, type BoundChange, type LiveBoundEvent } from "./boundEventSync.js";
 import type { PreparedPass } from "./calendarSyncPass.js";
-import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
+import { baseSnapshotSchema, remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
 import { listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import { mergeBoundEventFields } from "./eventMerge.js";
 import {
@@ -19,10 +20,13 @@ import {
   comparedFields,
   dayBaseOf,
   hasUnseenDetails,
+  isHeldBack,
+  providedVersion,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
   snapshotOf,
   withDayBase,
+  withSeriesDetails,
 } from "./remoteEventPatch.js";
 
 const pairedCopySchema = z.strictObject({
@@ -147,6 +151,24 @@ export function withPairedCopy(snapshot: Record<string, unknown>, pairedCopy: Pa
 export function withoutPairedCopy(marked: Record<string, unknown>): Record<string, unknown> {
   const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, ...snapshot } = marked;
   return snapshot;
+}
+
+/**
+ * The version a state holds, without what the sync marked it with: a bound remote event whose binding ended comes back
+ * from it, and an exception that is held back is offered again, when the provider sent nothing newer. One that waits
+ * for its merge comes back as the provider sent it, not with the fields it is to be merged against.
+ */
+export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
+  return storedEvent(row).map((event) => ({ ...event, ...providedVersion(row) }));
+}
+
+/** `restoredEvent` with the fields the state stores, which are the merge base of one that waits for its merge. */
+export function storedEvent(row: BoundRemoteEvent): RemoteEvent[] {
+  if (isLeftBehind(row)) return [];
+  const { awaitsMerge: _merge, heldBack: _held, provided: _sent, ...stored } = withoutPairedCopy(row.baseSnapshot);
+  const snapshot = baseSnapshotSchema.safeParse(stored);
+  const { remoteId, href, etag } = row;
+  return snapshot.success ? [{ ...snapshot.data, remoteId, href, etag }] : [];
 }
 
 /** What the series with the fields `series` gives the day of an exception that starts there at `recurrenceId`. */
@@ -276,4 +298,43 @@ export function replacedDayBase(
       kind === "cancel" && live.row.calendarItemId === calendarItemId && live.row.spaceEventId === itemId,
   );
   return replaced === undefined ? null : dayBaseOf(replaced.change.live.row);
+}
+
+/**
+ * Whether `event`, an exception of the bound `series` completed with the details of `seriesVersion`, is the version that
+ * its state `row` holds back for that series. Another address or ETag alone is no other version.
+ */
+export function isHeldVersion(
+  row: BoundRemoteEvent | undefined,
+  series: BoundRemoteEvent,
+  event: RemoteEvent,
+  seriesVersion: Record<string, unknown>,
+): boolean {
+  if (row === undefined || !isHeldBack(row) || row.spaceEventId !== series.spaceEventId) return false;
+  return restoredEvent(row).some((held) =>
+    isDeepStrictEqual(snapshotOf(withSeriesDetails(held, seriesVersion)), snapshotOf(event)),
+  );
+}
+
+/**
+ * The state `event` takes over from `row`: what was applied last stays the base, so its differences are applied, and a
+ * day that the space does not have as the member does stays marked with its own.
+ */
+export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
+  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase } = row.baseSnapshot;
+  return {
+    ...row,
+    remoteId: event.remoteId,
+    href: event.href,
+    // A push that comes before the pass applied the event reads it first and merges.
+    etag: null,
+    baseSnapshot: {
+      ...snapshotOf(event),
+      fields,
+      ...(detailsHidden === true ? { detailsHidden } : {}),
+      ...(awaitsMerge === true ? { awaitsMerge, provided: { fields: event.fields, etag: event.etag } } : {}),
+      ...(pairedCopy === undefined ? {} : { pairedCopy }),
+      ...(dayBase === undefined ? {} : { dayBase }),
+    },
+  };
 }

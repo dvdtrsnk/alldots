@@ -29,6 +29,7 @@ import {
   hiddenEvent,
   remoteEvent,
   runAccountSyncPass,
+  runPassesUntilDecided,
   syncAccountCalendars,
 } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
@@ -260,6 +261,9 @@ async function memberValues(world: World, itemId: string): Promise<Record<string
 
 const pass = (world: World) => runAccountSyncPass(pool, world.member.tenantId, world.accountId, world.fake);
 
+const passUntilDecided = ({ member, accountId, fake }: World) =>
+  runPassesUntilDecided(admin, pool, { tenantId: member.tenantId, accountId, fake });
+
 /** The next pass is a full fetch of the calendars. */
 async function forgetCursors(world: World): Promise<void> {
   await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE tenant_id = $1", [world.member.tenantId]);
@@ -467,7 +471,7 @@ describe("the member's calendar sync applied to a bound space Event", () => {
     });
     shared.fake.deleteEvent("work", "cancelled");
 
-    await pass(shared);
+    await passUntilDecided(shared);
 
     const event = await spaceItem(shared, eventId);
     expect(event.deleted).toBe(false);
@@ -522,7 +526,7 @@ describe("the member's calendar sync applied to a bound space Event", () => {
     shared.fake.deleteEvent("work", "cancelled-series");
     shared.fake.deleteEvent("work", "cancelled-series-2026-12-10");
 
-    await pass(shared);
+    await passUntilDecided(shared);
 
     const { rows } = await admin.query(
       "SELECT id FROM items WHERE tenant_id = $1 AND (id = $2::uuid OR properties->>'seriesId' = $2::text)",
@@ -692,9 +696,13 @@ describe("a change that meets a membership or a state that went away in between"
     ).toBe(0);
   });
 
-  it("applies a remote event as a personal Event when its state is gone when the answer is stored", async () => {
+  it("leaves a remote event whose state is gone when the answer is stored to the next pass", async () => {
     const world = await newWorld([lunch({ place: "Canteen" })]);
     const eventId = await attach(world, "lunch");
+    const personal = () =>
+      count("SELECT count(*)::int AS n FROM event_remote_state WHERE tenant_id = $1 AND remote_id = 'lunch'", [
+        world.member.tenantId,
+      ]);
     world.fake.putEvent("work", lunch({ name: "Lunch (moved)", place: "Canteen" }, { etag: '"lunch-2"' }));
     mocks.beforeAnswerStore = async () => {
       await admin.query("DELETE FROM bound_event_remote_state WHERE tenant_id = $1", [world.member.tenantId]);
@@ -704,7 +712,11 @@ describe("a change that meets a membership or a state that went away in between"
 
     expect(await spaceItem(world, eventId)).toMatchObject({ properties: { name: "Lunch (moved)" } });
     expect(await boundRows(world)).toEqual([]);
-    expect(await personalName(world, "lunch")).toBe("Lunch (moved)");
+    expect(await personal()).toBe(0);
+
+    await pass(world);
+    expect(await boundRows(world)).toMatchObject([{ etag: '"lunch-2"', space_event_id: eventId }]);
+    expect(await personal()).toBe(0);
   });
 });
 

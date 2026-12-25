@@ -93,20 +93,20 @@ describe.each(["sourceOfTruth", "observer"] as const)("a second remote event wit
     expect(await bindingOf(bound)).toMatchObject({ role, state: "active" });
 
     self.fake.deleteEvent("work", "lunch");
-    await worlds.pass(self);
+    await worlds.passUntilDecided(self);
     expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBe(role === "sourceOfTruth" ? true : null);
     expect(await bindingOf(bound)).toMatchObject({ role, state: "ended" });
   });
 
-  it("stays a personal Event when the bound one is deleted", async () => {
+  it("stays a personal Event when the bound one is deleted, whose Event stands", async () => {
     const bound = await bind(role, "lunch");
     const { eventId, self } = bound;
     self.fake.putEvent("work", lunch("second", "14:00"));
     await worlds.pass(self);
 
     self.fake.deleteEvent("work", "lunch");
-    await worlds.pass(self);
-    expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBe(role === "sourceOfTruth" ? true : null);
+    await worlds.passUntilDecided(self);
+    expect((await worlds.stored(eventId)).properties.cancelled ?? null).toBeNull();
     expect(await bindingOf(bound)).toMatchObject({ role, state: "ended" });
     expect(await boundIds(bound)).toEqual([]);
     expect(await worlds.personalDays(self, DAY, DAY)).toEqual([`${DAY} 14:00`]);

@@ -2,7 +2,6 @@
 // is lost, and the notification that tells the member of the calendar. The push job and the sync pass tell it alike.
 import type { PoolClient } from "pg";
 import { getTenantUserId } from "../../auth/usersStore.js";
-import { getItemById } from "../../chokePoint/itemsStore.js";
 import { writeNotification } from "../../notifications/notify.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
@@ -22,6 +21,7 @@ import {
 } from "../syncedEventFields.js";
 import type { RemoteEventFields } from "./adapter.js";
 import { PRIVATE_DETAIL_KEYS } from "./boundEventPushHooks.js";
+import { accountCalendarName } from "./calendarChangeNotifications.js";
 import {
   getAccountOfCalendar,
   getBoundEventRemoteStateOfSpaceEvent,
@@ -216,17 +216,10 @@ export async function notifyOverwritten(
     logger.warn({ eventItemId, reason: "no_tenant_user" }, "overwritten change not notified");
     return;
   }
-  const calendar = await getItemById(client, ids.calendarsDatabaseId, calendarItemId);
-  const account = await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
-  const calendarName =
-    textOf(calendar?.properties.name) ??
-    textOf(calendar?.properties.remoteName) ??
-    textOf(account?.properties.name) ??
-    "";
   await writeNotification(client, {
     userId,
     kind: "calendar_change_overwritten",
-    titleParams: { calendar: calendarName },
+    titleParams: { calendar: await accountCalendarName(client, { ids, calendarItemId, accountItemId }) },
     bodyKey: "calendarChange.overwritten",
     bodyParams: { event: eventName === null ? null : Array.from(eventName).slice(0, 120).join("") },
     linkHref: null,
