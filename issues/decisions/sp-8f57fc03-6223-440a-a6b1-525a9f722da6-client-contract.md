@@ -154,6 +154,7 @@ Server: sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e.
 | `GET /api/shared-projects/copies` | `{ "copies": [{ "spaceId", "kind": "person \| company \| file \| healthRecord", "originalId", "copyId" }] }`: which person, company, file or health record of a shared project is a copy of one of the person's own; for an invited person those they brought in |
 | `GET /api/projects/:projectId/personal-links?subprojects=true` | `{ "links": [{ "databaseId", "databaseKey": string or null, "databaseName": string or null, "count", "items": [{ "id", "title", "threadId": uuid or null }] }] }`, at most 50 items per database, newest first; mail and health records shown to the project are never among them, so `threadId` is always `null` |
 | `POST /api/shared-projects/:projectId/copies` `{ "itemId", "dryRun"?: true }` (sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c, sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) | brings a person, company or health record of the caller's own into the project, complete: `{ "copy": { "spaceId", "itemId" } }`; dry run `{ "preview": { "hasNotes": boolean, "companies": 0, "files": 0 } }` (`files` of a health record only); `403 space_read_only`, `404` |
+| `GET /api/items/:id/returned-pages` (sp-77fa143c-90d1-4e73-83ee-31b64361ebe4) | `{ "pages": [{ "id", "title": string, "createdAt": timestamp }] }`, newest first: the pages that ended sharings left at a person or company of the caller's personal tenant, each a subpage of it with the project's name as title that no text links; `[]` for any other personal item, `404` in a space |
 
 In a read with `include=relations` a personal item's target in a shared project has `spaceId` beside its id and no title; the client reads the title in that tenant.
 
@@ -276,8 +277,8 @@ letter names the decision that excludes it; "–" is a place that shows no such 
 | page, subpage, picture in it | 11/04, H | – | 08 | – | – | 08 | – | 08, 12 | 13/04 | – |
 | file | 11/04 | 08 | 08 | – | – | 08 | 08, 09 | 08 | 13/04 | – |
 | recording, transcript | 11/05 | – | 12 | – | 12 (its event) | 08 | 12, 24 (who speaks) | 12, 08 | 13/04, 12 | 12 |
-| person | 11/02, 11/10 | 08 | 08 | 09 (on a row) | 10 (birthday) | 08 | 24 | 08, 24 | 13/04 | – |
-| company | 11/02, 11/10 | 08 | 08 | – | – | 08 | 24 | 08, 24 | 13/04 | – |
+| person | 11/02, 11/10, 11/15 | 08 | 08 | 09 (on a row) | 10 (birthday) | 08 | 24 | 08, 24 | 13/04 | – |
+| company | 11/02, 11/10, 11/15 | 08 | 08 | – | – | 08 | 24 | 08, 24 | 13/04 | – |
 | collection of the project and its rows | 11/02 | 08 | 08 | – | – | 08 | 08 | 08 | 13/04 | – |
 | mail conversation, its messages, attachments and tasks | 13/10, 11/13 | – | 24 | – | – | 24 | – | 24 | 13/04, 24 | N |
 | health record linked to the project | 11/14 | 08 | 08, 24 | – | – | 08 | 24 | 24 | R | – |

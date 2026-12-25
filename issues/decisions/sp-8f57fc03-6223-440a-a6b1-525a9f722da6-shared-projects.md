@@ -47,13 +47,18 @@ records, files, the other people of a company) stays the owner's and leaves no t
 
 - While it is shared, a change of the original goes into the copy, field by field, unless a member changed that field; the notes page goes the same one way
   (sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c). A change of the copy never reaches the original meanwhile.
-- When the sharing ends, what members changed folds into the original: it fills what is empty there, and a value that differs is written to the original's
-  notes. What they wrote on the notes page is on the original's page, with the former version in its history. People added while the project was shared become the
-  owner's own.
+- When the sharing ends, what members changed folds into the original: it fills what is empty there. A value that differs, and the notes page when somebody
+  wrote on it, come to a page of their own at the original. People added while the project was shared become the owner's own.
+- *What a returned project leaves* never goes on into another project by itself. That page has the project's name, holds the notes as the project had them with what the members
+  did, stands in a list "From shared projects" at the person or company, and is the owner's alone. A field or company the project filled in stays at the original, but the copy
+  for another project gets it only once the owner has entered it themselves (sp-77fa143c-90d1-4e73-83ee-31b64361ebe4).
 - Any owner or editor can bring in a person or company of their own; the picker says that the others will see everything of it.
 
 Reason: an edge cannot cross tenants, and a person usually belongs to several projects. A member must not be able to change the owner's
-address book unseen, and nothing anybody wrote may be lost. The sheet names notes and birthdays before the person confirms.
+address book unseen, and nothing anybody wrote may be lost. The complete original goes into every project the person belongs to, so what
+members of one project wrote into it would be read by those of the next, with the project's name; the owner decided that members see *his* notes. Rejected for that: a marked section
+of the notes, because the notes cross as one Yjs state from which no part can be left out; the private note, which a personal tenant does not have and which holds no page, link or
+history; not filling empty fields, because the owner would have to copy a phone number by hand. The sheet names notes and birthdays before the person confirms.
 
 ## 4. What becomes of links to personal things?
 
