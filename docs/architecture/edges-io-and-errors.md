@@ -86,7 +86,8 @@ listeners call:
 - A link between an item that stayed and one that moved leads to the latter's copy, or becomes a pointer edge; between
   two shared projects it is `409 item_link_elsewhere`.
 - A repeated create whose item left answers that item, and a repeated action whose answer was stored in the tenant the
-  item left answers from that stored response.
+  item left answers from that stored response. A repeated task of an action item answers the task made where the
+  request knows its transcript.
 - The former owner's request to a space whose project came back to them is followed into the personal tenant, from
   the commit of the return's move. The return keeps in `moved_ids` which id or key became which, so this works after
   the space is purged; after a second sharing the request goes through the personal tenant to the new space. Anybody

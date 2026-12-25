@@ -8,6 +8,8 @@ import {
   canPoint,
   ConflictError,
   ChokePointError,
+  findIdempotentReplay,
+  getDatabaseByModuleId,
   getItemsByIdsIncludingDeleted,
   inPlace,
   isEndedProjectSpace,
@@ -439,6 +441,8 @@ async function follow(
     }
     return { status: 200, body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal) };
   };
+  const made = await actionItemTaskMadeThere(pool, request, user, source);
+  if (made !== null) return { status: 200, body: { taskId: made } };
   try {
     return await withStoredResponses(pool, request, user, source, run);
   } catch (error) {
@@ -454,6 +458,28 @@ async function follow(
 }
 
 /** An action whose answer was lost in the tenant it first ran in is answered from there, not done again. */
+/**
+ * The task of an action item that stayed where the request knows its transcript, when this is the request that makes
+ * it: a task outside the project does not move with its transcript, and no second one is made of the same item.
+ */
+async function actionItemTaskMadeThere(
+  pool: Pool,
+  request: FollowedRequest,
+  user: MovedItemUser,
+  source: TranslationSource,
+): Promise<string | null> {
+  if (request.route !== "POST /api/transcripts/:id/action-items/:actionItemId/task") return null;
+  const key = `transcript-action-item:${request.params.id}:${request.params.actionItemId}`;
+  const place = "place" in source ? source.place : personalPlace(user);
+  return inPlace(user, place, () =>
+    withTransaction(pool, async (client) => {
+      const tasks = await getDatabaseByModuleId(client, "tasks");
+      const task = tasks && (await findIdempotentReplay(client, tasks.id, key, { requireLive: true }));
+      return task?.id ?? null;
+    }),
+  );
+}
+
 async function withStoredResponses(
   pool: Pool,
   request: FollowedRequest,

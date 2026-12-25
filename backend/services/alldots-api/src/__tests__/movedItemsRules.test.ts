@@ -6,6 +6,8 @@ import { endShare, purgeDeletedTenants, shareWithEditor } from "@alldots/data/te
 import { runTransferStrictly, type ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import { changeSpaceMemberRole, mintMcpRunCredential, removeSpaceMember, withTransaction } from "@alldots/data";
 import { FOLLOWING_ROUTES } from "../adapter/movedItems.js";
+import { enableAppModulesForTest } from "@alldots/data/testSupport";
+import { createTranscriptRecord } from "@alldots/data/testSupport/transcriptFixtures";
 import { itemBody, movedItemsHarness, type Answer, type Person } from "./movedItemsHarness.js";
 
 // Who a request for a moved item is followed for, where it ends up, and that it is applied once.
@@ -132,6 +134,42 @@ describe("the rules of following a moved item", () => {
       space: again.spaceId,
       body: during.body,
     });
+  });
+
+  it("does not make the task of an action item twice after the project moved, in either direction", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const { world } = owner;
+    const actionItem = (text: string) => ({ text, ownerSpeaker: null, due: null, startsAt: null });
+    await world.run(() => enableAppModulesForTest(harness.runtimePool, "transcripts"));
+    const transcript = await world.run(() =>
+      createTranscriptRecord(harness.runtimePool, world.databaseId("transcripts"), {
+        name: "Call",
+        meetingNotes: {
+          title: "Call",
+          summary: "",
+          shortSummary: "",
+          decisions: [],
+          actionItems: [actionItem("Order seeds"), actionItem("Fix the hose")],
+        },
+      }),
+    );
+    await world.link("projects", "transcripts", project.id, transcript.id);
+    const task = (prefix: string, index: number) =>
+      call(owner, "POST", `${prefix}/api/transcripts/${transcript.id}/action-items/${index}/task`, {});
+
+    const before = await task("", 0);
+    expect(before.status).toBeLessThan(300);
+    const { taskId } = z.object({ taskId: z.string() }).parse(before.body);
+    const shared = await share(owner, project.id);
+    const space = `/api/spaces/${shared.spaceId}`;
+    expect(await task("", 0)).toMatchObject({ space: shared.spaceId, body: { taskId } });
+
+    const during = await task(space, 1);
+    expect(during.status).toBeLessThan(300);
+    const second = z.object({ taskId: z.string() }).parse(during.body).taskId;
+    await takeBack(owner, project.id);
+    expect(await task(space, 1)).toMatchObject({ space: "personal", body: { taskId: second } });
   });
 
   it("lands a late write on the option and the person the return renamed or folded", async () => {
