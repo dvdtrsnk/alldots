@@ -74,6 +74,19 @@ function toEdge(ends: PointerEnds, id: string, metadata: unknown): RelationEdge 
   };
 }
 
+/** Whether an item of the database can point at another tenant by the property. */
+export async function canPoint(
+  pool: Pool,
+  user: MovedItemUser,
+  place: TenantPlace,
+  databaseId: string,
+  propertyKey: string,
+): Promise<boolean> {
+  const schema = await inPlace(user, place, () => withTransaction(pool, readSystemSchema));
+  const databaseKey = [...schema.databases].find(([, id]) => id === databaseId)?.[0];
+  return schema.properties.get(`${databaseKey}.${propertyKey}`)?.definition !== undefined;
+}
+
 /** `null` when the subject's database has no such system relation. */
 export async function writePointerEdge(
   pool: Pool,

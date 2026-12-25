@@ -145,7 +145,8 @@ export async function adaptItemValues(
   for (const [key, value] of Object.entries(properties)) {
     const column = columns?.get(key) ?? key;
     const property = schema.properties.get(`${databaseKey}.${column}`);
-    if (!property && target.member === null && SPACE_ONLY_KEYS.has(column)) continue;
+    const spaceOnly = databaseKey !== undefined && SPACE_ONLY_KEYS.has(column);
+    if (!property && target.member === null && spaceOnly) continue;
     const options = property && translation.optionKeys.get(before.get(property.id) ?? property.id);
     const renamed = (entry: unknown): unknown =>
       typeof entry === "string" ? (options?.get(entry) ?? entry) : translateValue(entry, translation.ids);

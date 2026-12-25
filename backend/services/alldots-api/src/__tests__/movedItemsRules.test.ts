@@ -126,6 +126,12 @@ describe("the rules of following a moved item", () => {
     expect(during.status).toBe(201);
     await takeBack(owner, project.id);
     expect(await subpage(space, `during-${project.id}`)).toMatchObject({ status: 201, body: during.body });
+    const again = await share(owner, project.id);
+    expect(await subpage(space, `during-${project.id}`)).toMatchObject({
+      status: 201,
+      space: again.spaceId,
+      body: during.body,
+    });
   });
 
   it("lands a late write on the option and the person the return renamed or folded", async () => {
@@ -158,7 +164,8 @@ describe("the rules of following a moved item", () => {
     const mine = await statusOf("", project.tasks);
     expect((await call(owner, "POST", mine, { label: "Waiting" })).status).toBe(201);
     expect((await call(owner, "PATCH", `${mine}/waiting`, { label: "Parked" })).status).toBe(200);
-    expect((await call(owner, "POST", await statusOf(space, spaceTasks), { label: "Waiting" })).status).toBe(201);
+    const theirs = await statusOf(space, spaceTasks);
+    expect((await call(owner, "POST", theirs, { label: "Waiting" })).status).toBe(201);
     const transfer = await takeBack(owner, project.id);
     await purgeDeletedTenants(harness.runtimePool);
     const kept = await movedIds(owner.tenantId);
@@ -172,6 +179,9 @@ describe("the rules of following a moved item", () => {
     expect(late).toMatchObject({ status: 200, space: "personal", body: { properties: { status: "waiting2" } } });
     const assigned = await call(owner, "PUT", `${space}/api/items/${project.dig}/relations/people/${spaceAda}`, {});
     expect(assigned).toMatchObject({ status: 200, body: { itemB: project.ada } });
+
+    const recolored = await call(owner, "PATCH", `${theirs}/waiting`, { label: "Waiting for seeds" });
+    expect(recolored).toMatchObject({ status: 200, body: { key: "waiting2", label: "Waiting for seeds" } });
 
     const stranger = await newPerson();
     const person = `${space}/api/items/${project.dig}/relations/people/${spaceAda}`;
@@ -284,10 +294,21 @@ describe("the rules of following a moved item", () => {
     expect(link.status).toBe(200);
 
     const second = await share(owner, other.id);
+    const edges = async () =>
+      (
+        await harness.adminPool.query("SELECT id FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b)", [
+          second.spaceId,
+          other.dig,
+        ])
+      ).rows;
+    const before = await edges();
+    expect(before.length).toBeGreaterThan(0);
+    // Refused whole: the single-valued edge the item has is not cleared.
     const between = await call(owner, "PUT", `/api/spaces/${second.spaceId}/api/items/${other.dig}/relations/project`, {
       targetItemId: project.id,
     });
     expect(between).toMatchObject({ status: 409, body: { error: { code: "item_link_elsewhere" } } });
+    expect(await edges()).toEqual(before);
 
     await takeBack(owner, project.id);
     const { rows } = await harness.adminPool.query(

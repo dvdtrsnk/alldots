@@ -45,8 +45,8 @@ export interface AdoptedResponse extends IdempotentResponse {
 const adoptedResponses = new AsyncLocalStorage<readonly AdoptedResponse[]>();
 
 /**
- * Runs `work` with `responses` answering for their user, key and route where the tenant in scope has none stored. The
- * request hash is not compared: it names the ids of the tenant the action first ran in.
+ * Runs `work` with `responses` answering for their user, key and route. The request hash is not compared: it names the
+ * ids of the tenant the action first ran in.
  */
 export function runWithAdoptedResponses<T>(responses: readonly AdoptedResponse[], work: () => T): T {
   return adoptedResponses.run(responses, work);
@@ -107,18 +107,17 @@ export async function findIdempotentResponse(
   request: Pick<IdempotentRequest, "userId" | "key" | "route" | "requestHash">,
 ): Promise<IdempotentResponse | null> {
   const { userId, key, route, requestHash } = request;
+  const adopted = adoptedResponses
+    .getStore()
+    ?.find((response) => response.userId === userId && response.key === key && response.route === route);
+  if (adopted !== undefined) return { status: adopted.status, body: adopted.body };
   const { rows } = await client.query<StoredResponseRow>(
     `SELECT request_hash, status, body FROM idempotent_responses
       WHERE tenant_id = app_tenant_default() AND user_id = $1 AND key = $2 AND route = $3 AND expires_at > now()`,
     [userId, key, route],
   );
   const stored = rows[0];
-  if (stored === undefined) {
-    const adopted = adoptedResponses
-      .getStore()
-      ?.find((response) => response.userId === userId && response.key === key && response.route === route);
-    return adopted === undefined ? null : { status: adopted.status, body: adopted.body };
-  }
+  if (stored === undefined) return null;
   if (stored.request_hash !== requestHash) {
     throw new ValidationError("The idempotency key was used for a different request", { field: "Idempotency-Key" });
   }

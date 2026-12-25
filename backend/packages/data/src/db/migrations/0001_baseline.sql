@@ -4646,6 +4646,9 @@ ALTER TABLE ONLY public.member_property_values
 ALTER TABLE ONLY public.moved_create_keys
     ADD CONSTRAINT moved_create_keys_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.moved_ids
+    ADD CONSTRAINT moved_ids_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.notification_preferences
     ADD CONSTRAINT notification_preferences_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5500,6 +5503,12 @@ ALTER TABLE public.moved_create_keys ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.moved_create_keys AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.moved_create_keys USING (true) WITH CHECK (true);
+
+ALTER TABLE public.moved_ids ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.moved_ids AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.moved_ids USING (true) WITH CHECK (true);
 
 ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 

@@ -182,16 +182,17 @@ export function createPageInsertRequestListener(
       const inserted = await first().catch(async (error: unknown) => {
         // A run credential gets the refusal: only a session user's own tenants are searched.
         if (caller?.credentialCaller) throw error;
-        // A space the user has left refuses before the body is read.
-        if (!req.readableDidRead) {
-          body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
-        }
-        const markdown = typeof body.markdown === "string" ? body.markdown : "";
         return writeMovedPage(
           pool,
           { req, res, spaceId, itemId: rawItemId.toLowerCase() },
           error,
-          markdown,
+          async () => {
+            // A space the user has left refuses before the body is read.
+            if (!req.readableDidRead) {
+              body = requireJsonObjectBody(await readJsonBody(req, { maxBytes: MAX_INSERT_BODY_BYTES }));
+            }
+            return typeof body.markdown === "string" ? body.markdown : "";
+          },
           (actorId, run, translated) =>
             run(() => insert(actorId, null, translated === "" ? body.markdown : translated)),
         );
@@ -311,7 +312,7 @@ export function createPageReplaceRequestListener(
           pool,
           { req, res, spaceId, itemId: rawItemId.toLowerCase() },
           error,
-          markdown ?? (await readMarkdownBody(req)),
+          async () => markdown ?? (await readMarkdownBody(req)),
           (actorId, run, translated) => run(() => replace(actorId, null, translated)),
         );
       });

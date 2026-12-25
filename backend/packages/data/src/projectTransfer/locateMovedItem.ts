@@ -47,12 +47,13 @@ export async function listPlaces(pool: Pool, user: MovedItemUser): Promise<Tenan
   return [...known, personalPlace(user), ...others];
 }
 
-/** Of `ids`, the items and task series the tenant holds, trashed ones included. */
+/** Of `ids`, the items and task series the tenant holds, trashed ones included, and with `schema` its databases and properties. */
 export async function itemsHeldIn(
   pool: Pool,
   user: MovedItemUser,
   place: TenantPlace,
   ids: readonly string[],
+  schema = false,
 ): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   return inPlace(user, place, () =>
@@ -60,8 +61,10 @@ export async function itemsHeldIn(
       const { rows } = await client.query<{ id: string }>(
         `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
           UNION SELECT series_id FROM task_recurrence
-                 WHERE tenant_id = app_tenant_default() AND series_id = ANY($1::uuid[])`,
-        [ids],
+                 WHERE tenant_id = app_tenant_default() AND series_id = ANY($1::uuid[])
+          UNION SELECT id FROM databases WHERE $2 AND tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
+          UNION SELECT id FROM properties WHERE $2 AND tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
+        [ids, schema],
       );
       return new Set(rows.map((row) => row.id));
     }),
@@ -96,16 +99,17 @@ export async function locateMovedItems(
   user: MovedItemUser,
   requestedTenantId: string | null,
   itemIds: readonly string[],
+  schema = false,
 ): Promise<Map<string, TenantPlace>> {
   const found = new Map<string, TenantPlace>();
   const places = await listPlaces(pool, user);
   const requested = places.find((place) => place.tenantId === requestedTenantId);
-  const held = requested ? await itemsHeldIn(pool, user, requested, itemIds) : new Set<string>();
+  const held = requested ? await itemsHeldIn(pool, user, requested, itemIds, schema) : new Set<string>();
   let missing = [...new Set(itemIds)].filter((id) => !held.has(id));
   for (const place of places) {
     if (missing.length === 0) break;
     if (place === requested) continue;
-    const here = await itemsHeldIn(pool, user, place, missing);
+    const here = await itemsHeldIn(pool, user, place, missing, schema);
     for (const id of here) found.set(id, place);
     missing = missing.filter((id) => !here.has(id));
   }
