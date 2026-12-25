@@ -1,0 +1,126 @@
+import CoreKit
+
+// MARK: - Moves
+extension AppDestination {
+
+    /// Where the screen is once `item` is in another tenant; itself when the move does not concern it. The ids of the
+    /// databases differ in each tenant, so a collection that moves forgets its database's id.
+    func moved(by item: MovedItem) -> AppDestination {
+        guard space == item.from else { return self }
+        let to = item.to
+        func concerns(_ id: String?) -> Bool { item.everything || id == item.itemId }
+        switch self {
+        case .collectionItem(let id, let databaseKey, let tab, _):
+            return concerns(id) ? .collectionItem(itemId: id, databaseKey: databaseKey, tab: tab, space: to) : self
+        case .itemSheet(let id, let databaseKey, let tab, _):
+            return concerns(id) ? .itemSheet(itemId: id, databaseKey: databaseKey, tab: tab, space: to) : self
+        case .notes(let id, let tab, let trail, let focusTitle, _):
+            return concerns(id)
+                ? .notes(itemId: id, tab: tab, trail: trail, focusTitle: focusTitle, space: to)
+                : self
+        case .transcript(let id, let tab, _):
+            return concerns(id) ? .transcript(recordingId: id, tab: tab, space: to) : self
+        case .sempProjectAgent(let id, let tab, _):
+            return concerns(id) ? .sempProjectAgent(projectId: id, tab: tab, space: to) : self
+        case .details(var target):
+            // An occurrence of a series is named by the series and its day.
+            guard concerns(target.id) || concerns(target.id.split(separator: "@").first.map(String.init)) else {
+                return self
+            }
+            target.space = to
+            return .details(target)
+        case .tasks(let start, let tab, _):
+            return concerns(start.projectId) ? .tasks(start, tab: tab, space: to) : self
+        case .collection(let target, let tab, _):
+            return movedCollection(target, tab: tab, by: item)
+        case .recordings(let tab, _):
+            return item.everything ? .recordings(tab: tab, space: to) : self
+        case .space(_, _, let tab):
+            return item.everything
+                ? .collectionItem(itemId: item.itemId, databaseKey: "projects", tab: tab, space: to)
+                : self
+        case .sempSpaceRun(let runId, let messageId, let tab, _):
+            guard item.everything else { return self }
+            guard let to else { return .sempProjectAgent(projectId: item.itemId, tab: tab, space: nil) }
+            return .sempSpaceRun(runId: runId, messageId: messageId, tab: tab, space: to)
+        case .mailList(let start, let title, let tab):
+            return movedMail(start, title: title, tab: tab, by: item)
+        case .projectMailSignals(let id, let tab):
+            guard item.from == nil, id == item.itemId, let to else { return self }
+            return .mailList(Self.mail(ofProject: id, in: to), title: nil, tab: tab)
+        case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .projectSharing, .newItem,
+             .inbox, .mailThread, .mailFolders, .mailCompose, .sempStatus, .appBlockingSettings, .habits,
+             .calendarAgenda:
+            return self
+        }
+    }
+
+    /// The destination without the space for the screens that stay the same ones in the other tenant: the tasks of a
+    /// project, which are read from every tenant, and the sheet of an event, whose pages are exchanged inside it.
+    var screen: AppDestination {
+        switch self {
+        case .tasks(let start, let tab, _) where start.projectId != nil:
+            return .tasks(start, tab: tab)
+        case .details(var target) where target.kind == .event:
+            target.space = nil
+            return .details(target)
+        default:
+            return self
+        }
+    }
+
+    private func movedCollection(_ target: CollectionTarget, tab: AppTab, by item: MovedItem) -> AppDestination {
+        let names: Bool
+        switch target {
+        case .whole: names = false
+        case .ofItem(_, _, let itemId, _): names = itemId == item.itemId
+        case .matching(_, _, let filterJson, let subtreeOf, let relatedTo):
+            names = subtreeOf == item.itemId || relatedTo == item.itemId
+                || filterJson.contains("\"\(item.itemId)\"")
+        }
+        guard item.everything || names else { return self }
+        let moved: CollectionTarget
+        switch target {
+        case .whole(let key?, _, let owner):
+            moved = .whole(databaseKey: key, databaseId: nil, ownerModuleId: owner)
+        case .ofItem:
+            moved = target
+        case .matching(let key?, _, let filterJson, let subtreeOf, let relatedTo):
+            moved = .matching(
+                databaseKey: key, databaseId: nil, filterJson: filterJson, subtreeOf: subtreeOf, relatedTo: relatedTo
+            )
+        case .whole, .matching:
+            // A database a person created has no key to find it by in the other tenant.
+            return .collectionItem(
+                itemId: item.itemId,
+                databaseKey: item.everything ? "projects" : nil,
+                tab: tab,
+                space: item.to
+            )
+        }
+        return .collection(moved, tab: tab, space: item.to)
+    }
+
+    private func movedMail(_ start: MailListStart, title: String?, tab: AppTab, by item: MovedItem) -> AppDestination {
+        var moved = start
+        if let project = start.spaceProject {
+            guard item.everything || project.projectId == item.itemId else { return self }
+            if let to = item.to {
+                moved.spaceProject = MailSpaceProjectRef(spaceId: to, projectId: project.projectId)
+            } else {
+                moved.spaceProject = nil
+                moved.projectId = project.projectId
+            }
+        } else {
+            guard item.from == nil, let projectId = start.projectId, projectId == item.itemId, let to = item.to else {
+                return self
+            }
+            moved = Self.mail(ofProject: projectId, in: to)
+        }
+        return .mailList(moved, title: title, tab: tab)
+    }
+
+    private static func mail(ofProject projectId: String, in space: String) -> MailListStart {
+        MailListStart(spaceProject: MailSpaceProjectRef(spaceId: space, projectId: projectId))
+    }
+}

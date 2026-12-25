@@ -134,6 +134,9 @@ private extension OverviewScreen {
                 }
                 .headerProminence(.increased)
             }
+            if let names = OverviewRows.unavailableProjects(content) {
+                Section { unavailableProjects(names) }
+            }
         }
         .groupedListStyle()
         .scrollContentBackground(.hidden)
@@ -152,6 +155,18 @@ private extension OverviewScreen {
                 )
             }
         }
+    }
+
+    func unavailableProjects(_ names: String) -> some View {
+        Label {
+            Text("overview.unavailableProjects \(names)", bundle: .module)
+        } icon: {
+            Image(systemName: "exclamationmark.triangle")
+        }
+        .font(.footnote)
+        .foregroundStyle(Theme.Colors.secondaryText)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(OverviewIdentifiers.unavailableProjects)
     }
 
     var profileLabel: Text {

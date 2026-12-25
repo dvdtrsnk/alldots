@@ -39,7 +39,13 @@ struct CollectionAppearance {
     /// What the Semp bubble receives when it is dropped on `row`.
     func sempTarget(of row: CollectionRow) -> SempTarget {
         let meta = format.subtitle(row.subtitle)
-        return SempTarget(kind: sempKind, title: row.title, meta: meta.isEmpty ? nil : meta, itemId: row.id)
+        return SempTarget(
+            kind: sempKind,
+            title: row.title,
+            meta: meta.isEmpty ? nil : meta,
+            itemId: row.id,
+            spaceId: row.spaceId
+        )
     }
 
     private var sempKind: SempTargetKind {

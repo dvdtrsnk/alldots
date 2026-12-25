@@ -29,6 +29,43 @@ final class SpaceControlsTests: XCTestCase {
         }
     }
 
+    func testARowOfTheMergedListSaysWhatThePersonMayDoWithIt() {
+        let cases: [(name: String, spaceId: String?, shared: Bool, readOnly: Bool, edits: Bool, moves: Bool)] = [
+            ("personal", nil, false, false, true, true),
+            ("root for a viewer", "s1", true, true, false, true),
+            ("subproject for a viewer", "s1", false, true, false, false),
+            ("root for an editor", "s1", true, false, true, true),
+            ("subproject for an editor", "s1", false, false, true, true)
+        ]
+        for row in cases {
+            let item = collectionRow(spaceId: row.spaceId, shared: row.shared, readOnly: row.readOnly)
+            let controls = SpaceControls().controls(of: item)
+            XCTAssertEqual(controls.canEdit, row.edits, row.name)
+            XCTAssertEqual(controls.showsPersonalFeatures, row.spaceId == nil, row.name)
+            XCTAssertEqual(item.canMove, row.moves, row.name)
+        }
+    }
+
+    func testTheSempTargetOfARowNamesItsTenant() {
+        let appearance = CollectionAppearance(databaseKey: "projects", color: nil)
+        XCTAssertNil(appearance.sempTarget(of: collectionRow()).spaceId)
+        XCTAssertEqual(appearance.sempTarget(of: collectionRow(spaceId: "s1")).spaceId, "s1")
+    }
+
+    private func collectionRow(spaceId: String? = nil, shared: Bool = false, readOnly: Bool = false) -> CollectionRow {
+        CollectionRow(
+            id: "p1",
+            title: "Cottage",
+            group: nil,
+            date: nil,
+            subtitle: [],
+            fileType: nil,
+            spaceId: spaceId,
+            isShared: shared,
+            readOnly: readOnly
+        )
+    }
+
     func testTheControlsFollowTheFlagsOfTheCollectionAndOfTheItem() {
         XCTAssertEqual(SpaceControls(CollectionState()), SpaceControls())
         XCTAssertEqual(SpaceControls(ItemState()), SpaceControls())

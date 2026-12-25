@@ -10,6 +10,9 @@ enum DatabaseKey {
     static let companies = "companies"
     static let books = "books"
     static let movies = "movies"
+    static let journal = "journal"
+    static let healthRecords = "healthRecords"
+    static let recipes = "recipes"
 
     /// Books and films, whose items have a cover, a status, stars and notes.
     static func isMedia(_ key: String?) -> Bool {

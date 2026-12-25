@@ -48,6 +48,7 @@ struct FieldRowView: View {
             if isFocused { original = draft } else { commitText() }
         }
         .onDisappear(perform: commitText)
+        .holdsScreen(focused || isPickingMembers)
         .sheet(isPresented: $isPickingMembers) {
             let opened = FieldRowView.memberIds(of: field.content)
             memberPicker(opened) { picked in

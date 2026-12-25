@@ -15,6 +15,9 @@ final class RouterSpy: CollectionsRouting {
 
     // MARK: - Properties
     var items: [String] = []
+    /// The tenant each of `items` and of `events` was asked for in, in the same order.
+    var itemSpaces: [String?] = []
+    var eventSpaces: [String?] = []
     var collections: [CollectionTarget] = []
     var pages: [Page] = []
     var events: [String] = []
@@ -29,8 +32,9 @@ final class RouterSpy: CollectionsRouting {
     var sharings: [String] = []
 
     // MARK: - CollectionsRouting
-    func showItem(itemId: String, databaseKey: String?) {
+    func showItem(itemId: String, databaseKey: String?, spaceId: String?) {
         items.append("\(itemId):\(databaseKey ?? "-")")
+        itemSpaces.append(spaceId)
     }
 
     func showCollection(_ target: CollectionTarget) { collections.append(target) }
@@ -38,7 +42,10 @@ final class RouterSpy: CollectionsRouting {
         pages.append(Page(itemId: itemId, trail: trail, focusTitle: focusTitle))
     }
 
-    func showEvent(itemId: String) { events.append(itemId) }
+    func showEvent(itemId: String, spaceId: String?) {
+        events.append(itemId)
+        eventSpaces.append(spaceId)
+    }
     func showProjectTasks(projectId: String, includeSubprojects: Bool) {
         tasks.append(projectId)
         tasksIncludeSubprojects.append(includeSubprojects)

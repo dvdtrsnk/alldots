@@ -2025,6 +2025,54 @@
         }
       }
     },
+    "project.lost %@" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“ někdo smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” was deleted or is no longer shared with you."
+          }
+        }
+      }
+    },
+    "project.lost.done" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rozumím"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        }
+      }
+    },
+    "project.lost.unnamed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tenhle projekt někdo smazal, nebo už s tebou není sdílený."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This project was deleted or is no longer shared with you."
+          }
+        }
+      }
+    },
     "reminder.bedtime.body" : {
       "localizations" : {
         "cs" : {
@@ -2117,38 +2165,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The server could not be reached."
-          }
-        }
-      }
-    },
-    "space.lost.done" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Rozumím"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OK"
-          }
-        }
-      }
-    },
-    "space.lost.title" : {
-      "localizations" : {
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tento prostor už není dostupný."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This space is no longer available."
           }
         }
       }

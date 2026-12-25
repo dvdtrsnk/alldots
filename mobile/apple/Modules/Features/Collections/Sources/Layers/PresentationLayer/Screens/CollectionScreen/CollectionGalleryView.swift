@@ -9,6 +9,7 @@ struct CollectionGalleryView: View {
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
     let hasMore: Bool
+    let unavailableProjects: [String]
     let open: (CollectionRow) -> Void
     let send: (CollectionAction) -> Void
 
@@ -34,6 +35,10 @@ struct CollectionGalleryView: View {
                         .id(sections.reduce(0) { $0 + $1.rows.count })
                         .onAppear { send(.loadMore) }
                         .accessibilityIdentifier(CollectionsIdentifiers.loadMore)
+                }
+                if !unavailableProjects.isEmpty {
+                    UnavailableProjectsRow(names: unavailableProjects)
+                        .padding(.horizontal, Theme.Spacing.medium)
                 }
             }
             .padding(.vertical, Theme.Spacing.medium)
@@ -94,7 +99,10 @@ private extension CollectionGalleryView {
                     label: appearance.badgeLabel(of: row),
                     size: 72
                 )
-                Text(row.title).font(.footnote.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(row.title).font(.footnote.weight(.medium)).lineLimit(2).multilineTextAlignment(.center)
+                    if row.isShared { SharedProjectMark() }
+                }
                 if let subtitle = subtitle(row) {
                     Text(subtitle).font(.caption2).foregroundStyle(Theme.Colors.secondaryText).lineLimit(1)
                 }

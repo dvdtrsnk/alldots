@@ -78,15 +78,18 @@ private extension TargetChips {
     func chip(_ target: FieldTarget) -> some View {
         let tint = Color(hex: target.color) ?? Theme.Colors.accent
         return Button { open(target) } label: {
-            Text(target.title)
-                .font(.subheadline)
-                .foregroundStyle(tint)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(tint.opacity(0.14), in: Capsule())
-                .lineLimit(1)
+            HStack(spacing: 4) {
+                Text(target.title).lineLimit(1)
+                if target.isSharedProject { SharedProjectMark() }
+            }
+            .font(.subheadline)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.14), in: Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(SharedProjectLabel.text(target.title, isShared: target.isSharedProject))
         .contextMenu {
             if let remove {
                 Button(role: .destructive) { remove(target) } label: {
@@ -139,4 +142,11 @@ private extension WrappingChips {
         }
         return (CGSize(width: widest, height: top + rowHeight), origins)
     }
+}
+
+// MARK: - Shared projects
+extension FieldTarget {
+
+    /// Whether the target is the root of a shared project, which carries the mark.
+    var isSharedProject: Bool { isShared && databaseKey == DatabaseKey.projects }
 }

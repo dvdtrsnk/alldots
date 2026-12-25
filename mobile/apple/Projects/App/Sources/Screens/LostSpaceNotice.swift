@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Tells the person that the space they were looking at is no longer available, after its screens were closed.
+/// Tells the person that the project they were looking at is no longer available, after its screens were closed.
 struct LostSpaceNotice: ViewModifier {
 
     // MARK: - Dependencies
@@ -8,8 +8,13 @@ struct LostSpaceNotice: ViewModifier {
 
     // MARK: - Body
     func body(content: Content) -> some View {
-        content.alert(Text("space.lost.title"), isPresented: $presentation.isShown) {
-            Button(role: .cancel) {} label: { Text("space.lost.done") }
+        content.alert(sentence, isPresented: $presentation.isShown) {
+            Button(role: .cancel) {} label: { Text("project.lost.done") }
         }
+    }
+
+    private var sentence: Text {
+        guard let name = presentation.projectName else { return Text("project.lost.unnamed") }
+        return Text("project.lost \(name)")
     }
 }

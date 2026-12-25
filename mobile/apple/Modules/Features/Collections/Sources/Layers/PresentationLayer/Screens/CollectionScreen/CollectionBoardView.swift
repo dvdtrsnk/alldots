@@ -9,6 +9,7 @@ struct CollectionBoardView: View {
     let sections: [CollectionSection]
     let appearance: CollectionAppearance
     let hasMore: Bool
+    let unavailableProjects: [String]
     let open: (CollectionRow) -> Void
     let send: (CollectionAction) -> Void
 
@@ -21,6 +22,13 @@ struct CollectionBoardView: View {
                 }
             }
             .padding(Theme.Spacing.medium)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !unavailableProjects.isEmpty {
+                UnavailableProjectsRow(names: unavailableProjects)
+                    .padding(.horizontal, Theme.Spacing.medium)
+                    .padding(.vertical, Theme.Spacing.small)
+            }
         }
     }
 }
@@ -60,7 +68,10 @@ private extension CollectionBoardView {
     func card(_ row: CollectionRow) -> some View {
         Button { open(row) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Text(row.title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(row.title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.leading)
+                    if row.isShared { SharedProjectMark() }
+                }
                 let subtitle = appearance.format.subtitle(row.subtitle)
                 if !subtitle.isEmpty {
                     Text(subtitle).font(.footnote).foregroundStyle(Theme.Colors.secondaryText).lineLimit(2)

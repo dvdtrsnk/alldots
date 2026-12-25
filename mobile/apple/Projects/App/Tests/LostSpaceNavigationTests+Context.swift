@@ -11,7 +11,7 @@ extension LostSpaceNavigationTests {
         let (context, stack) = makeStack(holding: [space, .inbox(tab: .overview)])
         var requested: [AppTab] = []
         let subscription = context.tabRequests.sink { requested.append($0) }
-        context.closeSpace("s1")
+        context.closeSpace("s1", name: nil)
         context.isBlocked = true
         stack.navigator.pop()
 
@@ -31,7 +31,7 @@ extension LostSpaceNavigationTests {
     @MainActor
     func testANewScreenOfASpaceThePersonIsInvitedToAgainStaysOpenUntilTheSpaceIsLostAgain() {
         let (context, _) = makeStack(holding: [space, .inbox(tab: .overview)])
-        context.closeSpace("s1")
+        context.closeSpace("s1", name: nil)
         let calendar = NavigatorStackAdapter(Navigator(configuration: .init()))
         context.register(calendar, for: .calendar)
 
@@ -41,7 +41,7 @@ extension LostSpaceNavigationTests {
         XCTAssertEqual(calendar.top, space)
         XCTAssertFalse(context.lostSpace.isShown)
 
-        context.closeSpace("s1")
+        context.closeSpace("s1", name: nil)
 
         XCTAssertNil(calendar.top)
         XCTAssertTrue(context.lostSpace.isShown)
@@ -50,7 +50,7 @@ extension LostSpaceNavigationTests {
     @MainActor
     func testTheEndOfTheSessionForgetsTheLostSpaces() {
         let (context, _) = makeStack(holding: [space, .inbox(tab: .overview)])
-        context.closeSpace("s1")
+        context.closeSpace("s1", name: nil)
 
         context.reset()
         let next = NavigatorStackAdapter(Navigator(configuration: .init()))
@@ -85,7 +85,7 @@ extension LostSpaceNavigationTests {
             context.showPages(false, of: sheet, in: .overview)
             context.showPages(isShown, of: sheet, in: .overview)
 
-            context.closeSpace("s1")
+            context.closeSpace("s1", name: nil)
 
             XCTAssertEqual(stack.presented != nil, isShown)
             XCTAssertEqual(context.lostSpace.isShown, !isShown)

@@ -53,7 +53,7 @@ final class SharingNavigationTests: XCTestCase {
         context.presentSheet(.projectSharing(projectId: "p1", tab: .overview), from: .overview)
 
         AppSharingRouter(context: context, tab: .overview).closeProject()
-        context.closeSpace("s1")
+        context.closeSpace("s1", name: nil)
 
         XCTAssertEqual(stacks[.overview]?.pushed, [])
         XCTAssertNil(stacks[.overview]?.presented)

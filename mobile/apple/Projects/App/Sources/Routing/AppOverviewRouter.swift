@@ -14,21 +14,11 @@ final class AppOverviewRouter {
     private let tab: AppTab
     private let space: String?
 
-    // MARK: - State
-    /// The personal overview whose spaces the router opens; weak, because the screen owns its model.
-    private weak var overview: (any OverviewScreenModel)?
-
     // MARK: - Init
     init(context: NavigationContext, tab: AppTab = .overview, space: String? = nil) {
         self.context = context
         self.tab = tab
         self.space = space
-    }
-
-    // MARK: - Methods
-    /// Reads the spaces to open from `overview`, which shows them as rows.
-    func follow(_ overview: any OverviewScreenModel) {
-        self.overview = overview
     }
 }
 
@@ -49,7 +39,7 @@ extension AppOverviewRouter: OverviewRouting {
         case .habits: context.push(.habits(tab: tab), in: tab)
         case .tasks: context.showTasks(TasksStart(), in: tab)
         case .finance: pending(String(localized: "pending.finance"))
-        case .space(let id): showSpace(id)
+        case .space: break
         case .allProjects:
             context.push(.collection(.whole(databaseKey: "projects", databaseId: nil), tab: tab), in: tab)
         case .project(let id, let spaceId):
@@ -89,15 +79,6 @@ private extension AppOverviewRouter {
 
     func pending(_ title: String) {
         context.push(.pending(title: title), in: tab)
-    }
-
-    /// Opens the overview of the space `id`, named as the personal overview's row names it; a space the overview does
-    /// not list is not opened.
-    func showSpace(_ id: String) {
-        guard case .content(let content) = overview?.state,
-              let opened = content.spaces.first(where: { $0.id == id })
-        else { return }
-        context.push(.space(spaceId: id, name: opened.name, tab: tab), in: tab)
     }
 
     /// The rows of a space's overview: what a space offers opens in that space.

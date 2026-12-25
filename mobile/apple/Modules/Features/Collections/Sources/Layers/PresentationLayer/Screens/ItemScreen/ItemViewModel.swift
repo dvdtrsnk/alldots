@@ -65,7 +65,8 @@ final class ItemViewModel: ObservableObject {
                     includeSubprojects: includesSubprojects
                 )
             )
-        case .project(let id): router.showItem(itemId: id, databaseKey: DatabaseKey.projects)
+        case .project(let line):
+            router.showItem(itemId: line.id, databaseKey: DatabaseKey.projects, spaceId: line.spaceId)
         }
     }
 }
@@ -78,7 +79,7 @@ enum ProjectDestination: Equatable {
     /// The person's own threads linked to the project of a space.
     case linkedMail
     /// The parent of the project, or one of its subprojects.
-    case project(String)
+    case project(ProjectLine)
 }
 
 // MARK: - Private
@@ -96,10 +97,10 @@ private extension ItemViewModel {
 
     func route(_ effect: ItemEffect) {
         switch effect {
-        case .openItem(let id, let databaseKey, _):
+        case .openItem(let id, let databaseKey, let spaceId):
             switch databaseKey {
-            case DatabaseKey.events: router.showEvent(itemId: id)
-            default: router.showItem(itemId: id, databaseKey: databaseKey)
+            case DatabaseKey.events: router.showEvent(itemId: id, spaceId: spaceId)
+            default: router.showItem(itemId: id, databaseKey: databaseKey, spaceId: spaceId)
             }
         case .openCollection(let databaseId, let databaseKey, let filterJson, let relationKey):
             openCollection(
