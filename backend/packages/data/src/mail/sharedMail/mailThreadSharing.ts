@@ -16,7 +16,7 @@ export async function queueMailThreadSharing(client: PoolClient, threadId: strin
   }
 }
 
-/** After a successful sync of the account: what is still missing from its linked threads is tried again. */
+/** After a successful sync of the account: a linked thread with a text only at the provider is tried again. */
 export async function queueMailboxThreadSharing(client: PoolClient, mailboxItemId: string): Promise<void> {
   const links = await listMailThreadLinks(client, {});
   if (links.length === 0) return;
@@ -24,7 +24,8 @@ export async function queueMailboxThreadSharing(client: PoolClient, mailboxItemI
     `SELECT t.id, t.item_id FROM mail_threads t
       WHERE t.tenant_id = app_tenant_default() AND t.item_id = ANY($1::uuid[])
         AND EXISTS (SELECT 1 FROM mail_message_meta m
-                     WHERE m.tenant_id = t.tenant_id AND m.thread_id = t.id AND m.mailbox_item_id = $2)`,
+                     WHERE m.tenant_id = t.tenant_id AND m.thread_id = t.id AND m.mailbox_item_id = $2
+                       AND m.content_state = 'index')`,
     [links.map((link) => link.threadItemId), mailboxItemId],
   );
   for (const thread of rows) {
