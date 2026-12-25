@@ -103,7 +103,7 @@ import {
   type BoundWriter,
 } from "./boundEventSyncResume.js";
 import { withoutPairedCopy } from "./boundEventCopy.js";
-import { findOccurrenceItemId, trashedOccurrenceIds } from "./boundEventOccurrences.js";
+import { findOccurrenceItemId, seriesItemIds, trashedOccurrenceIds } from "./boundEventOccurrences.js";
 import { withMergedExceptionDates } from "./eventMerge.js";
 import { deleteBoundEventRemoteStatesOfCalendars, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
