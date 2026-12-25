@@ -57,8 +57,22 @@ On 2026-12-25, with the real baseline in a throwaway PostgreSQL 18.4 (production
   takes late updates of clients that were offline. What was edited in the space applies to the original document again.
   About 9 to 18 ms for a document of 0.93 MB.
 
-Not measured when this was written: which lock holds whom and for how long, two connections that race the move, a server that is
-killed in it, and PostgreSQL 16 on the production server. The tests of sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca and the measurement of
+- **Why the big one takes that long, and what helps.** Deleting an item asks each of the 52 keys to `items`, for every row. The size of a batch
+  changes nothing. Leaving the search rows to jobs does: 7.5 to 11.0 s in three runs instead of 13.3 to 15.8 s.
+- **Locks.** No table is locked as a whole, and the lock table does not grow with the project. The rows of the project are locked to the
+  end; reads of them do not wait. Another project of the same person and other people do not wait on the way into the space.
+  A writer to the project waits and then finds no row, or fails at its commit with `23503`. The cardinality trigger holds
+  one lock per relation definition of the target until the commit, so on the way **back** every new edge of the owner waits; edges
+  are therefore inserted last. The measured move took neither the project-tree lock nor the search-flush lock of a tenant, for which every new
+  edge asks: the first is taken in shared mode, and the search work is queued after the move.
+- **Races of two connections.** `DELETE ... RETURNING` carries every value that was confirmed before it. The set has to be read again after
+  the locks. Two writers broke the first design: an edit of a page that waited was confirmed into the detached original, and a subpage, whose
+  parent is named without a foreign key, stayed behind without an error. Both are closed by the rules of section 2. A create key has to be
+  reserved first and looked up in `moved_create_keys` afterwards; the other order makes a duplicate.
+- **A killed server process.** Ended in six phases of the small move and at three moments of the big one: no table differed from before.
+
+Not measured: PostgreSQL 16 on the production server, a commit whose answer is lost, and the return's shorter wait with the edges last. The
+tests of sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca and sp-b76a935d-a98e-49ac-8805-76eccab2315e and the measurement of
 sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks longer than 10 seconds there is a finding.
 
 ## 2. One transaction, two halves
@@ -78,7 +92,9 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
 - Every tenant table, every column that names an item, every unique key that does not begin with the tenant, and every queue task
   that names an item has a class in one list. A test compares the list with the catalog and fails for one without a class.
 - Unique keys on a project's id alone (`project_agent_guidance`, `project_mcp_grants`, the drift heartbeat) begin with the tenant
-  from now on. Writers of rows beside a project that no foreign key ties to it hold the project's row `FOR SHARE`.
+  from now on. The move locks its items `FOR UPDATE`. Whoever stores the id of an item where no foreign key ties it (a series, a parent
+  page, instructions, a heartbeat) holds that item at least `FOR KEY SHARE`, and whoever writes to a document reads after its lock that the
+  document still belongs to its item.
 - A deadlock, a lock that is not given within 5 seconds, or a file or page that changed since it was prepared rolls the move back,
   and the job tries again.
 

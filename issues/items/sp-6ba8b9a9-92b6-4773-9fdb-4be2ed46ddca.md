@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T08:59:48.114Z"
-updatedAt: "2026-12-25T09:08:58.403Z"
+updatedAt: "2026-12-25T09:27:27.984Z"
 closedAt: null
 source: null
-approval: {"specSha256":"1e9e59694c49ee174feb2f2b96220e232a92bd5f9ba96ed4c5164fb7362ea655","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T09:08:58.403Z"}
+approval: {"specSha256":"cda2e8186c3c780d524c260aac2a258a26ccf9b933552a50b9cc5013b293b381","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T09:27:27.984Z"}
 resolution: null
 ---
 **Blocked by:** sp-5d51c99c-ced5-4ecb-b910-0a318cf3c165, sp-79abbc6b-da28-4115-9b39-5650078a8969
@@ -42,6 +42,8 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 
 `projectTransfer/transferTables.ts` gives every tenant table one class: *moves*, *mapped* (target rows are found by key), *copied*, *rebuilt*, *parked*, *stays*, or *refused until part X exists*. It also names every column that holds the id of an item, blob, database, property, option or tenant, with or without a foreign key and also in JSON (`items.computed` by allowed key, `views.config`, `properties.config`), every unique key that does not begin with `tenant_id`, and every queue task whose payload names an item. A test compares each list with the catalog and with `CORE_TASK_NAMES`; a new table, column, key or task without a class fails.
 
+A foreign key makes a writer wait for the move and then fail. A column without one (the `seriesId` of an event, the ids in JSON; the `seriesId` of a task is no item's id: a writer of its series takes the current task, `task_recurrence.item_id`) does not make it wait: the writer would leave a row behind that names an item of another tenant, and no error. So every writer that stores the id of an item there first takes that item `FOR KEY SHARE`, and finds no row when it moved. The list of columns names the writer of each; this issue changes those of the part `items`.
+
 `projectTransfer/transferParts.ts` lists the parts `items`, `files`, `pages`, `events`, `recordings`, `agent`, each a file under `projectTransfer/parts/` with one interface: what it adds to the set, what it reads and deletes, what it inserts, and the classes of its own tables, columns, keys and queue tasks, which `transferTables.ts` gathers. This issue builds `items`; the others get a stub that refuses a project that has their content (`ConflictError` `project_not_shareable`, with the part's name), so each later issue changes its own part's file and not the lists.
 
 ### 3. What belongs to the project
@@ -59,22 +61,22 @@ People and companies linked to any of these are *copied*. Everything else at the
 
 ### 4. The move
 
-Read half, in the order of `docs/architecture/transactions-and-side-effects.md`: purge lock, item rows of the set in id order, task-tree and project-tree locks, then the set again. When it differs from the locked one, everything rolls back and starts anew.
+Read half, in the order of `docs/architecture/transactions-and-side-effects.md`: purge lock, item rows of the set in id order `FOR UPDATE` (a weaker lock does not stop the writers of section 2), the `databases` rows of its inline databases likewise, task-tree lock, the project-tree lock in shared mode (`lockProjectTreeShared`: it stops a change of the tree, and with the item locks nothing more is needed; exclusive, every new task of the person in any project would wait), then the set again. When it differs from the locked one, everything rolls back and starts anew.
 
 1. **Pointers.** An edge between a moved item and one that stays becomes a row of the new tenant table `personal_space_links` (`id`, relation key and database key of its side A, two ends of tenant and item id, `metadata`, `created_at`; unique over relation and ends; no foreign key on an end). An edge whose other end is copied gets none.
 2. **Copies.** Every person and company to copy gets a new id and a row in `project_transfer_copies` (space, kind, original, copy). The copy has the name, phones, contact and `emails` (which the seed of a space's People gets as a property), or the name, `ico` and `web`; nothing else. `selfPerson` is copied by name alone.
 3. **Parked rows.** `item_origins`, `project_mail_signals`, sources of value links that stay, the `tags` of the projects, columns of inline databases that point to a database that stays, and grants on databases that stay go to `project_transfer_parked_rows` (transfer's space, table, item, row), from a closed list of tables with a typed reader each.
 4. **Delete.** Children before parents, table by table, with `DELETE ... RETURNING`; what it returns is what moves. Before the items are deleted, a fresh statement checks that nothing is left that would go with them by a cascade; anything found rolls back.
 5. **Create keys.** The rows of `idempotency_keys` of moved items go along, and `moved_create_keys` (personal tenant, key, item, space) keeps them for a device that repeats a create at the old address (issue 07 reads it).
-6. In the source: one reset row in `sync_changes` with its NOTIFY, search jobs for items that lost an edge, value links and rollups of items that stay, Inbox cards that name a moved item get the space in their `results` or, when open, are closed as `projectShared`.
+6. In the source: one reset row in `sync_changes` with its NOTIFY, value links and rollups of items that stay, Inbox cards that name a moved item get the space in their `results` or, when open, are closed as `projectShared`.
 
 Write half, for the target:
 
 1. Insert with the ids, versions, times and attribution of the source. `database_id`, property ids and relation definitions of system databases are found by key. Personal properties become the owner's `member_property_values`. Options of a select that a moved item uses and the space lacks are added; an area never is.
 2. Compare the number of inserted rows with the number deleted, per table.
 3. Set the profile's project, turn the space from `provisioning` to `active` (one row, or roll back) and signal it as `provisionTenant` does.
-4. One reset row in `sync_changes`, jobs for the search rows of every item, reminders, rollups and the days of tasks in the space.
-5. The transfer becomes `settling`, with the `settle` job in the same commit; with no step registered it goes to `done`.
+4. One reset row in `sync_changes`, jobs for reminders, rollups and the days of tasks in the space.
+5. The transfer becomes `settling`, with the `settle` job in the same commit; this issue registers its first step, which queues the search work of both sides in batches: every moved item, and the items that lost an edge. Inside the move it would hold the tenant's search-flush lock, for which every write of an edge waits. With no step left the transfer goes to `done`.
 
 None of this goes through the choke point's create and delete, and no domain hook runs: they would notify people, write to calendars, re-assign mail and start agents. The rows are moved, not changed.
 
@@ -90,6 +92,7 @@ None of this goes through the choke point's create and delete, and no domain hoo
 - backend/packages/data/src/seed/seedTenDatabases.ts (`emails` of a space's People), backend/packages/data/src/seed/seedEmailModule.ts
 - backend/packages/data/src/tenancy/{spaceExportTables,tenantExportJob}.ts, backend/packages/data/src/index.ts
 - backend/packages/data/src/inbox/proposalReferenceInvalidation.ts
+- backend/packages/data/src/tasks/, backend/packages/data/src/chokePoint/ (the lock of the writers that name an item without a foreign key)
 - backend/review-rules/rules.md
 - docs/architecture/{tenancy-and-security,data-model-and-writes,transactions-and-side-effects}.md (the sections named above)
 
@@ -111,7 +114,8 @@ None of this goes through the choke point's create and delete, and no domain hoo
 - **Nothing private crosses.** Planted strings (a trashed task, an area's name, a person's relationship, birthday and notes, a diary title, a foreign project's name, a subtask's foreign project) are found in no column of the space's rows.
 - Each statement of the move sees rows of one tenant only (`current_setting('app.tenant_id')` and a count per half).
 - With the connection lost before the commit, at the commit's answer, and in each phase, a repeated job ends with the project once, whole, in exactly one tenant.
-- Races with two connections, each with the final values in the space or a refusal, never a lost confirmed write: an item update, a new subtask, a new edge, an option, a view, a task moved out of the project a moment before, a trash of a subproject.
+- Races with two connections, each with the final values in the space or a refusal, never a lost confirmed write: an item update, a new subtask, a new edge, an option, a view, a task moved out of the project a moment before, a trash of a subproject, a new occurrence of a series, a change of a side row (`task_recurrence`) just before its delete.
+- While the move holds its locks, a new task with an edge in another project of the same person and in a second user's tenant does not wait (`waitForBackendBlockedBy`).
 - A lock that is not given in 5 seconds rolls back, and the next attempt succeeds.
 - An edge to a diary entry, a mail thread, a health record and a foreign project is a pointer with both ends; an edge to a person leads to the copy, and no pointer is made for it.
 - No notification, mail, calendar push, agent run or transcription starts because of the move (their tables and the queue are compared).
