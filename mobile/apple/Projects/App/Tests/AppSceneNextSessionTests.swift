@@ -92,7 +92,8 @@ private extension AppSceneNextSessionTests {
             try await eventually { scene.navigation.stack(for: tab) != nil }
             scene.navigation.push(.pending(title: title), in: tab)
             try await eventually { window.stackTitle == title }
-            XCTAssertEqual(window.stackTitle, title, "The \(tab) tab must show the pushed screen", file: file, line: line)
+            let shown = window.stackTitle
+            XCTAssertEqual(shown, title, "The \(tab) tab must show the pushed screen", file: file, line: line)
         }
     }
 }
