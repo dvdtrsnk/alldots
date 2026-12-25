@@ -1,7 +1,7 @@
 // The part `pages` of a shared project. Until a page can cross as a new document, a project with one is refused.
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { PAGES_MODULE_ID } from "../../seed/pagesModuleKey.js";
-import { finds, refusingPart } from "./part.js";
+import { finds, holdsItemsOf, refusingPart } from "./part.js";
 
 export const pagesPart = refusingPart(
   "pages",
@@ -43,4 +43,7 @@ export const pagesPart = refusingPart(
           AND properties ->> 'parentItemId' = ANY($1::text[])`,
       [itemIds, schema.databases.get(PAGES_MODULE_ID) ?? null],
     )),
+  async (client, schema) =>
+    (await finds(client, "SELECT 1 FROM docs WHERE tenant_id = app_tenant_default()", [])) ||
+    (await holdsItemsOf(client, schema, PAGES_MODULE_ID)),
 );

@@ -23,6 +23,7 @@ import { detachUsersFromSpaces } from "./spaceMemberErasure.js";
 import { deleteSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { deleteSpaceCalendarFeeds } from "./spaceCalendarFeedsStore.js";
 import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvitations.js";
+import { mayPurgeProjectSpace } from "../projectTransfer/projectSpaceRemnants.js";
 import { deleteOwnerTransfers } from "../projectTransfer/transferStore.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 
@@ -405,6 +406,8 @@ async function purgeUnderLock(
       tenantId,
     ]);
     if (current.length === 0) return false;
+    // A write that reached a project space after its project left must not be erased.
+    if (!(await mayPurgeProjectSpace(pool, tenantId))) return false;
 
     await purgeTenant({ pool, tenantId, roots: [dirs.files, dirs.mailAttachments], signal, appleTokenRevoker });
     return true;

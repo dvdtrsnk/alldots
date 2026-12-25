@@ -412,6 +412,7 @@ describe("an owner whose account is not active", () => {
     await adminPool.query("UPDATE project_transfers SET direction = 'return', attempts = 9 WHERE id = $1", [
       transfer.id,
     ]);
+    await adminPool.query("UPDATE tenants SET status = 'active' WHERE id = $1", [transfer.spaceTenantId]);
     const closeAccountAndFail: TransferStep = {
       name: "closeAccountAndFail",
       run: async () => {
@@ -445,9 +446,8 @@ describe("an owner whose account is not active", () => {
     await setTestTenantStatus(adminPool, other.tenantId, "active");
     await letLeaseRunOut(adminPool, transfer.id);
     await runTransfer(pool, transfer.id);
-    // No move back is registered, so it fails, and a failed return deletes nothing.
-    expect(await stored(projectId)).toMatchObject({ state: "failed", error_code: "move_missing" });
-    expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("active");
+    expect(await stored(projectId)).toMatchObject({ state: "done", error_code: null });
+    expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("deleting");
   });
 });
 

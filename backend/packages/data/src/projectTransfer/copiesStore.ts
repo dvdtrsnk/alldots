@@ -1,7 +1,10 @@
 // SQL for `project_transfer_copies`: which row of a space is the copy of which row of its owner. The map stays with the
 // owner, who alone may know that the two are the same.
 import type { PoolClient } from "pg";
+import { z } from "zod";
 import { requireRowCount } from "./movedRows.js";
+
+const baseSchema = z.record(z.string(), z.unknown());
 
 /** `database` is the inline database that keeps the trashed rows of one that moved. */
 export type CopyKind = "person" | "company" | "database";
@@ -31,6 +34,19 @@ export async function insertCopies(
   return new Map(result.rows.map((row) => [row.original_id, row.copy_id]));
 }
 
+/** The values each copy of a person or company of the space was made with, by copy. */
+export async function listCopyBases(
+  client: PoolClient,
+  spaceTenantId: string,
+): Promise<Map<string, Record<string, unknown>>> {
+  const { rows } = await client.query<{ copy_id: string; base: unknown }>(
+    `SELECT copy_id, base FROM project_transfer_copies
+      WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND base IS NOT NULL`,
+    [spaceTenantId],
+  );
+  return new Map(rows.map((row) => [row.copy_id, baseSchema.parse(row.base)]));
+}
+
 /** The copies the space of a project has, by original. */
 export async function listCopies(
   client: PoolClient,
@@ -43,4 +59,12 @@ export async function listCopies(
     [spaceTenantId, kind],
   );
   return new Map(rows.map((row) => [row.original_id, row.copy_id]));
+}
+
+/** Forgets the copies of a space, once its project has come back. */
+export async function deleteCopies(client: PoolClient, spaceTenantId: string): Promise<void> {
+  await client.query(
+    "DELETE FROM project_transfer_copies WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1",
+    [spaceTenantId],
+  );
 }
