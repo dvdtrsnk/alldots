@@ -73,8 +73,8 @@ import kotlinx.coroutines.flow.merge
  * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] is the
  * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays
  * personal (the calendar beyond what a space serves, mail, the Inbox, the chat with Semp, the journal and sleep) is not
- * sent from here; [HomeSDK.space] hands it out. The tasks routes, the habit of a series and the habits are served in a
- * space.
+ * sent from here; [HomeSDK.space] hands it out. The tasks routes are served in a space, and the habit of a series and
+ * the habits are sent there.
  *
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
  * the app closes the space's screens on it, those under a screen or a sheet of something else once that is gone.

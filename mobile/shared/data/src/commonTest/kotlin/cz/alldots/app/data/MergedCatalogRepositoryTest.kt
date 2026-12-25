@@ -1,7 +1,9 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.PlaceChange
@@ -12,8 +14,12 @@ import cz.alldots.app.domain.SharedProjectPlace
 import cz.alldots.app.domain.SharedProjectsRepository
 import cz.alldots.app.domain.Space
 import cz.alldots.app.domain.Tenant
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -49,6 +55,7 @@ private fun shared(
         (id to SharedProjectPlace(id, spaceId, areas, parent)),
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class MergedCatalogRepositoryTest {
     private var shared: List<SharedProject> = emptyList()
     private var personal = page()
@@ -251,28 +258,33 @@ class MergedCatalogRepositoryTest {
         spaces.forEach { inSpace[it] = page(project("id-$it", it)) }
         var databasesRead = 0
         var queriesAsked = 0
-        var queriesWaiting = CompletableDeferred<Unit>()
-        val held = Recorder { request ->
-            val path = request.url.encodedPath
-            if (path.endsWith("/api/databases")) {
-                databasesRead++
-                json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
-            } else {
-                // No query is answered before all of them are out.
-                if (++queriesAsked == spaces.size + 1) queriesWaiting.complete(Unit)
-                queriesWaiting.await()
-                json(page())
+        val queriesWaiting = CompletableDeferred<Unit>()
+        // On the test's dispatcher the engine answers on one thread, so the counts need no lock.
+        val config = MockEngineConfig().apply {
+            dispatcher = StandardTestDispatcher(testScheduler)
+            addHandler { request ->
+                if (request.url.encodedPath.endsWith("/api/databases")) {
+                    databasesRead++
+                    json("""{"databases":[{"id":"db-projects","key":"projects"}]}""")
+                } else {
+                    // No query is answered before all of them are out.
+                    if (++queriesAsked == spaces.size + 1) queriesWaiting.complete(Unit)
+                    queriesWaiting.await()
+                    json(page())
+                }
             }
         }
+        val storage = InMemorySessionStorage().apply { save(StoredSession("https://s.example", "tok")) }
+        val api = AuthenticatedApi(ApiClient(MockEngine(config)), storage) {}
         val catalog = MergedCatalogRepository(
-            HttpCatalogRepository(ItemsApi(held.api)),
+            HttpCatalogRepository(ItemsApi(api)),
             object : SharedProjectsRepository {
                 override suspend fun sharedProjects() = RepositoryResult.Content(shared)
                 override suspend fun setPlace(projectId: String, change: PlaceChange) = error("not used")
             },
-            TenantReads { if (it is Tenant.Space) held.api.inSpace(it.id) else held.api },
+            TenantReads { if (it is Tenant.Space) api.inSpace(it.id) else api },
             tenants,
-            HttpCollectionReads(held.api),
+            HttpCollectionReads(api),
         )
 
         assertIs<RepositoryResult.Content<List<ProjectRef>>>(catalog.projects())
