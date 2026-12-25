@@ -5,7 +5,7 @@ Question: thr_57dwxi4k9r built `sp-b145aeb8-7623-4fd6-9c5c-4c51ac273564` (12/17)
 - **`MacDestinationTenantTests.swift` lies in the tests of MacShell** (chosen): its literals of today are read by `MacWindowSnapshot` and `MacRecents`, which are MacShell's. *Keep it in MacKit* is rejected: MacKit must not depend on the shell.
 - **Four test targets get `DesignSystem`** (chosen), because the tests of step 3 hold a page through `ScreenHold`. *A second hold for tests in MacKit* is rejected: it would prove something else than the app uses.
 - **The further files** are the parts of steps 3 to 5 that got files of their own, the sheet that hands `SharingSession` the project it leaves, and the tests beside them.
-- **That the mark is whole is seen in the preview** (chosen): a row is one accessibility element, so a test cannot read the frame of the mark. *Give the mark an element of its own* is rejected: VoiceOver reads the row as "name, Shared project". *Drop the demand* is rejected: a cut mark would hide that others see the project.
+- **That the mark is whole is seen in the preview** (chosen): a row is one accessibility element, so a test cannot read the frame of the mark. The preview has the smallest width and names longer than their rows, else nothing is cut and it proves nothing. It names no language: the mark is a symbol and the name is the person's own text. *Give the mark an element of its own* is rejected: VoiceOver reads the row as "name, Shared project". *Drop the demand* is rejected: a cut mark would hide that others see the project.
 
 ## Exact changes
 
@@ -20,7 +20,7 @@ Question: thr_57dwxi4k9r built `sp-b145aeb8-7623-4fd6-9c5c-4c51ac273564` (12/17)
 - ````` `Sources/Project/NewProjectPanel.swift`; test `MacCollectionsPagesTests.swift` ````` became ````` `Sources/Project/NewProjectPanel.swift`; tests `MacCollectionsPagesTests.swift`, `ProjectDeletionTests.swift` `````
 - ````` - mobile/scripts/architecture-policy.json: `allowed` of `MacShell`; mobile/docs ````` became ````` - mobile/scripts/architecture-policy.json: `allowed` of `MacShell` (`ItemMoves`) and of `MacKitTests`, `MacShellTests`, `MacNotesTests`, `MacCollectionsTests` (`DesignSystem`); `Project.swift` of MacKit, MacNotes, MacCollections (that test dependency); mobile/docs `````
 - `````  at a width of 200 in Czech the mark is whole; ````` is gone.
-- ````` - Previews: a sidebar with a shared, a read-only and a pinned shared project; ````` became ````` - Previews: a sidebar with a shared, a read-only and a pinned shared project, where the mark keeps its own size, so the name is cut before it; `````
+- ````` - Previews: a sidebar with a shared, a read-only and a pinned shared project; ````` became ````` - Previews: a sidebar at its smallest width, 200, with a shared, a read-only and a pinned shared project, each with a name longer than its row: the name is cut and the mark behind it is whole; `````
 
 ## Actor and model
 
