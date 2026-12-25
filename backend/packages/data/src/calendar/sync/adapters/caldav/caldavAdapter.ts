@@ -334,7 +334,14 @@ function answerOf(remoteId: string, href: URL, etag: string | null): PutRemoteEv
 function withComponent(event: RemoteEvent, text: string): RemoteEvent {
   const { recurrenceId } = event.fields;
   if (event.seriesRemoteId === null || recurrenceId === null) return event;
-  const component = edited(() => overrideText(text, recurrenceId));
+  let component: string | null;
+  try {
+    component = overrideText(text, recurrenceId);
+  } catch (error) {
+    // The override is written anew from the series then: a value elsewhere in the resource keeps no Event unread.
+    if (!(error instanceof CalendarResourceUnreadableError)) throw error;
+    return event;
+  }
   return component === null || component.length > MAX_EVENT_COMPONENT_LENGTH ? event : { ...event, component };
 }
 

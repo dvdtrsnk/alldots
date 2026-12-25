@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { AsyncResource } from "node:async_hooks";
 import type { Pool, PoolClient } from "pg";
 import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -30,10 +31,19 @@ import { purgeExpiredTrash } from "../trash/purgeExpiredTrash.js";
 
 /** Ends the restore in the member's transaction after the space has the merged values, which rolls that back. */
 const STOP = vi.hoisted(() => ({ isBeforeRowStored: false }));
+/** Runs once after a push has read what a trash kept. */
+const KEPT = vi.hoisted(() => ({ afterRead: null as (() => Promise<unknown>) | null }));
 vi.mock("../calendar/sync/boundEventKeptDayStore.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/boundEventKeptDayStore.js")>();
   return {
     ...original,
+    getKeptDay: async (...args: Parameters<typeof original.getKeptDay>) => {
+      const row = await original.getKeptDay(...args);
+      const act = KEPT.afterRead;
+      KEPT.afterRead = null;
+      await act?.();
+      return row;
+    },
     storeRestoredDay: async (...args: Parameters<typeof original.storeRestoredDay>) => {
       const stored = await original.storeRestoredDay(...args);
       if (!STOP.isBeforeRowStored) return stored;
@@ -64,6 +74,7 @@ beforeAll(async () => {
 
 afterEach(() => {
   STOP.isBeforeRowStored = false;
+  KEPT.afterRead = null;
 });
 
 afterAll(async () => {
@@ -221,6 +232,59 @@ describe("a day trashed in the space and restored", () => {
     const { properties } = await worlds.stored(at.itemId);
     expect(properties.alertMinutes ?? null).toBeNull();
     expect(await push(at)).toEqual({ kind: "nothing" });
+  });
+
+  it.each([
+    { how: "the series moved to another calendar of the account", to: "calendar", component: "what it had" },
+    { how: "the calendar of the series is gone at the provider", to: "gone", component: "what it had" },
+    { how: "the series moved to a calendar of another account", to: "account", component: null },
+  ] as const)("has the member's own values again after $how", async ({ to, component }) => {
+    const uid = { icalUid: "weekly@provider.example" };
+    const at = await stage({
+      series: weekly("weekly", SERIES, uid),
+      day: exceptionOf("weekly", DAY, OWN, uid),
+    });
+    const { a, space } = at.world;
+    await trash(at);
+    const trashed = await pushWith(at, (adapter) => ({
+      getEvent: async (...args) => {
+        const event = await adapter.getEvent(...args);
+        return event === null ? null : { ...event, component: "what it had" };
+      },
+    }));
+    expect(trashed).toEqual({ kind: "sent", operation: "delete" });
+    excludeDay(at);
+    const holder = to === "account" ? await worlds.secondAccount(a, "second") : a;
+    const calendar = to === "account" ? "second" : "other";
+    holder.fake.putEvent(calendar, weekly("copy", { ...SERIES, exceptionDates: [START] }, uid));
+    await worlds.pass(holder);
+    if (to === "gone") a.fake.removeCalendar("work");
+    else a.fake.deleteEvent("work", "weekly");
+    await worlds.pass(a);
+    await restore(at);
+    const written: (string | null | undefined)[] = [];
+    const adapter = holder.fake.adapter();
+    const adapters: CalendarSyncAdapterRegistry = {
+      imap: () => ({
+        ...adapter,
+        putEvent: async (remote, input, signal) => {
+          written.push(input.component);
+          return adapter.putEvent(remote, input, signal);
+        },
+      }),
+    };
+    for (let run = 0; run < 4; run += 1) {
+      const { kind } = await runInTenant(space, () =>
+        handleCalendarBoundEventPushTask(pool, { eventItemId: at.itemId }, { adapters }),
+      );
+      if (kind !== "superseded" && kind !== "waiting") break;
+      await worlds.pass(holder);
+    }
+
+    const day = holder.fake.events(calendar).find(({ fields }) => fields.recurrenceId !== null)?.fields;
+    expect(day).toMatchObject({ ...OWN, timeFrom: "10:00", recurrenceId: START });
+    expect(written).toEqual([component]);
+    expect(await keptDays(admin, holder.tenantId)).toEqual({});
   });
 
   it("with shared details, has the member's own alert and the description and link of the item", async () => {
@@ -404,6 +468,7 @@ describe("a restore that merges the version a trash kept", () => {
     { what: "stopped before the provider was written", stop: "row", setBack: false, place: "Clinic" },
     { what: "stopped after the provider was written", stop: "provider", setBack: false, place: "Clinic" },
     { what: "stopped, and the space sets its place back", stop: "row", setBack: true, place: "Room B" },
+    { what: "stopped after the item was written, its place set back", stop: "item", setBack: true, place: "Room B" },
   ])("tells once that the member's value won, $what", async ({ stop, setBack, place }) => {
     const at = await bothMoved();
     if (stop === "item") {
@@ -455,6 +520,22 @@ describe("a restore that merges the version a trash kept", () => {
     expect(dayOf(at)).toMatchObject({ ...OWN, place: "Roof" });
     expect(await itemOf(at)).toMatchObject({ place: "Roof" });
     expect(await toldA(at)).toBe(1);
+  });
+
+  it("writes nothing over a day that is trashed again while the restore runs, which the next restore has", async () => {
+    const at = await changedUnread({ name: "Dentist" });
+    await trashAndSend(at);
+    await restore(at);
+    // Outside the tenant of the push that reads the kept version.
+    KEPT.afterRead = AsyncResource.bind(() => trash(at));
+
+    expect(await push(at)).toEqual({ kind: "superseded" });
+
+    expect(dayOf(at)).toBeUndefined();
+    expect(await push(at)).toEqual({ kind: "sent", operation: "delete" });
+    await restoreAndSend(at);
+    expect(dayOf(at)).toMatchObject({ ...OWN, name: "Dentist" });
+    expect(await itemOf(at)).toMatchObject({ name: "Dentist" });
   });
 
   it("ends failed when a rule of the space refuses the kept version, which stays kept", async () => {

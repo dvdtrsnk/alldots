@@ -29,7 +29,7 @@ import {
   type PutRemoteEventResult,
   type RemoteEventFields,
 } from "./adapter.js";
-import { mergeKeptDay, type RestoredDay } from "./boundEventDay.js";
+import { mergeKeptDay, replacedSinceBrought, type RestoredDay } from "./boundEventDay.js";
 import {
   forgetKeptDay,
   getKeptDay,
@@ -119,6 +119,8 @@ type NoDayPlan = { kind: "nothing" } | { kind: "failed"; code: string };
 /** The restore of a day whose trash kept the member's version. */
 interface Restored {
   row: KeptDay;
+  /** The item as the provider would have it. */
+  held: RemoteEventFields;
   /** The item as the provider would have it, without the merge. */
   sent: RemoteEventFields;
   merge: RestoredDay;
@@ -180,7 +182,7 @@ export async function planDayPush(
   const shown = localEventFields(item.properties, target.spaceZone, true);
   if (shown === null) return { kind: "failed", code: "invalidEvent" };
   const merge = mergeKeptDay(row, { held: shown, sent: sides.fields }, target.privateDetails);
-  const restored = { row, sent: sides.fields, merge };
+  const restored = { row, held: shown, sent: sides.fields, merge };
   return { ...day, kind: "createDay", fields: merge.fields, start, restored };
 }
 
@@ -309,10 +311,12 @@ async function createDay(
   plan: Extract<DayPlan, { kind: "createDay" }>,
 ): Promise<CalendarEventPushResult> {
   const { spaceId, eventItemId, target } = context;
-  const { series, fields, start, restored, endpoint } = plan;
+  const { series, start, restored, endpoint } = plan;
+  let fields = plan.fields;
   if (restored !== null) {
-    const ended = await restoreInSpace(context, plan, restored);
-    if (ended !== null) return ended;
+    const outcome = await restoreInSpace(context, plan, restored);
+    if ("ended" in outcome) return outcome.ended;
+    fields = outcome.fields;
   }
   const kept = { spaceTenantId: spaceId, spaceEventId: target.masterId, day: dayOfStart(start) };
   // Another account would send the guests of the former one's organizer.
@@ -379,8 +383,8 @@ async function createDay(
 async function restoreInSpace(
   context: PushContext,
   plan: Extract<DayPlan, { kind: "createDay" }>,
-  { row, sent, merge }: Restored,
-): Promise<CalendarEventPushResult | null> {
+  { row, held, sent, merge }: Restored,
+): Promise<{ ended: CalendarEventPushResult } | { fields: RemoteEventFields }> {
   const { spaceId, eventItemId } = context;
   const { series, start, endpoint } = plan;
   const { remoteId, href, calendarItemId } = series;
@@ -409,22 +413,35 @@ async function restoreInSpace(
     });
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
-    return settle(context, "failed", "invalidEvent", { kind: "failed", code: "invalidEvent" });
+    const ended = await settle(context, "failed", "invalidEvent", { kind: "failed", code: "invalidEvent" });
+    return { ended };
   }
-  if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
-  if (applied.kind === "pendingPush") return { kind: "superseded" };
-  const isNoticeDue = applied.kind === "applied" && applied.resumed?.isNoticeDue === true;
+  if (applied.kind === "ended") return { ended: await settle(context, "sent", null, { kind: "nothing" }) };
+  if (applied.kind === "pendingPush") return { ended: { kind: "superseded" } };
+  const resumed = applied.kind === "applied" ? applied.resumed : undefined;
+  // What a run before this one brought and the space holds otherwise by now was chosen since, and stays.
+  const { privateDetails } = context.target;
+  const since =
+    resumed === undefined
+      ? new Set<never>()
+      : replacedSinceBrought(
+          snapshotFields(resumed.change.live.row.baseSnapshot),
+          { merged: merge.fields, held },
+          privateDetails,
+        );
+  const final = since.size === 0 ? merge : mergeKeptDay(row, { held, sent }, privateDetails, since);
+  const isToTell = final.notTaken.length > 0 || final.replaced.length > 0 || resumed?.isNoticeDue === true;
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
       const { spaceTenantId, spaceEventId, day } = row;
-      const stored = { spaceTenantId, spaceEventId, day, ...merge.stored, nonce: newSyncNonce() };
+      const stored = { spaceTenantId, spaceEventId, day, ...final.stored, nonce: newSyncNonce() };
       if (!(await storeRestoredDay(client, stored))) return;
-      if (!isLost && !isNoticeDue) return;
+      if (!isToTell) return;
       const calendar = calendarOf(plan.ids, endpoint, spaceId);
-      await notifyOverwritten(client, calendar, eventItemId, merge.fields.name, `restored:${randomUUID()}`);
+      await notifyOverwritten(client, calendar, eventItemId, final.fields.name, `restored:${randomUUID()}`);
     }),
   );
-  return null;
+  return { fields: final.fields };
 }
 
 /**

@@ -89,6 +89,7 @@ export class FakeCalDavServer {
   refuseNextWrite = false;
   /** A PUT whose body has this text is answered 403, as by a server that does not take what it says. */
   refusedText: string | null = null;
+  refusedStatus = 403;
   /** Delay before each request is answered, standing in for one network round trip. */
   latencyMs = 0;
   /** The origin the principal's `calendar-home-set` names; this server's own when `null`. */
@@ -430,7 +431,7 @@ export class FakeCalDavServer {
     const existing = located.stored.resources.get(located.file);
     const ifMatch = req.headers["if-match"];
     if (this.takeRefusal()) return this.send(res, 412, "");
-    if (this.refusedText !== null && body.includes(this.refusedText)) return this.send(res, 403, "");
+    if (this.refusedText !== null && body.includes(this.refusedText)) return this.send(res, this.refusedStatus, "");
     if (req.headers["if-none-match"] === "*" && existing !== undefined) return this.send(res, 412, "");
     if (ifMatch !== undefined && ifMatch !== existing?.etag) return this.send(res, 412, "");
     const etag = this.putResource(located.name, located.file, body);

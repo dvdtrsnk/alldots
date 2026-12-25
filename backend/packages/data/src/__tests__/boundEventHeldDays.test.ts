@@ -140,7 +140,8 @@ const COPIES = [
   { copy: "a viewer's copy", way: "viewer" },
   { copy: "a copy held back by the source's switch", way: "switch" },
 ] as const;
-type Way = (typeof COPIES)[number]["way"];
+/** `second`: a copy in another account of `a`'s. */
+type Way = (typeof COPIES)[number]["way"] | "second";
 
 /** `holder`'s copy `copy` of the series that `a` shared, in the calendar `calendar`; nobody changed it yet. */
 async function following(way: Way) {
@@ -148,8 +149,8 @@ async function following(way: Way) {
   const { a, b, owner } = world;
   if (way !== "switch") await worlds.writeThrough(world, a, true);
   const seriesId = await worlds.attachRemote(world, a, weekly("weekly"));
-  const holder = way === "merged" ? a : b;
-  const calendar = way === "merged" ? "other" : "work";
+  const holder = way === "merged" ? a : way === "second" ? await worlds.secondAccount(a, "second") : b;
+  const calendar = way === "merged" ? "other" : way === "second" ? "second" : "work";
   const icalUid = way === "merged" ? "own@provider.example" : SHARED_UID;
   refuseSecondExceptions(holder.fake);
   holder.fake.putEvent(calendar, weekly("copy", {}, { icalUid }));
@@ -177,8 +178,9 @@ async function following(way: Way) {
     deleteDay: (day: string) => holder.fake.deleteEvent(calendar, `copy-${day}`),
     /** The copy becomes the source of truth; no pass has read it as the source yet but for a merged one. */
     takeOver: async () => {
-      if (way === "merged") {
-        a.fake.deleteEvent("work", "weekly");
+      if (way === "merged" || way === "second") {
+        if (way === "merged") a.fake.deleteEvent("work", "weekly");
+        else a.fake.removeCalendar("work");
         await worlds.pass(a);
         return;
       }
@@ -1105,9 +1107,9 @@ describe("what the member had on a held day whose trash was sent", () => {
     { how: "as the pass read it", way: "viewer", between: null, text: "Dentist", name: "Dentist" },
     { how: "changed again before the trash was sent", way: "viewer", between: "change", text: "Newer", name: "Weekly" },
     { how: "set back before the trash was sent", way: "viewer", between: "delete", text: "Dentist", name: "Dentist" },
-    { how: "of a marked day of a merged copy", way: "merged", between: null, text: "Dentist", name: "Dentist" },
+    { how: "of a marked day of a second account's copy", way: "second", between: null, text: "Dentist", name: "Dentist" },
   ] as const)("comes back when the day is restored: $how", async ({ way, between, text, name }) => {
-    const calendar = way === "merged" ? "other" : "work";
+    const calendar = way === "second" ? "second" : "work";
     const f = await following(way);
     await f.change(f.moved(DAY, { alertMinutes: 25, name: "Dentist" }));
     const id = await f.open(f.a);

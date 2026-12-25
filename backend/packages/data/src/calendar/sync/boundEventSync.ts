@@ -898,6 +898,11 @@ async function applyChange(
   }
   const item = mayWrite ? await lockLiveItem(client, events, row.spaceEventId) : null;
   if (item === null) {
+    // A push writes nothing into a trashed item: what was made of it since, as its trash, has a push of its own.
+    const { mergeOfRevision } = options;
+    if (isPush && (await leavesToPush(client, source, row.spaceEventId, { isSource, mergeOfRevision }))) {
+      return { kind: "pendingPush" };
+    }
     // The push of the trash, or of a restore before it, still needs what the state is to be merged with. After a move
     // the trash waits for the former source's push.
     if (

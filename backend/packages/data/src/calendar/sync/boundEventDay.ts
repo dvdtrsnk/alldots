@@ -286,6 +286,7 @@ export function mergeKeptDay(
   { kept, base, trashed }: Record<"kept" | "base" | "trashed", RemoteEventFields>,
   { held, sent }: { held: RemoteEventFields; sent: RemoteEventFields },
   privateDetails: boolean,
+  chosenSince: ReadonlySet<DayField> = new Set(),
 ): RestoredDay {
   const { fields: merged } = mergeBoundEventFields({ ...base }, sent, kept);
   const fields: RemoteEventFields = { ...merged, recurrenceId: sent.recurrenceId, alertMinutes: kept.alertMinutes };
@@ -294,7 +295,7 @@ export function mergeKeptDay(
   const shared = sharedFields(privateDetails);
   for (const field of shared) {
     const isMembers = !isSame(field, kept, base);
-    const isChosen = !isSame(field, held, trashed);
+    const isChosen = chosenSince.has(field) || !isSame(field, held, trashed);
     if (isChosen || !isMembers) {
       Object.assign(fields, pickKeys(sent, [field]));
       if (isChosen && isMembers && !isSame(field, kept, sent)) restored.notTaken.push(field);
@@ -308,6 +309,19 @@ export function mergeKeptDay(
   const trashedNow = { ...held, ...pickKeys(fields, restored.taken) };
   const version = { ...kept, ...pickKeys(trashedNow, shared) };
   return { ...restored, stored: { kept: version, base: version, trashed: trashedNow } };
+}
+
+/**
+ * The shared fields that the space has had as `merged`, which `brought` tells of a run that stopped, and holds otherwise
+ * by now: the space chose them since.
+ */
+export function replacedSinceBrought(
+  brought: EventContent,
+  { merged, held }: { merged: RemoteEventFields; held: RemoteEventFields },
+  privateDetails: boolean,
+): ReadonlySet<DayField> {
+  const isReplaced = (field: DayField) => isSame(field, brought, merged) && !isSame(field, held, merged);
+  return new Set(sharedFields(privateDetails).filter(isReplaced));
 }
 
 function pickKeys(from: RemoteEventFields, fields: readonly DayField[]): Partial<RemoteEventFields> {

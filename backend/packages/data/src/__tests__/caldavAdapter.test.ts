@@ -1177,6 +1177,14 @@ describe("CalDAV adapter against a fake server", () => {
       expect(read?.component).toContain("ATTACH:https://files.example/plan.pdf");
     });
 
+    it("writes nothing of a day when the server does not take the object for now", async () => {
+      server.refusedStatus = 423;
+
+      await expect(writeDayItHad("X-ALT-DESC")).rejects.toMatchObject({ code: "providerUnavailable" });
+
+      expect(vevents()).toHaveLength(1);
+    });
+
     it("writes the day from its series when the server refuses what the day had", async () => {
       const { override, fields, read } = await writeDayItHad("X-ALT-DESC");
 
