@@ -23,7 +23,8 @@ extension MacWindowModel {
     }
 
     /// Opens a project of another tenant than the person's own. It shows the sharing sheet, which finds the tenant by
-    /// the project id; a page would ask the person's own tenant and stay in the history of the tab.
+    /// the project id, so `spaceId` is not needed; a page would ask the person's own tenant and stay in the history of
+    /// the tab.
     public func openSharedProject(id: String, spaceId: String, name: String?) {
         if let name { CollectionTitleHints.rememberItem(id: id, title: name) }
         showSharing(projectId: id)

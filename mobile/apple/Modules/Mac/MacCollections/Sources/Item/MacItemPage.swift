@@ -21,13 +21,15 @@ struct MacItemPage: View {
     // MARK: - State
     /// Where the modifier keys of the last click asked a related collection to open; its filter comes as an effect.
     @State private var requested: MacDisposition?
-    @StateObject private var deletion: ProjectDeletion
+    @Environment(\.macPageContext)
+    private var context
+    private let sharedDeletion: MacSharedProjectDeletion
 
     // MARK: - Init
     init(itemId: String, databaseKey: String?, models: any ScreenModelFactory) {
         self.itemId = itemId
         self.databaseKey = databaseKey
-        _deletion = StateObject(wrappedValue: ProjectDeletion(MacSharedProjectDeletion(models: models)))
+        sharedDeletion = MacSharedProjectDeletion(models: models)
         _store = StateObject(wrappedValue: ItemStore(models.makeItem(itemId: itemId, databaseKey: databaseKey)))
     }
 
@@ -39,7 +41,6 @@ struct MacItemPage: View {
             .macSempSubject(subject)
             .itemAlerts(store)
             .filePreview(store, isInline: isFile)
-            .onDisappear { deletion.cancel() }
             .observing(store) { route($0) }
             .refreshesInBackground { if isActive { store.send(.refresh) } }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
@@ -203,8 +204,10 @@ private extension MacItemPage {
     /// Deletes the item: a shared project ends for the others first, everything else is asked about as ever.
     func delete() {
         guard isProject else { return store.send(.deletion(.request)) }
-        deletion.run(
-            itemId, title: title ?? "",
+        // A page outside a shell is never told that it left.
+        let page = context ?? MacPageContext(destination: .item(id: itemId, databaseKey: databaseKey), placement: .tab)
+        page.deleteProject(
+            itemId, title: title ?? "", with: sharedDeletion,
             ordinary: { [store] in store.send(.deletion(.request)) },
             gone: { [navigator] in navigator.leave() }
         )

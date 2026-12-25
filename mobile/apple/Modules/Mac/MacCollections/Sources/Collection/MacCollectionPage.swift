@@ -13,7 +13,9 @@ struct MacCollectionPage: View {
     @StateObject private var sessions = ItemSessions()
     @StateObject private var uploads = UploadQueue()
     @StateObject private var work = CollectionWork()
-    @StateObject private var projectDeletion: ProjectDeletion
+    @Environment(\.macPageContext)
+    private var context
+    private let sharedDeletion: MacSharedProjectDeletion
     @StateObject private var dragState = CollectionDragState()
     @Environment(\.macNavigator)
     private var navigator
@@ -39,7 +41,7 @@ struct MacCollectionPage: View {
     // MARK: - Init
     init(target: CollectionTarget, models: any ScreenModelFactory) {
         self.target = target
-        _projectDeletion = StateObject(wrappedValue: ProjectDeletion(MacSharedProjectDeletion(models: models)))
+        sharedDeletion = MacSharedProjectDeletion(models: models)
         _store = StateObject(wrappedValue: {
             let store = CollectionStore(models.makeCollection(target: target))
             store.send(.table(.show))
@@ -51,7 +53,6 @@ struct MacCollectionPage: View {
     var body: some View {
         content
             .background { ItemSessionHost(sessions: sessions) }
-            .onDisappear { projectDeletion.cancel() }
             .macPage(title: title, icon: icon, breadcrumb: breadcrumb)
             .macCommands(commands)
             .observing(store) { route($0) }
@@ -317,8 +318,10 @@ extension MacCollectionPage {
     func delete(_ ids: [String], _ title: String) {
         if ids.count == 1, databaseKey == DatabaseKey.projects {
             // The list stays when a shared project goes; only the page of an item leaves.
-            projectDeletion.run(
-                ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title,
+            // A page outside a shell is never told that it left.
+            let page = context ?? MacPageContext(destination: .allProjects, placement: .tab)
+            page.deleteProject(
+                ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title, with: sharedDeletion,
                 ordinary: { [sessions, databaseKey, models] in
                     sessions.session(ids[0], databaseKey: databaseKey, models: models)?
                         .whenRead { $0.send(.deletion(.request)) }

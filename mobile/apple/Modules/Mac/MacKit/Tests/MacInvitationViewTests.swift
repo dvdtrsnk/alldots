@@ -16,7 +16,7 @@ final class MacInvitationViewTests: XCTestCase {
                 invitation, isAnswering: true, isDisabled: true, accept: {}, decline: {}
             ).frame(width: CGFloat(width)).environment(\.locale, Locale(identifier: "cs"))).fittingSize.height
         }
-        XCTAssertGreaterThanOrEqual(heights[0], heights[1])
+        XCTAssertGreaterThan(heights[0], heights[1])
         XCTAssertEqual(MacKitIdentifiers.invitationAcceptPrefix + invitation.id, "invitation.accept.i")
     }
 }

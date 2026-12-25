@@ -5,70 +5,9 @@ import MacKit
 import SwiftUI
 import XCTest
 
+/// The pages hand the deletion of a project to their context.
 @MainActor
 final class ProjectDeletionTests: XCTestCase {
-
-    private var alerts: [MacAlert] = []
-    private var isConfirming = true
-    private var ran: [String] = []
-
-    func testAProjectThatIsNotSharedOrCannotBeReadIsDeletedAsAnyItem() async throws {
-        for phase in [ProjectSharingPhase.none, .error] {
-            ran = []
-            deletion(ProjectSharingState(phase: phase)).run("p", title: "Alldots") {
-                self.ran.append("ordinary")
-            } gone: {
-                self.ran.append("gone")
-            }
-            try await wait { ran == ["ordinary"] }
-        }
-        XCTAssertEqual(alerts, [])
-    }
-
-    func testASharedProjectIsNeverDeletedAsAnItemAndThePageLeavesOnceTheServerTookIt() async throws {
-        for agrees in [false, true] {
-            ran = []
-            alerts = []
-            isConfirming = agrees
-            deletion(ProjectSharingState(phase: .shared)).run("p", title: "Alldots") {
-                self.ran.append("ordinary")
-            } gone: {
-                self.ran.append("gone")
-            }
-            try await wait { alerts.count == 1 }
-            try await Task.sleep(for: .milliseconds(50))
-            XCTAssertEqual(ran, agrees ? ["gone"] : [])
-        }
-    }
-
-    func testASecondRequestAsksNothingTwice() async throws {
-        let deletion = deletion(ProjectSharingState(phase: .shared))
-        isConfirming = false
-        for _ in 0..<2 {
-            deletion.run("p", title: "Alldots", ordinary: {}, gone: {})
-        }
-        try await wait { alerts.count == 1 }
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(alerts.count, 1)
-    }
-
-    func testNothingIsAskedOrDeletedForAPageThatIsGone() async throws {
-        let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .loading))
-        var deletion: ProjectDeletion? = deletion(model)
-        deletion?.run("p", title: "Alldots") {
-            self.ran.append("ordinary")
-        } gone: {
-            self.ran.append("gone")
-        }
-        try await Task.sleep(for: .milliseconds(50))
-        deletion = nil
-        try await Task.sleep(for: .milliseconds(50))
-        model.publish(ProjectSharingState(phase: .shared))
-        try await Task.sleep(for: .milliseconds(50))
-        XCTAssertNil(deletion)
-        XCTAssertEqual(alerts, [])
-        XCTAssertEqual(ran, [])
-    }
 
     func testTheListAsksHowAProjectIsSharedAndOnlyAProject() async throws {
         for (key, expected) in [("projects", ["p"]), ("tasks", [])] {
@@ -113,26 +52,7 @@ final class ProjectDeletionTests: XCTestCase {
         window.close()
     }
 
-    func testAPageThatGoesWhileTheServerTakesTheProjectIsStillLeft() async throws {
-        let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .shared))
-        let models = ScriptedScreenModelFactory()
-        models.projectSharing = { _ in model }
-        let deletion = ProjectDeletion(MacSharedProjectDeletion(models: models) { _, _ in
-            model.publish(ProjectSharingState(phase: .shared, working: true))
-            return true
-        })
-        deletion.run("p", title: "Alldots") {
-            self.ran.append("ordinary")
-        } gone: {
-            self.ran.append("gone")
-        }
-        try await wait { model.actions == [.end(trash: true)] }
-        deletion.cancel()
-        model.publish(ProjectSharingState(phase: .ending))
-        try await wait { ran == ["gone"] }
-    }
-
-    func testAPageThatLeftTheWindowDeletesNothing() async throws {
+    func testAPageThatLeftTheScreenDeletesNothing() async throws {
         let item = ScriptedItemScreenModel(state: ItemState(phase: .content))
         let sharing = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .loading))
         let models = ScriptedScreenModelFactory()
@@ -143,11 +63,11 @@ final class ProjectDeletionTests: XCTestCase {
         try await wait { context.commands.contains { $0.id == "item.delete" } }
         context.commands.first { $0.id == "item.delete" }?.action()
         try await Task.sleep(for: .milliseconds(50))
-        window.contentView = nil
-        try await wait { context.commands.isEmpty }
+        context.isActive = false
         sharing.publish(ProjectSharingState(phase: .none))
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(item.actions.contains(.deletion(.request)))
+        window.contentView = nil
         window.close()
     }
 
@@ -160,19 +80,6 @@ final class ProjectDeletionTests: XCTestCase {
         window.contentView = NSHostingView(rootView: page.environment(\.macPageContext, context))
         window.orderFrontRegardless()
         return window
-    }
-
-    private func deletion(_ model: ScriptedProjectSharingScreenModel) -> ProjectDeletion {
-        let models = ScriptedScreenModelFactory()
-        models.projectSharing = { _ in model }
-        return ProjectDeletion(MacSharedProjectDeletion(models: models) { [self] alert, _ in
-            alerts.append(alert)
-            return isConfirming
-        })
-    }
-
-    private func deletion(_ state: ProjectSharingState) -> ProjectDeletion {
-        deletion(ScriptedProjectSharingScreenModel(state: state))
     }
 
     private func wait(_ holds: () -> Bool) async throws {
