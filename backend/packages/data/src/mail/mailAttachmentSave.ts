@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { saveSpaceMailAttachment, spaceRequest } from "./sharedMail/spaceReads.js";
 import { Transform, type Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { tenantBlobStorageKey } from "../blobs/blobsStore.js";
@@ -282,6 +283,8 @@ export function createMailAttachmentSaveRouteHandler(pool: Pool, dependencies: M
   return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult<{ fileItemId: string }>> => {
     const emailId = requireUuidParam(ctx.params, "emailId");
     const attachmentId = requireUuidParam(ctx.params, "attachmentId");
+    if (spaceRequest() !== null)
+      return { status: 200, body: await saveSpaceMailAttachment(pool, { emailId, attachmentId }) };
     return {
       status: 200,
       body: await saveMailAttachment(pool, dependencies, { emailId, attachmentId, userId: ctx.identity.user.id }),
