@@ -756,33 +756,46 @@ describe("a change in the space between the takeover and the pass that settles t
   });
 
   it.each([
-    { what: "another title", restored: { name: "Planning" }, edit: { name: "Retro" }, name: "Retro" },
-    { what: "the title of the series again", restored: { name: "Retro" }, edit: { name: "Weekly" }, name: "Weekly" },
+    { what: "another title", titles: ["Planning", "Retro"] },
+    { what: "the title of the series again", titles: ["Retro", "Weekly"] },
+    {
+      what: "the title of the series again, and so did a push of another title before,",
+      titles: ["Planning", "Retro", "Weekly"],
+    },
   ])(
-    "reaches the calendar when it gives the restored day $what after a push that stopped once it had sent the restore",
-    async ({ restored, edit, name }) => {
+    "reaches the calendar when a push of the restored day stopped once it had sent it and it is given $what",
+    async ({ titles }) => {
       const t = await secondCopy();
+      const { fake } = t.second;
       await t.move();
       await cancelInSpace(t);
       await t.takeOver();
       await t.pass();
       await t.trash(t.itemId);
       await t.restore(t.itemId);
-      await t.edit(t.itemId, restored);
-      t.second.fake.deleteEvent("second", `copy-${DAY}`);
-      HOOKS.beforeMark = () => {
-        throw new Error("stopped");
-      };
-      await expect(t.settle()).rejects.toThrow("stopped");
-      expect(await t.item()).toMatchObject({ cancelled: true });
-      expect(t.atProvider()).toMatchObject(restored);
+      fake.deleteEvent("second", `copy-${DAY}`);
+      const last = titles.at(-1);
+      for (const name of titles.slice(0, -1)) {
+        await t.edit(t.itemId, { name });
+        HOOKS.beforeMark = () => {
+          throw new Error("stopped");
+        };
+        await expect(t.settle()).rejects.toThrow("stopped");
+        expect(await t.item()).toMatchObject({ cancelled: true });
+        expect(t.atProvider()).toMatchObject({ name });
+        // The provider lists what the push sent with a value of its own.
+        const sent = fake.events("second").find(({ fields }) => fields.recurrenceId !== null);
+        if (sent === undefined) throw new Error("The provider has no exception");
+        fake.putEvent("second", { ...sent, sequence: 1 });
+        await t.pass();
+      }
 
-      await t.edit(t.itemId, edit);
+      await t.edit(t.itemId, { name: last });
       await t.settle();
       await t.pass();
 
-      expect(await t.shown()).toEqual([`09:00 ${name}`]);
-      expect(t.atProvider()).toMatchObject({ name, timeFrom: "09:00" });
+      expect(await t.shown()).toEqual([`09:00 ${last}`]);
+      expect(t.atProvider()).toMatchObject({ name: last, timeFrom: "09:00" });
       expect(await t.told()).toBe(0);
     },
   );

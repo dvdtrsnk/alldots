@@ -266,9 +266,9 @@ export function dayBaseOf({ baseSnapshot }: { baseSnapshot: Record<string, unkno
 }
 
 /**
- * The snapshot of an exception with which a push sent the restore of its day. Until the item is marked as sent it can
- * still be cancelled, and the exception is then the space's own and no version of the member's. Every version stored
- * after that has no mark. The mark is no part of the provider's version.
+ * The snapshot of an exception that a push sent as the restore of its day. Until the item is marked as sent it can still
+ * be cancelled, and the exception is then the space's own and no version of the member's. A version that a pass stores
+ * has no mark. The mark is no part of the provider's version.
  */
 export function withSentRestore(snapshot: Record<string, unknown>): Record<string, unknown> {
   return { ...snapshot, sentRestore: true };

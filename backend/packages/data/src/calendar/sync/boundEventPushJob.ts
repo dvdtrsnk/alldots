@@ -69,6 +69,7 @@ import {
   calendarOf,
   isStoredVersion,
   retryPush,
+  sentSnapshot,
   settle,
   settleRevision,
   sourceBindingOf,
@@ -686,7 +687,7 @@ async function updateRemote(
       remoteId: ref.remoteId,
       href: ref.href ?? state.href,
       etag: ref.etag,
-      baseSnapshot: snapshotOf({
+      baseSnapshot: sentSnapshot(context, {
         fields,
         seriesRemoteId: seriesRemoteIdOf(state),
         ...participantsOf(state.baseSnapshot),
