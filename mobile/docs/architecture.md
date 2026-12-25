@@ -1499,8 +1499,8 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of the item.
 - `TenantReads` sends the requests of the merged catalog, each through the api of its tenant, so its answer is kept under
   that tenant, and the answer of a space lost meanwhile is a failure. `MergedCatalogRepository` reads every project of
-  every tenant through it: a shared tenant that cannot be read is left out, and so are all of them when
-  `sharedProjects` fails; a failed personal read fails.
+  every tenant through it: a shared tenant that cannot be read is left out; a failed personal read, that of
+  `sharedProjects` included, fails.
 - A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
   sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
   (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
