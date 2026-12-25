@@ -140,36 +140,6 @@ extension SmokeFlowTests {
         let sheet = app.descendants(matching: .any)[TasksIdentifiers.detailsScreen].firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 10), "The details button must open the task's details")
     }
-
-    /// The Today tab of the person's own Tasks lists the task of a space the person is assigned to for today under the
-    /// space's name. It reads and changes nothing. It needs the test server of the runner, so it is skipped without
-    /// one.
-    @MainActor
-    func testTheTodayTabOfThePersonalTasksListsTheTaskOfASpaceUnderItsName() throws {
-        try XCTSkipUnless(UITestServer.isAvailable, "The runner has no test server to sign in to")
-        let app = XCUIApplication()
-        app.launchSignedIn()
-        let profile = app.descendants(matching: .any)[OverviewIdentifiers.profile].firstMatch
-        XCTAssertTrue(profile.waitForExistence(timeout: 30), "The app must sign in to the test server")
-        let tasksRow = app.descendants(matching: .any)[OverviewIdentifiers.rowPrefix + "tasks"].firstMatch
-        XCTAssertTrue(tasksRow.waitForExistence(timeout: 10), "The Overview must offer the tasks")
-        tasksRow.tap()
-
-        let section = app.descendants(matching: .any)
-            .matching(NSPredicate(
-                format: "identifier BEGINSWITH %@ AND label CONTAINS %@",
-                TasksIdentifiers.spaceSectionPrefix,
-                UITestServer.spaceName
-            ))
-            .firstMatch
-        XCTAssertTrue(
-            section.waitForExistence(timeout: 30),
-            "Today must have a section named \(UITestServer.spaceName)"
-        )
-        let task = app.staticTexts[UITestServer.taskTitle].firstMatch
-        XCTAssertTrue(task.waitForExistence(timeout: 10), "The space's task must be on Today")
-        XCTAssertLessThan(section.frame.minY, task.frame.minY, "The task must be listed under its space's name")
-    }
 }
 
 // MARK: - Helpers

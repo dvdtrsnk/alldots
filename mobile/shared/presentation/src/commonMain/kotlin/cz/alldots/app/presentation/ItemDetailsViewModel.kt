@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.AppModuleKey
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.core.ItemMoveRefusal
 import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
@@ -29,7 +30,10 @@ import cz.alldots.app.domain.ScheduleRules
 import cz.alldots.app.domain.SharedEvent
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.spaceId
+import cz.alldots.app.domain.tenant
 import cz.alldots.app.domain.holding
 import cz.alldots.app.domain.isInDayOf
 import cz.alldots.app.domain.pathMatches
@@ -66,6 +70,8 @@ internal class ItemDetailsDependencies(
     val bindings: EventBindingRepository? = null,
     val merges: EventMergeRepository? = null,
     val foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
+    /** The projects of every tenant and the move between them; `null` where the item cannot leave its tenant. */
+    val choices: ProjectChoices? = null,
 ) {
     val changes: ItemChanges get() = work.changes
     val undo: ItemUndo get() = work.undo
@@ -267,6 +273,23 @@ class ItemDetailsViewModel internal constructor(
     /** Whether the Habits app module is on; the habit switch is offered only then. */
     private var habitsEnabled = false
 
+    /** The move to a project of another tenant; after it the sheet is left and reads nothing more. */
+    private val moveFlow: ItemMoveFlow? = dependencies.choices?.let { choices ->
+        ItemMoveFlow(
+            viewModelScope,
+            choices.moves,
+            show = { view -> showMove(view) },
+            moved = { movedId, to ->
+                left = true
+                dependencies.changes.announce()
+                emit(ItemDetailsEffect.Moved(movedId, to.spaceId))
+            },
+        )
+    }
+    private var moveConfirmed = false
+    private var goneWhileMoving = false
+    private var left = false
+
     private var readOnly = dependencies.access?.readOnly?.value == true
 
     /** Whether the sheet is the member's own view of an event of a space, where their personal values live. */
@@ -326,6 +349,11 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.AcceptMerge -> merge?.accept(action.proposalId)
             is ItemDetailsAction.DismissMerge -> merge?.dismiss(action.proposalId)
             ItemDetailsAction.DismissMergeRefusal -> merge?.dismissRefusal()
+            ItemDetailsAction.ConfirmMove -> {
+                moveConfirmed = true
+                moveFlow?.confirm()
+            }
+            ItemDetailsAction.DismissMove -> moveFlow?.dismiss()
             is ItemDetailsAction.SetHabit ->
                 if (habitsEnabled) habit?.set(action.on) { edit(ItemDetailsAction.SetRepeat(TaskRepeat.DAILY)) }
             is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -335,12 +363,13 @@ class ItemDetailsViewModel internal constructor(
             is ItemDetailsAction.SetTimed, is ItemDetailsAction.SetEnded, is ItemDetailsAction.SetTimeFrom,
             is ItemDetailsAction.SetTimeTo, is ItemDetailsAction.SetAllDay, is ItemDetailsAction.SetRepeat,
             is ItemDetailsAction.SetRepeatRule, ItemDetailsAction.SkipOccurrence, is ItemDetailsAction.SetSeriesEnd,
-            is ItemDetailsAction.SelectProject, is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
+            is ItemDetailsAction.TogglePerson, is ItemDetailsAction.RemoveFile,
             is ItemDetailsAction.Unlink, is ItemDetailsAction.Relink, is ItemDetailsAction.SetAssignees,
             is ItemDetailsAction.SetStart, is ItemDetailsAction.SetEnd, is ItemDetailsAction.SetAlert,
             is ItemDetailsAction.SetTravel, is ItemDetailsAction.SetUrl, is ItemDetailsAction.SelectCalendar,
             is ItemDetailsAction.SetResponse, is ItemDetailsAction.SetPrivateNote, is ItemDetailsAction.SetInMyDay,
             -> if (staying()) edit(action)
+            is ItemDetailsAction.SelectProject -> if (staying()) selectProject(action)
         }
     }
 
@@ -350,9 +379,57 @@ class ItemDetailsViewModel internal constructor(
      * made.
      */
     private fun staying(): Boolean {
-        val leaving = share?.leaving == true || merge?.merging == true
+        val leaving = share?.leaving == true || merge?.merging == true || moveConfirmed || left
         if (leaving) update { it.copy(notice = Failed(FailureKind.REJECTED)) }
         return !leaving
+    }
+
+    /** A project of the item's own tenant is an edit; one of another tenant, or leaving a shared one, is a move. */
+    private fun selectProject(action: ItemDetailsAction.SelectProject) {
+        val flow = moveFlow
+        val own = dependencies.choices?.own
+        val current = item ?: return
+        val project = action.projectId?.let { id -> choices?.projects?.firstOrNull { it.id == id } }
+        val leaves = own != null && action.projectId != current.project?.id &&
+            if (action.projectId == null) own != Tenant.Personal else project != null && project.tenant != own
+        when {
+            flow == null || !leaves -> edit(action)
+            project?.readOnly == true -> flow.refuse(ItemMoveRefusal.READ_ONLY)
+            else -> writes.afterEdits(send = { move(flow, own, project) }, unsent = {})
+        }
+    }
+
+    /**
+     * Asks for the move of the item: of an event of a series the whole series, of a task the task itself, which an
+     * occurrence that is not stored becomes first.
+     */
+    private suspend fun move(flow: ItemMoveFlow, from: Tenant, project: ProjectRef?) {
+        var current = item ?: return
+        if (current.kind == ItemKind.TASK && current.isUnstoredOccurrence) {
+            val stored = dependencies.items.guardedUpdate(current, ItemChange.Project(current.project?.id))
+            currentCoroutineContext().ensureActive()
+            when (stored) {
+                is RepositoryResult.Failure -> return update { it.copy(notice = Failed(stored.kind)) }
+                is RepositoryResult.Content -> {
+                    accept(stored.value)
+                    current = stored.value
+                }
+            }
+        }
+        val moved = current.series?.seriesId?.takeIf { current.kind == ItemKind.EVENT } ?: current.id
+        flow.request(moved, current.title, from, project)
+    }
+
+    private fun showMove(view: ItemMoveView) {
+        if (!view.working) {
+            moveConfirmed = false
+            // The move did not remove the item after all: the read that was ignored is made again.
+            if (goneWhileMoving && (view.refusal != null || view.failure != null)) {
+                goneWhileMoving = false
+                reread()
+            }
+        }
+        update { it.copy(move = view) }
     }
 
     private fun edit(action: ItemDetailsAction) {
@@ -416,6 +493,7 @@ class ItemDetailsViewModel internal constructor(
     }
 
     private fun load(silent: Boolean) {
+        if (left) return
         readZone()
         loadJob?.cancel()
         if (!silent) update { it.copy(phase = ItemDetailsPhase.LOADING, failure = null) }
@@ -475,7 +553,7 @@ class ItemDetailsViewModel internal constructor(
      * stands beside the item is read again.
      */
     private fun reread() {
-        if (pendingWrites > 0) return
+        if (pendingWrites > 0 || left) return
         readZone()
         loadJob?.cancel()
         val asOf = revision
@@ -489,6 +567,8 @@ class ItemDetailsViewModel internal constructor(
                     // A merge or a share removes the personal event: the sheet then leaves for the space event instead.
                     when {
                         share?.leaving == true -> goneWhileSharing = true
+                        state.value.move.working -> goneWhileMoving = true
+                        left -> Unit
                         merge?.merging != true -> emit(ItemDetailsEffect.Deleted)
                     }
                 else -> meeting?.load()
@@ -710,14 +790,15 @@ class ItemDetailsViewModel internal constructor(
      */
     private fun chooseProjects(action: ItemDetailsAction) {
         if (action is ItemDetailsAction.SearchProjects) {
-            update { it.searching(action.text, choices?.projects.orEmpty()) }
+            update { it.searching(action.text, choices?.projects.orEmpty().writable()) }
             return
         }
         if (choicesJob?.isActive == true || choices != null) return
         update { it.copy(choices = ChoicesPhase.LOADING) }
         choicesJob = viewModelScope.launch {
             val found = try {
-                val projects = dependencies.catalog.projects()
+                // The people are those of the item's own tenant: in a space they have other ids than in the personal one.
+                val projects = (dependencies.choices?.catalog ?: dependencies.catalog).projects()
                 val people = dependencies.catalog.people()
                 if (projects is RepositoryResult.Content && people is RepositoryResult.Content) {
                     Choices(projects.value, people.value)
@@ -747,7 +828,7 @@ class ItemDetailsViewModel internal constructor(
                     choicesFailed -> ChoicesPhase.ERROR
                     else -> previous.choices
                 },
-                projectChoices = picked?.projects.orEmpty().matching(previous.projectSearch),
+                projectChoices = picked?.projects.orEmpty().writable().matching(previous.projectSearch),
                 personChoices = picked?.people.orEmpty(),
                 attendance = meeting?.shown,
                 sentAnswer = meeting?.sentReply,
@@ -773,6 +854,7 @@ class ItemDetailsViewModel internal constructor(
                 attribution = names?.attribution(current.createdBy, current.lastEditedBy),
                 repeatRevision = repeatRevision,
                 inMyDay = current.isInDayOf(dependencies.directory?.me).takeIf { dependencies.access != null },
+                offersReminder = current.kind != ItemKind.TASK || current.isInDayOf(dependencies.directory?.me),
                 parent = current.parent,
                 canHaveSubtasks = current.kind == ItemKind.TASK && current.canJoinTaskTree,
                 subtasks = subtasks?.shown.orEmpty(),
@@ -783,6 +865,8 @@ class ItemDetailsViewModel internal constructor(
 }
 
 /** The projects whose path holds [search], ignoring case; every project for a blank search. */
+private fun List<ProjectRef>.writable(): List<ProjectRef> = filterNot { it.readOnly }
+
 private fun List<ProjectRef>.matching(search: String): List<ProjectRef> = filter { it.path.pathMatches(search) }
 
 /** The sheet with the project picker narrowed to [search] over [projects]. */

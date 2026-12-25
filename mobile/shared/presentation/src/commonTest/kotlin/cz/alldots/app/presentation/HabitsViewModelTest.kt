@@ -10,6 +10,7 @@ import cz.alldots.app.domain.HabitStats
 import cz.alldots.app.domain.Habits
 import cz.alldots.app.domain.HabitsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -340,6 +341,22 @@ class HabitsViewModelTest : MainDispatcherTest() {
         vm.onAction(HabitsAction.OpenTask("s1"))
         runCurrent()
         assertEquals(listOf<HabitsEffect>(HabitsEffect.ShowTask("item-s1")), effects)
+        job.cancel()
+        vm.close()
+    }
+
+    @Test fun `a habit of a shared project names its space and so does opening its task`() = runTest(dispatcher) {
+        val shared = habit(id = "s2").copy(tenant = Tenant.Space("space-1"))
+        val vm = HabitsViewModel(FakeHabits(mutableListOf(content(habit(), shared))))
+        runCurrent()
+        val effects = mutableListOf<HabitsEffect>()
+        val job = launch { vm.effects.toList(effects) }
+
+        vm.onAction(HabitsAction.OpenTask("s2"))
+        runCurrent()
+
+        assertEquals(listOf("s1" to null, "s2" to "space-1"), vm.state.value.habits.map { it.seriesId to it.spaceId })
+        assertEquals(listOf<HabitsEffect>(HabitsEffect.ShowTask("item-s2", "space-1")), effects)
         job.cancel()
         vm.close()
     }

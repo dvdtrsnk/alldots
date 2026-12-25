@@ -37,6 +37,8 @@ data class HabitItem(
     val openDay: String?,
     val currentItemId: String?,
     val days: List<HabitDayItem>,
+    /** The shared space the habit's series lives in; `null` for the person's own tenant. */
+    val spaceId: String? = null,
 ) {
     val section: HabitSection
         get() = when {
