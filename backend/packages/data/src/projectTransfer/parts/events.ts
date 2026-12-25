@@ -29,6 +29,10 @@ export const eventsPart = refusingPart(
           kept_days: [],
         },
       },
+      bound_event_sync_records: {
+        class: "refused",
+        columns: { event_item_id: "item", binding_id: [], fingerprint: [] },
+      },
       event_merge_proposals: {
         class: "refused",
         columns: {

@@ -2439,7 +2439,9 @@ describe("an event two members attach", () => {
 
 describe("an attach the member's request did not finish", () => {
   async function pushRecords(world: World): Promise<number> {
-    return count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1", [world.space]);
+    return count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none'", [
+      world.space,
+    ]);
   }
 
   it.each([{ privateDetails: false }, { privateDetails: true }])(
@@ -2888,7 +2890,9 @@ describe("an attach whose event or space Event changes between its transactions"
     expect(handedOver).toBe(true);
     expect(await activeBindingsOf(world, eventId)).toEqual([{ who: "b", role: "sourceOfTruth" }]);
     expect(
-      await count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1", [world.space]),
+      await count("SELECT count(*)::int AS n FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none'", [
+        world.space,
+      ]),
     ).toBe(0);
     await runQueue(world);
     expect(world.b.fake.writes).toEqual([]);

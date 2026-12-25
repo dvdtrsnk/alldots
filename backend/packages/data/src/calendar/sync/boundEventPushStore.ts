@@ -1,10 +1,12 @@
 // `bound_event_push_state`: per space Event bound to a member's account calendar Event, the change the member's
 // provider still needs, as `calendar_event_push_state` is for an Event of the personal tenant. This module is its only
 // writer. The lease and the revision work as they do there: one push job runs for an Event at a time, and its result
-// settles only the revision it was made for.
+// settles only the revision it was made for. The row of an occurrence item names in `person_fields` the fields whose value
+// a person wrote last, without the values; one that has nothing else has the status `none`.
 import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { DAY_FIELDS, type DayField } from "./boundEventDayFields.js";
 import {
   ACCOUNT_PUSH_ERROR_CODES,
   isRestoredDayCode,
@@ -333,10 +335,71 @@ export async function markSeriesRead(
   return result.rowCount ?? 0;
 }
 
-/** Forgets what the provider still needed of the Event; returns the rows deleted, none when it had no change yet. */
+/**
+ * Forgets what the provider still needed of the Event; returns the changes forgotten, none when it had no change yet. The
+ * fields a person wrote last stay known. A push that runs now settles nothing: its revision and its lease are gone.
+ */
 export async function deleteBoundEventPush(client: Queryable, eventItemId: string): Promise<number> {
-  const result = await client.query("DELETE FROM bound_event_push_state WHERE event_item_id = $1", [eventItemId]);
-  return result.rowCount ?? 0;
+  const deleted = await client.query(
+    "DELETE FROM bound_event_push_state WHERE event_item_id = $1 AND person_fields = '{}'",
+    [eventItemId],
+  );
+  const kept = await client.query(
+    `UPDATE bound_event_push_state
+        SET status = 'none', operation = 'update', source_binding_id = NULL, desired_revision = desired_revision + 1,
+            attempts = 0, last_error_code = NULL, lease_id = NULL, lease_until = NULL, updated_at = now()
+      WHERE event_item_id = $1 AND status <> 'none'`,
+    [eventItemId],
+  );
+  return (deleted.rowCount ?? 0) + (kept.rowCount ?? 0);
+}
+
+const personFieldsRow = z.object({ person_fields: z.array(z.enum(DAY_FIELDS)) });
+
+/**
+ * The fields of an occurrence item whose value a person wrote last. A write of the item records them while it holds the
+ * item's row, so read this with that row locked.
+ */
+export async function listPersonFields(client: Queryable, eventItemId: string): Promise<Set<DayField>> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    "SELECT person_fields FROM bound_event_push_state WHERE event_item_id = $1",
+    [eventItemId],
+  );
+  return new Set(rows.flatMap((row) => personFieldsRow.parse(row).person_fields));
+}
+
+/** Records that a person wrote the fields of the occurrence item. Runs in the transaction of the write. */
+export async function addPersonFields(
+  client: Queryable,
+  eventItemId: string,
+  fields: readonly DayField[],
+): Promise<void> {
+  await client.query(
+    `INSERT INTO bound_event_push_state (event_item_id, operation, status, person_fields)
+     VALUES ($1, 'update', 'none', $2::text[])
+     ON CONFLICT (tenant_id, event_item_id) DO UPDATE SET person_fields =
+       ARRAY(SELECT unnest(bound_event_push_state.person_fields || EXCLUDED.person_fields) AS field
+              GROUP BY field ORDER BY field)`,
+    [eventItemId, fields],
+  );
+}
+
+/** Records that the fields of the occurrence item have no longer what a person wrote. Runs in the write's transaction. */
+export async function removePersonFields(
+  client: Queryable,
+  eventItemId: string,
+  fields: readonly DayField[],
+): Promise<void> {
+  await client.query(
+    "DELETE FROM bound_event_push_state WHERE event_item_id = $1 AND status = 'none' AND person_fields <@ $2::text[]",
+    [eventItemId, fields],
+  );
+  await client.query(
+    `UPDATE bound_event_push_state
+        SET person_fields = ARRAY(SELECT field FROM unnest(person_fields) AS field WHERE field <> ALL($2::text[]))
+      WHERE event_item_id = $1 AND person_fields && $2::text[]`,
+    [eventItemId, fields],
+  );
 }
 
 export type BoundEventPushClaim =
