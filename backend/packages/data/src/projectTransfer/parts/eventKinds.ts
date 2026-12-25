@@ -4,7 +4,11 @@ import { isAccountCalendar, isOwnCalendar } from "../../calendar/calendarRowHook
 import { readEventParticipantMetadata } from "../../calendar/eventParticipantEdgeHook.js";
 import { SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.js";
 import { baseSnapshotSchema } from "../../calendar/sync/calendarSyncSchemas.js";
-import { getAccountOfCalendar, getEventRemoteState, type CalendarSyncIds } from "../../calendar/sync/calendarSyncStore.js";
+import {
+  getAccountOfCalendar,
+  getEventRemoteState,
+  type CalendarSyncIds,
+} from "../../calendar/sync/calendarSyncStore.js";
 import { getEventPushState } from "../../calendar/sync/eventPushStore.js";
 import { accountOwnAddresses } from "../../calendar/sync/syncedInvitations.js";
 import { getItemById } from "../../chokePoint/itemsStore.js";
