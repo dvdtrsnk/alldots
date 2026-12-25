@@ -70,6 +70,8 @@ export async function closeMissedOccurrence(
     latest = latestOccurrenceOnOrBefore(series.rule, series.anchorDate, before);
     if (latest === null || latest <= properties.occurrenceDate) return;
     found = await findSeriesOccurrence(client, databaseId, properties.seriesId, latest);
+    // The series would have no open occurrence to go on from.
+    if (found !== null && found.status !== "notDone") return;
   }
   const existing = found ? await lockItemByIdNowait(client, databaseId, found.id) : null;
   if (

@@ -32,11 +32,11 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   const systemIds = mapSystemIds(set.schema, target);
   await assertItemsCross(client, set, target, systemIds);
 
-  const options = await readUsedOptions(client, set, target);
   const personal = await readPersonalValues(client, set, target);
   const trails = await stripTrails(half, set);
   await parkAreas(half, set);
   const copies = await readCopies(half, set);
+  const options = await readUsedOptions(client, set, target, copies);
   const ids = new Map([...systemIds, ...[...copies].map(([original, copy]) => [original, copy.id] as const)]);
 
   const inline = await readInlineSchema(client, set.databaseIds, new Set(systemIds.keys()));
@@ -160,21 +160,31 @@ interface UsedOption {
 }
 
 /** The options of system selects that a moved or copied item has, but for the areas of a project. */
-async function readUsedOptions(client: PoolClient, set: ProjectSet, target: SystemSchema): Promise<UsedOption[]> {
+async function readUsedOptions(
+  client: PoolClient,
+  set: ProjectSet,
+  target: SystemSchema,
+  copies: ReadonlyMap<string, CopiedItem>,
+): Promise<UsedOption[]> {
   const { rows } = await client.query<{ database_key: string; property_key: string; key: string; option: string }>(
     `SELECT DISTINCT ON (${DATABASE_KEY_SQL}, p.key, option.value ->> 'key')
             ${DATABASE_KEY_SQL} AS database_key, p.key AS property_key, option.value ->> 'key' AS key, option.value::text AS option
-       FROM items i
-       JOIN databases d ON d.tenant_id = i.tenant_id AND d.id = i.database_id AND d.system
+       FROM (SELECT ${DATABASE_KEY_SQL} AS database_key, item.properties
+               FROM items item JOIN databases d ON d.tenant_id = item.tenant_id AND d.id = item.database_id AND d.system
+              WHERE item.tenant_id = app_tenant_default() AND item.id = ANY($1::uuid[])
+             UNION ALL
+             SELECT copy.database_key, copy.properties::jsonb
+               FROM unnest($2::text[], $3::text[]) AS copy (database_key, properties)) i
+       JOIN databases d ON d.tenant_id = app_tenant_default() AND d.system AND ${DATABASE_KEY_SQL} = i.database_key
        JOIN properties p ON p.tenant_id = d.tenant_id AND p.database_id = d.id AND p.type IN ('select', 'multi_select')
        CROSS JOIN LATERAL jsonb_array_elements(coalesce(p.config -> 'options', '[]')) option
-      WHERE i.tenant_id = app_tenant_default() AND NOT (${DATABASE_KEY_SQL} = $3 AND p.key = $4)
-        AND i.id = ANY($1::uuid[] || $2::uuid[])
+      WHERE NOT (i.database_key = $4 AND p.key = $5)
         AND (i.properties -> p.key = option.value -> 'key' OR i.properties -> p.key @> jsonb_build_array(option.value -> 'key'))`,
     [
       set.itemIds,
-      // The owner's own person takes no option along.
-      [...set.personIds, ...set.companyIds].filter((id) => id !== set.selfPersonId),
+      // As they were read for the copies: nothing locks the originals.
+      [...copies.values()].map((copy) => copy.databaseKey),
+      [...copies.values()].map((copy) => copy.properties),
       PROJECTS_MODULE_ID,
       AREAS_KEY,
     ],

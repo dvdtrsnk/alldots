@@ -97,7 +97,7 @@ export function createTaskRecurrenceClearRouteHandler(pool: Pool) {
 
 /**
  * `POST /api/tasks/:id/recurrence/skip`: moves an open occurrence of a series to the rule's next date after it (after
- * the day it was moved to, when later), passing over dates a closed occurrence already holds. No occurrence is
+ * the day it was moved to, when later), passing over dates a closed occurrence holds or the series skips. No occurrence is
  * stored for the skipped date (unlike `wontDo`, which keeps it and stores the next); the series records it, and the
  * rule dates up to the day the occurrence was moved to, as skipped so the projection leaves them out. Locks the task,
  * then the series row. Only an open stored occurrence of an active series is skipped: its current one, or a later one

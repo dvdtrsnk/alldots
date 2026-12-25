@@ -10,7 +10,11 @@ import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import { withTransaction } from "../../db/pool.js";
 import { ValidationError } from "../../errors.js";
 import { seedSystem } from "../../seed/seedSystem.js";
-import { createTaskRecurrenceSetRouteHandler, createTaskRecurrenceSkipRouteHandler } from "../taskRecurrenceRoutes.js";
+import {
+  createTaskRecurrenceClearRouteHandler,
+  createTaskRecurrenceSetRouteHandler,
+  createTaskRecurrenceSkipRouteHandler,
+} from "../taskRecurrenceRoutes.js";
 import { createTaskOccurrenceMaterializeRouteHandler } from "../taskOccurrenceRoutes.js";
 import { projectTaskOccurrences } from "../projectTaskOccurrences.js";
 import { closeMissedOccurrence } from "../closeMissedOccurrences.js";
@@ -183,6 +187,19 @@ describe("moved, skipped and closed-ahead occurrences of a task series", () => {
     const id = await task({ date: "2026-12-05" });
     const response = await put(id, { mode: "fixed", rule: { kind: "weekdays", days: ["sat"] } });
     expect(response.item.properties).toMatchObject({ date: "2026-12-05", occurrenceDate: "2026-12-05" });
+  });
+
+  it("starts again without the dates the series skipped before", async () => {
+    const id = await task({ date: "2026-12-05" });
+    await put(id, { preset: "weekly" });
+    await skip(id);
+    await runInTenant(tenant, () =>
+      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, identity }),
+    );
+    const skipped = async () => (await admin.query("SELECT skipped_dates::text[] AS dates FROM task_recurrence")).rows;
+    expect(await skipped()).toEqual([{ dates: ["2026-12-05"] }]);
+    await put(id, { preset: "daily" });
+    expect(await skipped()).toEqual([{ dates: [] }]);
   });
 
   it("projects no virtual occurrence on a skipped date", async () => {
@@ -378,6 +395,13 @@ describe("moved, skipped and closed-ahead occurrences of a task series", () => {
       await skipAhead("2026-12-08");
       await closeOn("2026-12-08");
       expect(await occurrences()).toEqual(["2026-12-05/2026-12-05:missed", "2026-12-07/2026-12-07:notDone"]);
+    });
+
+    it("leaves the open occurrence when the date before the skipped one is done", async () => {
+      await skipAhead("2026-12-07");
+      await materialize(await seriesId(), "2026-12-06", { status: "done" });
+      await closeOn("2026-12-07");
+      expect(await occurrences()).toEqual(["2026-12-05/2026-12-05:notDone", "2026-12-06/2026-12-06:done"]);
     });
 
     it("stores no floating occurrence on it", async () => {
