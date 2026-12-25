@@ -1,6 +1,6 @@
 Check that the change builds and behaves correctly on the Apple platforms: the
 iPhone and iPad app and the native Mac app are two targets over core modules
-(CoreKit, DesignSystem, Dependencies) that build for both, and no CI job builds
+(CoreKit, DesignSystem, Dependencies, ItemMoves) that build for both, and no CI job builds
 either of them. A platform conditional
 used where shared code would do is item 2 of `tasks/architecture.md`, not a
 finding of this task.

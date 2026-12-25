@@ -4,7 +4,7 @@ platforms with their own review-rules and are reviewed independently).
 `mobile/apple/` holds two apps over shared core modules: `Alldots` for iPhone and
 iPad (`Projects/App`, `Modules/Features/*`, `Modules/Core/NoteEditor`) and
 `AlldotsMac`, a native macOS app with its own UI (`Projects/MacApp`,
-`Modules/Mac/*`), not Mac Catalyst. CoreKit, DesignSystem and Dependencies build
+`Modules/Mac/*`), not Mac Catalyst. CoreKit, DesignSystem, Dependencies and ItemMoves build
 for both. Each target names its `AlldotsProject.Platform` (`.iOS`, `.mac` or
 `.all`; minimums from `Tuist/ProjectDescriptionHelpers/ProjectConfiguration.swift`),
 builds for arm64 only, in Swift 6 language mode with complete strict concurrency,

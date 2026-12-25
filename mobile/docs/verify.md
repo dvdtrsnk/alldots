@@ -36,7 +36,7 @@ compares the branch, uncommitted and untracked files included, with the merge ba
 | an Apple module (`apple/Modules/<Core or Features>/<Name>/`) | SwiftLint on the changed Swift files, that module's test bundle, the iOS Simulator build; a feature's sources also the UI tests |
 | the app (`apple/Projects/App/`) | `AlldotsTests` and the UI tests |
 | a Mac module (`apple/Modules/Mac/<Name>/`) or the Mac app (`apple/Projects/MacApp/`) | SwiftLint on the changed Swift files and that module's test bundle (`AlldotsMacTests` for the app) on this Mac, through `scripts/mac-tests` |
-| a core module the Mac app links (`CoreKit`, `DesignSystem`, `Dependencies`) | also that module's tests on this Mac, through `scripts/mac-tests`, or without tests the Debug build of the Mac app |
+| a core module the Mac app links (`CoreKit`, `DesignSystem`, `Dependencies`, `ItemMoves`) | also that module's tests on this Mac, through `scripts/mac-tests`, or without tests the Debug build of the Mac app |
 | a file of the iPhone app that the Mac app takes too (its manifest names them), a shared module | also the Debug build of the Mac app |
 | documentation, `review-rules/`, `*.md` | nothing beyond the architecture rules |
 | the build itself: `scripts/`, `gradle/`, `build-logic/`, `config/`, the Gradle root files, `apple/Tuist/`, `Tuist.swift`, `Workspace.swift`, a `Project.swift`, `.swiftlint.yml`, `.tuist-version` | `scripts/verify` with every step |
