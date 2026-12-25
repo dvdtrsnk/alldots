@@ -11,6 +11,7 @@ export {
   createMailThreadFacetsRouteHandler,
   createMailThreadFlagRouteHandler,
   createMailThreadListRouteHandler,
+  createMailThreadProjectRemoveRouteHandler,
   createMailThreadReadRouteHandler,
   createMailThreadRestoreRouteHandler,
   createMailThreadTrashRouteHandler,

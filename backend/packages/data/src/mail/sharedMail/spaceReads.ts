@@ -49,9 +49,17 @@ export async function listSpaceMailThreads(pool: Pool, url: URL) {
     includeSubprojects: true,
     unread: false,
   };
-  const rows = await withTransaction(pool, (client) => listMailThreads(client, limit, cursor, filters), {
-    isolation: "repeatable_read",
-  });
+  const rows = await withTransaction(
+    pool,
+    async (client) => {
+      // A kept message is in no folder, so no box of the list holds it: every thread of the space is named.
+      const { rows } = await client.query<{ id: string }>(
+        "SELECT id FROM mail_threads WHERE tenant_id = app_tenant_default()",
+      );
+      return listMailThreads(client, limit, cursor, { ...filters, threadIds: rows.map((row) => row.id) });
+    },
+    { isolation: "repeatable_read" },
+  );
   const threads = rows.slice(0, limit).map((row) => {
     const { mailboxes: _mailboxes, unread: _unread, flagged: _flagged, hasSempDraft: _draft, ...kept } = row;
     return kept;
