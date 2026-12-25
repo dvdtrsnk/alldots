@@ -35,19 +35,20 @@ final class NoteEditorPageTests: XCTestCase {
         let note = NoteEditorFixture("one")
         let shell = RecordingMacNavigator()
         var options = NoteEditorOptions()
-        var texts: [String] = []
+        var texts: [[String?]] = []
         options.trail = ["Home"]
-        options.onTextChanged = { texts.append($0) }
+        options.onTextChanged = { texts.append([$0, $1]) }
         note.editor.apply(options, navigator: shell.navigator)
         note.editor.handle(.openPage(pageId: "p", title: "Trip", focusTitle: false))
         note.editor.handle(.textChanged("two"))
+        note.editor.handle(.textChanged("three", shown: "one"))
         note.editor.handle(.close)
         options.isEmbedded = true
         options.title = "Day"
         note.editor.apply(options, navigator: shell.navigator)
         note.editor.handle(.close)
         note.editor.handle(.openPage(pageId: "q", title: "", focusTitle: true))
-        XCTAssertEqual(texts, ["two"])
+        XCTAssertEqual(texts, [["two", nil], ["three", "one"]])
         XCTAssertEqual(shell.calls, [
             .open(.note(itemId: "p", trail: ["Home", ""], focusTitle: false), .current),
             .leave,
@@ -150,6 +151,24 @@ final class NoteEditorPageTests: XCTestCase {
         XCTAssertFalse(note.editor.isRenaming, "Named elsewhere since")
     }
 
+    func testATitleTypedWhileThePageIsRenamedElsewhereNamesTheOneItWasTypedOver() {
+        let model = model([line]) {
+            $0.path = [NoteEditorPathStep(itemId: "p", title: "Plan", databaseKey: "pages")]
+        }
+        let note = NoteEditorFixture(model: model)
+        note.editor.titleDraft = "Tr"
+        publish(model, to: note) { $0.path[0].title = "Eva's" }
+        note.editor.titleDraft = "Trip"
+        note.editor.rename()
+        XCTAssertEqual(model.actions.last, .setTitle("Trip", shown: "Plan"))
+
+        // The next one is typed over the title just sent, which the page does not have yet.
+        note.editor.titleDraft = "Trip to Brno"
+        publish(model, to: note) { $0.path[0].title = "Trip" }
+        note.editor.rename()
+        XCTAssertEqual(model.actions.last, .setTitle("Trip to Brno"))
+    }
+
     // MARK: - Ending
     /// Not `async`: as when the app ends, the main queue is free to run while the editor waits.
     func testTheOwnerOfANoteGetsTheLastTextBeforeTheAppEnds() {
@@ -157,7 +176,7 @@ final class NoteEditorPageTests: XCTestCase {
         var texts: [String] = []
         var options = NoteEditorOptions()
         options.keepsText = true
-        options.onTextChanged = { texts.append($0) }
+        options.onTextChanged = { text, _ in texts.append(text) }
         note.editor.apply(options, navigator: note.editor.navigator)
         let observing = Task { [editor = note.editor] in await editor.store.observe { editor.handle($0) } }
         defer { observing.cancel() }

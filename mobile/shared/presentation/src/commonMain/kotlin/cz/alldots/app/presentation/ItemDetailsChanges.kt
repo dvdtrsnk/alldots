@@ -121,6 +121,8 @@ internal object ItemDetailsChanges {
         is ItemDetailsAction.Relink -> ItemChange.Relink(action.value)
         is ItemDetailsAction.SetAssignees -> ItemChange.Assignees(action.userIds.distinct())
             .takeIf { item.kind == ItemKind.TASK && it.userIds.toSet() != item.assignees.toSet() }
+            // A picker closed as it opened changes nothing, whoever another member assigned meanwhile.
+            ?.takeIf { it.userIds.toSet() != action.shown?.toSet() }
         ItemDetailsAction.Retry, ItemDetailsAction.DismissNotice, ItemDetailsAction.LoadChoices,
         is ItemDetailsAction.SearchProjects,
         is ItemDetailsAction.SetTitle, ItemDetailsAction.ToggleDone, ItemDetailsAction.Skip,
@@ -221,4 +223,20 @@ internal fun WorkItem.withOwnValue(change: ItemChange.OwnValue): WorkItem = when
     is ItemChange.PrivateNote -> copy(privateNote = change.text)
     is ItemChange.InMyDay ->
         copy(timelineVisibility = if (change.shown) TimelineVisibility.SHOWN else TimelineVisibility.HIDDEN)
+}
+
+/**
+ * The change that sets what the person saw when they began the edit, the text they typed over or the members their
+ * picker opened with, when the edit says it.
+ */
+internal fun ItemDetailsAction.over(): ItemChange? = (this as? ItemDetailsAction.Typed)?.typedOver()
+    ?: (this as? ItemDetailsAction.SetAssignees)?.shown?.let { ItemChange.Assignees(it) }
+
+private fun ItemDetailsAction.Typed.typedOver(): ItemChange? = shown?.let { text ->
+    when (this) {
+        is ItemDetailsAction.SetTitle -> ItemChange.Title(text)
+        is ItemDetailsAction.SetDescription -> ItemChange.Description(text)
+        is ItemDetailsAction.SetPlace -> ItemChange.Place(text)
+        is ItemDetailsAction.SetUrl -> ItemChange.Url(text)
+    }
 }

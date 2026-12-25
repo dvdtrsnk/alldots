@@ -417,15 +417,15 @@ describe("what stays with the owner", () => {
       "value_links",
       "views",
     ]);
-    // Items that stay and changed: the card, the trashed row, whose database has moved, and the one with a rollup over
-    // a column that left; its other rollup is computed again by a job.
+    // Items that stay and changed: the card, the trashed row, whose database has moved, and the one with two rollups
+    // over a column that left; its other rollup is computed again by a job.
     const items = changes(ownerChanges, "items");
     const changed = [openCard, plants.rows.trashed, staying.row];
     expect(items.removed.map((row) => row.id).sort()).toEqual([...project.moved, ...changed].sort());
     expect(items.added.map((row) => row.id).sort()).toEqual([...changed].sort());
     const counted = byId(items.removed).get(staying.row);
-    expect(counted?.computed).toMatchObject({ plantsCount: 1, workCount: 2 });
-    const { plantsCount: _plantsCount, ...computed } = counted?.computed as Row;
+    expect(counted?.computed).toMatchObject({ plantsCount: 1, plantsTotal: 1, workCount: 2 });
+    const { plantsCount: _plantsCount, plantsTotal: _plantsTotal, ...computed } = counted?.computed as Row;
     expect(byId(items.added).get(staying.row)).toEqual({ ...counted, computed });
     const trashed = items.added.find((row) => row.id === plants.rows.trashed);
     expect(without(trashed, "database_id")).toEqual(
@@ -542,7 +542,8 @@ describe("what stays with the owner", () => {
         config: { sort: [{ property: "stock" }] },
       },
     ]);
-    expect(await of("rollup_dependencies")).toMatchObject([{ rollup_property_id: project.stayingRollups.plants }]);
+    const parkedRollups = (await of("rollup_dependencies")).map((row) => row.rollup_property_id);
+    expect(parkedRollups.sort()).toEqual([...project.stayingRollups.plants].sort());
     expect(await of("relation_definitions")).toMatchObject([{ property_id_a: plants.propertyIds.stock }]);
   });
 
@@ -675,6 +676,23 @@ it("says of the result of a confirmed card where it is, and refuses to undo it",
   expect(await cardProperties()).toEqual(card);
   const { rows } = await adminPool.query("SELECT tenant_id, deleted_at FROM items WHERE id = $1", [confirmed.itemId]);
   expect(rows).toEqual([{ tenant_id: shared.spaceTenantId, deleted_at: null }]);
+});
+
+it("lets a card it closed be reopened, which is then invalid", async () => {
+  const { world } = owner;
+  const root = await world.newProject({ name: "Greenhouse" });
+  const cardId = await createTaskCard(pool, world, root);
+  const shared = await prepareShare(adminPool, pool, owner, root);
+  await runTransferStrictly(pool, shared.id);
+  const cardProperties = async () =>
+    (await adminPool.query<{ properties: Row }>("SELECT properties FROM items WHERE id = $1", [cardId])).rows[0]
+      ?.properties;
+  expect(await cardProperties()).toMatchObject({ status: "rejected", invalidReason: { code: "projectShared" } });
+
+  const identity = { user: { id: owner.userId } };
+  await world.run(() => createReopenProposalRouteHandler(pool)({ params: { id: cardId }, body: {}, identity }));
+
+  expect((await cardProperties())?.status).toBe("invalid");
 });
 
 it("leads the pointers of an earlier share to the space of an item that is shared later", async () => {

@@ -164,7 +164,7 @@ async function lockRows(client: PoolClient, table: "items" | "databases", ids: r
 }
 
 /**
- * Queues the search work of both tenants: every document of the space, and those of the owner that quoted a moved item.
+ * Queues the search work of both tenants: every document of the space, and those of the owner that may have quoted a moved item.
  * It is no part of the move, since a queued document takes the tenant's search-flush lock, for which every write of an
  * edge waits.
  */

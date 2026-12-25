@@ -74,13 +74,13 @@ function isCalendarDate(value: unknown): value is string {
  * - A series past its end (`until`, a fixed `count`, its last listed date, or a floating `count` its stored
  *   occurrences have reached) gets no next instance: the completed occurrence is its last.
  * - A stored done or won't-do occurrence on that date (closed ahead in the calendar) and a date the series skips are
- *   passed over to the date after it. A stored open one becomes the current occurrence and nothing is created, so at most one per date; in a
- *   space the other stored occurrences that are open or later than it then take a member's value on it where the
- *   member's was still the one of the closed task (`followSeriesMove`).
- * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template `name`/times/`notifications`/`alarm`
- *   (in a space, which has no template `notifications` and `alarm`, none) and the completed occurrence's
- *   `flagged`/`description` and those of its `assignees` who are still active members, who are not notified of it. The
- *   series row, carried edges and value-link sources move to it; the template is unchanged.
+ *   passed over to the date after it. A stored open one becomes the current occurrence and nothing is created, so at
+ *   most one per date; in a space the other stored occurrences that are open or later than it then take a member's
+ *   value on it where the member's was still the one of the closed task (`followSeriesMove`).
+ * - Otherwise the next instance gets the date, `seriesId` and `recurrence`, template
+ *   `name`/times/`notifications`/`alarm` (in a space, which has no template `notifications` and `alarm`, none) and the
+ *   completed occurrence's `flagged`/`description` and those of its `assignees` who are still active members, who are
+ *   not notified of it. The series row, carried edges and value-link sources move to it; the template is unchanged.
  *
  * All writes go through the choke point's own functions, so idempotency, ownership checks, triggers and rollup
  * recomputes happen as through the public API.

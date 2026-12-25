@@ -1,11 +1,15 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
+import cz.alldots.app.core.InMemorySessionStorage
 import cz.alldots.app.core.StoredSession
 import cz.alldots.app.domain.PageDocument
 import cz.alldots.app.domain.PageWrite
 import cz.alldots.app.domain.RepositoryResult
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -541,6 +545,26 @@ class OfflinePagesTest {
         server.refusing = null
         assertEquals(false, layer.pages.writeWaiting())
         assertEquals("# Offline", server.pages["p1"])
+    }
+
+    @Test fun `an end of a sharing is not sent while a note text of a space cannot be written`() = runTest {
+        val layer = layer()
+        server.down = true
+        layer.pages.write("p2", "# Ours", "\"v1\"", "", SPACE_A)
+        val storage = InMemorySessionStorage().apply { save(PAGE_SESSION) }
+        val requests = mutableListOf<String>()
+        val engine = MockEngine { request ->
+            requests += request.url.encodedPath
+            respond("{}", HttpStatusCode.OK)
+        }
+        val api = AuthenticatedApi(ApiClient(engine), storage, offline = layer) {}
+        layer.writes.attach(server)
+
+        val ended = HttpProjectSharingRepository(api).end("p1", false)
+
+        assertEquals(FailureKind.UNAVAILABLE, ended.failure())
+        assertEquals(emptyList<String>(), requests)
+        assertEquals("# Ours", layer.pages.localText("p2", SPACE_A))
     }
 
     @Test fun `the texts of the personal tenant are written without those of a space`() = runTest {

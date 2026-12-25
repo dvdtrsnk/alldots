@@ -56,18 +56,25 @@ val CalendarEntry.isEditable: Boolean
  * can be moved, finished, copied or removed, only a task can be done, and only a task can be put into an event.
  */
 class EditCalendarEntry(internal val repository: CalendarRepository) {
-    /** Gives [entry] [schedule]; [rescheduleFollowing] moves the later occurrences of a repeating event with it. */
-    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> = when {
+    /**
+     * Gives [entry] [schedule]; [rescheduleFollowing] moves the later occurrences of a repeating event with it. [over]
+     * is the schedule the person moved it from, for an entry read again since ([CalendarRepository.reschedule]).
+     */
+    suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule? = null,
+    ): RepositoryResult<Unit> = when {
         !entry.isEditable || schedule == entry.schedule -> refused(entry.isEditable)
         // A trace is a past day of a task's chain: only its time changes, the day stays.
         entry.kind == CalendarEntryKind.TRACE ->
             if (schedule.date == entry.date) repository.setTraceDayTime(entry, schedule) else refused(true)
-        else -> repository.reschedule(entry, schedule)
+        else -> repository.reschedule(entry, schedule, over)
     }
 
     suspend fun toggleDone(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) {
-            repository.setTaskDone(entry, !(entry.isDone || entry.isSkipped))
+            repository.setTaskDone(entry, wantedTaskStatus(entry.status, skip = false) == CalendarEntry.STATUS_DONE)
         } else {
             refused(false)
         }
@@ -157,15 +164,39 @@ private fun CalendarEntry.canSitIn(event: CalendarEntry): Boolean =
 
 /**
  * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]. Answers the id
- * of the series that holds them afterwards.
+ * of the series that holds them afterwards. [over] is what [EditCalendarEntry.reschedule] takes.
  */
 suspend fun EditCalendarEntry.rescheduleFollowing(
     entry: CalendarEntry,
     schedule: CalendarSchedule,
+    over: CalendarSchedule? = null,
 ): RepositoryResult<String> = when {
     !entry.isRepeatingEvent || !entry.isEditable -> RepositoryResult.Failure(FailureKind.REJECTED)
     schedule == entry.schedule -> RepositoryResult.Content(entry.seriesId.orEmpty())
-    else -> repository.rescheduleFollowing(entry, schedule)
+    else -> repository.rescheduleFollowing(entry, schedule, over)
+}
+
+/** Makes [write] of [task]: by the command of [event] when it says so, else on the task itself. */
+suspend fun EditCalendarEntry.setStatus(
+    task: CalendarEntry,
+    event: CalendarEntry?,
+    write: TaskStatusWrite,
+): RepositoryResult<Unit> {
+    val host = event?.takeIf { write.byCommand }
+    val done = write.status == CalendarEntry.STATUS_DONE
+    // A task is marked done also in an event nobody can edit; only the event's kind and tenant matter there.
+    val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && when {
+        host == null -> true
+        done -> host.kind == CalendarEntryKind.EVENT && task.tenant == host.tenant
+        else -> task.canSitIn(host)
+    }
+    return when {
+        !fits -> refused(false)
+        host != null && done -> repository.completeTaskInEvent(task, host, write.over)
+        host != null -> repository.skipTaskInEvent(task, host, write.over)
+        write.status == CalendarEntry.STATUS_WONT_DO -> repository.skipTask(task, write.over)
+        else -> repository.setTaskDone(task, done, write.over)
+    }
 }
 
 /**

@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 private val DAY = CalendarDay(2026, 10, 16)
@@ -51,6 +52,9 @@ internal class RecordingCalendarRepository(
     private val createAnswer: RepositoryResult<String> = RepositoryResult.Content("new"),
 ) : CalendarRepository {
     val calls = mutableListOf<String>()
+
+    /** Where each move was said to be made from, `null` for where its entry is. */
+    val movedOver = mutableListOf<CalendarSchedule?>()
     var lastRange: Pair<CalendarDay, CalendarDay>? = null
 
     /** The event a task cannot be put into, as the server would refuse it. */
@@ -68,22 +72,31 @@ internal class RecordingCalendarRepository(
         return window?.let { RepositoryResult.Content(it) } ?: RepositoryResult.Failure(FailureKind.UNAVAILABLE)
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         calls += "reschedule ${entry.id}"
+        movedOver += over
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         calls += "done ${entry.id} $done"
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTask(entry: CalendarEntry, over: String?): RepositoryResult<Unit> {
         calls += "skip ${entry.id}"
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         calls += "skip ${task.id} in ${event.id}"
         return RepositoryResult.Content(Unit)
     }
@@ -104,7 +117,11 @@ internal class RecordingCalendarRepository(
         return if (refused) RepositoryResult.Failure(FailureKind.REJECTED) else RepositoryResult.Content(Unit)
     }
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         calls += "complete ${task.id} in ${event.id}"
         return RepositoryResult.Content(Unit)
     }
@@ -127,8 +144,10 @@ internal class RecordingCalendarRepository(
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         calls += "reschedule following ${entry.id} ${schedule.date} ${schedule.timeFrom}"
+        movedOver += over
         return RepositoryResult.Content("split")
     }
 
@@ -395,6 +414,60 @@ class CalendarUseCasesTest {
             )
         }
 
+    @Test fun `the status a tap wants follows the one the person saw`() {
+        val cases = listOf(
+            Triple("notDone", false, "done"),
+            Triple("missed", false, "done"),
+            Triple(null, false, "done"),
+            Triple("done", false, "notDone"),
+            Triple("wontDo", false, "notDone"),
+            Triple("notDone", true, "wontDo"),
+            Triple("done", true, "wontDo"),
+        )
+        cases.forEach { (seen, skip, wanted) -> assertEquals(wanted, wantedTaskStatus(seen, skip), "$seen $skip") }
+    }
+
+    @Test fun `a status is written only where the task holds another and names what was seen`() {
+        val task = entry(id = "t", kind = CalendarEntryKind.TASK).copy(status = "notDone")
+        fun listing(state: EventTaskState) =
+            entry(id = "ev").copy(tasks = listOf(EventTaskEntry("t", "t", state, null)))
+        fun written(
+            event: CalendarEntry?,
+            wanted: String,
+            saw: String,
+            own: String? = null,
+            status: String = "notDone"
+        ) =
+            taskStatusWrite(task.copy(status = status), event, wanted, saw, own)
+                ?.let { Triple(it.status, it.over, it.byCommand) }
+
+        assertNull(written(null, "done", "notDone", status = "done"))
+        assertNull(written(listing(EventTaskState.DONE_ELSEWHERE), "notDone", "done"))
+        assertNull(written(listing(EventTaskState.DONE_ELSEWHERE), "done", "notDone"))
+        assertEquals(Triple("done", null, false), written(null, "done", "notDone", status = "missed"))
+        assertEquals(Triple("done", "notDone", false), written(null, "done", "notDone", status = "wontDo"))
+        assertEquals(Triple("done", "notDone", true), written(listing(EventTaskState.OPEN), "done", "notDone"))
+        assertEquals(Triple("notDone", "done", false), written(listing(EventTaskState.OPEN), "notDone", "done", "done"))
+    }
+
+    @Test fun `a status goes by the command of the event only when the write says so`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val edit = EditCalendarEntry(repository)
+        val task = entry(id = "t", kind = CalendarEntryKind.TASK)
+        val event = entry(id = "ev")
+        val locked = event.copy(readOnly = true)
+        val inSpace = event.copy(tenant = Tenant.Space("s1"))
+        val done = RepositoryResult.Content(Unit)
+        val refused = RepositoryResult.Failure(FailureKind.REJECTED)
+        fun command(status: String) = TaskStatusWrite(status, "notDone", byCommand = true)
+
+        assertEquals(done, edit.setStatus(task, locked, command("done")))
+        assertEquals(refused, edit.setStatus(task, locked, command("wontDo")))
+        assertEquals(refused, edit.setStatus(task, inSpace, command("done")))
+        assertEquals(done, edit.setStatus(task, event, TaskStatusWrite("notDone", "done", byCommand = false)))
+        assertEquals(listOf("complete t in ev", "done t false"), repository.calls)
+    }
+
     @Test fun `a task that cannot leave its events is not put into another`() = runTest {
         val repository = RecordingCalendarRepository().apply { pullFails = true }
         val edit = EditCalendarEntry(repository)
@@ -522,6 +595,19 @@ class CalendarUseCasesTest {
                 "reschedule following ${case.entry.id} ${moved.date} ${moved.timeFrom}",
             )
             assertEquals(if (case.reaches) written else emptyList(), repository.calls, case.name)
+        }
+    }
+
+    @Test fun `a move of one entry or of the later ones too names where the person moved it from`() = runTest {
+        val repository = RecordingCalendarRepository()
+        val edit = EditCalendarEntry(repository)
+        val occurrence = entry(id = "s@d", seriesId = "s", occurrenceDate = DAY)
+        val moved = CalendarSchedule(DAY.plusDays(1), null, ClockTime(700), ClockTime(760))
+        for (from in listOf(null, CalendarSchedule(DAY.plusDays(2), null, ClockTime(600), null))) {
+            repository.movedOver.clear()
+            edit.reschedule(occurrence, moved, from)
+            edit.rescheduleFollowing(occurrence, moved, from)
+            assertEquals(listOf(from, from), repository.movedOver)
         }
     }
 

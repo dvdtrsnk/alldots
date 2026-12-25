@@ -151,6 +151,8 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     var lastDraft: NewCalendarItem? = null
     /** The name of each write of a task and the entry it was given. */
     val taskWrites = mutableListOf<Pair<String, CalendarEntry>>()
+    /** Each write of a task's status, as [calls] names it, with what it was said to be made over. */
+    val statusWrites = mutableListOf<Pair<String, String?>>()
     /** The series a move of the later occurrences answers; `null` answers the moved entry's own series. */
     var splitSeriesId: String? = null
 
@@ -163,28 +165,43 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         return onWindow(from, to)
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    /** What the last move was said to be made over, `null` for where the entry was read. */
+    var lastOver: CalendarSchedule? = null
+
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         calls += "reschedule ${entry.id}"
         lastSchedule = schedule
         lastRescheduled = entry
+        lastOver = over
         return write()
     }
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         calls += "done ${entry.id} $done"
         taskWrites += "done $done" to entry
+        statusWrites += "done ${entry.id} $done" to over
         return write()
     }
 
-    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTask(entry: CalendarEntry, over: String?): RepositoryResult<Unit> {
         calls += "skip ${entry.id}"
         taskWrites += "skip" to entry
+        statusWrites += "skip ${entry.id}" to over
         return write()
     }
 
-    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         calls += "skip ${task.id} in ${event.id}"
         taskWrites += "skip" to task
+        statusWrites += "skip ${task.id} in ${event.id}" to over
         return write()
     }
 
@@ -200,9 +217,14 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         return write()
     }
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         calls += "complete ${task.id} in ${event.id}"
         taskWrites += "complete" to task
+        statusWrites += "complete ${task.id} in ${event.id}" to over
         return write()
     }
 
@@ -228,10 +250,12 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         calls += "reschedule following ${entry.id}"
         lastSchedule = schedule
         lastRescheduled = entry
+        lastOver = over
         return when (val written = write()) {
             is RepositoryResult.Content -> RepositoryResult.Content(splitSeriesId ?: entry.seriesId.orEmpty())
             is RepositoryResult.Failure -> written

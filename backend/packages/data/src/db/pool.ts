@@ -128,11 +128,6 @@ export function spaceReadOnlyError(): ForbiddenError {
 }
 
 /**
- * Re-reads the acting member's membership right after the tenant is set. A membership that is no longer `active`
- * is the same 404 as an unknown space, and a member of an owner-only request whose role is no longer `owner` is refused
- * `space_owner_required`. `null` when the scope carries no member.
- */
-/**
  * Holds the space's tenant row for work no member asked for, so a move of the space waits for it and no new one starts
  * on a space that is not `active`. A role that may not lock the row writes no content of a space.
  */
@@ -150,8 +145,9 @@ async function lockSpaceForMemberlessWork(client: PoolClient, tenantId: string):
 }
 
 /**
- * The first lock of a transaction in a tenant: the acting member's membership, or for work without a member that may
- * write content, the space's tenant row.
+ * Re-reads the acting member's membership right after the tenant is set. A membership that is no longer `active`
+ * is the same 404 as an unknown space, and a member of an owner-only request whose role is no longer `owner` is refused
+ * `space_owner_required`. `null` when the scope carries no member.
  */
 async function lockScopeMember(client: PoolClient, scope: TenantScope): Promise<MembershipRole | null> {
   if (scope.kind !== "tenant") return null;

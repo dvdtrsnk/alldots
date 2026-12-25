@@ -16,7 +16,7 @@ extension NavigationContext {
             whenShown(.calendar) { $0.showDetails(kind: .task, id: id, from: .calendar, space: spaceId) }
         case .invitations:
             whenShown(.calendar) { $0.presentSheet(.invitations, from: .calendar) }
-        case .spaces:
+        case .spaces, .projectInvitations, .project, .projects:
             whenShown(.calendar) { $0.presentSheet(.profile(opening: [.page(.spaces)]), from: .calendar) }
         case .approval(let id, let spaceId):
             guard !isBlocked else { return }

@@ -16,6 +16,8 @@ struct RepeatRuleEditorPage: View {
     @State private var draft: RepeatRule
     @State private var ending: RepeatEnding
     @State private var pickedDates: Set<DateComponents>
+    /// The repeat the editor opened with, which the rule replaces.
+    @State private var revision: Int
 
     init(state: ItemDetailsState, send: @escaping (ItemDetailsAction) -> Void, done: @escaping () -> Void) {
         self.state = state
@@ -25,6 +27,7 @@ struct RepeatRuleEditorPage: View {
         _draft = State(initialValue: rule)
         _ending = State(initialValue: rule.ending)
         _pickedDates = State(initialValue: Set(rule.dates.compactMap(RepeatRuleDraft.components)))
+        _revision = State(initialValue: state.repeatRevision)
     }
 
     // MARK: - Body
@@ -79,7 +82,7 @@ struct RepeatRuleEditorPage: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button {
-                    send(.setRepeatRule(normalized))
+                    send(.setRepeatRule(normalized, revision: revision))
                     done()
                 } label: {
                     Text("repeat.editor.save", bundle: .module)

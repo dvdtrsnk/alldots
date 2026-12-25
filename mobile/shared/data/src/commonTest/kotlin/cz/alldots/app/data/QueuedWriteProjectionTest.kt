@@ -381,6 +381,20 @@ class QueuedWriteProjectionTest {
         assertEquals(listOf(JsonPrimitive(false), JsonPrimitive(true)), entries.map { it["readOnly"] })
     }
 
+    @Test fun `a stored occurrence has the version of the item made up in a space only`() {
+        val timeline = okAnswer(
+            """{"items":[{"kind":"event","id":"s1@2026-11-24","seriesId":"s1","occurrenceDate":"2026-11-24",
+               "version":"7"}]}""",
+        )
+        for ((space, version) in listOf("sp1" to "2026-11-23T10:00:00Z", null to "7")) {
+            val request =
+                ApiRequest(HttpMethod.Post, "/api/events/series/s1/occurrences/2026-11-24", space = space)
+            val store = PendingWrite(QueuedRoute.OCCURRENCE, request, "n7", "2026-11-23T10:00:00Z")
+            val entry = project(timelineRead().copy(space = space), timeline, store).json().items().single()
+            assertEquals("n7" to version, entry.text("id") to entry.text("version"))
+        }
+    }
+
     @Test fun `an entry takes the same fields from an item change and from the member's own values`() {
         val timeline = okAnswer("""{"items":[{"kind":"task","id":"i1","title":"Old","alertMinutes":5,"alarm":true}]}""")
         val values = """{"name":"New","alertMinutes":null,"travelMinutes":30,"notifications":false,"alarm":false}"""

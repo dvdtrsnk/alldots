@@ -501,6 +501,58 @@ class CollectionTableTest : MainDispatcherTest() {
             vm.close()
         }
     }
+
+    @Test fun `a cell changed on the answer of another cell's change names what the row shows`() = runTest(dispatcher) {
+        val row = projectItem("p1", "Plan", extra = mapOf("note" to FieldValue.Text("Old")))
+        val vm = open(row)
+        // Eva cleared the note meanwhile: the answer holds none, and the row still shows it.
+        val answered = row.values - "note" + ("budget" to FieldValue.Number(1.0))
+        fake.updateAnswer = { RepositoryResult.Content(row.copy(values = answered, version = "v3")) }
+        vm.onAction(CollectionAction.Table.SetNumber(listOf("p1"), "budget", 1.0))
+        runCurrent()
+        vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine"))
+        runCurrent()
+        val note = mapOf("note" to FieldValue.Text("Old"))
+        assertEquals<List<Map<String, FieldValue?>?>>(listOf(null, note), fake.updatedOver)
+
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine too"))
+        runCurrent()
+        assertNull(fake.updatedOver.last(), "The row was read again")
+        vm.close()
+    }
+
+    @Test fun `a cell changed again while its change is being written names what that one wrote`() =
+        runTest(dispatcher) {
+            fun note(text: String): Map<String, FieldValue?> = mapOf("note" to FieldValue.Text(text))
+            // What the answer of the first change holds, what the editor of the second showed, and what that one names.
+            val cases = listOf(
+                Triple("Eva's", "Mine", note("Mine")),
+                Triple("Eva's", "Old", note("Mine")),
+                Triple("Mine", "Mine", note("Mine")),
+                Triple("Mine", "Old", note("Mine")),
+            )
+            for ((answered, shown, over) in cases) {
+                fake.updatedOver.clear()
+                val row = projectItem("p1", "Plan", extra = mapOf("note" to FieldValue.Text("Old")))
+                val vm = open(row)
+                val gate = CompletableDeferred<Unit>()
+                fake.updateAnswer = {
+                    gate.await()
+                    val values = row.values + ("note" to FieldValue.Text(answered))
+                    RepositoryResult.Content(row.copy(values = values, version = "v2"))
+                }
+                vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine"))
+                runCurrent()
+                vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine too", mapOf("p1" to shown)))
+                gate.complete(Unit)
+                runCurrent()
+
+                assertEquals<List<Map<String, FieldValue?>?>>(listOf(null, over), fake.updatedOver, "$answered $shown")
+                vm.close()
+            }
+        }
 }
 
 /** The table over the projects, whose rows are a tree in sections. */
@@ -558,6 +610,29 @@ class CollectionTableOfProjectsTest : ProjectSectionsTestBase() {
         assertTrue("delete:p4" in fake.calls)
         vm.close()
     }
+
+    @Test fun `a change that waits for the write of another flow names what the row showed then`() =
+        runTest(dispatcher) {
+            val gate = CompletableDeferred<Unit>()
+            val vm = open()
+            val renamed = otherProject.values + ("name" to FieldValue.Text("Eva's"))
+            fake.updateAnswer = {
+                gate.await()
+                RepositoryResult.Content(otherProject.copy(values = renamed, version = "v2"))
+            }
+            vm.onAction(CollectionAction.MoveToSection("p4", "", "a"))
+            runCurrent()
+            vm.onAction(CollectionAction.Table.SetText(listOf("p4"), "name", "Mine"))
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(2, fake.updates.size)
+            assertEquals<Map<String, FieldValue?>?>(
+                mapOf("name" to otherProject.values["name"]),
+                fake.updatedOver.last(),
+            )
+            vm.close()
+        }
 
     @Test fun `a change that waits for a write is dropped with it when the collection is read anew`() =
         runTest(dispatcher) {

@@ -1,6 +1,7 @@
 package cz.alldots.app.data
 
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.ShownTarget
 import cz.alldots.app.domain.then
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.json.JsonArray
@@ -41,19 +42,21 @@ internal class ItemWrites(private val api: AuthenticatedApi) {
     /**
      * `PATCH /api/items/:id` of [properties], refused with [FailureKind.REJECTED] when [ifVersion] is stale. In a space,
      * the personal properties of the database [databaseKey] go to the member's own values instead
-     * ([setPersonal]), after the rest, and the answer is the item with both written.
+     * ([setPersonal]), after the rest, and the answer is the item with both written. [over] holds what the person saw
+     * where the change writes, when the kept answers do not tell.
      */
     suspend fun patch(
         itemId: String,
         properties: JsonObject,
         ifVersion: String,
         databaseKey: String? = null,
+        over: JsonObject? = null,
     ): RepositoryResult<ItemDto> {
         val split = personal.split(databaseKey, properties)
         return when {
-            split.personal.isEmpty() -> send(itemId, properties, ifVersion)
+            split.personal.isEmpty() -> send(itemId, properties, ifVersion, over)
             split.shared.isEmpty() -> setPersonal(itemId, split.personal)
-            else -> send(itemId, split.shared, ifVersion).then { setPersonal(itemId, split.personal) }
+            else -> send(itemId, split.shared, ifVersion, over).then { setPersonal(itemId, split.personal) }
         }
     }
 
@@ -63,22 +66,37 @@ internal class ItemWrites(private val api: AuthenticatedApi) {
         return api.send(HttpMethod.Put, "/api/items/$itemId/personal", body = body.toString()).decode()
     }
 
-    private suspend fun send(itemId: String, properties: JsonObject, ifVersion: String): RepositoryResult<ItemDto> {
+    private suspend fun send(
+        itemId: String,
+        properties: JsonObject,
+        ifVersion: String,
+        over: JsonObject?,
+    ): RepositoryResult<ItemDto> {
         val body = buildJsonObject {
             put("properties", properties)
             put("ifVersion", ifVersion)
         }
-        return api.send(HttpMethod.Patch, "/api/items/$itemId", body = body.toString()).decode()
+        val shown = over?.let { ShownValues(over = it) }
+        return api.send(HttpMethod.Patch, "/api/items/$itemId", body = body.toString(), shown = shown).decode()
     }
 
     /** `DELETE /api/items/:id`: the item goes to the trash, from where it can be restored. */
     suspend fun delete(itemId: String): RepositoryResult<Unit> =
         api.send(HttpMethod.Delete, "/api/items/$itemId").ignoreBody()
 
-    /** Sets the single-valued relation [key] of an item to [targetId], or clears it for `null`. */
-    suspend fun setRelation(itemId: String, key: String, targetId: String?): RepositoryResult<Unit> {
+    /**
+     * Sets the single-valued relation [key] of an item to [targetId], `null` for none, over the target its person saw,
+     * [shown], where the caller knows it.
+     */
+    suspend fun setRelation(
+        itemId: String,
+        key: String,
+        targetId: String?,
+        shown: ShownTarget? = null,
+    ): RepositoryResult<Unit> {
         val body = buildJsonObject { put("targetItemId", targetId.toJson()) }
-        return api.send(HttpMethod.Put, "/api/items/$itemId/relations/$key", body = body.toString()).ignoreBody()
+        val path = "/api/items/$itemId/relations/$key"
+        return api.send(HttpMethod.Put, path, body = body.toString(), shown = shown?.of(key)).ignoreBody()
     }
 
     /** Adds one edge to the relation [key]; an edge that exists already stays. */

@@ -18,12 +18,24 @@ would see goes to the owner.
 "Měly by se všechny tyto sdílené objekty ukazovat úplně stejně jako ty nesdílené všem uživatelům s přístupem do toho projektu." It replaces the controller's first
 decision below.
 
-- Every task, event, page, file, recording and other item of a shared project is shown to every member where an unshared one is shown to its owner, whoever it is
-  assigned to: in the calendar (day, week, month, agenda), in Today, Planned and All, in lists, search and counts, and to Semp.
+- Every event, page, file, recording and other item of a shared project is shown to every member where an unshared one is shown to its owner: in the calendar (day, week,
+  month, agenda), in lists, search and counts, and to Semp. So are its tasks in the project itself, in All, in search and at everything they are linked to; a person's own day is
+  the exception below.
 - The initials on the row say whose task it is, and the filter "Assigned to me" narrows a list.
-- Reminders are not "shown". A task reminds the people it is assigned to, and every member while it is assigned to nobody; each with their own setting.
 - A person's own hiding works on these items as on their own: a hidden calendar, a filter, the switch "In my day" turned off for one item.
 - What belongs to one person stays theirs: their habit on a task (the task itself is shown to everybody), pin, area, order, note and links ("Only for you").
+
+### Whose day a task is in
+
+His later decision, the same evening: "Ten mechanismus pro zobrazení v kalendáři apod. podle přiřazení se mi líbí - zachovej ho i při předělání sdílených projektů. Nový úkol ve sdíleném
+projektu = je přiřazený pouze tvůrci, ale může být přiřazen i více lidem najednou." It replaces, for tasks, what the decision above says about the calendar, Today and Planned.
+
+- A person's Calendar (every view, agenda), Today, Planned, their counts and the reminders hold the tasks assigned to them, also together with others, and those assigned to nobody. A task
+  assigned only to somebody else is not there. The switch "In my day" of one item overrules this both ways, for this person only; what is in the day can remind.
+- A new task belongs to who makes it and to nobody else, wherever it is made; who confirms an Inbox card, who asks Semp and who moves a personal task into the project makes it. The form shows
+  it, and it can be given to several people at once or to nobody. The next day of a repeating task keeps its people.
+- Taken by the planner and the controller, told to the owner: the tasks a project has when it is shared are assigned to its owner, finished ones too; what the project's agent makes by itself is assigned to
+  nobody; when a person leaves, their open tasks lose them, so that one nobody else has is in everybody's day.
 
 ## His decision on mail, people and events (2026-12-25)
 
@@ -35,7 +47,11 @@ přidávat přepisy, upravovat jejich stránku, lidé, ..... Ale ne měnit nic j
 - People and companies are seen completely: relationship, birthday, last contact and notes too.
 - Every event is there. Members add recordings, transcripts, page, people, files and tasks to one that somebody else organizes, of a read-only calendar or with guests. Its other fields are shown and
   cannot be edited, with one line why; a person whose own calendar lets them change it edits it as usual.
-- Personal as before: diary, health, sleep, Library and Recipes linked to the project, the trash from before the sharing. A subproject already shared on its own keeps its people.
+- Personal as before: diary, sleep, Library and Recipes linked to the project, the trash from before the sharing. A subproject already shared on its own keeps its people.
+
+**Health records**, his decision later the same day: "zdravotní záznamy by ve sdíleném projektu měly být sdílené také". A record linked to the project is seen by every member whole, with documents, photos and notes, and only that record.
+The sheet names their number in a line of its own, and before a record is added later the app says that everybody will see it, also later changes. Only the person it belongs to changes it; the others read it, and see whose it is. After a removal, a leave of that
+person and the end nothing of it stays with the others. No agent and no Semp reads it in a shared project.
 
 It replaces every sentence below that says otherwise. Taken for the first version (planner, told to the owner through the controller): a habit, pin, area, order, reminder and private note are each member's own; approvals,
 problems and chats of the project's agent go to the owner and to who asked; page versions from before the sharing are readable after its end only; new mail does not start the project's agent.
@@ -44,7 +60,7 @@ problems and chats of the project's agent go to the owner and to who asked; page
 
 They follow the recommendations of the proposal and are easy to change; each is in one place of one issue.
 
-1. Replaced by the owner's decision above. (It kept tasks assigned to somebody else out of Today.)
+1. Replaced by the owner's decision *Whose day a task is in*, which keeps tasks assigned to somebody else out of Today and also says who a new one belongs to.
 2. Events of a shared project have the project's color, orange (`#FF9500`) without one.
 3. Members who may edit the project may change its events in the owner's connected calendar too, when the owner organizes them and they have no guests. The owner can switch it off when sharing and later.
 4. Replaced by the owner's decision above, but for one limit that stays and that the sharing sheet names: new mail of a new conversation is not added to a shared project by itself.
@@ -54,13 +70,13 @@ They follow the recommendations of the proposal and are easy to change; each is 
 - The mark is two small people (`person.2.fill`) in the secondary color behind the name: in the list, tree, board and gallery, at the pinned projects of the
   overview, in search, in pickers, and in the sidebar of the Mac. Subprojects of a shared project have none.
 - "Share" is the second button on top of a project. On the Mac it is in the "…" menu of the project and in the menu of its row.
-- The project shows "Only for you" with the person's own links by kind and number (diary, health and so on). Its mail stands with the other related things, for everybody.
+- The project shows "Only for you" with the person's own links by kind and number (diary, Library and so on). Its mail stands with the other related things, for everybody.
 - Area, pin and order are each person's own.
 
 ## 2. Sharing
 
 - First step: an address, the role ("Can edit" or "Can read"), and the sentence that the invitation arrives when the person has an account.
-- Second step: "Before you share the project": what others will see, with numbers, mail among it ("with attachments and later messages"); people and companies "with everything you keep about them, also notes and birthdays"; what stays
+- Second step: "Before you share the project": what others will see, with numbers, mail among it ("with attachments and later messages"); people and companies "with everything you keep about them, also notes and birthdays"; health records in a line of their own; what stays
   only the owner's; what is not shared. Only lines the project has. Then "Share and invite".
 - While files are copied the sheet says that the sharing is being prepared, and the project works. The invitation goes out after that. When it fails, the
   project is as it was, and the sheet offers a new try.
@@ -95,7 +111,7 @@ subproject of a shared project opens the sharing of the whole project.
 
 ## 6. Whose task it is
 
-Initials on the right of the row, two and "+1" for more people, nothing for a task without a person. Assigning works in the details and while editing the row.
+Initials on the right of the row, two and "+1" for more people, nothing for a task without a person. Assigning works in the details, while editing the row and in the form of a new task.
 "Assigned to me" moves from the segments into the filter.
 
 ## Without a further question

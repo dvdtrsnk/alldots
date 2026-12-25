@@ -322,11 +322,13 @@ async function parkRollupsOfStayingDatabases(
                       AND p.database_id = ANY($1::uuid[]))`;
   const params = [set.databaseIds, schema.definitionIds];
   await client.query(
-    `UPDATE items SET computed = items.computed - p.key
-       FROM rollup_dependencies x
-       JOIN properties p ON p.tenant_id = x.tenant_id AND p.id = x.rollup_property_id
-      WHERE x.tenant_id = app_tenant_default() AND (${where})
-        AND items.tenant_id = x.tenant_id AND items.database_id = p.database_id AND items.computed ? p.key`,
+    `UPDATE items SET computed = items.computed - emptied.keys
+       FROM (SELECT p.database_id, array_agg(p.key) AS keys FROM rollup_dependencies x
+               JOIN properties p ON p.tenant_id = x.tenant_id AND p.id = x.rollup_property_id
+              WHERE x.tenant_id = app_tenant_default() AND (${where})
+              GROUP BY p.database_id) emptied
+      WHERE items.tenant_id = app_tenant_default() AND items.database_id = emptied.database_id
+        AND items.computed ?| emptied.keys`,
     params,
   );
   await parkTakenRows(client, spaceTenantId, "rollup_dependencies", null, where, params);

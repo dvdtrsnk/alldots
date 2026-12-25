@@ -22,11 +22,12 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   private to the package (`items-store-private`).
 - A caller that already holds a transaction calls the `*WithClient` function with its client; the
   `ChokePoint` facade methods open their own `withTransaction`.
-- One operation writes these tables without the choke point: the move of a project between its owner's personal tenant
-  and the project's space (`data/projectTransfer/`). It is no mutation of an item. Rows leave one tenant with
-  `DELETE ... RETURNING` and are inserted in the other with their ids, versions, times and attribution, so no create,
-  update or delete runs, and no hook, heartbeat, history or notification with it. Devices are told with one `reset` per
-  tenant instead of one message per row.
+- Two operations write these tables without the choke point: the purge of a whole tenant (*Account deletion and purge*
+  in [tenancy-and-security.md](tenancy-and-security.md)), and the move of a project between its owner's personal tenant
+  and the project's space (`data/projectTransfer/`), whose parts also write the tables of other modules themselves. The
+  move of an item is no mutation of it. Rows leave one tenant with `DELETE ... RETURNING` and are inserted in the other
+  with their ids, versions, times and attribution, so no create, update or delete runs, and no hook, heartbeat, history
+  or notification with it. Devices are told with one `reset` per tenant instead of one message per row.
   - `transferTables.ts` puts every tenant table, every column that holds an id, JSON included, every unique key that does
     not begin with `tenant_id` and every queue task whose payload names an item into one class. A new one without a class
     fails `projectTransferTables.test.ts`, and stops the move before it writes anything.
@@ -47,6 +48,9 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
     `computed` values are not carried, but for those of files and transcriptions (*Recordings of a shared project* in
     `domain-calendar-tasks-and-media.md`): the space computes them anew. A stored day of a series whose current task is on the
     other side is a skipped date of the series, wherever that is: the series neither shows it nor stores it again.
+  - An item that stays with the owner is updated in place, without a hook too, only where it named what left: the Inbox
+    cards of moved items (`settleProposalsOfSharedProject`), the rollups over a moved column, which become empty, and the
+    trashed rows of a moved inline database, which go to its hidden one.
   - Before a parent row is deleted the move looks for rows that still refer to it, so no `CASCADE` or `SET NULL` takes a
     row it did not move.
 - The files and pages of a project are prepared before the move and only tied to their items in it
@@ -112,8 +116,10 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - `systemOwnerProcess: "valueLinks"` — the link engine writes a user-owned property only while an
     `on` value link exists for that item and key (see _Value links_).
   - The move of a shared project (`data/projectTransfer/`, see *One write path*) takes the rows of every owner over as
-    they are. It computes no value of another owner: where one has to change because the project is elsewhere, it queues
-    the owner's own job, in the tenant the row is in.
+    they are, and changes only what names or follows something on the other side: a task whose Event stays gets an empty
+    `hiddenUntil` and its own `date` as `effectiveDate`, `sinceTime` loses the Events that stay, and `skipped_dates` of a
+    series gets the days that are on the other side. Every other derived value is computed by the owner's own job, which
+    the move queues in the tenant the row is in.
   - Provider-backed user state (mail flags) converges through desired/current state owned by the
     sync process (see transactions doc, _Provider write-backs_).
 - Tables outside the item model have one writing store too: e.g. every write to `approval_requests`
@@ -182,6 +188,18 @@ Order inside the caller's transaction:
   `people/lastContact.ts` passes) leave both unchanged. `ifVersion` is compared with the
   locked row's `version`, never with a timestamp: two writes in one transaction-start millisecond
   still get distinct versions.
+- Three more writes take an optional expectation and check it in their own transaction, after the row lock of the item;
+  a mismatch writes nothing and is `409 version_conflict` with `details.currentItem`, and an absent field checks
+  nothing. The item in the conflict is projected for whoever wrote (`chokePoint/writeAnswer.ts`), as that of `PATCH
+  /api/items/:id` is. The repetition of a task (`PUT` and `DELETE /api/tasks/:id/recurrence`, body and query) and the title of a
+  page (`PATCH /api/items/:id/page/title`) take `ifVersion`. A single relation (`PUT /api/items/:id/relations/:key`)
+  takes `expectedTargetItemId`, `null` for none, because an edge does not advance `items.version`; a stored target that
+  a read hides (in the trash or of a switched-off app module) counts as none, and the target that is already set is a
+  success. A write into an archived database is refused before any of it. A new route that replaces a value of an item
+  a space can hold takes an optional expectation the same way and checks it after the item's row lock: a queued change
+  of the mobile app is written only while the server still holds what its person saw, and only the server can keep
+  another write out between that comparison and the write. The command that closes a task in an event (`PUT
+  /api/tasks/:id/completed-in-event/:event`) takes none: the app compares its status before it sends it.
 
 ### Pre-write transforms
 
@@ -293,7 +311,7 @@ empties the write registries.
 | `item_origins.inbox_item_id`, `.source_transcript_id`; `mail_drafts.source_email_item_id`; `recording_requests.event_item_id`, `.project_item_id`; `transcript_action_item_states.task_item_id`, `.owner_person_id`; `task_recurrence.trashed_active_item_id`; `semp_problems.project_item_id`; `semp_threads.subject_proposal_id`; `views.creator_project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `SET NULL (column)` | Optional references whose row outlives the item; every reader already treats the item as possibly gone, and null reads the same as a missing item.                                                                                                                                                                    |
 | `item_origins.proposal_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | no key              | Provenance read after its Processing proposals card is purged (siblings grouped by card); `NOT NULL`.                                                                                                                                                                                                                 |
 | `project_transfers.project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | no key              | A row of a global table that names the project in either of two tenants and outlives the purge of the space.                                                                                                                                                                                                          |
-| `personal_space_links.item_a`, `.item_b`; `project_transfer_copies.original_id`, `.copy_id`; `project_transfer_parked_rows.item_id`; `moved_create_keys.item_id` | no key | Written by the move of a shared project alone; each names an item of the owner or of the space, so its tenant is not that of the row. |
+| `personal_space_links.item_a`, `.item_b`; `project_transfer_copies.original_id`, `.copy_id`; `project_transfer_parked_rows.item_id`; `moved_create_keys.item_id` | no key | Written by the move of a shared project alone; they may name a row of either tenant. `original_id` and `copy_id` name a person or a company, whose original stays in the row's own tenant, or for the kind `database` an inline database that moved and the hidden one of its trashed rows. |
 | `databases.parent_item_id`, `.owner_project_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | no key              | `items.database_id` references `databases`, so a key would close a cycle the tenant purge cannot order; an inline database whose owner is purged while it still holds items outlives the owner.                                                                                                                       |
 | `mail_message_meta.mailbox_item_id`; `mail_drafts.mailbox_item_id`; `mail_message_move_sync_state.mailbox_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | no key              | A mailbox and its emails are separate purge roots in no fixed order; the email's rows must outlive a purged mailbox.                                                                                                                                                                                                  |
 | `mail_message_move_sync_state.message_item_id`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | no key              | The provider-move ledger, which no path deletes; a cascade would drop an operation the drain may still own, `NO ACTION` would block every moved message's purge.                                                                                                                                                      |
@@ -703,10 +721,14 @@ decision and its rejected alternatives are in
 - Trash is a soft delete (`deleted_at`) of the item and its cascade (inline databases owned by it,
   plus module cascade expansions); restore brings back the rows of the same deletion epoch.
   `deletedAtExact` lets a trash join an earlier epoch.
-- The choke point's item update never updates a trashed row. Three writers set a key of a trashed row directly
+- The choke point's item update never updates a trashed row. Four writers set a key of a trashed row directly
   (`setTrashedItemProperty`, no hook): the select option removal and People's `lastContact`, each in its own
-  transaction, and an ownership transfer of a space, which switches off a trashed MCP server's `active` and clears its
-  `connectionConfig` in its own.
+  transaction, an ownership transfer of a space, which switches off a trashed MCP server's `active` and clears its
+  `connectionConfig` in its own, and the return of a shared project, which takes its space off the results of a trashed
+  Inbox card in the move's.
+  The move of a shared project also writes item rows with its own statements, trashed ones included, and runs no hook:
+  folding a copy fills the empty fields of its original and writes what differs on the original's notes page, and
+  restoring parked values sets them on their items.
 - The permanent purge (`purgeExpiredTrashSubtree`, nightly `handleItemTrashPurgeSweepTask`) removes
   rows trashed longer than `RETENTION_DAYS` (`data/trashRetention.ts`). It locks each row with
   `lockTrashedItemBefore` (still trashed and older than the cutoff, decided by the locking statement),

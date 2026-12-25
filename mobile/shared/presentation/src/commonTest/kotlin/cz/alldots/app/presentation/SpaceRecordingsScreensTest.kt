@@ -38,7 +38,8 @@ private object NoMeetings : MeetingRepository {
 private object NoEvents : ItemRepository {
     override suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem> = error("not used")
 
-    override suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> = error("not used")
+    override suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange?): RepositoryResult<WorkItem> =
+        error("not used")
 
     override suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit> = error("not used")
 }

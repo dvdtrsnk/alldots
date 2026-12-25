@@ -38,7 +38,8 @@ final class MacProjectEdits {
         running = [:]
     }
 
-    func rename(_ id: String, to title: String) { edit(id, .rename(title)) }
+    /// `shown` is the title the person began to type over, passed when the project has another one by now.
+    func rename(_ id: String, to title: String, over shown: String? = nil) { edit(id, .rename(title, shown: shown)) }
 
     func setPinned(_ id: String, _ isPinned: Bool) { edit(id, .setFlag(propertyKey: "pinned", isOn: isPinned)) }
 

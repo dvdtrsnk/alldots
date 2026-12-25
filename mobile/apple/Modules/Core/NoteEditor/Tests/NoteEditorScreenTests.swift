@@ -71,7 +71,7 @@ final class NoteEditorScreenTests: XCTestCase {
             variant: .full,
             model: model,
             router: NoSubpagesRouter(),
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
         let window = try NoteEditorWindow(NoteEditorScreen(viewModel: viewModel))
         self.window = window

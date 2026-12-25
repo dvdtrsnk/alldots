@@ -57,7 +57,7 @@ private const val NOT_FOUND_STATUS = 404
 /**
  * One request as [AuthenticatedApi.send] got it, without the session it goes out with. [path] is always the personal
  * `/api/...` form, which every routing decision is made on; with a [space] the request goes to that space's form of it
- * ([wirePath]).
+ * ([wirePath]). [shown] is what the screen shows where a write of a space writes; it is not sent.
  */
 internal data class ApiRequest(
     val method: HttpMethod,
@@ -68,6 +68,7 @@ internal data class ApiRequest(
     val bodyContentType: ContentType = ContentType.Application.Json,
     val requestTimeoutMillis: Long? = null,
     val space: String? = null,
+    val shown: ShownValues? = null,
 ) {
     /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
     val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path
@@ -197,7 +198,10 @@ class OfflineLayer internal constructor(
      */
     override val status: Flow<OfflineStatus> =
         combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
-            val refused = queue.failures.map { RefusedChange(it.id, it.title, it.change, it.kind, it.inboxItem) }
+            val refused = queue.failures.map { failure ->
+                val values = failure.values.map { it.toDomain() }
+                RefusedChange(failure.id, failure.title, failure.change, failure.kind, failure.inboxItem, values)
+            }
             OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
         }.distinctUntilChanged()
 
@@ -230,17 +234,18 @@ class OfflineLayer internal constructor(
 
     /**
      * Sends [request], a write outside the offline set that changes what is kept, made with [session], after every
-     * change that waits for the server: the queue and the kept note texts of the personal tenant
-     * ([OfflineWrites.allSent]). It goes out with every id the device made replaced by the server's. When not all of
+     * change that waits for the server: the queue and the kept note texts of the personal tenant, [withSpaceTexts] those
+     * of the spaces too ([OfflineWrites.allSent]). It goes out with every id the device made replaced by the server's. When not all of
      * them reached the server it fails as `allSent` does, without having been sent. Once it was sent the kept answers
      * are stale even when it failed: the refusal may have changed what it is about, or its answer may have been lost.
      */
     internal suspend fun sendLast(
         session: StoredSession,
         request: ApiRequest,
+        withSpaceTexts: Boolean = false,
         transmit: suspend (ApiRequest) -> ApiResponse,
     ): ApiResponse =
-        when (val sent = writes.allSent(accountKey(session)) { pages.writeWaiting(personalOnly = true) }) {
+        when (val sent = writes.allSent(accountKey(session)) { pages.writeWaiting(personalOnly = !withSpaceTexts) }) {
             is RepositoryResult.Failure -> ApiResponse.Failure(sent.kind, null)
             is RepositoryResult.Content -> transmit(request.resolved(sent.value)).also { response ->
                 if (response is ApiResponse.Success) {

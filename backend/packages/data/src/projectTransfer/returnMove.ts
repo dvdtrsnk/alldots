@@ -25,6 +25,7 @@ import { foldCopies, type CopyToFold, type FoldedCopies } from "./foldCopies.js"
 import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
 import { insertRows } from "./movedRows.js";
+import { deleteMovedCreateKeys } from "./movedCreateKeysStore.js";
 import { deleteParkedRows, insertParkedRows } from "./parkedRowsStore.js";
 import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
@@ -163,7 +164,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
     prepared: await readPreparedPages(client, transfer.id),
     ownerUserId,
   });
-  await parkPrivateNotes(client, spaceTenantId, items, folded);
+  await parkPrivateNotes(client, spaceTenantId, items);
   await indexEmailsOfPeople(client, target, [...arrivingIds, ...addressed]);
   await insertRest(client, content, ids, folded);
   const parked = await restoreParked(client, { spaceTenantId, ids, arrivingIds }, unrestored);
@@ -171,9 +172,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
 
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
   const threads = await readThreadProjectEdges(client, spaceTenantId, target);
-  await client.query("DELETE FROM moved_create_keys WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1", [
-    spaceTenantId,
-  ]);
+  await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
 
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
@@ -317,7 +316,8 @@ async function foldReturnedCopies(
     for (const key of item.removed) delete values[key];
     // Only what a member changed: what the copy still has as it was made says nothing about the original.
     for (const key of Object.keys(values)) {
-      if (!(key in item.set) && isDeepStrictEqual(item.properties[key], base[key])) delete values[key];
+      // Read before the way back renames an option; the owner's personal values are not in `properties`.
+      if (key in item.properties && isDeepStrictEqual(item.properties[key], base[key])) delete values[key];
     }
     return [{ copyId: item.id, originalId, values }];
   });
@@ -400,7 +400,6 @@ async function parkPrivateNotes(
   client: PoolClient,
   spaceTenantId: string,
   items: readonly PreparedItem[],
-  folded: ReadonlyMap<string, string>,
 ): Promise<void> {
   await insertParkedRows(
     client,
@@ -408,8 +407,7 @@ async function parkPrivateNotes(
     "private_notes",
     items.flatMap((item) => {
       if (item.privateNote === undefined || item.privateNote === null) return [];
-      const itemId = folded.get(item.id) ?? item.id;
-      return [{ itemId, row: JSON.stringify({ item_id: itemId, value: item.privateNote }) }];
+      return [{ itemId: item.id, row: JSON.stringify({ item_id: item.id, value: item.privateNote }) }];
     }),
   );
 }

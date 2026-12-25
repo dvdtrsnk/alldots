@@ -105,8 +105,9 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
  *
  * Locks the existing item, or without one holds the series' current task, then locks `task_recurrence` `FOR UPDATE`
  * (items before `task_recurrence`); in a space a body that closes the series' current occurrence locks the stored
- * occurrences the advance needs in between. Unknown, turned-off and foreign series are not found alike; a date the projection does not show for the series (off the
- * rule, skipped, passed by a moved occurrence) is 400 on `occurrenceDate`.
+ * occurrences the advance needs in between. Unknown, turned-off and foreign series are not found alike; a date the
+ * projection does not show for the series (off the rule, skipped, passed by a moved occurrence) is 400 on
+ * `occurrenceDate`.
  *
  * A missing item is created as the Tasks module from the template with `notDone`, and in a space gets every member's
  * own values of the series' current task; a stored item keeps the values it has. The body is then applied as

@@ -88,13 +88,14 @@ internal fun nextReplayDelayMillis(attempt: Int, random: () -> Double): Long {
 
 /**
  * The writes of the offline set
- * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md).
- * A write of a route the device shows from the queue ([QueuedRoute.shownAtOnce]) is queued in the account's queue
- * ([KeptQueue]) and answered at once, with or without a connection. A write of any other queued route is sent directly
- * while nothing is queued and the process is not offline, and waits in the queue only when it gets no answer, a `5xx`
- * or a `429`; while the process is offline it is queued at once, and while other writes wait it is queued behind them
- * and its caller waits up to [QUEUED_WRITE_WAIT] for its own answer. A write that waits answers what [QueuedAnswers]
- * makes up. [replayer] sends the queue.
+ * (docs/adr/2026-12-16-mobile-the-device-answers-a-write-at-once-and-the-server-decides.md). A write of a route the
+ * device shows from the queue ([QueuedRoute.shownAtOnce]) is queued in the account's queue ([KeptQueue]) and answered
+ * at once, with or without a connection. A write of any other queued route is sent directly while nothing is queued and
+ * the process is not offline, and waits in the queue only when it gets no answer, a `5xx` or a `429`; while the process
+ * is offline it is queued at once, and while other writes wait it is queued behind them and its caller waits up to
+ * [QUEUED_WRITE_WAIT] for its own answer. So does a write of a space that is compared with the server's item, also when
+ * nothing else waits, since only the queue compares. A write that waits answers what [QueuedAnswers] makes up.
+ * [replayer] sends the queue.
  */
 @Suppress("TooManyFunctions") // The one place that settles every state a queued write can come to.
 internal class OfflineWrites(
@@ -154,7 +155,8 @@ internal class OfflineWrites(
         return when {
             queued == null -> transmit(prepared)
             route.shownAtOnce -> enqueue(account, route, prepared, made, wait = false)
-            queued.writes.isNotEmpty() || offline -> enqueue(account, route, prepared, made, wait = !offline)
+            queued.writes.isNotEmpty() || offline || prepared.comparedChange() != null ->
+                enqueue(account, route, prepared, made, wait = !offline)
             else -> sendDirectly(account, route, prepared.resolved(queued.ids), made, transmit)
         }
     }
@@ -284,7 +286,7 @@ internal class OfflineWrites(
     ): ApiResponse {
         val write = QueuedWrite.of(newId(), request, made, clock.now())
         val waiter = if (wait) waiters.register(write.id) else null
-        val appended = store.queue.append(account, write)
+        val appended = store.queue.append(account, write, request.shown)
         if (appended != null) {
             mutableStatus.value = appended.status()
             state.signal()
@@ -329,16 +331,31 @@ private suspend fun OfflineStore.madeUp(
 }
 
 /** The write being replayed, the account whose queue holds it and the sender that sends it. */
-private class Replaying(val account: String, val write: QueuedWrite, val sender: QueueSender)
+private class Replaying(
+    val account: String,
+    val write: QueuedWrite,
+    val sender: QueueSender,
+    val ids: Map<String, String>,
+) {
+    /** The write with the server's ids; one of a relation names the target its person saw, where that is known. */
+    fun request(): ApiRequest {
+        val request = write.toRequest().resolved(ids)
+        if (write.before == null || !request.setsRelation()) return request
+        val seen = (write.over + write.before).resolvedValues(ids).values.singleOrNull()
+        return if (seen == null) request else request.againstTarget(seen)
+    }
+}
 
 /**
  * Sends the queue of the account signed in, one write at a time and in order, for the whole process: [run] while a
  * run is under way only asks it to run once more. Before a write is sent, every id the device made that the server
  * has answered is replaced by the server's id in its path, query and body; a write naming an id whose write was
- * dropped is dropped too. Each answer is decided by [replayOutcome]; every outcome that changes the queue makes the
- * kept answers stale and tells every window, and a write that could not be acted on is retried after
- * [nextReplayDelayMillis]. When the replay stops before the queue is empty, every caller that waits gets its made-up
- * answer at once.
+ * dropped is dropped too. A write of a space is also compared with the item of the server ([ValueComparison]): when it
+ * names a version or a target the server no longer has, and before it is sent when it names none. It goes out only while
+ * the server holds what its person saw, and is refused whole otherwise. Each answer is decided by [replayOutcome];
+ * every outcome that changes the queue makes the kept answers stale and tells every window, and a write that could not
+ * be acted on is retried after [nextReplayDelayMillis]. When the replay stops before the queue is empty, every caller
+ * that waits gets its made-up answer at once.
  */
 @OptIn(ExperimentalAtomicApi::class)
 internal class QueueReplayer(
@@ -430,10 +447,15 @@ internal class QueueReplayer(
         val failed = write?.let { queued.droppedNamedBy(it) }
         return when {
             queued == null || write == null -> false
-            failed != null -> drop(Replaying(account, write, sender), failed, null)
+            failed != null -> drop(Replaying(account, write, sender, queued.ids), failed, null)
             else -> {
-                val request = write.toRequest().resolved(queued.ids)
-                val goesOn = settle(Replaying(account, write, sender), request, sender.send(request), retried = false)
+                val replaying = Replaying(account, write, sender, queued.ids)
+                val request = replaying.request()
+                val goesOn = if (write.before != null && !request.isConditional()) {
+                    readAndSend(replaying, request, answered = false)
+                } else {
+                    settle(replaying, request, sender.send(request), retried = false)
+                }
                 if (goesOn) unanswered.store(0) else waiters.releaseAll()
                 goesOn
             }
@@ -445,40 +467,59 @@ internal class QueueReplayer(
         request: ApiRequest,
         response: ApiResponse,
         retried: Boolean,
+        unseen: Set<String> = emptySet(),
     ): Boolean {
         state.answered(response)
         val write = replaying.write
         return when (val outcome = replayOutcome(request, response, retried)) {
             is ReplayOutcome.Done -> {
                 val serverId = write.newId?.let { createdId(request, outcome.answer.body) }
-                store.queue.complete(replaying.account, write, serverId)?.let(publish)
+                val stored = request.stored(outcome.answer)
+                store.queue.complete(replaying.account, write, serverId, stored, unseen)?.let(publish)
                 waiters.complete(write.id, outcome.answer)
                 state.settledOrChanged(write)
                 true
             }
             is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, response)
-            ReplayOutcome.StaleVersion -> retryWithVersion(replaying, request)
+            ReplayOutcome.StaleVersion -> readAndSend(replaying, request, answered = true)
             is ReplayOutcome.Refused -> drop(replaying, outcome.kind, response)
         }
     }
 
-    /** Reads the item of a `PATCH` refused as stale and sends the change once more against its current version. */
-    private suspend fun retryWithVersion(replaying: Replaying, request: ApiRequest): Boolean {
-        val reading = ApiRequest(HttpMethod.Get, request.path, space = request.space)
+    /**
+     * Reads the item of a write refused as stale ([answered]), or of one of a space that names nothing it replaces and
+     * was not sent yet, and sends the write against what was read. A change of the personal tenant goes out on the
+     * current version whatever the item holds; a compared one only when no other member wrote what it replaces, and is
+     * refused otherwise with the server's values.
+     */
+    private suspend fun readAndSend(replaying: Replaying, request: ApiRequest, answered: Boolean): Boolean {
+        val reading = readingWrittenItem(request)
         val current = replaying.sender.send(reading)
         val outcome = replayOutcome(reading, current, retried = true)
-        // A read without an answer does not make the process offline: the change just answered, and flipping the state
+        // A read without an answer does not make the process offline when the change just answered: flipping the state
         // back and forth would start a replay at once each time the change is answered again.
-        if (outcome != ReplayOutcome.Unanswered) state.answered(current)
-        val version = (current as? ApiResponse.Success)?.let { versionOf(it.body) }
-        val body = version?.let { request.body?.let { text -> withVersion(text, it) } }
+        if (!answered || outcome != ReplayOutcome.Unanswered) state.answered(current)
+        val item = (current as? ApiResponse.Success)?.let { parseJsonObject(it.body) }
+        val compared = replaying.write.before != null
+        val comparison = item?.takeIf { compared }?.let {
+            val day = store.spaceDay(replaying.account, request.space, clock.now())
+            ValueComparison(request, replaying.write, replaying.ids, it, day)
+        }
+        val replaced = comparison?.replaced().orEmpty()
+        val resent = if (compared) comparison?.conditional() else item?.let(request::onVersionOf)
         return when {
             outcome is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, current)
-            body == null -> drop(replaying, FailureKind.REJECTED, null)
-            else -> {
-                val resent = request.copy(body = body)
-                settle(replaying, resent, replaying.sender.send(resent), retried = true)
+            item != null && replaced.isNotEmpty() -> {
+                val values = store.refusedValues(replaying.account, request, item, replaced)
+                val refusal = ApiResponse.Failure(FailureKind.REJECTED, CONFLICT_STATUS)
+                drop(replaying, FailureKind.REJECTED, refusal) { it.copy(replaced = replaced, values = values) }
             }
+            resent != null -> {
+                val found = comparison?.foundSet().orEmpty()
+                settle(replaying, resent, replaying.sender.send(resent), retried = true, found)
+            }
+            compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
+            else -> drop(replaying, FailureKind.REJECTED, null)
         }
     }
 
@@ -499,15 +540,23 @@ internal class QueueReplayer(
         }
     }
 
-    /** Drops the write with a failure of [kind]; its caller, if it still waits, gets [response]. Always goes on. */
-    private suspend fun drop(replaying: Replaying, kind: FailureKind, response: ApiResponse?): Boolean {
+    /**
+     * Drops the write with a failure of [kind], to which [adding] adds what is known of it besides; its caller, if it
+     * still waits, gets [response]. Always goes on.
+     */
+    private suspend fun drop(
+        replaying: Replaying,
+        kind: FailureKind,
+        response: ApiResponse?,
+        adding: (QueuedWriteFailure) -> QueuedWriteFailure = { it },
+    ): Boolean {
         val write = replaying.write
         // A 403 refuses the change, not the session that UNAUTHORIZED stands for.
         val forbidden = (response as? ApiResponse.Failure)?.status == FORBIDDEN_STATUS
         val reason = if (forbidden && kind == FailureKind.UNAUTHORIZED) FailureKind.REJECTED else kind
         val refusal = (response as? ApiResponse.Failure)?.inboxItemRefusal(HttpMethod.parse(write.method))
         val failure = store.failureOf(replaying.account, write, reason, clock.now()).copy(inboxItem = refusal)
-        store.queue.drop(replaying.account, write, failure)?.let(publish)
+        store.queue.drop(replaying.account, write, adding(failure))?.let(publish)
         waiters.complete(write.id, response ?: ApiResponse.Failure(kind, null))
         state.settledOrChanged(write)
         return true
@@ -586,7 +635,7 @@ internal sealed interface ReplayOutcome {
     /** The session was refused: nothing more is sent; the window forgets the session, and the queue with it. */
     data object SessionRefused : Stays
 
-    /** A `PATCH` against a version the item no longer has. */
+    /** A `PATCH` against a version the item no longer has, or a write of a space against what it no longer holds. */
     data object StaleVersion : ReplayOutcome
 
     /** The server refused it: it is dropped. */

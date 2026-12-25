@@ -189,7 +189,8 @@ extension TasksAction {
         case .flag(let id, let flagged): SharedSDK.TasksActionFlagTask(taskId: id, flagged: flagged)
         case .delete(let id): SharedSDK.TasksActionDeleteTask(taskId: id)
         case .deleteAll(let ids): SharedSDK.TasksActionDeleteTasks(taskIds: ids)
-        case .batch(let actions): SharedSDK.TasksActionBatch(actions: actions.map(\.shared))
+        case .batch(let actions, let shown):
+            SharedSDK.TasksActionBatch(actions: actions.map(\.shared), shown: shown.map(\.shared))
         case .indent(let id): SharedSDK.TasksActionIndentTask(taskId: id)
         case .outdent(let id): SharedSDK.TasksActionOutdentTask(taskId: id)
         case .reschedule(let id, let date, let timeFrom, let timeTo):
@@ -224,5 +225,20 @@ extension TasksAction {
         case .openDetails(let id): SharedSDK.TasksActionOpenDetails(taskId: id)
         case .dismissNotice: SharedSDK.TasksActionDismissNotice.shared
         }
+    }
+}
+
+private extension ShownTask {
+
+    var shared: SharedSDK.ShownTask {
+        SharedSDK.ShownTask(
+            title: title,
+            notes: notes,
+            date: date,
+            timeFrom: timeFrom,
+            timeTo: timeTo,
+            projectId: projectId,
+            flagged: flagged
+        )
     }
 }

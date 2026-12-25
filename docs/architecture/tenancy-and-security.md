@@ -165,14 +165,14 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 - `project_transfer_blobs` and `project_transfer_pages` are tenant tables of a personal tenant that hold what a
   running transfer prepared.
 - `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
-  tables of a personal tenant that hold what a project left behind when it moved into its space
-  (`space_tenant_id`). A pointer (`personal_space_links`) is an edge between an item of the owner's and one of the space:
-  the names of its relation (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and
-  metadata. A copy row names the person or company that stayed and its copy in the space with the values the copy was made
-  with (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows stay in. A parked row is a row, or a part of one, that the space has no
-  place for (`table_name`, `parked_row`), kept for the way back. A create key names the item it made and the space the
-  item is in now. An id of the space has no key, because it is a row of another tenant. Only `projectTransfer/` writes
-  them, each through its own store.
+  tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
+  (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
+  (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and metadata. The other three name
+  the space (`space_tenant_id`). A copy row names the person or company that stayed and its copy in the space with the
+  values the copy was made with (`base`), a copied file or subpage, or the inline database that moved and the hidden database its trashed rows
+  stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
+  for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
+  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
@@ -340,7 +340,7 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   to the project.
 - **The move of a share** (`projectTransfer/shareMove.ts`) is one transaction (`moveBetweenOwnTenants`), whose commit
   also names the project in the space's profile, makes the space `active` and writes `settling`. A move whose project
-  changed while its rows were being locked starts anew, three times in one run. Content that no part of the move can carry
+  changed while its rows were being locked is tried up to three times in one run. Content that no part of the move can carry
   ends the share as `failed` with `project_not_shareable`, and nothing has changed. What crosses is described in
   [data-model-and-writes.md](data-model-and-writes.md#one-write-path). Its settle step queues the search documents of the
   space and those of the owner's items that lost an edge, in batches.
@@ -365,9 +365,9 @@ Inside a project space the project is the root of the tree and is guarded (*The 
 
 **The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
 (`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
-and revokes the open invitations. Until that transfer is finished or failed, invitations, acceptances, role changes,
-removals and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of
-the space. Members keep working until the move.
+and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
   the seed did not make goes back, trashed rows included, and every membership ends with what the removal of a member
@@ -378,9 +378,10 @@ the space. Members keep working until the move.
   notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
   another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
-- **The space is left empty.** The purge of a space whose project went back first checks that only rows of its seed are
-  left. When anything else is there it logs `project_space_not_empty` and purges nothing in that run: it moves those
-  rows the same way for an `active` owner, and waits while the account is not active. The space of an owner whose
+- **The space is left empty.** The purge of a space whose project went back first checks for an item or a database that
+  the seed did not make. When there is one it logs `project_space_not_empty` and purges nothing in that run: it moves
+  what is left the same way for an `active` owner, and waits while the account is not active. Other rows alone do not
+  hold the purge back: the move takes every view, option and grant, and nothing writes them after it. The space of an owner whose
   account is gone or being deleted is purged, since there is nobody to bring the content to.
 - A project space is never deleted by `DELETE /api/spaces/:spaceId` (409 `project_shared`), which would erase the only
   copy of the project.
@@ -505,7 +506,9 @@ The rules:
   one transaction over two tenants. It starts in a system scope outside every transaction. Under the lock of the
   transfer's row it takes both tenants from that row alone, and it checks that the transfer waits for its move, that the
   personal tenant is the owner's, that their account is active and that they are the active owner of the space. An
-  account that is not active moves nothing and leaves the transfer `preparing`. `readHalf` runs in the scope of the tenant
+  account that is not active moves nothing and leaves the transfer `preparing`. A return that has moved already, run
+  again by the purge for rows that came late, is accepted in `settling` or `done` when the space is `deleting`; it has
+  no membership left to check. `readHalf` runs in the scope of the tenant
   the project leaves, `writeHalf` in that of the one it comes to. Each half is a managed transaction of its own tenant:
   what the first registered for the end of its transaction has run before the tenant changes, so a job, a search document
   or a callback never belongs to the other one. Every statement runs as the ordinary role and sees the rows of one tenant.
@@ -1274,9 +1277,9 @@ decides what is pushed is always their own, read in their personal tenant.
   space with another `active` member (409 `space_ownership_pending`, `details.spaceIds` listing those spaces).
   Nothing is begun while any of these refuses.
   A project space with no other `active` member is deleted with the account, an open invitation included, and the
-  unfinished transfers of the account are cancelled first. The confirmation accepted by the first transaction counts
-  for the second within the same request, so a session that lapses in between cannot delete shared projects and
-  leave the account alive.
+  unfinished transfers of the account are cancelled first. The second transaction does not ask for a recent
+  re-authentication again, so a session that lapses in between cannot delete shared projects and leave the account
+  alive; a password changed in between is still refused.
   - A user who owns spaces alone (no other `active` member; members that left or were removed do not count), a space
     that is still `provisioning` included, leaves that transaction with the spaces' ids and nothing changed. Each
     such space then begins its deletion in its own transaction in its scope, one after another: the space row

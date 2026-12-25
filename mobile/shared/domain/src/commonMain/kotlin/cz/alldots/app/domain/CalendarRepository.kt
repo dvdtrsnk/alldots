@@ -160,11 +160,18 @@ interface EventTaskRepository {
     suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
 
     /** Marks [task] done in [event], one of the events it sits in, ended or not. */
-    suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit>
+    suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String? = null,
+    ): RepositoryResult<Unit>
 
     /** Marks [task] as one the person will not do, in [event], one of the events it sits in. */
-    suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String? = null,
+    ): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Takes [task] out of every event it sits in and gives it [schedule], in one write. */
     suspend fun pullTaskOutOfEvents(task: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
@@ -177,17 +184,30 @@ interface CalendarRepository : EventTaskRepository {
     /** Everything on the calendar from [from] to [to], both days included (at most 93 days). */
     suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow>
 
-    /** Changes the schedule of a stored entry, or of a series occurrence, which is stored first. */
-    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit>
+    /**
+     * Changes the schedule of a stored entry, or of a series occurrence, which is stored first. [over] is the schedule
+     * the person saw the entry at when they moved it, passed when [entry] was read again since: in a space the move is
+     * refused when another member moved it.
+     */
+    suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule? = null,
+    ): RepositoryResult<Unit>
 
-    /** Marks a task done or open again; an occurrence of a series is stored first. */
-    suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit>
+    /**
+     * Marks a task done or open again; an occurrence of a series is stored first. [over] is the status the person saw,
+     * passed when the task holds another by now: in a space the write is refused when another member set it. The other
+     * writes of a task's status take it too.
+     */
+    suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String? = null): RepositoryResult<Unit>
 
     /**
      * Marks a task as one the person will not do (`wontDo`): it closes on its day like a done task. An occurrence of a
      * series is stored first. A repository that cannot say so refuses.
      */
-    suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> = RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun skipTask(entry: CalendarEntry, over: String? = null): RepositoryResult<Unit> =
+        RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Sets the time of the day [trace] stands for, and of every later day of the task's chain. */
     suspend fun setTraceDayTime(trace: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> =
@@ -210,10 +230,13 @@ interface CalendarRepository : EventTaskRepository {
      * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]: the
      * later ones move by as many days and to the same times. Answers the id of the series that holds them afterwards:
      * a new one, or the series itself when its first occurrence moved it as a whole. A repository that cannot split a
-     * series refuses.
+     * series refuses. [over] is what [reschedule] takes.
      */
-    suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun rescheduleFollowing(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule? = null,
+    ): RepositoryResult<String> = RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Creates an event or a task; answers its id. */
     suspend fun create(draft: NewCalendarItem): RepositoryResult<String>
