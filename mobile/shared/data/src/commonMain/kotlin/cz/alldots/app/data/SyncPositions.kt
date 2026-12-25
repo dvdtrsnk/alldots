@@ -29,6 +29,9 @@ internal class SyncPositions(
         return cursors.toMap()
     }
 
+    /** The account key of who is signed in, or `null`. */
+    fun account(): String? = api.session()?.let(::accountKey)
+
     /** Drops what is kept of every space that is not one of [spaces]. */
     fun retain(spaces: List<String>) {
         val kept = spaces.toSet() + null
@@ -38,7 +41,6 @@ internal class SyncPositions(
 
     fun forget(space: String) {
         cursors.remove(space)
-        schemaVersions.remove(space)
     }
 
     fun isNewSchema(space: String?, version: String): Boolean = schemaVersions[space] != version
@@ -47,12 +49,15 @@ internal class SyncPositions(
         schemaVersions[space] = version
     }
 
-    /** What [tenant] may have made stale, whose cursor is kept; a tenant with an error is caught up on its own. */
-    suspend fun changeOf(tenant: ConnectTenant): KeptChange {
+    /**
+     * What [tenant] may have made stale, as it was answered to [askedBy]; its cursor is kept only while that account is
+     * the one signed in. A tenant with an error is caught up on its own.
+     */
+    suspend fun changeOf(tenant: ConnectTenant, askedBy: String?): KeptChange {
         val caughtUp = tenant.caughtUp
         return when {
             caughtUp == null -> catchUp(tenant.space)
-            !keepsCursors() -> KeptChange.Everything.inSpace(tenant.space)
+            askedBy != account() || !keepsCursors() -> KeptChange.Everything.inSpace(tenant.space)
             else -> {
                 val since = cursors.put(tenant.space, caughtUp.cursor)
                 if (since == null || caughtUp.reset) {
@@ -90,7 +95,7 @@ internal class SyncPositions(
      * signed in are dropped first, with what else is kept of it, so that they are never sent.
      */
     private fun keepsCursors(): Boolean {
-        val account = api.session()?.let(::accountKey)
+        val account = account()
         if (offline == null || account == null) return false
         if (cursorsOf != account) {
             cursorsOf = account

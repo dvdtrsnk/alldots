@@ -1085,9 +1085,9 @@ as a read of its item: it is fresh under the key of `GET /api/items/<id>/page.md
 with the pages and not with the answers. A change of a space reaches that space's keys only, a personal one that names
 what it changed the personal keys only, and a key that cannot be read is taken as affected by any change. A `relation`
 frame, an app module switch and a frame the client does not read make everything stale. On each connect `SyncSocket`
-reads `GET /api/sync/changes` since the cursor of the last connect of the account and hands what changed to
-`OfflineLayer.connected`; the first connect, a `reset` and a failed read make everything stale. The connect still
-raises every topic.
+reads what changed since the cursor of the last connect of the account, with the one request of a connect or from
+`GET /api/sync/changes` (_Live updates_), and hands it to `OfflineLayer.connected`; the first connect, a `reset` and a
+failed read make everything stale. The connect still raises every topic.
 
 A shared space's content is kept apart from the personal tenant's
 (`docs/adr/2026-12-19-mobile-a-spaces-content-is-kept-apart-and-deleted-when-the-space-is-lost.md`). An `ApiRequest`
