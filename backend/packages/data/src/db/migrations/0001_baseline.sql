@@ -3808,7 +3808,7 @@ COMMENT ON TABLE public.event_calendar_facts IS 'alldots:tenancy=tenant';
 ALTER TABLE ONLY public.event_calendar_facts
     ADD CONSTRAINT event_calendar_facts_pkey PRIMARY KEY (tenant_id, event_id);
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_calendar_facts TO alldots_data;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_calendar_facts TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- event_days_elsewhere
@@ -3828,7 +3828,7 @@ COMMENT ON TABLE public.event_days_elsewhere IS 'alldots:tenancy=tenant';
 ALTER TABLE ONLY public.event_days_elsewhere
     ADD CONSTRAINT event_days_elsewhere_pkey PRIMARY KEY (tenant_id, series_id, day);
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_days_elsewhere TO alldots_data;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_days_elsewhere TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- shared_companion_events
@@ -3852,7 +3852,7 @@ ALTER TABLE ONLY public.shared_companion_events
 
 CREATE INDEX shared_companion_events_key_idx ON public.shared_companion_events USING btree (tenant_id, companion_key);
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_companion_events TO alldots_data;
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_companion_events TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- space_invitations

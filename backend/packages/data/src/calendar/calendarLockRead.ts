@@ -14,8 +14,8 @@ import { CALENDAR_LOCKS, type CalendarLock } from "./eventCalendarFactsStore.js"
  * whose calendar is the organizer's own.
  */
 export const ALLOWS_CHANGE_SQL = `b.state = 'active' AND (b.role = 'sourceOfTruth'
-  OR b.role = 'observer' AND b.writable AND NOT b.merged
-     AND (f.lock <> 'organizedByOthers' OR b.own_organizer = lower(f.organizer->>'email')))`;
+  OR b.role = 'observer' AND b.writable AND NOT b.merged)
+     AND (f.lock <> 'organizedByOthers' OR b.own_organizer = lower(f.organizer->>'email'))`;
 
 const lockRow = z.object({ id: z.uuid(), lock: z.enum(CALENDAR_LOCKS) });
 

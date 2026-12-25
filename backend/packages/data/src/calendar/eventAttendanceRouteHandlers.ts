@@ -142,7 +142,11 @@ async function occurrenceStartOn(client: PoolClient, series: ItemRow, date: stri
 }
 
 /** Another tenant's id, a trashed Event and a day the series does not have answer like an unknown id. */
-async function resolveTarget(client: PoolClient, ids: CalendarSyncIds, rawId: string): Promise<AttendanceTarget> {
+async function resolveTarget(
+  client: PoolClient,
+  ids: Pick<CalendarSyncIds, "eventsDatabaseId">,
+  rawId: string,
+): Promise<AttendanceTarget> {
   const notFound = new NotFoundError("Event not found");
   const occurrence = parseOccurrenceId(rawId);
   if (occurrence !== null) {
@@ -380,7 +384,7 @@ async function readSpaceAttendance(pool: Pool, rawId: string, userId: string): P
   if (scope?.kind !== "tenant" || scope.member === undefined) return null;
   const spaceId = scope.tenantId;
   const found = await withTransaction(pool, async (client) => {
-    const target = await resolveTarget(client, await calendarSyncIds(client), rawId);
+    const target = await resolveTarget(client, await eventsOf(client), rawId);
     return {
       target,
       facts: await getEventCalendarFacts(client, target.seriesItemId),
@@ -422,8 +426,7 @@ async function answerInSpace(
   onlyOccurrence: boolean,
 ): Promise<boolean> {
   return withTransaction(pool, async (client) => {
-    const ids = await calendarSyncIds(client);
-    const target = await resolveTarget(client, ids, rawId);
+    const target = await resolveTarget(client, await eventsOf(client), rawId);
     if (onlyOccurrence && target.recurrenceId === null) {
       throw new ValidationError("Only an occurrence of a series can be answered alone", { field: "onlyOccurrence" });
     }
@@ -455,6 +458,13 @@ async function answerInSpace(
     );
     return true;
   });
+}
+
+/** A space has no account calendars, so what is read there needs the Events database alone. */
+async function eventsOf(client: PoolClient): Promise<Pick<CalendarSyncIds, "eventsDatabaseId">> {
+  const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
+  if (events === null) throw new NotFoundError("Event not found");
+  return { eventsDatabaseId: events.id };
 }
 
 async function calendarSyncIds(client: PoolClient): Promise<CalendarSyncIds> {
@@ -644,7 +654,7 @@ export function createChangeEventInviteesRouteHandler(pool: Pool) {
     const inSpace = await readSpaceAttendance(pool, rawId, userId);
     if (inSpace !== null && inSpace.lock !== null) {
       await withTransaction(pool, async (client) => {
-        const target = await resolveTarget(client, await calendarSyncIds(client), rawId);
+        const target = await resolveTarget(client, await eventsOf(client), rawId);
         await assertBoundEventWritable(client, target.seriesItemId, "user");
       });
       throw cannotChangeAttendees();
