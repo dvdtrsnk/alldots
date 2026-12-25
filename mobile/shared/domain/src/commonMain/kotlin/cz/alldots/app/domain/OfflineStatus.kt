@@ -19,7 +19,8 @@ data class RefusedValue(val property: String, val mine: String?, val theirs: Str
  * A change the device made that the server refused: [id] names it for [OfflineStatusSource.retry] and
  * [OfflineStatusSource.discard], [title] is what the item it was made to is called when the device knew it, [kind]
  * what it did and [reason] why the server refused it; [inboxItem] says more for a captured Inbox item whose card is in
- * a space, and [values] what it did not write over another member's.
+ * a space, and [values] what it did not write over another member's. [text] is what the person wrote in a page that
+ * the server never took. A change with no [canRetry] cannot be sent again.
  */
 data class RefusedChange(
     val id: String,
@@ -28,6 +29,8 @@ data class RefusedChange(
     val reason: FailureKind,
     val inboxItem: InboxItemRefusal? = null,
     val values: List<RefusedValue> = emptyList(),
+    val text: String? = null,
+    val canRetry: Boolean = true,
 )
 
 /**
