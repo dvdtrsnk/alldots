@@ -339,6 +339,17 @@ const CHOSEN_GROUPS: readonly (readonly (keyof RemoteEventFields)[])[] = [
   ["url"],
 ];
 
+/** Whether two versions have other values of one of `CHOSEN_GROUPS`, a schedule compared as one. */
+function differsIn(
+  group: readonly (keyof RemoteEventFields)[],
+  one: RemoteEventFields,
+  other: RemoteEventFields,
+): boolean {
+  return group.includes("date")
+    ? !isSameSchedule(one, other)
+    : group.some((key) => textOf(one[key]) !== textOf(other[key]));
+}
+
 /**
  * The version `fields` that was left, without what the space chose for the item since: a field the item holds `now`
  * another value of than `itemWhenLeft` keeps the value of `base`, so that nothing of it is written. `isKept`: one of
@@ -346,20 +357,61 @@ const CHOSEN_GROUPS: readonly (readonly (keyof RemoteEventFields)[])[] = [
  */
 export function withoutChosenSince(
   fields: RemoteEventFields,
-  { base, itemWhenLeft, now }: { base: RemoteEventFields; itemWhenLeft: RemoteEventFields; now: RemoteEventFields },
+  {
+    base,
+    itemWhenLeft,
+    now,
+    waited = null,
+  }: { base: RemoteEventFields; itemWhenLeft: RemoteEventFields; now: RemoteEventFields; waited?: Waited | null },
 ): { fields: RemoteEventFields; isKept: boolean } {
   const taken = { ...fields };
   let isKept = false;
   for (const group of CHOSEN_GROUPS) {
-    const differs = (one: RemoteEventFields, other: RemoteEventFields): boolean =>
-      group.includes("date")
-        ? !isSameSchedule(one, other)
-        : group.some((key) => textOf(one[key]) !== textOf(other[key]));
-    if (!differs(base, fields) || !differs(itemWhenLeft, now)) continue;
+    const differs = (one: RemoteEventFields, other: RemoteEventFields): boolean => differsIn(group, one, other);
+    if (!differs(base, fields)) continue;
+    const isWaited = waited?.groups.includes(group[0] ?? "") === true;
+    if (!isWaited && !differs(itemWhenLeft, now)) continue;
     Object.assign(taken, Object.fromEntries(group.map((key) => [key, base[key]])));
-    if (differs(fields, now)) isKept = true;
+    // A value the space has or had while the change waited is nothing the member of the copy changed.
+    const source = waited?.source ?? null;
+    const isHeldBefore = isWaited && (!differs(fields, itemWhenLeft) || (source !== null && !differs(fields, source)));
+    if (differs(fields, now) && !isHeldBefore) isKept = true;
   }
   return { fields: taken, isKept };
+}
+
+/**
+ * What a change that waited for its push had changed when a version of a copy that follows was first left: its fields,
+ * by the first key of their group, and the stored version of the source's copy then, `null` when it cannot be told.
+ */
+export interface Waited {
+  groups: readonly string[];
+  source: RemoteEventFields | null;
+}
+
+/**
+ * The fields that wait for the source's push: those in which the item differs from the source's stored version, or all
+ * when that is not known. A field in which the item has the value of `base`, the copy's, waits for nothing: the change
+ * of its member was made on the space's value.
+ */
+export function waitedFields({
+  item,
+  source,
+  base,
+  privateDetails,
+}: {
+  item: RemoteEventFields;
+  source: RemoteEventFields | null;
+  base: RemoteEventFields;
+  privateDetails: boolean;
+}): Waited {
+  const groups = CHOSEN_GROUPS.filter(
+    (group) =>
+      !(privateDetails && group.some((key) => key === "description" || key === "url")) &&
+      (source === null || differsIn(group, source, item)) &&
+      differsIn(group, item, base),
+  ).map((group) => group[0] ?? "");
+  return { groups, source };
 }
 
 /**

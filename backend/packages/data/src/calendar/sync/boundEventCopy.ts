@@ -164,6 +164,7 @@ export function withoutPairedCopy(marked: Record<string, unknown>): Record<strin
     sentRestore: _restored,
     unoffered: _new,
     itemWhenLeft: _left,
+    waited: _waited,
     refused: _refused,
     ...snapshot
   } = marked;

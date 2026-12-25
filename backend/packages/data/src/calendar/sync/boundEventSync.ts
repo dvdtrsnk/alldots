@@ -26,6 +26,7 @@ import { getSystemTimezone } from "../../systemSettings.js";
 import type { DatabaseRow, ItemRow } from "../../types.js";
 import { getActiveSpaceMembership, getCalendarWriteThrough } from "../../tenancy/membershipsStore.js";
 import { copyItemMemberValues, lockMembersWithValues } from "../../personalValues/memberPropertyValuesStore.js";
+import { changedEventFields } from "./eventMerge.js";
 import {
   endMemberBindings,
   getSourceOfTruthBinding,
@@ -72,6 +73,7 @@ import {
   takenFields,
   withGiven,
   withoutChosenSince,
+  waitedFields,
   type ChosenFields,
   type DayBase,
   type DayComparison,
@@ -97,6 +99,7 @@ import {
   isHeldBack,
   isUnoffered,
   itemWhenLeftOf,
+  waitedOf,
   localEventFields,
   type LeftVersion,
   REMOTE_EVENT_FIELD_KEYS,
@@ -492,6 +495,7 @@ interface ExceptionWriter {
   isSecondCopy: boolean;
   source: SpaceEventBinding | null;
   wakesNoPush: boolean;
+  sourceVersionOf: SourceVersionRead | undefined;
 }
 
 /** An exception of a series that no state joins to an item yet, as the source's calendar or a follower's has it. */
@@ -525,7 +529,7 @@ async function takeException(
   itemId: string,
   exception: UnjoinedException,
   series: Record<string, unknown>,
-  { mayWrite, isSource, isSecondCopy, source, wakesNoPush }: ExceptionWriter,
+  { mayWrite, isSource, isSecondCopy, source, wakesNoPush, sourceVersionOf }: ExceptionWriter,
 ): Promise<BoundSpaceOutcome> {
   const { event, recurrenceId, base, held } = exception;
   const { privateDetails } = binding;
@@ -542,7 +546,9 @@ async function takeException(
       const chosen = held === null ? NOTHING_CHOSEN : await listPersonFields(client, item.id);
       const day = { item: item.properties, series, privateDetails, chosen };
       const itemWhenLeft = localEventFields(item.properties, await getSystemTimezone(client), true);
-      return { ...applied, left: { base: mergeBaseOfDay(event, base, held, day), itemWhenLeft } };
+      const merged = { base: mergeBaseOfDay(event, base, held, day), itemWhenLeft };
+      const left = await whileWaiting(merged, { item, source, privateDetails, sourceVersionOf });
+      if (bringsSomething(event.fields, left)) return { ...applied, left };
     }
     if (followsSeries && !(mayWrite && isSecondCopy)) return HELD_BACK;
     return { ...applied, namedBeside: besideOf({ item: item.properties, series, privateDetails }) };
@@ -622,22 +628,6 @@ async function createException(
         privateDetails: binding.privateDetails,
       });
       return { ...applied, resumePush: true, mergeBase: mergeBaseOfDay(event, base, held, day) };
-    }
-    // A copy that is not the source keeps its change of a trashed day until the day is back.
-    const isNews = held === null || isNewVersion(event, held);
-    if (!writer.isSource && !writer.isSecondCopy && writer.mayWrite && isNews) {
-      const named = { day: dayOfStart(recurrenceId), byStart: true };
-      const [goneId] = await trashedOccurrenceIds(client, eventsDatabaseId, master.id, named);
-      const gone = goneId === undefined ? null : await lockItemById(client, eventsDatabaseId, goneId);
-      if (gone !== null && gone.deletedAt !== null) {
-        const day = await dayWithChoices(client, eventsDatabaseId, gone.id, {
-          series: master,
-          privateDetails: binding.privateDetails,
-        });
-        const itemWhenLeft = localEventFields(gone.properties, await getSystemTimezone(client), true);
-        const left = { base: mergeBaseOfDay(event, base, held, day), itemWhenLeft };
-        return { kind: "applied", spaceEventId: gone.id, left };
-      }
     }
   }
   if (!writer.mayWrite) return HELD_BACK;
@@ -964,7 +954,7 @@ async function applyChange(
   if (change.kind === "create") {
     // The record of the pairing stays in the state after this copy became the source or another member's did.
     const isSecondCopy = !isSource && row.baseSnapshot.pairedCopy !== undefined && source?.userId === binding.userId;
-    const writer = { mayWrite, isSource, isSecondCopy, source, wakesNoPush };
+    const writer = { mayWrite, isSource, isSecondCopy, source, wakesNoPush, sourceVersionOf: options.sourceVersionOf };
     const outcome = await createException(client, events, change, writer, options.ownDay ?? null);
     return isSource || outcome.kind !== "applied" ? outcome : { follows: "stored", isSecondCopy, ...outcome };
   }
@@ -993,7 +983,17 @@ async function applyChange(
   const push = { isSource, wakesNoPush, mergeOfRevision: options.mergeOfRevision };
   const waits = await leavesToPush(client, source, item.id, push);
   if (waits !== null) {
-    return isSource || isPush ? waits : { ...applied, left: await leftOf(client, change, item, false) };
+    if (isSource || isPush) return waits;
+    const found = await leftOf(client, change, item, false);
+    // Only the first leaving notes what waited.
+    const known = itemWhenLeftOf(row);
+    const { sourceVersionOf } = options;
+    const left =
+      known !== null
+        ? found
+        : await whileWaiting(found, { item, source, privateDetails: binding.privateDetails, sourceVersionOf });
+    // A version with nothing left to bring or to tell is stored as known.
+    return bringsSomething(change.event.fields, left) ? { ...applied, left } : applied;
   }
   // A push stores its version before it settles, so with none pending here every version a settled one stored is seen.
   if (isSource && options.isStoredAnew !== undefined && (await options.isStoredAnew())) return { kind: "storedAnew" };
@@ -1009,6 +1009,7 @@ async function applyChange(
   const itemWhenLeft = isPush ? null : itemWhenLeftOf(row);
   const now =
     itemWhenLeft === null ? null : localEventFields(item.properties, await getSystemTimezone(client), isException);
+  const waited = waitedOf(row);
   const free =
     itemWhenLeft === null || now === null
       ? null
@@ -1016,6 +1017,7 @@ async function applyChange(
           base: baseFieldsOf(snapshotFields(row.baseSnapshot)),
           itemWhenLeft,
           now,
+          waited,
         });
   const patch =
     isSource && isException && !isPush && free === null
@@ -1032,6 +1034,42 @@ async function applyChange(
   return free?.isKept === true ? { ...written, keptInSpace: true } : written;
 }
 
+function waitedMark(row: BoundRemoteEvent): Pick<LeftVersion, "waited"> {
+  const waited = waitedOf(row);
+  return waited === null ? {} : { waited };
+}
+
+/** `left`, a version left because a change of the item waits, with what that change had changed. */
+async function whileWaiting(
+  left: LeftVersion,
+  {
+    item,
+    source,
+    privateDetails,
+    sourceVersionOf,
+  }: {
+    item: ItemRow;
+    source: SpaceEventBinding | null;
+    privateDetails: boolean;
+    sourceVersionOf: SourceVersionRead | undefined;
+  },
+): Promise<LeftVersion> {
+  const { base, itemWhenLeft } = left;
+  if (itemWhenLeft === null || source === null) return left;
+  const stored = (await sourceVersionOf?.(source, item)) ?? null;
+  const isPrivate = privateDetails || source.privateDetails;
+  return { ...left, waited: waitedFields({ item: itemWhenLeft, source: stored, base, privateDetails: isPrivate }) };
+}
+
+/** Whether the version has something to write once the item is free, or something to tell its member. */
+function bringsSomething(version: RemoteEventFields, { base, itemWhenLeft, waited }: LeftVersion): boolean {
+  if (itemWhenLeft === null || waited === undefined) return true;
+  const { fields, isKept } = withoutChosenSince(version, { base, itemWhenLeft, now: itemWhenLeft, waited });
+  // A value the item has already is none to bring, as one of a detail first seen is.
+  const toWrite = new Set(changedEventFields(itemWhenLeft, fields));
+  return isKept || changedEventFields(base, fields).some((key) => toWrite.has(key));
+}
+
 /** What is left of the change of `item`, live or trashed, which the space cannot take now. */
 async function leftOf(
   client: PoolClient,
@@ -1041,7 +1079,7 @@ async function leftOf(
 ): Promise<LeftVersion> {
   const base = comparedBaseOf(row, event.fields);
   const known = itemWhenLeftOf(row);
-  if (known !== null || isSource) return { base, itemWhenLeft: known };
+  if (known !== null || isSource) return { base, itemWhenLeft: known, ...waitedMark(row) };
   const isException = seriesRemoteIdOf(row) !== null;
   return { base, itemWhenLeft: localEventFields(item.properties, await getSystemTimezone(client), isException) };
 }
@@ -1164,6 +1202,8 @@ export interface NamedDay {
   source: SpaceEventBinding;
 }
 
+export type SourceVersionRead = (source: SpaceEventBinding, item: ItemRow) => Promise<RemoteEventFields | null>;
+
 export interface BoundChangeOptions {
   /**
    * The provider's version the push of this revision merged: it is written although that change is still pending,
@@ -1175,6 +1215,8 @@ export interface BoundChangeOptions {
    * the Event's row with no change of it pending; it must read in a transaction of its own that waits for no lock.
    */
   isStoredAnew?: () => Promise<boolean>;
+  /** The stored version of the source's copy of the item, `null` when it cannot be told (`readSourceVersion`). */
+  sourceVersionOf?: SourceVersionRead | undefined;
   /**
    * What becomes of the Event whose source's copy is deleted while no other copy of the member's is bound to it, by the
    * Event's UID; without it the deletion is held. It must read in a transaction of its own that waits for no lock.

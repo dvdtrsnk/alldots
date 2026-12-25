@@ -1103,6 +1103,7 @@ describe("a member's change that waits for its push", () => {
     expect(await propertiesOf(eventId)).toMatchObject(TWO);
     expect(a.fake.event("work", "lunch-a").fields).toMatchObject(TWO);
     expect(await queuedPushes(world)).toEqual([]);
+    expect(await overwrittenNotices(eventId)).toBe(0);
   });
 
   describe.each(["pass", "push"] as const)("when the member's %s meets the provider's change first", (first) => {

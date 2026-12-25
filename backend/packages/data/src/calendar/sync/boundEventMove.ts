@@ -121,6 +121,7 @@ import {
   SCHEDULE_GROUP_KEYS,
   withKnownFields,
   withoutDerivedEnd,
+  itemWhenLeftOf,
 } from "./remoteEventPatch.js";
 
 /** What is left to tell in the member's tenant after a move, once the space's transaction is committed. */
@@ -161,6 +162,8 @@ interface Move extends MovedChanges {
   unwritten: LeftVersion[];
   /** Those that are, by remote id: the move writes nothing of them. */
   left: LeftVersions;
+  /** By remote id, the states of the new copy as they are stored. */
+  stored: ReadonlyMap<string, BoundRemoteEvent>;
   client: PoolClient;
   events: CopyMove["events"];
   /** The new source as the sync writes for it. */
@@ -237,6 +240,7 @@ async function carryOverMove(
     overwritten: [],
     unwritten: [],
     left: new Map(),
+    stored: new Map(),
   };
   const { lost, overwritten, unwritten } = move;
   const moved = { lost, overwritten };
@@ -252,7 +256,10 @@ async function carryOverMove(
   const left = stillLeft(stored, leftVersions, successor.calendarItemId);
   move.left = left;
   const states = stored.map((state) =>
-    state.calendarItemId === successor.calendarItemId ? (left.get(state.remoteId)?.read ?? state) : state,
+    state.calendarItemId === successor.calendarItemId ? (left.get(state.remoteId)?.read ?? readAgain(state)) : state,
+  );
+  move.stored = new Map(
+    stored.filter((state) => state.calendarItemId === successor.calendarItemId).map((state) => [state.remoteId, state]),
   );
   // The pairing knew the old copy by its states, without what they do not name.
   const offered = states.filter((state) => !isUnoffered(state));
@@ -528,6 +535,23 @@ function stillLeft(states: readonly BoundRemoteEvent[], left: LeftVersions, cale
     kept.set(state.remoteId, { read, mergeBase: state.baseSnapshot });
   }
   return kept;
+}
+
+/**
+ * `state` as the version it holds where that was left while its copy followed, which no push merges: as good as not
+ * stored yet for the move. Any other state as it is.
+ */
+function readAgain(state: BoundRemoteEvent): BoundRemoteEvent {
+  const sent = itemWhenLeftOf(state) === null ? null : providedVersion(state);
+  if (sent === null) return state;
+  const {
+    provided: _sent,
+    awaitsMerge: _merge,
+    itemWhenLeft: _item,
+    waited: _waited,
+    ...snapshot
+  } = state.baseSnapshot;
+  return { ...state, etag: sent.etag, baseSnapshot: { ...snapshot, fields: sent.fields } };
 }
 
 /**
@@ -893,7 +917,7 @@ async function dropException(
  * `leaveVersionToMerge` has to find again.
  */
 async function writeUnlessRefused(
-  { client, events, binding, unwritten, left }: Move,
+  { client, events, binding, unwritten, left, stored }: Move,
   item: ItemRow,
   patch: Record<string, unknown>,
   state: BoundRemoteEvent,
@@ -909,7 +933,7 @@ async function writeUnlessRefused(
       { spaceId: binding.spaceId, spaceEventId: item.id, field: refusedField(error) },
       "Calendar sync skipped what a move between a member's calendars changed: an Event rule refused it",
     );
-    unwritten.push(leftVersion(state, base, true));
+    unwritten.push({ ...leftVersion(state, base, true), read: stored.get(state.remoteId) ?? state });
     return false;
   }
 }

@@ -69,7 +69,9 @@ import {
   listCancelledBoundEventPushes,
   markSeriesRead,
 } from "./boundEventPushStore.js";
+import type { ItemRow } from "../../types.js";
 import { besideOf, lastFieldsOf } from "./boundEventPatch.js";
+import { boundDayOf, seriesFieldsOnDay } from "./boundEventOverwritten.js";
 import {
   leftBehindSnapshot,
   restartDayAttempts,
@@ -691,6 +693,27 @@ async function releaseSeries(
  * What the space made of the change; `null` when an Event rule refused a value of it, which skips that change alone.
  * Its stored state stays, so a later full fetch, or the provider's next change of the event, offers the value again.
  */
+/**
+ * The stored version of the source's copy of the item, read in the tenant of the source's member: that of its own state,
+ * or for a day without one what the stored series gives the day. `null` when that member has none.
+ */
+async function readSourceVersion(
+  pool: Pool,
+  { spaceId, masterEventId }: Pick<BoundBinding, "spaceId" | "masterEventId">,
+  { userId, calendarItemId }: SpaceEventBinding,
+  item: ItemRow,
+): Promise<RemoteEventFields | null> {
+  if (userId === null || calendarItemId === null) return null;
+  return inPersonalTenantOf(pool, userId, async (client) => {
+    const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, item.id, calendarItemId);
+    if (own !== null) return lastFieldsOf(own);
+    const day = item.id === masterEventId ? null : boundDayOf(item.properties);
+    if (day === null) return null;
+    const series = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, masterEventId, calendarItemId);
+    return series === null ? null : seriesFieldsOnDay(lastFieldsOf(series), day);
+  });
+}
+
 async function applyUnlessRefused(
   pool: Pool,
   { ids }: CalendarSyncApplyInput,
@@ -711,6 +734,7 @@ async function applyUnlessRefused(
   try {
     return await applyBoundChangeWithMove(pool, change, {
       isStoredAnew: () => inPersonalTenantOf(pool, binding.userId, (client) => isStoredAnew(client, change.live)),
+      sourceVersionOf: (source, item) => readSourceVersion(pool, binding, source, item),
       decideDeletion: (eventUid) =>
         inPersonalTenantOf(pool, binding.userId, (client) => decideDeletion(client, ids, pass, row, eventUid)),
       exceptionDays,
@@ -961,7 +985,7 @@ export async function applyBoundOperation(
       const stored = {
         ...answer,
         ...(left !== undefined
-          ? leftVersionState(event, left)
+          ? leftVersionState(event, left, known.baseSnapshot)
           : mergeBase === undefined
             ? { baseSnapshot }
             : leftToMerge(event, mergeBase)),
