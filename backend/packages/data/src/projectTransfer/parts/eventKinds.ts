@@ -46,8 +46,7 @@ export async function readEventKind(
   const { client, ids } = context;
   if (master.properties[SUBSCRIBED_EVENT_KEY_PROPERTY_KEY] !== undefined) return refused("calendarEvents");
   const calendar = await readCalendarOf(context, master.id);
-  if (calendar === null) return mailKind(context, [master, ...days]);
-  if (isOwnCalendar(calendar.properties.kind)) return mailKind(context, [master, ...days]);
+  if (calendar === null || isOwnCalendar(calendar.properties.kind)) return ownKind(context, [master, ...days]);
   if (!isAccountCalendar(calendar.properties.kind) || calendar.properties.readOnly === true) {
     return refused("calendarEvents");
   }
@@ -83,6 +82,24 @@ export async function readEventKind(
   const mail = await mailKind(context, [master, ...days]);
   if (mail.kind === "refused") return mail;
   return { kind: "bound", calendarItemId: calendar.id, accountItemId: account.id };
+}
+
+/**
+ * An Event of no account calendar is local once the provider has let go of it: until a move out of an account calendar
+ * is sent, it still has its remote event.
+ */
+async function ownKind(context: EventKindContext, events: readonly ItemRow[]): Promise<EventKind> {
+  const { client, ids } = context;
+  for (const event of events) {
+    const remote = await getEventRemoteState(client, event.id);
+    if (remote === null) continue;
+    const push = await getEventPushState(client, event.id);
+    const accountItemId = await getAccountOfCalendar(client, ids, remote.calendarItemId);
+    return push?.status === "pending" && accountItemId !== null
+      ? { kind: "unsent", accountItemId }
+      : refused("calendarEvents");
+  }
+  return mailKind(context, events);
 }
 
 /** `local`, unless one of the Events came from a mail invitation or has a guest who was invited by mail. */

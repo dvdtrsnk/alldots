@@ -7,6 +7,8 @@ import { ensureEventPage } from "../calendar/eventPages.js";
 import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
@@ -24,6 +26,7 @@ import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { changeSeriesDay, openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
   clearQueue,
+  letLeaseRunOut,
   newShareOwner,
   prepareShare,
   queuedJobs,
@@ -38,6 +41,8 @@ import { snapshotTenant } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 type Row = Record<string, unknown>;
+
+const USER = { writerKind: "user" } as const;
 
 let adminPool: Pool;
 let pool: Pool;
@@ -334,6 +339,92 @@ describe("an event a move cannot take", () => {
     expect(await transfersOf(adminPool, projectId)).toMatchObject([
       { error_code: "project_not_shareable", finished: true },
     ]);
+  });
+});
+
+describe("an event on its way out of an account calendar", () => {
+  it("makes the move wait until it is sent, and refuses the project when the push is given up", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent("work", remoteEvent("lunch", { name: "Lunch", date: "2027-01-07" }));
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await syncedEventId(adminPool, owner.tenantId, "lunch");
+    await owner.world.link("events", "project", eventId, projectId);
+    const [own] = await rows(
+      `SELECT c.id FROM items c JOIN databases d ON d.tenant_id = c.tenant_id AND d.id = c.database_id
+        WHERE c.tenant_id = $1 AND d.owner_module_id = 'calendars' AND c.properties->'isDefault' = 'true'::jsonb`,
+      [owner.tenantId],
+    );
+    const work = (await calendarsOf(owner.tenantId, [eventId])).get(eventId)!;
+    await owner.world.run(() =>
+      withTransaction(pool, async (client) => {
+        const databaseId = owner.world.databaseId("events");
+        const property = await getPropertyByKey(client, databaseId, "calendar");
+        const edge = { relationPropertyId: property!.id, callerItemId: eventId };
+        await deleteRelationWithClient(client, { ...edge, targetItemId: work }, undefined, USER);
+        await createRelationWithClient(client, { ...edge, targetItemId: own!.id as string }, undefined, USER);
+      }),
+    );
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+
+    await runTransfer(pool, share.id);
+    expect([...(await itemsOf(owner.tenantId, [eventId])).keys()]).toEqual([eventId]);
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "preparing" }]);
+
+    await adminPool.query("UPDATE calendar_event_push_state SET status = 'failed' WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    await letLeaseRunOut(adminPool, share.id);
+    await runTransfer(pool, share.id);
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([
+      { state: "failed", error_code: "project_not_shareable" },
+    ]);
+  });
+});
+
+describe("a day cancelled in a series whose push is held", () => {
+  it("still has its cancellation sent", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent(
+      "work",
+      remoteEvent("sync", {
+        name: "Sync",
+        date: "2027-01-06",
+        timeFrom: "08:00",
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      }),
+    );
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const series = await syncedEventId(adminPool, owner.tenantId, "sync");
+    await owner.world.link("events", "project", series, projectId);
+    await runInTenant(owner.tenantId, async () => {
+      const day = await openSeriesDay(pool, series, "2027-01-13", owner.userId);
+      await createChokePoint(pool).updateItem(
+        { databaseId: owner.world.databaseId("events"), itemId: series, propertiesPatch: { name: "Sync held" } },
+        owner.userId,
+        owner.userId,
+        { writerKind: "user" },
+      );
+      await createChokePoint(pool).softDeleteItem(owner.world.databaseId("events"), day, undefined, {
+        writerKind: "user",
+      });
+    });
+    await adminPool.query(
+      "UPDATE calendar_event_push_state SET status = 'conflict' WHERE tenant_id = $1 AND event_item_id = $2",
+      [owner.tenantId, series],
+    );
+
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+
+    expect(
+      await rows("SELECT event_item_id, status FROM bound_event_push_state WHERE tenant_id = $1", [
+        share.spaceTenantId,
+      ]),
+    ).toEqual([{ event_item_id: series, status: "pending" }]);
   });
 });
 

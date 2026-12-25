@@ -78,7 +78,8 @@ async function relatedRecordings(
       WHERE file.tenant_id = app_tenant_default() AND file.database_id = $2 AND file.deleted_at IS NULL
         AND (file.id = ANY($3::uuid[])
           OR EXISTS (SELECT 1 FROM recording_requests r WHERE r.tenant_id = file.tenant_id AND r.file_item_id = file.id
-                       AND (r.project_item_id = ANY($1::uuid[]) OR r.event_item_id = ANY($1::uuid[])))
+                       AND (r.project_item_id = ANY($1::uuid[])
+                         OR r.project_item_id IS NULL AND r.event_item_id = ANY($1::uuid[])))
              AND NOT EXISTS (SELECT 1 FROM items transcript
                               WHERE transcript.tenant_id = file.tenant_id AND transcript.database_id = $4
                                 AND transcript.deleted_at IS NULL
@@ -185,6 +186,8 @@ async function insertRecordings(
 
 async function takeForSpace(half: TransferHalf, set: ProjectSet): Promise<PartInsert> {
   const { client, transfer } = half;
+  await parkRequests(client, transfer.spaceTenantId, set.itemIds);
+  await parkActionItemLinks(client, transfer.spaceTenantId, set.itemIds);
   const taken = await takeRecordings(half, set.itemIds);
   await insertParkedRows(
     client,
@@ -195,15 +198,62 @@ async function takeForSpace(half: TransferHalf, set: ProjectSet): Promise<PartIn
       .filter(({ computed }) => Object.keys(computed).length > 0)
       .map((row) => ({ itemId: row.id, row: JSON.stringify(row) })),
   );
-  await detachFromWhatStays(client, transfer.spaceTenantId, set.itemIds);
+  await detachFromWhatStays(client, set.itemIds);
   return async (target, copies) => {
     // A person that neither moved nor was copied is not there.
     await insertRecordings(target.client, taken, set.itemIds, copies, `($3::jsonb ->> x.owner_person_id::text)::uuid`);
   };
 }
 
-/** What stays with the owner and names a moved item. */
-async function detachFromWhatStays(client: PoolClient, spaceTenantId: string, itemIds: readonly string[]) {
+/**
+ * Keeps what a recording request is about to lose: a moved one the project or Event that stays, one that stays the
+ * moved project or Event.
+ */
+async function parkRequests(client: PoolClient, spaceTenantId: string, itemIds: readonly string[]) {
+  const { rows } = await client.query<{ file_item_id: string }>(
+    `SELECT file_item_id, project_item_id, event_item_id FROM recording_requests
+      WHERE tenant_id = app_tenant_default() AND CASE WHEN file_item_id = ANY($1::uuid[])
+              THEN NOT (project_item_id = ANY($1::uuid[])) OR NOT (event_item_id = ANY($1::uuid[]))
+              ELSE project_item_id = ANY($1::uuid[]) OR event_item_id = ANY($1::uuid[]) END
+      FOR UPDATE`,
+    [itemIds],
+  );
+  await insertParkedRows(
+    client,
+    spaceTenantId,
+    "recording_requests",
+    rows.map((row) => ({ itemId: row.file_item_id, row: JSON.stringify(row) })),
+  );
+}
+
+/**
+ * Keeps what the action items are about to lose: of a moved transcript the task that stays and the person the space gets
+ * no copy of, of one that stays the task that moves.
+ */
+async function parkActionItemLinks(client: PoolClient, spaceTenantId: string, itemIds: readonly string[]) {
+  const { rows } = await client.query<{ transcript_item_id: string }>(
+    `SELECT s.transcript_item_id, s.action_item_id, s.task_item_id,
+            CASE WHEN s.transcript_item_id = ANY($1::uuid[]) AND NOT (s.owner_person_id = ANY($1::uuid[]))
+                  AND NOT EXISTS (SELECT 1 FROM item_relations edge WHERE edge.tenant_id = s.tenant_id
+                        AND (edge.item_a = s.owner_person_id AND edge.item_b = ANY($1::uuid[])
+                          OR edge.item_b = s.owner_person_id AND edge.item_a = ANY($1::uuid[])))
+                 THEN s.owner_person_id END AS owner_person_id
+       FROM transcript_action_item_states s
+      WHERE s.tenant_id = app_tenant_default()
+        AND (s.transcript_item_id = ANY($1::uuid[]) OR s.task_item_id = ANY($1::uuid[]))
+      FOR UPDATE OF s`,
+    [itemIds],
+  );
+  await insertParkedRows(
+    client,
+    spaceTenantId,
+    "transcript_action_item_states",
+    rows.map((row) => ({ itemId: row.transcript_item_id, row: JSON.stringify(row) })),
+  );
+}
+
+/** What stays with the owner names no moved item. */
+async function detachFromWhatStays(client: PoolClient, itemIds: readonly string[]) {
   await client.query(
     `UPDATE recording_requests SET
         project_item_id = CASE WHEN project_item_id = ANY($1::uuid[]) THEN NULL ELSE project_item_id END,
@@ -211,22 +261,32 @@ async function detachFromWhatStays(client: PoolClient, spaceTenantId: string, it
       WHERE tenant_id = app_tenant_default() AND (project_item_id = ANY($1::uuid[]) OR event_item_id = ANY($1::uuid[]))`,
     [itemIds],
   );
-  const { rows } = await client.query<{ transcript_item_id: string; action_item_id: number; task_item_id: string }>(
-    `SELECT transcript_item_id, action_item_id, task_item_id FROM transcript_action_item_states
-      WHERE tenant_id = app_tenant_default() AND task_item_id = ANY($1::uuid[]) FOR UPDATE`,
-    [itemIds],
-  );
-  await insertParkedRows(
-    client,
-    spaceTenantId,
-    "transcript_action_item_states",
-    rows.map((row) => ({ itemId: row.task_item_id, row: JSON.stringify(row) })),
-  );
   await client.query(
     `UPDATE transcript_action_item_states SET task_item_id = NULL
       WHERE tenant_id = app_tenant_default() AND task_item_id = ANY($1::uuid[])`,
     [itemIds],
   );
+}
+
+/** Gives what was parked back to the rows that have nothing in its place, where its item is there again. */
+async function restoreParkedLinks(client: PoolClient, spaceTenantId: string): Promise<void> {
+  const here = "(SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ";
+  for (const row of await listParkedRows(client, spaceTenantId, "recording_requests")) {
+    await client.query(
+      `UPDATE recording_requests SET project_item_id = coalesce(project_item_id, ${here}$2)),
+          event_item_id = coalesce(event_item_id, ${here}$3))
+        WHERE tenant_id = app_tenant_default() AND file_item_id = $1`,
+      [row.file_item_id, row.project_item_id, row.event_item_id],
+    );
+  }
+  for (const row of await listParkedRows(client, spaceTenantId, "transcript_action_item_states")) {
+    await client.query(
+      `UPDATE transcript_action_item_states SET task_item_id = coalesce(task_item_id, ${here}$3)),
+          owner_person_id = coalesce(owner_person_id, ${here}$4))
+        WHERE tenant_id = app_tenant_default() AND transcript_item_id = $1 AND action_item_id = $2`,
+      [row.transcript_item_id, row.action_item_id, row.task_item_id ?? null, row.owner_person_id ?? null],
+    );
+  }
 }
 
 async function takeForOwner(half: TransferHalf, itemIds: readonly string[]): Promise<PartReturn> {
@@ -239,14 +299,7 @@ async function takeForOwner(half: TransferHalf, itemIds: readonly string[]): Pro
       client,
       parked.flatMap(({ id, computed }) => (computed ? [{ id, computed }] : [])),
     );
-    for (const row of await listParkedRows(client, transfer.spaceTenantId, "transcript_action_item_states")) {
-      await client.query(
-        `UPDATE transcript_action_item_states SET task_item_id = $3
-          WHERE tenant_id = app_tenant_default() AND transcript_item_id = $1 AND action_item_id = $2
-            AND task_item_id IS NULL AND EXISTS (SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $3)`,
-        [row.transcript_item_id, row.action_item_id, row.task_item_id],
-      );
-    }
+    await restoreParkedLinks(client, transfer.spaceTenantId);
   };
 }
 

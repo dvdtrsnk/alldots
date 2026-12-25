@@ -206,6 +206,73 @@ describe("the recordings of a shared project", () => {
   });
 });
 
+describe("what a recording names on the other side of the share", () => {
+  it("is empty while the project is shared and there again after the return", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const [projectId, other] = [(await owner.world.newChain(1))[0]!, (await owner.world.newChain(1))[0]!];
+    const meeting = await owner.world.newLinkedItem("events", "project", projectId, {
+      name: "Meeting",
+      date: "2027-01-07",
+    });
+    const elsewhere = await owner.world.newLinkedItem("events", "project", other, {
+      name: "Elsewhere",
+      date: "2027-01-07",
+    });
+    const staying = await owner.world.newLinkedItem("tasks", "project", other, { name: "Call back" });
+    const person = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: owner.world.databaseId("people"), properties: { name: "Petr" } }),
+    );
+    const ofOther = await newRecording(owner, "request of another project");
+    const moving = await newRecording(owner, "request of the shared project");
+    const transcript = await inTenant(owner, () =>
+      createTranscriptRecord(pool, owner.world.databaseId("transcripts"), { name: "Call" }),
+    );
+    await owner.world.link("projects", "transcripts", projectId, transcript.id);
+    await inTenant(owner, () =>
+      withTransaction(pool, async (client) => {
+        await client.query(
+          `INSERT INTO recording_requests (file_item_id, project_item_id, event_item_id)
+           VALUES ($1, $2, $3), ($4, $5, $6)`,
+          [ofOther, other, meeting, moving, projectId, elsewhere],
+        );
+        await client.query(
+          `INSERT INTO transcript_action_item_states (transcript_item_id, action_item_id, state, task_item_id, owner_person_id)
+           VALUES ($1, 0, 'added', $2, $3)`,
+          [transcript.id, staying, person.id],
+        );
+      }),
+    );
+    const read = (tenantId: string) => async () => ({
+      requests: await rows(
+        "SELECT file_item_id, project_item_id, event_item_id FROM recording_requests WHERE tenant_id = $1 ORDER BY file_item_id",
+        [tenantId],
+      ),
+      states: await rows(
+        "SELECT task_item_id, owner_person_id FROM transcript_action_item_states WHERE tenant_id = $1",
+        [tenantId],
+      ),
+    });
+    const before = await read(owner.tenantId)();
+
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+
+    expect(await read(share.spaceTenantId)()).toEqual({
+      requests: [{ file_item_id: moving, project_item_id: projectId, event_item_id: null }],
+      states: [{ task_item_id: null, owner_person_id: null }],
+    });
+    expect((await read(owner.tenantId)()).requests).toEqual([
+      { file_item_id: ofOther, project_item_id: other, event_item_id: null },
+    ]);
+
+    const back = await runAsSystem("test", () =>
+      startProjectShareEnd(pool, { userId: owner.userId, projectId, trash: false }),
+    );
+    await runTransferStrictly(pool, back.id);
+    expect(await read(owner.tenantId)()).toEqual(before);
+  });
+});
+
 describe("a transcription that is under way", () => {
   async function shareWithJob(locked: boolean) {
     const owner = await newShareOwner(adminPool, pool);

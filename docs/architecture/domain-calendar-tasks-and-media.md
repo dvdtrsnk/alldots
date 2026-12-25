@@ -1464,7 +1464,9 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   series that have no project outside it. A day with another project stays with the owner and its day is a skipped date
   of the series in the space, as a cancelled day is. Trashed items stay with the owner.
 - **The kind** of a series or single Event is read by one function (`readEventKind`, `parts/eventKinds.ts`):
-  - *local*: in a calendar of the owner's own, or in none. It moves without a binding.
+  - *local*: in a calendar of the owner's own, or in none, with no remote event left. It moves without a binding. One
+    whose move out of an account calendar waits to be sent makes the move wait; when that push is given up, the project
+    is refused with `calendarEvents`.
   - *bound*: in a writable account calendar, organized by one of the account's addresses or by nobody, and with no other
     attendee on any stored day. It moves and stays bound to that calendar.
   - *not yet at the provider*, or on its way to another calendar, with a pending push: the move waits.
@@ -2376,9 +2378,10 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 - A job that was waiting is queued again in the target. A running one holds the move until the transfer is 10 minutes
   old; after that the move takes the last checkpoint, the job is queued in the target, and the old run finds its items
   gone and stops.
-- A reference to what stays behind is emptied: the project or Event of a recording request, and the task of an action
-  item, which is parked and restored on the return. The person of an action item becomes the copy in the space and the
-  original again; one that neither moved nor was copied is empty there.
+- A reference to what stays on the other side is emptied, parked and restored on the return: the project or Event of a
+  recording request, the task of an action item and, where the space gets no copy of them, its person. The person of an
+  action item otherwise becomes the copy in the space and the original again. A recording not transcribed yet follows
+  the project its request names, and the Event only when it names none.
 
 ### Failures and diagnostics
 
