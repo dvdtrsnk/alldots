@@ -16,14 +16,15 @@ The seed writes every database in its final shape: there are no per-tenant upgra
 
 The seed visits every tenant whose status is `provisioning`, `active` or `suspended`, one after
 another, each inside that tenant's scope (`provisionTenant`). `deleting` tenants are skipped. A
-`provisioning` tenant becomes `active` once its seed succeeds; `active` and
-`suspended` tenants keep their status. A failing tenant does not stop the others: the CLI provisions
-the rest, then fails with an error naming the failed tenant ids.
+`provisioning` tenant becomes `active` once its seed succeeds, except the space of a shared project,
+which keeps its status like `active` and `suspended` tenants do. A failing tenant does not stop the
+others: the CLI provisions the rest, then fails with an error naming the failed tenant ids.
 
 It prints one line per tenant:
 
 - `seed: tenant <id> created system databases` when this run wrote the tenant's system databases;
-- `seed: tenant <id> already seeded` when it found them present.
+- `seed: tenant <id> already seeded` when it found them present;
+- `seed: tenant <id> left to its project transfer` when it is the space of a shared project that the job of the transfer has yet to complete.
 
 It never prints the connection string.
 

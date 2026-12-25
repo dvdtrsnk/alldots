@@ -93,6 +93,7 @@ import { handleSempSpaceHandoffReportTask } from "./semp/sempSpaceHandoffReport.
 import { handleAgentRunEventsRetentionTask } from "./agentRuns/agentRunEventsRetention.js";
 import { handleQueueFailedJobsPruneTask } from "./observability/queueFailedJobsPrune.js";
 import { handleTenantExportExpirySweepTask, handleTenantExportTask } from "./tenancy/tenantExportJob.js";
+import { handleProjectTransferSweepTask, handleProjectTransferTask } from "./projectTransfer/transferJob.js";
 import { handleTenantPurgeTask, type TenantPurgeDirs } from "./tenancy/tenantPurgeJob.js";
 import type { AppleTokenRevoker } from "./auth/appleTokenRevocation.js";
 import {
@@ -138,6 +139,7 @@ export const CORE_CRONTAB = `* * * * * ${CORE_TASK_NAMES.HEARTBEAT_SWEEP}
 40 4 * * * ${CORE_TASK_NAMES.TENANT_EXPORT_EXPIRY_SWEEP}
 50 4 * * * ${CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP}
 * * * * * ${CORE_TASK_NAMES.TENANT_PURGE}
+* * * * * ${CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP}
 0 1 * * * ${CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP}
 5 4 * * * ${CORE_TASK_NAMES.PAGE_ORPHAN_SWEEP}
 25 * * * * ${CORE_TASK_NAMES.CALENDAR_SUBSCRIPTION_SWEEP}
@@ -436,6 +438,13 @@ export function createCoreTaskList(
     // Enumerates `deleting` tenants itself, so it is a system task.
     [CORE_TASK_NAMES.TENANT_PURGE]: async (_payload, helpers) => {
       await handleTenantPurgeTask(pool, tenantBlobStorageDirs, helpers, appleTokenRevoker);
+    },
+    // Works in two tenants, both read from the transfer's row, so it is a system task.
+    [CORE_TASK_NAMES.PROJECT_TRANSFER]: async (payload) => {
+      await handleProjectTransferTask(pool, { transferId: requireStringPayloadField(payload, "transferId") });
+    },
+    [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: async () => {
+      await handleProjectTransferSweepTask(pool);
     },
   };
 

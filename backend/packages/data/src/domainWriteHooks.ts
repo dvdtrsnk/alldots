@@ -13,6 +13,15 @@ import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
 import { projectPersonalPinHook } from "./projects/projectPersonalPinHook.js";
 import { projectTreeEdgeDeleteHook, projectTreeEdgeWriteHook } from "./projects/projectTreeGuard.js";
+import {
+  projectSpaceEdgeChangedHook,
+  projectSpaceEdgeWriteHook,
+  projectSpaceItemCreateHook,
+  projectSpaceItemRestoreHook,
+  projectSpaceProjectPurgePreLockHook,
+  projectSpaceRootPreLockHook,
+  projectSpaceTaskPurgePreLockHook,
+} from "./projectTransfer/projectSpaceGuard.js";
 import { taskTreeEdgeDeleteHook, taskTreeEdgeWriteHook } from "./tasks/taskTreeGuard.js";
 import {
   taskCascadeExpansion,
@@ -385,6 +394,8 @@ const itemUpdatePreLockHooks: readonly (readonly [string, ItemUpdatePreLockHook]
 ];
 
 const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook])[] = [
+  // The root of a project space is refused before anything is locked, also when an agent's request is judged.
+  [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // Lock order: the default mark before the calendar's row.
   [CALENDARS_MODULE_ID, calendarItemDeletePreLockHook],
   // The task tree before any task row, as an edge writer takes it before it locks the tasks of the edge.
@@ -400,6 +411,8 @@ const itemDeletePreLockHooks: readonly (readonly [string, ItemDeletePreLockHook]
 ];
 
 const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHook])[] = [
+  // See the delete hook of the same name.
+  [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // The settings item of a space is refused before the restore locks its row.
   [SYSTEM_SETTINGS_MODULE_ID, spaceSettingsItemRestorePreLockHook],
   [CALENDARS_MODULE_ID, calendarItemRestorePreLockHook],
@@ -412,7 +425,13 @@ const itemRestorePreLockHooks: readonly (readonly [string, ItemRestorePreLockHoo
 ];
 
 const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[] = [
+  // See the delete hook of the same name.
+  [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
+  // What a purged project or parent task held in a project space gets the root, once the purge removed its edges.
+  [PROJECTS_MODULE_ID, projectSpaceProjectPurgePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
+  // Under the lock of the task tree.
+  [TASKS_MODULE_ID, projectSpaceTaskPurgePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemPurgePreLockHook],
   [MCP_SERVERS_MODULE_ID, mcpServerItemPurgePreLockHook],
   // Lock order: a series' row before its occurrence item's, as their trash takes them.
@@ -462,6 +481,8 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
   // hooks, so a refused write throws before it enqueues.
   remindersResyncCreateHook,
   taskAssignedCreateHook,
+  // In a project space, an item that ends the transaction without a project gets the root.
+  projectSpaceItemCreateHook,
 ];
 
 /** After the row update. */
@@ -608,6 +629,8 @@ const itemRestoreHooks: readonly ItemRestoreHook[] = [
   proposalReferenceItemRestoreHook,
   // A restored project joins the subtrees of its ancestors again.
   projectTreeItemRestoreHook,
+  // An item whose project was purged meanwhile gets the root of its project space.
+  projectSpaceItemRestoreHook,
 ];
 
 /** Per row actually removed by the purge. */
@@ -630,6 +653,9 @@ const relationEdgeWriteHooks: readonly RelationEdgeWriteHook[] = [
   // A user's or agent's move of an Event into a read-only account calendar.
   accountCalendarEventEdgeWriteHook,
   boundEventEdgeWriteHook,
+  // The root of a project space stays the root, and gives way to the project an item is put into. Before the tree
+  // guard, whose refusals would name another reason.
+  projectSpaceEdgeWriteHook,
   // A parent edge of the project hierarchy, from either side, for every writer.
   projectTreeEdgeWriteHook,
   taskTreeEdgeWriteHook,
@@ -678,6 +704,8 @@ const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
   threadTaskPeopleEdgeChangedHook,
   // An Event moved into, out of or between account calendars is queued for its providers.
   eventPushEdgeChangedHook,
+  // In a project space, an item whose project was cleared gets the root unless the transaction gives it another.
+  projectSpaceEdgeChangedHook,
 ];
 
 /** A user or agent edge write, before the write ends a value link; lock only. */

@@ -773,8 +773,8 @@ internals proven against the real library by its unit test; an upgrade must re-p
 ### Live sync root and hosted lifecycles
 
 - `mail/mailLiveSyncRoot.ts` (`createMailLiveSyncRoot`) decides which accounts a process hosts (IMAP IDLE,
-  Gmail watch, Graph subscription lifecycles), discovering live Mailboxes per active tenant in page
-  transactions.
+  Gmail watch, Graph subscription lifecycles), discovering live Mailboxes per active personal tenant in page
+  transactions; a space has none and is passed by.
 - Discovery takes no sync guard and never waits: for an account without a sync state row it seeds one only
   after `SELECT … FOR SHARE SKIP LOCKED` on the live Mailboxes item (`ensureMailAccountSyncStateOfLiveMailbox`).
   A skipped account is left out of the pass silently, as are a paused one (Mail off) and one whose last sync
