@@ -180,7 +180,8 @@ listed on the device as today, never dropped silently. Reason and details: the t
 He approved the screens on 2026-12-25 with two remarks: subprojects are shared with their project without a further step, also later ones, and
 a waiting invitation is found in the app itself, in the profile or the settings too. The screens, his remarks and the controller's four decisions
 (tasks in Today, color of events, events of a connected calendar, limits of the first version) are in `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-approved-screens.md`.
-Later the same day the owner replaced two of the four: every task of a shared project is in Today of every member, and the limits are those of the table in section 10 of
+Later the same day the owner replaced two of the four: Today and the calendar hold the tasks assigned to the member or to nobody, and a new task belongs to who makes it
+(*Whose day a task is in* of that record), and the limits are those of the table in section 10 of
 the client contract. The color of events stands; the decision on a connected calendar holds for the open events of section 6 only.
 
 ## 11. When the program is done
@@ -202,8 +203,8 @@ The owner's list "Hotovo je, až" of 2026-12-25, translated. Every point is chec
   features stay, with "space" read as the hidden tenant of a shared project.
 - The program epic: "Moving an existing personal project into a space" is no longer out of scope; the owner no longer creates, renames or
   deletes a space, and deleting a space no longer erases content.
-- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: Today, like every other place, has every task of shared projects, whoever it
-  is assigned to (the owner's decision of 2026-12-25).
+- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: a member's Today and timeline hold the tasks assigned to them, as
+  there, and also those assigned to nobody (the owner's decision of 2026-12-25).
 - `issues/decisions/sp-2085b71e-98df-45c0-8a14-7316a3f40064.md`: confirming an Inbox card into a project of a space stays as built, and the
   person sees "a project". Linking a mail thread is replaced by section 4a.
 - The program is not complete with epic 10. Epics 11, 12 and 13 follow, and its end is the last issue of epic 13.
