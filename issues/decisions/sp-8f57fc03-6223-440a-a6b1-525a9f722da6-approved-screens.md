@@ -46,8 +46,8 @@ They follow the recommendations of the proposal and are easy to change; each is 
 
 1. Replaced by the owner's decision above. (It kept tasks assigned to somebody else out of Today.)
 2. Events of a shared project have the project's color, orange (`#FF9500`) without one.
-3. Members who may edit the project may change its events in the owner's connected calendar too. The owner can switch it off when sharing and later.
-4. Replaced by the owner's decision below, but for one limit that stays and that the sharing sheet names: new mail of a new conversation is not added to a shared project by itself.
+3. Members who may edit the project may change its events in the owner's connected calendar too, when the owner organizes them and they have no guests. The owner can switch it off when sharing and later.
+4. Replaced by the owner's decision above, but for one limit that stays and that the sharing sheet names: new mail of a new conversation is not added to a shared project by itself.
 
 ## 1. The list of projects and a project
 

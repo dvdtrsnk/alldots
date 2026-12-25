@@ -71,7 +71,7 @@ project_shared`.
 
 `contents` is `null` when `blocked` is not. `databaseKey` is a system database's key and `databaseName` is `null`; for a database the
 person made it is the other way round; `staysYours.links` never holds `threads` or `emails`. `mailThreads` are conversations, copied whole and followed later. `lockedEvents` are the events among `shared.events` of which only
-their calendar changes name, time, place, repetition and guests (section 8). `copied` people and companies go with every value and their notes. `connectedCalendarEvents` are the events among `shared.events` that stay in the owner's Google or
+their calendar changes name, date and times, time zone, place, description, link, repetition, calendar, guests, trash and restore (section 8). `copied` people and companies go with every value and their notes. `connectedCalendarEvents` are the events among `shared.events` that stay in the owner's Google or
 other connected calendar. Subprojects are always counted in `shared`, but for those already shared on their own: sharing has no choice of parts.
 
 ### Subprojects

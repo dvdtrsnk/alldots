@@ -106,11 +106,13 @@ Decision: every event of the project moves and is shown to every member like any
 
 - **Open**: made in Alldots without guests, or in a writable calendar of the owner's that they organize, without guests. Who may edit the project may change it; it
   stays connected to that calendar, and the owner's switch decides whether changes of others go there.
-- **Locked**: organized by somebody else, from a read-only or subscribed calendar, or with guests. Members add recordings, transcripts, the page, people, files and tasks. Name, time,
-  place, description, link, repetition, guests and deletion belong to the calendar. Only a person whose own calendar has the same event changes there what they could
+- **Locked**: organized by somebody else, from a read-only or subscribed calendar, or with guests. Members add recordings, transcripts, the page, people, files and tasks. Name, date and
+  times, time zone, place, description, link, repetition, the calendar itself, guests, trash and restore belong to the calendar. Only a person whose own calendar has the same event changes there what they could
   change without the project, and it is written through their own account.
 
-The calendar copy a locked event follows is a source of a kind that no code writes to (role `mirror`), not a source with a flag. When the person with that copy
+The calendar copy of an event that somebody else organizes, or of a read-only or subscribed calendar, is a source of a kind that no code writes to (role
+`mirror`), not a source with a flag. The owner's own meeting with guests stays bound to their calendar as `sourceOfTruth` with the lock `guestsInvited`: only the
+owner changes it, through their own account. When the person with that copy
 goes, another member's copy takes over; without one the event stays as it was. No sharing, end, leave or removal sends a mail, an invitation or a cancellation, or
 deletes anything in a calendar.
 
@@ -148,6 +150,8 @@ listed on the device as today, never dropped silently. Reason and details: the t
 He approved the screens on 2026-12-25 with two remarks: subprojects are shared with their project without a further step, also later ones, and
 a waiting invitation is found in the app itself, in the profile or the settings too. The screens, his remarks and the controller's four decisions
 (tasks in Today, color of events, events of a connected calendar, limits of the first version) are in `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-approved-screens.md`.
+Later the same day the owner replaced two of the four: every task of a shared project is in Today of every member, and the limits are those of the table in section 10 of
+the client contract. The color of events stands; the decision on a connected calendar holds for the open events of section 6 only.
 
 ## 11. When the program is done
 
@@ -168,7 +172,8 @@ The owner's list "Hotovo je, až" of 2026-12-25, translated. Every point is chec
   features stay, with "space" read as the hidden tenant of a shared project.
 - The program epic: "Moving an existing personal project into a space" is no longer out of scope; the owner no longer creates, renames or
   deletes a space, and deleting a space no longer erases content.
-- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: Today also has the unassigned tasks of shared projects.
+- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: Today, like every other place, has every task of shared projects, whoever it
+  is assigned to (the owner's decision of 2026-12-25).
 - `issues/decisions/sp-2085b71e-98df-45c0-8a14-7316a3f40064.md`: confirming an Inbox card into a project of a space stays as built, and the
   person sees "a project". Linking a mail thread is replaced by section 4a.
 - The program is not complete with epic 10. Epics 11, 12 and 13 follow, and its end is the last issue of epic 13.
