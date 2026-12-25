@@ -2,6 +2,7 @@
 // owner, who alone may know that the two are the same.
 import type { PoolClient } from "pg";
 import { z } from "zod";
+import { requireAffectedRows } from "../db/pool.js";
 import { requireRowCount } from "./movedRows.js";
 
 const baseSchema = z.record(z.string(), z.unknown());
@@ -120,26 +121,24 @@ export async function saveCopyBase(
   originalId: string,
   base: Record<string, unknown>,
 ): Promise<void> {
-  requireRowCount(
+  requireAffectedRows(
     await client.query(
       `UPDATE project_transfer_copies SET base = $3::jsonb
         WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND original_id = $2`,
       [spaceTenantId, originalId, JSON.stringify(base)],
     ),
-    1,
     "project_transfer_copies base",
   );
 }
 
 /** Forgets one copy that is gone, so it can be made again. */
 export async function deleteCopyRow(client: PoolClient, spaceTenantId: string, originalId: string): Promise<void> {
-  requireRowCount(
+  requireAffectedRows(
     await client.query(
       `DELETE FROM project_transfer_copies
         WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1 AND original_id = $2`,
       [spaceTenantId, originalId],
     ),
-    1,
     "project_transfer_copies delete",
   );
 }
