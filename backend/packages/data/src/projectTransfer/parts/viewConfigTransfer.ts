@@ -1,0 +1,72 @@
+// The configuration of a view that moves with its database, without what stays and with the ids of the target.
+import { isDeepStrictEqual } from "node:util";
+import { parseViewConfig, type ViewConfig } from "../../views/viewConfig.js";
+import { itemIdOfCondition } from "../../views/filterConditionItem.js";
+import type { FilterCondition, FilterNode } from "../../views/filterTree.js";
+
+export interface ViewCrossing {
+  /** Columns of the view's database that do not cross. */
+  leavingKeys: ReadonlySet<string>;
+  /** Items that cross with their ids. */
+  itemIds: ReadonlySet<string>;
+  /** What else crosses, with its counterpart. */
+  ids: ReadonlyMap<string, string>;
+}
+
+/**
+ * `raw` without the conditions and columns that name a column or an item that does not cross, and with every id of
+ * `ids` replaced by its counterpart; `null` when nothing changes. A filter that loses a condition shows more rows,
+ * never fewer, unless it stood under a `not`.
+ */
+export function adaptViewConfig(raw: Record<string, unknown>, crossing: ViewCrossing): ViewConfig | null {
+  const adapted = parseViewConfig(replaceIds(withoutLeaving(parseViewConfig(raw), crossing), crossing.ids));
+  return isDeepStrictEqual(adapted, raw) ? null : adapted;
+}
+
+function replaceIds(value: unknown, ids: ReadonlyMap<string, string>): unknown {
+  if (typeof value === "string") return ids.get(value.toLowerCase()) ?? value;
+  if (Array.isArray(value)) return value.map((entry) => replaceIds(entry, ids));
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, replaceIds(entry, ids)]));
+}
+
+function withoutLeaving(config: ViewConfig, crossing: ViewCrossing): ViewConfig {
+  const keys = crossing.leavingKeys;
+  const { filter, sort, groupBy, propertyOrder, visibility, widths, ...rest } = config;
+  const kept = <T>(record: Record<string, T>): Record<string, T> =>
+    Object.fromEntries(Object.entries(record).filter(([key]) => !keys.has(key)));
+  const keptFilter = filter && withoutLeavingConditions(filter, crossing);
+  const keptSort = sort?.filter((spec) => spec.property === undefined || !keys.has(spec.property));
+  return {
+    ...rest,
+    ...(keptFilter ? { filter: keptFilter } : {}),
+    ...(keptSort ? { sort: keptSort } : {}),
+    ...(groupBy !== undefined && !keys.has(groupBy) ? { groupBy } : {}),
+    ...(propertyOrder ? { propertyOrder: propertyOrder.filter((key) => !keys.has(key)) } : {}),
+    ...(visibility ? { visibility: kept(visibility) } : {}),
+    ...(widths ? { widths: kept(widths) } : {}),
+  };
+}
+
+function withoutLeavingConditions(node: FilterNode, crossing: ViewCrossing): FilterNode | null {
+  if (node.type === "and" || node.type === "or") {
+    const nodes = node.nodes.flatMap((child) => withoutLeavingConditions(child, crossing) ?? []);
+    return nodes.length === 0 ? null : { type: node.type, nodes };
+  }
+  if (node.type === "not") {
+    const child = withoutLeavingConditions(node.node, crossing);
+    return child && { type: "not", node: child };
+  }
+  const itemId = itemIdOfCondition(node);
+  const itemCrosses = itemId === null || crossing.itemIds.has(itemId) || crossing.ids.has(itemId);
+  return itemCrosses && !keysOf(node).some((key) => crossing.leavingKeys.has(key)) ? node : null;
+}
+
+/** The columns a condition names; the second step of a path is a column of another database. */
+function keysOf(condition: FilterCondition): string[] {
+  if ("path" in condition) return [condition.path[0]];
+  if (condition.type === "date_relative" && condition.endProperty !== undefined) {
+    return [condition.property, condition.endProperty];
+  }
+  return [condition.property];
+}

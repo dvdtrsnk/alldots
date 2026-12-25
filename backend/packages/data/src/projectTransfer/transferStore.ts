@@ -19,10 +19,26 @@ export type TransferErrorCode =
   | "move_missing"
   /** The project is in the trash or gone. */
   | "project_unavailable"
+  /** The project has content of a kind that cannot be moved yet. */
+  | "project_not_shareable"
   /** The owner's account is no longer active. */
   | "owner_inactive"
   /** The space the project should move into is no longer `provisioning`. */
   | "space_closed";
+
+/** Ends the transfer as `failed` with `code` instead of trying again. */
+export class TransferFailedError extends Error {
+  constructor(
+    readonly code: TransferErrorCode,
+    options?: ErrorOptions,
+  ) {
+    super(`The transfer cannot go on: ${code}`, options);
+    this.name = "TransferFailedError";
+  }
+}
+
+/** So many failed runs end a transfer that has not moved, and raise an operator alert for one that has. */
+export const MAX_TRANSFER_ATTEMPTS = 10;
 
 const DIRECTIONS: readonly TransferDirection[] = ["share", "return"];
 const STATES: readonly TransferState[] = ["preparing", "settling", "done", "failed", "cancelled"];
@@ -213,6 +229,32 @@ export async function pauseTransfer(
   );
   requireAffectedRows(result, "project_transfers pause");
   return requireSingleRow(result.rows, "project_transfers pause").lease_until;
+}
+
+/**
+ * Records in the transaction of the move that the project of a locked `preparing` transfer has moved; what is left to do
+ * has attempts of its own. Returns the end of the run's lease.
+ */
+export async function settleTransfer(client: PoolClient, transferId: string): Promise<Date> {
+  const result = await client.query<{ lease_until: Date | null }>(
+    `UPDATE project_transfers SET state = 'settling', attempts = 0, progress_at = now()
+      WHERE id = $1 AND state = 'preparing'
+      RETURNING lease_until`,
+    [transferId],
+  );
+  requireAffectedRows(result, "project_transfers settling");
+  const leaseUntil = requireSingleRow(result.rows, "project_transfers settling").lease_until;
+  if (!leaseUntil) throw new Error("A transfer moved without a lease");
+  return leaseUntil;
+}
+
+/** Since when a transfer that has moved and failed `MAX_TRANSFER_ATTEMPTS` times has not advanced; `null` without one. */
+export async function readUnsettledSince(client: PoolClient): Promise<Date | null> {
+  const { rows } = await client.query<{ since: Date | null }>(
+    "SELECT min(progress_at) AS since FROM project_transfers WHERE state = 'settling' AND attempts >= $1",
+    [MAX_TRANSFER_ATTEMPTS],
+  );
+  return requireSingleRow(rows, "unsettled project_transfers").since;
 }
 
 /** Ends a transfer the caller holds locked; `errorCode` is `null` for `done` alone. */
