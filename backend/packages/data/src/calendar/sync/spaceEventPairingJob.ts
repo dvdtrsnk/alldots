@@ -76,8 +76,11 @@ import {
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import { hasWaitingAttendeesChange } from "./attendeesChangeJob.js";
 import { listSeriesOccurrences } from "./boundEventPairing.js";
-import { ownTenantId } from "./boundEventPass.js";
-import { hasOnlySeriesContent } from "./boundEventSync.js";
+import { ownTenantId } from "./boundEventReplacement.js";
+import { fieldsOf } from "./boundEventCopy.js";
+import { isPlainDay, newDayBase, ownSeriesFieldsOn, withDayBase, type DayBase } from "./boundEventDay.js";
+import { hasOnlySeriesContent } from "./boundEventPatch.js";
+import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { enqueueCalendarCopyLookup } from "./calendarAccountSyncEnqueue.js";
 import {
   bindEventRemoteStates,
@@ -113,8 +116,10 @@ export interface SpaceEventTarget {
   repeats: boolean;
   /** The live occurrence items of its series, by `recurrenceId`. */
   occurrences: ReadonlyMap<string, string>;
-  /** Those of the occurrence items that have only what the series gives their day. */
+  /** Those of the occurrence items that have only what the series gives their day and that no provider holds. */
   unchangedIds: ReadonlySet<string>;
+  /** Those that have only what the series gives their day, whether a provider holds them or not. */
+  plainIds: ReadonlySet<string>;
 }
 
 export interface Member {
@@ -152,16 +157,22 @@ export type CopyRefusal = "linkedContent" | "notPairable";
 /** Where a member's copies of the Event come from: the personal Events with its UID, or one personal Event. */
 export type CopySource = (client: PoolClient, ids: CalendarSyncIds) => Promise<PersonalCopy[]>;
 
+/** An exception of a copy, and what its space Event has beside it, `null` when the exception is held back. */
+interface PairedException {
+  remoteId: string;
+  namedBeside: DayBase["namedBeside"];
+}
+
 /** A copy of the space Event in one account calendar of a member: the Events to pair and what pairs with them. */
 export interface PersonalCopy {
   calendarItemId: string;
   role: Exclude<BindingRole, "sourceOfTruth">;
   writable: boolean;
   /**
-   * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with;
-   * `heldRemoteId` is the remote event of an exception that is held back, as that Event has only its series' content.
+   * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with. An
+   * exception is held back when that Event has only its series' content and no provider holds it.
    */
-  events: { eventItemId: string; spaceEventId: string; reminders: ReminderValues; heldRemoteId: string | null }[];
+  events: { eventItemId: string; spaceEventId: string; reminders: ReminderValues; exception: PairedException | null }[];
   /** The stored days that go with the series, in id order: removed, paired with nothing. */
   plainDays: { eventItemId: string; version: string }[];
   invitation: { itemId: string; databaseId: string; answer: (typeof ANSWERS)[number] | null } | null;
@@ -196,8 +207,10 @@ async function readSpaceEvent(client: PoolClient, eventId: string): Promise<Spac
     return null;
   }
   const occurrences = await listSeriesOccurrences(client, events.id, eventId);
-  const unchanged = (await getItemsByIds(client, [...occurrences.values()])).filter((occurrence) =>
-    hasOnlySeriesContent(occurrence.properties, item.properties, true),
+  const days = await getItemsByIds(client, [...occurrences.values()]);
+  const unchanged = days.filter((day) => hasOnlySeriesContent(day.properties, item.properties, true));
+  const plain = days.filter((day) =>
+    isPlainDay({ item: day.properties, series: item.properties, privateDetails: true }),
   );
   return {
     eventId,
@@ -208,6 +221,7 @@ async function readSpaceEvent(client: PoolClient, eventId: string): Promise<Spac
     repeats: isEventSeriesRow(item.properties),
     occurrences,
     unchangedIds: new Set(unchanged.map(({ id }) => id)),
+    plainIds: new Set(plain.map(({ id }) => id)),
   };
 }
 
@@ -278,7 +292,7 @@ async function judgeCopy(
   if (await hasLinkedContent(client, ids, master.id, days)) return "linkedContent";
   const reminders = remindersOf(master.properties);
   const events: PersonalCopy["events"] = [
-    { eventItemId: master.id, spaceEventId: target.eventId, reminders, heldRemoteId: null },
+    { eventItemId: master.id, spaceEventId: target.eventId, reminders, exception: null },
   ];
   for (const { item, remote } of days.exceptions) {
     const exceptionSnapshot = baseSnapshotSchema.safeParse(remote.baseSnapshot);
@@ -286,12 +300,13 @@ async function judgeCopy(
     const recurrenceId = exceptionSnapshot.data.fields.recurrenceId;
     const occurrenceId = recurrenceId === null ? undefined : target.occurrences.get(recurrenceId);
     if (occurrenceId === undefined) return "notPairable";
-    const heldRemoteId = target.unchangedIds.has(occurrenceId) ? remote.remoteId : null;
+    const beside = target.plainIds.has(occurrenceId) ? "series" : "content";
+    const namedBeside = target.unchangedIds.has(occurrenceId) ? null : beside;
     events.push({
       eventItemId: item.id,
       spaceEventId: occurrenceId,
       reminders: remindersOf(item.properties),
-      heldRemoteId,
+      exception: { remoteId: remote.remoteId, namedBeside },
     });
   }
   const invitation = await lockInvitationOfEvent(client, state.eventItemId);
@@ -436,6 +451,25 @@ function changedWhilePairing(): ConflictError {
   return new ConflictError("A calendar copy changed while it was being paired");
 }
 
+/** Gives the state of each exception of the copy the base of its day, and holds back those that name no item. */
+async function markUnsettledDays(client: PoolClient, { calendarItemId, events }: PersonalCopy): Promise<void> {
+  const exceptions = new Map(
+    events.flatMap(({ exception }) => (exception === null ? [] : [[exception.remoteId, exception]])),
+  );
+  const rows = await listBoundEventRemoteStates(client, [calendarItemId]);
+  for (const row of rows) {
+    const exception = exceptions.get(row.remoteId);
+    if (exception === undefined) continue;
+    const master = rows.find(({ remoteId }) => remoteId === seriesRemoteIdOf(row));
+    const { recurrenceId } = fieldsOf(row);
+    if (master === undefined || recurrenceId === null) throw new Error("A paired exception has no series");
+    const base = newDayBase([ownSeriesFieldsOn(fieldsOf(master), recurrenceId)], exception.namedBeside);
+    const marked = withDayBase(row.baseSnapshot, base);
+    const baseSnapshot = exception.namedBeside === null ? heldBackSnapshot(marked) : marked;
+    await updateBoundEventRemoteState(client, { ...row, baseSnapshot }, { keepsNonce: true });
+  }
+}
+
 /**
  * The member's personal transaction: the calendars are locked, then the membership `FOR SHARE`, then the Events the plan
  * pairs or removes, every series before the occurrence items, as a sync pass locks them; a plan that no longer holds,
@@ -486,8 +520,8 @@ async function pairCopies(
       merged,
     });
     if (!inserted) throw new CalendarAlreadyBoundError();
-    const held = copy.events.filter(({ heldRemoteId }) => heldRemoteId !== null);
-    const named = copy.events.filter(({ heldRemoteId }) => heldRemoteId === null);
+    const held = copy.events.filter(({ exception }) => exception !== null && exception.namedBeside === null);
+    const named = copy.events.filter((event) => !held.includes(event));
     const moved =
       (await bindEventRemoteStates(client, spaceId, named)) +
       (await bindEventRemoteStates(
@@ -496,10 +530,7 @@ async function pairCopies(
         held.map(({ eventItemId }) => ({ eventItemId, spaceEventId: target.eventId })),
       ));
     if (moved !== copy.events.length) throw changedWhilePairing();
-    const heldIds = held.flatMap(({ heldRemoteId }) => heldRemoteId ?? []);
-    for (const row of await listBoundEventRemoteStates(client, [copy.calendarItemId], heldIds)) {
-      await updateBoundEventRemoteState(client, { ...row, baseSnapshot: heldBackSnapshot(row.baseSnapshot) });
-    }
+    await markUnsettledDays(client, copy);
     if (copy.invitation !== null) {
       await removePersonalItems(client, copy.invitation.databaseId, [copy.invitation.itemId], changedWhilePairing);
       await resolveNotificationsBySource(client, { sourceTable: "items", sourceId: copy.invitation.itemId });
