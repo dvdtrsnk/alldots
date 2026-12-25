@@ -108,6 +108,18 @@ These change what a person sees and are asked in the proposal, each with a recom
 4. whether the limits of the first version are acceptable: new mail is not assigned to a shared project by itself, an invited person
    cannot link their own mail, and the events of section 6 stay with the owner.
 
+## 11. When the program is done
+
+The owner's list "Hotovo je, až" of 2026-12-25, translated. Every point is checked in the simulator with two users in a preview:
+
+1. A shares an existing project with a subproject, tasks, a page, a file and an event. B accepts it and sees it among their projects
+   with all of its content.
+2. Changes travel live in both directions.
+3. B sees nothing else of A's personal content.
+4. After B is removed, the project and its data disappear from B's device, and A loses nothing.
+5. The project looks and works like one that is not shared, but for the mark and the management of the sharing.
+6. This was checked in the simulator, not by tests alone, and the owner got the result as a new preview for the phone and the simulator.
+
 ## What this supersedes
 
 - `issues/decisions/sp-b78c0c97-aa59-446a-b327-2555d4e80c60.md`: section 1 (the web's page of spaces, the Mac left out) and section 2 (the
