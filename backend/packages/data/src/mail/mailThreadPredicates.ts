@@ -43,6 +43,7 @@ export const mailThreadPredicates = {
     AND l.thread_id IN (SELECT c.thread_id FROM copies c WHERE c.has_non_junk))`,
   inFolder: (parameter: number) => threadInFolder(`$${parameter}::uuid`),
   unread: "cs.unread",
+  mailboxless: "l.thread_id NOT IN (SELECT c.thread_id FROM copies c WHERE c.mailbox_item_id IS NOT NULL)",
   inMailbox: (parameter: number) =>
     `l.thread_id IN (SELECT c.thread_id FROM copies c WHERE c.mailbox_item_id = $${parameter}::uuid)`,
 } as const;

@@ -14,7 +14,7 @@ import { inKeptSpace } from "../mail/sharedMail/sharedMailSpace.js";
 import { asSharedMailWriter } from "../mail/sharedMail/sharedMailWriter.js";
 import { lockKeptMail, requireSpaceDatabaseId } from "../mail/sharedMail/spaceThreads.js";
 import { addThreadToSpaceProject } from "../mail/sharedMail/threadSharing.js";
-import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { listCopies } from "./copiesStore.js";
 import { logger } from "./logger.js";
 import { listUnaskedMailThreadLinks, type MailThreadLink } from "./personalSpaceLinksStore.js";
@@ -172,11 +172,12 @@ async function linkKeptEdge(
   );
   const row = rows[0];
   if (row === undefined || !row.target) return;
-  await createRelationIfAbsentWithClient(client, {
-    relationPropertyId: property.id,
-    callerItemId: row.item_id,
-    targetItemId: edge.targetId,
-  });
+  await createRelationIfAbsentWithClient(
+    client,
+    { relationPropertyId: property.id, callerItemId: row.item_id, targetItemId: edge.targetId },
+    // `Threads.attachments` is the mail's own.
+    { ownerProcess: EMAILS_MODULE_ID },
+  );
 }
 
 /**
