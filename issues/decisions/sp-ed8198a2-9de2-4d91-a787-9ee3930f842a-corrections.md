@@ -79,6 +79,21 @@ Exact changes in `issues/items/sp-ed8198a2-9de2-4d91-a787-9ee3930f842a.md`:
 - ````` A push in conflict or failed of an event that the provider has in its calendar goes along in that state. ````` became ````` A push in conflict or failed of an event that the provider has in its calendar goes along in that state, unless a cancellation of a day waits beside it: then the series' push is pending, as after any write of a space. `````
 - ````` - An edit whose push was waiting at the moment of the move reaches the provider once, in both directions. ````` became ````` - An edit whose push was waiting at the moment of the move reaches the provider once, in both directions.⏎- A push in conflict or failed goes along in that state, unless a cancellation of a day waits beside it: then the series' push is pending, as after any write of a space. `````
 
+## How a day of another project names its series
+
+Question: the record says that a day with another project than its series "stays with a pointer". Which row is that? The review of pull request 2533 asked for it, and the controller accepted the correction. Read at `d47006f54`.
+
+- **No row** (chosen): the day keeps `seriesId`, a property, and the series keeps its id in the space, so the name stays right. The series leaves the date out by its `exceptionDates`, as the transfer decision says of a stored day whose project is elsewhere.
+- *A row of `personal_space_links`* is rejected: the table holds edges between a personal item and one of a space, and there is no edge between a day and its series.
+- *Clear `seriesId`* is rejected: the day would come back from an ended sharing as an event of its own.
+
+An older entry of this file quotes the sentence as it was then; this one holds. No other record says it.
+
+Exact changes in `issues/items/sp-ed8198a2-9de2-4d91-a787-9ee3930f842a.md`:
+
+- ````` A day with another project than its series stays with a pointer. ````` became ````` A day with another project than its series stays with the owner and keeps naming its series by `seriesId` (the id does not change); the series in the space leaves that date out. No pointer row is written: `personal_space_links` holds edges, and the series is a property. `````
+- ````` - A cancelled day does not come back; a day of another project stays the owner's. ````` became ````` - A cancelled day does not come back. A day of another project stays the owner's with the same `seriesId`, the series in the space leaves its date out, and no row of `personal_space_links` is written for it. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
