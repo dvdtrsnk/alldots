@@ -5,6 +5,7 @@ import cz.alldots.app.domain.CountSempApprovals
 import cz.alldots.app.domain.DecideSempApproval
 import cz.alldots.app.domain.FindSempApproval
 import cz.alldots.app.domain.GetSempApproval
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.ListSempApprovals
 import cz.alldots.app.domain.ListSempThreads
 import cz.alldots.app.domain.LoadOlderSempMessages
@@ -51,6 +52,7 @@ class SempViewModelFactory(
     private val lostSpaces: Flow<String> = emptyFlow(),
     private val approvalChanges: Flow<Unit> = emptyFlow(),
     private val now: () -> Instant = { Clock.System.now() },
+    private val tenants: ItemTenants = ItemTenants(),
 ) {
     private fun approvalFlow() = SempApprovalFlow(DecideSempApproval(approvals), GetSempApproval(approvals))
 
@@ -94,7 +96,7 @@ class SempViewModelFactory(
             approvalFlow(),
             now,
         )
-        return SempThreadViewModel(origin, session, services, lostSpaces)
+        return SempThreadViewModel(origin, session, services, lostSpaces, tenants)
     }
 
     fun chatsViewModel(): SempChatsViewModel = SempChatsViewModel(
@@ -109,6 +111,7 @@ class SempViewModelFactory(
         SempStatusFixes(RetrySempRun(runs), RetrySempReply(chats), tasks),
         enabledAppModules,
         changes,
+        tenants,
     )
 
     /** The queue; with an [approvalId] it opens with that request, one of the space [spaceId] or a personal one. */

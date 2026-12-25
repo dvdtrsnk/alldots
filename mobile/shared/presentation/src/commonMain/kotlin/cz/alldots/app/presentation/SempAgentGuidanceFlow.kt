@@ -14,9 +14,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * The instructions of a project's agent and the finding about them. Saving a part and answering the finding both give
- * the instructions a new version, so one runs at a time: a part left while the finding is answered is saved after the
- * answer, over the version the answer gave.
+ * The instructions of a project's agent, the finding about them and what others proposed for them. Saving a part,
+ * answering the finding and answering the proposal all give the instructions a new version, so one runs at a time: a
+ * part left while an answer runs is saved after it, over the version the answer gave. A proposal exists for the
+ * person's own project only ([inSpace] has none). [read] reads the instructions as the server has them.
  */
 internal class SempAgentGuidanceFlow(
     private val projectId: String,
@@ -24,6 +25,8 @@ internal class SempAgentGuidanceFlow(
     private val host: FlowHost<SempProjectAgentState, SempProjectAgentEffect>,
     private val count: WriteCount,
     private val mayEdit: () -> Boolean,
+    private val inSpace: Boolean,
+    private val read: suspend () -> RepositoryResult<SempGuidanceDocument>,
 ) {
     /** The newest version the page knows, which [unsaved] was written over. */
     var document: SempGuidanceDocument? = null
@@ -36,6 +39,7 @@ internal class SempAgentGuidanceFlow(
     /** A write met newer instructions, or a typed part gave way; the page says so once all is saved. */
     private var conflicted = false
     private var finding: SempDriftFinding? = null
+    private var answeringProposal = false
     private var writing: Job? = null
 
     /** What the page shows: the instructions with every part that waits to be saved. */
@@ -116,8 +120,41 @@ internal class SempAgentGuidanceFlow(
         host.update { it.showing(SempSaveState.SAVING) }
         writing = host.scope.launch {
             send(current, choice)
+            readProposalAgain()
             sendUnsaved()
         }
+    }
+
+    /** Accepts or discards the proposal, unless typed text waits to be saved or a write runs. */
+    fun answerProposal(accept: Boolean) {
+        if (inSpace || !mayEdit() || document?.proposed == null || !settled) return
+        conflicted = false
+        answeringProposal = true
+        host.update { it.showing(SempSaveState.SAVING) }
+        writing = host.scope.launch {
+            val result = guarded { edit.answerProposal(projectId, accept) }
+            currentCoroutineContext().ensureActive()
+            answeringProposal = false
+            count.add()
+            val answered = (result as? RepositoryResult.Content)?.value
+            // Text typed meanwhile is saved over the version it was written over and moves onto this one in its answer.
+            if (answered != null && unsaved == null) document = answered
+            host.update {
+                it.showing(if (unsaved == null && !conflicted) SempSaveState.IDLE else written)
+                    .copy(changeFailed = it.changeFailed || answered == null)
+            }
+            sendUnsaved()
+        }
+    }
+
+    /** A save's answer says nothing of the proposal, which may still wait: ask while one is shown. */
+    private suspend fun readProposalAgain() {
+        if (document?.proposed == null) return
+        val result = guarded { read() }
+        currentCoroutineContext().ensureActive()
+        val found = (result as? RepositoryResult.Content)?.value ?: return
+        document = document?.copy(proposed = found.proposed)
+        host.update { it.showing(written) }
     }
 
     private suspend fun send(answered: SempDriftFinding, choice: SempDriftChoice) {
@@ -145,6 +182,7 @@ internal class SempAgentGuidanceFlow(
                 ?: return host.update { it.showing(SempSaveState.FAILED) }
             take(content, sent)
             host.update { it.showing(written) }
+            if (content is SempGuidanceSave.Saved) readProposalAgain()
             sending = unsaved
         }
     }
@@ -164,7 +202,7 @@ internal class SempAgentGuidanceFlow(
             if (content is SempGuidanceSave.Conflict || moved?.lost == true) conflicted = true
             unsaved = moved?.guidance?.takeIf { it != newer.guidance }
         }
-        document = newer
+        document = if (content is SempGuidanceSave.Saved) newer.copy(proposed = document?.proposed) else newer
     }
 
     /** The finding is shown, and so can be answered, only on a page that is loaded. */
@@ -174,7 +212,13 @@ internal class SempAgentGuidanceFlow(
         hasUnsavedInstructions = unsaved != null,
         refusedInstructions = refused,
         finding = this@SempAgentGuidanceFlow.finding?.takeIf { phase == SempAgentPhase.READY }?.toFinding(),
+        proposed = shownProposal(),
+        answeringProposal = this@SempAgentGuidanceFlow.answeringProposal,
     )
+
+    private fun SempProjectAgentState.shownProposal(): SempProposedText? = document?.proposed
+        ?.takeIf { !inSpace && mayEdit() && phase == SempAgentPhase.READY }
+        ?.let { SempProposedText(it.text, it.savedByName) }
 }
 
 /** This text of a part as the server keeps it: trimmed, with `\n` at the end of each line. */
