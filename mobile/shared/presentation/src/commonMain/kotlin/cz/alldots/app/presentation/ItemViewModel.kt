@@ -154,6 +154,7 @@ class ItemViewModel internal constructor(
                     detail = answered.value
                     relinked?.let { seen(it, answered.value.item.values[it]) }
                     relinked = null
+                    waiting.read()
                     update { itemState(answered.value, it, project.includeSubprojects, readOnly, names) }
                     if (quiet) page.reread() else page.load()
                     goOn()

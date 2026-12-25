@@ -7,6 +7,7 @@ import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemChange
@@ -426,6 +427,77 @@ class ChangedBehindTest : MainDispatcherTest() {
             runCurrent()
             assertEquals<List<Map<String, FieldValue?>?>>(listOf(null) + over, collections.updatedOver)
             vm.close()
+        }
+    }
+
+    @Test fun `an edit made once an own write was answered names what that one left`() = runTest(dispatcher) {
+        fun holding(note: String, parent: String) =
+            projectItem("p1", "Plan", extra = parentOf(parent) + ("note" to FieldValue.Text(note)))
+        val mine = mapOf("note" to FieldValue.Text("Mine"))
+        val eva = holding("Eva's", "eva")
+        // Whether the read behind the write fails or is only slow, and what the item holds once it is read.
+        for ((fails, now) in listOf(false to null, true to null, false to eva, true to eva)) {
+            var stored = holding("Old", "old")
+            val vm = page(accessAs(SpaceRole.EDITOR)) { stored }
+            for (text in listOf(true, false)) {
+                collections.updatedOver.clear()
+                collections.shownTargets.clear()
+                val read = CompletableDeferred<Unit>()
+                collections.itemAnswer = {
+                    read.await()
+                    if (fails) failure(FailureKind.UNAVAILABLE) else RepositoryResult.Content(stored)
+                }
+                stored = now ?: holding("Mine", "own")
+                fun edit(note: String, target: String) =
+                    if (text) ItemAction.Edit.SetText("note", note) else ItemAction.Edit.AddTarget("parent", target)
+                vm.onAction(edit("Mine", "own"))
+                runCurrent()
+                if (fails) {
+                    read.complete(Unit)
+                    runCurrent()
+                    collections.itemAnswer = { RepositoryResult.Content(stored) }
+                }
+                vm.onAction(edit("Next", "next"))
+                read.complete(Unit)
+                runCurrent()
+                if (text) {
+                    assertEquals(listOf(null, mine.takeIf { now != null }), collections.updatedOver.toList())
+                } else {
+                    assertEquals<ShownTarget?>(ShownTarget("own"), collections.shownTargets.last())
+                }
+                stored = holding("Old", "old")
+                collections.itemAnswer = { RepositoryResult.Content(stored) }
+                vm.onAction(ItemAction.Refresh)
+                runCurrent()
+            }
+            vm.close()
+        }
+    }
+
+    @Test fun `a choice added or toggled behind another write names what its person saw`() = runTest(dispatcher) {
+        val shown = projectItem("p1", "Plan", extra = mapOf("tags" to FieldValue.Choices(listOf("a"))))
+        val eva = projectItem("p1", "Plan", extra = mapOf("tags" to FieldValue.Choices(listOf("eva"))))
+        val seen = mapOf("tags" to FieldValue.Choices(listOf("a")))
+        val edits = listOf(ItemAction.Edit.AddChoice("tags", "New"), ItemAction.Edit.ToggleChoice("tags", "b"))
+        for (edit in edits) {
+            for ((now, over) in listOf(shown to null, eva to seen)) {
+                collections.updatedOver.clear()
+                var stored = shown
+                val vm = page(accessAs(SpaceRole.EDITOR)) { stored }
+                val answer = CompletableDeferred<Unit>()
+                collections.updateAnswer = {
+                    answer.await()
+                    stored = now
+                    RepositoryResult.Content(stored)
+                }
+                vm.onAction(ItemAction.Edit.SetNumber("budget", 1.0))
+                runCurrent()
+                vm.onAction(edit)
+                answer.complete(Unit)
+                runCurrent()
+                assertEquals(listOf(null, over), collections.updatedOver.toList(), "$edit")
+                vm.close()
+            }
         }
     }
 

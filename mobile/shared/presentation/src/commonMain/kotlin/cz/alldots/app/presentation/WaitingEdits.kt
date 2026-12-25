@@ -16,11 +16,14 @@ internal class WaitingEdit(val edit: ItemAction.Edit, val shown: Map<String, Fie
 internal class WaitingEdits {
     private val edits = ArrayDeque<WaitingEdit>()
 
+    /** What own edits wrote since the item was read, which the values it is shown with do not hold. */
+    private val own = mutableMapOf<String, FieldValue?>()
+
     val isEmpty: Boolean get() = edits.isEmpty()
 
-    /** Keeps [edit], made while the item was shown with the values [shown]. */
+    /** Keeps [edit], made while the item was shown with the values [shown], over what own edits wrote since. */
     fun add(edit: ItemAction.Edit, shown: Map<String, FieldValue?>?) {
-        edits += WaitingEdit(edit, shown)
+        edits += WaitingEdit(edit, shown?.plus(own))
     }
 
     /** The person's edit before those that wait wrote [changes]: that is what they saw since, whatever was read. */
@@ -28,7 +31,11 @@ internal class WaitingEdits {
         val later = edits.map { WaitingEdit(it.edit, it.shown?.plus(changes)) }
         edits.clear()
         edits += later
+        own += changes
     }
+
+    /** The item was read, so the values it is shown with hold what own edits wrote. */
+    fun read() = own.clear()
 
     /**
      * The next edit to write. One that [changes] nothing, as a blank name, replaces none before it. An edit that is not
