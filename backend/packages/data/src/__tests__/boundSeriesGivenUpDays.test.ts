@@ -457,6 +457,17 @@ describe("the push of the trash wrote the space's list and stopped before it set
   });
 });
 
+it("a trash that waits while the series moves lists the day at the series' new time", async () => {
+  await withSeries("space", {}, async (s) => {
+    const dayId = await s.open(DAY);
+    await s.trash(dayId);
+    await s.edit(s.seriesId, TEN);
+    await s.push(dayId);
+
+    expect(await listOf(s.seriesId)).toEqual([`${DAY}T10:00`]);
+  });
+});
+
 describe("a day with a version of its own is trashed", () => {
   it.each([{ how: "LOSS" }, { how: "CONTROL" }])(
     "$how: its restore is refused for good, and a pass reads the exclusion of the trash",

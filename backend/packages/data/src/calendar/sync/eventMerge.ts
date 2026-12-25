@@ -69,7 +69,7 @@ export function mergeExceptionDates(
   const baseRule = base.recurrenceRule ?? null;
   const localRuleIsLost = local.recurrenceRule !== baseRule && local.recurrenceRule !== remote.recurrenceRule;
   if (remote.recurrenceRule !== baseRule && (remote.recurrenceRule === null || localRuleIsLost)) {
-    return provided.length === 0 ? remote.exceptionDates : provided;
+    return emptied(provided, remote.exceptionDates);
   }
   const baseKeys = keysOf({
     exceptionDates: readExceptionDates(base.exceptionDates),
@@ -85,10 +85,16 @@ export function mergeExceptionDates(
     return !baseKeys.has(key) && !remoteKeys.has(key);
   });
   if (added.length === 0 && kept.length === provided.length) {
-    return provided.length === 0 ? remote.exceptionDates : provided;
+    return emptied(provided, remote.exceptionDates);
   }
   const result = withinExceptionDatesLimit([...new Set([...kept, ...moved(added, local.timeFrom, timeFrom, zone)])]);
   return result.length === 0 ? null : result;
+}
+
+/** `provided` as a list: `null` once every entry was dropped, the provider's own value when it named none. */
+function emptied(provided: LocalStart[], given: LocalStart[] | null): LocalStart[] | null {
+  if (provided.length > 0) return provided;
+  return given === null || given.length === 0 ? given : null;
 }
 
 function moved(
