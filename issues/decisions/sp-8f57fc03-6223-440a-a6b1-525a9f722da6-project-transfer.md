@@ -186,7 +186,8 @@ membership and the role as for any request in a space, translates the ids of dat
 same route there and says in the answer where the item lives now. A read gets `410 item_moved` with the space, so that a screen
 opens the right one. An item that only is the target of a write (a personal task linked to a moved project) makes a pointer, or is
 mapped to its copy. A create whose first answer was lost gets the item it made. A write whose space has ended by a return follows into the
-owner's personal tenant for as long as the account exists.
+owner's personal tenant for as long as the account exists. The space is purged by then, so the return keeps in the owner's tenant which id and which
+key became which (`moved_ids`), for everything it had to renumber or rename.
 
 Reason: the waiting changes of a device name databases, properties, options and other waiting items. A phone cannot translate them, and
 one entry sent back and forth would hold its whole queue. On the server there is one place, the map of copies is at hand, and a phone that

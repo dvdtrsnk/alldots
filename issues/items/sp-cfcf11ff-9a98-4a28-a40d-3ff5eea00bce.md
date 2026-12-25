@@ -10,13 +10,13 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T12:10:07.592Z"
-updatedAt: "2026-12-25T12:18:25.164Z"
+updatedAt: "2026-12-25T14:02:49.611Z"
 closedAt: null
 source: null
-approval: {"specSha256":"8d08097537e9678870afaff297d8a2a6ccd81d44290f8c712ca6ae790a6039d5","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:18:25.164Z"}
+approval: {"specSha256":"b9e62c7aa40454850fcc113e8a450ac46994b0620128d65b34ee93693cdf3c86","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:02:49.611Z"}
 resolution: null
 ---
-**Blocked by:** sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
+**Blocked by:** sp-80e30530-0b02-4807-9faf-954a102c7921, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
 ## Context
 
 Thirteenth issue of epic sp-5c245428-a287-4510-a69a-8b09b356ad28. sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 keeps mail of a shared project as a copy in its space. This issue does the two ends: the conversations a project has when it is shared, and what becomes of all of them when the sharing ends. Decision: `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-project-transfer.md`, sections 3 and 5.
@@ -41,6 +41,7 @@ In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space bec
 | has a source of the project's owner whose thread lives | the owner's own thread with an ordinary edge `Threads.project`, and its edges to tasks and files; the copy does not move. Messages of the copy that the owner's thread lacks move into it, looked up under `lockMailThreadMutation` of the personal tenant |
 | only other people added it, or the owner's own is gone | moves to the owner with its ids as a thread without a mailbox, text and attachments included |
 
+- A copied thread that does not move, and each of its messages the owner's thread has, get a row in `moved_ids` (sp-80e30530-0b02-4807-9faf-954a102c7921), so a late request finds the owner's own.
 - Mail without a mailbox is shown at its project, in search and in related lists, and in no folder list, count of unread or sync. Nobody can answer it as its account; a reply is a new mail of the owner's own. When it is taken out of its last project it goes to the trash for 30 days, for it has no other home. Sharing again copies it from its stored text.
 - A body that was never read is asked for once more before the move, for at most two minutes in all; what is missing comes with its snippet and reason.
 - The rows of `personal_space_links` of the other members are deleted by a job in their tenants; their own mail is untouched.
