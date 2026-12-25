@@ -18,6 +18,7 @@ import {
   loadGuidanceProposal,
   projectAgentGuidanceStore,
 } from "../projectAgentGuidanceStore.js";
+import { projectAgentGuidanceVersionStore } from "../projectAgentGuidanceVersionStore.js";
 import { guidanceDriftHeartbeatStore } from "../guidanceDrift/guidanceDriftHeartbeatStore.js";
 import { agentGuidanceDriftFindingsStore } from "../guidanceDrift/agentGuidanceDriftFindingsStore.js";
 import { holdLiveProject } from "../projects/projectHold.js";
@@ -136,6 +137,7 @@ export async function saveGuidanceSections(
   const ownerUserId = existing?.ownerUserId ?? (await requireNewGuidanceOwner(tx, input.actorUserId));
   if (!markdown) {
     await projectAgentGuidanceStore.delete(tx, input.projectItemId);
+    await projectAgentGuidanceVersionStore.recordClearing(tx, input.projectItemId, input.actorUserId);
     await guidanceDriftHeartbeatStore.disableDriftHeartbeat(tx, input.projectItemId);
     const findings = await agentGuidanceDriftFindingsStore.listActive(tx, input.projectItemId);
     for (const finding of findings) {

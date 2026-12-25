@@ -40,6 +40,7 @@ export const agentPart: TransferPart = {
         class: "copied",
         columns: {
           project_item_id: { holds: ["item"], writer: "projectAgentGuidanceVersionStore.ts#lock" },
+          cleared_by: { holds: ["user"], never: "a person is the same in both tenants" },
         },
       },
       project_heartbeats: {

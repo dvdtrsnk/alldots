@@ -29,6 +29,8 @@ interface SpaceGuidance {
 /** What the space holds of the agents of its projects. */
 export interface SpaceAgent {
   guidance: readonly SpaceGuidance[];
+  /** The projects whose instructions the owner emptied last. */
+  clearedByOwner: ReadonlySet<string>;
   /** Each with its due time and, as `carried_outcome`, how its last run in the space ended. */
   heartbeats: readonly (MovedHeartbeat & { carried_outcome: CarriedOutcome | null })[];
   handoffRuns: readonly { handoff_id: string; id: string; status: string }[];
@@ -56,12 +58,18 @@ export async function takeSpaceAgent(
       ORDER BY g.project_item_id`,
     [itemIds],
   );
+  const cleared = await client.query<{ project_item_id: string }>(
+    `SELECT project_item_id FROM project_agent_guidance_versions
+      WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[]) AND cleared_by = $2`,
+    [itemIds, ownerUserId],
+  );
   const handoffRuns = await client.query<{ handoff_id: string; id: string; status: string }>(
     `SELECT handoff_id, id, status FROM agent_runs
       WHERE tenant_id = app_tenant_default() AND handoff_id IS NOT NULL`,
   );
   return {
     guidance: guidance.rows,
+    clearedByOwner: new Set(cleared.rows.map((row) => row.project_item_id)),
     heartbeats: heartbeats.map((heartbeat) => ({
       ...heartbeat,
       next_fire_at: due.get(heartbeat.id) ?? heartbeat.next_fire_at,
@@ -123,7 +131,7 @@ export async function bringAgent(
 
 /**
  * The space's text is active when the owner saved it last or it is what the project had when it was shared; otherwise
- * that older text is active, or none, and the space's is proposed.
+ * that older text is active, or none, and the space's is proposed. Instructions the owner emptied stay empty.
  */
 async function bringGuidance(
   client: PoolClient,
@@ -140,7 +148,8 @@ async function bringGuidance(
     const before = parked.get(projectItemId);
     const space = current.get(projectItemId);
     const trusted = space && (space.updated_by === ownerUserId || space.markdown === (before?.markdown ?? ""));
-    const markdown = trusted ? space.markdown : (before?.markdown ?? "");
+    const emptied = !space && agent.clearedByOwner.has(projectItemId);
+    const markdown = trusted ? space.markdown : emptied ? "" : (before?.markdown ?? "");
     const proposal =
       space && !trusted
         ? { markdown: space.markdown, byName: space.saver }
