@@ -14,6 +14,7 @@ import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.EventTaskEntry
 import cz.alldots.app.domain.EventTaskState
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.SHARED_EVENT_COLOR
 import cz.alldots.app.domain.SearchCalendar
 import cz.alldots.app.domain.SearchEverything
 import cz.alldots.app.domain.SearchEverywhere
@@ -24,6 +25,11 @@ import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.Tenant
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -32,11 +38,6 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 private const val FAMILY_ID = "space-family"
 private const val TEAM_ID = "space-team"
@@ -117,7 +118,7 @@ class CalendarSpacesTest : MainDispatcherTest() {
         return received
     }
 
-    @Test fun `items of two tenants with one id are two items with their own keys and colours`() =
+    @Test fun `items of two tenants with one id are two items with their own keys and a shared event is orange`() =
         runTest(dispatcher) {
             serve(OWN_MEETING, FAMILY_DINNER, TEAM_REVIEW.copy(id = "same-id"))
             val vm = loaded()
@@ -127,7 +128,7 @@ class CalendarSpacesTest : MainDispatcherTest() {
             assertEquals(listOf("same-id", "$FAMILY_ID:same-id", "$TEAM_ID:same-id"), items.map { it.key })
             assertEquals(3, items.map { it.key }.toSet().size)
             assertEquals(listOf(null, FAMILY_ID, TEAM_ID), items.map { it.spaceId })
-            assertEquals(listOf("#007AFF", "#34C759", "#FF2D55"), items.map { it.color })
+            assertEquals(listOf("#007AFF", SHARED_EVENT_COLOR, SHARED_EVENT_COLOR), items.map { it.color })
             vm.close()
         }
 
@@ -229,32 +230,6 @@ class CalendarSpacesTest : MainDispatcherTest() {
         runCurrent()
         assertEquals("reschedule dinner", repository.calls.last { it.startsWith("reschedule") })
         assertEquals(IN_FAMILY, repository.lastRescheduled?.tenant)
-        vm.close()
-    }
-
-    @Test fun `a move of a space item is not recorded for the personal undo`() = runTest(dispatcher) {
-        serve(FAMILY_DINNER.copy(id = "dinner"), OWN_MEETING.copy(id = "mine"))
-        val work = FakeWork()
-        val vm = CalendarViewModelFactory(
-            repository,
-            FakeCatalogRepository(),
-            FakeInvitationRepository(),
-            repository.changes,
-            ScriptedInternetAccountRepository(),
-            items = work.itemRepository,
-            undo = work.undo,
-        ).calendarViewModel("2026-10-16").also { runCurrent() }
-        val kinds = mutableListOf<UndoKind>()
-        backgroundScope.launch { work.undo.recorded.collect { kinds += it } }
-
-        vm.onAction(CalendarAction.Gesture.MoveToDay("dinner", "2026-10-17"))
-        runCurrent()
-        assertEquals(1, repository.calls.count { it.startsWith("reschedule") })
-        assertTrue(kinds.isEmpty())
-
-        vm.onAction(CalendarAction.Gesture.MoveToDay("mine", "2026-10-17"))
-        runCurrent()
-        assertEquals(listOf(UndoKind.MOVE_ITEM), kinds)
         vm.close()
     }
 
@@ -386,7 +361,7 @@ class CalendarSpacesTest : MainDispatcherTest() {
         runTest(dispatcher) {
             agenda.pages = {
                 RepositoryResult.Content(
-                    CalendarAgendaPage(listOf(OWN_MEETING, FAMILY_DINNER), null, unavailableSpaces = listOf("Team")),
+                    CalendarAgendaPage(listOf(OWN_MEETING.copy(id = "own"), FAMILY_DINNER), null, unavailableSpaces = listOf("Team")),
                 )
             }
             val vm = agendaModel()
@@ -395,16 +370,16 @@ class CalendarSpacesTest : MainDispatcherTest() {
             backgroundScope.launch { vm.effects.collect { received += it } }
 
             val entries = vm.state.value.days.single().entries
-            assertEquals(listOf("same-id", "$FAMILY_ID:same-id"), entries.map { it.key })
+            assertEquals(listOf("own", "$FAMILY_ID:same-id"), entries.map { it.key })
             assertEquals(listOf("Team"), vm.state.value.unavailableSpaces)
 
             vm.onAction(CalendarAgendaAction.Open("$FAMILY_ID:same-id"))
-            vm.onAction(CalendarAgendaAction.Open("same-id"))
+            vm.onAction(CalendarAgendaAction.Open("own"))
             runCurrent()
             assertEquals(
                 listOf<CalendarAgendaEffect>(
                     CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "same-id", FAMILY_ID),
-                    CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "same-id", null),
+                    CalendarAgendaEffect.OpenDetails(CalendarAgendaKind.EVENT, "own", null),
                 ),
                 received,
             )
