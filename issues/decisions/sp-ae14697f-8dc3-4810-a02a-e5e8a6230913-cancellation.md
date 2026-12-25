@@ -57,4 +57,11 @@ An agent that had not found the cases read the record against the code twice bef
 
 They are listed in the issue with their reasons.
 
+## Spec change
+
+- New: `issues/items/sp-ae14697f-8dc3-4810-a02a-e5e8a6230913.md`, a child of sp-dc56e57f-ac91-4f54-be09-215b7b2a0ff8.
+- `issues/items/sp-67069851-d27d-47bf-bc7d-8823a0b392a8.md`, the end of the line **Blocked by**:
+  - old: `sp-15a28746-493c-4d6d-87fc-88379eeab74f`
+  - new: `sp-15a28746-493c-4d6d-87fc-88379eeab74f, sp-ae14697f-8dc3-4810-a02a-e5e8a6230913`
+
 Actor: `claude-delegated-by-david`, model `claude-opus-5-6`, 2026-12-25; the section "Decided by the controller" by the controller of the program under the Autonomy section of `issues/README.md`.
