@@ -140,7 +140,11 @@ const dateOf = (items: ReadonlyMap<string, ReturnedItem>, itemId: string): strin
 };
 
 /** Decides, in the owner's tenant, which conversations of the space the owner has already. Writes nothing. */
-export async function planKeptMail(client: PoolClient, content: SpaceContent, ownerUserId: string): Promise<KeptMailPlan> {
+export async function planKeptMail(
+  client: PoolClient,
+  content: SpaceContent,
+  ownerUserId: string,
+): Promise<KeptMailPlan> {
   const { mail } = content;
   await lockMailThreadMutation(client);
   const items = new Map(content.items.map((item) => [item.id, item]));
@@ -184,13 +188,17 @@ export function withoutKeptMailEdges(
 ): ReturnedEdge[] {
   const projectId = schema.properties.get(`${THREADS_MODULE_ID}.project`)?.definition?.id;
   const contentIds = new Set(
-    ["tasks", "attachments"].flatMap((key) => schema.properties.get(`${THREADS_MODULE_ID}.${key}`)?.definition?.id ?? []),
+    ["tasks", "attachments"].flatMap(
+      (key) => schema.properties.get(`${THREADS_MODULE_ID}.${key}`)?.definition?.id ?? [],
+    ),
   );
   return edges.filter((edge) => {
     const ends = [edge.itemA, edge.itemB];
     if (edge.definitionId === projectId && ends.some((end) => plan.threadItemIds.has(end))) return false;
     if (ends.some((end) => plan.messageItemIds.has(end) && plan.folded.has(end))) return false;
-    return !ends.some((end) => plan.threadItemIds.has(end) && plan.folded.has(end)) || contentIds.has(edge.definitionId);
+    return (
+      !ends.some((end) => plan.threadItemIds.has(end) && plan.folded.has(end)) || contentIds.has(edge.definitionId)
+    );
   });
 }
 
