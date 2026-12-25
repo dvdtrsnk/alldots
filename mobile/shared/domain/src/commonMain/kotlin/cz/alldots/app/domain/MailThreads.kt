@@ -169,7 +169,10 @@ data class MailThreadTask(
     val peopleLink: MailLink?,
 )
 
-/** One thread with its messages; [spaceProject] is the project of a space the person owns that it is linked to. */
+/**
+ * One thread with its messages; [spaceProjects] are the shared projects it is linked to, in the order of the server,
+ * and [suggestedProject] one the server suggests linking.
+ */
 data class MailThreadDetail(
     val threadId: String,
     val subject: String,
@@ -186,7 +189,8 @@ data class MailThreadDetail(
     val companyLink: MailLink?,
     val messages: List<MailMessage>,
     val tasks: List<MailThreadTask>,
-    val spaceProject: MailSpaceProject?,
+    val spaceProjects: List<MailSpaceProject>,
+    val suggestedProject: MailSpaceProject? = null,
 )
 
 /**

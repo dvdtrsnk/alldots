@@ -2,7 +2,6 @@ package cz.alldots.app.domain
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.InboxSpaceRefusal
-import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.core.SpaceRole
 
 /**
@@ -71,19 +70,16 @@ interface InboxSpaceDecisions {
 }
 
 /**
- * What the Inbox needs of the spaces: the ones the person owns, the projects of one of them ([catalogOf] reads the
- * catalog bound to that space), and the [decisions] that reach one.
+ * What the Inbox needs of the shared projects: the ones the person owns, and the [decisions] that reach their spaces.
+ * The items a confirmation creates there are told to [tenants].
  */
 class InboxSpaces(
-    private val spaces: SpacesRepository,
+    private val sharedProjects: SharedProjectsRepository,
     private val decisions: InboxSpaceDecisions,
-    private val catalogOf: (String) -> CatalogRepository,
+    private val tenants: ItemTenants,
 ) {
-    suspend fun owned(): RepositoryResult<List<Space>> =
-        spaces.spaces().map { all -> all.filter { it.role == SpaceRole.OWNER } }
-
-    /** The open projects of the space [spaceId]. */
-    suspend fun projects(spaceId: String): RepositoryResult<List<ProjectRef>> = catalogOf(spaceId).projects()
+    suspend fun owned(): RepositoryResult<List<SharedProject>> =
+        sharedProjects.sharedProjects().map { all -> all.filter { it.space.role == SpaceRole.OWNER } }
 
     /**
      * Approves [card] into [project]; it has to be ready, as for [DecideInboxCard.approve]. A failure that leaves open
@@ -95,7 +91,7 @@ class InboxSpaces(
         project: InboxSpaceProject?,
     ): RepositoryResult<InboxSpaceConfirmation> =
         if (card.readiness(answers) == InboxReadiness.READY) {
-            decisions.confirm(card, project).orUnanswered()
+            decisions.confirm(card, project).orUnanswered().also(::learnItems)
         } else {
             RepositoryResult.Failure(FailureKind.REJECTED)
         }
@@ -104,6 +100,13 @@ class InboxSpaces(
     suspend fun reject(card: InboxCard): RepositoryResult<Unit> = decisions.reject(card)
 
     suspend fun reopen(cardId: String): RepositoryResult<InboxSpaceReopening> = decisions.reopen(cardId)
+
+    private fun learnItems(result: RepositoryResult<InboxSpaceConfirmation>) {
+        val confirmed = (result as? RepositoryResult.Content)?.value as? InboxSpaceConfirmation.Confirmed
+        val outcome = confirmed?.outcome ?: return
+        val spaceId = outcome.spaceId ?: return
+        tenants.learn(listOfNotNull(outcome.itemId), Tenant.Space(spaceId))
+    }
 }
 
 private fun RepositoryResult<InboxSpaceConfirmation>.orUnanswered(): RepositoryResult<InboxSpaceConfirmation> =
