@@ -6,6 +6,7 @@ import cz.alldots.app.core.AudioPlayer
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.core.TranscriptActionState
+import cz.alldots.app.domain.CatalogRepository
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.TranscriptDetail
@@ -24,7 +25,8 @@ import kotlinx.coroutines.launch
  * is read again after it, so what is shown is what the server holds. A newer read supersedes the one before it.
  * Leaving the screen releases the player. The screen finishes when the window reports Transcripts as switched off
  * ([switchedOff]), so it shows nothing of the app module and asks it for nothing more. In a space ([access]) the state
- * says so, and a member who can only read changes nothing: no speaker is named and no action item is taken up.
+ * says so, and a member who can only read changes nothing: no speaker is named, no action item is taken up and the
+ * project stays. With [projects] the person can give the transcript another project.
  */
 class TranscriptViewModel internal constructor(
     private val transcriptId: String,
@@ -32,6 +34,7 @@ class TranscriptViewModel internal constructor(
     player: AudioPlayer,
     switchedOff: Flow<Set<AppModuleKey>> = emptyFlow(),
     private val access: SpaceAccess? = null,
+    projects: TranscriptProjects? = null,
 ) : ScreenViewModel<TranscriptState, TranscriptAction, TranscriptEffect>(
     TranscriptState(inSpace = access != null, readOnly = access?.readOnly?.value == true),
 ) {
@@ -43,9 +46,42 @@ class TranscriptViewModel internal constructor(
     /** Whether a refresh was asked for while a change ran; it runs after the change. */
     private var refreshWaits = false
     private val playback = TranscriptPlayback(player, { state.value.player }, ::changePlayer)
+    private val projectFlow = projects?.let { choices ->
+        TranscriptProjectFlow(FlowHost(viewModelScope, { state.value }, ::update, ::emit), transcriptId, choices) {
+            read(showWait = false)
+        }
+    }
+
+    /** The catalog a space's transcript asks once which of its projects is a shared one. */
+    private var catalog: CatalogRepository? = projects?.catalog?.takeIf { access != null }
+
+    /** The ids of the roots of the shared projects, as far as the catalog told. */
+    private var sharedRoots: Set<String> = emptySet()
 
     override val lifelong: (TranscriptState) -> TranscriptState
-        get() = { state -> state.copy(inSpace = access != null, readOnly = readOnly) }
+        get() = { state ->
+            val canSet = projectFlow != null && !readOnly && state.phase == TranscriptPhase.CONTENT
+            state.copy(
+                inSpace = access != null,
+                readOnly = readOnly,
+                canSetProject = canSet,
+                picker = state.picker.takeIf { canSet },
+                project = state.project?.let { it.copy(isShared = it.id in sharedRoots) },
+            )
+        }
+
+    /** Reads which projects are shared roots, the first time there is a transcript to show. */
+    private fun markShared() {
+        val source = catalog ?: return
+        catalog = null
+        viewModelScope.launch {
+            val result = guarded { source.projects() }
+            ensureActive()
+            val found = (result as? RepositoryResult.Content)?.value ?: return@launch
+            sharedRoots = found.filter { it.isShared }.map { it.id }.toSet()
+            update { it }
+        }
+    }
 
     init {
         followReadOnly(access) { only ->
@@ -80,6 +116,9 @@ class TranscriptViewModel internal constructor(
             is TranscriptAction.AddTask -> change(action.itemId) { transcripts.addTask(transcriptId, action.itemId) }
             is TranscriptAction.Follow -> change(action.itemId) { transcripts.note(transcriptId, action.itemId, true) }
             is TranscriptAction.Undo -> undo(action.itemId)
+            is TranscriptAction.Project -> if (state.value.canSetProject || action.closes()) {
+                projectFlow?.onAction(action)
+            }
             TranscriptAction.OpenEvent -> state.value.eventId?.let { emit(TranscriptEffect.OpenEvent(it)) }
             TranscriptAction.DismissFailure -> update { it.copy(writeFailure = null) }
         }
@@ -147,6 +186,7 @@ class TranscriptViewModel internal constructor(
     private suspend fun show(found: TranscriptDetail) {
         detail = found
         update { found.toState(it) }
+        markShared()
         val blob = found.blobId
         if (audioRequested || blob == null || found.status != RecordingStatus.DONE) return
         audioRequested = true
@@ -219,6 +259,7 @@ class TranscriptViewModel internal constructor(
                     when (fresh) {
                         is Answer.Done -> {
                             detail = fresh.value
+                            markShared()
                             update { fresh.value.toState(it.idle()).copy(working = false) }
                         }
                         is Answer.Rejected ->
@@ -241,10 +282,14 @@ private fun TranscriptState.idle(): TranscriptState =
 private fun TranscriptAction.ignoredBy(screen: ScreenViewModel<*, *, *>, readOnly: Boolean): Boolean =
     screen.isClosed || (readOnly && writes())
 
+private fun TranscriptAction.Project.closes(): Boolean =
+    this == TranscriptAction.Project.ClosePicker || this == TranscriptAction.Project.DismissMove
+
 private fun TranscriptAction.writes(): Boolean = when (this) {
     is TranscriptAction.Speaker.OpenMenu, is TranscriptAction.Speaker.Assign,
     is TranscriptAction.AddTask, is TranscriptAction.Follow, is TranscriptAction.Undo,
     -> true
+    is TranscriptAction.Project -> !closes()
     TranscriptAction.Retry, TranscriptAction.Refresh, is TranscriptAction.SelectTab, is TranscriptAction.Search,
     is TranscriptAction.Player, TranscriptAction.Speaker.CloseMenu, TranscriptAction.OpenEvent,
     TranscriptAction.DismissFailure,

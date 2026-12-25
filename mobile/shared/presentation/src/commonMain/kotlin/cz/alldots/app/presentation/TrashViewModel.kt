@@ -72,6 +72,7 @@ class TrashViewModel internal constructor(
                                 items = result.value.items.map { it.toRow() },
                                 totalItems = result.value.totalCount,
                                 hasMore = result.value.nextCursor != null,
+                                unavailableProjects = result.value.unavailableProjects,
                             )
                         }
                     }
@@ -79,11 +80,15 @@ class TrashViewModel internal constructor(
                 TrashTab.DATABASES -> {
                     val result = answer { trash.databases() }
                     ensureActive()
+                    val unavailable = trash.unavailableProjects
                     update { current ->
                         when (result) {
                             is Answer.Rejected -> current.failed(result.kind)
-                            is Answer.Done ->
-                                current.copy(phase = TrashPhase.CONTENT, databases = result.value.map { it.toRow() })
+                            is Answer.Done -> current.copy(
+                                phase = TrashPhase.CONTENT,
+                                databases = result.value.map { it.toRow() },
+                                unavailableProjects = unavailable,
+                            )
                         }
                     }
                 }
@@ -108,6 +113,7 @@ class TrashViewModel internal constructor(
                             loadingMore = false,
                             items = it.items + result.value.items.map { row -> row.toRow() },
                             hasMore = result.value.nextCursor != null,
+                            unavailableProjects = result.value.unavailableProjects,
                         )
                     }
                 }
@@ -152,6 +158,8 @@ private fun List<AccountRestoreResult>.toEffect(before: TrashState): TrashEffect
 
 private fun TrashState.failed(kind: FailureKind?) = copy(phase = TrashPhase.ERROR, failure = kind)
 
-private fun AccountTrashItem.toRow() = TrashItemRow(id, title, databaseKey, databaseName, deletedAt, daysLeft)
+private fun AccountTrashItem.toRow() =
+    TrashItemRow(id, title, databaseKey, databaseName, deletedAt, daysLeft, projectName)
 
-private fun AccountTrashDatabase.toRow() = TrashDatabaseRow(id, name, itemCount, archivedAt, daysLeft)
+private fun AccountTrashDatabase.toRow() =
+    TrashDatabaseRow(id, name, itemCount, archivedAt, daysLeft, projectName)

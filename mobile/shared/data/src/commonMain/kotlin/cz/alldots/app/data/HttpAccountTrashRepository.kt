@@ -54,7 +54,7 @@ class HttpAccountTrashRepository(
         }
         return api.send(HttpMethod.Post, "/api/trash/restore", body = body.toString())
             .decode<AccountRestoreDto>()
-            .map { dto -> dto.results.map { AccountRestoreResult(it.id, it.status.toStatus()) } }
+            .map { dto -> dto.results.map { AccountRestoreResult(it.id, it.status.toRestoreStatus()) } }
     }
 
     private companion object {
@@ -62,15 +62,15 @@ class HttpAccountTrashRepository(
     }
 }
 
-private fun String.toStatus(): AccountRestoreStatus = when (this) {
+internal fun String.toRestoreStatus(): AccountRestoreStatus = when (this) {
     "restored" -> AccountRestoreStatus.RESTORED
     "database_archived" -> AccountRestoreStatus.DATABASE_ARCHIVED
     "conflict" -> AccountRestoreStatus.CONFLICT
     else -> AccountRestoreStatus.NOT_FOUND
 }
 
-private fun AccountTrashRowDto.toItem(schema: CollectionSchema): AccountTrashItem {
-    val database = schema.databaseById(databaseId)
+internal fun AccountTrashRowDto.toItem(schema: CollectionSchema?): AccountTrashItem {
+    val database = schema?.databaseById(databaseId)
     val titleKey = database?.title?.key
     val title = page?.title ?: titleKey?.let { item.properties.text(it) }.orEmpty()
     return AccountTrashItem(

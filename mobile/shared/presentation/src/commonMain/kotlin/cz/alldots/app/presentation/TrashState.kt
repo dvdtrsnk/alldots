@@ -15,6 +15,8 @@ data class TrashItemRow(
     val databaseName: String,
     val deletedAt: String,
     val daysLeft: Int,
+    /** The shared project the item was deleted from. */
+    val projectName: String? = null,
 )
 
 /** A deleted database with the items it holds; [daysLeft] is `null` while it has no deadline. */
@@ -24,10 +26,12 @@ data class TrashDatabaseRow(
     val itemCount: Int,
     val archivedAt: String,
     val daysLeft: Int?,
+    val projectName: String? = null,
 )
 
 /**
- * The trash. Only the list of the open [tab] is read; [selected] holds ids of that list while [selecting]. [working]
+ * The trash. Only the list of the open [tab] is read; [selected] holds ids of that list while [selecting].
+ * [unavailableProjects] are the shared projects whose deleted things are not in the list. [working]
  * is true while a restore runs; [writeFailure] is the last restore that failed.
  */
 data class TrashState(
@@ -40,6 +44,7 @@ data class TrashState(
     val hasMore: Boolean = false,
     val loadingMore: Boolean = false,
     val selecting: Boolean = false,
+    val unavailableProjects: List<String> = emptyList(),
     val selected: List<String> = emptyList(),
     val working: Boolean = false,
     val writeFailure: Failed? = null,
