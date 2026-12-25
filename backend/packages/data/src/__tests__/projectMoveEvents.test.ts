@@ -294,7 +294,12 @@ describe("an event a move cannot take", () => {
       await owner.world.run(() =>
         owner.world.cp.createItem({
           databaseId: owner.world.databaseId("events"),
-          properties: { name: "Meeting", date: "2027-01-07" },
+          properties: {
+            name: "Meeting",
+            date: "2027-01-07",
+            timeFrom: "08:00",
+            recurrence: { kind: "weekdays", days: ["thu"] },
+          },
         }),
       )
     ).id;
@@ -302,11 +307,27 @@ describe("an event a move cannot take", () => {
   /** Each makes the Event of the project. */
   const CASES: [string, "calendarEvents" | "mailEvents", (owner: ShareOwner) => Promise<string>][] = [
     [
-      "a guest invited by mail",
+      "a guest invited by mail to one day of a series",
       "mailEvents",
       async (owner) => {
-        const eventId = await localEvent(owner);
-        await runInTenant(owner.tenantId, () => withTransaction(pool, (client) => inviteGuestByEmail(client, eventId)));
+        const eventId = (
+          await owner.world.run(() =>
+            owner.world.cp.createItem({
+              databaseId: owner.world.databaseId("events"),
+              properties: {
+                name: "Meeting",
+                date: "2027-01-07",
+                timeFrom: "08:00",
+                recurrence: { kind: "weekdays", days: ["thu"] },
+              },
+            }),
+          )
+        ).id;
+        await runInTenant(owner.tenantId, async () => {
+          const day = await openSeriesDay(pool, eventId, "2027-01-14", owner.userId);
+          await withTransaction(pool, (client) => inviteGuestByEmail(client, day));
+        });
+        await clearQueue(adminPool);
         return eventId;
       },
     ],
