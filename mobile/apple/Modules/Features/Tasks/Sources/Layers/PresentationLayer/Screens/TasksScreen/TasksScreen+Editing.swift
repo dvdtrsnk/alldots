@@ -27,6 +27,7 @@ extension TasksScreen {
         guard let open = session else { return }
         session = nil
         focus = nil
+        cardFrame = .zero
         switch open.target {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
@@ -69,6 +70,7 @@ extension TasksScreen {
             guard let add = open.draft.addAction(openDetails: true) else { return }
             session = nil
             focus = nil
+            cardFrame = .zero
             create(add, from: open.draft)
         case .existing(let row):
             commit()
@@ -85,16 +87,5 @@ extension TasksScreen {
     func tapEmptyArea() {
         guard controls.canEdit else { return }
         if session == nil { beginNew() } else { commit() }
-    }
-
-    /// Scrolls the open card above the keyboard when its bottom is under it, and does nothing otherwise, so a card
-    /// that is in view stays where it is.
-    func revealCard(_ proxy: ScrollViewProxy) {
-        guard session != nil,
-            CardReveal.isCovered(cardBottom: cardFrame.maxY, listHeight: listHeight, keyboardLift: keyboardLift)
-        else { return }
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
-            proxy.scrollTo(Self.cardId, anchor: .bottom)
-        }
     }
 }
