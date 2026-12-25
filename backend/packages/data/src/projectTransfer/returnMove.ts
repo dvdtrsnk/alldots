@@ -203,7 +203,7 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
-  await linkKeptThreads(client, content.mail, mail, target, transfer.projectItemId);
+  await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
   await settleReturnedValueLinks(client, parked.links);
   if (first && transfer.trashAfter) await trashProject(client, target, transfer.projectItemId);
 

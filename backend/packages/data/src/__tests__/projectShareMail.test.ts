@@ -462,25 +462,51 @@ describe("the place of a thread without a mailbox", () => {
 });
 
 describe("a return after the owner deleted the conversation", () => {
-  it("brings the copy back as a thread of its own", async () => {
+  const AFTER_RETENTION = () => new Date(Date.now() + 31 * 24 * 60 * 60 * 1000);
+
+  /** A project of the owner with one conversation of their own, shared and copied into the space. */
+  async function sharedWithOneConversation(name: string, id: string) {
     const { world } = owner;
     const root = await world.run(
-      async () =>
-        (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Trash" } })).id,
+      async () => (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name } })).id,
     );
-    const received = await receive(owner, { id: "<binned@x>", day: 7 });
+    const received = await receive(owner, { id, day: 7 });
     await world.link("threads", "project", received.threadItemId, root);
     await shareWithEditor(admin, pool, owner, root, member);
     await copyConversations(admin, pool);
-    await world.run(() => world.cp.softDeleteItem(world.databaseId("emails"), received.emailId));
+    return { root, received };
+  }
 
+  async function bringBack(root: string) {
     const transfer = await endShare(pool, owner, root);
     await runTransferStrictly(pool, transfer.id);
+  }
+
+  it("brings the copy back as a thread of its own when the messages are in the trash", async () => {
+    const { world } = owner;
+    const { root, received } = await sharedWithOneConversation("Trash", "<binned@x>");
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("emails"), received.emailId));
+
+    await bringBack(root);
+    await world.run(() => world.cp.purgeExpiredTrashSubtree(received.emailId, AFTER_RETENTION()));
 
     const threads = await list(owner, { projectId: root });
     expect(threads).toHaveLength(1);
     expect(threads[0]).toMatchObject({ messageCount: 1, mailboxes: [] });
     expect(threads[0]!.threadId).not.toBe(received.threadId);
+  });
+
+  it("takes the owner's thread out of the trash when its messages are live", async () => {
+    const { world } = owner;
+    const { root, received } = await sharedWithOneConversation("Binned thread", "<binned-thread@x>");
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("threads"), received.threadItemId));
+
+    await bringBack(root);
+    await world.run(() => world.cp.purgeExpiredTrashSubtree(received.threadItemId, AFTER_RETENTION()));
+
+    const threads = await list(owner, { projectId: root });
+    expect(threads.map((thread) => thread.threadId)).toEqual([received.threadId]);
+    expect(threads[0]).toMatchObject({ messageCount: 1 });
   });
 });
 
