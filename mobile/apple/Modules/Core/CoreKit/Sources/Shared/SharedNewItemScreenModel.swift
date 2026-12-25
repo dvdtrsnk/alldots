@@ -49,7 +49,8 @@ extension SharedNewItemScreenModel {
         NewItemState(
             phase: NewItemPhase(state.phase, failure: state.failure),
             groups: state.groups.map(NewItemCalendarGroup.init),
-            defaultDay: state.defaultDay
+            defaultDay: state.defaultDay,
+            projects: state.projects.map(CoreKit.ProjectRef.init)
         )
     }
 
@@ -74,7 +75,8 @@ extension SharedNewItemScreenModel {
                 repeat: draft.repeatRule.shared,
                 flagged: draft.flagged,
                 repeatEnd: draft.repeatEnd,
-                spaceId: draft.spaceId
+                spaceId: draft.spaceId,
+                projectId: draft.projectId
             )
         case .edited: SharedSDK.NewItemActionEdited.shared
         }
@@ -82,7 +84,7 @@ extension SharedNewItemScreenModel {
 
     static func effect(_ effect: any SharedSDK.NewItemEffect) -> NewItemEffect {
         switch onEnum(of: effect) {
-        case .created(let created): .created(itemId: created.itemId)
+        case .created(let created): .created(itemId: created.itemId, spaceId: created.spaceId)
         }
     }
 }

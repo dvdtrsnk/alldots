@@ -61,6 +61,24 @@ final class SharedNewItemMappingTests: XCTestCase {
         XCTAssertEqual(state.defaultDay, "2026-10-17")
     }
 
+    func testNewItemMapsTheProjects() {
+        let garden = SharedSDK.ProjectRef(
+            id: "p1", title: "Garden", color: "#34C759", parentId: "p0", ancestors: ["House"], spaceId: "s1",
+            isShared: true, readOnly: false
+        )
+        let state = SharedNewItemScreenModel.state(CalendarKotlin.newItemState(.editing, projects: [garden]))
+        XCTAssertEqual(
+            state.projects,
+            [
+                CoreKit.ProjectRef(
+                    id: "p1", title: "Garden", color: "#34C759", parentId: "p0", ancestors: ["House"], spaceId: "s1",
+                    isShared: true
+                )
+            ]
+        )
+        XCTAssertEqual(SharedNewItemScreenModel.state(CalendarKotlin.newItemState(.editing)).projects, [])
+    }
+
     func testNewItemActionsAndEffectMap() throws {
         typealias Model = SharedNewItemScreenModel
         XCTAssertTrue(Model.action(.edited) is SharedSDK.NewItemActionEdited)
@@ -84,7 +102,14 @@ final class SharedNewItemMappingTests: XCTestCase {
         XCTAssertNil(event.alertMinutes)
         XCTAssertNil(event.travelMinutes)
         XCTAssertEqual(event.repeat, .never)
-        XCTAssertEqual(Model.effect(SharedSDK.NewItemEffectCreated(itemId: "new1")), .created(itemId: "new1"))
+        XCTAssertEqual(event.projectId, "")
+        XCTAssertEqual(
+            Model.effect(SharedSDK.NewItemEffectCreated(itemId: "new1", spaceId: nil)), .created(itemId: "new1")
+        )
+        XCTAssertEqual(
+            Model.effect(SharedSDK.NewItemEffectCreated(itemId: "new2", spaceId: "s1")),
+            .created(itemId: "new2", spaceId: "s1")
+        )
     }
 
     func testNewItemOptionsMap() throws {
@@ -93,12 +118,13 @@ final class SharedNewItemMappingTests: XCTestCase {
             kind: .event, title: "Trip", day: "2026-10-17", timed: true, startMinutes: 600, hasEnd: true,
             endMinutes: 540, place: "", calendarId: "", endDay: "2026-10-19", notes: "Map", url: "https://x.cz",
             alertMinutes: 25, travelMinutes: 45, repeatRule: .weekly, flagged: true, repeatEnd: "2026-12-31",
-            spaceId: "s1"
+            spaceId: "s1", projectId: "p1"
         )
         let create = try XCTUnwrap(Model.action(.create(draft)) as? SharedSDK.NewItemActionCreate)
         XCTAssertEqual([create.endDay, create.notes, create.url], ["2026-10-19", "Map", "https://x.cz"])
         XCTAssertEqual(create.repeatEnd, "2026-12-31")
         XCTAssertEqual(create.spaceId, "s1")
+        XCTAssertEqual(create.projectId, "p1")
         XCTAssertEqual(create.alertMinutes?.intValue, 25)
         XCTAssertEqual(create.travelMinutes?.intValue, 45)
         XCTAssertTrue(create.flagged)
