@@ -67,6 +67,18 @@ Line breaks inside a quote are written as `⏎`.
 - ````` - backend/packages/data/src/projectTransfer/parts/events.ts,  ````` became ````` - backend/packages/data/src/projectTransfer/parts/{events,eventKinds,eventsReturn}.ts,  `````
 - ````` - The isolation suite covers the two tables ````` became ````` - The isolation suite covers the three tables `````
 
+## A push in conflict beside a waiting cancellation
+
+Question: In which state does a push in conflict or failed go into the space when a cancellation of a day waits beside it? Read at `0a87c1abf`.
+
+- **Chosen:** pending. In the space one push of the series carries the rule and the left-out days together, and a conflict or failed state would hold the waiting cancellation back until somebody answers it. Any write of a space makes the series' push pending in the same way.
+- Rejected: keeping the conflict or failed state, because the provider would keep the cancelled day. Rejected: refusing the project, because nothing is lost by sending the series again.
+
+Exact changes in `issues/items/sp-ed8198a2-9de2-4d91-a787-9ee3930f842a.md`:
+
+- ````` A push in conflict or failed of an event that the provider has in its calendar goes along in that state. ````` became ````` A push in conflict or failed of an event that the provider has in its calendar goes along in that state, unless a cancellation of a day waits beside it: then the series' push is pending, as after any write of a space. `````
+- ````` - An edit whose push was waiting at the moment of the move reaches the provider once, in both directions. ````` became ````` - An edit whose push was waiting at the moment of the move reaches the provider once, in both directions.⏎- A push in conflict or failed goes along in that state, unless a cancellation of a day waits beside it: then the series' push is pending, as after any write of a space. `````
+
 ## Actor and model
 
 Actor: claude-delegated-by-david, in thr_i2njp3g943 for the controller thr_47nas5ebvw. Model: claude-opus-5-6. Date: 2026-12-25.
