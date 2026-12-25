@@ -2123,4 +2123,32 @@ describe("a series that moves to another address with a change of its own", () =
       await s.close();
     }
   });
+
+  it.each([
+    { what: "is older than the stored one", lines: ["SEQUENCE:2"] },
+    { what: "an Event rule refuses", lines: ["SEQUENCE:6", "DTEND;TZID=Europe/Prague:20261202T083000"] },
+  ])("stays, and gets the space's change, when the version there $what", async ({ lines }) => {
+    const s = await syncedCalDavSeries(admin, pool, "space", { vevents: [[...WEEKLY, "SEQUENCE:5"]] });
+    try {
+      const { seriesId } = s;
+      const names = lines.map((line) => line.split(/[:;]/)[0] ?? "");
+      const kept = WEEKLY.filter((line) => !names.some((name) => line.startsWith(name)));
+      s.server.deleteResource("work", "weekly.ics");
+      s.server.putResource("work", "moved.ics", calendarResource(CALDAV_SERIES_ID, [...kept, ...lines]));
+      await s.pass();
+      await s.edit(seriesId, { place: "Roof" });
+      for (let round = 0; round < 4; round += 1) {
+        await s.push(seriesId);
+        await s.pass();
+      }
+
+      expect((await s.properties(seriesId)).cancelled ?? null).toBeNull();
+      expect(await worlds.heldCopies(s.bound.a)).toEqual([]);
+      const [series] = veventsOf(s.server.resource("work", "moved.ics")?.text ?? "");
+      expect(linesOf(series, "LOCATION")).toEqual(["LOCATION:Roof"]);
+      expect(await s.told()).toBe(0);
+    } finally {
+      await s.close();
+    }
+  });
 });

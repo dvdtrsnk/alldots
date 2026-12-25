@@ -1083,19 +1083,20 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the stored state as they are, and the space transaction records the intent as a new revision, which keeps the count
     of its failed attempts, and queues the push, which meets the provider's newer version and merges it. The calendar
     keeps its cursor, so the next pass fetches the change again and applies it when the push ended without merging it.
-    Only a new address of the event is stored at once, since the push finds it nowhere else.
-    An observer's change is described above. The deletion of an exception alone waits the same way for the push of a
-    change of its occurrence, which sets it back to its series or cancels it. The deletion of a series master or single
-    Event does not wait for a push. When it moves the source, the waiting changes go with it (*A move between the source
-    member's own calendars*). A day whose state has its base is settled instead (*A day that is held back*). When the
-    deletion cancels the Event, those of its items that waited under that binding are lost, and the member whose
-    calendar it is gets one `calendar_change_overwritten` notification per changed item, by the rules the push has for
-    it: none for an item without an exception at the provider that equals its series, none for a `timeZone` alone, one
-    per version of the provider's event. The restore of a day of a series is told also when the day differs in nothing.
-    The space transaction that cancels the items marks these intents (`eventCancelled`, or `restoredDayCancelled` for a
-    restore) and queues their pushes; the member's transaction that deletes the states writes the notifications. When
-    the pass ends between the two, the queued push, or the next pass before it deletes these states, writes the same
-    notification, which is stored once. A member who left the space is told nothing.
+    A new address of the event is stored whatever becomes of the change, also when the version there is older or
+    refused: a push finds the event nowhere else. An observer's change is described above. The deletion of an exception
+    alone waits the same way for the push of a change of its occurrence, which sets it back to its series or cancels it.
+    The deletion of a series master or single Event does not wait for a push. When it moves the source, the waiting
+    changes go with it (*A move between the source member's own calendars*). A day whose state has its base is settled
+    instead (*A day that is held back*). When the deletion cancels the Event, those of its items that waited under that
+    binding are lost, and the member whose calendar it is gets one `calendar_change_overwritten` notification per
+    changed item, by the rules the push has for it: none for an item without an exception at the provider that equals
+    its series, none for a `timeZone` alone, one per version of the provider's event. The restore of a day of a series
+    is told also when the day differs in nothing. The space transaction that cancels the items marks these intents
+    (`eventCancelled`, or `restoredDayCancelled` for a restore) and queues their pushes; the member's transaction that
+    deletes the states writes the notifications. When the pass ends between the two, the queued push, or the next pass
+    before it deletes these states, writes the same notification, which is stored once. A member who left the space is
+    told nothing.
   - A remote event whose details are hidden from the member (*Adapters*) is completed before it is classified, so it
     changes the schedule of the space Event and none of its text, through whichever binding it comes. A new event that
     takes over the binding of a deleted one in the same calendar is completed with that one's version, an exception of a

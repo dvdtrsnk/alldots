@@ -11,7 +11,6 @@ import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
 import type { DatabaseRow } from "../../types.js";
 import { listEventCancellations, lockSourceRows } from "../calendarBindingStore.js";
-import { namesStart } from "../cancelledOccurrences.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { isDayGone } from "../occurrenceReset.js";
 import {
@@ -52,7 +51,7 @@ async function hasDayOf(
   const isException = ({ fields: { recurrenceId } }: RemoteEvent) =>
     recurrenceId !== null && dayOfStart(recurrenceId) === day;
   if (overrides.some(isException)) return true;
-  if (namesStart(readExceptionDates(event.fields.exceptionDates) ?? [], start)) return false;
+  if (readExceptionDates(event.fields.exceptionDates)?.some((entry) => dayOfStart(entry) === day)) return false;
   return !(await isDayGone(client, { ...event.fields }, day)) || !(await isDayGone(client, series, day));
 }
 

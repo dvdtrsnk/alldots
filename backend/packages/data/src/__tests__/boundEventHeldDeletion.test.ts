@@ -11,7 +11,11 @@ import {
 } from "../calendar/sync/adapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { withTransaction } from "../db/pool.js";
-import { recordGrantedOauthScopes } from "../mail/mailAccountSyncStateStore.js";
+import {
+  deleteMailAccountSyncState,
+  ensureMailAccountSyncState,
+  recordGrantedOauthScopes,
+} from "../mail/mailAccountSyncStateStore.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   queuedAccountSyncs,
@@ -338,9 +342,12 @@ describe("the source member deletes the event", () => {
     "with a second account whose calendars nobody consented to": async ({ world: { a } }) => {
       const second = await worlds.secondAccount(a, "second");
       await runInTenant(a.tenantId, () =>
-        withTransaction(pool, (client) =>
-          recordGrantedOauthScopes(client, second.accountId, ["https://www.googleapis.com/auth/gmail.modify"]),
-        ),
+        withTransaction(pool, async (client) => {
+          const itemId = second.accountId;
+          await deleteMailAccountSyncState(client, itemId);
+          await ensureMailAccountSyncState(client, { itemId, syncMode: "gmail_api" });
+          await recordGrantedOauthScopes(client, itemId, ["https://www.googleapis.com/auth/gmail.modify"]);
+        }),
       );
       return {};
     },

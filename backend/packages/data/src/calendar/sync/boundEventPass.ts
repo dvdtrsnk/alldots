@@ -944,9 +944,9 @@ export async function applyBoundOperation(
   const mergeBase = outcome?.kind === "applied" ? outcome.mergeBase : undefined;
   const isLeft = outcome?.kind === "pendingPush" || outcome?.kind === "storedAnew";
   if (isLeft || mergeBase !== undefined) pass.heldCalendars.add(target.calendarItemId);
-  if (isLeft && change.kind === "update" && row.href !== change.event.href) {
+  if ((isLeft || outcome === null) && change.kind === "update" && row.href !== change.event.href) {
     const { href } = change.event;
-    // The push that the change is left to finds the event only at its new address.
+    // The change is not stored, but a push finds the event only at its new address.
     return inClaimedStep(pool, input, passId, (client) => moveBoundEventRemoteState(client, row, href));
   }
   if (outcome === null || isLeft) return null;
