@@ -1420,6 +1420,17 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   override) changes an instance Google and Graph have already, with its series' content, so it names the series' fields
   as `base`: the date group is always sent, the rest only where the occurrence differs from its series. A create sends
   everything. CalDAV compares with the resource itself (below).
+  Google keeps a schedule as a list of lines and replaces the list as a whole. The Events model holds one `RRULE` and the
+  `EXDATE` values that can be read. What the other lines say (extra dates, `RDATE`; an `EXRULE`; a further `RRULE`; a line
+  of an unknown name; an `EXDATE` value that cannot be read) the app does not show. So before a write with a recurrence
+  onto an event Google has, the Google adapter reads the event (a repeated create has read it already) and sends these
+  lines as Google has them after its own (`keptRecurrenceLines`), a further `RRULE` only while the Event has a rule. An
+  extra date whose start an `EXDATE` of the event names stays only while the Event's exclusions name that start too, by
+  instant whatever the zones, a day only by a day. It was cancelled, and a write that moves or clears the exclusions, as
+  when the series starts at another time, would bring it back. An extra date that Google cancelled as an instance stays.
+  The write is conditional on the stored ETag, or without one on that of the version read; an event that is gone or
+  cancelled at this read is a conflict. An event that had no rule at the last reading and has none here is sent without
+  the recurrence, so Google leaves its lines as they are.
 - **CalDAV** (`adapters/caldav/`, sync mode `imap`: iCloud and generic accounts). The protocol is `tsdav`'s request
   builders and multistatus parser (calendar-query and calendar-multiget go through its `davRequest`, since its own
   functions for them fail as a whole when one member did); every `tsdav` call gets the session fetch of `caldavHttp.ts`,
@@ -1481,7 +1492,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   after the same local Event, which is read and replaced with the fields, live again if it was cancelled. Deleting an
   override cancels the occurrence in its series' resource. A write of the series leaves a cancelled override whose
   start its `exceptionDates` still name as it is and adds no `EXDATE` for that day; it drops one they no longer name,
-  as when the day is back or the series starts at another time. A new override never replaces a live one: when the
+  as when the day is back or the series starts at another time. A write of the times or the recurrence of a series keeps
+  the lines the Events model does not hold and the app does not show: `RDATE`, `EXRULE` and, while the Event has a
+  rule, every `RRULE` but the first, which the Event's rule replaces in its place, as it is the one a pass reads. An
+  `RDATE` value that the resource excludes, by an `EXDATE` value or a cancelled override, goes when the `exceptionDates`
+  written do not name its start, because the write would bring it back; one with a live override stays. Starts are compared
+  by instant, and in a series without a zone a floating time only with a floating one. A new override never replaces a
+  live one: when the
   resource as just read holds one of that occurrence, nothing is sent and the answer is
   `CalendarSyncEventConflictError`. This needs no ETag. A resource with an Event that cannot be read does not tell its
   days, so a new override is not written into it either (`invalidResponse`).
