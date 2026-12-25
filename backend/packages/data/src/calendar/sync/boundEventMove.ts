@@ -695,7 +695,7 @@ async function carryFields(
     const formerBase = former === undefined ? null : dayBaseOf(former);
     const written = await listPersonFields(move.client, item.id);
     const isSettled = former !== undefined && formerBase === null;
-    // Of a day the source settled only what the source never got, as when the push of the change failed.
+    // Of a day the source settled only what is not in the version compared with, as when the push of the change failed.
     const isChosen = (field: DayField) => !isSettled || !isSame(field, item.properties, base);
     const chosen = new Set([...written].filter(isChosen));
     const comparison =
