@@ -17,6 +17,8 @@ public final class MacWindowModel: ObservableObject {
     @Published var isSearching = false { didSet { tellCovered() } }
     /// The project this window chooses a parent for. The choice itself is in the projects all windows share.
     @Published var movingProjectId: String? { didSet { tellCovered() } }
+    /// The sharing sheet over the window. A relaunch does not bring it back.
+    @Published var sharing: MacShownSharing? { didSet { tellCovered() } }
     /// The question to the person if what they typed into the quick create panel may go.
     @Published var discardQuestion: UUID?
 
@@ -38,6 +40,8 @@ public final class MacWindowModel: ObservableObject {
     /// The pages shown lately, the last one at the end: they stay mounted, so that going back to one is instant and
     /// finds it as it was left.
     private var shownLately: [UUID] = []
+    /// The pages the window held when it last settled, so that those it dropped are told that they left.
+    private var held: [MacPageContext] = []
     /// Follows the list beside the peek, for the steps the peek can take.
     private var order: AnyCancellable?
     /// Takes the answer of the person to whether the draft may go.
@@ -85,12 +89,13 @@ public final class MacWindowModel: ObservableObject {
     public var canReopen: Bool { !closed.isEmpty }
     public var isSempOpen: Bool { isPanelOpen }
     public var tabCount: Int { tabs.count }
-    /// Whether something floats over the page: the search or the quick create panel.
-    public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil }
+    /// Whether something floats over the page: the search, the quick create panel, the choice of a parent or the
+    /// sharing sheet.
+    public var isCovered: Bool { isSearching || creating != nil || movingProjectId != nil || sharing != nil }
     /// The peek of the active tab, unless the Semp panel stands in its place.
     var shownPeek: MacPageStack? { isPanelAlone ? nil : activeTab.peek }
     /// Whether the Semp panel floats over the page and the peek.
-    private var isPanelAlone: Bool { showsOnePanel && isPanelOpen }
+    var isPanelAlone: Bool { showsOnePanel && isPanelOpen }
     /// The page of the active tab.
     public var pageContext: MacPageContext { current.context }
     /// The pages in front, the one whose commands count first at the start.
@@ -317,23 +322,23 @@ extension MacWindowModel {
         change(&panel)
         settle()
     }
+}
 
-    public func toggleSearch() {
-        if isSearching { endSearch() } else { showSearch() }
+// MARK: - Leaving
+extension MacWindowModel {
+
+    /// The window closed: none of its pages is on screen any more.
+    public func retire() {
+        for context in held { context.isActive = false }
     }
 
-    func showSearch() { leaveCreate { [weak self] in self?.isSearching = true } }
-
-    func endSearch() { isSearching = false }
-
-    /// What Escape does when nothing on the page used it: it closes what is on top. False when nothing is.
-    public func escape() -> Bool {
-        if isSearching { endSearch(); return true }
-        if creating != nil { endCreate(); return true }
-        if movingProjectId != nil { movingProjectId = nil; return true }
-        if isPanelAlone { closePanel(); return true }
-        if activeTab.peek != nil { closePeek(); return true }
-        return false
+    /// Takes `page` out of the closed tab that holds it, so that reopening the tab does not bring back what is gone.
+    func leaveClosed(_ page: MacPageEntry) {
+        closed = closed.compactMap { last in
+            var last = last
+            guard last.tab.pages.contains(page) else { return last }
+            return last.tab.pages.remove(page) ? last : nil
+        }
     }
 }
 
@@ -344,10 +349,14 @@ private extension MacWindowModel {
     func settle() {
         let peek = activeTab.peek?.current
         let front = Set([current, shownPeek?.current, isPanelOpen ? panel?.current : nil].compactMap { $0?.id })
-        for entry in tabs.flatMap(\.entries) + (panel?.entries ?? []) {
+        let entries = tabs.flatMap(\.entries) + (panel?.entries ?? [])
+        for entry in entries {
             let isActive = front.contains(entry.id)
             if entry.context.isActive != isActive { entry.context.isActive = isActive }
         }
+        let kept = Set(entries.map { ObjectIdentifier($0.context) })
+        for context in held where !kept.contains(ObjectIdentifier(context)) { context.isActive = false }
+        held = entries.map(\.context)
         for stack in tabs.flatMap(\.pages.entries).compactMap(\.peek) + [panel].compactMap({ $0 }) {
             let context = stack.current.context
             if context.canGoBack != stack.canGoBack { context.canGoBack = stack.canGoBack }

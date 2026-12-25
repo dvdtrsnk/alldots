@@ -105,6 +105,9 @@ internal class MovedServer {
     /** The status that answers a read of an item in the tenant it is in, `null` for the true answer. */
     var readAnswer: Int? = null
 
+    /** Items moved out of the project to where the member has no access: a `404` to them. */
+    val movedOut = mutableSetOf<String>()
+
     /** A query of the personal tenant answers that this item moved. */
     var queryMoved: String? = null
 
@@ -197,6 +200,7 @@ internal class MovedServer {
         if (path == "/api/spaces") return spaces()
         if (asked != null && (!member || (asked != sharedIn && !owner))) return refusal(404, "not_found")
         val item = ITEM_PATH.matchEntire(path)
+        if (item != null && item.groupValues[1] in movedOut) return refusal(404, "not_found")
         return when {
             path == "/api/schema" -> Answer(200, schema(asked))
             method == HttpMethod.Post && QUERY_PATH.matches(path) -> query(asked, path)

@@ -177,4 +177,21 @@ class MovedQueueTest : MovedItemsFixture() {
         assertEquals(listOf(FIRST_SPACE, FIRST_SPACE), device.queued().writes.map { it.shownIn })
         assertEquals(listOf(null, null), device.queued().writes.map { it.space })
     }
+
+    @Test fun `of an item moved out of a kept project the change is listed and the deletion is done`() = runTest {
+        server.share()
+        val device = MovedDevice(this)
+        device.connect()
+        device.item(MOVED_TASK, FIRST_SPACE)
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        device.rename(MOVED_TASK, "Mine", space = FIRST_SPACE)
+        device.at(FIRST_SPACE).send(HttpMethod.Delete, "/api/items/$DOOMED_TASK")
+        server.movedOut += listOf(MOVED_TASK, DOOMED_TASK)
+
+        device.reconnect()
+
+        assertTrue(device.queued().writes.isEmpty())
+        assertEquals(listOf("/api/items/$MOVED_TASK"), device.queued().failures.map { it.write?.path })
+    }
 }

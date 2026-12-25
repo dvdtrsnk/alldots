@@ -285,4 +285,20 @@ class MovedPagesTest : MovedItemsFixture() {
 
         assertEquals(1, device.status().refused.count { it.text != null })
     }
+
+    @Test fun `a waiting text of an item moved out of a kept project is listed with its new lines`() = runTest {
+        server.share()
+        val device = MovedDevice(this)
+        device.connect()
+        val opened = device.open(MOVED_NOTE, FIRST_SPACE)
+        device.disconnect()
+        device.type(MOVED_NOTE, TYPED, opened, FIRST_SPACE)
+        server.movedOut += MOVED_NOTE
+
+        device.reconnect()
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(listOf("Mine"), device.status().refused.mapNotNull { it.text?.trim() })
+    }
 }
