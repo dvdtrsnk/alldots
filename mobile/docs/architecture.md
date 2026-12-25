@@ -84,7 +84,7 @@ NoteEditor        -> CoreKit, DesignSystem
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
 MacInbox, MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the sixteen feature modules, NavigatorUI
@@ -183,11 +183,17 @@ iPhone and iPad app; the Mac app differs in this:
   with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- It has no screens of the shared spaces, so nothing of a space may be offered there.
-  CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
+- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project) and
+  the waiting invitations, on top of the sidebar and in the Settings window. The sheet
+  takes a project id alone, and the shared layer finds the tenant; the invitations take
+  none and are answered by their own id. No `MacDestination` names a
+  tenant, so `openSharedProject` of `MacWindowModel` is the one door to a project of
+  another one, for an accepted invitation and a notification, and it shows the sharing
+  sheet. It has no other screen of a shared space, so nothing else of a space may be
+  offered there. CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
   on macOS, and the shared layer then lists no space to the search, the calendar, the
   lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
-  effect or a notification that still names a space opens nothing: its item must never
+  effect or a notification that names an item of a space opens nothing: it must never
   open, or be written, as one of the person's own. What the person's own Inbox and Semp
   tell of a space is still said in words: that a card was saved into one, what an undo
   left there, and how work handed off to one ended, whose links open web pages only.
@@ -542,7 +548,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   A `link_href` of `?page=project-invitations` (`NotificationTarget.ProjectInvitations`), of
   `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
   opens on the iPhone and iPad the profile sheet with the waiting invitations, the page of that shared project, or the
-  list of all projects, each on the Overview tab over whatever sheet was open, and nothing on the Mac.
+  list of all projects, each on the Overview tab over whatever sheet was open; on the Mac `project-invitations` opens
+  the settings page of the invitations, `project` opens the sharing sheet of that project and `projects` the list of
+  projects.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
   the approvals with that request on top (`SempRoute.approval`), over the page an open chat shows, unless the wake guard

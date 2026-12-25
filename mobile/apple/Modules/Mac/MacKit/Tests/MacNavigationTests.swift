@@ -62,4 +62,19 @@ final class MacNavigationTests: XCTestCase {
         XCTAssertNil(released)
         navigator?.open(.habits)
     }
+
+    func testAPageAsksItsWindowForSharingAndForASharedProject() {
+        let shell = RecordingMacNavigator()
+        shell.navigator.showSharing(projectId: "p")
+        shell.navigator.openSharedProject(id: "p", spaceId: "s", name: "Cottage")
+        XCTAssertEqual(
+            shell.calls, [.showSharing(projectId: "p"), .openSharedProject(id: "p", spaceId: "s", name: "Cottage")]
+        )
+    }
+
+    func testTheSettingsPageOfTheInvitationsComesBackFromWhatATabStores() throws {
+        let page = MacDestination.settings(.projectInvitations)
+        let stored = try JSONEncoder().encode(page)
+        XCTAssertEqual(try JSONDecoder().decode(MacDestination.self, from: stored), page)
+    }
 }

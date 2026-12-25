@@ -43,6 +43,7 @@ let workspace = Workspace(
         "Modules/Mac/MacSleep",
         "Modules/Mac/MacRecordings",
         "Modules/Mac/MacSettings",
+        "Modules/Mac/MacSharing",
     ],
     schemes: [
         .scheme(
@@ -103,6 +104,7 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Mac/MacSleep", target: "MacSleepTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacRecordings", target: "MacRecordingsTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacSettings", target: "MacSettingsTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacSharing", target: "MacSharingTests")),
                     .testableTarget(target: .project(path: "Projects/MacApp", target: "\(macApp)Tests")),
                 ],
                 options: .options(language: "en", region: "US")
