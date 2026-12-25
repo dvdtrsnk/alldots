@@ -16,6 +16,8 @@ public final class RecordingMacNavigator: MacNavigating {
         case showSemp(MacSempPlace?, about: [SempTarget])
         case create(MacQuickCreate)
         case endCreate
+        case showSharing(projectId: String)
+        case openSharedProject(id: String, spaceId: String, name: String?)
     }
 
     // MARK: - Properties
@@ -45,4 +47,10 @@ public final class RecordingMacNavigator: MacNavigating {
     public func create(_ what: MacQuickCreate) { calls.append(.create(what)) }
 
     public func endCreate() { calls.append(.endCreate) }
+
+    public func showSharing(projectId: String) { calls.append(.showSharing(projectId: projectId)) }
+
+    public func openSharedProject(id: String, spaceId: String, name: String?) {
+        calls.append(.openSharedProject(id: id, spaceId: spaceId, name: name))
+    }
 }

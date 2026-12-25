@@ -58,6 +58,18 @@ export async function insertSpaceProfileIfAbsent(
   ]);
 }
 
+/** Names the project the space in scope is the space of, in the transaction the project moves in. */
+export async function setSpaceProject(client: PoolClient, projectItemId: string): Promise<void> {
+  requireAffectedRows(
+    await client.query(
+      `UPDATE space_profiles SET project_item_id = $1, updated_at = now()
+        WHERE tenant_id = app_tenant_default() AND project_item_id IS NULL`,
+      [projectItemId],
+    ),
+    "space_profiles project",
+  );
+}
+
 /**
  * Rewrites the profile of the space in scope with the fields of `update` that are present. Reports whether the stored
  * locale changed, judged under the row's lock.

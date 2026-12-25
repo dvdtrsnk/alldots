@@ -188,11 +188,13 @@ final class ItemViewModelTests: XCTestCase {
         viewModel.showProject(.mailSignals)
         viewModel.showProject(.agent)
         viewModel.showProject(.files)
+        viewModel.showProject(.sharing)
         XCTAssertEqual(router.tasks, ["p1"])
         XCTAssertEqual(router.mail, ["p1"])
         XCTAssertEqual(router.linkedMail, ["p1"])
         XCTAssertEqual(router.mailSignals, ["p1"])
         XCTAssertEqual(router.agents, ["p1"])
+        XCTAssertEqual(router.sharings, ["p1"])
         XCTAssertEqual(
             router.collections,
             [.ofItem(databaseKey: "files", relationKey: "projects", itemId: "p1", includeSubprojects: true)]

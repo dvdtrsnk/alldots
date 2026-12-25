@@ -203,6 +203,19 @@ export async function lockSpaceForMembershipChange(client: PoolClient, spaceId: 
 }
 
 /**
+ * Whether the user is an active owner of the space, also of one that is still `provisioning`. The membership does not
+ * change until the caller's transaction ends.
+ */
+export async function lockSpaceOwnership(client: PoolClient, spaceId: string, userId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `SELECT 1 FROM tenant_memberships
+      WHERE tenant_id = $1 AND user_id = $2 AND state = 'active' AND role = 'owner' FOR SHARE`,
+    [spaceId, userId],
+  );
+  return rows.length === 1;
+}
+
+/**
  * The same lock for the deletion of an account, which also covers a space that is still `provisioning`: `false`, with
  * nothing locked, for a space that is being deleted, a personal tenant and an unknown id. Waits for a running seed,
  * whose transaction holds the row `FOR SHARE`.

@@ -106,7 +106,8 @@ export async function createTaskRecurrence(
 
 /**
  * Starts a new series in the item's own inactive row (`item_id` is the primary key) with a new `series_id`;
- * old occurrences keep their `seriesId`. Call holding the row lock; fails without an inactive row.
+ * old occurrences keep their `seriesId`, and the dates the old series skipped are days of the new one. Call holding the
+ * row lock; fails without an inactive row.
  */
 export async function restartTaskRecurrence(
   client: PoolClient,
@@ -116,7 +117,8 @@ export async function restartTaskRecurrence(
   const template = parseTaskRecurrenceTemplate(input.template);
   const result = await client.query<TaskRecurrenceDbRow>(
     `UPDATE task_recurrence
-     SET mode = $2, rule = $3::jsonb, active = true, series_id = gen_random_uuid(), anchor_date = $4::date, template = $5::jsonb
+     SET mode = $2, rule = $3::jsonb, active = true, series_id = gen_random_uuid(), anchor_date = $4::date, template = $5::jsonb,
+         skipped_dates = '{}'
      WHERE item_id = $1 AND NOT active RETURNING ${COLUMNS}`,
     [input.itemId, input.mode, JSON.stringify(rule), input.anchorDate, JSON.stringify(template)],
   );
@@ -289,6 +291,18 @@ export async function addTaskRecurrenceSkippedDates(
     [seriesId, dates],
   );
   requireAffectedRows(result, "task_recurrence series row");
+}
+
+/** The dates the series passes over. Run holding the series row lock. */
+export async function getTaskRecurrenceSkippedDates(
+  client: PoolClient,
+  seriesId: string,
+): Promise<ReadonlySet<string>> {
+  const { rows } = await client.query<{ skipped: string[] }>(
+    "SELECT skipped_dates::text[] AS skipped FROM task_recurrence WHERE series_id = $1::uuid",
+    [seriesId],
+  );
+  return new Set(requireSingleRow(rows, "task_recurrence series row").skipped);
 }
 
 /**

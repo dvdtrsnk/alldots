@@ -467,13 +467,15 @@ internal class QueueReplayer(
         request: ApiRequest,
         response: ApiResponse,
         retried: Boolean,
+        unseen: Set<String> = emptySet(),
     ): Boolean {
         state.answered(response)
         val write = replaying.write
         return when (val outcome = replayOutcome(request, response, retried)) {
             is ReplayOutcome.Done -> {
                 val serverId = write.newId?.let { createdId(request, outcome.answer.body) }
-                store.queue.complete(replaying.account, write, serverId, request.stored(outcome.answer))?.let(publish)
+                val stored = request.stored(outcome.answer)
+                store.queue.complete(replaying.account, write, serverId, stored, unseen)?.let(publish)
                 waiters.complete(write.id, outcome.answer)
                 state.settledOrChanged(write)
                 true
@@ -512,7 +514,10 @@ internal class QueueReplayer(
                 val refusal = ApiResponse.Failure(FailureKind.REJECTED, CONFLICT_STATUS)
                 drop(replaying, FailureKind.REJECTED, refusal) { it.copy(replaced = replaced, values = values) }
             }
-            resent != null -> settle(replaying, resent, replaying.sender.send(resent), retried = true)
+            resent != null -> {
+                val found = comparison?.foundSet().orEmpty()
+                settle(replaying, resent, replaying.sender.send(resent), retried = true, found)
+            }
             compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
         }

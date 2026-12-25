@@ -2178,8 +2178,9 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   (`tasks/taskHostEventState.ts`), and recomputed by `recomputeTaskHostState` in the transaction of the write that
   makes them stale: a `hostEvents` edge change, an Event schedule update (tasks in id order), the Tasks transform on
   `date`. Time passing is not a trigger; readers compare `hiddenUntil` with the clock.
-- The recompute locks the task row only, never the Events (the routes lock task then edge; Event updates lock Event
-  then tasks).
+- The recompute locks the task row and reads the Events without a lock (the routes lock task then edge; Event updates
+  lock Event then tasks). Only the Event an edge change names in the task's trail is held `FOR KEY SHARE`, which no
+  update of the Event waits for.
 - Trashing an Event recomputes its hosted tasks and keeps the edges. Restoring an Event locks every hosted task row
   (id order) and then deletes their `hostedTasks` edges as the Tasks process; the task is not put back.
 - A task is done in an Event through its `completedInEvent` edge: written by the status hook when the task is
@@ -2202,6 +2203,9 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   the TypeScript recurrence owner and writes `missed` through a status-only handover; an existing latest occurrence is
   reserved `NOWAIT`, and so is the series' current task before an occurrence is created (55P03 rolls back the occurrence for
   retry). The series therefore never leaves a task while a member writes own values on it.
+- The advance, the skip and the nightly close pass over the `skipped_dates` of a series, so none of them stores such a
+  day. A skipped date is a day that was cancelled, or one whose stored task is in another tenant after its project was
+  shared. A series started again has none of its predecessor's.
 
 ### Manual order
 

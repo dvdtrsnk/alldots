@@ -79,6 +79,11 @@ extension AppCollectionsRouter: CollectionsRouting {
         leaveSheet()
         context.push(.sempProjectAgent(projectId: projectId, tab: tab, space: space), in: tab)
     }
+
+    func showProjectSharing(projectId: String) {
+        leaveSheet()
+        context.presentSheet(.projectSharing(projectId: projectId, tab: tab), from: tab)
+    }
 }
 
 // MARK: - Private

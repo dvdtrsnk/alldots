@@ -2,6 +2,7 @@ package cz.alldots.app.data
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.SpaceRole
+import cz.alldots.app.domain.AcceptedInvitation
 import cz.alldots.app.domain.CalendarAgendaPage
 import cz.alldots.app.domain.CalendarAgendaRepository
 import cz.alldots.app.domain.CalendarCancellationImpact
@@ -18,6 +19,7 @@ import cz.alldots.app.domain.CalendarRepository
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.CalendarTimeline
 import cz.alldots.app.domain.CalendarWindow
+import cz.alldots.app.domain.CalendarWriteThrough
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.CollectionSchema
 import cz.alldots.app.domain.CreateCalendarItem
@@ -130,16 +132,20 @@ private class ListedSpaces(var listed: RepositoryResult<List<Space>>) : SpacesRe
 
     override suspend fun revokeFeedLink(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
-    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<Boolean>> = unused()
-
-    override suspend fun setWriteThrough(spaceId: String, on: Boolean): RepositoryResult<SpaceOutcome<Boolean>> =
+    override suspend fun writeThrough(spaceId: String): RepositoryResult<SpaceOutcome<CalendarWriteThrough>> =
         unused()
+
+    override suspend fun setWriteThrough(
+        spaceId: String,
+        on: Boolean,
+    ): RepositoryResult<SpaceOutcome<CalendarWriteThrough>> = unused()
 
     override suspend fun leave(spaceId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 
     override suspend fun offers(): RepositoryResult<List<SpaceInvitationOffer>> = unused()
 
-    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
+    override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> =
+        unused()
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> = unused()
 }
@@ -199,7 +205,7 @@ private class ScriptedTenant(
         return RepositoryResult.Content(Unit)
     }
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         log += "$owner done ${entry.id}"
         return RepositoryResult.Content(Unit)
     }
@@ -224,7 +230,11 @@ private class ScriptedTenant(
     override suspend fun putTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
         RepositoryResult.Content(Unit)
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> =
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> =
         RepositoryResult.Content(Unit)
 
     override suspend fun page(from: CalendarDay, cursor: String?): RepositoryResult<CalendarAgendaPage> {

@@ -6,8 +6,13 @@ import { requireAffectedRows } from "../db/pool.js";
 import { startProjectShare } from "../projectTransfer/startProjectShare.js";
 import { handleProjectTransferTask } from "../projectTransfer/transferJob.js";
 import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
-import type { TransferSteps } from "../projectTransfer/transferSteps.js";
-import { completeSpace } from "../projectTransfer/transferSteps.js";
+import {
+  completeSpace,
+  TRANSFER_STEPS,
+  type TransferPlan,
+  type TransferStep,
+  type TransferSteps,
+} from "../projectTransfer/transferSteps.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
 import { createProjectTreeWorld, type ProjectTreeWorld } from "./projectTreeFixtures.js";
 import { createTestTenant } from "./tenantFixtures.js";
@@ -61,6 +66,27 @@ export const STEPS_WITH_WAITING_MOVE: TransferSteps = {
   return: { prepare: [], settle: [] },
 };
 
+/** The registered steps, each with its error handed to `onError` before the job stores the outcome without it. */
+export function observingErrors(onError: (step: string, error: unknown) => void): TransferSteps {
+  const observed = (step: TransferStep): TransferStep => ({
+    name: step.name,
+    run: async (run) => {
+      try {
+        await step.run(run);
+      } catch (error) {
+        onError(step.name, error);
+        throw error;
+      }
+    },
+  });
+  const plan = ({ prepare, move, settle }: TransferPlan): TransferPlan => ({
+    prepare: prepare.map(observed),
+    move: move && observed(move),
+    settle: settle.map(observed),
+  });
+  return { share: plan(TRANSFER_STEPS.share), return: plan(TRANSFER_STEPS.return) };
+}
+
 /** Lets the lease or the pause of a transfer run out, as if the time had passed. */
 export async function letLeaseRunOut(adminPool: Pool, transferId: string): Promise<void> {
   requireAffectedRows(
@@ -102,4 +128,42 @@ export async function transferJobs(adminPool: Pool, transferId: string): Promise
     `project-transfer:${transferId}`,
   ]);
   return rows.map((row) => row.run_at);
+}
+
+/** What only the transaction of a move sends: it is told apart from the job's other transactions by this. */
+export const MOVE_MARK = "set_config('lock_timeout'";
+
+/** Runs the registered steps and rejects with the first error of one, which the job stores without its message. */
+export async function runTransferStrictly(pool: Pool, transferId: string): Promise<void> {
+  const errors: unknown[] = [];
+  await runTransfer(
+    pool,
+    transferId,
+    observingErrors((_step, error) => errors.push(error)),
+  );
+  if (errors.length > 0) throw errors[0];
+}
+
+/** Prepares the space and stops before the move, so the next run of the job begins with it. */
+export async function prepareShare(adminPool: Pool, pool: Pool, owner: ShareOwner, projectId: string) {
+  const transfer = await startShare(pool, owner, projectId);
+  await runTransfer(pool, transfer.id, STEPS_WITH_WAITING_MOVE);
+  await letLeaseRunOut(adminPool, transfer.id);
+  return transfer;
+}
+
+/** The waiting jobs with the tenant of their envelope. */
+export async function queuedJobs(
+  adminPool: Pool,
+): Promise<{ task: string; tenantId: string | null; payload: unknown }[]> {
+  const { rows } = await adminPool.query<{ task: string; tenant_id: string | null; payload: unknown }>(
+    `SELECT task.identifier AS task, job.payload ->> 'tenantId' AS tenant_id, job.payload -> 'payload' AS payload
+       FROM graphile_worker._private_jobs job JOIN graphile_worker._private_tasks task ON task.id = job.task_id
+      ORDER BY job.id`,
+  );
+  return rows.map((row) => ({ task: row.task, tenantId: row.tenant_id, payload: row.payload }));
+}
+
+export async function clearQueue(adminPool: Pool): Promise<void> {
+  await adminPool.query("DELETE FROM graphile_worker._private_jobs");
 }

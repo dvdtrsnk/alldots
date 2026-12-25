@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { getTestPool, resetDatabase } from "../testSupport/testDb.js";
@@ -785,6 +786,38 @@ describe("views", () => {
       expect(patched.config.membership).toBe("manual");
       expect(patched.config.widths).toEqual({ title: 200 });
       expect(patched.databaseId).toBeNull();
+    });
+  });
+
+  describe("a filter that names an item", () => {
+    const names = (id: string) => ({ type: "relation_contains", property: "title", value: id });
+
+    it("is refused for an item that is not there, on create and on patch", async () => {
+      const db = await makeTasksDb();
+      const config = { filter: { type: "and", nodes: [names(agentA), names(randomUUID())] } };
+      const input = { databaseId: db.id, type: "table", name: "Named" };
+      await expect(chokePoint.createView({ ...input, config })).rejects.toBeInstanceOf(ValidationError);
+      const view = await chokePoint.createView({ ...input, config: { filter: names(agentA) } });
+      await expect(chokePoint.patchView({ id: view.id, actor: userActor, config })).rejects.toBeInstanceOf(
+        ValidationError,
+      );
+    });
+
+    it("can still be patched when the item it names is gone", async () => {
+      const db = await makeTasksDb();
+      const gone = await chokePoint.createItem({ databaseId: db.id, properties: {} });
+      const view = await chokePoint.createView({
+        databaseId: db.id,
+        type: "table",
+        name: "Named",
+        config: { filter: names(gone.id) },
+      });
+      const deleted = await pool.query("DELETE FROM items WHERE id = $1", [gone.id]);
+      expect(deleted.rowCount).toBe(1);
+
+      const filter = { type: "and", nodes: [names(gone.id), names(agentA)] };
+      const patched = await chokePoint.patchView({ id: view.id, actor: userActor, config: { filter } });
+      expect(patched.config.filter).toEqual(filter);
     });
   });
 

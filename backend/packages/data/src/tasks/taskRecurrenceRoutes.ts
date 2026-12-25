@@ -5,6 +5,7 @@ import {
   addTaskRecurrenceSkippedDates,
   findSeriesOccurrence,
   getTaskRecurrenceBySeriesId,
+  getTaskRecurrenceSkippedDates,
 } from "./taskRecurrenceStore.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -129,7 +130,7 @@ export function createTaskRecurrenceClearRouteHandler(pool: Pool) {
 
 /**
  * `POST /api/tasks/:id/recurrence/skip`: moves an open occurrence of a series to the rule's next date after it (after
- * the day it was moved to, when later), passing over dates a closed occurrence already holds. No occurrence is
+ * the day it was moved to, when later), passing over dates a closed occurrence holds or the series skips. No occurrence is
  * stored for the skipped date (unlike `wontDo`, which keeps it and stores the next); the series records it, and the
  * rule dates up to the day the occurrence was moved to, as skipped so the projection leaves them out. Locks the task,
  * then the series row. Only an open stored occurrence of an active series is skipped: its current one, or a later one
@@ -167,6 +168,7 @@ export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
         const passed = occurrenceDatesInRange(series.rule, anchorDate, occurrenceDate, after);
         skipped.push(...passed.filter((date) => date > occurrenceDate));
       }
+      const skippedDates = await getTaskRecurrenceSkippedDates(client, seriesId);
       let next: string | null = null;
       for (let step = 0; step <= MAX_CLOSED_AHEAD && next === null; step++) {
         const candidate = firstOccurrenceAfter(series.rule, after, after, after, anchorDate);
@@ -174,8 +176,8 @@ export function createTaskRecurrenceSkipRouteHandler(pool: Pool) {
           throw new ValidationError("The series has no occurrence after this one", { field: "occurrenceDate" });
         }
         const stored = await findSeriesOccurrence(client, databaseId, seriesId, candidate);
-        if (stored === null) next = candidate;
-        else if (stored.status === "notDone") {
+        if (stored === null && !skippedDates.has(candidate)) next = candidate;
+        else if (stored?.status === "notDone") {
           throw new ConflictError("The next occurrence is already stored", { seriesId, occurrenceDate: candidate });
         } else after = candidate;
       }

@@ -94,15 +94,19 @@ class HttpCalendarRepository(
         over: CalendarSchedule?,
     ): RepositoryResult<Unit> = patch(entry, schedule.toProperties(entry.kind), over?.toProperties(entry.kind))
 
-    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit> {
+    override suspend fun setTaskDone(entry: CalendarEntry, done: Boolean, over: String?): RepositoryResult<Unit> {
         val status = if (done) CalendarEntry.STATUS_DONE else CalendarEntry.STATUS_OPEN
-        return patch(entry, buildJsonObject { put("status", JsonPrimitive(status)) })
+        return patch(entry, statusProperties(status), over?.let(::statusProperties))
     }
 
-    override suspend fun skipTask(entry: CalendarEntry): RepositoryResult<Unit> =
-        patch(entry, buildJsonObject { put("status", JsonPrimitive(CalendarEntry.STATUS_WONT_DO)) })
+    override suspend fun skipTask(entry: CalendarEntry, over: String?): RepositoryResult<Unit> =
+        patch(entry, statusProperties(CalendarEntry.STATUS_WONT_DO), over?.let(::statusProperties))
 
-    override suspend fun skipTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun skipTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         val storedTask = stored(task)
         val storedEvent = stored(event)
         return when {
@@ -113,6 +117,7 @@ class HttpCalendarRepository(
                     HttpMethod.Put,
                     "/api/tasks/${storedTask.value.id}/completed-in-event/${storedEvent.value.id}",
                     body = """{"status":"wontDo"}""",
+                    shown = over?.let { ShownValues(over = statusProperties(it)) },
                 ).ignoreBody().alsoChanged()
             else -> RepositoryResult.Failure(FailureKind.INVALID_DATA)
         }
@@ -155,7 +160,11 @@ class HttpCalendarRepository(
         }
     }
 
-    override suspend fun completeTaskInEvent(task: CalendarEntry, event: CalendarEntry): RepositoryResult<Unit> {
+    override suspend fun completeTaskInEvent(
+        task: CalendarEntry,
+        event: CalendarEntry,
+        over: String?,
+    ): RepositoryResult<Unit> {
         val storedTask = stored(task)
         val storedEvent = stored(event)
         return when {
@@ -165,6 +174,7 @@ class HttpCalendarRepository(
                 api.send(
                     HttpMethod.Put,
                     "/api/tasks/${storedTask.value.id}/completed-in-event/${storedEvent.value.id}",
+                    shown = over?.let { ShownValues(over = statusProperties(it)) },
                 ).ignoreBody().alsoChanged()
             else -> RepositoryResult.Failure(FailureKind.INVALID_DATA)
         }
@@ -350,6 +360,8 @@ class HttpCalendarRepository(
 
     private data class StoredRef(val id: String, val version: String)
 }
+
+private fun statusProperties(status: String) = buildJsonObject { put("status", JsonPrimitive(status)) }
 
 private fun RepositoryResult<TimelineResponse>.toTimeline(tenant: Tenant): RepositoryResult<CalendarTimeline> =
     when (this) {
