@@ -46,8 +46,9 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   - What the space keeps per member (pins, order, reminders) becomes the owner's own value there. What it has no place
     for, as the areas of a project, is parked with the owner (`project_transfer_parked_rows`). Rollups and other
     `computed` values are not carried: the space computes them anew. Files and transcriptions are the exception: their
-    `computed` values cross (*Recordings of a shared project* in `domain-calendar-tasks-and-media.md`). A stored day of a series whose current task is on the
-    other side is a skipped date of the series, wherever that is: the series neither shows it nor stores it again.
+    `computed` values cross (*Recordings of a shared project* in `domain-calendar-tasks-and-media.md`). A stored day of a series whose
+    current task is on the other side is a skipped date of the series, wherever that is: the series neither shows it nor
+    stores it again.
   - An item that stays with the owner is updated in place, without a hook too, only where it named what left: the Inbox
     cards of moved items (`settleProposalsOfSharedProject`), the rollups over a moved column, which become empty, and the
     trashed rows of a moved inline database, which go to its hidden one.

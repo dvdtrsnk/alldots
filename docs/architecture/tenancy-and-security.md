@@ -335,7 +335,8 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
   space is no longer `provisioning`. A `preparing` return waits for the account: it is looked at every 5 minutes,
   which counts no attempt and as progress. A share that fails or is cancelled turns its space from `provisioning` to
   `deleting` in the same commit (`abandonProvisioningSpace`) and leaves a space in any other status alone. A return
-  that fails changes neither tenant.
+  that fails changes neither tenant, except that what was written on a page in the space may already be appended to
+  the owner's detached original, which no route reads and a later return does not append again.
 - **After the move** nothing fails: the project has arrived, so a `settling` transfer ends only as `done`, whatever
   its owner's account is. The commit of the move sets `attempts` to 0. From the tenth failed attempt on the pause is
   one hour, and each failure is logged as an error with the transfer's id. As long as there is such a transfer the system
@@ -347,9 +348,9 @@ Inside a project space the project is the root of the tree and is guarded (*The 
 
 **The end of a project space.** Its owner ends the sharing with `startProjectShareEnd`
 (`projectTransfer/startProjectShareEnd.ts`), which writes a transfer with the direction `return` in the space's scope
-and revokes the open invitations. Until that transfer is finished or failed, invitations, acceptances, role changes,
-removals and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of
-the space. Members keep working until the move.
+and revokes the open invitations. While that transfer is `preparing`, invitations, acceptances, role changes, removals
+and a handover are refused with 409 `project_transfer_running`; a handover is refused during any transfer of the space.
+The move makes the space `deleting`, which answers them as a space that does not exist. Members keep working until the move.
 
 - **The move of a return** (`projectTransfer/returnMove.ts`) is one transaction (`moveBetweenOwnTenants`). Everything
   the seed did not make goes back, trashed rows included, and every membership ends with what the removal of a member

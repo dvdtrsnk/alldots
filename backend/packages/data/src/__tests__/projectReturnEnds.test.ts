@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
+import { currentTenantScope, runAsSystem, runInSpace, runInTenant, runMemberlessContentWork } from "@alldots/shared";
 import { hashPassword } from "../auth/passwordHash.js";
 import { createSession, markSessionReauthenticated } from "../auth/sessionsStore.js";
 import { updateUserPasswordHash } from "../auth/usersStore.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
+import { runIdempotent } from "../idempotency/idempotentResponsesStore.js";
+import { confirmProposalWithClient } from "../inbox/proposalConfirm.js";
+import { setMailThreadSpaceLink } from "../mail/mailThreadSpaceLinksStore.js";
 import { deleteOwnAccount } from "../tenancy/deleteAccount.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { deleteSpace } from "../tenancy/spaceDeletion.js";
@@ -19,7 +22,7 @@ import {
   runningAfterCommit,
 } from "../testSupport/lostConnection.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
-import { createFullProject } from "../testSupport/projectMoveFixtures.js";
+import { createFullProject, createTaskCard } from "../testSupport/projectMoveFixtures.js";
 import {
   asEditor,
   endShare,
@@ -236,6 +239,112 @@ describe("a return that cannot run yet or at all", () => {
     await owner.world.restore(projectId);
     expect(await itemRows(owner.tenantId, projectId)).toEqual([{ trashed: false }]);
     expect(await itemRows(owner.tenantId, taskId)).toHaveLength(1);
+  });
+});
+
+describe("what else comes back", () => {
+  async function ownerDatabase(moduleId: string): Promise<string> {
+    const databases = await owner.world.run(() => owner.world.cp.listDatabases());
+    const found = databases.find((database) => database.ownerModuleId === moduleId);
+    if (!found) throw new Error(`The owner has no database of ${moduleId}`);
+    return found.id;
+  }
+
+  async function end(): Promise<void> {
+    await runTransferStrictly(pool, (await endShare(pool, owner, projectId)).id);
+  }
+
+  it("makes the thread's project of a link to the space's project, and keeps no link", async () => {
+    const threadsId = await ownerDatabase("threads");
+    const thread = await owner.world.run(
+      async () => (await owner.world.cp.createItem({ databaseId: threadsId, properties: {} })).id,
+    );
+    const linkId = randomUUID();
+    await runInTenant(owner.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        // A thread row is made by ingest alone, which needs a mailbox.
+        await client.query("INSERT INTO mail_threads (id, item_id) VALUES ($1, $2)", [linkId, thread]);
+        await setMailThreadSpaceLink(client, linkId, { spaceId: shared.spaceId, projectId });
+      }),
+    );
+
+    await end();
+
+    const { rows } = await adminPool.query<{ edges: number; links: number }>(
+      `SELECT (SELECT count(*)::int FROM item_relations
+                WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)) AS edges,
+              (SELECT count(*)::int FROM mail_thread_space_links WHERE tenant_id = $1) AS links`,
+      [owner.tenantId, thread, projectId],
+    );
+    expect(rows).toEqual([{ edges: 1, links: 0 }]);
+  });
+
+  it("answers a repeat of the owner's request in the space from the personal tenant", async () => {
+    await runInSpace(shared.spaceId, { userId: owner.userId, role: "owner" }, () =>
+      withTransaction(pool, (client) =>
+        runIdempotent(
+          client,
+          {
+            tenantScope: currentTenantScope(),
+            userId: owner.userId,
+            key: "once",
+            route: "/test",
+            requestHash: "hash",
+          },
+          () => Promise.resolve({ status: 201, body: { made: true } }),
+        ),
+      ),
+    );
+
+    await end();
+
+    const { rows } = await adminPool.query(
+      "SELECT 1 FROM idempotent_responses WHERE tenant_id = $1 AND user_id = $2 AND key = 'once'",
+      [owner.tenantId, owner.userId],
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  it("goes to the new owner after a handover", async () => {
+    await asSystem(() =>
+      transferSpaceOwnership(pool, {
+        spaceId: shared.spaceId,
+        actorUserId: owner.userId,
+        newOwnerUserId: shared.editor.userId,
+      }),
+    );
+
+    await runTransferStrictly(pool, (await endShare(pool, shared.editor, projectId)).id);
+
+    expect(await itemRows(shared.editor.tenantId, taskId)).toEqual([{ trashed: false }]);
+    expect(await itemRows(owner.tenantId, taskId)).toEqual([]);
+  });
+
+  it("comes back past a card in the trash that names the space", async () => {
+    await end();
+    const cardId = await createTaskCard(pool, owner.world, projectId);
+    const cardsId = await ownerDatabase("processingProposals");
+    await owner.world.run(() =>
+      withTransaction(pool, (client) =>
+        confirmProposalWithClient(client, { processingProposalsDatabaseId: cardsId }, cardId),
+      ),
+    );
+    // The confirmation writes a page into the task it makes, and a page does not move yet.
+    await adminPool.query(
+      "DELETE FROM docs WHERE tenant_id = $1 AND item_id IN (SELECT (r ->> 'itemId')::uuid FROM items c, jsonb_array_elements(c.properties -> 'results') r WHERE c.id = $2)",
+      [owner.tenantId, cardId],
+    );
+    shared = await shareWithEditor(adminPool, pool, owner, projectId, shared.editor);
+    await owner.world.run(() => owner.world.cp.softDeleteItem(cardsId, cardId));
+
+    await end();
+
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([
+      { state: "done" },
+      { state: "done" },
+      { state: "done" },
+      { state: "done" },
+    ]);
   });
 });
 

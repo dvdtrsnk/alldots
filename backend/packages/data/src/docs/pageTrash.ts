@@ -18,7 +18,7 @@ import { getDocByItemId } from "./docsStore.js";
 import { PAGES_MODULE_ID } from "./pagesDatabase.js";
 
 /** Per trashed subpage id, where its `page` block stood. */
-const TRASHED_PAGES_MAP_NAME = "trashedPages";
+export const TRASHED_PAGES_MAP_NAME = "trashedPages";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
