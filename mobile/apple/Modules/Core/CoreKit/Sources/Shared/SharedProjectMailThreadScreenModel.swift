@@ -1,7 +1,8 @@
 import Foundation
 @preconcurrency internal import SharedSDK
 
-/// The Kotlin `ProjectMailThreadViewModel` as a `ProjectMailThreadScreenModel`. Releasing the bridge closes the Kotlin ViewModel.
+/// The Kotlin `ProjectMailThreadViewModel` as a `ProjectMailThreadScreenModel`. Releasing the bridge closes the
+/// Kotlin ViewModel.
 @MainActor
 final class SharedProjectMailThreadScreenModel {
 

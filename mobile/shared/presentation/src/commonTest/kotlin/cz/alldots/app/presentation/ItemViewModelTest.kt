@@ -10,6 +10,8 @@ import cz.alldots.app.domain.ImpactCollection
 import cz.alldots.app.domain.OriginSource
 import cz.alldots.app.domain.PageContent
 import cz.alldots.app.domain.RelatedCollection
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.ProjectMailRef
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.ValueKind
 import cz.alldots.app.domain.ValueOrigin
@@ -539,6 +541,44 @@ class ItemViewModelTest : MainDispatcherTest() {
             assertEquals(listOf<ItemEffect>(ItemEffect.OpenCollection(EVENTS, "events", null, "project")), received)
             vm.close()
         }
+
+    @Test fun `the mail of a project of a space opens as its conversations`() = runTest(dispatcher) {
+        arrange()
+        val threads = eventsDb.copy(id = "db-threads", key = "threads")
+        fake.schemaAnswer = {
+            RepositoryResult.Content(testSchema.copy(databases = testSchema.databases + threads))
+        }
+        fake.itemAnswer = { RepositoryResult.Content(project.copy(tenant = Tenant.Space("space-1"))) }
+        fake.relatedAnswer = {
+            RepositoryResult.Content(
+                listOf(
+                    RelatedCollection("threads", "db-threads", 2, null),
+                    RelatedCollection(
+                        "threads", "db-threads", 1, null, ProjectMailRef("space-2", "p9", "Garden"),
+                    ),
+                ),
+            )
+        }
+        val vm = open()
+        val received = mutableListOf<ItemEffect>()
+        val collector = launch { vm.effects.collect { received += it } }
+        val mail = vm.state.value.related.filter { it.databaseKey == "threads" }
+        assertEquals(listOf(null, "Garden"), mail.map { it.projectMail?.projectName })
+
+        vm.onAction(ItemAction.Navigate.OpenRelated("db-threads"))
+        vm.onAction(ItemAction.Navigate.OpenRelated("db-threads", "p9"))
+        runCurrent()
+        collector.cancel()
+
+        assertEquals(
+            listOf<ItemEffect>(
+                ItemEffect.OpenProjectMail("p1", "space-1"),
+                ItemEffect.OpenProjectMail("p9", "space-2"),
+            ),
+            received,
+        )
+        vm.close()
+    }
 
     @Test fun `a refresh that fails keeps the item`() = runTest(dispatcher) {
         arrange()

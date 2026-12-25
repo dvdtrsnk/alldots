@@ -27,7 +27,10 @@ internal data class ProjectMailRowDto(
 )
 
 @Serializable
-internal data class ProjectMailPageDto(val threads: List<ProjectMailRowDto> = emptyList(), val nextCursor: String? = null)
+internal data class ProjectMailPageDto(
+    val threads: List<ProjectMailRowDto> = emptyList(),
+    val nextCursor: String? = null,
+)
 
 @Serializable
 internal data class ProjectMailMessageDto(
