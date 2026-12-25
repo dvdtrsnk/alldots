@@ -215,10 +215,10 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
   last implementation issue of epic 12. `PUT /api/mail/threads/:threadId/space-project` `{ "spaceId", "projectId", "dryRun"?: true }` adds the conversation, for every owner and editor (`403
   space_read_only`); the dry run answers `{ "preview": { "messages": 0, "attachments": 0, "attachmentBytes": 0, "attachmentsKnown": boolean } }` (`false` while older messages were not read, so there may be more), and a client shows it with the sentence that everybody in the
   project sees all messages, later ones too, before it adds. `DELETE` of it takes `?spaceId=&projectId=` and takes the conversation out.
-  - In the space: `GET /api/mail/threads?projectId=&cursor=` (subprojects included), `GET /api/mail/threads/:id` with `"projects": [uuid]`, `"addedBy": [{ "userId", "displayName" }]`,
+  - In the space: `GET /api/mail/threads?projectId=&cursor=` (subprojects included), `GET /api/mail/threads/:id` (also by the id of the thread's item) with `"projects": [uuid]`, `"addedBy": [{ "userId", "displayName" }]`,
     `"mine": uuid or null` (the reader's own thread), `"canRemove": boolean`; `GET /api/mail/messages/:emailId/content`, whose `contentState` `remote` has `"reason"`: `pending`,
     `mailboxUnavailable`, `reauthorizationRequired`, `messageNotFound`, `providerUnreachable` or `attachmentTooLarge`; the attachments and their `save`; `DELETE
-    /api/mail/threads/:threadId/project?projectId=`. The shapes are those of personal mail without account, folder and flags. Everything else of mail is `404` in a space.
+    /api/mail/threads/:threadId/project?projectId=`. The shapes are those of personal mail without account, folder and flags; a mail result of the search in a space has `"mine": uuid or null`. Everything else of mail is `404` in a space.
   - `POST /api/mail/drafts` (personal) takes `"replyTo": { "spaceId", "emailId" }` and answers a draft in the person's own account; once sent, its conversation is added to the project.
 - **Events of a calendar** (sp-c07c84f7-756b-4e6a-b253-592796a9a1de, sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c). `GET /api/events/:id/bindings` in a space also answers `"canChange": boolean` and `"lock": "organizedByOthers | readOnlyCalendar | guestsInvited" or
   null`; an entry of its timeline has `"calendarLock"` with the same values, `null` when this person may change the event. A refused write is `403 calendar_event_locked` with `details.reason`. `GET
@@ -233,6 +233,58 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
 Tests use a fake server that answers as above. Until the server's issue has landed on `feature/shared-spaces`, a new screen shows its ordinary failure
 there, and nothing of the present app may break: a client reads a field marked with * as absent without failing the whole answer only
 where its issue says so, and that tolerance goes with the last implementation issue of epic 12.
+
+## 10. Where every member sees what
+
+The owner, 2026-12-25: shared objects are shown to every member exactly as unshared ones are to their owner. Every kind of object that can belong to a project (from the relations to Projects, Tasks,
+Events and Files in `backend/packages/data/src/seed/`) stands against every place that shows one. A cell names the issue of epic 12 that makes it the same for every member, or of another epic as 11/05; a
+letter names the decision that excludes it; "–" is a place that shows no such object of an unshared project either. A cell with neither is a gap and belongs into an issue. sp-3e23e46f-de27-4f4e-936f-069c4a51487a walks the table on both apps, sp-c9ee45f8-5b88-407f-92fb-f0ea9846477d with two people.
+
+| Object | Server | Overview | Lists, page of the project | Today, Planned, All | Calendar | Search | Pickers | Details and related lists | Semp | Notifications |
+|---|---|---|---|---|---|---|---|---|---|---|
+| shared project | 11/02 | 08 | 08 | 09 (filter) | 10 (color) | 08 | 07, 09, 10, 11, 12 | 08 | 13/04, 12 | 11/08, 02, 03 |
+| its subproject | 11/02, S | 08 | 08 | 09 (filter) | 10 (color) | 08 | 07, 09, 10, 11, 12 | 08 | 13/04, 12 | – |
+| task, subtask | 11/02 | 08 | 08 | 09 | 10 | 08 | 09 | 09, 08 | 13/04 | 13/02, 10 |
+| repeating task and its days | 11/02 | 08 | 08 | 09 | 10 | 08 | 09 | 09 | 13/04 | 13/02, 10 |
+| habit on a task | 13/02, V | – | 09, V | 09, V | 10, V | – | – | 09, V | 13/04, V | 13/02, V |
+| event, series and its days | 11/05 | 08 | 08 | – | 10 | 08 | 09, 10 | 09, 12 | 13/04 | 10 |
+| event whose calendar decides | 11/11, 11/12 | 08 | 08 | – | 10, 24 | 08 | 24 | 24 | 13/04 | 10 |
+| page, subpage, picture in it | 11/04, H | – | 08 | – | – | 08 | – | 08, 12 | 13/04 | – |
+| file | 11/04 | 08 | 08 | – | – | 08 | 08, 09 | 08 | 13/04 | – |
+| recording, transcript | 11/05 | – | 12 | – | 12 (its event) | 08 | 12 | 12, 08 | 13/04, 12 | 12 |
+| person | 11/02, 11/10 | 08 | 08 | 09 (on a row) | 10 (birthday) | 08 | 24 | 08, 24 | 13/04 | – |
+| company | 11/02, 11/10 | 08 | 08 | – | – | 08 | 24 | 08, 24 | 13/04 | – |
+| collection of the project and its rows | 11/02 | 08 | 08 | – | – | 08 | 08 | 08 | 13/04 | – |
+| mail conversation, its messages and attachments | 13/10, 11/13 | – | 24 | – | – | 24 | – | 24 | 13/04 | N |
+| diary, health records, sleep, Library, Recipes | 13/01, P | P | 08, P | – | P | P | P | 08, P | P | P |
+| instructions and automations of the agent | 11/06 | – | 12 | – | – | – | – | 12 | 12 | – |
+| runs of the agent | 11/06 | – | 12 | – | – | – | – | 12 | 12 | A |
+| approvals, problems and chats of the agent | 11/06, A | – | A | – | – | – | – | A | 12, A | A |
+| who made and changed it | 11/02 | – | – | – | – | – | – | 09, 12 | – | – |
+| views, quick filters | 11/02 | – | 08 | 09 | 10 | – | – | – | – | – |
+| pin, area, order, parent of the root | 13/01, V | 08, V | 08, V | 09, V | – | – | 08, V | 08, V | – | – |
+| reminder, private note, travel time, hiding | V | – | – | 09, V | 10, V | – | – | 09, V | – | 10, V |
+| what was deleted in it | 11/02, T | – | 12 | – | – | – | – | – | – | – |
+
+**The screens.** What a column says of the shared layer is drawn by 14 (overview, lists, page of the project, search), 15 (tasks, details, calendar, habits), 16 (Inbox, mail, Semp, recordings, diary) and 25 (mail, locked
+events and people of a project) on the iPhone and iPad; by 17 (windows, tabs, sidebar, recents), 18 (lists, page, search panel), 19 (tasks, details, calendar, habits), 20 (Inbox, mail, Semp, recordings, diary, notifications) and 26 (as 25)
+on the Mac. The web shows no content of any project, shared or not; it has the invitations and the account page (04). There is no comment, no chat between people and no time entry in the product.
+
+**Offline** every cell holds as for an unshared object (05), and with fifty projects (06). A project that moves or ends keeps its screens (05, 14, 17); a lost one leaves none (05, 14, 17, 24).
+
+| Letter | What it excludes | Decided |
+|---|---|---|
+| P | The diary, health records, sleep, Library and Recipes stay personal; a link to them is under "Only for you" of who made it. | the owner, 2026-12-25 |
+| V | A value each member has for themselves; the object itself is shown to everybody. | the owner, 2026-12-25 |
+| S | A subproject that was shared on its own before its parent keeps its own people. | the owner, 2026-12-25 |
+| T | What was in the trash before the sharing stays in the owner's. | the owner, 2026-12-25 |
+| A | Approvals, problems and chats of the project's agent go to the owner and to who asked. | first version |
+| H | Versions of a page from before the sharing are readable after its end only. | first version |
+| N | New mail starts no agent and sends no notification of the project; whoever has it in their mailbox is notified as today. | first version |
+
+Issues: 02 sp-31848f25-7f5b-47cb-a13b-abd86b416e1f, 03 sp-c904bfba-0245-4bca-9983-30d43b6d50f5, 04 sp-3b69fa16-6f10-4e19-9827-1e825c6e0151, 05 sp-d12a5b12-3d71-4865-86da-c070fb91a9c8, 06 sp-455c33cd-798f-41f0-b976-8f26ac1dcc5f, 07 sp-7c003bbd-02cf-433c-87fa-bb571e921a44, 08 sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, 09 sp-1870f753-d8e7-4272-a5c0-0581564535a7, 10 sp-ab4fa429-ca62-4a42-88a2-80eccc08f0f3, 11 sp-0952377a-1395-47bd-89d1-7ab7a1e20a43, 12 sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99, 14 sp-4fc7a070-7f0a-4c51-bcd0-fdabb6043b7b, 15 sp-cd07c67e-bf38-4b68-b629-f4f673cf8248, 16 sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d,
+17 sp-b145aeb8-7623-4fd6-9c5c-4c51ac273564, 18 sp-5623a37c-a019-42a6-b15f-11c343fdcb29, 19 sp-8e3d9f01-bebd-4378-b350-c6974980f5b7, 20 sp-390f5223-6fda-4579-8d45-54a7fdacbdbe, 24 sp-82e201e5-b328-4b06-bf68-fca4ec89c5d3, 25 sp-01b69e94-1796-4eed-8b73-12f6a153c2ce, 26 sp-84bd84f8-1812-40cb-a373-a219e9327689; 11/02 sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca, 11/04 sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08, 11/05 sp-ed8198a2-9de2-4d91-a787-9ee3930f842a, 11/06 sp-cf3964fa-aba2-405c-9e58-85e55a9a4423, 11/08 sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, 11/10 sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c, 11/11 sp-c07c84f7-756b-4e6a-b253-592796a9a1de, 11/12 sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c, 11/13 sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce;
+13/01 sp-8907ffd7-27f2-487c-b8fd-1b7c8abebf4e, 13/02 sp-43490af8-c2c2-4099-aa81-b1aa860332c8, 13/04 sp-e041f496-0481-4f23-9964-e2b9ced3bb7f, 13/10 sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200.
 
 ## Actor and model
 

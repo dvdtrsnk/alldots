@@ -10,10 +10,10 @@ parent: "sp-076b81db-7ecc-48fe-a6e5-04c085cd023e"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T10:40:35.168Z"
-updatedAt: "2026-12-25T11:51:14.688Z"
+updatedAt: "2026-12-25T12:26:50.293Z"
 closedAt: null
 source: null
-approval: {"specSha256":"8fc4996f7b5b28ec20606748a9f93fc57398f5866ba0f4ca4cbbc09a9af50656","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T11:51:14.688Z"}
+approval: {"specSha256":"aa1d43255f99c691d237915280ecafee99ff797e0b860b1be7b139f787c00cb6","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:26:50.293Z"}
 resolution: null
 ---
 **Blocked by:** sp-31848f25-7f5b-47cb-a13b-abd86b416e1f, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, sp-1870f753-d8e7-4272-a5c0-0581564535a7, sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99, sp-ee0b9151-87b8-4953-a412-f1c069d51c35
@@ -77,7 +77,6 @@ NavigatorUI can neither tell nor replace the entries of a path, so an entry stay
 - `Co/Routing/CollectionsRouting.swift`: `showItem(itemId:databaseKey:spaceId:)` and `showEvent(itemId:spaceId:)`. `CollectionViewModel` and `ItemViewModel` pass the `spaceId` of the effect **as it is**; `AppCollectionsRouter` uses it verbatim, never its own `space`, because `nil` is the person's own item, such as a personal link on the page of a shared project.
 - `ProjectDestination.project(ProjectLine)` in the place of the id: **trap:** `ItemViewModel.showProject` opens a parent or a subproject itself, without an effect, and a shared project can stand under a personal one. It passes `line.spaceId`.
 - `AppCollectionsRouter.showProjectTasks` keeps `space: space` on the destination (step 1.6). The other routes keep the page's space.
-- `CollectionsRouting` gets `showMailThread(threadId: String)`: `ItemViewModel` calls it for `.openMailThread(threadId:)`, and `AppCollectionsRouter` pushes `.mailThread(threadId:, tab:)`. **Trap:** the id of an item of `threads` or `emails` is not the id of its thread, so no other route builds a mail thread from an item.
 - `NavigationContext.showItem(itemId:databaseKey:from:space:)`, `showDetails(kind:id:from:opening:space:)` and `showSharedProject(projectId:spaceId:name:)` of sp-31848f25-7f5b-47cb-a13b-abd86b416e1f are the three ways into an item; sp-4c9ca67a-5566-4825-a3ce-fb0a4e8dd28d calls them from its routers and adds none.
 
 ### 4. The overview
@@ -98,7 +97,7 @@ NavigatorUI can neither tell nor replace the entries of a path, so an entry stay
 
 - Title: `SharedProjectMark` behind it. The page has its title in the bar, which takes no view, so the mark stands in the first line of the page: a row `SharedProjectMark` and `project.shared` as text, `.footnote`, secondary, shown for `header.isShared`; key in the catalog of Collections, en "Shared project", cs "Sdílený projekt"; identifier `project.sharedLine`. A tap opens the sharing sheet through `showProjectSharing`.
 - **"Only for you"**, after the related collections, when `state.personalLinks` is not empty: `ProjectSection(title: "project.personalLinks")`, en "Only for you", cs "Jen pro tebe", open by default, identifier `project.personalLinks`. In it one `ProjectSection` of `level: .two` for each group, closed at first, with the name and `count` as its heading (`ProjectSection` gets a second init that takes a `ProjectHeading`, because its `title` is a catalog key); the name is that of the related collection of the same key, else `databaseName`; keys `project.links.journal` / `.threads` / `.healthRecords` / `.books` / `.movies` / `.recipes` / `.other` take the texts of `sharing.database.*` of sp-31848f25-7f5b-47cb-a13b-abd86b416e1f. Under it a button for each item, which sends `.navigate(.openPersonalLink(itemId:databaseKey:))`; with `count` over the number of items a last line `project.links.more %lld`, en "and %lld more", cs "a dalších %lld". Footer `project.personalLinks.footer`, en "The others do not see these links.", cs "Tyhle vazby ostatní nevidí."
-- `project.linkedMail`, shown for `ownsSpace`, stays.
+- `project.linkedMail`, shown for `ownsSpace`, stays until sp-01b69e94-1796-4eed-8b73-12f6a153c2ce, which opens the project's own mail for every member.
 - A viewer: `space.readOnly` becomes `project.readOnly`, en "You can only read this project", cs "Tenhle projekt můžeš jen číst". `ProjectSettingsSheet` leaves "pinned" and the areas enabled for a project of a shared one, and the parent for `header.isShared`; everything else is disabled as today.
 - `ItemScreen`: `.itemMoveQuestion(state.move, isReady: <no sheet of the screen is shown>)`. After `Moved` the page follows by step 1; the ViewModel closes nothing.
 - `NoteEditor`'s `noteEditor.readOnly` takes the same texts.
@@ -145,7 +144,7 @@ A small proxy under `mobile/build/moved-screens-trial/` (ignored by Git, not com
 - `MovedDestinationTests`, over `RecordingSpaceModels`: the screen asks the new tenant's factory once for a move told twice; while a field holds text it does not, and does so once the text is sent; the text typed meanwhile is sent exactly once; a page under later screens and under a sheet is exchanged and still counts as covered; the tasks of a project are made once, personally; the event's sheet keeps the page it shows and what that page pushed.
 - `LostSpaceNavigationTests`: the alert names the project, and has its other sentence without a name; it is not raised for a project that came back, nor for one that nothing in front shows; the wake guard as today.
 - `SempChatMoveTests`: a run of a project whose sharing ended leaves the chat once it is on top; a move of one item, or one with a `to`, changes nothing.
-- `CollectionsNavigationTests`, `OverviewRoutingTests`: a shared project opens in its tenant from the list, the tree, the overview, a parent and a subproject; a personal link of a shared project opens personally, a thread as mail.
+- `CollectionsNavigationTests`, `OverviewRoutingTests`: a shared project opens in its tenant from the list, the tree, the overview, a parent and a subproject; a personal link of a shared project opens personally.
 - `ItemViewModelTests`, `CollectionViewModelTests`: the `spaceId` reaches the router as the effect has it; both answers of the question are sent once. `SpaceControlsTests`: what a viewer may do with the root and with a subproject of a shared project, and an editor with both; the Semp target of a row names its tenant, `nil` for a personal one.
 - `OverviewRowsTests`: no section of spaces, the mark of a pinned project, the row of projects that did not load.
 - Every new key has a text in English and in Czech. The table of step 9 is in the pull request; VoiceOver reads the name, then "shared project", for a row, a tile and a card.

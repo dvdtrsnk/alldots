@@ -169,8 +169,8 @@ The owner's list "Hotovo je, až" of 2026-12-25, translated. Every point is chec
 - The program epic: "Moving an existing personal project into a space" is no longer out of scope; the owner no longer creates, renames or
   deletes a space, and deleting a space no longer erases content.
 - `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: Today also has the unassigned tasks of shared projects.
-- `issues/decisions/sp-2085b71e-98df-45c0-8a14-7316a3f40064.md`: linking a mail thread to a project of a space and confirming an Inbox
-  card into one stay as built, and the person sees "a project".
+- `issues/decisions/sp-2085b71e-98df-45c0-8a14-7316a3f40064.md`: confirming an Inbox card into a project of a space stays as built, and the
+  person sees "a project". Linking a mail thread is replaced by section 4a.
 - The program is not complete with epic 10. Epics 11, 12 and 13 follow, and its end is the last issue of epic 13.
 
 ## Actor and model
