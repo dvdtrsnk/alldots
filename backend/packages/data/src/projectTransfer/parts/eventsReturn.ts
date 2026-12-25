@@ -9,9 +9,7 @@ import { takeBoundEventPushes, type TakenBoundEventPush } from "../../calendar/s
 import { deleteSyncRecordsOfItems } from "../../calendar/sync/boundEventSyncRecordStore.js";
 import { enqueueCalendarEventPush } from "../../calendar/sync/calendarAccountSyncEnqueue.js";
 import {
-  clearCursorOfTrackedCalendar,
   getAccountOfCalendar,
-  insertReturnedEventRemoteState,
   resolveCalendarSyncIds,
   takeBoundStatesOfSpace,
   type BoundRemoteEvent,
@@ -22,6 +20,10 @@ import {
   isRestoredDayCode,
   recordEventPushIntent,
 } from "../../calendar/sync/eventPushStore.js";
+import {
+  clearCursorOfTrackedCalendar,
+  insertReturnedEventRemoteState,
+} from "../../calendar/sync/returnedRemoteStateStore.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { readSystemSchema, requireDefinition, type SystemSchema } from "../systemSchema.js";
