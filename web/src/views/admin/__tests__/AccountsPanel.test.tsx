@@ -438,13 +438,13 @@ describe("AccountsPanel delete", () => {
   it.each([
     [
       "en",
-      "This account owns a space with other active members, so it cannot be deleted.",
+      "This account shares a project with other active members, so it cannot be deleted.",
       "Delete",
       "Delete permanently",
     ],
-    ["cs", "Tento účet vlastní prostor s dalšími aktivními členy, a proto ho nelze smazat.", "Smazat", "Trvale smazat"],
+    ["cs", "Tento účet sdílí projekt s dalšími aktivními členy, a proto ho nelze smazat.", "Smazat", "Trvale smazat"],
   ] as const)(
-    "explains in %s that an account owning a shared space cannot be deleted, without the raw code",
+    "explains in %s that an account sharing a project cannot be deleted, without the raw code",
     async (locale, explanation, deleteLabel, confirmLabel) => {
       const operations = stubOperations({
         deleteAccount: vi.fn(async () => {
