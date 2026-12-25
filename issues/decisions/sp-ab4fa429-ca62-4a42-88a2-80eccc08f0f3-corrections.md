@@ -6,6 +6,7 @@ Question: How do the merged calendars get the project tree, on which calendar is
 - **Chosen:** the tree is read only when an active space holds a project. Rejected: with every active space, because spaces made by hand keep their color and nothing would use the answer.
 - **Chosen:** with a personal project the calendar of a space made by hand is dropped and the default calendar is used. Rejected: sending it, because the personal tenant does not have that calendar; refusing the form, because the project alone decides the tenant.
 - **Chosen:** `OfferedSpacesLiveSDKTest.kt` runs its Main dispatcher on a real clock, because a batched read waits 20 ms for others. Rejected: no waiting in tests, which would test another path than the app's.
+- **Chosen:** `OfferedSpacesLiveSDKTest.kt` is named among the files shared with sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, with the part each issue changes. Rejected: a dependency between the two, because only one test file overlaps.
 
 ## Exact changes
 
@@ -18,6 +19,8 @@ Question: How do the merged calendars get the project tree, on which calendar is
 - ````` | a personal project | personal | `calendarId`, the default one when it is empty | the project | ````` became ````` | a personal project | personal | `calendarId`; the default one when it is empty or the calendar of a space made by hand | the project | `````
 - ````` two for an agenda page; without a space the requests of today; ````` became ````` two for an agenda page; without a space the requests of today; with only spaces made by hand the project tree is not read; `````
 - ````` test `src/jvmTest/.../SharedCalendarLiveSDKTest.kt` (new) ````` became ````` tests `src/jvmTest/.../SharedCalendarLiveSDKTest.kt` (new), `OfferedSpacesLiveSDKTest.kt` (its Main dispatcher runs on a real clock, because a batched read waits 20 ms) `````
+- ````` Of these only `HomeSDK.kt` and `docs/architecture.md` are touched by ````` became ````` Of these only `HomeSDK.kt`, `OfferedSpacesLiveSDKTest.kt` and `docs/architecture.md` are touched by `````
+- ````` too, in other properties and paragraphs. `D/SearchCalendar.kt` ````` became ````` too, in other properties and paragraphs. In `OfferedSpacesLiveSDKTest.kt` this issue changes the Main dispatcher and what the calendar and its form need, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0 the cases on spaces, places and the batch. `D/SearchCalendar.kt` `````
 
 ## Actor and model
 
