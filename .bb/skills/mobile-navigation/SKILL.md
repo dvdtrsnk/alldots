@@ -151,19 +151,20 @@ that enqueues it. A new destination also needs its `@Serializable` route in
 
 `AppScene` (`mobile/apple/Projects/App/Sources/AppScene.swift`) shows
 `SceneTabs` (`SceneTabs.swift` beside it) while a person is signed in: a
-`TabView(selection:)` with one `Tab(…, value:)` per `AppTab`, and each tab one
-NavigatorUI `ManagedNavigationStack`. The selected tab is `AppScene`'s
-`@State`; the window opens on `.home` unless `init(composition:selectedTab:)`
-names another tab, which the app's tests use. When a tab's root appears, it
+`TabView(selection:)` with one `Tab(value: SceneTab.area(…))` per `AppTab`, and
+in each tab a `TabStack` around one NavigatorUI `ManagedNavigationStack`. The
+selected tab is `AppScene`'s `@State`; the window opens on `.overview` unless
+`init(composition:selectedTab:)` names another tab, which the app's tests use. When a tab's root appears, it
 calls `composition.navigation.register(navigator, for:)` on the scene's
 `NavigationContext`, which wraps the stack's `Navigator` in a
 `NavigatorStackAdapter`, and keeps the adapter already registered for the same
 navigator (the same `navigator.id`): the root registers on every `onAppear`,
 and a new adapter would forget what the stack holds.
 
-- `AppDestination` (`detail(itemId:)`, `about`) lists every pushed or presented
-  screen. `AppScene.destinationView` builds the views and `SceneTabs` provides
-  them in `.onNavigationProvidedView(AppDestination.self) { destination in … }` in
+- `AppDestination` lists every pushed or presented screen; `presentsAsSheet`
+  says which ones are sheets. `AppScene.destinationView` builds the views and
+  `SceneTabs` provides them in
+  `.onNavigationProvidedView(AppDestination.self) { destination in … }` in
   closure form, because a method reference there crashed the Swift 6.2.1
   compiler.
 - `AppHomeRouter.showDetail(itemId:)` calls
