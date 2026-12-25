@@ -83,8 +83,8 @@ internal fun ApiRequest.isConditional(): Boolean = comparedChange() != null &&
 
 /**
  * What the server stored for this acknowledged write of a space, by property key: the values of the [answer] for the
- * keys of an item change or a repetition, the target of a relation as it was sent, the title a page got, and for an item
- * or an occurrence this write created all its properties and the relations sent. A create answered with a later version
+ * keys of an item change or a repetition, the target of a relation as it was sent, none for one whose target was
+ * removed, the title a page got, and for an item or an occurrence this write created all its properties and the relations sent. A create answered with a later version
  * than the first was most often sent before and its answer lost, so the item may hold what others wrote since: it counts
  * as it was sent. Empty for the personal tenant, for a route that is not compared and for an occurrence somebody else had
  * stored (`200`).
@@ -103,11 +103,11 @@ internal fun ApiRequest.storedValues(answer: ApiResponse.Success): Map<String, J
             }
         QueuedRoute.OCCURRENCE ->
             properties?.takeIf { answer.status == CREATED_STATUS }?.let { it + sentRelations() }.orEmpty()
-        QueuedRoute.SET_RELATION -> change
+        QueuedRoute.SET_RELATION, QueuedRoute.REMOVE_RELATION -> change + emptied()
         QueuedRoute.PAGE_TITLE -> stored?.get(TITLE)?.let { mapOf(TITLE to it) } ?: change
         QueuedRoute.PATCH_ITEM, QueuedRoute.SET_TASK_RECURRENCE, QueuedRoute.CLEAR_TASK_RECURRENCE ->
             properties?.let { change.keys.associateWith { key -> it[key] ?: JsonNull } }.orEmpty()
-        QueuedRoute.SET_PERSONAL, QueuedRoute.DELETE_ITEM, QueuedRoute.ADD_RELATION, QueuedRoute.REMOVE_RELATION,
+        QueuedRoute.SET_PERSONAL, QueuedRoute.DELETE_ITEM, QueuedRoute.ADD_RELATION,
         QueuedRoute.VALUE_LINK, QueuedRoute.HOST_EVENT, QueuedRoute.COMPLETE_IN_EVENT, QueuedRoute.PULL_FROM_EVENTS,
         QueuedRoute.TASK_DAY_TIME, QueuedRoute.INVITATION_ANSWER, QueuedRoute.EVENT_ATTENDANCE_ANSWER,
         QueuedRoute.EVENT_INVITEES, QueuedRoute.PERIOD_PAGE, QueuedRoute.SLEEP_NIGHT,

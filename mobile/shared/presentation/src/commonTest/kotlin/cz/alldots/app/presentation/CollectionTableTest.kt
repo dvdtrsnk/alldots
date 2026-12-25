@@ -502,6 +502,27 @@ class CollectionTableTest : MainDispatcherTest() {
         }
     }
 
+    @Test fun `a cell changed on the answer of another cell's change names what the row shows`() = runTest(dispatcher) {
+        val row = projectItem("p1", "Plan", extra = mapOf("note" to FieldValue.Text("Old")))
+        val vm = open(row)
+        // Eva cleared the note meanwhile: the answer holds none, and the row still shows it.
+        val answered = row.values - "note" + ("budget" to FieldValue.Number(1.0))
+        fake.updateAnswer = { RepositoryResult.Content(row.copy(values = answered, version = "v3")) }
+        vm.onAction(CollectionAction.Table.SetNumber(listOf("p1"), "budget", 1.0))
+        runCurrent()
+        vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine"))
+        runCurrent()
+        val note = mapOf("note" to FieldValue.Text("Old"))
+        assertEquals<List<Map<String, FieldValue?>?>>(listOf(null, note), fake.updatedOver)
+
+        vm.onAction(CollectionAction.Refresh)
+        runCurrent()
+        vm.onAction(CollectionAction.Table.SetText(listOf("p1"), "note", "Mine too"))
+        runCurrent()
+        assertNull(fake.updatedOver.last(), "The row was read again")
+        vm.close()
+    }
+
     @Test fun `a cell changed again while its change is being written names what that one wrote`() =
         runTest(dispatcher) {
             fun note(text: String): Map<String, FieldValue?> = mapOf("note" to FieldValue.Text(text))
@@ -509,8 +530,8 @@ class CollectionTableTest : MainDispatcherTest() {
             val cases = listOf(
                 Triple("Eva's", "Mine", note("Mine")),
                 Triple("Eva's", "Old", note("Mine")),
-                Triple("Mine", "Mine", null),
-                Triple("Mine", "Old", null),
+                Triple("Mine", "Mine", note("Mine")),
+                Triple("Mine", "Old", note("Mine")),
             )
             for ((answered, shown, over) in cases) {
                 fake.updatedOver.clear()

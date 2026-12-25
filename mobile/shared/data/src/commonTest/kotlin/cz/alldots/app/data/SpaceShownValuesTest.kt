@@ -118,4 +118,27 @@ class SpaceShownValuesTest : SpaceConflictFixture() {
             assertEquals("written" to "refused", new to nothing, writes[index].name)
         }
     }
+
+    @Test fun `a target picked after a removed one is written unless another member picked one`() = runTest {
+        for (theirs in listOf(null, "p3")) {
+            val test = SpaceShownValuesTest()
+            test.run {
+                val device = Device(this@runTest)
+                device.schema()
+                device.read()
+                device.disconnect()
+                assertIs<RepositoryResult.Content<*>>(
+                    device.table.setRelation(CONFLICT_ITEM, "project", "p2", ShownTarget("p1")),
+                )
+                assertIs<RepositoryResult.Content<*>>(device.table.unlinkEdge(CONFLICT_ITEM, "project", "p2"))
+                assertIs<RepositoryResult.Content<*>>(
+                    device.table.setRelation(CONFLICT_ITEM, "project", "p4", ShownTarget(null)),
+                )
+                theirs?.let(server::pickProject)
+                device.reconnect()
+                assertEquals(theirs ?: "p4", server.project)
+                assertEquals(theirs == null, device.refused().isEmpty())
+            }
+        }
+    }
 }

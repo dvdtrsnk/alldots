@@ -1,13 +1,13 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.EntityRef
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.core.RepeatFrequency
 import cz.alldots.app.core.RepeatRule
 import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
-import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.CollectionItem
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.ItemChange

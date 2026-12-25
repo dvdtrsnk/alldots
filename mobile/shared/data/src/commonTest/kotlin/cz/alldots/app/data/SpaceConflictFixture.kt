@@ -48,6 +48,7 @@ internal const val OCCURRENCE_PATH = "/api/events/series/series-1/occurrences/20
 internal const val TASK_OCCURRENCE_PATH = "/api/tasks/series/series-1/occurrences/2026-11-23"
 internal const val SERIES_PATH = "/api/items/series-1"
 internal const val IN_SPACE = "/api/spaces/$SPACE_A"
+private val PROJECT_EDGES = listOf("p1", "p2", "p3", "p4").map { "$CONFLICT_PATH/relations/project/$it" }
 internal const val CONFLICT_SCHEMA = """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[
     {"databaseId":"db-task","key":"tasks","name":"Tasks","properties":[
       {"id":"p1","key":"name","type":"title","name":"Name","owner":"user","filterable":false,"config":{}},
@@ -203,6 +204,7 @@ internal class SpaceItemServer {
             reads -> refusal(HttpStatusCode.NotFound, "not_found")
             failing(body) -> refusal(HttpStatusCode.ServiceUnavailable, "unavailable")
             role == "viewer" -> refusal(HttpStatusCode.Forbidden, "space_read_only")
+            path in PROJECT_EDGES -> unrelate(path)
             else -> written(method, url, path, if (body.isEmpty()) null else Json.parseToJsonElement(body).jsonObject)
         }
     }
@@ -261,6 +263,12 @@ internal class SpaceItemServer {
     private val conflict get() = refusal(HttpStatusCode.Conflict, "version_conflict")
 
     private fun stale(ifVersion: String?) = ifVersion != null && ifVersion != "$version"
+
+    /** Takes the project the [path] ends with away; another one stays. */
+    private fun unrelate(path: String): Pair<HttpStatusCode, String> {
+        if (path.endsWith("/$project")) project = null
+        return HttpStatusCode.NoContent to ""
+    }
 
     private fun relate(body: JsonObject): Pair<HttpStatusCode, String> {
         val target = body.getValue("targetItemId").jsonPrimitive.contentOrNull

@@ -11,6 +11,14 @@ internal fun QueuedWrite.itemId(ids: Map<String, String>): String? =
     (newId ?: segment(path, ITEM_SEGMENT))?.let { ids[it] ?: it }
 
 /**
+ * The relation this write takes a target from, without one: it is empty then when it holds one at most, as every relation
+ * whose writes are compared. Nothing for another write.
+ */
+internal fun ApiRequest.emptied(): Map<String, JsonElement> =
+    segment(path, RELATION_KEY_SEGMENT)?.takeIf { QueuedRoute.of(method, path) == QueuedRoute.REMOVE_RELATION }
+        ?.let { mapOf(it to JsonNull) }.orEmpty()
+
+/**
  * What the server stored for [key], a property or a [relation], when it acknowledged this write; `null` when the write
  * did not tell.
  */
@@ -67,11 +75,20 @@ internal class OwnWrites(private val queue: QueueState, item: String, space: Str
     private val waiting = queue.writes.filter { it.space == space && it.itemId(queue.ids) == item }
     private val settled = queue.settled.filter { it.write.space == space && it.write.itemId(queue.ids) == item }
 
-    /** The last write that waits and sets [key]; one that creates the item sets every key. */
-    fun waitingFor(key: String): QueuedWrite? = waiting.lastOrNull { it.fills(relation) || it.sent(key) != null }
+    /**
+     * The last write that waits and sets [key]; one that creates the item sets every key. `null` when a removal of the
+     * target it set waits behind it.
+     */
+    fun waitingFor(key: String): QueuedWrite? =
+        waiting.lastOrNull { it.fills(relation) || it.sent(key) != null || it.empties(key) }
+            ?.takeUnless { it.empties(key) }
 
     /** Whether an acknowledged write set [key]. */
-    fun settled(key: String): Boolean = settled.any { it.write.fills(relation) || it.write.sent(key) != null }
+    fun settled(key: String): Boolean =
+        settled.any { it.write.fills(relation) || it.write.sent(key) != null || it.write.empties(key) }
+
+    /** Whether this write removes the target of the relation [key]. */
+    private fun QueuedWrite.empties(key: String): Boolean = relation && key in toRequest().emptied()
 
     /** What the server stored for [key] when it acknowledged the last write numbered above [after] that tells. */
     fun newestStored(key: String, after: Long): JsonElement? =

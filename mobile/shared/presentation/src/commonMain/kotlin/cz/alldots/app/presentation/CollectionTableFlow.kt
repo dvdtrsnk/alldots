@@ -176,7 +176,7 @@ internal class CollectionTableFlow(
 
     /**
      * Writes [change] of [held] and shows what came of it: the item as saved, or for `null` as it was before. The write
-     * names what the person saw ([seen]) when [held] holds something else there.
+     * names what the person saw ([seen]) when [held] holds something else there or was not read since its last write.
      */
     private suspend fun save(
         database: CollectionDatabase,
@@ -185,7 +185,7 @@ internal class CollectionTableFlow(
         seen: Map<String, FieldValue?>,
     ): CollectionItem? {
         val over = change.keys.associateWith { if (it in seen) seen[it] else held.values[it] }
-            .takeIf { seen.any { (key, value) -> value != held.values[key] } }
+            .takeIf { writing.showsAnswer(held) || seen.any { (key, value) -> value != held.values[key] } }
         val answered = answer { writes.update(database, held.id, held.version, change, over) }
         currentCoroutineContext().ensureActive()
         val now = edited.getValue(held.id)
@@ -193,6 +193,7 @@ internal class CollectionTableFlow(
         // over what the row shows.
         val saved = (answered as? Answer.Done)?.value
             ?.let { it.copy(values = held.changedBy(change).values + it.values) }
+        saved?.let(writing::answered)
         val next = saved?.changedBy(now.waiting) ?: held
         swap(now.shown, next)
         now.shown = next

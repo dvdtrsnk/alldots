@@ -108,4 +108,31 @@ class CalendarMovedFromTest : MainDispatcherTest() {
             vm.close()
         }
     }
+
+    @Test fun `a move behind one that was not made names the place before both`() = runTest(dispatcher) {
+        for ((item, scope) in listOf(PLAN to null, STANDUP to CalendarChangeScope.FUTURE_EVENTS)) {
+            for (elsewhere in listOf(false, true)) {
+                serve(item)
+                val vm = loaded()
+                // The first move is refused, and once more after the window was read again.
+                repeat(2) { repository.writeResults += RepositoryResult.Failure(FailureKind.REJECTED) }
+                val gate = CompletableDeferred<Unit>()
+                repository.writeGate = gate
+                for (hour in listOf(15, 17)) {
+                    drag(item.id, hour * 60).forEach { act(vm, it) }
+                    scope?.let { act(vm, CalendarAction.Gesture.ApplyScope(it)) }
+                }
+                if (elsewhere) {
+                    val eva = schedule("20:00", null)
+                    serve(item.copy(timeFrom = eva.timeFrom, timeTo = null, version = "v-eva"))
+                }
+                gate.complete(Unit)
+                runCurrent()
+
+                assertEquals(17 * 60, repository.lastSchedule?.timeFrom?.minutes)
+                assertEquals(item.schedule.takeIf { elsewhere }, repository.lastOver, "${item.id} $elsewhere")
+                vm.close()
+            }
+        }
+    }
 }

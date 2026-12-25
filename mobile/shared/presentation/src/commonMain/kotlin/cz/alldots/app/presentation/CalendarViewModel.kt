@@ -150,7 +150,7 @@ class CalendarViewModel internal constructor(
             val schedule = ScheduleEditing.toDay(entry.schedule, target)
             if (schedule != entry.schedule) {
                 val from = scheduleShown(entry.id)
-                queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
+                queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false, from)) { current, _ ->
                     move(current, schedule, from)
                 }
             }
@@ -186,7 +186,7 @@ class CalendarViewModel internal constructor(
                 // The item as the window shows it now: it may have changed since it was cut.
                 if (entryOf(entry.id) != null) {
                     val from = scheduleShown(entry.id)
-                    queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false)) { current, _ ->
+                    queued(entry.id, null, CalendarPlacing(entry.id, schedule, following = false, from)) { current, _ ->
                         move(current, schedule, from)
                     }
                 } else {

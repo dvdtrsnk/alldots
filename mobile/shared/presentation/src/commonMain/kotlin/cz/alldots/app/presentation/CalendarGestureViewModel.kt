@@ -124,10 +124,11 @@ abstract class CalendarGestureViewModel internal constructor(
         // occurrences it is for, lets go of it.
         val stillHeld = itemId.takeIf { hostId == null && action is CalendarAction.Gesture.EndDrag }
         update { it.copy(drag = it.drag?.copy(committing = true), selectedItemId = stillHeld, askingScope = null) }
-        queued(itemId, hostId, CalendarPlacing(itemId, schedule, following).takeIf { hostId == null }) { item, host ->
+        val placing = CalendarPlacing(itemId, schedule, following, from).takeIf { hostId == null }
+        queued(itemId, hostId, placing) { item, host ->
             when {
                 host != null -> edit.putTaskInEvent(item, host)
-                following -> edit.rescheduleFollowing(item, schedule, from.unlessOf(item)).map { series ->
+                following -> edit.rescheduleFollowing(item, schedule, movedFrom(item, from)).map { series ->
                     writesShown.moved(item, series, schedule.date)
                 }
                 else -> move(item, schedule, from)
@@ -259,10 +260,14 @@ internal suspend fun CalendarGestureViewModel.move(
     schedule: CalendarSchedule,
     from: CalendarSchedule?,
 ): RepositoryResult<Unit> =
-    edit.reschedule(item, schedule, from.unlessOf(item)).then { undo?.rescheduled(item, schedule) }
+    edit.reschedule(item, schedule, movedFrom(item, from)).then { undo?.rescheduled(item, schedule) }
 
-/** This place of [item] when it was read somewhere else since; `null` when it is still there. */
-private fun CalendarSchedule?.unlessOf(item: CalendarEntry): CalendarSchedule? = takeIf { it != item.schedule }
+/**
+ * [from], where [item] was shown when the person moved it, when it was read somewhere else since; `null` when it is still
+ * there. A place it was only shown at, by a move that was not made, stands for the one before that move.
+ */
+private fun CalendarGestureViewModel.movedFrom(item: CalendarEntry, from: CalendarSchedule?): CalendarSchedule? =
+    from?.takeIf { it != item.schedule }?.let { writesShown.before(item.id, it) }?.takeIf { it != item.schedule }
 
 /** The state showing the [days] a move drawn ahead of the server left, which end its drag; itself without them. */
 private fun CalendarState.movedTo(days: List<CalendarDayState>?): CalendarState =
