@@ -7,11 +7,16 @@ import SwiftUI
 public enum AccountScreenFactory {
 
     // MARK: - Screens
+    /// `invitations` is drawn under the identity of the account, and may show nothing.
     public static func profile(
+        invitations: AnyView? = nil,
         makeModel: @escaping @MainActor () -> any ProfileScreenModel,
         router: any AccountRouting
     ) -> some View {
-        ProfileScreen(viewModel: ProfileViewModel(model: makeModel(), router: router))
+        ProfileScreen(
+            viewModel: ProfileViewModel(model: makeModel(), router: router),
+            invitations: invitations
+        )
     }
 
     /// The look of the app on this device, which needs no shared model.

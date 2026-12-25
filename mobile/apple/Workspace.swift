@@ -26,6 +26,7 @@ let workspace = Workspace(
         "Modules/Features/Habits",
         "Modules/Features/Recordings",
         "Modules/Features/Sleep",
+        "Modules/Features/Sharing",
         "Modules/Features/Spaces",
         "Modules/Features/Tasks",
         "Modules/Mac/MacKit",
@@ -42,6 +43,7 @@ let workspace = Workspace(
         "Modules/Mac/MacSleep",
         "Modules/Mac/MacRecordings",
         "Modules/Mac/MacSettings",
+        "Modules/Mac/MacSharing",
     ],
     schemes: [
         .scheme(
@@ -66,6 +68,7 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Features/Habits", target: "HabitsFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Recordings", target: "RecordingsFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Sleep", target: "SleepFeatureTests")),
+                    .testableTarget(target: .project(path: "Modules/Features/Sharing", target: "SharingFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Spaces", target: "SpacesFeatureTests")),
                     .testableTarget(target: .project(path: "Modules/Features/Tasks", target: "TasksFeatureTests")),
                     .testableTarget(target: .project(path: "Projects/App", target: "\(app)Tests")),
@@ -101,6 +104,7 @@ let workspace = Workspace(
                     .testableTarget(target: .project(path: "Modules/Mac/MacSleep", target: "MacSleepTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacRecordings", target: "MacRecordingsTests")),
                     .testableTarget(target: .project(path: "Modules/Mac/MacSettings", target: "MacSettingsTests")),
+                    .testableTarget(target: .project(path: "Modules/Mac/MacSharing", target: "MacSharingTests")),
                     .testableTarget(target: .project(path: "Projects/MacApp", target: "\(macApp)Tests")),
                 ],
                 options: .options(language: "en", region: "US")
