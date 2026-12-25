@@ -51,8 +51,19 @@ struct NoteEditorHeader: View {
             title = state.ownTitle
             if focusTitle { isTitleFocused = true }
         }
-        // A title changed elsewhere does not replace one being typed.
-        .onChange(of: state.ownTitle) { shown, next in if title == shown { title = next } }
+        .onChange(of: state.ownTitle) { shown, next in
+            title = Self.fieldTitle(title, shown: shown, next: next, isTyping: isTitleFocused)
+        }
+    }
+}
+
+// MARK: - Title field
+extension NoteEditorHeader {
+
+    /// What the title field holds once the page's title went from `shown` to `next`: a title being typed stays, and
+    /// everything else gives way to the page's title, a rename that was refused included.
+    static func fieldTitle(_ field: String, shown: String, next: String, isTyping: Bool) -> String {
+        isTyping && field != shown ? field : next
     }
 }
 

@@ -21,6 +21,20 @@ final class NoteOwnTitleTests: XCTestCase {
         }
     }
 
+    func testATitleChangedElsewhereReplacesTheFieldUnlessAnotherOneIsBeingTyped() {
+        let cases: [(field: String, isTyping: Bool, expected: String)] = [
+            ("Beds", false, "Herbs"),
+            ("Beds", true, "Herbs"),
+            ("Raised beds", true, "Raised beds"),
+            // Left in the field by a rename that was refused.
+            ("Raised beds", false, "Herbs")
+        ]
+        for (field, isTyping, expected) in cases {
+            let title = NoteEditorHeader.fieldTitle(field, shown: "Beds", next: "Herbs", isTyping: isTyping)
+            XCTAssertEqual(title, expected, "\(field), typing: \(isTyping)")
+        }
+    }
+
     func testASubpageOfASubpageOpensUnderTheTitleOfTheOneItIsOn() async throws {
         let model = ScriptedNoteEditorScreenModel(
             state: NoteEditorState(
