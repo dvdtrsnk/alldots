@@ -127,6 +127,13 @@ export function spaceReadOnlyError(): ForbiddenError {
   return new ForbiddenError("This space is read-only for the caller", undefined, "space_read_only");
 }
 
+const HEALTH_COPY_SQLSTATE = "SH001";
+
+/** A write of a shared project's copy of a health record, which only follows its original. */
+export function healthRecordLockedError(): ForbiddenError {
+  return new ForbiddenError("A copy of a health record is read-only", undefined, "health_record_locked");
+}
+
 /**
  * Re-reads the acting member's membership right after the tenant is set. A membership that is no longer `active`
  * is the same 404 as an unknown space, and a member of an owner-only request whose role is no longer `owner` is refused
@@ -653,6 +660,8 @@ async function runTransaction<T>(
         releaseError = rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
         logger.error({ err: rollbackErr }, "withTransaction: ROLLBACK failed; discarding the connection");
       }
+      // Raised by the triggers that keep a shared project's copy of a health record read-only.
+      if (err instanceof DatabaseError && err.code === HEALTH_COPY_SQLSTATE) throw healthRecordLockedError();
       throw err;
     } finally {
       if (owner) clearTransactionOwner(owner);

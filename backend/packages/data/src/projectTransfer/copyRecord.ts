@@ -83,7 +83,7 @@ export async function readOriginal(client: PoolClient, id: string): Promise<Orig
   };
 }
 
-async function readOptions(
+export async function readOptions(
   client: PoolClient,
   databaseId: string,
   databaseKey: string,
@@ -125,7 +125,7 @@ async function readCompanies(
 }
 
 /** The present content of the pages, after garbage collection: nothing that was typed and deleted. */
-async function readPages(client: PoolClient, rootId: string): Promise<Original["pages"]> {
+export async function readPages(client: PoolClient, rootId: string): Promise<Original["pages"]> {
   const ids = await listSubpageTree(client, [rootId]);
   const { rows } = await client.query<{ id: string; parent_id: string; title: unknown }>(
     `SELECT id, lower(properties ->> 'parentItemId') AS parent_id, properties -> 'title' AS title
@@ -149,7 +149,7 @@ async function readPages(client: PoolClient, rootId: string): Promise<Original["
 }
 
 /** Whether there is anything a member could read on the notes page or under it. */
-export function hasNotes(original: Original): boolean {
+export function hasNotes(original: Pick<Original, "pages">): boolean {
   if (original.pages.length > 1) return true;
   const state = original.pages[0]?.state;
   if (!state) return false;
@@ -238,7 +238,11 @@ async function createCopy(client: PoolClient, original: Original): Promise<strin
   return item.id;
 }
 
-async function addUsedOptions(client: PoolClient, schema: SystemSchema, options: Original["options"]): Promise<void> {
+export async function addUsedOptions(
+  client: PoolClient,
+  schema: SystemSchema,
+  options: Original["options"],
+): Promise<void> {
   const used: UsedOption[] = options.flatMap((option) => {
     const property = schema.properties.get(`${option.database}.${option.property}`);
     return property ? [{ propertyId: property.id, key: option.key, option: option.option }] : [];

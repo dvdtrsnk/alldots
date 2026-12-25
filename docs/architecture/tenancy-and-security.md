@@ -251,8 +251,9 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
 
 ### Space provisioning
 
-A space holds Projects, Tasks, People, Files, Events, Companies and Transcripts with every relation among them
-and none that reaches Journal or Health records; the System settings database and its one item with a `timezone`
+A space holds Projects, Tasks, People, Files, Events, Companies, Transcripts and Health records (`sensitive`, filled
+by copies alone, see [Health records of a shared project](#health-records-of-a-shared-project)) with every relation
+among them and none that reaches Journal; the System settings database and its one item with a `timezone`
 and no `selfPerson` relation; the Calendars database with its default calendar only (no relation to
 Mailboxes) and its Subscribed events database; the heartbeats of task day rollover, file transcription trigger,
 transcription requeue, next-occurrence refresh and the two drift checks, all attached to the Calendars project;
@@ -260,7 +261,7 @@ the `mcpServers` database, without an owning project and so without agent instru
 `transcripts` on and every other one off. The transcription trigger omits
 `attachmentsRelationPropertyId`, since a space has no Emails. A space never has the "Alldots" project, system
 project guidance, Library, Email, the Inbox pipeline and its default types, the "MCP" project, the Invitations database,
-Recipes, Sleep, Journal or Health records. `seedSystem` chooses between this seed and the personal one by
+Recipes, Sleep or Journal. `seedSystem` chooses between this seed and the personal one by
 `getTenantKind` (`seed/seedSystem.ts`), under the same per-tenant advisory lock and tenant admission rule.
 
 After the seed the settings item of a space has one writer, the owner's `PATCH /api/spaces/:spaceId`. Its `name` and
@@ -525,13 +526,39 @@ tenant to the other once; that of `withinBothTenants`, which keeps a shared proj
 goes back and forth between the personal tenant of the original and the space. No other code outside `pool.ts` sets
 `app.tenant_id`, which `moveBetweenOwnTenants.test.ts` checks in the sources.
 
-Two paths cross from a personal tenant into a space this way, each for one user. The job `syncSharedCopy` runs in the
+Two paths cross from a personal tenant into a space this way for a person or company, each for one user; the copies of
+health records have their own ([Health records of a shared project](#health-records-of-a-shared-project)). The job `syncSharedCopy` runs in the
 tenant of an original, queued in the transaction that writes the original (its page: at most one run per 10 seconds of
 writes), and `POST /api/shared-projects/:projectId/copies` brings a person or company of the session user's own into a
 project (`bringIntoSharedProject`). Both first lock, `FOR SHARE`, the space's tenant row while `active` and the user's
 `active` membership, and go on only as owner or editor (the route answers a viewer `403 space_read_only`, and `404` for a
 project or item that is not the user's), so the end of the sharing and the removal of the member wait for them. A member
 who can write again has their copies of that space queued from their own tenant (`syncSharedCopiesOfMember`).
+
+### Health records of a shared project
+
+A health record linked to a project of a shared project is shown there as a copy that follows the original and that
+nobody edits. Everything of it is in `projectTransfer/sharedHealthRecords/`, the only writer of the copies.
+
+- **What says it is shown.** The `healthRecord` row of `project_transfer_copies` in the person's tenant, with the
+  projects in `shown_project_ids`. The move of the project writes it for the live records linked to a project of the
+  set; later only `POST /api/shared-projects/:projectId/copies` does (owner or editor, with a dry run). A pointer of
+  `personal_space_links` alone shows nothing.
+- **What crosses**, and nothing else: the record's values, its notes page with the live subpages as their present
+  garbage-collected state (links to items that are not in the space lose their address), the files linked to it with
+  their bytes, and its links to tasks of the project. Never another record, another project, or that there is one.
+- **In the space**, `shared_health_records` names each copy and whose it is, `shared_health_record_items` its files and
+  subpages. Triggers refuse every write to them, their pages and relations, and the creation of an item in Health records,
+  with `403 health_record_locked`, unless the module's writer set `alldots.health_copy_writer` for its transaction; an
+  owner or editor may link a record to a task and take it off a project. A copy is written past the domain hooks, so
+  nothing is transcribed and no rule fires.
+- **Following.** `syncSharedCopy` compares the whole and replaces the copy's pages. It goes on while the person is a
+  member, also a viewer, and locks the tenant row, the membership and the record's row first.
+- **Erasure** is in the transaction that ends the showing, past the trash (items, pages, search rows, edges, unreferenced
+  blobs; the bytes by `deleteSharedHealthBytes`): the link removed by either side, the last live project of the space
+  gone, the membership ended, the account erased, the end of the sharing (before the content moves back). An original
+  in the trash erases the copy and keeps the record's row suspended until it is restored.
+- **The export** of a space leaves out the copies of everybody but the person who asks.
 
 In a scope with a member each of these also re-reads the membership (see [Requests in a space](#requests-in-a-space)).
 

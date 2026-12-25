@@ -195,7 +195,32 @@ export const ITEMS_CLASSES: PartClasses = {
     },
     project_transfer_copies: {
       class: "stays",
-      columns: { space_tenant_id: transferTenant, original_id: transferItem, copy_id: transferItem, base: [] },
+      columns: {
+        space_tenant_id: transferTenant,
+        original_id: transferItem,
+        copy_id: transferItem,
+        base: [],
+        shown_project_ids: transferItem,
+      },
+    },
+    // The copies of health records: written by their own module, and erased before a project goes back.
+    shared_health_records: {
+      class: "stays",
+      columns: {
+        item_id: transferItem,
+        user_id: "user",
+        source_item_id: transferItem,
+        removed_project_ids: transferItem,
+      },
+    },
+    shared_health_record_items: {
+      class: "stays",
+      columns: {
+        item_id: transferItem,
+        record_item_id: transferItem,
+        source_item_id: transferItem,
+        source_blob_id: { holds: ["blob"], never: "names a blob of the tenant the record comes from" },
+      },
     },
     project_transfer_parked_rows: {
       class: "stays",
@@ -258,6 +283,7 @@ export const ITEMS_CLASSES: PartClasses = {
     // Run in the personal tenant of an original, which is copied and stays.
     [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "stays",
     [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "none",
+    [CORE_TASK_NAMES.DELETE_SHARED_HEALTH_BYTES]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER]: "none",
     [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "none",
   },
