@@ -33,7 +33,8 @@ final class MailSpaceMappingTests: XCTestCase {
 
     @MainActor
     func testTheSheetsAndTheMadeTaskMap() {
-        let project = SharedSDK.ProjectRef(id: "p1", title: "House", color: nil, parentId: nil, ancestors: ["Home"])
+        let project = SharedSDK.ProjectRef(id: "p1", title: "House", color: nil, parentId: nil, ancestors: ["Home"],
+            spaceId: nil, isShared: false, readOnly: false)
         let state = SharedMailThreadScreenModel.state(
             threadState(
                 .content,
