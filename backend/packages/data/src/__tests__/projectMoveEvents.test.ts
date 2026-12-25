@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import { lockCalendarAccountSync } from "../calendar/sync/calendarAccountSyncGuard.js";
 import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
 import { MERGE_PROPOSAL_SOURCE_TABLE } from "../calendar/eventMergeProposals.js";
 import { writeNotification } from "../notifications/notify.js";
@@ -40,6 +41,15 @@ import { snapshotTenant } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 type Row = Record<string, unknown>;
+
+/** A promise somebody else settles. */
+function signal(): { promise: Promise<void>; resolve: () => void } {
+  let resolve = (): void => {};
+  const promise = new Promise<void>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
 
 const USER = { writerKind: "user" } as const;
 
@@ -160,6 +170,7 @@ describe("the events of a shared project", () => {
       date: "2027-01-05",
       timeFrom: "09:00",
       alertMinutes: 10,
+      travelMinutes: 20,
     });
     event.series = await world.newLinkedItem("events", "project", projectId, {
       name: "Standup",
@@ -255,7 +266,10 @@ describe("the events of a shared project", () => {
     it("has every event again, in the calendar it was in", () => {
       expect([...after.keys()].sort()).toEqual(ids().sort());
       expect(afterCalendars).toEqual(beforeCalendars);
-      expect(after.get(event.local)?.alertMinutes).toBe(before.get(event.local)?.alertMinutes);
+      expect(after.get(event.local)).toMatchObject({
+        alertMinutes: before.get(event.local)?.alertMinutes,
+        travelMinutes: 20,
+      });
       expect(after.get(event.changedDay)?.name).toBe("Standup with tea");
     });
 
@@ -623,5 +637,108 @@ describe("a change of an event that waits for its provider", () => {
     await clearQueue(adminPool);
     await bringBack(owner, projectId);
     expect(await rows("SELECT 1 FROM calendar_event_push_state WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+  });
+});
+
+describe("a timed event that is wall clock in its owner's zone", () => {
+  it("keeps that zone in a space of another one", async () => {
+    const owner = await newShareOwner(adminPool, pool, { timezone: "America/New_York" });
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const event = (properties: Row) =>
+      owner.world.newLinkedItem("events", "project", projectId, { date: "2027-01-07", ...properties });
+    const floating = await event({ name: "Floating", timeFrom: "09:00" });
+    const allDay = await event({ name: "All day" });
+    const zoned = await event({ name: "Zoned", timeFrom: "09:00" });
+    // Only the system writes the zone of an Event.
+    await adminPool.query(`UPDATE items SET properties = properties || '{"timeZone":"Asia/Tokyo"}' WHERE id = $1`, [
+      zoned,
+    ]);
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await adminPool.query(
+      `UPDATE items i SET properties = i.properties || '{"timezone":"Europe/Prague"}'::jsonb
+         FROM databases d
+        WHERE d.tenant_id = i.tenant_id AND d.id = i.database_id AND d.owner_module_id = 'systemSettings'
+          AND i.tenant_id = $1`,
+      [share.spaceTenantId],
+    );
+    await runTransferStrictly(pool, share.id);
+
+    const moved = await itemsOf(share.spaceTenantId, [floating, allDay, zoned]);
+    expect(moved.get(floating)?.timeZone).toBe("America/New_York");
+    expect(moved.get(allDay)?.timeZone).toBeUndefined();
+    expect(moved.get(zoned)?.timeZone).toBe("Asia/Tokyo");
+  });
+});
+
+describe("an event of an account calendar that something is still working on", () => {
+  /** A synced Event in a project of its owner. */
+  async function syncedInProject() {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent("work", remoteEvent("retro", { name: "Retro", date: "2027-01-07" }));
+    const accountId = await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await syncedEventId(adminPool, owner.tenantId, "retro");
+    await owner.world.link("events", "project", eventId, projectId);
+    return { owner, accountId, projectId, eventId };
+  }
+
+  it("waits for a change of its guests", async () => {
+    const { owner, projectId, eventId } = await syncedInProject();
+    const queue = `calendar-attendees:${eventId}`;
+    await adminPool.query("SELECT graphile_worker.add_job('test', '{}'::json, queue_name => $1)", [queue]);
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+
+    await runTransfer(pool, share.id);
+
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "preparing" }]);
+    await clearQueue(adminPool);
+    await letLeaseRunOut(adminPool, share.id);
+    await runTransferStrictly(pool, share.id);
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "done" }]);
+  });
+
+  it("waits for a sync pass of the account", async () => {
+    const { owner, accountId, projectId } = await syncedInProject();
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+
+    // The transfer runs in a system scope, so the guard is held beside it, not around it.
+    const [held, done] = [signal(), signal()];
+    const pass = runInTenant(owner.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        await lockCalendarAccountSync(client, accountId);
+        held.resolve();
+        await done.promise;
+      }),
+    );
+    try {
+      await Promise.race([held.promise, pass]);
+      await runTransfer(pool, share.id);
+    } finally {
+      done.resolve();
+      await pass;
+    }
+
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "preparing" }]);
+    await letLeaseRunOut(adminPool, share.id);
+    await runTransferStrictly(pool, share.id);
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "done" }]);
+  });
+
+  it("becomes the owner's own copy when another member's calendar had become its source", async () => {
+    const { owner, projectId, eventId } = await syncedInProject();
+    const calendar = (await calendarsOf(owner.tenantId, [eventId])).get(eventId);
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+    await adminPool.query("UPDATE space_event_bindings SET role = 'observer' WHERE tenant_id = $1", [
+      share.spaceTenantId,
+    ]);
+
+    await bringBack(owner, projectId);
+
+    expect(await rows("SELECT event_item_id FROM event_remote_state WHERE tenant_id = $1", [owner.tenantId])).toEqual([
+      { event_item_id: eventId },
+    ]);
+    expect((await calendarsOf(owner.tenantId, [eventId])).get(eventId)).toBe(calendar);
   });
 });

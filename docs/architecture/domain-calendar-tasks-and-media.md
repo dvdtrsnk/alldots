@@ -1560,7 +1560,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   waiting for another member's calendar ends with its binding and is not sent. A companion gets its key back, the
   facts and marks go, and a date a mark stood for leaves the series unless the provider excludes it too. Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
-  provider. A state that names no returned Event is dropped and its calendar read in full by the next pass. A meeting
+  provider. A state that names no returned Event is dropped, as is every other state of the space, one of another calendar
+  copy of a returned Event included, and its calendar read in full by the next pass. A meeting
   reached by mail gets its invitations back onto the `people` edges and its `shared_event_mail` row goes. The return
   waits while a bound push is leased, a sync pass of the owner's account runs, a followed state is held for a deletion
   at the provider or a job of a meeting reached by mail or a message to its guests is queued. No move deletes an event
