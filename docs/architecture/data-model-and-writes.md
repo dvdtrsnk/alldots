@@ -22,11 +22,12 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
   private to the package (`items-store-private`).
 - A caller that already holds a transaction calls the `*WithClient` function with its client; the
   `ChokePoint` facade methods open their own `withTransaction`.
-- One operation writes these tables without the choke point: the move of a project between its owner's personal tenant
-  and the project's space (`data/projectTransfer/`). The move of an item is no mutation of it. Rows leave one tenant with
-  `DELETE ... RETURNING` and are inserted in the other with their ids, versions, times and attribution, so no create,
-  update or delete runs, and no hook, heartbeat, history or notification with it. Devices are told with one `reset` per
-  tenant instead of one message per row.
+- Two operations write these tables without the choke point: the purge of a whole tenant (*Account deletion and purge*
+  in [tenancy-and-security.md](tenancy-and-security.md)), and the move of a project between its owner's personal tenant
+  and the project's space (`data/projectTransfer/`), whose parts also write the tables of other modules themselves. The
+  move of an item is no mutation of it. Rows leave one tenant with `DELETE ... RETURNING` and are inserted in the other
+  with their ids, versions, times and attribution, so no create, update or delete runs, and no hook, heartbeat, history
+  or notification with it. Devices are told with one `reset` per tenant instead of one message per row.
   - `transferTables.ts` puts every tenant table, every column that holds an id, JSON included, every unique key that does
     not begin with `tenant_id` and every queue task whose payload names an item into one class. A new one without a class
     fails `projectTransferTables.test.ts`, and stops the move before it writes anything.

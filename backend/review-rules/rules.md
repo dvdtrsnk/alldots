@@ -1,10 +1,10 @@
 - All writes to item/database state go through the generic choke-point API
   (`POST`/`PATCH /api/items`, the relation endpoint, `confirm`/`revise`) — a new
   endpoint or process that mutates rows directly, bypassing it, is a high-severity
-  finding. The one exception is the move of a project between its owner's personal
-  tenant and the project's space (`packages/data/src/projectTransfer/`), which takes
-  whole rows from one tenant to the other
-  (`docs/architecture/data-model-and-writes.md`, *One write path*).
+  finding. The exceptions are the purge of a whole tenant (`tenantPurge`) and the move
+  of a project between its owner's personal tenant and the project's space
+  (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
+  other (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
   place with the seed alongside. A second migration file, a backfill, a data cutover, a
