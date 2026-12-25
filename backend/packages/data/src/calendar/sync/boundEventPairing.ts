@@ -19,7 +19,7 @@ import type { RemoteEvent } from "./adapter.js";
 import { listWaitingDayTrashes, type WaitingDayTrash } from "./boundEventPushStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 
-/** A UID to look up, with the starts its remote series overrides, which pair with the series' occurrence items. */
+/** A UID to look up, with the starts its remote series overrides. */
 export interface UidLookup {
   uid: string;
   recurrenceIds: readonly string[];
@@ -29,8 +29,6 @@ export interface SpaceEventMatch {
   spaceId: string;
   /** The space Event that has the UID: a series master or a single Event. */
   eventId: string;
-  /** The occurrence item of the series that replaces each requested start; a start with no item is absent. */
-  occurrences: ReadonlyMap<string, string>;
   /** The trashed days of the series whose trash waits for its push; none are read without a requested start. */
   trashedDays: ReadonlyMap<string, WaitingDayTrash>;
 }
@@ -38,21 +36,19 @@ export interface SpaceEventMatch {
 const uidRow = z.object({ id: z.uuid(), uid: z.string() });
 const occurrenceRow = z.object({ id: z.uuid(), recurrence_id: z.string() });
 
-/** The live occurrence items of the series that have a `recurrenceId`, by it; `recurrenceIds` limits them to those starts. */
+/** The live occurrence items of the series that have a `recurrenceId`, by it. */
 export async function listSeriesOccurrences(
   client: PoolClient,
   eventsDatabaseId: string,
   seriesId: string,
-  recurrenceIds: readonly string[] | null,
 ): Promise<Map<string, string>> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT DISTINCT ON (properties->>'recurrenceId') id, properties->>'recurrenceId' AS recurrence_id
        FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
         AND properties->>'recurrenceId' IS NOT NULL
-        AND ($4::text[] IS NULL OR properties->>'recurrenceId' = ANY($4::text[]))
       ORDER BY properties->>'recurrenceId', id`,
-    [eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId, recurrenceIds],
+    [eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId],
   );
   return new Map(
     rows.map((raw) => {
@@ -118,13 +114,9 @@ async function readMatches(
   for (const row of ranked.sort((a, b) => a.rank - b.rank)) {
     if (matches.some(({ uid }) => uid === row.uid)) continue;
     const recurrenceIds = lookups.find((lookup) => lookup.uid === row.uid)?.recurrenceIds ?? [];
-    const occurrences =
-      recurrenceIds.length === 0
-        ? new Map<string, string>()
-        : await listSeriesOccurrences(client, events.id, row.id, recurrenceIds);
     const trashedDays =
       recurrenceIds.length === 0 ? new Map<string, WaitingDayTrash>() : await listWaitingDayTrashes(client, row.id);
-    matches.push({ uid: row.uid, rank: row.rank, match: { spaceId, eventId: row.id, occurrences, trashedDays } });
+    matches.push({ uid: row.uid, rank: row.rank, match: { spaceId, eventId: row.id, trashedDays } });
   }
   return matches;
 }

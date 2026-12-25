@@ -208,9 +208,44 @@ export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFiel
   return { ...snapshotOf({ ...event, fields }), awaitsMerge: true };
 }
 
+/**
+ * `mergeBaseSnapshot` of a bound exception, with the fields and the ETag the provider sent beside the base. A pass that
+ * offered the exception from its stored version does not get it from the provider again, so the member's own calendar
+ * gets it from here when the binding ends before a push merged it (`providedVersion`).
+ */
+export function boundMergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFields): Record<string, unknown> {
+  return { ...mergeBaseSnapshot(event, mergeBase), provided: { fields: event.fields, etag: event.etag } };
+}
+
+const providedSchema = z.object({ fields: remoteEventFieldsSchema, etag: z.string().nullable() });
+
+/** What the provider sent of an exception that waits for its merge; `null` for any other state. */
+export function providedVersion({
+  baseSnapshot,
+}: {
+  baseSnapshot: Record<string, unknown>;
+}): Pick<RemoteEvent, "fields" | "etag"> | null {
+  const { success, data } = providedSchema.safeParse(baseSnapshot.provided);
+  return success ? data : null;
+}
+
 /** Whether no push has merged the provider's exception since the state was stored with a `mergeBaseSnapshot`. */
 export function awaitsMerge({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
   return baseSnapshot.awaitsMerge === true;
+}
+
+/**
+ * The snapshot of a provider's exception that the space does not have as the member does: their copy followed the space
+ * series when a pass read it, or the space gave the day up. The state names the member's own tenant and the space series,
+ * and every pass offers it again, until the space has the day, the exception is gone or the binding ended. The mark is no
+ * part of the provider's version.
+ */
+export function heldBackSnapshot(snapshot: Record<string, unknown>): Record<string, unknown> {
+  return { ...snapshot, heldBack: true };
+}
+
+export function isHeldBack({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.heldBack === true;
 }
 
 export function snapshotFields(snapshot: Record<string, unknown>): Record<string, unknown> {
