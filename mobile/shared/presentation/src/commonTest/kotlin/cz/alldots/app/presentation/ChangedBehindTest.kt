@@ -514,4 +514,24 @@ class ChangedBehindTest : MainDispatcherTest() {
         assertEquals<List<Map<String, FieldValue?>?>>(listOf(null), collections.updatedOver)
         vm.close()
     }
+
+    @Test fun `a value set after a relink that could not be read names the one on screen`() = runTest(dispatcher) {
+        var stored = projectItem("p1", "Plan", extra = mapOf("note" to FieldValue.Text("Own")))
+        val vm = page(accessAs(SpaceRole.EDITOR)) { stored }
+        collections.unitAnswer = {
+            stored = projectItem("p1", "Plan", extra = mapOf("note" to FieldValue.Text("Eva's")))
+            RepositoryResult.Content(Unit)
+        }
+        collections.itemAnswer = { failure(FailureKind.UNAVAILABLE) }
+        vm.onAction(ItemAction.Edit.Relink("note"))
+        runCurrent()
+        collections.itemAnswer = { RepositoryResult.Content(stored) }
+        vm.onAction(ItemAction.Edit.SetText("note", "Mine"))
+        runCurrent()
+        assertEquals<List<Map<String, FieldValue?>?>>(
+            listOf(mapOf("note" to FieldValue.Text("Own"))),
+            collections.updatedOver,
+        )
+        vm.close()
+    }
 }

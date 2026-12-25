@@ -8,9 +8,11 @@ import {
 } from "./taskRecurrenceStore.js";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { PERSON_READER } from "../agentGrants/agentDatabaseAccess.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
+import { itemShownTo, versionConflictOf } from "../chokePoint/writeAnswer.js";
 import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
@@ -54,7 +56,7 @@ async function lockTask(
   const task = tasks ? await itemsStore.lockItemById(client, tasks.id, id) : null;
   if (!tasks || !task || task.deletedAt) throw new NotFoundError(`Task ${id} not found`);
   if (ifVersion !== undefined && ifVersion !== task.version) {
-    throw new ConflictError("Task was modified since ifVersion was read", { current: task });
+    throw await versionConflictOf(client, PERSON_READER, "Task was modified since ifVersion was read", task);
   }
   return { databaseId: tasks.id, task };
 }
@@ -99,7 +101,7 @@ export function createTaskRecurrenceSetRouteHandler(pool: Pool) {
       const { databaseId, task } = await lockTask(client, id, ifVersion);
       const propertiesPatch = await applyRecurrenceCommand(client, task, {}, request, { writerKind: "user" }, true);
       const item = await writeSeriesProperties(client, ctx, databaseId, task.id, propertiesPatch);
-      return { status: 200, item };
+      return { status: 200, item: await itemShownTo(client, PERSON_READER, item) };
     });
   };
 }
@@ -116,9 +118,11 @@ export function createTaskRecurrenceClearRouteHandler(pool: Pool) {
     return withTransaction(pool, async (client) => {
       const { databaseId, task } = await lockTask(client, id, ifVersion);
       const propertiesPatch = await applyRecurrenceCommand(client, task, {}, null, { writerKind: "user" }, true);
-      if (Object.keys(propertiesPatch).length === 0) return { status: 200, item: task };
-      const item = await writeSeriesProperties(client, ctx, databaseId, task.id, propertiesPatch);
-      return { status: 200, item };
+      const item =
+        Object.keys(propertiesPatch).length === 0
+          ? task
+          : await writeSeriesProperties(client, ctx, databaseId, task.id, propertiesPatch);
+      return { status: 200, item: await itemShownTo(client, PERSON_READER, item) };
     });
   };
 }

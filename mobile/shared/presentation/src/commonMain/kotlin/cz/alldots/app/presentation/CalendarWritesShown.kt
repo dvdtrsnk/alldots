@@ -58,10 +58,10 @@ internal class CalendarWritesShown {
     private var window: Triple<CalendarWindow, CalendarDay, CalendarDay>? = null
     private var reads = 0
 
-    /** The number of a read of the window that starts now. */
     /** Where an item was before a move that was not made, by the item and the place it was moved to. */
     private val notMade = mutableMapOf<Pair<String, CalendarSchedule?>, CalendarSchedule>()
 
+    /** The number of a read of the window that starts now. */
     fun nextRead(): Int = ++reads
 
     /**

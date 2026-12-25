@@ -147,7 +147,8 @@ Order inside the caller's transaction:
   still get distinct versions.
 - Three more writes take an optional expectation and check it in their own transaction, after the row lock of the item;
   a mismatch writes nothing and is `409 version_conflict` with `details.currentItem`, and an absent field checks
-  nothing. The repetition of a task (`PUT` and `DELETE /api/tasks/:id/recurrence`, body and query) and the title of a
+  nothing. The item in the conflict is projected for whoever wrote (`chokePoint/writeAnswer.ts`), as that of `PATCH
+  /api/items/:id` is. The repetition of a task (`PUT` and `DELETE /api/tasks/:id/recurrence`, body and query) and the title of a
   page (`PATCH /api/items/:id/page/title`) take `ifVersion`. A single relation (`PUT /api/items/:id/relations/:key`)
   takes `expectedTargetItemId`, `null` for none, because an edge does not advance `items.version`; a stored target that
   a read hides (in the trash or of a switched-off app module) counts as none, and the target that is already set is a

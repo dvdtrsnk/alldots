@@ -764,7 +764,7 @@ export async function setRelationWithClient(
     });
     return existing;
   }
-  await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input);
+  await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input, writer);
   if (existing && oldTarget !== null && input.targetItemId !== null) {
     await loadCreatableRelationEdgeContext(
       client,

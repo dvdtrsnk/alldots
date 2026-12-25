@@ -47,7 +47,11 @@ struct ChoiceEditor: View {
         .onChange(of: heldKeys) { settle() }
         .onChange(of: store.state.saving) { settle() }
         .onChange(of: options) { finishNew() }
-        .onChange(of: store.state.choiceFailure) { _, failure in if failure != nil { finishNew(failed: true) } }
+        .onChange(of: store.state.choiceFailure) { _, failure in
+            guard failure != nil else { return }
+            finishNew(failed: true)
+            settle()
+        }
         .onChange(of: query) { current = exactIndex ?? 0 }
         .alert(Text(verbatim: deletionTitle), isPresented: isDeleting, presenting: deleted) { option in
             Button(role: .cancel) {} label: { Text("delete.cancel", bundle: .module) }

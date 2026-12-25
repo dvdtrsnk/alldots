@@ -92,6 +92,12 @@ final class ItemDetailsSessionTests: XCTestCase {
         XCTAssertEqual(failed.actions, [.setDescription("Bring the plans")])
     }
 
+    func testANoteTypedOverAnotherOneNamesTheOneThatWasShown() {
+        let session = session()
+        session.write(note: "New", shown: "Old")
+        XCTAssertEqual(model.actions, [.setDescription("New", shown: "Old")])
+    }
+
     func testANoteHandedOverAfterTheDetailsClosedKeepsTheStoreUntilItIsWritten() async throws {
         var session: ItemDetailsSession? = session()
         weak let store = session?.store

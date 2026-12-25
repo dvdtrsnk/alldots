@@ -3,7 +3,7 @@
 // archived-database and disabled-app-module checks on both sides; also the expected target of a
 // single-valued side. Nothing here writes.
 import type { PoolClient } from "pg";
-import { ConflictError, ForbiddenError, ValidationError } from "../errors.js";
+import { ForbiddenError, ValidationError } from "../errors.js";
 import type { ItemRow, PropertyRow, RelationDefinitionRow } from "../types.js";
 import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
 import * as itemsStore from "./itemsStore.js";
@@ -11,7 +11,8 @@ import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppModuleOpen } from "./databaseGuards.js";
 import { assertValueLinkHandoff, VALUE_LINKS_OWNER_PROCESS } from "./valueLinkWrites.js";
-import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
+import { assertWriterDatabaseAccess, PERSON_READER, readerOfWriter } from "../agentGrants/agentDatabaseAccess.js";
+import { versionConflictOf } from "./writeAnswer.js";
 import type { WriterIdentity } from "./writerKind.js";
 
 /** An edge write touches an item on each side, so both databases must be unarchived. */
@@ -186,9 +187,11 @@ export async function assertExpectedRelationTarget(
   caller: ItemRow,
   storedTargetId: string | null,
   input: SetRelationInput,
+  writer: WriterIdentity,
 ): Promise<void> {
   if (input.expectedTargetItemId === undefined) return;
   const current = await visibleTargetId(client, context.targetDatabaseId, storedTargetId);
   if (current === input.expectedTargetItemId || current === input.targetItemId) return;
-  throw new ConflictError("Relation target is not the expected one", { current: caller });
+  const reader = readerOfWriter(writer) ?? (writer.writerKind === "user" ? PERSON_READER : undefined);
+  throw await versionConflictOf(client, reader, "Relation target is not the expected one", caller);
 }

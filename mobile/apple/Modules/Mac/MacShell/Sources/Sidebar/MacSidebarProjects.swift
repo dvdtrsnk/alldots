@@ -242,7 +242,7 @@ private extension MacProjectRow {
             .onSubmit {
                 isRenaming = false
                 let new = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !new.isEmpty, new != original, new != row.node.title else { return }
+                guard !new.isEmpty, new != row.node.title else { return }
                 shell.projectEdits.rename(row.id, to: new, over: original == row.node.title ? nil : original)
             }
             .padding(10)

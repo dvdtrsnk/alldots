@@ -211,6 +211,8 @@ class ItemViewModel internal constructor(
         if (writeRuns) return
         val failure = ItemWriteFailure(null, kind).takeIf { !waiting.isEmpty }
         waiting.clear()
+        // The person never saw what the source left, so an edit from now on names what is on screen.
+        relinked = null
         update { it.copy(saving = false, writeFailure = failure ?: it.writeFailure) }
     }
 
