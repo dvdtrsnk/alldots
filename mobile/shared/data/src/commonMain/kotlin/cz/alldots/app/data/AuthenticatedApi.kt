@@ -212,7 +212,7 @@ class AuthenticatedApi(
      * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
      * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
      * confirms an Inbox card into a space or takes that back, deletes something with a credential, starts or ends the
-     * sharing of a project, answers an invitation, or decides an approval request whose outcome is then followed. It is
+     * sharing of a project, or decides an approval request whose outcome is then followed. It is
      * never queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]); with
      * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
      * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;

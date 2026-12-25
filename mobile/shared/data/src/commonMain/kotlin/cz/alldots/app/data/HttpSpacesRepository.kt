@@ -25,9 +25,9 @@ import kotlinx.serialization.json.put
  * The spaces of the person, `GET /api/spaces` and the routes below it, and their invitations, `GET
  * /api/space-invitations` and its answers. The three reads are kept on the device ([OfflineRoutes]); [currentMembers]
  * reads the members past what is kept, and leaves that as it is. No write is queued, so without a connection a write
- * fails as unavailable. [accept] and [decline] go out after every waiting change (`goesLast`), so a refused answer makes
- * the kept invitations stale and the next read asks the server. A successful [accept] and [leave] read the list of
- * spaces again before they return, whose failure changes neither result.
+ * fails as unavailable. A refused [accept] or [decline] makes the kept answers stale, so the next read of the
+ * invitations asks the server. A successful [accept] and [leave] read the list of spaces again before they return, whose
+ * failure changes neither result.
  */
 class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository {
 
@@ -147,18 +147,25 @@ class HttpSpacesRepository(private val api: AuthenticatedApi) : SpacesRepository
             .then { dto -> dto.invitations.mapAll { it.toOffer() } }
 
     override suspend fun accept(invitationId: String): RepositoryResult<SpaceOutcome<AcceptedInvitation?>> {
-        val accepted = api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/accept", goesLast = true)
+        val accepted = api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/accept")
             // The server accepted whatever its body says, so one the app cannot read only names no project.
             .spaceOutcome {
                 ignoreBody().map { (decode<SpaceAcceptanceDto>() as? RepositoryResult.Content)?.value?.toAccepted() }
             }
         if (accepted.isDone()) api.spaces.refresh()
+        forgetIfRefused(accepted)
         return accepted
     }
 
     override suspend fun decline(invitationId: String): RepositoryResult<SpaceOutcome<Unit>> =
-        api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/decline", goesLast = true)
+        api.send(HttpMethod.Post, "/api/space-invitations/$invitationId/decline")
             .spaceOutcome { ignoreBody() }
+            .also { forgetIfRefused(it) }
+
+    /** The invitation the server refused to answer may be gone, so what is kept of it is not to be shown again. */
+    private suspend fun forgetIfRefused(answered: RepositoryResult<SpaceOutcome<*>>) {
+        if (answered is RepositoryResult.Content && answered.value is SpaceOutcome.Refused) api.offline?.wrote()
+    }
 }
 
 /** A route of the member's calendar in a space, which a space serves in its own form like any route of its calendar. */
