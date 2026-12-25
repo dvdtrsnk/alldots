@@ -112,7 +112,39 @@ final class UsageAndTrashMappingTests: XCTestCase {
 
     @MainActor
     func testTrashMapsTheRowsTheSelectionAndTheWriteFailure() {
-        let state = SharedTrashScreenModel.state(
+        let state = rowsState()
+        XCTAssertEqual(state.tab, .databases)
+        XCTAssertEqual(state.selected, ["d1"])
+        XCTAssertEqual(
+            state.items,
+            [
+                TrashItemRow(
+                    id: "i1",
+                    title: "Zarovka",
+                    databaseKey: "tasks",
+                    databaseName: "Ukoly",
+                    deletedAt: "d",
+                    daysLeft: 30,
+                    projectName: "Chata"
+                )
+            ]
+        )
+        XCTAssertEqual(
+            state.databases,
+            [
+                TrashDatabaseRow(
+                    id: "d1", name: "Recepty", itemCount: 42, archivedAt: "a", daysLeft: 27, projectName: "Chata"
+                ),
+                TrashDatabaseRow(id: "d2", name: "Napady", itemCount: 0, archivedAt: "b", daysLeft: nil)
+            ]
+        )
+        XCTAssertEqual(state.totalItems, 3)
+        XCTAssertEqual(state.unavailableProjects, ["Loď"])
+    }
+
+    @MainActor
+    private func rowsState() -> CoreKit.TrashState {
+        SharedTrashScreenModel.state(
             trashState(
                 phase: .content,
                 tab: .databases,
@@ -136,37 +168,14 @@ final class UsageAndTrashMappingTests: XCTestCase {
                         daysLeft: KotlinInt(int: 27),
                         projectName: "Chata"
                     ),
-                    SharedSDK.TrashDatabaseRow(id: "d2", name: "Napady", itemCount: 0, archivedAt: "b", daysLeft: nil, projectName: nil)
+                    SharedSDK.TrashDatabaseRow(
+                        id: "d2", name: "Napady", itemCount: 0, archivedAt: "b", daysLeft: nil, projectName: nil
+                    )
                 ],
                 unavailableProjects: ["Loď"],
                 selected: ["d1"]
             )
         )
-        XCTAssertEqual(state.tab, .databases)
-        XCTAssertEqual(state.selected, ["d1"])
-        XCTAssertEqual(
-            state.items,
-            [
-                TrashItemRow(
-                    id: "i1",
-                    title: "Zarovka",
-                    databaseKey: "tasks",
-                    databaseName: "Ukoly",
-                    deletedAt: "d",
-                    daysLeft: 30,
-                    projectName: "Chata"
-                )
-            ]
-        )
-        XCTAssertEqual(
-            state.databases,
-            [
-                TrashDatabaseRow(id: "d1", name: "Recepty", itemCount: 42, archivedAt: "a", daysLeft: 27, projectName: "Chata"),
-                TrashDatabaseRow(id: "d2", name: "Napady", itemCount: 0, archivedAt: "b", daysLeft: nil)
-            ]
-        )
-        XCTAssertEqual(state.totalItems, 3)
-        XCTAssertEqual(state.unavailableProjects, ["Loď"])
     }
 
     @MainActor
