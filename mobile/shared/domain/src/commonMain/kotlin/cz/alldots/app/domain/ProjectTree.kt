@@ -29,7 +29,16 @@ data class ProjectNode(
     val color: String? = null,
     val closed: Boolean = false,
     val system: Boolean = false,
+    val tenant: Tenant = Tenant.Personal,
+    /** The root of a shared project. */
+    val shared: Boolean = false,
+    val readOnly: Boolean = false,
+    /** The color of the person's own area of a shared project, which the server does not know. */
+    val areaColor: String? = null,
 )
+
+/** The tenant the project lives in. */
+val ProjectRef.tenant: Tenant get() = tenantOf(spaceId)
 
 /**
  * The projects as a forest, built from the `parent` relation of each. It is the one place that knows what lies below
@@ -96,7 +105,16 @@ class ProjectTree private constructor(
 
     /** [id] as the reference a task, an event or a picker holds, with its parent and the names above it. */
     fun refOf(id: String): ProjectRef? = nodes[id]?.let { project ->
-        ProjectRef(project.id, project.title, project.color, parents[id], pathOf(id).dropLast(1))
+        ProjectRef(
+            id = project.id,
+            title = project.title,
+            color = project.color,
+            parentId = parents[id],
+            ancestors = pathOf(id).dropLast(1),
+            spaceId = project.tenant.spaceId,
+            isShared = project.shared,
+            readOnly = project.readOnly,
+        )
     }
 
     companion object {
