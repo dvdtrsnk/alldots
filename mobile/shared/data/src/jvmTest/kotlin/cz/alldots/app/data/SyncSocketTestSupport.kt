@@ -31,6 +31,9 @@ import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.webSocket
 import io.ktor.websocket.CloseReason
+import io.ktor.websocket.close
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,14 +42,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import java.net.ServerSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.assertNull
 
 internal const val WAIT_MILLIS = 10_000L
 
@@ -343,7 +342,10 @@ internal abstract class SyncSocketHarness {
         return count
     }
 
-    protected suspend fun connection() = withTimeout(WAIT_MILLIS) { server.connections.receive() }
+    private var lastConnection: DefaultWebSocketServerSession? = null
+
+    protected suspend fun connection() =
+        withTimeout(WAIT_MILLIS) { server.connections.receive() }.also { lastConnection = it }
 
     /** How long a read of a connect waits in the windows of a test. */
     protected open val connectTimeoutMillis: Long = APP_MODULES_READ_TIMEOUT_MILLIS
@@ -376,12 +378,14 @@ internal abstract class SyncSocketHarness {
         return store.answers.answer(accountKey(checkNotNull(storage.load())), key)
     }
 
-    /** The server goes away, [change] happens while it is away, and the window's socket connects again. */
+    /**
+     * The server closes the socket of [connection], [change] happens before the window connects again. The server is
+     * not restarted: a request the client then sends on a connection of the old one gets no answer, and the window
+     * reads everything again as after a time offline.
+     */
     protected suspend fun whileTheSocketIsDown(change: () -> Unit) {
-        server.stop()
-        assertNull(withTimeoutOrNull(QUIET_MILLIS) { server.connections.receive() })
         change()
-        server.start()
+        checkNotNull(lastConnection).close()
         connection()
         everyTopicRaised()
     }
