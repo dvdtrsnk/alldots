@@ -23,6 +23,16 @@ struct ProjectOutline: Equatable {
         /// The person can only read it.
         let readOnly: Bool
         fileprivate(set) var children: [String] = []
+
+        /// Whether the person may rename it, set its status and add a subproject.
+        var canEdit: Bool { !readOnly }
+        /// Where the person can only read, their own place of a shared project, its pin and leaving stay theirs.
+        var canMove: Bool { !readOnly || isShared }
+
+        /// What Semp is given when the row is dragged to it.
+        func sempTarget(named name: String) -> SempTarget {
+            SempTarget(kind: .project, title: name, itemId: id, spaceId: spaceId)
+        }
     }
 
     /// One row of the opened tree.

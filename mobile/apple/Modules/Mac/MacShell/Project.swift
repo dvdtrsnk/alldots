@@ -23,6 +23,7 @@ let project = Project(
             platform: .mac,
             dependencies: [
                 .project(target: "CoreKit", path: "../../Core/CoreKit"),
+                .project(target: "DesignSystem", path: "../../Core/DesignSystem"),
                 .project(target: "MacKit", path: "../MacKit"),
             ]
         ),

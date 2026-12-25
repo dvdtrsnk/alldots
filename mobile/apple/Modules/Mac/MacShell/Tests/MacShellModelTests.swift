@@ -1,3 +1,5 @@
+import AppKit
+import CoreKit
 import MacKit
 @testable import MacShell
 import XCTest
@@ -73,10 +75,59 @@ final class MacShellModelTests: XCTestCase {
         XCTAssertEqual(many.index(at: 100), 2)
     }
 
+    func testTheWindowThatMovedAProjectLastAsksAndTheQuestionOfAnotherIsTakenBackFirst() {
+        let models = ScriptedScreenModelFactory()
+        let projects = ScriptedCollectionScreenModel(state: CollectionState())
+        models.collection = { _ in projects }
+        let shell = MacShellModel(
+            pages: MacPageFactory(models: models, areas: []),
+            preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
+        )
+        let first = MacWindowModel(shell: shell, destination: .inbox)
+        let second = MacWindowModel(shell: shell, destination: .inbox)
+        let dismissed = { projects.actions.filter { $0 == .dismissMove }.count }
+
+        shell.asksMove(in: first)
+        XCTAssertIdentical(shell.movingWindow, first)
+        let before = dismissed()
+        shell.asksMove(in: first)
+        XCTAssertEqual(dismissed(), before)
+        shell.asksMove(in: second)
+        XCTAssertIdentical(shell.movingWindow, second)
+        XCTAssertEqual(dismissed(), before + 1)
+    }
+
     private func shell() -> MacShellModel {
         MacShellModel(
             pages: MacPageFactory(models: ScriptedScreenModelFactory(), areas: []),
             preferences: MacShellPreferences(defaults: defaults), defaults: defaults, signOut: {}
         )
+    }
+}
+
+/// The question about a move to another tenant, in a window that shows the whole app.
+@MainActor
+final class MacMoveQuestionTests: MacShellViewTestCase {
+
+    func testYesAndNoOfTheQuestionSendTheirAction() async throws {
+        let offer = ItemMoveOffer(
+            itemId: "p", title: "Cottage", projectId: "q", projectTitle: "Home", audience: .othersSee, contents: nil
+        )
+        for (isConfirmed, action) in [(true, CollectionAction.confirmMove), (false, .dismissMove)] {
+            let projects = ScriptedCollectionScreenModel(
+                state: CollectionState(phase: .content, move: ItemMoveView(offer: offer))
+            )
+            let model = try await show { $0.collection = { _ in projects } }
+            XCTAssertNil(window.attachedSheet, "No window has moved anything yet")
+            shell?.asksMove(in: model)
+            // The window looks again when what the projects show changes.
+            projects.publish(CollectionState(phase: .content, search: "a", move: ItemMoveView(offer: offer)))
+            try await wait { window.attachedSheet != nil }
+            let buttons = views(in: window.attachedSheet).compactMap { $0 as? NSButton }.filter { $0.action != nil }
+            let pressed = buttons.first { ($0.keyEquivalent == "\u{1b}") != isConfirmed }
+            try XCTUnwrap(pressed).performClick(nil)
+            try await wait { projects.actions.contains(action) }
+            window.contentView = nil
+        }
     }
 }

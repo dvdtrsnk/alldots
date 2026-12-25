@@ -47,6 +47,35 @@ final class MacProjectEditsTests: XCTestCase {
         XCTAssertEqual(unread.actions, [])
     }
 
+    func testEveryEditOfARowOfASharedProjectGoesToTheModelOfItsTenant() async throws {
+        let asked = ItemState(
+            phase: .content, deletion: DeletionView(loading: false, failure: nil, impact: nil, deleting: false)
+        )
+        let edited: [(ItemState, (MacProjectEdits) -> Void, ItemAction)] = [
+            (ready, { $0.rename("p", in: "s", to: "New") }, .edit(.rename("New"))),
+            (ready, { $0.setPinned("p", in: "s", true) }, .edit(.setFlag(propertyKey: "pinned", isOn: true))),
+            (ready, { $0.setStatus("p", in: "s", "done") }, .edit(.setChoices(propertyKey: "status", keys: ["done"]))),
+            (asked, { $0.trash("p", in: "s", title: "Alldots") }, .deletion(.request))
+        ]
+        for (state, change, action) in edited {
+            let models = ScriptedScreenModelFactory()
+            let own = ScriptedItemScreenModel(state: state)
+            let shared = ScriptedItemScreenModel(state: state)
+            models.item = { _, _ in own }
+            models.projectSharing = { _ in
+                ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
+            }
+            models.space = { spaceId in
+                let space = ScriptedSpaceScreenModelFactory(spaceId)
+                space.item = { _, _ in shared }
+                return space
+            }
+            change(MacProjectEdits(models: models) { _, _ in true })
+            try await wait { shared.actions.first == action }
+            XCTAssertEqual(own.actions, [])
+        }
+    }
+
     // MARK: - Closing
     func testClosingAProjectOffersToCloseTheSubprojectsAndTellsWhenThatFails() async throws {
         let offered = ItemState(phase: .content, project: project(offer: 2))

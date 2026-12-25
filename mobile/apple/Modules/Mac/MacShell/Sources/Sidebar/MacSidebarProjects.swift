@@ -168,7 +168,7 @@ private struct MacProjectRow: View {
         }
         .onHover { isHovering = $0 }
         .contextMenu { menu }
-        .sempDraggable(SempTarget(kind: .project, title: name, itemId: row.id, spaceId: row.node.spaceId))
+        .sempDraggable(row.node.sempTarget(named: name))
         .dropDestination(for: MacSempDrag.self) { drags, _ in drop(drags) } isTargeted: { isTargeted = $0 }
         .task(id: isTargeted) { await openUnderDrag() }
         .macPopover(isPresented: $isRenaming, edge: .trailing, width: 260) { renameField }
@@ -201,9 +201,6 @@ private struct MacProjectDisclosure: ViewModifier {
 private extension MacProjectRow {
 
     var destination: MacDestination { .project(id: row.id, spaceId: row.node.spaceId) }
-
-    /// Where the person can only read, their own place of a shared project, its pin and leaving stay theirs.
-    var canMove: Bool { !row.node.readOnly || row.node.isShared }
 
     var name: String {
         row.node.title.isEmpty ? String(localized: "project.untitled", bundle: .module) : row.node.title
@@ -243,7 +240,7 @@ private extension MacProjectRow {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .macHelp(Text("project.more", bundle: .module))
-            if !row.node.readOnly {
+            if row.node.canEdit {
                 Button { addSubproject() } label: { Image(systemName: "plus") }
                     .macHelp(Text("project.newSubproject", bundle: .module))
             }
@@ -282,11 +279,11 @@ private extension MacProjectRow {
         Divider()
         Button { window.showSharing(projectId: row.id) } label: { Text("project.share", bundle: .module) }
             .accessibilityIdentifier(MacShellIdentifiers.projectShare)
-        if !row.node.readOnly {
+        if row.node.canEdit {
             Button { addSubproject() } label: { Text("project.newSubproject", bundle: .module) }
             Button { startRenaming() } label: { Text("project.rename", bundle: .module) }
         }
-        if !row.node.readOnly, let status = shell.projectStatus {
+        if row.node.canEdit, let status = shell.projectStatus {
             Menu {
                 ForEach(status.options, id: \.key) { option in
                     Toggle(isOn: Binding(
@@ -303,7 +300,7 @@ private extension MacProjectRow {
         Button { shell.projectEdits.setPinned(row.id, in: row.node.spaceId, !isPinned) } label: {
             Text(isPinned ? "project.unpin" : "project.pin", bundle: .module)
         }
-        if canMove {
+        if row.node.canMove {
             Divider()
             Button {
                 shell.projects.send(.tree(.openMovePicker(projectId: row.id)))
