@@ -16,7 +16,6 @@ import {
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { listSpaceMembers } from "../tenancy/membershipsStore.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
-import type { PreparedBlob } from "./transferBlobsStore.js";
 import { logger } from "./logger.js";
 import { insertRows, takeRows } from "./movedRows.js";
 import { deleteMailThreadLinks, listMailThreadLinks } from "./personalSpaceLinksStore.js";
@@ -209,7 +208,6 @@ export async function insertKeptMail(
   mail: TakenMail,
   plan: KeptMailPlan,
   blobIds: ReadonlyMap<string, string>,
-  prepared: ReadonlyMap<string, PreparedBlob>,
 ): Promise<void> {
   const threadIds = new Map(foldedThreadIds(plan));
   const moved = mail.threads.filter((thread) => !plan.into.has(thread.id));
@@ -226,13 +224,12 @@ export async function insertKeptMail(
     { thread_id: "coalesce(($2::jsonb ->> x.thread_id::text)::uuid, x.thread_id)" },
     [map],
   );
-  const blobs = new Map([...prepared].map(([oldId, copy]) => [oldId, blobIds.get(oldId) ?? copy.newBlobId]));
   await insertRows(
     client,
     "mail_attachments",
     mail.attachments.filter((attachment) => !plan.folded.has(attachment.messageItemId)).map((a) => a.row),
     { blob_id: "coalesce(($2::jsonb ->> x.blob_id::text)::uuid, x.blob_id)" },
-    [JSON.stringify(Object.fromEntries(blobs))],
+    [JSON.stringify(Object.fromEntries(blobIds))],
   );
   await insertRows(
     client,
