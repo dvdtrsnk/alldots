@@ -2,6 +2,7 @@
 // moves or ends, or the Event is cancelled for everybody. The space side only, in the transaction of one bound change
 // (`boundEventSync.ts`), which holds the member's membership and the Event's `sourceOfTruth` rows.
 import type { PoolClient } from "pg";
+import { seriesItemIds } from "./boundEventOccurrences.js";
 import { lockItemById } from "../../chokePoint/itemsStore.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventFields.js";
@@ -24,7 +25,6 @@ import type { PushedSpaceEvent } from "./boundEventOverwritten.js";
 import { listWaitingBoundEventPushes, recordBoundEventPushCancelled } from "./boundEventPushStore.js";
 import {
   cancelItem,
-  seriesItemIds,
   type BoundChange,
   type BoundChangeOptions,
   type BoundSpaceOutcome,

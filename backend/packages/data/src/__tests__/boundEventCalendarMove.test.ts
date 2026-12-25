@@ -1010,11 +1010,11 @@ describe("what changes while the source member moves the event to another of the
     );
 
     it.each([
-      { what: "both copies have an exception of", others: [exceptionOf("weekly", DAY)] },
-      { what: "only the new copy has an exception of", others: [] },
+      { what: "both copies have an exception of", others: [exceptionOf("weekly", DAY)], notices: 1 },
+      { what: "only the new copy has an exception of", others: [], notices: 0 },
     ])(
       "sends a waiting change of a day $what over a value a sync brought after the new copy got the exception",
-      async ({ others }) => {
+      async ({ others, notices }) => {
         const { world, eventId: seriesId } = await shared(weekly("weekly", {}, WEEKLY), { others });
         const itemId = others.length > 0 ? (await dayItem(seriesId, DAY)).id : await openDay(world, seriesId, DAY);
         for (const event of COPY) world.a.fake.putEvent("other", event);
@@ -1033,7 +1033,7 @@ describe("what changes while the source member moves the event to another of the
 
         expect(await inSpace(itemId)).toEqual({ ...before, ...OURS });
         expect(atProvider(world, `moved-${DAY}`)).toEqual({ ...before, ...OURS });
-        expect(await noticesOf(itemId)).toEqual([]);
+        expect(await noticesOf(itemId)).toHaveLength(notices);
       },
     );
 

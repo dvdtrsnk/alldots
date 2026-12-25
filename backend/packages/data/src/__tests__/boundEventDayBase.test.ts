@@ -275,7 +275,8 @@ describe("what the space gave the day itself", () => {
     await t.move(AT_FOUR);
 
     expect(await t.shown()).toEqual(["16:00 Board"]);
-    expect(await t.told()).toBe(0);
+    // The former source's day had a time of its own, which the new source's copy never had.
+    expect(await t.told()).toBe(isSetBack ? 0 : 1);
   });
 
   it.each([

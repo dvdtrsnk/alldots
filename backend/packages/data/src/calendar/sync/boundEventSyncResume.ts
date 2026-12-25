@@ -100,6 +100,22 @@ export function replacedByRecord({ eventItemId, replaced }: SyncRecord, change: 
   return [{ eventItemId, name, values: replaced }];
 }
 
+/** What the push of the change takes from the item, as a notice of the outcome. */
+export function replacedByPush(
+  { replaces = [] }: BoundChangeOptions,
+  outcome: BoundSpaceOutcome,
+  change: BoundChange,
+): ReplacedNotice[] {
+  if (replaces.length === 0 || outcome.kind !== "applied" || outcome.spaceEventId === null) return [];
+  const name = change.kind === "cancel" ? null : change.event.fields.name;
+  return [{ eventItemId: outcome.spaceEventId, name, values: replaces }];
+}
+
+export function withReplaced(outcome: BoundSpaceOutcome, more: ReplacedNotice[]): BoundSpaceOutcome {
+  if (outcome.kind !== "applied" || more.length === 0) return outcome;
+  return { ...outcome, replaced: [...(outcome.replaced ?? []), ...more] };
+}
+
 /** What a run answers that finds the space as the one before it left it. */
 export async function repeatedOutcome(
   client: PoolClient,
@@ -127,7 +143,9 @@ export async function repeatedOutcome(
 /** The values the outcome has to tell of the item, `null` for none. */
 function replacedOf({ replaced = [] }: Extract<BoundSpaceOutcome, { kind: "applied" }>, eventItemId: string) {
   const values = replaced.filter((notice) => notice.eventItemId === eventItemId).flatMap((notice) => notice.values);
-  return values.length === 0 ? null : values;
+  // A repeated push takes what its earlier run recorded already.
+  const unique = [...new Map(values.map((value) => [JSON.stringify(value), value])).values()];
+  return unique.length === 0 ? null : unique;
 }
 
 /** What the version is compared with to tell what a copy that follows brought; `null` for the source, which settles all. */

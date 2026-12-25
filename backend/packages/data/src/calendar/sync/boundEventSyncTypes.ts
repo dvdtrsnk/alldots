@@ -3,7 +3,7 @@ import type { PoolClient } from "pg";
 import type { DatabaseRow, ItemRow } from "../../types.js";
 import type { SpaceEventBinding } from "../calendarBindingStore.js";
 import type { RemoteEventFields } from "./adapter.js";
-import type { DayBase } from "./boundEventDay.js";
+import type { DayBase, ReplacedValue } from "./boundEventDay.js";
 import type { OverwrittenChange, PushedSpaceEvent, ReplacedNotice } from "./boundEventOverwritten.js";
 import type { BoundBinding, BoundChange } from "./boundEventSync.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
@@ -134,6 +134,8 @@ export interface BoundChangeOptions {
   ownDay?: RemoteEventFields | null;
   /** For an exception that has a state of its own: that of the member's series. */
   ownSeries?: BoundRemoteEvent | null;
+  /** The values of the item that the push of this revision takes, which its member is told. */
+  replaces?: ReplacedValue[];
   /** The change takes a value that waited for its push, which the caller tells the member once the state is stored. */
   takesWaiting?: boolean;
 }

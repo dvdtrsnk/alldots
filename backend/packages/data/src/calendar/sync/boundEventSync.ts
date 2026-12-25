@@ -86,6 +86,8 @@ import {
   recordChange,
   repeatedOutcome,
   replacedByRecord,
+  replacedByPush,
+  withReplaced,
   resumeChange,
   type BoundWriter,
 } from "./boundEventSyncResume.js";
@@ -380,16 +382,6 @@ export async function pendingPushTo(
 ): Promise<UnsentBoundEventPush | null> {
   const pending = source === null ? null : await getUnsentBoundEventPush(client, itemId);
   return pending?.sourceBindingId === source?.id ? pending : null;
-}
-
-export async function seriesItemIds(client: PoolClient, eventsDatabaseId: string, masterId: string): Promise<string[]> {
-  const { rows } = await client.query<{ id: string }>(
-    `SELECT id FROM items
-      WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$3 = $2
-      ORDER BY id`,
-    [eventsDatabaseId, masterId, EVENT_SERIES_ID_PROPERTY_KEY],
-  );
-  return rows.map((row) => row.id);
 }
 
 /** Whether the space gave up the day of the series, which has no live item: the series leaves it out, or it is trashed. */
@@ -864,10 +856,7 @@ async function writeInSpace(
   const next = resumed?.change ?? found;
   const outcome = await applyChange(client, next, writer, options);
   const carried = resumed === null ? [] : replacedByRecord(resumed.record, next);
-  const told =
-    outcome.kind === "applied" && carried.length > 0
-      ? { ...outcome, replaced: [...(outcome.replaced ?? []), ...carried] }
-      : outcome;
+  const told = withReplaced(outcome, [...carried, ...replacedByPush(options, outcome, next)]);
   const recorded = { ...options, state: stateOf(change), open: resumed?.record ?? null };
   await recordChange(client, next, told, writer, recorded);
   // The push has to find the state of the item, which only an earlier run joined the exception to.
@@ -891,6 +880,7 @@ async function applyChange(
   const { row, binding } = live;
   // A push merges against what the state holds, or takes the whole day back, as of any day.
   const isPush = options.mergeOfRevision !== undefined;
+  const { sourceVersionOf } = options;
   if (isSource && change.kind !== "create" && options.settleNamedDay !== undefined && !isPush) {
     const known = row.spaceTenantId === binding.spaceId ? dayBaseOf(row) : null;
     const base = known === null ? null : withGiven(known, options.ownDay ?? null);
@@ -935,7 +925,11 @@ async function applyChange(
     const isOfSeries = isException && row.spaceEventId === binding.masterEventId;
     const trashed = mayWrite && !isPush && !isOfSeries ? await getItemById(client, events.id, row.spaceEventId) : null;
     if (trashed !== null && trashed.deletedAt !== null) {
-      return { ...applied, left: await leftOf(client, change, trashed, isSource) };
+      const found = await leftOf(client, change, trashed, isSource);
+      // A change that waited for its push as the item was trashed is chosen later than a copy's that follows.
+      const waited = { item: trashed, source, privateDetails: binding.privateDetails, sourceVersionOf };
+      const isFirst = !isSource && itemWhenLeftOf(row) === null;
+      return { ...applied, left: isFirst ? await whileWaiting(found, waited) : found };
     }
     return !isSource &&
       isException &&
@@ -950,7 +944,6 @@ async function applyChange(
     const found = await leftOf(client, change, item, false);
     // Only the first leaving notes what waited.
     const known = itemWhenLeftOf(row);
-    const { sourceVersionOf } = options;
     const left =
       known !== null
         ? found

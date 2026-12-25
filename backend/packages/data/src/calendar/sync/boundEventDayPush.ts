@@ -405,12 +405,12 @@ async function restoreInSpace(
     live: { row: state, binding: sourceBindingOf(context) },
     event: { ...version, ...participants, fields: merge.fields },
   } as const;
-  const isLost = merge.notTaken.length > 0 || merge.replaced.length > 0;
   let applied;
   try {
     applied = await applyBoundChangeInSpace(context.pool, change, {
       mergeOfRevision: context.revision,
-      takesWaiting: isLost,
+      replaces: valuesOf(held, merge.replaced),
+      takesWaiting: merge.notTaken.length > 0,
     });
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
@@ -439,8 +439,7 @@ async function restoreInSpace(
       if (!(await storeRestoredDay(client, stored))) return;
       const calendar = calendarOf(plan.ids, endpoint, spaceId);
       const { name } = final.fields;
-      const values = valuesOf(held, final.replaced);
-      if (values.length > 0) await notifyReplaced(client, calendar, [{ eventItemId, name, values }]);
+      await notifyReplaced(client, calendar, applied.kind === "applied" ? (applied.replaced ?? []) : []);
       if (isKept) await notifyOverwritten(client, calendar, eventItemId, name, `restored:${randomUUID()}`);
     }),
   );

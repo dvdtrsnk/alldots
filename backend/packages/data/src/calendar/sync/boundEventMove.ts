@@ -259,7 +259,7 @@ async function carryOverMove(
   const open = await openRecordsOf(client, userId, read);
   // One that the pass has not offered yet is none: it is offered after the move, as a new exception.
   const stored = read.filter((state) => !isUnoffered(state) || open.has(state.nonce));
-  for (const state of stored) {
+  for (const state of stored.filter((each) => each.calendarItemId === successor.calendarItemId)) {
     const record = open.get(state.nonce);
     if (record?.replaced == null) continue;
     replaced.push({ eventItemId: record.eventItemId, name: lastFieldsOf(state).name, values: record.replaced });
@@ -783,8 +783,11 @@ async function carryFields(
     patch = spacePatch({ row, binding: move.binding }, { ...version, fields: carried }, item.properties);
   }
   Object.assign(patch, marks);
-  if (!(await writeUnlessRefused(move, item, patch, stored, base))) return;
-  if (isTold) move.overwritten.push(overwrittenIn(state, item, merge === null ? provided.name : merge.fields.name));
+  const taken = await writeUnlessRefused(move, item, patch, stored, base);
+  if (taken === null) return;
+  // The notice of the values the write replaced tells of them; the other one is for what the space keeps.
+  if (isTold && (merge === null || taken.length === 0))
+    move.overwritten.push(overwrittenIn(state, item, merge === null ? provided.name : merge.fields.name));
 }
 
 /**
@@ -931,7 +934,7 @@ function replacedOfItem({ replaced }: Pick<Move, "replaced">, eventItemId: strin
 }
 
 /**
- * Writes what the move brings to one item. `false` when it is left to the merge of the item's next push, compared with
+ * Writes what the move brings to one item and answers what that replaced in it. `null` when it is left to the merge of the item's next push, compared with
  * `base`, as an Event rule refuses it: the item keeps its values. `state` is the version as it was read, which
  * `leaveVersionToMerge` has to find again.
  */
@@ -941,17 +944,23 @@ async function writeUnlessRefused(
   patch: Record<string, unknown>,
   state: BoundRemoteEvent,
   base: RemoteEventFields,
-): Promise<boolean> {
+): Promise<ReplacedNotice[] | null> {
   const { client, events, binding, unwritten, left, stored } = move;
-  if (left.has(state.remoteId)) return false;
+  if (left.has(state.remoteId)) return null;
   const seriesId = item.properties[EVENT_SERIES_ID_PROPERTY_KEY];
   const series = typeof seriesId === "string" ? await getItemById(client, events.id, seriesId) : null;
   const brought = dayBaseOf(state)?.brought ?? null;
-  const taken = await replacedIn(client, { item, patch, series: series?.properties ?? null, madeOn: base, brought });
+  const { replaced = [] } = await replacedIn(client, {
+    item,
+    patch,
+    series: series?.properties ?? null,
+    madeOn: base,
+    brought,
+  });
   try {
     await withSavepoint(client, () => writeBoundItem(client, events.id, item.id, patch, binding.userId));
-    move.replaced.push(...(taken.replaced ?? []));
-    return true;
+    move.replaced.push(...replaced);
+    return replaced;
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
     logger.warn(
@@ -959,7 +968,7 @@ async function writeUnlessRefused(
       "Calendar sync skipped what a move between a member's calendars changed: an Event rule refused it",
     );
     unwritten.push({ ...leftVersion(state, base, true), read: stored.get(state.remoteId) ?? state });
-    return false;
+    return null;
   }
 }
 
