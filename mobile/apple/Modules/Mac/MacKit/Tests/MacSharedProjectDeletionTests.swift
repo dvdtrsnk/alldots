@@ -89,6 +89,14 @@ final class MacSharedProjectDeletionTests: XCTestCase {
         XCTAssertEqual(model.actions, [])
     }
 
+    func testAProjectThatChangedDuringTheQuestionIsReadAndAskedAboutAnew() async {
+        let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .shared))
+        onQuestion = { model.publish(ProjectSharingState(phase: .none)) }
+        let outcome = await deletion(model)("p", title: "Alldots", over: nil)
+        XCTAssertEqual(outcome, .ordinary)
+        XCTAssertEqual(model.actions, [])
+    }
+
     private func deletion(
         _ model: ScriptedProjectSharingScreenModel, patience: Duration = .seconds(5)
     ) -> MacSharedProjectDeletion {

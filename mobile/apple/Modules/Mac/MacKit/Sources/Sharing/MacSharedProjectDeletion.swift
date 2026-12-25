@@ -50,6 +50,10 @@ public struct MacSharedProjectDeletion {
             let question: MacAlert = isOwner ? .deletingSharedProject(named: title) : .leavingSharedProject
             guard await present(question, window), !Task.isCancelled,
                   session == MacPageWork.shared.endedSessions else { return .handled }
+            // The model ignores what no longer fits, which would read as done: it is read and asked about anew.
+            guard model.state.phase == .shared, model.state.role == read.role else {
+                return await self(projectId, title: title, over: window)
+            }
             return await send(isOwner ? .end(trash: true) : .leave, to: model, over: window)
         }
     }

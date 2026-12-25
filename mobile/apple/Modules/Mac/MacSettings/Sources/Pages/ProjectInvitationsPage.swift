@@ -25,6 +25,11 @@ struct ProjectInvitationsPage: View {
 // MARK: - Subviews
 private extension ProjectInvitationsPage {
 
+    /// The answer goes on when the Settings window is closed meanwhile.
+    func answer(_ action: ProjectInvitationsAction) {
+        store.send(action, keepingWhile: { $0.answeringId != nil })
+    }
+
     @ViewBuilder var content: some View {
         let state = store.state
         switch state.phase {
@@ -44,8 +49,8 @@ private extension ProjectInvitationsPage {
                             invitation,
                             isAnswering: state.answeringId == invitation.id,
                             isDisabled: state.answeringId != nil,
-                            accept: { store.send(.accept(invitationId: invitation.id)) },
-                            decline: { store.send(.decline(invitationId: invitation.id)) }
+                            accept: { answer(.accept(invitationId: invitation.id)) },
+                            decline: { answer(.decline(invitationId: invitation.id)) }
                         )
                     }
                 }

@@ -287,7 +287,7 @@ private extension MacCollectionPage {
         if ids.count == 1, databaseKey == DatabaseKey.projects {
             // The list stays when a shared project goes; only the page of an item leaves.
             projectDeletion.run(
-                ids[0], title: title,
+                ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title,
                 ordinary: { session(ids[0])?.whenRead { $0.send(.deletion(.request)) } },
                 gone: {}
             )
@@ -296,6 +296,12 @@ private extension MacCollectionPage {
         } else if !ids.isEmpty {
             deletion = PendingDeletion(ids: ids)
         }
+    }
+
+    /// What the list calls the row `id`, for a deletion that was asked for without a name.
+    private func rowTitle(_ id: String) -> String {
+        let rows = store.state.sections.flatMap { $0.tree.isEmpty ? $0.rows : $0.tree.map(\.row) }
+        return rows.first { $0.id == id }?.title ?? ""
     }
 
     func route(_ effect: CollectionEffect) {
