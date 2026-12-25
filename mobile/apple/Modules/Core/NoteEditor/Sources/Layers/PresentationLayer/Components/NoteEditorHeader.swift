@@ -38,8 +38,8 @@ struct NoteEditorHeader: View {
                     }
                     .onChange(of: isTitleFocused) { _, focused in if !focused { onRename(title) } }
                     .accessibilityIdentifier(NoteEditorIdentifiers.title)
-            } else if !state.title.isEmpty {
-                Text(verbatim: state.title)
+            } else if !state.ownTitle.isEmpty {
+                Text(verbatim: state.ownTitle)
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
             }
@@ -48,10 +48,10 @@ struct NoteEditorHeader: View {
         .padding(.horizontal, NoteEditorMetrics.editorInset.width)
         .padding(.bottom, Theme.Spacing.small)
         .onAppear {
-            title = state.title
+            title = state.ownTitle
             if focusTitle { isTitleFocused = true }
         }
-        .onChange(of: state.title) { _, next in title = next }
+        .onChange(of: state.ownTitle) { _, next in title = next }
     }
 }
 
@@ -68,7 +68,7 @@ private extension NoteEditorHeader {
 
     /// The pages above this one and this one, as "Notes › Release checklist › …".
     var breadcrumb: some View {
-        Text(verbatim: (trail + [title.isEmpty ? "…" : title]).joined(separator: " › "))
+        Text(verbatim: (trail + [title]).map { $0.isEmpty ? "…" : $0 }.joined(separator: " › "))
             .font(.footnote)
             .foregroundStyle(Theme.Colors.secondaryText)
             .lineLimit(1)

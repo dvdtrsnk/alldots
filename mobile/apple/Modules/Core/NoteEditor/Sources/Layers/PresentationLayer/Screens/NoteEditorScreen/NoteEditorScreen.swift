@@ -46,7 +46,7 @@ struct NoteEditorScreen: View {
             .modifier(NoteOwnFormatBar(focus: givenFocus == nil ? ownFocus : nil))
             .sheet(isPresented: styledBinding) { styleList }
             .modifier(NoteLinkDialog(draft: $link) { address in saveLink(address) })
-            .modifier(NotePageTitle(title: viewModel.variant == .full ? state.title : nil))
+            .modifier(NotePageTitle(title: viewModel.variant == .full ? state.ownTitle : nil))
             .sensoryFeedback(.success, trigger: confirmations)
             .sensoryFeedback(.selection, trigger: interaction.swipe?.step)
             .sensoryFeedback(.selection, trigger: interaction.menu?.highlighted)

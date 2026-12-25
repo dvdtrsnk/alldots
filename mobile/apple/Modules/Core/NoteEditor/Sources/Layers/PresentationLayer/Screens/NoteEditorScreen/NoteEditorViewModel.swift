@@ -171,7 +171,7 @@ final class NoteEditorViewModel: ObservableObject {
     private func route(_ effect: NoteEditorEffect) {
         switch effect {
         case .openPage(let pageId, let title, let focusTitle):
-            router.showPage(pageId: pageId, title: title, trail: trail + [state.title], focusTitle: focusTitle)
+            router.showPage(pageId: pageId, title: title, trail: trail + [state.ownTitle], focusTitle: focusTitle)
         case .pendingMark(let mark):
             guard canEdit else { return }
             requests += 1

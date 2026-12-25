@@ -471,14 +471,18 @@ class NoteEditorUndoTest : NoteEditorTest() {
         vm.close()
     }
 
-    @Test fun `the title the server gives every page of notes does not rename a subpage`() = runTest(dispatcher) {
+    @Test fun `a subpage is renamed to any title but its own`() = runTest(dispatcher) {
         pages.paths["p1"] = listOf(NotePathStep("p1", "Trip", "pages"))
         val vm = noteViewModel().also { runCurrent() }
+        val shared = vm.state.value.title
 
-        vm.onAction(NoteEditorAction.SetTitle(vm.state.value.title))
+        vm.onAction(NoteEditorAction.SetTitle("Trip"))
         runCurrent()
-
         assertEquals(emptyList(), pages.calls.filter { it.startsWith("rename") })
+
+        vm.onAction(NoteEditorAction.SetTitle(shared))
+        runCurrent()
+        assertEquals(listOf("rename p1 $shared"), pages.calls.filter { it.startsWith("rename") })
         vm.close()
     }
 
