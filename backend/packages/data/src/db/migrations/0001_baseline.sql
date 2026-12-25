@@ -3030,6 +3030,56 @@ CREATE INDEX project_mcp_grants_tool_registration_idx ON public.project_mcp_gran
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_mcp_grants TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
+-- project_transfers
+-- ----------------------------------------------------------------------------------------------------
+
+-- One move of a project between its owner's personal tenant and the project's own space: ids, states and codes, no
+-- content. `lease_id` is set while a run of the job works, until `lease_until`; without it, `lease_until` is the end of
+-- a pause. `space_tenant_id` has no foreign key: a finished `return` outlives its space, and later requests find the
+-- project through it. `project_item_id` has none either, since the project's row is in one tenant or the other.
+CREATE TABLE public.project_transfers (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    owner_user_id uuid NOT NULL,
+    personal_tenant_id uuid NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    project_item_id uuid NOT NULL,
+    direction text NOT NULL,
+    trash_after boolean DEFAULT false NOT NULL,
+    state text DEFAULT 'preparing'::text NOT NULL,
+    lease_id uuid,
+    lease_until timestamp with time zone,
+    attempts integer DEFAULT 0 NOT NULL,
+    progress_at timestamp with time zone DEFAULT now() NOT NULL,
+    error_code text,
+    bytes_total bigint DEFAULT 0 NOT NULL,
+    bytes_done bigint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT project_transfers_direction_check CHECK ((direction = ANY (ARRAY['share'::text, 'return'::text]))),
+    CONSTRAINT project_transfers_error_code_check CHECK (((state = ANY (ARRAY['failed'::text, 'cancelled'::text])) = (error_code IS NOT NULL))),
+    CONSTRAINT project_transfers_finished_check CHECK (((state = ANY (ARRAY['done'::text, 'failed'::text, 'cancelled'::text])) = (finished_at IS NOT NULL))),
+    CONSTRAINT project_transfers_state_check CHECK ((state = ANY (ARRAY['preparing'::text, 'settling'::text, 'done'::text, 'failed'::text, 'cancelled'::text]))),
+    CONSTRAINT project_transfers_trash_after_check CHECK ((NOT trash_after) OR (direction = 'return'::text))
+);
+
+COMMENT ON TABLE public.project_transfers IS 'alldots:tenancy=global';
+
+ALTER TABLE ONLY public.project_transfers
+    ADD CONSTRAINT project_transfers_pkey PRIMARY KEY (id);
+
+CREATE UNIQUE INDEX project_transfers_preparing_project_uq ON public.project_transfers USING btree (project_item_id) WHERE (state = 'preparing'::text);
+
+CREATE UNIQUE INDEX project_transfers_preparing_space_uq ON public.project_transfers USING btree (space_tenant_id) WHERE (state = 'preparing'::text);
+
+CREATE INDEX project_transfers_space_idx ON public.project_transfers USING btree (space_tenant_id);
+
+CREATE INDEX project_transfers_owner_idx ON public.project_transfers USING btree (owner_user_id);
+
+CREATE INDEX project_transfers_unfinished_idx ON public.project_transfers USING btree (lease_until) WHERE (finished_at IS NULL);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_transfers TO alldots_data;
+
+-- ----------------------------------------------------------------------------------------------------
 -- properties
 -- ----------------------------------------------------------------------------------------------------
 
@@ -3569,12 +3619,15 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_invitations TO alldots_d
 -- space_profiles
 -- ----------------------------------------------------------------------------------------------------
 
+-- `project_item_id` is the project a space of its own belongs to; null for a space made by hand and until the project's
+-- share has moved it. `name` is then a copy of the project's name, for messages that have no access to the project.
 CREATE TABLE public.space_profiles (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     name text NOT NULL,
     locale text NOT NULL,
     color text,
     icon text,
+    project_item_id uuid,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT space_profiles_color_format CHECK (((color IS NULL) OR (color ~ '^#[0-9A-F]{6}$'::text))),
     CONSTRAINT space_profiles_icon_format CHECK (((icon IS NULL) OR (icon ~ '^[a-z][a-z0-9-]{0,63}$'::text))),
@@ -3586,6 +3639,8 @@ COMMENT ON TABLE public.space_profiles IS 'alldots:tenancy=tenant';
 
 ALTER TABLE ONLY public.space_profiles
     ADD CONSTRAINT space_profiles_pkey PRIMARY KEY (tenant_id);
+
+CREATE INDEX space_profiles_tenant_project_item_idx ON public.space_profiles USING btree (tenant_id, project_item_id) WHERE (project_item_id IS NOT NULL);
 
 CREATE TRIGGER space_profiles_space_tenant_trigger BEFORE INSERT OR UPDATE OF tenant_id ON public.space_profiles FOR EACH ROW EXECUTE FUNCTION public.enforce_space_profile_tenant();
 
@@ -4496,6 +4551,12 @@ ALTER TABLE ONLY public.project_mail_signals
 ALTER TABLE ONLY public.project_mcp_grants
     ADD CONSTRAINT project_mcp_grants_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.project_transfers
+    ADD CONSTRAINT project_transfers_owner_user_id_fkey FOREIGN KEY (owner_user_id) REFERENCES public.users(id);
+
+ALTER TABLE ONLY public.project_transfers
+    ADD CONSTRAINT project_transfers_personal_tenant_id_fkey FOREIGN KEY (personal_tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.properties
     ADD CONSTRAINT properties_database_id_fkey FOREIGN KEY (database_id) REFERENCES public.databases(id) ON DELETE CASCADE;
 
@@ -4892,6 +4953,10 @@ ALTER TABLE ONLY public.mail_message_meta
 
 ALTER TABLE ONLY public.value_link_sources
     ADD CONSTRAINT value_link_sources_source_item_id_tenant_fkey FOREIGN KEY (tenant_id, source_item_id) REFERENCES public.items(tenant_id, id) DEFERRABLE INITIALLY DEFERRED;
+
+-- The root of a project space is never deleted while the profile names it.
+ALTER TABLE ONLY public.space_profiles
+    ADD CONSTRAINT space_profiles_project_item_id_tenant_fkey FOREIGN KEY (tenant_id, project_item_id) REFERENCES public.items(tenant_id, id) DEFERRABLE INITIALLY DEFERRED;
 
 -- Optional references whose row outlives the item, with the reference dropped.
 ALTER TABLE ONLY public.item_origins

@@ -24,6 +24,7 @@ const GLOBAL_TABLES = [
   "space_invitations",
   "space_calendar_feeds",
   "space_event_bindings",
+  "project_transfers",
 ];
 
 const TENANT_TABLES = [

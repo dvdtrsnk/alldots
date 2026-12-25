@@ -21,10 +21,10 @@ const tenantExportSchema = z.object({
 
 export type TenantExport = z.infer<typeof tenantExportSchema>;
 
-/** The answer of an export request, for the account and for a space alike. */
+/** The answer of an export request, for the account and for a shared project alike. */
 export const exportResponseSchema = z.object({ export: tenantExportSchema });
 
-/** The answer of an export list, for the account and for a space alike. */
+/** The answer of an export list, for the account and for a shared project alike. */
 export const exportsResponseSchema = z.object({ exports: z.array(tenantExportSchema) });
 
 const deletingResponseSchema = z.object({ status: z.literal("deleting") });
@@ -35,7 +35,7 @@ const SPACE_OWNERSHIP_PENDING_CODE = "space_ownership_pending";
 
 const spaceOwnershipDetailsSchema = z.object({ spaceIds: z.array(z.string().uuid()) });
 
-/** Deleting the account was refused because it still owns spaces that have other active members. */
+/** Deleting the account was refused because the caller still shares projects that have other active members. */
 export class SpaceOwnershipPendingError extends OperationError {
   readonly spaceIds: readonly string[];
 
@@ -57,7 +57,7 @@ export interface AccountOperationsOptions {
   fetchImpl?: typeof fetch;
 }
 
-/** The caller's exports of one tenant: their account, or a space they own. */
+/** The caller's exports of one tenant: their account, or a shared project they own. */
 export interface TenantExportOperations {
   listExports(): Promise<TenantExport[]>;
   /** Resolves the export that was created (202) or the one already pending or running (200). */

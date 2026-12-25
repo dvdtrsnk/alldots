@@ -1111,6 +1111,7 @@ const EXPECTED_RUNTIME_EXPORTS = [
   "startExternalSignIn",
   "startItemAutomationAttempt",
   "startProcessHeartbeat",
+  "startProjectShare",
   "startSempMessageTurn",
   "startSempTurnCancelListener",
   "startTenantDeactivationListener",

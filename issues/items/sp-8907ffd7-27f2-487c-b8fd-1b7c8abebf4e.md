@@ -10,13 +10,13 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-25T10:58:06.568Z"
+updatedAt: "2026-12-25T12:18:24.067Z"
 closedAt: null
 source: null
-approval: {"specSha256":"9efbc3c7a295f978463fad871da82b5dbbef1f6c133aee065d65690bbc33d5b0","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T10:58:06.568Z"}
+approval: {"specSha256":"e7f88365dd45660d78977f258b7721374fd6757115beff802db2c82706d6e96b","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:18:24.067Z"}
 resolution: null
 ---
-**Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3
+**Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200
 
 ## Context
 
@@ -36,24 +36,27 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 ### 2. Personal links
 
-- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only.
+- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`.
 - A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
 - `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
-- `mail_thread_space_links` is folded into `personal_space_links`: the table goes, the routes `PUT` and `DELETE /api/mail/threads/:threadId/space-project` and their readers use the rows, and a thread may have several projects as in the personal tenant: the thread answers `spaceProjects`, `PUT` adds one and `DELETE` with `?spaceId=&projectId=` removes that one (contract, section 8). Mail stays with the owner of the project (`ownerOnly`).
+- A link between a mail thread and a shared project is no personal link: sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 makes the thread the project's, for every member. The answers of this section leave threads and mail out, and `PUT` or `DELETE` of `Threads.project` with a target in a space is refused with `409 item_link_elsewhere`; the thread's own route is the way.
 
-### 3. Documents
+### 3. Copies
 
-`docs/architecture/tenancy-and-security.md` (the two tables, the routes), `docs/architecture/domain-mail-and-inbox.md` (*Links to a space project*).
+People, companies and files used elsewhere too exist twice while a project is shared: the owner's original and the copy in the project (`project_transfer_copies`). `GET /api/shared-projects/copies` answers the pairs of the person's own personal tenant, for active memberships and originals that are not in the trash: `{ "copies": [{ "spaceId", "kind": "person | company | file", "originalId", "copyId" }] }` (contract, section 4). A client leaves the copy out where it shows the original, and finds what hangs on the copy from the original. An invited person gets an empty list, and the former owner keeps theirs after a handover while they are a member.
+
+### 4. Documents
+
+`docs/architecture/tenancy-and-security.md` (the two tables, the routes).
 
 ## Touches
 
-- backend/packages/data/src/db/migrations/0001_baseline.sql (`shared_project_places`, `mail_thread_space_links`)
+- backend/packages/data/src/db/migrations/0001_baseline.sql (`shared_project_places`)
 - backend/packages/data/src/projects/sharedProjectPlacesStore.ts (new), backend/packages/data/src/projectTransfer/{personalSpaceLinksStore,returnMove,parts/items}.ts
 - backend/packages/data/src/chokePoint/{relationOps,relationExpansion,relatedOps}.ts, backend/packages/data/src/journal/journalEventLinks.ts
-- backend/packages/data/src/mail/{mailThreadSpaceLinksStore,mailThreadSpaceProjectRoutes,mailThreadSpaceCopyRoutes}.ts
 - backend/packages/data/src/tenancy/spaceExportTables.ts, backend/services/alldots-api/src/ (`sharedProjectsHandler.ts`, `routeMatrix/`, `__tests__/`)
-- docs/architecture/{tenancy-and-security,domain-mail-and-inbox}.md
+- docs/architecture/tenancy-and-security.md
 
 ## Scope
 
@@ -68,12 +71,12 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 ## Acceptance criteria
 
 - After a share of a project with two areas and a parent, and with one subproject in another area and one in none, the owner's rows say exactly that; after the return each project has the values its row had then, and a subproject made meanwhile has those of the project above it.
+- `GET /api/shared-projects/copies` lists a person, a company and a file used elsewhere for the owner, none for an invited person or a stranger, none whose original is in the trash, and nothing after the return.
 - A parent for a subproject of the shared project is refused.
 - An invited person sets areas and a parent of their own; neither the owner nor the space's rows show it.
-- The owner lists the diary entries, threads and health records of a shared project and of its subprojects, with the counts from before the sharing; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
+- The owner lists the diary entries and health records of a shared project and of its subprojects, with the counts from before the sharing, and no mail; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
 - A new link of a diary entry to a shared project is an edge after the return.
 - A person who is no member can neither link nor learn whether the project exists.
-- A thread linked before this change's routes and one linked by the move behave the same: listed at the project, found from the thread, gone for a former owner. A thread with two shared projects answers both, and removing one leaves the other.
 
 ## Execution
 

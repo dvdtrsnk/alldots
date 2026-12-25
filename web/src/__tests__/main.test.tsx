@@ -94,4 +94,43 @@ describe("composition-root routing for secret-fragment pages", () => {
 
     expect(app).toHaveBeenCalledWith(expect.objectContaining({ invite: undefined }), undefined);
   });
+
+  it.each(["/?page=account", "/?page=projects", "/?page=project&id=p-1&space=s-1"])(
+    "gives the account route for %s",
+    async (url) => {
+      window.history.replaceState(null, "", url);
+
+      await act(async () => {
+        await import("../main.js");
+      });
+
+      const props = app.mock.calls.at(-1)![0];
+      expect(props.account).toBeDefined();
+      expect(props.projectInvitations).toBeUndefined();
+    },
+  );
+
+  it("gives the invitations route for the page of the invitation mail", async () => {
+    window.history.replaceState(null, "", "/?page=project-invitations");
+
+    await act(async () => {
+      await import("../main.js");
+    });
+
+    const props = app.mock.calls.at(-1)![0];
+    expect(props.projectInvitations).toBeDefined();
+    expect(props.account).toBeUndefined();
+  });
+
+  it.each(["spaces", "space-invitations"])("gives neither route for the gone page %s", async (page) => {
+    window.history.replaceState(null, "", `/?page=${page}`);
+
+    await act(async () => {
+      await import("../main.js");
+    });
+
+    const props = app.mock.calls.at(-1)![0];
+    expect(props.account).toBeUndefined();
+    expect(props.projectInvitations).toBeUndefined();
+  });
 });

@@ -23,6 +23,7 @@ import { detachUsersFromSpaces } from "./spaceMemberErasure.js";
 import { deleteSpaceEventBindings } from "../calendar/calendarBindingStore.js";
 import { deleteSpaceCalendarFeeds } from "./spaceCalendarFeedsStore.js";
 import { deleteInvitationsToAddress, deleteSpaceInvitations } from "./spaceInvitations.js";
+import { deleteOwnerTransfers } from "../projectTransfer/transferStore.js";
 import { orderTablesForPurge, type TableForeignKey } from "./tenantPurgeOrder.js";
 
 /** Erases `deleting` tenants outside the choke point: bytes before rows, under per-tenant try-locks. */
@@ -309,6 +310,8 @@ async function finalise(ctx: PurgeContext): Promise<void> {
       await deleteUserMemberships(client, user.id);
       // After the memberships: accepting or sending an invitation locks the membership first.
       const spaceInvitations = await deleteInvitationsToAddress(client, email);
+      // A space has no users, so its own purge keeps the transfers that name it.
+      const projectTransfers = await deleteOwnerTransfers(client, user.id);
       logger.info(
         {
           tenantId: ctx.tenantId,
@@ -326,6 +329,7 @@ async function finalise(ctx: PurgeContext): Promise<void> {
             loginAttempts: loginAttempts ?? 0,
             invites: invites ?? 0,
             spaceInvitations,
+            projectTransfers,
           },
         },
         "tenant_purge_step",
