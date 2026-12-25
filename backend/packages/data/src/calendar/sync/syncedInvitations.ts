@@ -130,6 +130,16 @@ export async function copyRoleOf(
   return invitationOf(event, ownAddresses) === null ? "observer" : "attendee";
 }
 
+async function readAccountAddresses(
+  client: PoolClient,
+  ids: CalendarSyncIds,
+  calendarItemId: string,
+): Promise<string[] | null> {
+  const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
+  const account = accountItemId === null ? null : await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
+  return account === null ? null : accountOwnAddresses(client, account.id, account.properties);
+}
+
 /**
  * The addresses a copy in the calendar stands for: its account's and the calendar's own id at the provider, which is
  * the organizer of the events of a calendar of its own.
@@ -139,10 +149,8 @@ async function copyAddresses(
   ids: CalendarSyncIds,
   calendarItemId: string,
 ): Promise<string[] | null> {
-  const accountItemId = await getAccountOfCalendar(client, ids, calendarItemId);
-  const account = accountItemId === null ? null : await getItemById(client, ids.mailboxesDatabaseId, accountItemId);
-  if (account === null) return null;
-  const own = await accountOwnAddresses(client, account.id, account.properties);
+  const own = await readAccountAddresses(client, ids, calendarItemId);
+  if (own === null) return null;
   const remoteId = (await getCalendarRemoteState(client, calendarItemId))?.remoteId;
   return remoteId?.includes("@") ? [...own, normalizeEmailAddress(remoteId)] : own;
 }
@@ -166,7 +174,8 @@ export async function readCopyFacts(
   calendarItemId: string,
   event: Pick<RemoteEvent, "organizer" | "attendees">,
 ): Promise<EventCalendarFacts | null> {
-  const ownAddresses = await copyAddresses(client, ids, calendarItemId);
+  // The account's own addresses: in a colleague's calendar, the meeting the colleague organizes is one it only attends.
+  const ownAddresses = await readAccountAddresses(client, ids, calendarItemId);
   const calendar = await getItemById(client, ids.calendarsDatabaseId, calendarItemId);
   if (ownAddresses === null || calendar === null) return null;
   const { organizer, attendees } = event;

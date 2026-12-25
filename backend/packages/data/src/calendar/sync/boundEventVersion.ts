@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
+import { getMeetingSequence } from "../eventCalendarFactsStore.js";
 import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import { dayOfStart } from "../syncedEventFields.js";
 import type { BoundChange } from "./boundEventSync.js";
@@ -12,7 +13,10 @@ export async function isNewerVersion(
   change: BoundChange,
 ): Promise<boolean> {
   if (change.kind === "cancel" || typeof change.event.sequence !== "number") return false;
-  const stored = (await getItemById(client, eventsDatabaseId, masterEventId))?.properties.icalSequence;
+  // The Event's own `icalSequence` counts its edits, so it stands in only until a copy has brought the provider's.
+  const stored =
+    (await getMeetingSequence(client, masterEventId)) ??
+    (await getItemById(client, eventsDatabaseId, masterEventId))?.properties.icalSequence;
   return typeof stored === "number" && change.event.sequence > stored;
 }
 

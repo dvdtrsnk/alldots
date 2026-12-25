@@ -40,6 +40,7 @@ import {
 } from "../calendarBindingStore.js";
 import {
   getEventCalendarFacts,
+  recordMeetingSequence,
   restateEventCalendarFacts,
   type EventCalendarFacts,
 } from "../eventCalendarFactsStore.js";
@@ -856,6 +857,9 @@ async function writeInSpace(
       options.calendarFacts,
       current.role === "sourceOfTruth",
     );
+  }
+  if (mayWrite && change.kind !== "cancel" && seriesRemoteIdOf(row) === null && change.event.sequence != null) {
+    await recordMeetingSequence(client, binding.masterEventId, change.event.sequence);
   }
   // The setting of the binding as it is held here: it changes when the source moves to the member's other copy.
   const live = { row, binding: { ...binding, privateDetails: current.privateDetails } };

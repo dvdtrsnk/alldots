@@ -261,6 +261,21 @@ export const boundEventRestoreGuard: ItemRestoreHook = async ({ client, database
   });
 };
 
+/** Whether the patch gives the item another description or link than the one it holds. */
+async function changesStoredDetails(
+  client: PoolClient,
+  itemId: string,
+  patch: Record<string, unknown>,
+): Promise<boolean> {
+  const keys = ["description", "url"].filter((key) => Object.hasOwn(patch, key));
+  if (keys.length === 0) return false;
+  const { rows } = await client.query<{ properties: Record<string, unknown> }>(
+    "SELECT properties FROM items WHERE id = $1",
+    [itemId],
+  );
+  return keys.some((key) => !isDeepStrictEqual(patch[key] || null, rows[0]?.properties[key] || null));
+}
+
 // The membership and binding locks are taken before the Event's row, the order the bound Event's sync takes them in.
 export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
   client,
@@ -270,7 +285,7 @@ export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
   writerKind,
 }) => {
   if (!isEventsDatabase(database) || !GUARDED_BOUND_EVENT_KEYS.some((key) => Object.hasOwn(patch, key))) return;
-  const sharesDetails = Object.hasOwn(patch, "description") || Object.hasOwn(patch, "url");
+  const sharesDetails = await changesStoredDetails(client, itemId, patch);
   await prepareBoundWrite(client, itemId, writerKind, { sharesDetails });
 };
 

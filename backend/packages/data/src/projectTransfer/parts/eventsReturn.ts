@@ -85,7 +85,8 @@ export async function takeEventsBack(
   for (const binding of await endBindingsOfSpace(client, transfer.spaceTenantId)) {
     if (binding.userId !== transfer.ownerUserId) continue;
     const isSource = binding.role === "sourceOfTruth";
-    if (isSource || !bindings.has(binding.eventId)) {
+    // Else the mirror, whose copy the Event took its values from.
+    if (isSource || binding.role === "mirror" || !bindings.get(binding.eventId)) {
       bindings.set(binding.eventId, { calendarItemId: binding.calendarItemId, isSource });
     }
   }

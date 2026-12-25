@@ -1,6 +1,7 @@
 // What the deletion of a member's copy of a series master or single Event does to the space Event: nothing yet, its source
 // moves or ends, or the Event is cancelled for everybody. The space side only, in the transaction of one bound change
 // (`boundEventSync.ts`), which holds the member's membership and the rows of the Event's sources.
+import { getEventCalendarFacts } from "../eventCalendarFactsStore.js";
 import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import type { PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
@@ -103,10 +104,11 @@ export async function applyMasterDeletion(
     return { kind: "applied", spaceEventId: row.spaceEventId };
   }
   const successor = await moveSourceToOwnCopy(client, spaceId, masterEventId, current);
-  // A mirror's deletion says nothing of the meeting while another member still has a copy of it.
+  // While another member still has a copy, the deletion of a mirror, or of any source of a locked Event, says nothing
+  // of the meeting.
   if (
     successor === null &&
-    current.role === "mirror" &&
+    (current.role === "mirror" || (await getEventCalendarFacts(client, masterEventId))?.lock != null) &&
     (await listEventBindings(client, spaceId, masterEventId)).some(
       (other) => other.state === "active" && other.id !== current.id,
     )

@@ -121,6 +121,31 @@ describe("a second copy of the meeting", () => {
     expect(writesOf(world.a, world.owner)).toEqual([]);
   });
 
+  it("stays a second copy when a save repeats the description it already has", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    const description = (await kit.stored(eventId)).properties.description ?? "";
+
+    await kit.edit(world, world.b, eventId, { description });
+
+    expect(await kit.active(world, eventId)).toEqual(["a work sourceOfTruth", "b work observer"]);
+  });
+
+  it("is not cancelled when the copy that took over is deleted while another one remains", async () => {
+    const { world, eventId } = await guestMeeting();
+    world.b.fake.putEvent("work", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
+    await kit.settle(world, [world.a, world.b]);
+    await kit.edit(world, world.b, eventId, { timeFrom: "08:00" });
+    await runQueuedBoundEventPushes(admin, pool, world.space, world.b.fake.registry());
+
+    world.b.fake.deleteEvent("work", "meeting");
+    await kit.passUntilDecided(world.b);
+    await kit.settle(world, [world.b]);
+
+    expect(await kit.isCancelled(eventId)).toBe(false);
+  });
+
   it("opens nothing from a read-only calendar", async () => {
     const { world, eventId } = await guestMeeting();
     world.b.fake.putEvent("feed", meeting({ etag: '"meeting-2"', organizer: ME, attendees: [GUEST] }));
