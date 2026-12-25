@@ -1628,6 +1628,8 @@ describe("deleting spaces and the accounts of their members", () => {
       "credential_access_log.actor_id", // Cleared.
       "event_calendar_facts.invited_by", // Cleared.
       "idempotent_responses.user_id", // Deleted.
+      "shared_mail_messages.user_id", // Erased with what an erased account added.
+      "shared_mail_sources.user_id", // Erased with what an erased account added.
       "sync_changes.user_id", // Deleted.
     ];
     /** A writer kind, a module, a process, an item, a time, a flag or the names of fields, never a user. */

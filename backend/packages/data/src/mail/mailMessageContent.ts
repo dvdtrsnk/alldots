@@ -1,4 +1,5 @@
 import type { Readable } from "node:stream";
+import { readSpaceMailContent, spaceRequest, type SpaceMailMessageContent } from "./sharedMail/spaceReads.js";
 import { DatabaseError, type Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { currentTenantScope } from "@alldots/shared";
@@ -10,6 +11,7 @@ import { withTransaction } from "../db/pool.js";
 import { ConflictError, NotFoundError, RateLimitedError, ValidationError } from "../errors.js";
 import type { CustomRouteResult, RouteParams, RouteUrl, RouteUser } from "../customRoute.js";
 import { requestUrl, requireUuidParam } from "../customRoute.js";
+import type { ClassifiedAttachment } from "./attachments.js";
 import type { BlobStorageWriter } from "./blobStorage.js";
 import { sanitizeMailHtml } from "./htmlSanitize.js";
 import { imapConnectionLimitForProvider } from "./imapConnectionLimiter.js";
@@ -355,13 +357,16 @@ export async function locateImapMessage<T>(
   return null;
 }
 
-/** The body as the provider holds it now; `null` when it no longer holds the message. Outside any transaction. */
-async function fetchProviderBody(
+/**
+ * The body as the provider holds it now; `null` when it no longer holds the message. A Gmail or Graph read also gives
+ * the message's attachments, their streams unopened. Outside any transaction.
+ */
+export async function fetchProviderBody(
   pool: Pool,
   providers: MailContentProviders,
   locator: MailMessageLocator,
   userId: string,
-): Promise<ImapMessageBody | null> {
+): Promise<(ImapMessageBody & { attachments?: ClassifiedAttachment[] }) | null> {
   if (locator.syncMode === "imap") {
     return withImapClient(pool, providers, locator, userId, (imap) => {
       const search = imap.searchMessageId?.bind(imap);
@@ -380,14 +385,22 @@ async function fetchProviderBody(
     const fetched = await providerPhase(locator, () =>
       create(locator.mailboxItemId, access).fetchMessage(providerMessageId, "full"),
     );
-    return fetched === null ? null : { bodyText: fetched.message.bodyText, bodyHtml: fetched.message.bodyHtml };
+    return fetched === null
+      ? null
+      : {
+          bodyText: fetched.message.bodyText,
+          bodyHtml: fetched.message.bodyHtml,
+          attachments: fetched.message.attachments,
+        };
   }
   const create = providers.createGraphClient;
   if (!create) throw new Error("No Graph adapter configured for this composition root");
   const content = await providerPhase(locator, () =>
     create(locator.mailboxItemId, access).fetchMessageContent(providerMessageId),
   );
-  return content === null ? null : { bodyText: content.bodyText, bodyHtml: content.bodyHtml };
+  return content === null
+    ? null
+    : { bodyText: content.bodyText, bodyHtml: content.bodyHtml, attachments: content.attachments };
 }
 
 /**
@@ -518,11 +531,15 @@ export async function readMailMessageContent(
  * allows them, anything other than `false` or absent is a 400.
  */
 export function createMailMessageContentRouteHandler(pool: Pool, dependencies: MailContentRouteDependencies) {
-  return async (ctx: RouteParams & RouteUrl & RouteUser): Promise<CustomRouteResult<MailMessageContent>> => {
+  return async (
+    ctx: RouteParams & RouteUrl & RouteUser,
+  ): Promise<CustomRouteResult<MailMessageContent | SpaceMailMessageContent>> => {
     const emailId = requireUuidParam(ctx.params, "emailId");
     const raw = requestUrl(ctx.req).searchParams.get("allowRemoteImages");
     if (raw !== null && raw !== "true" && raw !== "false")
       throw new ValidationError("Invalid allowRemoteImages", { field: "allowRemoteImages" });
+    if (spaceRequest() !== null)
+      return { status: 200, body: await readSpaceMailContent(pool, emailId, raw === "true") };
     const body = await readMailMessageContent(pool, dependencies, {
       emailId,
       userId: ctx.identity.user.id,

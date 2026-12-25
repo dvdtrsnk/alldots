@@ -104,6 +104,8 @@ export interface MoveFixtureMessage {
   /** The same Message-ID in two mailboxes is two copies of one message. */
   id: string;
   day: number;
+  /** Instead of 09:00 of `day`. */
+  date?: Date;
   mailbox: MoveFixtureMailbox;
   /** One for IMAP, any number for a Gmail API mailbox. */
   folders: readonly MoveFolderKey[];
@@ -151,7 +153,7 @@ export function createMoveFixtureIngest(runtime: Pool, storage: BlobStorageWrite
           messageId: message.id,
           references: [...(message.refs ?? [])],
           subject: message.subject ?? "Re: Nabídka na web",
-          date: new Date(`2026-10-${String(message.day).padStart(2, "0")}T09:00:00Z`),
+          date: message.date ?? new Date(`2026-10-${String(message.day).padStart(2, "0")}T09:00:00Z`),
           envelope: {
             from: { name: "Sender", address: message.from ?? MOVE_FIXTURE_CLIENT_ADDRESS },
             to: [{ name: "Me", address: MOVE_FIXTURE_OWN_ADDRESS }],

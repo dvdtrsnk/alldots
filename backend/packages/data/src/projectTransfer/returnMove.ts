@@ -46,12 +46,7 @@ import { restoreParked, Unrestored } from "./restoreParked.js";
 import { bringPages } from "./returnPages.js";
 import { COMPANIES_PROPERTY_KEY, insertReturnedValues } from "./returnedValuesStore.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
-import {
-  insertReturnedEdges,
-  insertThreadProjectEdges,
-  readPointerEdges,
-  readThreadProjectEdges,
-} from "./returnEdges.js";
+import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
 import {
   endSharedHealthRecords,
@@ -214,7 +209,6 @@ async function bringContent(
   // Before the pointers become edges: a task linked to a copy is linked to its original again.
   await handBackHealthRecords(client, spaceTenantId, transfer.personalTenantId, health);
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
-  const threads = await readThreadProjectEdges(client, spaceTenantId, target);
   await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
 
@@ -226,7 +220,6 @@ async function bringContent(
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
-  await insertThreadProjectEdges(client, spaceTenantId, threads, unrestored);
   for (const bring of content.partReturns) await bring(half, ids);
   await settleReturnedValueLinks(client, parked.links);
   const trashAfter = transfer.trashAfter === true;

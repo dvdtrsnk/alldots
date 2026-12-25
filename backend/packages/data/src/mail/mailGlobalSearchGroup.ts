@@ -14,6 +14,8 @@ import {
 } from "./mailThreadListQuery.js";
 import { matchesSearch } from "./mailThreadPredicates.js";
 import { parseMailSearchQuery, type ParsedMailSearchQuery } from "./search.js";
+import { listSharedMailSources } from "./sharedMail/sharedMailStore.js";
+import { spaceRequest } from "./sharedMail/spaceReads.js";
 
 // The `mail` group of global search: one entry per matching thread. Matching is the thread list's `matchesSearch`, so
 // the text and operators mean what they mean in `GET /api/mail/threads?q=`.
@@ -54,6 +56,7 @@ interface ThreadDbRow {
   person_id: string | null;
   person_database_id: string | null;
   preview_text: string | null;
+  message_id: string;
 }
 
 interface SnippetSourceDbRow {
@@ -199,9 +202,10 @@ async function searchMailThreads(
     `${matchedThreadsSql(paging.sql)}
      SELECT m.thread_id, m.item_id, ts.subject, to_char(m.activity AT TIME ZONE 'UTC', ${INSTANT_SQL}) AS last_message_at,
        COALESCE(m.envelope->'from'->>'name', '') AS sender_name, COALESCE(m.envelope->'from'->>'address', '') AS sender_address,
-       person.id AS person_id, person.database_id AS person_database_id, m.preview_text
+       person.id AS person_id, person.database_id AS person_database_id, m.preview_text, meta.message_id
      FROM matched m
      JOIN thread_subject ts ON ts.thread_id = m.thread_id
+     JOIN mail_message_meta meta ON meta.tenant_id = app_tenant_default() AND meta.item_id = m.item_id
      LEFT JOIN person_email_index pei ON pei.tenant_id = app_tenant_default()
        AND pei.email = lower(btrim(m.envelope->'from'->>'address', E' \\t\\n\\r'))
      LEFT JOIN items person ON person.tenant_id = app_tenant_default() AND person.id = pei.item_id AND person.deleted_at IS NULL
@@ -218,6 +222,16 @@ async function searchMailThreads(
     page.map((row) => row.thread_id),
     search.freeText,
   );
+  const member = spaceRequest();
+  const mine =
+    member === null
+      ? null
+      : new Map(
+          (await listSharedMailSources(client, { userId: member.userId })).map((source) => [
+            source.threadId,
+            source.sourceThreadId,
+          ]),
+        );
   const items = page.map((row): SearchMailResult => {
     const senderName = row.sender_name === "" ? row.sender_address : row.sender_name;
     return {
@@ -225,6 +239,9 @@ async function searchMailThreads(
       itemId: row.item_id,
       databaseId: emails.id,
       databaseKey: emails.database_key,
+      // A stand-in of the ingest is local to its mailbox.
+      messageId: row.message_id.startsWith("<no-message-id-") ? null : row.message_id,
+      ...(mine === null ? {} : { mine: mine.get(row.thread_id) ?? null }),
       title: row.subject,
       subtitleParts: [
         ...(senderName === ""

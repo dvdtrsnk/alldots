@@ -94,13 +94,9 @@ export function mountRoutes(pool: Pool, routes: readonly RouteDefinition[]): Rou
 
   return function dispatchRoute(req: IncomingMessage, res: ServerResponse, spaceId?: string): boolean {
     const pathname = pathnameOf(req);
-    const route = compiled.find(
-      (candidate) =>
-        candidate.method === req.method &&
-        candidate.matcher.test(pathname) &&
-        (spaceId === undefined || candidate.space !== undefined),
-    );
-    if (!route) return false;
+    const route = compiled.find((candidate) => candidate.method === req.method && candidate.matcher.test(pathname));
+    // The first declared match answers: a space never falls through to a later route that also matches the path.
+    if (!route || (spaceId !== undefined && route.space === undefined)) return false;
     route.listener(req, res, spaceId);
     return true;
   };

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { saveSpaceMailAttachment, spaceRequest } from "./sharedMail/spaceReads.js";
 import { Transform, type Readable } from "node:stream";
 import type { Pool, PoolClient } from "pg";
 import { tenantBlobStorageKey } from "../blobs/blobsStore.js";
@@ -48,7 +49,7 @@ class ProviderStreamFailure extends Error {
  * `ProviderStreamFailure`, so a storage failure keeps its own identity. A consumer that stops early destroys the source,
  * which leaves an IMAP connection not reusable.
  */
-function guardProviderStream(source: Readable): Readable {
+export function guardProviderStream(source: Readable): Readable {
   const guarded = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       timer.refresh();
@@ -72,7 +73,7 @@ function guardProviderStream(source: Readable): Readable {
  * storage write that fails before the stream's end leaves the provider's download running: it is destroyed, and its
  * close marks an IMAP connection not reusable, before the client is handed back.
  */
-async function storeProviderBytes(
+export async function storeProviderBytes(
   storage: BlobStorageWriter,
   storageKey: string,
   source: Readable,
@@ -282,6 +283,8 @@ export function createMailAttachmentSaveRouteHandler(pool: Pool, dependencies: M
   return async (ctx: RouteParams & RouteUser): Promise<CustomRouteResult<{ fileItemId: string }>> => {
     const emailId = requireUuidParam(ctx.params, "emailId");
     const attachmentId = requireUuidParam(ctx.params, "attachmentId");
+    if (spaceRequest() !== null)
+      return { status: 200, body: await saveSpaceMailAttachment(pool, { emailId, attachmentId }) };
     return {
       status: 200,
       body: await saveMailAttachment(pool, dependencies, { emailId, attachmentId, userId: ctx.identity.user.id }),

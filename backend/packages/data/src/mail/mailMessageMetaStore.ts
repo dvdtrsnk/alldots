@@ -24,7 +24,8 @@ import { assertKnownValue } from "../dbRowValidation.js";
 import { MAIL_ARRIVALS, type MailArrival } from "./mailArrival.js";
 import { MAIL_CONTENT_STATES, type MailContentState } from "./mailContentState.js";
 import { touchMailThreads } from "./mailThreadChanges.js";
-import { mergeMailThreadSpaceLinks } from "./mailThreadSpaceLinksStore.js";
+import { deleteMailThreadSpaceLinks, mergeMailThreadSpaceLinks } from "./mailThreadSpaceLinksStore.js";
+import { queueMailThreadSharing } from "./sharedMail/mailThreadSharing.js";
 
 export interface MailEnvelopeAddress {
   name?: string;
@@ -194,7 +195,9 @@ export async function upsertMailMessageMeta(
       input.contentState,
     ],
   );
-  return mapRow(requireSingleRow(rows, "mail_message_meta row"));
+  const row = mapRow(requireSingleRow(rows, "mail_message_meta row"));
+  if (row.threadId !== null && !(client instanceof Pool)) await queueMailThreadSharing(client, row.threadId);
+  return row;
 }
 
 export async function getMailMessageMetaByItemId(
@@ -316,6 +319,7 @@ export async function deleteMailMessageMetaByItemId(client: PoolClient, itemId: 
       `DELETE FROM mail_threads t WHERE t.id = $1 AND NOT EXISTS (SELECT 1 FROM mail_message_meta m WHERE m.thread_id = t.id)`,
       [threadId],
     );
+    await deleteMailThreadSpaceLinks(client, threadItemId);
   } catch (error) {
     markManagedTransactionRollbackOnly(client, error);
     throw error;
@@ -391,6 +395,7 @@ export async function deleteMailMessageMetaOfRemovedItem(client: PoolClient, ite
       });
     }
   }
+  if (thread.item_id !== null) await deleteMailThreadSpaceLinks(client, thread.item_id);
   requireAffectedRows(
     await client.query(`DELETE FROM mail_threads WHERE id = $1`, [threadId]),
     "delete of an emptied mail thread",
@@ -513,7 +518,7 @@ export async function getMailThreadItemId(client: Queryable, threadId: string): 
  * records the alias and repoints existing aliases to it, then deletes the empty `mail_threads` row, which would
  * otherwise accumulate on every dummy-container merge. Run it in one transaction. Merging a thread with itself does
  * nothing. The loser's attachment value links move to the winner first, so attachments follow the winner's project. The
- * winner keeps one link to a project of a space (`mergeMailThreadSpaceLinks`).
+ * winner takes the loser's links to projects of spaces (`mergeMailThreadSpaceLinks`).
  */
 export async function reassignThread(client: PoolClient, fromThreadId: string, toThreadId: string): Promise<void> {
   requireManagedTransaction(client);
@@ -550,7 +555,7 @@ export async function reassignThread(client: PoolClient, fromThreadId: string, t
       queueAffinity: createActionQueueAffinity(),
       writer: SYSTEM_WRITER,
     });
-    await mergeMailThreadSpaceLinks(client, fromThreadId, toThreadId);
+    await mergeMailThreadSpaceLinks(client, loserId, winnerId);
     await client.query(`UPDATE mail_message_meta SET thread_id = $2 WHERE thread_id = $1`, [fromThreadId, toThreadId]);
     await client.query(
       `INSERT INTO mail_thread_aliases (from_thread_id, to_thread_id) VALUES ($1, $2)
@@ -562,6 +567,7 @@ export async function reassignThread(client: PoolClient, fromThreadId: string, t
       toThreadId,
     ]);
     await client.query(`DELETE FROM mail_threads WHERE id = $1`, [fromThreadId]);
+    await queueMailThreadSharing(client, toThreadId);
   } catch (error) {
     markManagedTransactionRollbackOnly(client, error);
     throw error;
