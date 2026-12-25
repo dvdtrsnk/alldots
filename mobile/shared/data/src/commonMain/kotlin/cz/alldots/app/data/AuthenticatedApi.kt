@@ -252,10 +252,12 @@ class AuthenticatedApi(
     /**
      * Sends a request and answers what came back. [goesLast] is for a write whose answer has to be the server's own:
      * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
-     * confirms an Inbox card into a space or takes that back, deletes something with a credential, or decides an
-     * approval request whose outcome is then followed. It is never queued and goes out only after every change that
-     * waits on the device ([OfflineLayer.sendLast]). [shown] is what the screen shows where a write of a space writes,
-     * for the queue to compare with the server's item; it is not sent.
+     * confirms an Inbox card into a space or takes that back, deletes something with a credential, starts or ends the
+     * sharing of a project, or decides an approval request whose outcome is then followed. It is
+     * never queued and goes out only after every change that waits on the device ([OfflineLayer.sendLast]); with
+     * [afterSpaceTexts] the note texts of the spaces are among them, for a write after which the device loses a space.
+     * [shown] is what the screen shows where a write of a space writes, for the queue to compare with the server's item;
+     * it is not sent.
      */
     suspend fun send(
         method: HttpMethod,
@@ -266,6 +268,7 @@ class AuthenticatedApi(
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
         goesLast: Boolean = false,
+        afterSpaceTexts: Boolean = false,
         shown: ShownValues? = null,
     ): ApiResponse {
         val stored = storage.load()
@@ -277,7 +280,7 @@ class AuthenticatedApi(
         val layer = offline
         val answered = when {
             layer == null -> transmit(session, request)
-            goesLast -> layer.sendLast(session, request) { transmit(session, it) }
+            goesLast -> layer.sendLast(session, request, afterSpaceTexts) { transmit(session, it) }
             queued != null && !OfflineRoutes.keeps(method, path) ->
                 layer.write(session, queued, request) { transmit(session, it) }
             else -> dispatch(session, request)

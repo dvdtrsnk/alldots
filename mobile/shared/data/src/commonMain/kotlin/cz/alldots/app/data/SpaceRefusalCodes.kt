@@ -13,6 +13,7 @@ private val SPACE_REFUSALS = mapOf(
     "space_member_is_owner" to SpaceRefusal.MEMBER_IS_OWNER,
     "rate_limited" to SpaceRefusal.RATE_LIMITED,
     "validation_failed" to SpaceRefusal.VALIDATION_FAILED,
+    "project_transfer_running" to SpaceRefusal.TRANSFER_RUNNING,
 )
 
 private const val NOT_FOUND_STATUS = 404

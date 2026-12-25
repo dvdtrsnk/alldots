@@ -103,13 +103,14 @@ final class MacWindowsTests: XCTestCase {
         window.close()
     }
 
-    func testANotificationOfASharedSpaceNeverOpensAsAnItemOfThePersonsOwn() async throws {
+    func testANotificationOfASharedSpaceOrAboutProjectsNeverOpensAPage() async throws {
         let (windows, window) = try await open()
         let model = try XCTUnwrap(windows.active)
         let notifications = try XCTUnwrap(composition).notifications
         let page = model.current.destination
         for target in [NotificationTarget.event(id: "e", spaceId: "s1"), .task(id: "t", spaceId: "s1"),
-                       .approval(id: "a", spaceId: "s1"), .spaces] {
+                       .approval(id: "a", spaceId: "s1"), .spaces, .projectInvitations,
+                       .project(id: "p", spaceId: "s1"), .projects] {
             notifications.openTarget(target)
             XCTAssertNil(model.activeTab.peek)
             XCTAssertEqual(model.current.destination, page)

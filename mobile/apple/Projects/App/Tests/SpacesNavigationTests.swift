@@ -32,14 +32,19 @@ final class SpacesNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testATappedSpacesNotificationOpensTheProfileSheetOnTheSpacesPage() {
-        let context = NavigationContext()
-        let calendar = SpacesStackSpy()
-        context.register(calendar, for: .calendar)
+    func testATappedNotificationAboutSpacesOrProjectsOpensTheProfileSheetOnTheSpacesPage() {
+        let targets: [NotificationTarget] = [
+            .spaces, .projectInvitations, .project(id: "p1", spaceId: "s1"), .projects
+        ]
+        for target in targets {
+            let context = NavigationContext()
+            let calendar = SpacesStackSpy()
+            context.register(calendar, for: .calendar)
 
-        context.open(.spaces, chat: SempChatPresenter())
+            context.open(target, chat: SempChatPresenter())
 
-        XCTAssertEqual(calendar.sheets, [.profile(opening: [.page(.spaces)])])
+            XCTAssertEqual(calendar.sheets, [.profile(opening: [.page(.spaces)])], "\(target)")
+        }
     }
 
     @MainActor

@@ -74,7 +74,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
 
     suspend fun toggleDone(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) {
-            repository.setTaskDone(entry, !(entry.isDone || entry.isSkipped))
+            repository.setTaskDone(entry, wantedTaskStatus(entry.status, skip = false) == CalendarEntry.STATUS_DONE)
         } else {
             refused(false)
         }
@@ -174,6 +174,29 @@ suspend fun EditCalendarEntry.rescheduleFollowing(
     !entry.isRepeatingEvent || !entry.isEditable -> RepositoryResult.Failure(FailureKind.REJECTED)
     schedule == entry.schedule -> RepositoryResult.Content(entry.seriesId.orEmpty())
     else -> repository.rescheduleFollowing(entry, schedule, over)
+}
+
+/** Makes [write] of [task]: by the command of [event] when it says so, else on the task itself. */
+suspend fun EditCalendarEntry.setStatus(
+    task: CalendarEntry,
+    event: CalendarEntry?,
+    write: TaskStatusWrite,
+): RepositoryResult<Unit> {
+    val host = event?.takeIf { write.byCommand }
+    val done = write.status == CalendarEntry.STATUS_DONE
+    // A task is marked done also in an event nobody can edit; only the event's kind and tenant matter there.
+    val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && when {
+        host == null -> true
+        done -> host.kind == CalendarEntryKind.EVENT && task.tenant == host.tenant
+        else -> task.canSitIn(host)
+    }
+    return when {
+        !fits -> refused(false)
+        host != null && done -> repository.completeTaskInEvent(task, host, write.over)
+        host != null -> repository.skipTaskInEvent(task, host, write.over)
+        write.status == CalendarEntry.STATUS_WONT_DO -> repository.skipTask(task, write.over)
+        else -> repository.setTaskDone(task, done, write.over)
+    }
 }
 
 /**

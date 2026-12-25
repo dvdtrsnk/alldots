@@ -1,7 +1,10 @@
 - All writes to item/database state go through the generic choke-point API
   (`POST`/`PATCH /api/items`, the relation endpoint, `confirm`/`revise`) — a new
   endpoint or process that mutates rows directly, bypassing it, is a high-severity
-  finding.
+  finding. The exceptions are the purge of a whole tenant (`tenantPurge`) and the move
+  of a project between its owner's personal tenant and the project's space
+  (`packages/data/src/projectTransfer/`), which takes whole rows from one tenant to the
+  other (`docs/architecture/data-model-and-writes.md`, *One write path*).
  
 - The backend assumes the first version: the schema is `0001_baseline.sql`, edited in
   place with the seed alongside. A second migration file, a backfill, a data cutover, a
@@ -112,7 +115,11 @@
   granted to one runtime role, returning only ids or numbers. Any of the following is
   critical, because it removes the second enforcement layer: granting a runtime role
   `BYPASSRLS`, superuser or table ownership; `SET row_security = off`; a permissive
-  policy that widens visibility; one query reading several tenants' rows.
+  policy that widens visibility; one query reading several tenants' rows; one transaction
+  that works in two tenants. The last has one exception,
+  `projectTransfer/moveBetweenOwnTenants.ts`, whose tenants both belong to the owner of
+  the transfer it locks. Outside tests and `testSupport/`, it and `db/pool.ts` are the
+  only code that sets `app.tenant_id`; a third place is critical.
 - A `SECURITY DEFINER` function that reads or writes a tenant table without confining
   itself to `app_current_tenant()` (filtering by it, or verifying the referenced row's
   tenant) is critical: it runs with the owner's privileges and so bypasses RLS for any
