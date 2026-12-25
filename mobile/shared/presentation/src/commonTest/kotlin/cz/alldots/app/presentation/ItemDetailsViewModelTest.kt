@@ -8,8 +8,10 @@ import cz.alldots.app.core.LinkState
 import cz.alldots.app.core.LinkedValue
 import cz.alldots.app.core.RepeatFrequency
 import cz.alldots.app.core.RepeatRule
+import cz.alldots.app.core.SpaceRole
 import cz.alldots.app.core.TaskRepeat
 import cz.alldots.app.core.TaskStatus
+import cz.alldots.app.core.TimelineVisibility
 import cz.alldots.app.core.ValueLink
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
@@ -731,4 +733,46 @@ class ItemDetailsViewModelTest : MainDispatcherTest() {
         runCurrent()
         assertTrue(fake.updates.isEmpty())
     }
+
+    @Test fun `a reminder is offered for what is in the person's day and follows the assignees and the switch`() =
+        runTest(dispatcher) {
+            val cases = listOf(
+                emptyList<String>() to true,
+                listOf("u1") to true,
+                listOf("u1", "u2") to true,
+                listOf("u2") to false,
+            )
+            fake.onUpdate = { item, change ->
+                val written = when (change) {
+                    is ItemChange.Assignees -> item.copy(assignees = change.userIds)
+                    is ItemChange.InMyDay -> item.copy(
+                        timelineVisibility =
+                            if (change.shown) TimelineVisibility.SHOWN else TimelineVisibility.HIDDEN,
+                    )
+                    else -> item
+                }
+                RepositoryResult.Content(written)
+            }
+            for ((assignees, offered) in cases) {
+                fake.onLoad = { _, _ -> RepositoryResult.Content(aTask("t1", assignees = assignees)) }
+                val vm = fake.factory(accessAs(SpaceRole.EDITOR), directoryOf(me = "u1"))
+                    .itemDetailsViewModel(ItemKind.TASK, "t1")
+                runCurrent()
+
+                assertEquals(offered, vm.state.value.offersReminder, "$assignees")
+                vm.close()
+            }
+
+            fake.onLoad = { _, _ -> RepositoryResult.Content(aTask("t1")) }
+            val vm = fake.factory(accessAs(SpaceRole.EDITOR), directoryOf(me = "u1"))
+                .itemDetailsViewModel(ItemKind.TASK, "t1")
+            runCurrent()
+            vm.onAction(ItemDetailsAction.SetAssignees(listOf("u2")))
+            runCurrent()
+            assertEquals(false, vm.state.value.offersReminder)
+            vm.onAction(ItemDetailsAction.SetInMyDay(true))
+            runCurrent()
+            assertEquals(true, vm.state.value.offersReminder)
+            vm.close()
+        }
 }
