@@ -299,6 +299,32 @@ describe("other ways a task is made in a space", () => {
     expect(await stored(task.id)).not.toHaveProperty("assignees");
   });
 
+  it("gives a task to the person a run of the project's agent says asked for it", async () => {
+    const space = await newSpace();
+    const projects = await databaseOf(space.id, "projects");
+    const project = await asOwner(space, () =>
+      chokePoint.createItem({ databaseId: projects, properties: { name: "Garden" } }),
+    );
+    await asOwner(space, () =>
+      withTransaction(pool, (client) =>
+        client.query(
+          "INSERT INTO agent_database_grants (project_item_id, database_id, access) VALUES ($1, $2, 'write')",
+          [project.id, space.tasks],
+        ),
+      ),
+    );
+
+    const task = await runInTenant(space.id, () =>
+      chokePoint.createItem({ databaseId: space.tasks, properties: { name: "Prune" } }, undefined, undefined, {
+        writerKind: "agent",
+        agentProjectItemId: project.id,
+        askedByUserId: space.editor,
+      }),
+    );
+
+    expect((await stored(task.id)).assignees).toEqual([space.editor]);
+  });
+
   it("gives nobody a task of a job, which has no acting user", async () => {
     const space = await newSpace();
 
