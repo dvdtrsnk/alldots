@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -23,17 +23,11 @@ const READ = makeSharedProject({ spaceId: "s-read", projectId: "p-read", name: "
 /** The section as the account page holds it: it reads the list, and reads it again on every change. */
 function Harness({ operations, onChanged }: { operations: SharedProjectOperations; onChanged: () => void }) {
   const { resource, reload } = useRefreshableResource(() => operations.listSharedProjects(), [operations]);
-  const [changes, setChanges] = useState(0);
   const changed = useCallback(() => {
     onChanged();
-    setChanges((count) => count + 1);
     reload();
   }, [onChanged, reload]);
-  return (
-    <div data-changes={changes}>
-      <SharedProjectsSection projects={resource} onRetry={reload} operations={operations} onChanged={changed} />
-    </div>
-  );
+  return <SharedProjectsSection projects={resource} onRetry={reload} operations={operations} onChanged={changed} />;
 }
 
 function renderSection(projects: SharedProject[], overrides: Partial<SharedProjectOperations> = {}) {
@@ -445,6 +439,22 @@ describe("SharedProjectsSection", () => {
     expect(screen.getByText(/Request an archive of this project/)).toBeInTheDocument();
     await user().click(screen.getByRole("button", { name: "Request export" }));
     expect(operations.requestExport).toHaveBeenCalledExactlyOnceWith("s-own");
+  });
+
+  it("keeps an open export as it is when the list is read again, and closes it on a second press", async () => {
+    const { operations } = renderSection([OWN, EDITED]);
+    const toggle = await screen.findByRole("button", { name: EXPORT });
+    await user().click(toggle);
+    await screen.findByText("You have no exports yet");
+
+    await user().click(screen.getByRole("button", { name: LEAVE }));
+    await user().click(screen.getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(operations.listSharedProjects).toHaveBeenCalledTimes(2));
+
+    expect(operations.listExports).toHaveBeenCalledTimes(1);
+    await user().click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("heading", { name: "Data export" })).not.toBeInTheDocument();
   });
 
   it("shows a refused export request with the text of the refusal", async () => {

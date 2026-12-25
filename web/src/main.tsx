@@ -37,10 +37,9 @@ import { createDefaultViewRegistry } from "./views/registerViews.js";
  * `?page=admin` routes to the admin page (issue #1079); the page itself is shown only to an admin
  * session, and a member sees a notice instead.
  * `?page=account` routes to the caller's own account page (issue #1083): the data export, the shared projects and
- * self-deletion. Every authenticated session may open it. `?page=project` and `?page=projects`, which notifications
- * about a shared project link to, open the same page; the other parameters of `?page=project` are not read.
- * `?page=project-invitations` routes to the invitations to shared projects addressed to the caller, which the
- * invitation mail and notification link to.
+ * self-deletion. Every authenticated session may open it. `?page=project` and `?page=projects` open the same page,
+ * where the caller's shared projects are; the other parameters of `?page=project` are not read.
+ * `?page=project-invitations` routes to the invitations to shared projects addressed to the caller.
  * `?page=invite#token=<token>` routes to the invitation acceptance page (issue #1088); the token travels
  * in the fragment, which the browser never sends to the server, and the page clears it from the address
  * bar on mount. The page is public: it runs without a session and calls the plain `fetch`.
