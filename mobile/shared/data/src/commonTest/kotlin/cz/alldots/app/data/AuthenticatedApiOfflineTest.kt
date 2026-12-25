@@ -313,7 +313,9 @@ class AuthenticatedApiOfflineTest {
             HttpEventMergeRepository(it).accept("m1")
         },
         Move("PUT $MAIL_LINK", MailSpaceOutcome.Done(Unit)) { HttpMailSpaceRepository(it).link("th1", spaceProject) },
-        Move("DELETE $MAIL_LINK", MailSpaceOutcome.Done(Unit)) { HttpMailSpaceRepository(it).unlink("th1") },
+        Move("DELETE $MAIL_LINK", MailSpaceOutcome.Done(Unit)) {
+            HttpMailSpaceRepository(it).unlink("th1", spaceProject)
+        },
         Move(MAIL_TASK, MailSpaceOutcome.Done(MailSpaceItemRef("s1", "k1")), """{"spaceId":"s1","taskId":"k1"}""") {
             HttpMailSpaceRepository(it).createTask("th1", spaceProject, MailSpaceTask("Call", null, "key-1"))
         },

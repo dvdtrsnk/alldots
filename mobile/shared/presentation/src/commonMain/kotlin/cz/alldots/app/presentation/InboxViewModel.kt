@@ -20,7 +20,8 @@ import kotlinx.coroutines.launch
  * allows come from the server and the domain; this decides what the screen shows and passes each action to the flow
  * that owns it. Expected failures are state, cancellation is not; a retry or a refresh supersedes the load before it.
  * While Semp computes a card the stack is read again every few seconds, so that its proposal appears by itself. The
- * spaces a card may go into are read with the stack, except by that repetition, and a space in [lostSpaces] leaves them.
+ * shared projects a card may go into are read with the stack, except by that repetition, and a space in [lostSpaces]
+ * takes its own with it.
  */
 class InboxViewModel internal constructor(
     dependencies: InboxDependencies,
@@ -35,14 +36,14 @@ class InboxViewModel internal constructor(
         deps = deps,
         reload = { reload(showWait = false) },
     )
-    private val edits = InboxEditFlow(context)
+    private val options = InboxOptionsFlow(context)
+    private val destinations = InboxDestinationFlow(context, offered = options::prefetch)
+    private val edits = InboxEditFlow(context, destinations)
     private val decisions = InboxDecisionFlow(context)
     private val results = InboxResultFlow(context)
     private val proposals = InboxProposalFlow(context)
     private val undo = InboxUndoFlow(context)
     private val unanswered = InboxSettleFlow(context)
-    private val options = InboxOptionsFlow(context)
-    private val destinations = InboxDestinationFlow(context)
     private val previews = AttachmentPreviews(viewModelScope, deps.openAttachment) { preview ->
         update { it.copy(attachment = preview) }
     }
@@ -71,7 +72,6 @@ class InboxViewModel internal constructor(
             is InboxResultAction -> results.handle(action)
             is InboxProposalAction -> proposals.handle(action)
             InboxAction.Undo -> undo.undo()
-            is InboxDestinationAction -> destinations.handle(action)
             is InboxAction.OpenAttachment -> previews.open(action.attachmentId, attachment(action))
             InboxAction.CloseAttachment -> previews.close()
         }
@@ -86,7 +86,7 @@ class InboxViewModel internal constructor(
 
     private fun reload(showWait: Boolean) {
         load(showWait)
-        destinations.loadSpaces()
+        destinations.loadOwned()
     }
 
     private fun load(showWait: Boolean) {

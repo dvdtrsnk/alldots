@@ -10,6 +10,8 @@ struct MailThreadScreen: View {
 
     // MARK: - Dependencies
     @StateObject private var viewModel: MailThreadViewModel
+    /// True until the sheet of the choice of a project has left the screen, not only until the state closed it.
+    @State private var isPickerOnScreen = false
 
     // MARK: - State
     @Environment(\.dismiss)
@@ -32,11 +34,17 @@ struct MailThreadScreen: View {
                 actions: { dismissButton },
                 message: { Text(verbatim: failureMessage) }
             )
-            .sheet(isPresented: sheet(viewModel.state.space.picker != nil, close: .closePicker)) {
+            .sheet(
+                isPresented: sheet(viewModel.state.space.picker != nil, close: .closePicker),
+                onDismiss: { isPickerOnScreen = false }
+            ) {
                 MailSpacePickerSheet(state: viewModel.state.space) { viewModel.send(.space($0)) }
             }
             .sheet(isPresented: sheet(viewModel.state.space.taskForm != nil, close: .closeTaskForm)) {
                 MailSpaceTaskSheet(state: viewModel.state.space) { viewModel.send(.space($0)) }
+            }
+            .onChange(of: viewModel.state.space.picker != nil) { _, isOpen in
+                if isOpen { isPickerOnScreen = true }
             }
             .onChange(of: viewModel.closeRequests) { dismiss() }
             .accessibilityElement(children: .contain)
@@ -65,7 +73,7 @@ private extension MailThreadScreen {
                 MailThreadHeader(state: viewModel.state) { viewModel.send($0) }
                 VStack(spacing: 0) {
                     ForEach(viewModel.state.messages) { message in
-                        MailMessageCard(message: message, copiesToSpace: copiesToSpace) { viewModel.send($0) }
+                        MailMessageCard(message: message, copyTargets: copyTargets) { viewModel.send($0) }
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier(MailIdentifiers.messagePrefix + message.emailId)
                         if message.id != viewModel.state.messages.last?.id { Divider().padding(.leading, 62) }
@@ -87,6 +95,13 @@ private extension MailThreadScreen {
             .padding(.bottom, Theme.Spacing.large)
         }
         .background(Theme.Colors.groupedBackground)
+        .alert(
+            Text(verbatim: viewModel.state.space.question?.title ?? ""),
+            isPresented: shareAsked,
+            presenting: viewModel.state.space.question,
+            actions: { _ in shareButtons },
+            message: { Text(verbatim: $0.message) }
+        )
         .refreshesInBackground { await viewModel.refresh() }
         .safeAreaInset(edge: .bottom) { if viewModel.state.canReply { replyBar } }
     }
@@ -140,12 +155,24 @@ private extension MailThreadScreen {
         ) { viewModel.send(.move(move)) }
     }
 
+    @ViewBuilder var shareButtons: some View {
+        Button { viewModel.send(.space(.confirmLink)) } label: { Text("mail.space.confirm.add", bundle: .module) }
+        Button(role: .cancel) { viewModel.send(.space(.dismissLink)) } label: {
+            Text("common.cancel", bundle: .module)
+        }
+    }
+
     var dismissButton: some View {
         Button(role: .cancel) { viewModel.send(.dismissFailure) } label: { Text("state.ok", bundle: .module) }
     }
 
-    /// Whether the attachments can be copied into a space: the thread is linked to a project the space still has.
-    var copiesToSpace: Bool { viewModel.state.space.link?.usable == true }
+    /// The linked projects the attachments can be copied into: the ones that are still there.
+    var copyTargets: [MailSpaceProjectView] { viewModel.state.space.links.filter(\.usable) }
+
+    /// The question waits until the sheet of the choice is gone: an alert shown over a closing sheet is dropped.
+    var shareAsked: Binding<Bool> {
+        Binding(get: { viewModel.state.space.question != nil && !isPickerOnScreen }, set: { _ in })
+    }
 
     /// Why what the person did failed: the reason of a write into a space, else the one of the thread's own action.
     var failureMessage: String {

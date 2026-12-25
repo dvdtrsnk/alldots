@@ -9,9 +9,10 @@ struct MailAttachmentRow: View {
 
     // MARK: - Dependencies
     let file: MailAttachmentItem
-    let copiesToSpace: Bool
+    /// The linked projects the file can be copied into.
+    let copyTargets: [MailSpaceProjectView]
     let save: () -> Void
-    let copy: () -> Void
+    let copy: (MailSpaceProjectRef) -> Void
     let open: (MailThreadTarget) -> Void
 
     // MARK: - Body
@@ -33,7 +34,14 @@ struct MailAttachmentRow: View {
                     .foregroundStyle(Theme.Colors.destructive)
                     .accessibilityIdentifier(MailIdentifiers.attachmentFailurePrefix + file.attachmentId)
             }
-            if copiesToSpace { MailAttachmentCopyRow(file: file, copy: copy, open: { open(.inSpace($0)) }) }
+            ForEach(copyTargets, id: \.project) { target in
+                MailAttachmentCopyRow(
+                    file: file,
+                    target: target,
+                    copy: { copy(target.project) },
+                    open: { open(.inSpace($0)) }
+                )
+            }
         }
         .padding(Theme.Spacing.small)
         .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))

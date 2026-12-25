@@ -7,6 +7,7 @@ import cz.alldots.app.domain.InboxAttachmentLocation
 import cz.alldots.app.domain.InboxCard
 import cz.alldots.app.domain.InboxCardKind
 import cz.alldots.app.domain.InboxCardStatus
+import cz.alldots.app.domain.InboxChoice
 import cz.alldots.app.domain.InboxContext
 import cz.alldots.app.domain.InboxControl
 import cz.alldots.app.domain.InboxCreatedItem
@@ -464,6 +465,19 @@ class HttpInboxRepositoryTest {
         assertEquals("ty2", recorder.bodyJson(7).getValue("typeId").jsonPrimitive.content)
         assertEquals(VERSION, recorder.bodyJson(2).getValue("ifVersion").jsonPrimitive.content)
         assertNull(recorder.bodyJson(3)["ifVersion"])
+    }
+
+    @Test
+    fun anOptionSaysTheSpaceOfASharedProjectAndNothingForAPersonalOne() = runTest {
+        val options = """{"options":[{"id":"g1","label":"Garden","spaceId":"s1"},
+            {"id":"p1","label":"Home","spaceId":null},{"id":"p2","label":"Work"}]}"""
+        val (repository, _, card) = loaded { request ->
+            json(if (request.url.encodedPath.endsWith("/options")) options else cards(TASK_CARD))
+        }
+
+        val answer = assertIs<RepositoryResult.Content<List<InboxChoice>>>(repository.options(card, "project"))
+
+        assertEquals(listOf("s1", null, null), answer.value.map { it.spaceId })
     }
 
     @Test

@@ -1,7 +1,6 @@
 package cz.alldots.app.presentation
 
 import cz.alldots.app.core.InboxSpaceRefusal
-import cz.alldots.app.core.ProjectRef
 import cz.alldots.app.domain.FieldValue
 import cz.alldots.app.domain.InboxCardStatus
 import cz.alldots.app.domain.InboxCondition
@@ -18,98 +17,31 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The choice of where an Inbox card goes: a project of a space the person owns or the personal tenant. */
+/** Where an Inbox card goes: a shared project the person owns or the personal tenant, picked in its project field. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class InboxDestinationTest : InboxSpaceFixture() {
-    @Test fun `only a card that may go there and an owner of a space get a destination`() = runTest(dispatcher) {
+    @Test fun `only a card that goes into a shared project gets a destination`() = runTest(dispatcher) {
+        val owned = listOf(sharedProject(FAMILY, "g0"))
         val cases = listOf(
-            Triple(listOf(FAMILY, TEAM), FIT, InboxDestinationState(null, listOf("People"), true, null)),
-            Triple(listOf(FAMILY), InboxSpaceFit(emptyList()), InboxDestinationState(null, emptyList(), false, null)),
-            Triple(listOf(FAMILY), null, null),
-            Triple(listOf(TEAM), FIT, null),
+            Triple(owned, FIT, InboxDestinationState(HOME, listOf("People"), true, null)),
+            Triple(owned, InboxSpaceFit(emptyList()), InboxDestinationState(HOME, emptyList(), false, null)),
+            Triple(owned, null, null),
+            Triple(listOf(sharedProject(TEAM, "v0")), FIT, null),
         )
-        for ((member, fit, destination) in cases) {
-            spaces.spaces = member
+        for ((shared, fit, destination) in cases) {
+            projects.listed = shared
             val vm = viewModel(ScriptedInbox(stackOf(card(fit = fit))))
-            assertEquals(destination, vm.top().destination)
-
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            runCurrent()
-            assertEquals(destination != null, vm.state.value.destinations != null)
-            vm.close()
-        }
-    }
-
-    @Test fun `the choice lists the owned spaces and the open projects of the picked one`() = runTest(dispatcher) {
-        spaces.spaces = listOf(FAMILY, TEAM, CLUB)
-        val gate = CompletableDeferred<Unit>()
-        catalogs.openStep = { answersLate(gate, RepositoryResult.Content(listOf(GARDEN)))() }
-        val vm = viewModel(ScriptedInbox(stackOf(card())))
-        val owned = listOf(ShareSpace("s3", "Klub"), ShareSpace("s1", "Rodina"))
-
-        vm.onAction(InboxAction.OpenDestinations("a"))
-        runCurrent()
-        val opened = InboxDestinationPicker("a", owned, null, emptyList(), ChoicesPhase.IDLE)
-        assertEquals(opened, vm.state.value.destinations)
-
-        vm.onAction(InboxAction.PickSpace("s2"))
-        assertEquals(opened, vm.state.value.destinations, "A space the person does not own cannot be picked")
-        vm.onAction(InboxAction.PickSpace("s1"))
-        runCurrent()
-        assertEquals(opened.copy(spaceId = "s1", projectsPhase = ChoicesPhase.LOADING), vm.state.value.destinations)
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(
-            opened.copy(spaceId = "s1", projects = listOf(GARDEN), projectsPhase = ChoicesPhase.READY),
-            vm.state.value.destinations,
-        )
-        vm.onAction(InboxAction.PickProject("unknown"))
-        assertNull(vm.target())
-
-        vm.onAction(InboxAction.CloseDestinations)
-        assertNull(vm.state.value.destinations)
-        assertNull(vm.target())
-        vm.close()
-    }
-
-    @Test fun `projects that cannot be read are said so and picking the space again reads them`() =
-        runTest(dispatcher) {
-            catalogs.open = OFFLINE
-            val vm = viewModel(ScriptedInbox(stackOf(card())))
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            runCurrent()
-            assertEquals("s1", vm.state.value.destinations?.spaceId, "The only owned space is picked at once")
-            assertEquals(ChoicesPhase.ERROR, vm.state.value.destinations?.projectsPhase)
-
-            catalogs.open = RepositoryResult.Content(listOf(GARDEN))
-            vm.onAction(InboxAction.PickSpace("s1"))
-            runCurrent()
-            assertEquals(ChoicesPhase.READY, vm.state.value.destinations?.projectsPhase)
-            vm.close()
-        }
-
-    @Test fun `a chosen destination replaces the project of the card and personal gives it back`() =
-        runTest(dispatcher) {
-            val vm = viewModel(ScriptedInbox(stackOf(card(), card("b"))))
-            assertTrue("project" in vm.fields())
+            assertNull(vm.top().destination)
 
             chooseGarden(vm)
-            assertEquals(HOME, vm.target())
-            assertEquals(listOf("name", "date", "allDay"), vm.fields())
-            assertNull(vm.state.value.destinations)
-            assertNull(vm.state.value.cards[1].destination?.target, "The choice is of one card")
-
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            vm.onAction(InboxAction.PickSpace(null))
-            assertNull(vm.target())
-            assertNull(vm.state.value.destinations)
-            assertTrue("project" in vm.fields())
+            runCurrent()
+            assertEquals(destination, vm.top().destination)
             vm.close()
         }
+    }
 
     @Test fun `a card headed for a space lists what its editor does not show until it is personal again`() =
         runTest(dispatcher) {
@@ -153,8 +85,7 @@ class InboxDestinationTest : InboxSpaceFixture() {
                 vm.shared(),
             )
 
-            vm.onAction(InboxAction.OpenDestinations("a"))
-            vm.onAction(InboxAction.PickSpace(null))
+            choosePersonal(vm)
             assertNull(vm.shared())
             vm.close()
         }
@@ -236,7 +167,7 @@ class InboxDestinationTest : InboxSpaceFixture() {
     @Test fun `a refusal about the space shows on the card also when the person owns it no more`() =
         runTest(dispatcher) {
             decisions.onConfirm = {
-                spaces.spaces = listOf(TEAM)
+                projects.listed = emptyList()
                 refused(InboxSpaceRefusal.NOT_OWNER)
             }
             val vm = headedForGarden(ScriptedInbox(stackOf(card())))
@@ -249,56 +180,20 @@ class InboxDestinationTest : InboxSpaceFixture() {
             vm.close()
         }
 
-    @Test fun `projects of the space picked before do not replace the ones of the next`() = runTest(dispatcher) {
-        spaces.spaces = listOf(FAMILY, CLUB)
-        val gate = CompletableDeferred<Unit>()
-        val pitch = ProjectRef("p9", "Hřiště", null, null)
-        catalogs.openStep = { id ->
-            if (id == "s1") {
-                answersLate(gate, RepositoryResult.Content(listOf(GARDEN)))()
-            } else {
-                RepositoryResult.Content(listOf(pitch))
-            }
+    @Test fun `the field of the project stays with a destination and with an invalid project`() =
+        runTest(dispatcher) {
+            val invalid = card().copy(
+                status = InboxCardStatus.INVALID,
+                invalid = InboxInvalid("archived", "project", "Archived"),
+            )
+            val vm = headedForGarden(ScriptedInbox(stackOf(card()), stackOf(invalid)))
+            assertTrue("project" in vm.fields())
+            vm.onAction(InboxAction.Refresh)
+            runCurrent()
+            assertEquals(HOME, vm.target())
+            assertTrue("project" in vm.fields())
+            vm.close()
         }
-        val vm = viewModel(ScriptedInbox(stackOf(card())))
-        vm.onAction(InboxAction.OpenDestinations("a"))
-        vm.onAction(InboxAction.PickSpace("s1"))
-        runCurrent()
-        vm.onAction(InboxAction.PickSpace("s3"))
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals("s3", vm.state.value.destinations?.spaceId)
-        assertEquals(listOf(pitch), vm.state.value.destinations?.projects)
-
-        vm.onAction(InboxAction.PickProject(pitch.id))
-        vm.onAction(InboxAction.OpenDestinations("a"))
-        assertEquals("s3", vm.state.value.destinations?.spaceId, "The choice opens at the space the card goes into")
-        vm.close()
-    }
-
-    @Test fun `an open choice closes when its card may go into a space no more`() = runTest(dispatcher) {
-        val vm = viewModel(ScriptedInbox(stackOf(card()), stackOf(card(fit = null))))
-        vm.onAction(InboxAction.OpenDestinations("a"))
-        runCurrent()
-        vm.onAction(InboxAction.Refresh)
-        runCurrent()
-        assertNull(vm.state.value.destinations)
-        vm.close()
-    }
-
-    @Test fun `a project that makes the card invalid still shows so that it can be repaired`() = runTest(dispatcher) {
-        val invalid = card().copy(
-            status = InboxCardStatus.INVALID,
-            invalid = InboxInvalid("archived", "project", "Archived"),
-        )
-        val vm = headedForGarden(ScriptedInbox(stackOf(card()), stackOf(invalid)))
-        assertFalse("project" in vm.fields())
-        vm.onAction(InboxAction.Refresh)
-        runCurrent()
-        assertEquals(HOME, vm.target())
-        assertTrue("project" in vm.fields())
-        vm.close()
-    }
 
     @Test fun `a card that may go into a space no more returns to personal`() = runTest(dispatcher) {
         val computing = card(fit = null).copy(status = InboxCardStatus.COMPUTING)
@@ -314,41 +209,33 @@ class InboxDestinationTest : InboxSpaceFixture() {
                 runCurrent()
             }
             assertEquals(target, vm.target())
-            assertEquals(target == null, "project" in vm.fields())
+            assertTrue("project" in vm.fields())
             vm.close()
         }
     }
 
-    @Test fun `a lost space takes its destination and its choice with it`() = runTest(dispatcher) {
-        spaces.spaces = listOf(FAMILY, CLUB)
+    @Test fun `a lost space takes its destination and its options with it`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedInbox(stackOf(card(), card("b"))))
-        vm.onAction(InboxAction.OpenDestinations("a"))
-        vm.onAction(InboxAction.PickSpace("s1"))
-        runCurrent()
-        vm.onAction(InboxAction.PickProject(GARDEN.id))
-        vm.onAction(InboxAction.OpenDestinations("b"))
-        vm.onAction(InboxAction.PickSpace("s1"))
+        chooseGarden(vm)
+        vm.onAction(InboxAction.OpenPicker("b", "project"))
         runCurrent()
 
-        spaces.spaces = listOf(CLUB)
+        projects.listed = emptyList()
         lost.emit("s1")
         runCurrent()
 
         assertNull(vm.target())
-        assertEquals(
-            InboxDestinationPicker("b", listOf(ShareSpace("s3", "Klub")), null, emptyList(), ChoicesPhase.IDLE),
-            vm.state.value.destinations,
-        )
+        assertEquals(listOf("p1", null), vm.state.value.picker?.options?.map { it.id })
         vm.close()
     }
 
-    @Test fun `a read of the spaces under way when one is lost does not bring it back`() = runTest(dispatcher) {
+    @Test fun `a lost project stays lost when a read under way still lists it`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         var reads = 0
-        spaces.spacesStep = {
+        projects.step = {
             reads += 1
             if (reads == 1) {
-                answersLate(gate, RepositoryResult.Content(listOf(FAMILY)))()
+                answersLate(gate, RepositoryResult.Content(listOf(sharedProject(FAMILY, "g0"))))()
             } else {
                 RepositoryResult.Content(emptyList())
             }
@@ -358,13 +245,14 @@ class InboxDestinationTest : InboxSpaceFixture() {
         gate.complete(Unit)
         runCurrent()
         assertEquals(2, reads)
+        vm.onAction(InboxAction.Pick("a", "project", "g1"))
         assertNull(vm.top().destination)
         vm.close()
     }
 
-    @Test fun `spaces that cannot be read again keep the ones shown`() = runTest(dispatcher) {
+    @Test fun `shared projects that cannot be read again keep the ones shown`() = runTest(dispatcher) {
         val vm = headedForGarden(ScriptedInbox(stackOf(card())))
-        spaces.spacesStep = { OFFLINE }
+        projects.step = { OFFLINE }
         vm.onAction(InboxAction.Refresh)
         runCurrent()
         assertEquals(HOME, vm.target())

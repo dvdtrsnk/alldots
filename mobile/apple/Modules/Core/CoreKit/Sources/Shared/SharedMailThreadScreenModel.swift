@@ -155,7 +155,9 @@ extension SharedMailThreadScreenModel {
             savePhase: savePhase(item.savePhase),
             saveFailure: item.saveFailure.map(FailureKind.init),
             saveUnavailable: item.saveUnavailable.map(\.unavailable),
-            spaceCopy: spaceCopy(item.spaceCopy)
+            spaceCopies: Dictionary(
+                uniqueKeysWithValues: item.spaceCopies.map { (MailSpaceProjectRef($0.key), spaceCopy($0.value)) }
+            )
         )
     }
 
@@ -203,8 +205,12 @@ extension MailThreadAction {
         case .markUnread: SharedSDK.MailThreadActionMarkUnread.shared
         case .saveAttachment(let emailId, let attachmentId):
             SharedSDK.MailThreadActionSaveAttachment(emailId: emailId, attachmentId: attachmentId)
-        case .copyAttachment(let emailId, let attachmentId):
-            SharedSDK.MailThreadActionCopyAttachment(emailId: emailId, attachmentId: attachmentId)
+        case .copyAttachment(let emailId, let attachmentId, let project):
+            SharedSDK.MailThreadActionCopyAttachment(
+                emailId: emailId,
+                attachmentId: attachmentId,
+                project: project.shared
+            )
         case .space(let action): SharedSDK.MailThreadActionSpace(action: action.shared)
         case .toggleFlag: SharedSDK.MailThreadActionToggleFlag.shared
         case .move(let move): SharedSDK.MailThreadActionMove(to: move.shared)

@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.MailContentUnavailable
+import cz.alldots.app.core.MailSharePreview
 import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.core.ProjectRef
 
@@ -41,21 +42,30 @@ data class MailSpaceFailure(
 )
 
 /**
- * The sheet that links the thread to a project: the space being picked ([spaceId], `null` before one is) and its open
- * projects. [failure] says why the last link did not go through.
+ * The sheet that links the thread to a shared project: the open projects the person can link. [failure] says why the
+ * last link did not go through.
  */
 data class MailSpacePicker(
-    val spaceId: String? = null,
     val projects: List<ProjectRef> = emptyList(),
     val projectsPhase: ChoicesPhase = ChoicesPhase.IDLE,
     val failure: MailSpaceFailure? = null,
 )
 
 /**
- * The sheet that makes a task in the space; it starts with [suggestedName], the subject of the thread. It stays open
- * without a link while it has a [failure] to show.
+ * The sheet that makes a task in the linked [project]; it starts with [suggestedName], the subject of the thread. It
+ * stays open without a link while it has a [failure] to show.
  */
-data class MailSpaceTaskForm(val suggestedName: String, val failure: MailSpaceFailure? = null)
+data class MailSpaceTaskForm(
+    val project: MailSpaceProjectView,
+    val suggestedName: String,
+    val failure: MailSpaceFailure? = null,
+)
+
+/**
+ * Asks before the conversation is added to [project]: all its members will see it. [preview] counts what they will
+ * see, `null` until it is read and when it cannot be.
+ */
+data class MailShareQuestion(val project: MailSpaceProjectView, val preview: MailSharePreview? = null)
 
 enum class MailSpaceItemKind { PROJECT, TASK, FILE }
 
@@ -66,15 +76,17 @@ data class MailSpaceItem(val kind: MailSpaceItemKind, val spaceId: String, val i
 data class MailSpaceMadeTask(val item: MailSpaceItem, val name: String, val spaceName: String?)
 
 /**
- * The thread's side of the spaces the person owns. [spaces] are those spaces, empty for a person who owns none, who
- * is offered nothing. [link] is the project the thread is linked to. [writingLink] and [creatingTask] are `true` while
- * the link is written and while a task is made, also after their sheet was closed. [picker] and [taskForm] are the
- * open sheets. [failure] says next to [MailThreadState.actionFailed] why a write whose sheet is closed, or that has
- * none, did not go through.
+ * The thread's side of the shared projects the person may edit. [canLink] is `true` when there is one, else they are
+ * offered nothing. [links] are the projects the thread is linked to, in the order of the server, and [suggested] one
+ * the server proposes. [writingLink] and [creatingTask] are `true` while a link is written and while a task is made,
+ * also after their sheet was closed. [picker], [question] and [taskForm] are what is open. [failure] says next to
+ * [MailThreadState.actionFailed] why a write whose sheet is closed, or that has none, did not go through.
  */
 data class MailThreadSpaceState(
-    val spaces: List<ShareSpace> = emptyList(),
-    val link: MailSpaceProjectView? = null,
+    val canLink: Boolean = false,
+    val links: List<MailSpaceProjectView> = emptyList(),
+    val suggested: MailSpaceProjectView? = null,
+    val question: MailShareQuestion? = null,
     val writingLink: Boolean = false,
     val picker: MailSpacePicker? = null,
     val creatingTask: Boolean = false,
@@ -93,23 +105,32 @@ data class MailAttachmentCopy(
     val failure: MailSpaceFailure? = null,
 )
 
-/** What the person does with the link of a thread, and the task they make through it. */
+/** What the person does with the links of a thread, and the task they make through one. */
 sealed interface MailThreadSpaceAction {
-    /** Opens the choice of a project, at the space the thread is linked to or the only one the person owns. */
+    /** Opens the choice of a shared project. */
     data object OpenPicker : MailThreadSpaceAction
 
-    data class ChooseSpace(val spaceId: String) : MailThreadSpaceAction
+    /** Reads the projects of an open choice again. */
+    data object RetryProjects : MailThreadSpaceAction
 
-    /** Links the thread to a project of the chosen space, in the place of the link it has. */
-    data class Link(val projectId: String) : MailThreadSpaceAction
+    /** Asks whether to add the conversation to the project; nothing is sent that adds it. */
+    data class Link(val spaceId: String, val projectId: String) : MailThreadSpaceAction
+
+    /** Adds the conversation to the project that was asked about. */
+    data object ConfirmLink : MailThreadSpaceAction
+
+    data object DismissLink : MailThreadSpaceAction
 
     data object ClosePicker : MailThreadSpaceAction
 
-    data object Unlink : MailThreadSpaceAction
+    data class Unlink(val project: MailSpaceProjectRef) : MailThreadSpaceAction
 
-    data object OpenTaskForm : MailThreadSpaceAction
+    data class OpenTaskForm(val project: MailSpaceProjectRef) : MailThreadSpaceAction
 
-    /** Makes a task in the linked project; [day] is `yyyy-MM-dd`, `null` for none. A blank [name] sends nothing. */
+    /**
+     * Makes a task in the project of the open form; [day] is `yyyy-MM-dd`, `null` for none. A blank [name] sends
+     * nothing.
+     */
     data class CreateTask(val name: String, val day: String?) : MailThreadSpaceAction
 
     data object CloseTaskForm : MailThreadSpaceAction
