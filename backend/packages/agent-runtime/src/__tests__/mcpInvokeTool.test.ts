@@ -839,13 +839,13 @@ describe("MCP invoke adapter (issue #128)", () => {
           return { own, serverId, projectItemId };
         });
         const { own: ownRegistration, serverId: ownServerId, projectItemId } = ownFixture;
+        // A row the grant writer refuses, as the project is not of this tenant.
         await runInTenant(getTenantZeroId(), () =>
           withTransaction(runtimePool, (client) =>
-            setProjectMcpGrantForAgentPage(client, {
+            client.query("INSERT INTO project_mcp_grants (project_item_id, mcp_tool_registration_id) VALUES ($1, $2)", [
               projectItemId,
-              mcpToolRegistrationId: registration.id,
-              granted: true,
-            }),
+              registration.id,
+            ]),
           ),
         );
         const run = await runInTenant(tenantB, () =>

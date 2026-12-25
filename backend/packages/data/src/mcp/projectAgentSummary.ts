@@ -5,11 +5,8 @@ import { deriveRunDisplayStatus } from "../agentRuns/agentRunDisplayStatus.js";
 import { replyOutcomeOfStoredSteps, type ReplyOutcome } from "../agentRuns/replyOutcome.js";
 import { requireSingleRow } from "../db/pool.js";
 import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
-import {
-  listCarriedOutcomes,
-  listHeartbeatsByProject,
-  listLastFinishedOccurrenceRuns,
-} from "../scheduler/schedulerStore.js";
+import { listCarriedOutcomes } from "../scheduler/carriedOutcomes.js";
+import { listHeartbeatsByProject, listLastFinishedOccurrenceRuns } from "../scheduler/schedulerStore.js";
 import { countEffectiveMcpGrants, listMcpToolGrantsForProject } from "./mcpAgentPageGrants.js";
 
 /** `needsAttention` is true when any count is above zero. */

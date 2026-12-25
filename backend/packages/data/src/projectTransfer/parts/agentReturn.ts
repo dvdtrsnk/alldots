@@ -10,7 +10,8 @@ import {
   guidanceDriftHeartbeatStore,
 } from "../../guidanceDrift/guidanceDriftHeartbeatStore.js";
 import { projectAgentGuidanceVersionStore } from "../../projectAgentGuidanceVersionStore.js";
-import { listLastFinishedOccurrenceRuns, type CarriedOutcome } from "../../scheduler/schedulerStore.js";
+import type { CarriedOutcome } from "../../scheduler/carriedOutcomes.js";
+import { listLastFinishedOccurrenceRuns } from "../../scheduler/schedulerStore.js";
 import { getAgentRun } from "../../agentRuns/agentRunsStore.js";
 import { closeSpaceHandoff, deleteStartingSpaceHandoff } from "../../semp/sempSpaceHandoffsStore.js";
 import { listParkedRows } from "../parkedRowsStore.js";

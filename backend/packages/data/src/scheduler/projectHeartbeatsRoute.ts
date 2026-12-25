@@ -11,11 +11,10 @@ import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { findTickThread } from "../semp/sempTickThreadStore.js";
 import { formatHeartbeatRuleLabel } from "./heartbeatRuleLabel.js";
 import { findProjectVisibleToPerson } from "./heartbeatRunScope.js";
+import { listCarriedOutcomes, type CarriedOutcome } from "./carriedOutcomes.js";
 import {
-  listCarriedOutcomes,
   listHeartbeatsByProject,
   listLastFinishedOccurrenceRuns,
-  type CarriedOutcome,
   type HeartbeatRow,
   type LastFinishedOccurrenceRun,
 } from "./schedulerStore.js";
