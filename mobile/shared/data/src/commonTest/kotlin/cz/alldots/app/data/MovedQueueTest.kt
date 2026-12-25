@@ -137,6 +137,27 @@ class MovedQueueTest : MovedItemsFixture() {
         assertEquals(FIRST_SPACE, device.queued().settled.last().write.shownIn)
     }
 
+    @Test fun `a change refused before is sent again to the address it was made with`() = runTest {
+        val device = MovedDevice(this)
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        device.rename(MOVED_TASK, "Plan B")
+        server.share()
+        server.role = "viewer"
+        device.reconnect()
+        val refused = device.status().refused.single()
+        assertTrue(refused.canRetry)
+
+        server.role = "editor"
+        server.requests.clear()
+        device.layer.retry(refused.id)
+        device.reconnect()
+
+        assertEquals("Plan B", server.row(MOVED_TASK).name)
+        assertTrue(server.requests.filter { it.method == "PATCH" }.all { it.space == null })
+        assertTrue(device.status().refused.isEmpty())
+    }
+
     @Test fun `rows that wait are shown in the lists of the tenant their items are in`() = runTest {
         val device = MovedDevice(this)
         device.schema()
