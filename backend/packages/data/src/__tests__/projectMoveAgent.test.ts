@@ -4,8 +4,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createAgentRun, finishAgentRun } from "../agentRuns/agentRunsStore.js";
 import { runInTenant } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
+import { coreAgentRunAction } from "../scheduler/actions.js";
 import { NotFoundError } from "../errors.js";
 import { generatePermissionManifest } from "../manifest/permissionManifest.js";
+import { createCreateHeartbeatRouteHandler } from "../scheduler/createHeartbeatRoute.js";
 import { setProjectMcpGrantForAgentPage } from "../mcp/mcpAgentPageGrants.js";
 import { insertSpaceHandoff } from "../semp/sempSpaceHandoffsStore.js";
 import {
@@ -16,6 +18,7 @@ import {
 import {
   createHeartbeat,
   getFireableHeartbeat,
+  getHeartbeatForProject,
   listHeartbeatsByProject,
   sweepDueHeartbeats,
   updateHeartbeatTask,
@@ -202,6 +205,24 @@ describe("a project with an agent that is shared", () => {
     expect(occurrences.rows).toEqual([{ tenant_id: shared.spaceId }]);
   });
 
+  it("starts no run for a fire that read the heartbeat before the move", async () => {
+    let started = 0;
+    const action = coreAgentRunAction(pool, () => {
+      started += 1;
+      return Promise.resolve();
+    });
+    await runInTenant(owner.tenantId, () =>
+      action({ task: "report" }, { heartbeatId: setup.dailyId, projectItemId: projectId }),
+    );
+    expect(started).toBe(0);
+    const runs = await rowsOf(
+      owner.tenantId,
+      "SELECT id FROM agent_runs WHERE tenant_id = $1 AND project_item_id = $2",
+      [projectId],
+    );
+    expect(runs).toEqual([{ id: history.runId }]);
+  });
+
   it("does not execute what was approved before the move", async () => {
     const rows = await rowsOf(
       owner.tenantId,
@@ -341,6 +362,8 @@ describe("what another person changed in the space", () => {
     expect(heartbeats[0]?.id).toBe(setup.dailyId);
     for (const waiting of [heartbeats[0], heartbeats[2]]) {
       expect(await asOwner(pool, owner, (client) => getFireableHeartbeat(client, waiting?.id ?? ""))).toBeNull();
+      // What the prompt of a message in the heartbeat's tick thread is made from.
+      expect(await asOwner(pool, owner, (client) => getHeartbeatForProject(client, id, waiting?.id ?? ""))).toBeNull();
     }
     expect(await grantsOf(owner.tenantId, id)).toEqual([]);
   });
@@ -511,6 +534,17 @@ describe("what the space did before the sharing ended", () => {
     expect(rows).toEqual([{ status: "failed", code: "internal" }]);
   });
 
+  it("stays with the owner when the project is shared again", async () => {
+    const again = await share(id);
+    const rows = await rowsOf(
+      again.spaceId,
+      "SELECT DISTINCT carried_outcome FROM project_heartbeats WHERE tenant_id = $1 AND project_item_id = $2",
+      [id],
+    );
+    expect(rows).toEqual([{ carried_outcome: null }]);
+    await comeBack(id);
+  });
+
   it("brings the owner's unread notification along, naming no space", async () => {
     const rows = await rowsOf(
       owner.tenantId,
@@ -534,6 +568,35 @@ describe("what the space did before the sharing ended", () => {
     for (const table of ["project_heartbeats", "project_agent_guidance", "project_mcp_grants"]) {
       expect(changed.get(table), table).toBeUndefined();
     }
+  });
+});
+
+describe("a heartbeat created through the route while the move runs", () => {
+  it("is refused and leaves no row behind", async () => {
+    const { id } = await newAgentProject();
+    const transfer = await prepareShare(adminPool, pool, owner, id);
+    const move = await pausedMove(transfer.id);
+    const create = createCreateHeartbeatRouteHandler(pool, { heartbeatRuleKinds: () => Promise.resolve(new Map()) });
+    const late = outcomeOf(
+      runInTenant(
+        owner.tenantId,
+        () =>
+          create({
+            params: { id },
+            body: { name: "Late", rule: { kind: "dailyTime", at: "09:00" }, task: "late" },
+            identity: { user: { locale: "en" } },
+          }),
+        owner.userId,
+      ),
+    );
+    try {
+      await waitForBackendBlockedBy(adminPool, move.pid);
+    } finally {
+      move.release();
+    }
+    await move.outcome;
+    expect(await late).toBeInstanceOf(NotFoundError);
+    expect(summary(await heartbeatsOf(owner.tenantId, id)).map(([name]) => name)).not.toContain("Late");
   });
 });
 
