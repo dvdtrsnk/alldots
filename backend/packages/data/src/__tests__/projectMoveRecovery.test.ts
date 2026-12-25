@@ -1,9 +1,8 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { withTransaction } from "../db/pool.js";
-import { projectAgentGuidanceStore } from "../projectAgentGuidanceStore.js";
 import { holdTransaction } from "../testSupport/heldTransaction.js";
 import { beforeStatementsAfter, losingAnswerOfCommitAfter } from "../testSupport/lostConnection.js";
+import { addAgentSetup } from "../testSupport/projectMoveAgentFixtures.js";
 import { createFullProject } from "../testSupport/projectMoveFixtures.js";
 import {
   clearQueue,
@@ -71,6 +70,7 @@ const failure = (run: Promise<unknown>): Promise<unknown> =>
 describe("a move whose connection is lost", () => {
   it("before its commit, at every few statements, changes nothing, and the repeated job moves the project once", async () => {
     const project = await createFullProject(pool, owner.world);
+    await addAgentSetup(pool, owner, project.projects.root);
     const transfer = await prepareShare(adminPool, pool, owner, project.projects.root);
     const before = await snapshotTenant(adminPool, owner.tenantId);
     const spaceBefore = await snapshotTenant(adminPool, transfer.spaceTenantId);
@@ -207,19 +207,6 @@ describe("a project that cannot move", () => {
   const CONTENT: [string, (root: string, task: string) => Promise<unknown>][] = [
     ["events", (root) => owner.world.newLinkedItem("events", "project", root, { name: "Fair", date: "2027-04-01" })],
     ["recordings", (root) => owner.world.newLinkedItem("transcripts", "project", root, { name: "Meeting" })],
-    [
-      "agent",
-      (root) =>
-        owner.world.run(() =>
-          withTransaction(pool, (client) =>
-            projectAgentGuidanceStore.upsert(client, {
-              projectItemId: root,
-              ownerUserId: owner.userId,
-              markdown: "Water in the morning.",
-            }),
-          ),
-        ),
-    ],
   ];
 
   it.each(CONTENT)("because of its %s is refused with the part's name and unchanged", async (part, addContent) => {
