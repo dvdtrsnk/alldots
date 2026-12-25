@@ -19,7 +19,7 @@ An answer that no longer counts is dropped. If the window's status is still the 
 
 ## Reason
 
-`HomeSDK` makes one `HttpAuthRepository` (`HomeSDK.kt`), `SharedScreenModelFactory` one `HomeSDK`, and every scene of the iPhone and iPad app one factory (`AppComposition`). So two windows on an iPad have two statuses over one stored session. Today a late `401` is what tells the waiting window of a sign-out in the other one. The rule of the record would have taken that away.
+`HomeSDK` makes one `HttpAuthRepository` (`HomeSDK.kt`), `SharedScreenModelFactory` one `HomeSDK`, and every scene of the iPhone and iPad app one factory (`AppComposition`). So two windows on an iPad have two statuses over one stored session. Today a late `401` is what tells the waiting window of a sign-out in the other one. The rule of the record would have taken that away. The windows of the Mac app share one `HomeSDK` (`SharedScreenModelFactory.init(windowOf:)`), so they have one status and need nothing here.
 
 Read in the code, not run. The implementer's branch has a test of it.
 
@@ -31,7 +31,7 @@ Task 2, old:
 
 New:
 
-> Otherwise it changes neither the status nor what the device keeps, and does not end another session either. Every window of the app has a status of its own over the one stored session. A window whose status the change did not touch, because another window signed out, then restores what is stored now.
+> Otherwise it changes neither the status nor what the device keeps, and does not end another session either. Every scene of the iPhone and iPad app is a window with a status of its own over the one stored session. A window whose status the change did not touch, because another window signed out, then restores what is stored now.
 
 Acceptance criteria, `HttpAuthRepositoryTest`, added at the end:
 
