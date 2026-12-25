@@ -995,7 +995,6 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   then deletes the link in the adder's tenant and the source; a link asked for again after the removal stays.
 - A member who leaves or becomes a viewer keeps what they added in the space and adds nothing new. Account erasure takes
   every source of the user out first. A space that ends takes all of it.
-- A space that holds kept mail cannot be returned to a personal tenant (`project_not_shareable`).
 - Reading in the space form (nothing else of mail answers there): `GET /api/mail/threads?projectId=&cursor=` (project
   and subprojects, newest first), `GET /api/mail/threads/:threadId` (thread id or Threads item id; without account,
   folders and flags, plus `projects`, `addedBy`, `mine` (the reader's own added thread), `canRemove`, `itemId`,
