@@ -117,6 +117,10 @@ const TENANT_TABLES = [
   "app_preferences",
   "member_property_values",
   "sync_changes",
+  "moved_create_keys",
+  "personal_space_links",
+  "project_transfer_copies",
+  "project_transfer_parked_rows",
 ];
 
 type Queryable = Pick<Pool | PoolClient, "query">;
