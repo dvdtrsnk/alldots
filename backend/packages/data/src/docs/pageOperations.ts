@@ -399,7 +399,8 @@ function retitlePageBlock(doc: Y.Doc, pageItemId: string, title: string): void {
 
 /**
  * `page.rename` in the caller's transaction: the item title and the parent's first block naming the page change
- * together or not at all. Lock order: the parent row (if any), then the page row, before the title is compared.
+ * together or not at all. Lock order: the parent row (if any), then the page row, before `ifVersion` and the title are
+ * compared.
  */
 export async function renamePageWithClient(
   client: PoolClient,
@@ -412,6 +413,9 @@ export async function renamePageWithClient(
   const page = await lockItemById(client, visible.databaseId, visible.id);
   if (!page || page.deletedAt !== null) {
     throw new NotFoundError("Item not found", { resource: "item", itemId: input.pageItemId });
+  }
+  if (input.ifVersion !== undefined && input.ifVersion !== page.version) {
+    throw new ConflictError("Page was modified since ifVersion was read", { current: page });
   }
   if (storedTitle(page) !== title) {
     await updateItemWithClient(

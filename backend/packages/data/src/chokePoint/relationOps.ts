@@ -26,6 +26,7 @@ import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { relationTargetBlock } from "./relationTargetState.js";
 import {
+  assertExpectedRelationTarget,
   assertRelationDatabasesAppModuleOpen,
   assertRelationDatabasesNotArchived,
   assertRelationPropertyWritable,
@@ -717,6 +718,8 @@ export interface SetRelationInput {
   relationPropertyId: string;
   callerItemId: string;
   targetItemId: string | null;
+  /** The target the caller last saw, `null` for none; another one is a conflict, unless it is `targetItemId` already. */
+  expectedTargetItemId?: string | null;
 }
 
 /** Replaces the single-valued side of a relation within the caller's transaction. */
@@ -732,6 +735,7 @@ export async function setRelationWithClient(
     relationPropertyId: input.relationPropertyId.toLowerCase(),
     callerItemId: input.callerItemId.toLowerCase(),
     targetItemId: input.targetItemId?.toLowerCase() ?? null,
+    expectedTargetItemId: input.expectedTargetItemId?.toLowerCase() ?? input.expectedTargetItemId,
   };
   const edgeContext = await loadWritableRelationEdgeContext(client, input.relationPropertyId, undefined, writer, {
     callerItemId: input.callerItemId,
@@ -765,6 +769,7 @@ export async function setRelationWithClient(
     });
     return existing;
   }
+  await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input);
   if (existing && oldTarget !== null && input.targetItemId !== null) {
     await loadCreatableRelationEdgeContext(
       client,

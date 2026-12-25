@@ -150,8 +150,8 @@ Order inside the caller's transaction:
   nothing. The repetition of a task (`PUT` and `DELETE /api/tasks/:id/recurrence`, body and query) and the title of a
   page (`PATCH /api/items/:id/page/title`) take `ifVersion`. A single relation (`PUT /api/items/:id/relations/:key`)
   takes `expectedTargetItemId`, `null` for none, because an edge does not advance `items.version`; a stored target that
-  a read hides (in the trash, of an archived database or of a switched-off app module) counts as none, and the target
-  that is already set is a success.
+  a read hides (in the trash or of a switched-off app module) counts as none, and the target that is already set is a
+  success. A write into an archived database is refused before any of it.
 
 ### Pre-write transforms
 
