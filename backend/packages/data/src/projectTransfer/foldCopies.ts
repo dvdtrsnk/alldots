@@ -12,6 +12,7 @@ import { z } from "zod";
 import { getTenantUserLocale } from "../auth/usersStore.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { insertPlannedBlocks } from "../docs/pageMarkdown.js";
+import { requireAffectedRows } from "../db/pool.js";
 import { ensurePagesDatabase } from "../docs/pagesDatabase.js";
 import { requireRowCount } from "./movedRows.js";
 import { insertReturnedPage } from "./returnedPagesStore.js";
@@ -73,7 +74,7 @@ export async function foldCopies(
           WHERE tenant_id = app_tenant_default() AND id = $1`,
         [original.id, JSON.stringify(filled)],
       );
-      requireRowCount(result, 1, "the fill of an original");
+      requireAffectedRows(result, "the fill of an original");
       await insertReturnedValues(client, projectId, returnedValuesOf(original.id, filled, columns));
       // Another project's copy of this original follows it.
       await queueCopiesOfWrittenItems(client, [original.id]);
@@ -230,10 +231,18 @@ export async function createReturnedPages(
     );
     await insertReturnedPage(client, plan.pageId, plan.originalId);
     if (deletedAt === null) continue;
-    await client.query(
-      `UPDATE items SET deleted_at = $2::timestamptz
-        WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND deleted_at IS NULL`,
-      [plan.below, deletedAt],
+    const { rows: live } = await client.query<{ id: string }>(
+      `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[]) AND deleted_at IS NULL
+        FOR NO KEY UPDATE`,
+      [plan.below],
+    );
+    if (live.length === 0) continue;
+    requireAffectedRows(
+      await client.query(
+        "UPDATE items SET deleted_at = $2::timestamptz WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+        [live.map((row) => row.id), deletedAt],
+      ),
+      "items returned with a trashed original",
     );
   }
 }

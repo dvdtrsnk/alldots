@@ -164,7 +164,7 @@ async function appendDocUpdateWithClient(
   );
   const doc = docResult.rows[0];
   // A writer that waited while the item left the tenant finds its document detached.
-  if (!doc) throw new NotFoundError(`Doc ${docId} not found`, { docId });
+  if (docResult.rowCount === 0 || !doc) throw new NotFoundError(`Doc ${docId} not found`, { docId });
   await client.query(
     `INSERT INTO doc_history_updates (update_id, doc_id, update, created_by, created_at, expires_at)
      VALUES ($1, $2, $3, $4, $5::timestamptz, $5::timestamptz + make_interval(hours => $6::int))`,
