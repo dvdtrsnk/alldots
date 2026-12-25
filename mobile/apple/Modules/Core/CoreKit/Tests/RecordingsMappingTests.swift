@@ -205,6 +205,7 @@ func recordingRow(
         status: status,
         pairing: pairing,
         eventName: "Client meeting",
-        shortSummary: "Budget agreed."
+        shortSummary: "Budget agreed.",
+        spaceId: nil
     )
 }

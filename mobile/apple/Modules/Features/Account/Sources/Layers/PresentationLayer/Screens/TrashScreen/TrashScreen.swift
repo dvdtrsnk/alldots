@@ -198,7 +198,10 @@ private extension TrashScreen {
             String(format: String(localized: "trash.deleted", bundle: .module), locale: .current, $0)
         }
         let left = String(format: String(localized: "trash.daysLeft", bundle: .module), locale: .current, item.daysLeft)
-        return [item.databaseName, item.projectName, deleted, left].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return [item.databaseName, item.projectName, deleted, left]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
     }
 
     static func meta(of database: TrashDatabaseRow) -> String {

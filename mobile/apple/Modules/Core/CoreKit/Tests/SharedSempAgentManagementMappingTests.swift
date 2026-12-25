@@ -114,7 +114,8 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
             partialFailure: true,
             changeFailed: false,
             hasUnsavedInstructions: true,
-            refusedInstructions: [:]
+            refusedInstructions: [:],
+            proposed: nil, answeringProposal: false
         )
 
         let state = SharedSempProjectAgentScreenModel.state(kotlin)
@@ -156,7 +157,8 @@ final class SharedSempAgentManagementMappingTests: XCTestCase {
                 partialFailure: false,
                 changeFailed: false,
                 hasUnsavedInstructions: false,
-                refusedInstructions: [:]
+                refusedInstructions: [:],
+                proposed: nil, answeringProposal: false
             )
 
             XCTAssertEqual(SharedSempProjectAgentScreenModel.state(kotlin).canAnswerFinding, answerable)

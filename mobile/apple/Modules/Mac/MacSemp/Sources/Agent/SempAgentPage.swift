@@ -60,7 +60,7 @@ private extension SempAgentPage {
         // The instructions are kept by `SempInstructionsWork`.
         case .saveSection, .retrySave, .retry, .openTask, .openRun, .dismissFailure: store.send(action)
         // Nothing on this page sends these.
-        case .setDatabase, .task, .server: break
+        case .acceptProposal, .discardProposal, .setDatabase, .task, .server: break
         }
     }
 

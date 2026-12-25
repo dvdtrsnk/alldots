@@ -93,7 +93,7 @@ final class SharedSempActionMappingTests: XCTestCase {
         XCTAssertTrue(SharedSempThreadScreenModel.action(.open(.newChat)) is SharedSDK.SempThreadActionOpenNewChat)
     }
 
-    func testTheOtherActionsMapToTheirKotlinActions() {
+    func testTheProposalActionsMapToTheirKotlinActions() {
         XCTAssertTrue(
             SharedSempProjectAgentScreenModel.action(.acceptProposal)
                 is SharedSDK.SempProjectAgentActionAcceptProposal
@@ -102,6 +102,9 @@ final class SharedSempActionMappingTests: XCTestCase {
             SharedSempProjectAgentScreenModel.action(.discardProposal)
                 is SharedSDK.SempProjectAgentActionDiscardProposal
         )
+    }
+
+    func testTheOtherActionsMapToTheirKotlinActions() {
         XCTAssertEqual(
             (SharedSempChatsScreenModel.action(.setFilter(.ticks)) as? SharedSDK.SempChatsActionSetFilter)?.filter,
             .ticks

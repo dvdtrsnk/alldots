@@ -184,9 +184,7 @@ extension SharedTranscriptScreenModel {
         case .refresh: SharedSDK.TranscriptActionRefresh.shared
         case .selectTab(let tab): SharedSDK.TranscriptActionSelectTab(tab: sharedTab(tab))
         case .search(let query): SharedSDK.TranscriptActionSearch(query: query)
-        case .seek(let seconds): SharedSDK.TranscriptActionPlayerSeek(seconds: seconds)
-        case .togglePlay: SharedSDK.TranscriptActionPlayerTogglePlay.shared
-        case .cycleRate: SharedSDK.TranscriptActionPlayerCycleRate.shared
+        case .seek, .togglePlay, .cycleRate: playerAction(action)
         case .openSpeakerMenu(let speaker): SharedSDK.TranscriptActionSpeakerOpenMenu(speaker: speaker)
         case .closeSpeakerMenu: SharedSDK.TranscriptActionSpeakerCloseMenu.shared
         case .assignSpeaker(let personId): SharedSDK.TranscriptActionSpeakerAssign(personId: personId)
@@ -196,6 +194,15 @@ extension SharedTranscriptScreenModel {
         case .project(let action): projectAction(action)
         case .openEvent: SharedSDK.TranscriptActionOpenEvent.shared
         case .dismissFailure: SharedSDK.TranscriptActionDismissFailure.shared
+        }
+    }
+
+    /// `action` is one of the player's.
+    private static func playerAction(_ action: TranscriptAction) -> any SharedSDK.TranscriptAction {
+        switch action {
+        case .seek(let seconds): SharedSDK.TranscriptActionPlayerSeek(seconds: seconds)
+        case .togglePlay: SharedSDK.TranscriptActionPlayerTogglePlay.shared
+        default: SharedSDK.TranscriptActionPlayerCycleRate.shared
         }
     }
 
