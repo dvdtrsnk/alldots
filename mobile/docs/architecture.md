@@ -84,7 +84,7 @@ NoteEditor        -> CoreKit, DesignSystem
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
-MacShell, MacNotes, MacSettings, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
+MacShell, MacNotes, MacSettings, MacSharing, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
 MacInbox, MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
 Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the sixteen feature modules, NavigatorUI
@@ -183,11 +183,17 @@ iPhone and iPad app; the Mac app differs in this:
   with `RecordingMacNavigator`.
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
-- It has no screens of the shared spaces, so nothing of a space may be offered there.
-  CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
+- Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project) and
+  the waiting invitations, on top of the sidebar and in the Settings window. The sheet
+  takes a project id alone, and the shared layer finds the tenant; the invitations take
+  none and are answered by their own id. No `MacDestination` names a
+  tenant, so `openSharedProject` of `MacWindowModel` is the one door to a project of
+  another one, for an accepted invitation and a notification, and it shows the sharing
+  sheet. It has no other screen of a shared space, so nothing else of a space may be
+  offered there. CoreKit's `SpacesOffer` passes `offersSpaces = false` to `HomeSDK` and `DevicePushSDK`
   on macOS, and the shared layer then lists no space to the search, the calendar, the
   lists, the Inbox and the reminders of the personal tenant (`offeredSpaces`). An
-  effect or a notification that still names a space opens nothing: its item must never
+  effect or a notification that names an item of a space opens nothing: it must never
   open, or be written, as one of the person's own. What the person's own Inbox and Semp
   tell of a space is still said in words: that a card was saved into one, what an undo
   left there, and how work handed off to one ended, whose links open web pages only.
@@ -542,7 +548,9 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   A `link_href` of `?page=project-invitations` (`NotificationTarget.ProjectInvitations`), of
   `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
   opens on the iPhone and iPad the profile sheet with the waiting invitations, the page of that shared project, or the
-  list of all projects, each on the Overview tab over whatever sheet was open, and nothing on the Mac.
+  list of all projects, each on the Overview tab over whatever sheet was open; on the Mac `project-invitations` opens
+  the settings page of the invitations, `project` opens the sharing sheet of that project and `projects` the list of
+  projects.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
   the approvals with that request on top (`SempRoute.approval`), over the page an open chat shows, unless the wake guard
@@ -1104,8 +1112,8 @@ A shared space's content is kept apart from the personal tenant's
 offline set, the queue and the app module tables decide on the inner `/api/...` path, and only the request that goes out
 is `/api/spaces/<spaceId>` + path (`AuthenticatedApi.inSpace`). A request of a family that stays personal (`SpaceRoutes`)
 is refused in a space as `NOT_FOUND` without being sent; a space serves `GET /api/calendar/timeline`, `/agenda` and a
-calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besides `/api/calendar/reminders`, the task routes under `/api/tasks/` except a series'
-`/habit`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The key of a kept answer, a queued write and a kept page, the
+calendar's `cancellation-impact` and the member's `/api/calendar/feed-link` besides `/api/calendar/reminders`, the task routes under `/api/tasks/`, the event series routes under `/api/events/series/` and `POST /api/calendar/items/:id/duplicate`. The habit of a series, `/api/habits` and `/api/habits/<series>` are sent to a
+space too. The key of a kept answer, a queued write and a kept page, the
 cached schema and the database ids of `ItemsApi` include the space, and the personal keys and files stay as they were; a
 space's files carry a prefix of its id, and `spaces.json` of the account names the spaces the device keeps anything of.
 A personal answer about one space, its members (`GET /api/spaces/<id>/members`), is asked of the personal tenant but
@@ -1132,8 +1140,8 @@ A text of a space's page that the server refuses because the member is a viewer 
 which shows the server's text again, and is listed among the refused changes, one per page, to be sent again against the
 version it was written for or discarded. The newest refused text of a page is the listed one, and it keeps the server's
 text it was written against for the merge of an editor still open on it, until a later text of the page is saved. A text
-that no server takes, because the page answers `404` or its space is lost, is listed the same way with no way to send it
-again; a `404` of a page whose item the person deleted on this device lists nothing. Every other refusal keeps the text
+that waits in a page and that no server takes, because the page answers `404` or its space is lost, is listed the same
+way with no way to send it again; a `404` of a page whose item the person deleted on this device lists nothing. Every other refusal keeps the text
 in the page
 (`docs/adr/2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page.md`,
 `docs/adr/2026-12-26-mobile-a-waiting-change-keeps-its-address-and-its-text-is-listed.md`).
@@ -1521,6 +1529,34 @@ _Mobile_ section).
   leaves at the top level: the server also lists them as a `projects` related row, which the data layer drops when
   `subprojects` is above 0 so the confirmation does not name them twice.
 
+## Projects of several tenants
+
+A shared project lives in a tenant of its own and stays one of the person's projects.
+
+- A value of `core`, `presentation` or CoreKit names a tenant with `spaceId`, `null` for the personal one.
+  `ProjectNode`, `ItemTenants` and `ItemMoveRepository` of `domain` name it with `Tenant`; `Tenant.spaceId` and
+  `tenantOf` convert. `ProjectRef.isShared` is set on the root of a
+  shared project only, which carries the mark, and `readOnly` on every project of a tenant where the person is a viewer.
+- `SharedContent` (`shared/data`) is what a window shows the projects of several tenants with: `sharedProjects`, the
+  `tenants` registry, the `catalog` and the `moves`. It takes the api of a space from `HomeSDK.space` at the moment of
+  each request, so a space that was lost and joined again is read with its new one.
+- `SharedProjectsRepository` lists the spaces that hold a project and the person's own places of them
+  (`GET /api/shared-projects/places`): the areas, which are keys of the personal `Projects.tags`, and the personal project
+  the shared one stands below. A project without areas of its own has those of the nearest project above it in the same
+  shared project. When the places cannot be read the projects come without them.
+- `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged catalog and a finished move tell it,
+  the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of the item.
+- `TenantReads` sends the requests of the merged catalog and reads the database ids they need, and it is the only place
+  that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
+  under that tenant, and the answer of a space lost meanwhile is a failure.
+  `MergedCatalogRepository` reads every project of
+  every tenant through it: a shared tenant that cannot be read is left out; a failed personal read, that of
+  `sharedProjects` included, fails.
+- A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
+  sent to the tenant that holds the item. Its dry run, which is sent as a read, says whether the people who see the item change; `ItemMoveFlow`
+  (`shared/presentation`) asks for a confirmation when they do. The move goes out after every waiting change and is never
+  queued.
+
 ## Decisions
 
 - [`docs/adr/2026-10-24-monorepo-holds-backend-web-and-mobile.md`](../../docs/adr/2026-10-24-monorepo-holds-backend-web-and-mobile.md)
@@ -1539,4 +1575,5 @@ _Mobile_ section).
 - [`docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md`](../../docs/adr/2026-12-19-mobile-plans-the-reminders-of-every-tenant-the-person-belongs-to.md)
 - [`docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md`](../../docs/adr/2026-12-14-projects-form-a-tree-through-a-self-relation-and-a-parent-reads-its-subtree.md)
 - [`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`](../../docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md)
+- [`docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md`](../../docs/adr/2026-12-25-mobile-an-item-is-routed-to-the-tenant-the-reads-named.md)
 - [`docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md`](../../docs/adr/2026-09-10-no-speculative-generality-beyond-issue-scope.md)

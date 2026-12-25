@@ -134,7 +134,7 @@ extension MacWindowModel {
         case .panel:
             let chat = entry(.semp(.new), .panel)
             changePanel { if $0?.remove(page) == false { $0 = MacPageStack(chat) } }
-        case nil: break
+        case nil: leaveClosed(page)
         }
     }
 
@@ -180,5 +180,28 @@ extension MacWindowModel {
     public func closePeek() {
         guard activeTab.peek != nil else { return }
         change(activeTabId) { $0.peek = nil }
+    }
+}
+
+// MARK: - What is on top
+extension MacWindowModel {
+
+    public func toggleSearch() {
+        if isSearching { endSearch() } else { showSearch() }
+    }
+
+    func showSearch() { leaveCreate { [weak self] in self?.isSearching = true } }
+
+    func endSearch() { isSearching = false }
+
+    /// What Escape does when nothing on the page used it: it closes what is on top. False when nothing is.
+    public func escape() -> Bool {
+        if sharing != nil { sharing = nil; return true }
+        if isSearching { endSearch(); return true }
+        if creating != nil { endCreate(); return true }
+        if movingProjectId != nil { movingProjectId = nil; return true }
+        if isPanelAlone { closePanel(); return true }
+        if activeTab.peek != nil { closePeek(); return true }
+        return false
     }
 }

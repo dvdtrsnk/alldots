@@ -3,7 +3,11 @@
 import type { Pool, PoolClient } from "pg";
 import { currentTenantScope } from "@alldots/shared";
 import { insideManagedTransaction, runTenantHalf, withTransaction } from "../db/pool.js";
-import { lockSpaceOwnership } from "../tenancy/membershipsStore.js";
+import {
+  lockAllSpaceMemberships,
+  lockSpaceForMembershipChange,
+  lockSpaceOwnership,
+} from "../tenancy/membershipsStore.js";
 import { getTenantStatus, lockUserTenantBinding, type TenantStatus } from "../tenancy/tenantsStore.js";
 import { lockTransfer, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
 
@@ -27,7 +31,7 @@ export interface TransferHalves<Moved, Result> {
 }
 
 /**
- * Runs both halves of a transfer that is `preparing` in one transaction, or neither. The tenants come from the
+ * Runs both halves of a transfer that is `preparing`, or of a return that has moved, in one transaction, or neither. The tenants come from the
  * transfer's row alone, which stays locked to the end. Each half is a managed transaction of its own tenant: a job, a
  * search document, pre-commit work or a callback registered in it belongs to that tenant, and everything the first
  * half left for the end of its transaction has run before `app.tenant_id` changes. It changes once.
@@ -70,22 +74,40 @@ async function enterTenant(client: PoolClient, tenantId: string): Promise<void> 
 }
 
 /**
- * Locks the transfer, its owner's account and membership, and refuses a transfer whose tenants are not as it needs;
- * `null` for an account that is not active.
+ * Locks the transfer, its owner's account and the space's membership, and refuses a transfer whose tenants are not as it
+ * needs; `null` for an account that is not active. A return locks the space's tenant row and every membership, so it
+ * waits for the running writes of members and lets no new one start. A return that moved already finds its space
+ * `deleting`, which no write enters.
  */
 async function lockMovableTransfer(client: PoolClient, transferId: string): Promise<ProjectTransfer | null> {
   const transfer = (await lockTransfer(client, transferId, 0))?.transfer;
-  if (transfer?.state !== "preparing") throw new Error("The transfer is not waiting for its move");
+  const late = transfer?.direction === "return" && (transfer.state === "settling" || transfer.state === "done");
+  if (!transfer || (transfer.state !== "preparing" && !late))
+    throw new Error("The transfer is not waiting for its move");
   const owner = await lockUserTenantBinding(client, transfer.ownerUserId);
   if (owner?.tenantId !== transfer.personalTenantId) {
     throw new Error("The personal tenant of the transfer is not its owner's");
   }
   if (owner.status !== "active") return null;
-  if ((await getTenantStatus(client, transfer.spaceTenantId)) !== SPACE_STATUS[transfer.direction]) {
-    throw new Error("The space of the transfer is not ready for the move");
+  if (late) {
+    if ((await getTenantStatus(client, transfer.spaceTenantId)) !== "deleting") {
+      throw new Error("The space of the transfer is not ready for the move");
+    }
+    return transfer;
   }
-  if (!(await lockSpaceOwnership(client, transfer.spaceTenantId, transfer.ownerUserId))) {
+  const ready = async () =>
+    (await getTenantStatus(client, transfer.spaceTenantId)) === SPACE_STATUS[transfer.direction];
+  // Before the locks, which would answer a space that is not active as one that does not exist.
+  if (!(await ready())) throw new Error("The space of the transfer is not ready for the move");
+  if (transfer.direction === "return") {
+    await lockSpaceForMembershipChange(client, transfer.spaceTenantId);
+    const membership = (await lockAllSpaceMemberships(client, transfer.spaceTenantId)).get(transfer.ownerUserId);
+    if (membership?.state !== "active" || membership.role !== "owner") {
+      throw new Error("The owner of the transfer does not own its space");
+    }
+  } else if (!(await lockSpaceOwnership(client, transfer.spaceTenantId, transfer.ownerUserId))) {
     throw new Error("The owner of the transfer does not own its space");
   }
+  if (!(await ready())) throw new Error("The space of the transfer is not ready for the move");
   return transfer;
 }

@@ -16,4 +16,8 @@ public enum MacKitIdentifiers {
     public static let emptyAction = "state.action"
     public static let notice = "state.notice"
     public static let noticeDismiss = "state.notice.dismiss"
+    /// Each is followed by the invitation id.
+    public static let invitationPrefix = "invitation."
+    public static let invitationAcceptPrefix = "invitation.accept."
+    public static let invitationDeclinePrefix = "invitation.decline."
 }

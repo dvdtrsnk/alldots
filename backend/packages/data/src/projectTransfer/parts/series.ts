@@ -146,7 +146,7 @@ export async function insertSeries(client: PoolClient, series: TakenSeries): Pro
 /** Queues what the space computes anew for its tasks: the day of one whose event stayed or has not ended yet. */
 export async function enqueueMovedTaskJobs(
   client: PoolClient,
-  set: ProjectSet,
+  set: Pick<ProjectSet, "itemIds">,
   unhostedTaskIds: readonly string[],
 ): Promise<void> {
   const { rows } = await client.query<{ id: string }>(

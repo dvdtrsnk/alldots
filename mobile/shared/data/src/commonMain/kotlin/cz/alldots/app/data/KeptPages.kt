@@ -156,8 +156,8 @@ internal class KeptPages(private val store: OfflineStore) {
         this.at(account, itemId, space)?.lost(at)
 
     /** The server's id of an item whose page is kept for [space]. Called with the store's lock held. */
-    fun itemIn(account: String, space: String): String? =
-        pagesOf(account, space).map { it.itemId }.firstOrNull(::isServerId)
+    fun itemIn(account: String, space: String, unmade: Set<String>): String? =
+        pagesOf(account, space).map { it.itemId }.firstOrNull { isServerId(it) && it !in unmade }
 
     /**
      * The server took the text of [sent] at the place of [taken], as its version: it is the base of the page there. A

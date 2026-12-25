@@ -105,6 +105,15 @@ internal class MovedServer {
     /** The status that answers a read of an item in the tenant it is in, `null` for the true answer. */
     var readAnswer: Int? = null
 
+    /** Whether the list of spaces names the project of each. */
+    var projectsNamed = true
+
+    /** Items moved out of the project to where the member has no access: a `404` to them. */
+    val movedOut = mutableSetOf<String>()
+
+    /** A query of the personal tenant answers that this item moved. */
+    var queryMoved: String? = null
+
     /** The next probe of a space waits for this before it is answered. */
     var heldProbe: CompletableDeferred<Unit>? = null
 
@@ -177,9 +186,10 @@ internal class MovedServer {
 
     private fun spaces(): Answer {
         val space = sharedIn?.takeIf { member }
+        val project = if (projectsNamed) ""","project":{"id":"$ROOT_PROJECT","name":"Cottage"}""" else ""
         val listed = space?.let {
             """{"id":"$it","role":"$role","timezone":"UTC","name":"Cottage","locale":"en","color":null,""" +
-                """"icon":null,"project":{"id":"$ROOT_PROJECT","name":"Cottage"}}"""
+                """"icon":null$project}"""
         }.orEmpty()
         return Answer(200, """{"spaces":[$listed]}""")
     }
@@ -194,6 +204,7 @@ internal class MovedServer {
         if (path == "/api/spaces") return spaces()
         if (asked != null && (!member || (asked != sharedIn && !owner))) return refusal(404, "not_found")
         val item = ITEM_PATH.matchEntire(path)
+        if (item != null && item.groupValues[1] in movedOut) return refusal(404, "not_found")
         return when {
             path == "/api/schema" -> Answer(200, schema(asked))
             method == HttpMethod.Post && QUERY_PATH.matches(path) -> query(asked, path)
@@ -220,6 +231,7 @@ internal class MovedServer {
             """"relations":{},"links":{}}"""
 
     private fun query(asked: String?, path: String): Answer {
+        queryMoved?.takeIf { asked == null }?.let { return gone(it, sharedIn) }
         val database = checkNotNull(QUERY_PATH.matchEntire(path)) { path }.groupValues[1]
         val items = rows.filter { (id, row) -> tenantOf(id) == asked && databaseId(row.database, asked) == database }
         val listed = items.entries.joinToString(",") { (id, row) -> json(id, row, asked) }

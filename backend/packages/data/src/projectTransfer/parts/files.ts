@@ -2,7 +2,7 @@
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { FILES_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { requireDatabaseId } from "../systemSchema.js";
-import { finds, refusingPart } from "./part.js";
+import { finds, holdsItemsOf, refusingPart } from "./part.js";
 
 const BLOB_WRITER = "blobs/blobReferenceWriteHook.ts#blobReferenceItemCreateHook";
 
@@ -33,5 +33,16 @@ export const filesPart = refusingPart(
         WHERE i.tenant_id = app_tenant_default() AND i.id = ANY($1::uuid[])
           AND coalesce(i.properties -> p.key, 'null'::jsonb) NOT IN ('null'::jsonb, '[]'::jsonb)`,
       [itemIds],
+    )),
+  async (client, schema) =>
+    (await holdsItemsOf(client, schema, FILES_MODULE_ID)) ||
+    (await finds(client, "SELECT 1 FROM blobs WHERE tenant_id = app_tenant_default()", [])) ||
+    (await finds(
+      client,
+      `SELECT 1 FROM items i
+         JOIN properties p ON p.tenant_id = i.tenant_id AND p.database_id = i.database_id AND p.type IN ('file', 'files', 'image')
+        WHERE i.tenant_id = app_tenant_default()
+          AND coalesce(i.properties -> p.key, 'null'::jsonb) NOT IN ('null'::jsonb, '[]'::jsonb)`,
+      [],
     )),
 );

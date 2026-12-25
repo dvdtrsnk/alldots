@@ -296,9 +296,16 @@ internal class KeptQueue(private val store: OfflineStore) {
     /** The server's id of an item a write shown in [space] is about, the oldest first; `null` when none names one. */
     fun itemShownIn(account: String, space: String): String? {
         val state = load(account)
+        val unmade = unmadeIn(state)
         return (state.settled.map { it.write } + state.writes).filter { it.shownIn == space }
-            .firstNotNullOfOrNull { write -> write.subjects(state.ids).firstOrNull(::isServerId) }
+            .firstNotNullOfOrNull { write -> write.subjects(state.ids).firstOrNull { isServerId(it) && it !in unmade } }
     }
+
+    /** The ids the device made up for items the server has not created yet. Called with the store's lock held. */
+    fun unmade(account: String): Set<String> = unmadeIn(load(account))
+
+    private fun unmadeIn(state: QueueState): Set<String> =
+        state.writes.mapNotNull { it.newId }.filterNot { it in state.ids }.toSet()
 
     /** Whether a waiting or acknowledged write deletes the item [itemId]. Called with the store's lock held. */
     fun deletes(account: String, itemId: String): Boolean {

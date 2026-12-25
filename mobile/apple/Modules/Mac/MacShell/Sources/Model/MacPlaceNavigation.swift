@@ -36,7 +36,8 @@ extension MacPlaceNavigation: MacNavigating {
 
     func step(_ steps: Int) { page.map { window?.step(steps, from: $0) } }
 
-    func leave() { page.map { window?.leave($0) } }
+    /// A page whose tab was moved leaves from the window that has it now, also when the one it was in is closed.
+    func leave() { page.map { ($0.navigation?.window ?? window)?.leave($0) } }
 
     func closePeek() { page.map { window?.closePeek(of: $0) } }
 
@@ -50,6 +51,12 @@ extension MacPlaceNavigation: MacNavigating {
 
     /// The quick create panel is closed by what is in it.
     func endCreate() {}
+
+    func showSharing(projectId: String) { window?.showSharing(projectId: projectId) }
+
+    func openSharedProject(id: String, spaceId: String, name: String?) {
+        window?.openSharedProject(id: id, spaceId: spaceId, name: name)
+    }
 }
 
 /// The shell of the content of one quick create panel. Once the person closed the panel, its content does nothing: it
@@ -109,6 +116,14 @@ extension MacCreateNavigation: MacNavigating {
     }
 
     func holdsDraft(_ holds: Bool) { holdsMore = holds }
+
+    func showSharing(projectId: String) {
+        if let window, window.isInUse(self) { window.showSharing(projectId: projectId) }
+    }
+
+    func openSharedProject(id: String, spaceId: String, name: String?) {
+        if let window, window.isInUse(self) { window.openSharedProject(id: id, spaceId: spaceId, name: name) }
+    }
 
     func endCreate() { window?.endCreate(self) }
 }

@@ -211,7 +211,7 @@ function unknownAfterBlock(): ValidationError {
  */
 export async function insertPlannedBlocks(
   client: PoolClient,
-  host: ItemRow,
+  host: Pick<ItemRow, "id">,
   origin: CreatedBy,
   plan: (doc: Y.Doc) => PageBlockPlan,
 ): Promise<string[]> {

@@ -1,7 +1,8 @@
 import type { Pool } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
-import { ValidationError } from "../errors.js";
+import { ConflictError, ValidationError } from "../errors.js";
+import { isProjectSpace } from "../projectTransfer/transferStore.js";
 import { beginTenantDeletion } from "./deleteAccount.js";
 import {
   listSpaceMembers,
@@ -26,6 +27,10 @@ export async function deleteSpace(
     withTransaction(pool, async (client) => {
       await lockSpaceForMembershipChange(client, input.spaceId);
       requireSpaceOwner(await lockSpaceMemberships(client, input.spaceId, [input.actorUserId]), input.actorUserId);
+      // Deleting it would erase the only copy of the project.
+      if (await isProjectSpace(client, input.spaceId)) {
+        throw new ConflictError("A shared project is ended, not deleted", undefined, "project_shared");
+      }
       const profile = await getSpaceProfile(client);
       if (typeof input.confirmName !== "string" || input.confirmName.trim() !== profile?.name) {
         throw new ValidationError("'name' must be the name of the space", { field: "name" });

@@ -151,7 +151,8 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
             withContext(NonCancellable) {
                 if (sent != null) api.offline?.keepSpaces(account, answer, sent)
                 api.offline?.store?.spaces?.noteProjects(account, projectsOf(answer.body))
-                known = listed
+                // A space nothing was decided of is asked about again.
+                known = listed + fates.filter { it.second == Fate.Undecided }.map { it.first }
                 active = listed
                 roles = spaces.mapNotNull { space -> space.role.toRole()?.let { space.id to it } }.toMap()
                 fates.forEach { (space, fate) -> end(account, space, fate) }
