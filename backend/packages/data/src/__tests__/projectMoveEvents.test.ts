@@ -249,17 +249,26 @@ describe("the events of a shared project", () => {
 });
 
 describe("an event a move cannot take", () => {
-  it("refuses the project with a guest invited by mail and changes nothing", async () => {
+  it("refuses the project with a guest invited by mail to one day of a series and changes nothing", async () => {
     const owner = await newShareOwner(adminPool, pool);
     const eventId = (
       await owner.world.run(() =>
         owner.world.cp.createItem({
           databaseId: owner.world.databaseId("events"),
-          properties: { name: "Meeting", date: "2027-01-07" },
+          properties: {
+            name: "Meeting",
+            date: "2027-01-07",
+            timeFrom: "08:00",
+            recurrence: { kind: "weekdays", days: ["thu"] },
+          },
         }),
       )
     ).id;
-    await runInTenant(owner.tenantId, () => withTransaction(pool, (client) => inviteGuestByEmail(client, eventId)));
+    await runInTenant(owner.tenantId, async () => {
+      const day = await openSeriesDay(pool, eventId, "2027-01-14", owner.userId);
+      await withTransaction(pool, (client) => inviteGuestByEmail(client, day));
+    });
+    await clearQueue(adminPool);
     const projectId = (await owner.world.newChain(1))[0]!;
     await owner.world.link("events", "project", eventId, projectId);
     const before = await snapshotTenant(adminPool, owner.tenantId);
