@@ -261,19 +261,20 @@ export const boundEventRestoreGuard: ItemRestoreHook = async ({ client, database
   });
 };
 
-/** Whether the patch gives the item another description or link than the one it holds. */
-async function changesStoredDetails(
+/** The guarded keys the patch gives the item another value of than it holds; a missing value and `""` are the same. */
+async function listChangedGuardedKeys(
   client: PoolClient,
   itemId: string,
   patch: Record<string, unknown>,
-): Promise<boolean> {
-  const keys = ["description", "url"].filter((key) => Object.hasOwn(patch, key));
-  if (keys.length === 0) return false;
+): Promise<string[]> {
+  const keys = GUARDED_BOUND_EVENT_KEYS.filter((key) => Object.hasOwn(patch, key));
+  if (keys.length === 0) return [];
   const { rows } = await client.query<{ properties: Record<string, unknown> }>(
     "SELECT properties FROM items WHERE id = $1",
     [itemId],
   );
-  return keys.some((key) => !isDeepStrictEqual(patch[key] || null, rows[0]?.properties[key] || null));
+  const valueOf = (value: unknown) => (value === "" ? null : (value ?? null));
+  return keys.filter((key) => !isDeepStrictEqual(valueOf(patch[key]), valueOf(rows[0]?.properties[key])));
 }
 
 // The membership and binding locks are taken before the Event's row, the order the bound Event's sync takes them in.
@@ -284,8 +285,11 @@ export const boundEventUpdatePreLockHook: ItemUpdatePreLockHook = async ({
   patch,
   writerKind,
 }) => {
-  if (!isEventsDatabase(database) || !GUARDED_BOUND_EVENT_KEYS.some((key) => Object.hasOwn(patch, key))) return;
-  const sharesDetails = await changesStoredDetails(client, itemId, patch);
+  if (!isEventsDatabase(database)) return;
+  // A save that repeats what the Event holds moves no source.
+  const changed = await listChangedGuardedKeys(client, itemId, patch);
+  if (changed.length === 0) return;
+  const sharesDetails = changed.includes("description") || changed.includes("url");
   await prepareBoundWrite(client, itemId, writerKind, { sharesDetails });
 };
 
