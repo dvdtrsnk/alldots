@@ -1,0 +1,606 @@
+// A request that comes after its item moved between the user's personal tenant and a space: a read is told where the
+// item is, a write follows it. Only a session user is asked about, and only their own tenants are searched.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Pool } from "pg";
+import { z } from "zod";
+import {
+  adaptItemValues,
+  ChokePointError,
+  getItemsByIdsIncludingDeleted,
+  inPlace,
+  isEndedProjectSpace,
+  itemsHeldIn,
+  listPlaces,
+  listStoredResponses,
+  locateMovedItems,
+  MovedCreateError,
+  personalPlace,
+  projectPersonalValues,
+  readRequestTranslation,
+  removePointerEdge,
+  resolveSpaceIdentity,
+  runWithAdoptedResponses,
+  translateText,
+  translateValue,
+  withTransaction,
+  writeOwnPersonalValues,
+  writePointerEdge,
+  type AuthenticatedIdentity,
+  type MovedItemUser,
+  type PointerEdgeRequest,
+  type RequestTranslation,
+  type TenantPlace,
+  type TranslationSource,
+} from "@alldots/data";
+import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
+import { toRelationEnvelope } from "./relationEnvelope.js";
+
+/** The header of an answer another tenant than the asked one gave: the space's id, or `personal`. */
+export const SPACE_HEADER = "X-Alldots-Space";
+
+type SpaceAccess = Awaited<ReturnType<typeof resolveSpaceIdentity>>;
+
+/**
+ * What each writing route that names an item does when the item is not in the tenant asked: `follows` it, or `stays`
+ * because what it names never leaves its owner's personal tenant or is no item at all. A test fails for a writing
+ * route that is in neither list.
+ */
+export const FOLLOWING_ROUTES: ReadonlySet<string> = new Set([
+  "PUT /api/tasks/:id/recurrence",
+  "DELETE /api/tasks/:id/recurrence",
+  "POST /api/tasks/:id/recurrence/skip",
+  "PATCH /api/tasks/series/:seriesId",
+  "PUT /api/tasks/series/:seriesId/habit",
+  "DELETE /api/tasks/series/:seriesId/habit",
+  "POST /api/tasks/series/:seriesId/occurrences/:date",
+  "PUT /api/tasks/:id/host-events/:eventId",
+  "PUT /api/tasks/:id/completed-in-event/:eventId",
+  "DELETE /api/tasks/:id/host-events/:eventId",
+  "DELETE /api/tasks/:id/host-events",
+  "PUT /api/tasks/:id/day-time/:day",
+  "POST /api/transcriptions",
+  "POST /api/transcriptions/:id/rerun",
+  "DELETE /api/transcripts/:id",
+  "PUT /api/transcripts/:id/action-items/:actionItemId/state",
+  "POST /api/transcripts/:id/action-items/:actionItemId/task",
+  "DELETE /api/transcripts/:id/action-items/:actionItemId/task",
+  "PUT /api/transcripts/:id/speakers/:speaker",
+  "PUT /api/events/:id/people",
+  "POST /api/events/:id/people/:personId/invite",
+  "POST /api/calendar/items/:id/duplicate",
+  "POST /api/events/series/:seriesId/occurrences/:date",
+  "POST /api/events/series/:seriesId/end",
+  "POST /api/events/series/:seriesId/split",
+  "POST /api/calendar/invitations/:id/respond",
+  "POST /api/calendar/events/:id/attendance/respond",
+  "POST /api/calendar/events/:id/attendance/invitees",
+  "PATCH /api/projects/:id/database-grants",
+  "POST /api/projects/:id/heartbeats",
+  "PUT /api/projects/:id/agent-guidance",
+  "POST /api/properties/:id/options",
+  "PATCH /api/properties/:id/options/:key",
+  "DELETE /api/properties/:id/options/:key",
+  "POST /api/databases/:id/items",
+  "PATCH /api/items/:id",
+  "PUT /api/items/:id/personal",
+  "DELETE /api/items/:id",
+  "POST /api/items/:id/restore",
+  "POST /api/items/:id/links/:propertyKey/unlink",
+  "POST /api/items/:id/links/:propertyKey/relink",
+  "PUT /api/items/:id/relations/:propertyKey",
+  "PUT /api/items/:id/relations/:propertyKey/:targetItemId",
+  "DELETE /api/items/:id/relations/:propertyKey/:targetItemId",
+  "PUT /api/items/:id/page",
+  "POST /api/items/:id/page/subpages",
+  "POST /api/items/:id/page/duplicate",
+  "PATCH /api/items/:id/page/title",
+  "POST /api/items/:id/page/convert",
+  "POST /api/items/:id/page/restore",
+  "PUT /api/views/:id/items/:itemId",
+  "PATCH /api/views/:id/items/:itemId",
+  "DELETE /api/views/:id/items/:itemId",
+]);
+export const STAYING_ROUTES: ReadonlySet<string> = new Set([
+  "PATCH /api/heartbeats/:id",
+  "POST /api/heartbeats/:id/trigger",
+  "POST /api/agent-guidance-drift/:id/resolve",
+  "POST /api/push-subscriptions",
+  "POST /api/push-subscriptions/:id/revoke",
+  "PATCH /api/notification-preferences",
+  "PATCH /api/app-preferences",
+  "PATCH /api/app-modules",
+  "POST /api/trash/restore",
+  "PUT /api/journal/periods/:type/:period/doc",
+  "POST /api/events/:id/attach-to-space",
+  "POST /api/calendar/merge-proposals/:id/accept",
+  "POST /api/calendar/merge-proposals/:id/dismiss",
+  "POST /api/events/pages/:ref",
+  "POST /api/mcp-servers/:id/copy-to-space",
+  "POST /api/items/:id/automation/retry",
+  "POST /api/items/:id/cover-candidates/refresh",
+  "POST /api/items/:id/cover-candidates/:index/select",
+  "POST /api/mail/mailboxes",
+  "PUT /api/mail/mailboxes/:id/password",
+  "POST /api/mail/threads/:threadId/read",
+  "POST /api/mail/threads/:threadId/tasks",
+  "POST /api/mail/threads/:threadId/flag",
+  "POST /api/mail/threads/:threadId/archive",
+  "POST /api/mail/threads/:threadId/trash",
+  "POST /api/mail/threads/:threadId/restore",
+  "PUT /api/mail/threads/:threadId/space-project",
+  "DELETE /api/mail/threads/:threadId/space-project",
+  "POST /api/mail/threads/:threadId/space-tasks",
+  "POST /api/mail/drafts",
+  "PATCH /api/mail/drafts/:id",
+  "DELETE /api/mail/drafts/:id",
+  "POST /api/mail/drafts/:id/attachments",
+  "DELETE /api/mail/drafts/:id/attachments/:fileItemId",
+  "POST /api/mail/drafts/:id/send",
+  "POST /api/mail/mailboxes/oauth/start",
+  "POST /api/mail/mailboxes/oauth/complete",
+  "POST /api/mail/mailboxes/:id/reauthorize",
+  "POST /api/mail/messages/:emailId/attachments/:attachmentId/save",
+  "POST /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space",
+  "PUT /api/mail/projects/:projectId/signals",
+  "POST /api/mail/projects/:projectId/signals/preview",
+  "POST /api/mail/projects/:projectId/signals/apply",
+  "POST /api/mail/mailboxes/:id/history-index/claim",
+  "POST /api/mail/mailboxes/:id/history-index/release",
+  "POST /api/mail/mailboxes/:id/history-index",
+  "DELETE /api/mail/mailboxes/:id",
+  "POST /api/proposals/:id/confirm",
+  "POST /api/proposals/:id/reject",
+  "POST /api/proposals/:id/reopen",
+  "POST /api/proposals/:id/revise",
+  "PATCH /api/proposals/:id/values",
+  "POST /api/proposals/:id/reset-overrides",
+  "POST /api/proposals/:id/recompute",
+  "PUT /api/inbox/items/:id/type",
+  "PATCH /api/inbox/items/:id",
+  "DELETE /api/inbox/items/:id",
+  "POST /api/inbox/items",
+  "POST /api/calendar/feed-link",
+  "DELETE /api/calendar/feed-link",
+  "PUT /api/calendar/write-through",
+  "POST /api/accounts/:id/calendars/sync",
+  "PUT /api/sleep/nights/:night",
+  "POST /api/account/exports",
+  "POST /api/account/delete",
+  "PATCH /api/account/profile",
+  "POST /api/spaces",
+  "DELETE /api/spaces/:spaceId",
+  "PATCH /api/spaces/:spaceId",
+  "POST /api/spaces/:spaceId/invitations",
+  "POST /api/spaces/:spaceId/invitations/:invitationId/revoke",
+  "PATCH /api/spaces/:spaceId/members/:userId",
+  "POST /api/spaces/:spaceId/members/:userId/remove",
+  "POST /api/spaces/:spaceId/ownership",
+  "POST /api/spaces/:spaceId/leave",
+  "POST /api/space-invitations/:invitationId/accept",
+  "POST /api/space-invitations/:invitationId/decline",
+  "POST /api/semp/threads",
+  "POST /api/semp/threads/:id/messages",
+  "POST /api/semp/threads/:id/messages/:messageId/retry",
+  "POST /api/semp/threads/:id/messages/:messageId/regenerate",
+  "PUT /api/admin/accounts/:userId/ai-budget",
+  "POST /api/admin/accounts/:userId/suspend",
+  "POST /api/admin/accounts/:userId/reactivate",
+  "POST /api/admin/accounts/:userId/delete",
+  "PUT /api/admin/accounts/:userId/role",
+  "POST /api/admin/invites",
+  "POST /api/admin/invites/:id/revoke",
+  "POST /api/databases",
+  "PATCH /api/databases/:id",
+  "DELETE /api/databases/:id",
+  "POST /api/databases/:id/restore",
+  "POST /api/databases/:id/properties",
+  "PATCH /api/properties/:id",
+  "DELETE /api/properties/:id",
+  "POST /api/databases/:id/views",
+  "PATCH /api/views/:id",
+  "DELETE /api/views/:id",
+  "POST /api/items/count",
+]);
+
+/** The relation properties of a new item that name what it is put under. */
+const CONTAINER_KEYS: ReadonlySet<string> = new Set(["project", "parent"]);
+
+const CREATE_ROUTE = "POST /api/databases/:id/items";
+const PATCH_ROUTE = "PATCH /api/items/:id";
+const PERSONAL_ROUTE = "PUT /api/items/:id/personal";
+
+/** Reads whose answer is a list that a filter narrows: a moved item in the filter would answer an empty one. */
+export const FILTERED_READS: ReadonlySet<string> = new Set([
+  "POST /api/databases/:id/query",
+  "POST /api/databases/:id/facets",
+  "POST /api/views/:id/query",
+  "GET /api/overview",
+  "GET /api/calendar/timeline",
+  "GET /api/calendar/agenda",
+  "GET /api/transcript-summaries",
+]);
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+function uuidsIn(value: unknown): string[] {
+  const text = typeof value === "string" ? value : (JSON.stringify(value) ?? "");
+  return (text.match(UUID) ?? []).map((id) => id.toLowerCase());
+}
+
+export class ItemMovedError extends ChokePointError {
+  constructor(itemId: string, place: TenantPlace) {
+    super(410, "item_moved", "The item has moved", { itemId, spaceId: place.member ? place.tenantId : null });
+    this.name = "ItemMovedError";
+  }
+}
+
+export interface FollowedRequest {
+  req: IncomingMessage;
+  res: ServerResponse;
+  /** `<METHOD> <path template>`. */
+  route: string;
+  params: Record<string, string>;
+  body: unknown;
+  session: AuthenticatedIdentity;
+  /** The role the route needs in a space; a route without one is served in no space. */
+  access: "read" | "write" | "owner" | undefined;
+}
+
+export interface RouteAnswer {
+  status: number;
+  body: unknown;
+}
+
+/** Runs the route once, in the member's space or, without one, in the session's tenant. */
+export type ExecuteRoute = (
+  space: SpaceAccess | undefined,
+  params: Record<string, string>,
+  body: unknown,
+) => Promise<RouteAnswer>;
+
+function userOf(session: AuthenticatedIdentity): MovedItemUser {
+  return { userId: session.user.id, personalTenantId: session.tenantId };
+}
+
+/** The errors by which a route says that something the request names is not there. */
+function isRefusal(error: unknown): boolean {
+  if (error instanceof ChokePointError) return error.code === "not_found" || error.code === "validation_failed";
+  return error instanceof Error && "code" in error && error.code === "23503";
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function pathIds(params: Record<string, string>): string[] {
+  return Object.values(params).flatMap(uuidsIn);
+}
+
+function queryIds(req: IncomingMessage): string[] {
+  return uuidsIn(new URL(req.url ?? "/", "http://localhost").search);
+}
+
+/** Refuses a read whose filter names an item that another tenant of the user holds. */
+export async function assertFilterNotMoved(
+  pool: Pool,
+  request: FollowedRequest,
+  tenantId: string,
+): Promise<void> {
+  if (!FILTERED_READS.has(request.route)) return;
+  const named = [...uuidsIn(request.body), ...queryIds(request.req)];
+  if (named.length === 0) return;
+  const moved = await locateMovedItems(pool, userOf(request.session), tenantId, named);
+  const [first] = moved;
+  if (first) throw new ItemMovedError(first[0], first[1]);
+}
+
+/**
+ * The answer of a request whose route refused it with `error` in the tenant `tenantId`, run again where its item is,
+ * or `error` thrown when nothing of the user's explains the refusal.
+ */
+export async function answerElsewhere(
+  pool: Pool,
+  request: FollowedRequest,
+  tenantId: string,
+  error: unknown,
+  execute: ExecuteRoute,
+): Promise<RouteAnswer> {
+  const user = userOf(request.session);
+  if (error instanceof MovedCreateError) return answerMovedCreate(pool, request, error);
+  if (!isRefusal(error)) throw error;
+
+  const method = request.req.method ?? "";
+  if (method === "GET" || FILTERED_READS.has(request.route)) {
+    const named = [...pathIds(request.params), ...queryIds(request.req)];
+    const [first] = await locateMovedItems(pool, user, tenantId, named);
+    if (first) throw new ItemMovedError(first[0], first[1]);
+    throw error;
+  }
+  if (!FOLLOWING_ROUTES.has(request.route)) throw error;
+
+  const places = await listPlaces(pool, user);
+  const requested = places.find((place) => place.tenantId === tenantId);
+  if (!requested) throw error;
+  const source: TranslationSource = { place: requested };
+
+  const subjects = subjectIds(request.route, request.params, request.body);
+  const moved = await locateMovedItems(pool, user, tenantId, subjects);
+  const [subject] = moved.values();
+  if (subject) return follow(pool, request, source, subject, execute);
+
+  const answer = await linkElsewhere(pool, request, requested, execute);
+  if (answer) return answer;
+  throw error;
+}
+
+/** A request to the space of a project that has come back to the user, answered in their personal tenant. */
+export async function answerFromEndedSpace(
+  pool: Pool,
+  request: FollowedRequest,
+  spaceId: string,
+  execute: ExecuteRoute,
+): Promise<RouteAnswer | null> {
+  const user = userOf(request.session);
+  if (!(await isEndedProjectSpace(pool, user.userId, spaceId))) return null;
+  const source: TranslationSource = { endedSpaceId: spaceId };
+  const personal = personalPlace(user);
+  const translation = await readRequestTranslation(pool, user, source, personal);
+  const named = uuidsIn(translateValue([request.params, request.body], translation.ids)).concat(
+    queryIds(request.req).map((id) => translation.ids.get(id) ?? id),
+  );
+  // The item may have gone on to another shared project since.
+  const onward = await locateMovedItems(pool, user, personal.tenantId, named);
+  const method = request.req.method ?? "";
+  if (method === "GET" || FILTERED_READS.has(request.route)) {
+    const [elsewhere] = onward;
+    if (elsewhere) throw new ItemMovedError(elsewhere[0], elsewhere[1]);
+    const [home] = await itemsHeldIn(pool, user, personal, named);
+    if (home !== undefined) throw new ItemMovedError(home, personal);
+    return null;
+  }
+  if (!FOLLOWING_ROUTES.has(request.route)) return null;
+  const subjects = subjectIds(request.route, request.params, request.body).map((id) => translation.ids.get(id) ?? id);
+  const target = subjects.map((id) => onward.get(id)).find((place) => place !== undefined) ?? personal;
+  return follow(pool, request, source, target, execute);
+}
+
+/** The item a write is about: the one in its path, for a create the one it is put under, else one its body names. */
+function subjectIds(route: string, params: Record<string, string>, body: unknown): string[] {
+  if (route === CREATE_ROUTE) {
+    return relationsOf(body)
+      .filter((relation) => CONTAINER_KEYS.has(relation.propertyKey))
+      .flatMap((relation) => relation.targetItemIds.flatMap(uuidsIn));
+  }
+  const [first] = pathIds(params);
+  return first === undefined ? uuidsIn(body) : [first];
+}
+
+const initialRelationsSchema = z.array(z.object({ propertyKey: z.string(), targetItemIds: z.array(z.string()) }));
+
+function relationsOf(body: unknown): z.infer<typeof initialRelationsSchema> {
+  const parsed = initialRelationsSchema.safeParse(isRecord(body) ? body.relations : undefined);
+  return parsed.success ? parsed.data : [];
+}
+
+/** Runs the request in `target`, with the ids, keys and personal values as `target` has them. */
+async function follow(
+  pool: Pool,
+  request: FollowedRequest,
+  source: TranslationSource,
+  target: TenantPlace,
+  execute: ExecuteRoute,
+): Promise<RouteAnswer> {
+  const user = userOf(request.session);
+  let space: SpaceAccess | undefined;
+  request.res.setHeader(SPACE_HEADER, target.member ? target.tenantId : "personal");
+  if (target.member) {
+    if (request.access === undefined) throw new ChokePointError(404, "not_found", "Not found");
+    // A role that may not write is refused as for any request in the space.
+    space = await resolveSpaceIdentity(pool, request.session, target.tenantId, request.access);
+  }
+  const translation = await readRequestTranslation(pool, user, source, target);
+  const params = Object.fromEntries(
+    Object.entries(request.params).map(([name, value]) => [name, translateText(value, translation.ids)]),
+  );
+  request.req.url = translateText(request.req.url ?? "/", translation.ids);
+  let body = translateValue(request.body, translation.ids);
+  const adapted = await adaptBody(pool, request, source, target, translation, params, body);
+  body = adapted.body;
+
+  const run = async (): Promise<RouteAnswer> => {
+    if (adapted.personalOnly === undefined) {
+      const answer = await execute(space, params, body);
+      if (Object.keys(adapted.personal).length === 0 || answer.status >= 300) return answer;
+      const itemId = z.object({ id: z.uuid() }).parse(answer.body).id;
+      return { status: answer.status, body: await writePersonal(pool, user, target, itemId, adapted.personal) };
+    }
+    return { status: 200, body: await writePersonal(pool, user, target, adapted.personalOnly, adapted.personal) };
+  };
+  try {
+    return await withStoredResponses(pool, request, user, source, target, run);
+  } catch (error) {
+    if (!isRefusal(error)) throw error;
+    // The subject is here now; what it names may still be in the tenant the request knows.
+    const rewritten = { ...request, params, body };
+    const linked = await linkElsewhere(pool, rewritten, target, execute);
+    if (linked) return linked;
+    throw error;
+  }
+}
+
+/** An action whose answer was lost in the tenant it first ran in is answered from there, not done again. */
+async function withStoredResponses(
+  pool: Pool,
+  request: FollowedRequest,
+  user: MovedItemUser,
+  source: TranslationSource,
+  target: TenantPlace,
+  run: () => Promise<RouteAnswer>,
+): Promise<RouteAnswer> {
+  const key = request.req.headers["idempotency-key"];
+  // A return brings the owner's stored responses home with it.
+  if (typeof key !== "string" || !("place" in source) || source.place.tenantId === target.tenantId) return run();
+  const stored = await inPlace(user, source.place, () =>
+    withTransaction(pool, (client) => listStoredResponses(client, user.userId, key)),
+  );
+  return runWithAdoptedResponses(stored, run);
+}
+
+async function adaptBody(
+  pool: Pool,
+  request: FollowedRequest,
+  source: TranslationSource,
+  target: TenantPlace,
+  translation: RequestTranslation,
+  params: Record<string, string>,
+  body: unknown,
+): Promise<{ body: unknown; personal: Record<string, unknown>; personalOnly?: string }> {
+  const unchanged = { body, personal: {} };
+  const user = userOf(request.session);
+  if (!isRecord(body)) return unchanged;
+  const field = request.route === PERSONAL_ROUTE ? "values" : "properties";
+  const values = body[field];
+  const writesValues = [CREATE_ROUTE, PATCH_ROUTE, PERSONAL_ROUTE].includes(request.route);
+  if (!writesValues || !isRecord(values)) return unchanged;
+  const databaseId =
+    request.route === CREATE_ROUTE ? params.id! : await databaseOfItem(pool, user, target, params.id!);
+  if (databaseId === undefined) return unchanged;
+  const { properties, personal } = await adaptItemValues(
+    pool,
+    user,
+    source,
+    target,
+    translation,
+    databaseId,
+    // The keys and option keys are the request's; only the ids inside them are translated already.
+    values,
+  );
+  if (request.route === PERSONAL_ROUTE) return { body: { ...body, values: { ...properties, ...personal } }, personal: {} };
+  const adapted = { ...body, properties };
+  if (request.route === PATCH_ROUTE && Object.keys(properties).length === 0 && Object.keys(personal).length > 0) {
+    return { body: adapted, personal, personalOnly: params.id! };
+  }
+  return { body: adapted, personal };
+}
+
+function databaseOfItem(pool: Pool, user: MovedItemUser, place: TenantPlace, itemId: string) {
+  return inPlace(user, place, () =>
+    withTransaction(pool, async (client) => (await getItemsByIdsIncludingDeleted(client, [itemId]))[0]?.databaseId),
+  );
+}
+
+async function writePersonal(
+  pool: Pool,
+  user: MovedItemUser,
+  place: TenantPlace,
+  itemId: string,
+  values: Record<string, unknown>,
+): Promise<unknown> {
+  return inPlace(user, place, async () =>
+    toItemEnvelopeWithBlobs(pool, await writeOwnPersonalValues(pool, itemId, values, user.userId)),
+  );
+}
+
+/** A repeated create whose item left the tenant answers that item. */
+async function answerMovedCreate(pool: Pool, request: FollowedRequest, moved: MovedCreateError): Promise<RouteAnswer> {
+  const user = userOf(request.session);
+  const place = (await listPlaces(pool, user)).find((candidate) => candidate.tenantId === moved.spaceTenantId);
+  if (!place) throw moved;
+  const body = await inPlace(user, place, async () => {
+    const item = await withTransaction(pool, async (client) => {
+      const items = await getItemsByIdsIncludingDeleted(client, [moved.itemId]);
+      return (await projectPersonalValues(client, items))[0];
+    });
+    return item ? toItemEnvelopeWithBlobs(pool, item) : null;
+  });
+  if (body === null) throw moved;
+  request.res.setHeader(SPACE_HEADER, place.member ? place.tenantId : "personal");
+  return { status: 201, body };
+}
+
+/**
+ * A write whose subject stays while something it names is elsewhere: it leads to that item's copy in the subject's
+ * tenant, or it becomes a pointer. `null` when it names nothing elsewhere.
+ */
+async function linkElsewhere(
+  pool: Pool,
+  request: FollowedRequest,
+  subjectPlace: TenantPlace,
+  execute: ExecuteRoute,
+): Promise<RouteAnswer | null> {
+  const user = userOf(request.session);
+  if (request.route === CREATE_ROUTE) return createWithPointers(pool, request, subjectPlace, execute);
+  const { id: subjectId, propertyKey } = request.params;
+  if (!subjectId || !propertyKey) return null;
+  const inBody = isRecord(request.body) ? request.body.targetItemId : undefined;
+  const targetId = request.params.targetItemId ?? (typeof inBody === "string" ? inBody : undefined);
+  if (targetId === undefined) return null;
+  const targetPlace = (await locateMovedItems(pool, user, subjectPlace.tenantId, [targetId])).get(targetId);
+  if (!targetPlace) return null;
+
+  const translation = await readRequestTranslation(pool, user, { place: targetPlace }, subjectPlace);
+  if (translation.ids.has(targetId.toLowerCase())) {
+    return follow(pool, request, { place: targetPlace }, subjectPlace, (space, params, body) =>
+      execute(subjectPlace.member ? space : undefined, params, body),
+    );
+  }
+
+  const pointer: PointerEdgeRequest = {
+    subjectId,
+    subject: subjectPlace,
+    targetId,
+    target: targetPlace,
+    propertyKey,
+  };
+  if (request.req.method === "DELETE") {
+    const removed = await removePointerEdge(pool, user, pointer);
+    return removed ? { status: 200, body: toRelationEnvelope(removed) } : null;
+  }
+  const body = isRecord(request.body) ? request.body : {};
+  if (request.params.targetItemId === undefined) {
+    // A single-valued relation set elsewhere loses its edge here first.
+    const space = await spaceAccessOf(pool, request, subjectPlace);
+    await execute(space, request.params, { targetItemId: null });
+  }
+  const metadata = isRecord(body.metadata) ? body.metadata : {};
+  const edge = await writePointerEdge(pool, user, pointer, metadata);
+  return edge ? { status: 200, body: toRelationEnvelope(edge) } : null;
+}
+
+async function spaceAccessOf(pool: Pool, request: FollowedRequest, place: TenantPlace) {
+  if (!place.member || request.access === undefined) return undefined;
+  return resolveSpaceIdentity(pool, request.session, place.tenantId, request.access);
+}
+
+/** A create that links to items elsewhere makes its item without them and then points at them. */
+async function createWithPointers(
+  pool: Pool,
+  request: FollowedRequest,
+  place: TenantPlace,
+  execute: ExecuteRoute,
+): Promise<RouteAnswer | null> {
+  const user = userOf(request.session);
+  const body = request.body;
+  if (!isRecord(body)) return null;
+  const relations = relationsOf(body);
+  const moved = await locateMovedItems(pool, user, place.tenantId, relations.flatMap((r) => r.targetItemIds));
+  if (moved.size === 0) return null;
+  const kept = relations
+    .map((r) => ({ ...r, targetItemIds: r.targetItemIds.filter((id) => !moved.has(id)) }))
+    .filter((r) => r.targetItemIds.length > 0);
+  const answer = await execute(await spaceAccessOf(pool, request, place), request.params, { ...body, relations: kept });
+  const itemId = z.object({ id: z.uuid() }).parse(answer.body).id;
+  for (const relation of relations) {
+    for (const targetId of relation.targetItemIds) {
+      const target = moved.get(targetId);
+      if (!target) continue;
+      await writePointerEdge(
+        pool,
+        user,
+        { subjectId: itemId, subject: place, targetId, target, propertyKey: relation.propertyKey },
+        {},
+      );
+    }
+  }
+  return answer;
+}

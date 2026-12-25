@@ -79,6 +79,7 @@ export function mountRoutes(pool: Pool, routes: readonly RouteDefinition[]): Rou
     const { matcher, paramNames } = compilePath(route.path);
     const listener = createAdapterRequestListener(pool, route.handler, {
       admin: route.admin === true,
+      route: `${route.method} ${route.path}`,
       crossTenant: route.crossTenant === true,
       ...(route.space !== undefined ? { space: route.space } : {}),
       ...(route.maxBodyBytes !== undefined ? { maxBodyBytes: route.maxBodyBytes } : {}),

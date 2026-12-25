@@ -1,0 +1,124 @@
+// Where an item a session user names lives now: in their personal tenant or in a space they are an active member of.
+// Each tenant is read in its own scope, and nothing outside those tenants is ever asked, so an id of anybody else's
+// tenant answers like a random one.
+import type { Pool } from "pg";
+import { runAsSystem, runInSpace, runInTenant, type SpaceMember } from "@alldots/shared";
+import { withTransaction } from "../db/pool.js";
+import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
+
+/** The user whose tenants are searched. */
+export interface MovedItemUser {
+  readonly userId: string;
+  readonly personalTenantId: string;
+}
+
+/** A tenant of the user and, for a space, the member they are in it. */
+export interface TenantPlace {
+  readonly tenantId: string;
+  readonly member: SpaceMember | null;
+}
+
+export function personalPlace(user: MovedItemUser): TenantPlace {
+  return { tenantId: user.personalTenantId, member: null };
+}
+
+export function inPlace<T>(user: MovedItemUser, place: TenantPlace, work: () => T): T {
+  return place.member === null
+    ? runInTenant(place.tenantId, work, user.userId)
+    : runInSpace(place.tenantId, place.member, work);
+}
+
+/** The user's personal tenant and spaces, first those the user's transfers name. */
+export async function listPlaces(pool: Pool, user: MovedItemUser): Promise<TenantPlace[]> {
+  const { memberships, transferred } = await runAsSystem("movedItems", async () => {
+    const { rows } = await pool.query<{ space_tenant_id: string }>(
+      "SELECT DISTINCT space_tenant_id FROM project_transfers WHERE owner_user_id = $1",
+      [user.userId],
+    );
+    return {
+      memberships: await listActiveSpaceMemberships(pool, user.userId),
+      transferred: new Set(rows.map((row) => row.space_tenant_id)),
+    };
+  });
+  const spaces = memberships.map(({ tenantId, role }) => ({ tenantId, member: { userId: user.userId, role } }));
+  const known = spaces.filter((place) => transferred.has(place.tenantId));
+  const others = spaces.filter((place) => !transferred.has(place.tenantId));
+  return [...known, personalPlace(user), ...others];
+}
+
+/** Of `ids`, the items and task series the tenant holds, trashed ones included. */
+export async function itemsHeldIn(
+  pool: Pool,
+  user: MovedItemUser,
+  place: TenantPlace,
+  ids: readonly string[],
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  return inPlace(user, place, () =>
+    withTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
+          UNION SELECT series_id FROM task_recurrence
+                 WHERE tenant_id = app_tenant_default() AND series_id = ANY($1::uuid[])`,
+        [ids],
+      );
+      return new Set(rows.map((row) => row.id));
+    }),
+  );
+}
+
+/** The item a document of the tenant belongs to or belonged to before its item left. */
+export async function itemOfDocument(
+  pool: Pool,
+  user: MovedItemUser,
+  place: TenantPlace,
+  docId: string,
+): Promise<string | null> {
+  return inPlace(user, place, () =>
+    withTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ item_id: string }>(
+        `SELECT coalesce(item_id, detached_item_id) AS item_id FROM docs
+          WHERE tenant_id = app_tenant_default() AND id = $1`,
+        [docId],
+      );
+      return rows[0]?.item_id ?? null;
+    }),
+  );
+}
+
+/**
+ * The tenant other than `requestedTenantId` that holds each of the `itemIds` the requested one does not hold. An id no
+ * tenant of the user holds is missing from the answer.
+ */
+export async function locateMovedItems(
+  pool: Pool,
+  user: MovedItemUser,
+  requestedTenantId: string | null,
+  itemIds: readonly string[],
+): Promise<Map<string, TenantPlace>> {
+  const found = new Map<string, TenantPlace>();
+  const places = await listPlaces(pool, user);
+  const requested = places.find((place) => place.tenantId === requestedTenantId);
+  const held = requested ? await itemsHeldIn(pool, user, requested, itemIds) : new Set<string>();
+  let missing = [...new Set(itemIds)].filter((id) => !held.has(id));
+  for (const place of places) {
+    if (missing.length === 0) break;
+    if (place === requested) continue;
+    const here = await itemsHeldIn(pool, user, place, missing);
+    for (const id of here) found.set(id, place);
+    missing = missing.filter((id) => !here.has(id));
+  }
+  return found;
+}
+
+/** Whether `spaceId` was the space of a project of the user that has come back to them. */
+export async function isEndedProjectSpace(pool: Pool, userId: string, spaceId: string): Promise<boolean> {
+  const { rowCount } = await runAsSystem("movedItems", () =>
+    pool.query(
+      `SELECT 1 FROM project_transfers
+        WHERE owner_user_id = $1 AND space_tenant_id = $2 AND direction = 'return' AND state IN ('settling', 'done')`,
+      [userId, spaceId],
+    ),
+  );
+  return (rowCount ?? 0) > 0;
+}
