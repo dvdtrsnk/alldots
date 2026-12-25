@@ -81,7 +81,7 @@ export const SPACE_EXPORT_TABLES = {
     "tenant_exports",
     "tenant_observability_checks",
   ],
-  /** Written in a personal tenant only: mail, the Inbox, Library, habits, a Semp chat's own tables. */
+  /** Written in a personal tenant only: mail, the Inbox, Library, habits, a Semp chat's own tables, what a shared project left. */
   personalTenantOnly: [
     "event_merge_proposals",
     "inbox_attachments",
@@ -102,7 +102,11 @@ export const SPACE_EXPORT_TABLES = {
     "mail_thread_changes",
     "mail_thread_space_links",
     "mail_threads",
+    "moved_create_keys",
+    "personal_space_links",
     "project_mail_signals",
+    "project_transfer_copies",
+    "project_transfer_parked_rows",
     "semp_message_speech",
     "semp_space_handoffs",
     "task_habits",

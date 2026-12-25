@@ -307,6 +307,16 @@ A change to any of these paths must keep the order:
 - **Pre-commit:** every lock of the transaction body → the search-flush advisory lock → the tenant's
   `mail_thread_change_counters` row → its `mail_thread_changes` rows. The counter row is held from the flush to
   `COMMIT` and only ever waited for by a transaction that already finished its body, so it closes no cycle.
+- **Project move** (`data/projectTransfer/shareMove.ts`), one transaction over two tenants with a `lock_timeout` of 5 s: the
+  transfer's row → the owner's account and membership → the tenant purge advisory lock → the Inbox cards that name an item
+  of the project (id order, before the items as a confirm locks them) → the columns of its inline databases (before the
+  items, as a write of a select value locks them) → the item rows (`FOR UPDATE`, since the move deletes them; id order,
+  one statement) → the inline `databases` rows (id order) → the task tree lock and then the projects-tree lock, both
+  shared → the items' edges (`FOR UPDATE`, id order: a removal of an edge locks neither end) → the project's content and
+  the cards read again, which have to be what was locked → the dependents, children before parents. Everything is written in the space after that, the edges last, because their cardinality
+  locks are held to the commit. No search-lane work is registered in it, so it takes no search-flush lock. A lock that
+  is not given in time rolls the move back, and the job repeats it. A writer that waited for a row of the project finds
+  none afterwards, or fails at its commit with `23503`.
 - **Permanent purge:** tenant purge advisory lock → module purge pre-lock hooks (an occurrence item's
   series row, for one) → item row (`lockTrashedItemBefore`) → its dependents. A transaction that locks
   item rows before it purges takes the advisory lock first (`lockTrashPurge`).
@@ -325,8 +335,8 @@ A change to any of these paths must keep the order:
 | Key | Held by |
 |---|---|
 | `hashtextextended(relation_definition_id::text, 0)` | relation cardinality trigger on every edge insert; the project tree guard (`projects/projectTreeGuard.ts`), blocking, on every write and delete of a tree edge and on the proposal pre-checks of one; try-locked by protected relation admissions |
-| `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction; the start of a project's share (`projectTransfer/startProjectShare.ts`), after the lock of the user's account. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), to the end of the transaction. Tenant from `app_tenant_default()` only |
-| `trash-purge:v1:<tenant uuid>` | `lockTrashPurge`: `purgeExpiredTrashSubtree`, from entry to end of transaction, and the personal transactions of an attach to a space and of a pairing, before any row, since both purge personal Events; tenant from `app_tenant_default()` only |
+| `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction; the start of a project's share (`projectTransfer/startProjectShare.ts`), after the lock of the user's account. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), and the move of a shared project, to the end of the transaction. Tenant from `app_tenant_default()` only |
+| `trash-purge:v1:<tenant uuid>` | `lockTrashPurge`: `purgeExpiredTrashSubtree`, from entry to end of transaction, and the personal transactions of an attach to a space and of a pairing, before any row, since both purge personal Events, and the move of a shared project, before any row of the tenant; tenant from `app_tenant_default()` only |
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |

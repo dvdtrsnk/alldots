@@ -18,6 +18,7 @@ import { isCalendarDate } from "./taskRecurrenceOwner.js";
 import {
   findSeriesOccurrence,
   getTaskRecurrenceBySeriesId,
+  listSeriesItemIds,
   updateTaskRecurrenceTemplate,
   type TaskRecurrenceTemplate,
 } from "./taskRecurrenceStore.js";
@@ -82,6 +83,17 @@ async function lockOccurrence(
   return rows[0] ? itemsStore.getItemById(client, databaseId, rows[0].id) : null;
 }
 
+/**
+ * Holds the task the series points at and returns its id; no row of the new day names it, so without the hold a move of
+ * the series to another tenant would miss that day.
+ */
+async function holdCurrentTask(client: PoolClient, seriesId: string): Promise<string> {
+  const taskId = (await listSeriesItemIds(client, [seriesId])).get(seriesId);
+  const held = taskId === undefined ? [] : await itemsStore.holdItems(client, [taskId]);
+  if (!held[0]) throw new NotFoundError(`Series ${seriesId} not found`);
+  return held[0].id;
+}
+
 function templateProperties(template: TaskRecurrenceTemplate): Record<string, unknown> {
   const { name, ...rest } = template;
   return { ...(name === null ? {} : { name }), ...rest };
@@ -91,10 +103,11 @@ function templateProperties(template: TaskRecurrenceTemplate): Record<string, un
  * `POST /api/tasks/series/:seriesId/occurrences/:date`: stores one occurrence as an item, or writes the item
  * already standing for it. Never writes the template or another occurrence.
  *
- * Locks the existing item, then `task_recurrence` `FOR UPDATE` (items before `task_recurrence`); in a space a body that
- * closes the series' current occurrence locks the stored occurrences the advance needs in between. Unknown,
- * turned-off and foreign series are not found alike; a date the projection does not show for the series (off the
- * rule, skipped, passed by a moved occurrence) is 400 on `occurrenceDate`.
+ * Locks the existing item, or without one holds the series' current task, then locks `task_recurrence` `FOR UPDATE`
+ * (items before `task_recurrence`); in a space a body that closes the series' current occurrence locks the stored
+ * occurrences the advance needs in between. Unknown, turned-off and foreign series are not found alike; a date the
+ * projection does not show for the series (off the rule, skipped, passed by a moved occurrence) is 400 on
+ * `occurrenceDate`.
  *
  * A missing item is created as the Tasks module from the template with `notDone`, and in a space gets every member's
  * own values of the series' current task; a stored item keeps the values it has. The body is then applied as
@@ -116,8 +129,15 @@ export function createTaskOccurrenceMaterializeRouteHandler(pool: Pool) {
       if (!tasks) throw new NotFoundError(`Series ${seriesId} not found`);
       const stored = await lockOccurrence(client, tasks.id, seriesId, occurrenceDate);
       if (stored) await lockStoredDaysBeforeAdvance(client, stored, propertiesPatch);
+      const heldTaskId = stored ? null : await holdCurrentTask(client, seriesId);
       const series = await getTaskRecurrenceBySeriesId(client, seriesId, true);
       if (!series || !series.active) throw new NotFoundError(`Series ${seriesId} not found`);
+      if (heldTaskId !== null && heldTaskId !== series.itemId) {
+        // The series went on while this request waited. An item is locked before `task_recurrence`, so its new task is
+        // taken only when nobody has it.
+        const [current] = await itemsStore.holdItems(client, [series.itemId], { skipLocked: true });
+        if (!current) throw new ConflictError("The series is being changed", { seriesId, occurrenceDate });
+      }
       if (series.anchorDate === null || series.template === null) {
         throw new Error(`Series ${seriesId} has no anchor date or template`);
       }

@@ -19,6 +19,7 @@ import { BOOKS_MODULE_ID } from "../seed/libraryModuleKeys.js";
 import {
   MAX_SYNC_CHANGE_ROWS,
   MAX_SYNC_CHANGES,
+  publishSyncReset,
   publishWithChangeLog,
   readSyncChangesSince,
   type SyncChangesAnswer,
@@ -147,6 +148,21 @@ describe("sync change log", () => {
     const { changes } = await read(tenantA, userA, since);
     expect(changes).toContainEqual({ scope: "item", databaseId: openDatabaseId, itemId: openItemId });
     expect(changes.map((change) => change.itemId)).not.toContain(closedItemId);
+  });
+
+  it("answers reset to a cursor before a published reset, in its own tenant only, and the changes to one after it", async () => {
+    const [beforeA, beforeB] = [await cursorOf(tenantA), await cursorOf(tenantB)];
+    await publish(tenantA, item(randomUUID(), randomUUID()));
+    await inTenant(tenantA, publishSyncReset);
+    expect(await read(tenantA, userA, beforeA)).toMatchObject({ reset: true, changes: [] });
+    expect(await read(tenantB, userA, beforeB)).toMatchObject({ reset: false, changes: [] });
+
+    // A catch-up reads half a minute before its cursor again.
+    await admin.query("UPDATE sync_changes SET created_at = created_at - interval '1 minute'");
+    const afterwards = await cursorOf(tenantA);
+    const itemId = randomUUID();
+    await publish(tenantA, item(randomUUID(), itemId));
+    expect(await read(tenantA, userA, afterwards)).toMatchObject({ reset: false, changes: [{ itemId }] });
   });
 
   it("names a page edited after the cursor", async () => {

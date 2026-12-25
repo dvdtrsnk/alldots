@@ -257,6 +257,10 @@ export async function seedTenDatabasesInTransaction(
     { key: "birthday", name: "Birthday", type: "date", owner: "user" },
     { key: "birthdayYearKnown", name: "Year known", type: "checkbox", owner: "user" },
   ]);
+  // A personal tenant gets it with its Email module, which a space does not have.
+  if (!personal) {
+    await createBuiltInProps(client, people.id, [{ key: "emails", name: "Emails", type: "longText", owner: "user" }]);
+  }
 
   const files = await createDb(client, FILES_MODULE_ID);
   await createBuiltInProps(client, files.id, [

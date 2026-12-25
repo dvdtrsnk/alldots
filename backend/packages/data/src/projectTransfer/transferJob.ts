@@ -13,25 +13,20 @@ import {
   finishTransfer,
   listDueTransferIds,
   lockTransfer,
+  MAX_TRANSFER_ATTEMPTS,
   pauseTransfer,
   renewLease,
   takeLease,
+  TransferFailedError,
   type FinishedTransferState,
   type LockedTransfer,
   type ProjectTransfer,
   type TransferErrorCode,
   type TransferState,
 } from "./transferStore.js";
-import {
-  TRANSFER_STEPS,
-  TransferFailedError,
-  type TransferRun,
-  type TransferStep,
-  type TransferSteps,
-} from "./transferSteps.js";
+import { TRANSFER_STEPS, type TransferRun, type TransferStep, type TransferSteps } from "./transferSteps.js";
 
 const LEASE_MINUTES = 5;
-const MAX_ATTEMPTS = 10;
 const NO_PROGRESS_MINUTES = 30;
 const FIRST_PAUSE_SECONDS = 5;
 const LONGEST_PAUSE_SECONDS = 300;
@@ -55,7 +50,7 @@ class TransferLeaseLostError extends Error {
  * that has moved is tried for ever, once an hour after the tenth.
  */
 function pauseSeconds(attempts: number): number {
-  if (attempts >= MAX_ATTEMPTS) return EXHAUSTED_PAUSE_SECONDS;
+  if (attempts >= MAX_TRANSFER_ATTEMPTS) return EXHAUSTED_PAUSE_SECONDS;
   return Math.min(FIRST_PAUSE_SECONDS * 2 ** (attempts - 1), LONGEST_PAUSE_SECONDS);
 }
 
@@ -65,7 +60,7 @@ function pauseSeconds(attempts: number): number {
  */
 function exhaustion(state: TransferState, attempts: number, stalled: boolean): TransferErrorCode | null {
   if (state !== "preparing") return null;
-  if (attempts >= MAX_ATTEMPTS) return "attempts_exhausted";
+  if (attempts >= MAX_TRANSFER_ATTEMPTS) return "attempts_exhausted";
   return stalled ? "no_progress" : null;
 }
 
@@ -143,7 +138,7 @@ async function claimTransfer(pool: Pool, transferId: string): Promise<ProjectTra
         await endTransfer(client, transfer, { state: "cancelled", errorCode: "space_closed", attempts });
         return null;
       }
-    } else if (transfer.leaseId !== null && attempts >= MAX_ATTEMPTS) {
+    } else if (transfer.leaseId !== null && attempts >= MAX_TRANSFER_ATTEMPTS) {
       logUnsettled(transfer.id, attempts);
       await pauseAndQueue(client, transfer.id, { seconds: pauseSeconds(attempts), attempts, progress: false });
       return null;
@@ -242,7 +237,7 @@ async function recordFailure(pool: Pool, claimed: ProjectTransfer, leaseId: stri
       await endTransfer(client, transfer, { state: "failed", errorCode, attempts });
       return;
     }
-    if (attempts >= MAX_ATTEMPTS) logUnsettled(transfer.id, attempts);
+    if (attempts >= MAX_TRANSFER_ATTEMPTS) logUnsettled(transfer.id, attempts);
     await pauseAndQueue(client, transfer.id, { seconds: pauseSeconds(attempts), attempts, progress: false });
   });
 }
