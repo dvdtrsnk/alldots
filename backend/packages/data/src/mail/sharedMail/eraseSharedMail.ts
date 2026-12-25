@@ -7,6 +7,7 @@ import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../../seed/emailModuleKeys.
 import { touchMailThreads } from "../mailThreadChanges.js";
 import { enqueueSharedMailBytes, enqueueSharedMailSettle } from "./sharedMailQueue.js";
 import {
+  deleteRemovedSharedMailSource,
   deleteSharedMailContributions,
   listSharedMailContributions,
   listSharedMailSources,
@@ -14,7 +15,7 @@ import {
   type SharedMailSource,
 } from "./sharedMailStore.js";
 import { asSharedMailWriter } from "./sharedMailWriter.js";
-import { eraseItem, requireSpaceDatabaseId, syncKeptThreadProjects } from "./spaceThreads.js";
+import { eraseItem, lockKeptMail, requireSpaceDatabaseId, syncKeptThreadProjects } from "./spaceThreads.js";
 
 async function listThreadEmailIds(client: PoolClient, threadId: string): Promise<string[]> {
   const { rows } = await client.query<{ item_id: string }>(
@@ -75,4 +76,21 @@ export async function eraseSharedMailSources(client: PoolClient, sources: readon
     }
     await enqueueSharedMailSettle(client);
   });
+}
+
+/**
+ * Takes out all that the users of a deleted account added to the space in scope, and leaves no row that names them:
+ * their links go with their own tenants.
+ */
+export async function eraseSharedMailOfUsers(client: PoolClient, userIds: readonly string[]): Promise<void> {
+  const added: SharedMailSource[] = [];
+  for (const userId of userIds) added.push(...(await listSharedMailSources(client, { userId, includeRemoved: true })));
+  if (added.length === 0) return;
+  await lockKeptMail(client);
+  for (const userId of userIds) {
+    await eraseSharedMailSources(client, await listSharedMailSources(client, { userId, lock: true }));
+    for (const source of await listSharedMailSources(client, { userId, includeRemoved: true })) {
+      await deleteRemovedSharedMailSource(client, source);
+    }
+  }
 }

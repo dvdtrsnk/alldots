@@ -40,6 +40,7 @@ import { logger } from "./logger.js";
 import { forEachActiveTenant } from "../tenancy/forEachActiveTenant.js";
 import { resolveMailModuleIds } from "./mailModuleIds.js";
 import { lockMailboxSync, MailboxSyncBusyError } from "./mailboxSyncGuard.js";
+import { queueMailboxThreadSharing } from "./sharedMail/mailThreadSharing.js";
 import { raiseProblem, resolveProblem } from "../semp/sempProblemsStore.js";
 import { mailProblemKey } from "../semp/sourceProblemKeys.js";
 
@@ -335,6 +336,7 @@ export async function handleSyncMailAccountTask(
         // A completed pass, even one that ingested nothing, clears a prior 'error'/'needsReauthorization' and
         // resolves the Semp problem in the same transaction.
         await writeSyncStatus(client, "ok");
+        await queueMailboxThreadSharing(client, payload.mailboxItemId);
         await resolveMailboxProblem(client, payload.mailboxItemId);
       },
     };
