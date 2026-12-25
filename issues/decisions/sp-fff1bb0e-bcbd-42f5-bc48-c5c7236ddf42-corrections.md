@@ -12,6 +12,10 @@ makes a chat's task belong to the person? Read at `a2743ef4a` (11/16) and `24d55
    agent hang on it), *use `onBehalfOfUserId`* (rejected: a heartbeat's writer has it too), *let the tool fill in `assignees`* (rejected: each tool would do it again, and an
    approval would show a choice nobody made), **a field of its own, `requestedByUserId`, set by the server from the stored run** (chosen). A chat is told by the kind of the run's thread and
    not by `triggered_by`, which is `user` for a run handed to a project's agent too.
+4. **The two ways, for an editor.** 11/16 proves them for the owner only. sp-929bcb78-87d6-4d43-9da6-a271f6aca09d (13/03) proves the mail conversation for an editor, whose route the space has from
+   sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 on (13/03 waits for it through its other blockers). An Inbox card stays the owner's by design (`requireActiveSpaceOwner`;
+   sp-41f3c6c4-a290-4515-abc1-f8bf775523ed offers owned projects only and leaves the Inbox of an invited person out), so the criterion asserts the refusal, and the way an editor has: the card's personal
+   task, moved in.
 
 ## Exact changes
 
@@ -31,6 +35,11 @@ Line breaks inside a quote are written as `⏎`.
 - ````` backend/packages/data/src/chokePoint/{schemaCoreModuleManifest.ts,i18n/} (the names of the three tools), ````` became ````` backend/packages/data/src/chokePoint/{schemaCoreModuleManifest.ts,i18n/} (the names of the three tools), backend/packages/data/src/chokePoint/writerKind.ts, backend/packages/data/src/tasks/defaultAssignees.ts, backend/packages/data/src/{calendar/calendarAgentTools,mail/mailAgentTools}.ts, backend/packages/data/src/__tests__/, `````
 - ````` - backend/packages/agent-runtime/src/, backend/services/alldots-agents/src/ ````` became ````` - backend/packages/application/src/{genericApplicationService,genericOperationGateway}.ts, backend/packages/shared/src/genericOperations/actor.ts, tests of them⏎- backend/packages/agent-runtime/src/, backend/services/alldots-agents/src/ `````
 - ````` (*Trusted tenant sources*, *Scope API*) ````` became ````` (*Trusted tenant sources*, *Scope API*), docs/architecture/domain-calendar-tasks-and-media.md (who a new task belongs to: a task a chat makes belongs to who asked) `````
+
+`issues/items/sp-929bcb78-87d6-4d43-9da6-a271f6aca09d.md`:
+
+- ````` - The owner moves it out into a personal project, and another one out with `projectId: null`; ````` became ````` - An editor who is not the owner makes a task from a mail conversation of the shared project (`POST /api/mail/threads/:threadId/tasks` in its space): it is assigned to them alone. From an Inbox card they cannot make one there by design, for a card goes only into a shared project its person owns: the confirmation is refused with `403 space_owner_required` and nothing is written. The task their card makes in their personal tenant, moved into the shared project, is theirs alone there.⏎- The owner moves it out into a personal project, and another one out with `projectId: null`; `````
+- ````` backend/packages/data/src/__tests__/notificationKindPolicy.unit.test.ts ````` became ````` backend/packages/data/src/__tests__/{notificationKindPolicy.unit,spaceTaskAssignment}.test.ts, backend/packages/data/src/inbox/__tests__/spaceConfirm.test.ts `````
 
 ## Actor and model
 
