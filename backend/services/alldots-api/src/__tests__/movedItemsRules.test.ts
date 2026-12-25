@@ -396,6 +396,21 @@ describe("the rules of following a moved item", () => {
     });
   });
 
+  it("refuses a link to a target that is no uuid as a request that is not valid", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const item = `/api/items/${project.dig}`;
+    const refused = [
+      await call(owner, "PUT", `${item}/relations/project`, { targetItemId: "nope" }),
+      await call(owner, "PUT", `${item}/relations/people/nope`, {}),
+      await call(owner, "POST", `/api/databases/${project.tasks}/items`, {
+        properties: { name: "Plant" },
+        relations: [{ propertyKey: "project", targetItemIds: ["nope"] }],
+      }),
+    ];
+    expect(refused.map((answer) => answer.status)).toEqual([400, 400, 400]);
+  });
+
   it("keeps a link made offline to a project that was shared since, as an edge after the return", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);

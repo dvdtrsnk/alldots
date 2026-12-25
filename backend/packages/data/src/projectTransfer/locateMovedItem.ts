@@ -7,6 +7,8 @@ import { withTransaction } from "../db/pool.js";
 import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { readMovedIds } from "./movedIdsStore.js";
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** The user whose tenants are searched. */
 export interface MovedItemUser {
   readonly userId: string;
@@ -55,7 +57,9 @@ export async function itemsHeldIn(
   ids: readonly string[],
   schema = false,
 ): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
+  // A request body names whatever it was sent with, and only a uuid can name a row.
+  const named = ids.filter((id) => UUID.test(id));
+  if (named.length === 0) return new Set();
   return inPlace(user, place, () =>
     withTransaction(pool, async (client) => {
       const { rows } = await client.query<{ id: string }>(
@@ -64,7 +68,7 @@ export async function itemsHeldIn(
                  WHERE tenant_id = app_tenant_default() AND series_id = ANY($1::uuid[])
           UNION SELECT id FROM databases WHERE $2 AND tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
           UNION SELECT id FROM properties WHERE $2 AND tenant_id = app_tenant_default() AND id = ANY($1::uuid[])`,
-        [ids, schema],
+        [named, schema],
       );
       return new Set(rows.map((row) => row.id));
     }),
