@@ -70,10 +70,9 @@ internal class BatchedReads(private val api: AuthenticatedApi, private val scope
     private var ended = false
 
     override suspend fun carry(request: ApiRequest): ApiResponse? {
-        if (!takes(request)) return null
-        val token = api.session()?.token ?: return null
-        val entry = Entry(request, token)
-        return if (add(entry)) entry.answer.await() else null
+        val token = api.session()?.token?.takeIf { takes(request) }
+        val entry = token?.let { Entry(request, it) }
+        return if (entry != null && add(entry)) entry.answer.await() else null
     }
 
     /** Takes nothing more; what waits to be sent goes out alone. */

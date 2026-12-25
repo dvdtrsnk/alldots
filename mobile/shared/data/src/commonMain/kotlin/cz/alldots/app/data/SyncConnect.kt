@@ -36,29 +36,39 @@ internal class SyncConnect(private val api: AuthenticatedApi) {
         val since = cursors.entries.sortedBy { it.key.orEmpty() }
             .joinToString(",") { (space, cursor) -> "${space ?: PERSONAL_TENANT}:$cursor" }
         val path = if (since.isEmpty()) CONNECT_PATH else "$CONNECT_PATH?since=$since"
-        val answer = api.readFromServer(path, timeoutMillis) as? ApiResponse.Success ?: return null
-        val dto = (answer.decode<ConnectDto>() as? RepositoryResult.Content)?.value ?: return null
-        val tenants = dto.tenants.map { it.read() ?: return null }
+        val answer = api.readFromServer(path, timeoutMillis) as? ApiResponse.Success
+        val dto = (answer?.decode<ConnectDto>() as? RepositoryResult.Content)?.value
+        return dto?.let { connectAnswer(answer.status, it.tenants) }
+    }
+
+    private fun connectAnswer(status: Int, listed: List<ConnectTenantDto>): ConnectAnswer? {
+        val tenants = listed.mapNotNull { it.read() }
         val ids = tenants.map { it.space }
-        if (null !in ids || ids.distinct().size != ids.size) return null
-        val spaces = JsonObject(mapOf("spaces" to JsonArray(dto.tenants.mapNotNull { it.space })))
-        return ConnectAnswer(tenants, ApiResponse.Success(answer.status, spaces.toString()))
+        if (tenants.size != listed.size || null !in ids || ids.distinct().size != ids.size) return null
+        val spaces = JsonObject(mapOf("spaces" to JsonArray(listed.mapNotNull { it.space })))
+        return ConnectAnswer(tenants, ApiResponse.Success(status, spaces.toString()))
     }
 
     private fun ConnectTenantDto.read(): ConnectTenant? {
         val id = tenant.takeUnless { it == PERSONAL_TENANT }
-        if (id != null && space?.asSpace()?.id != id) return null
-        if (id == null && space != null) return null
-        if (error != null) return ConnectTenant(id, null)
+        val matches = if (id == null) space == null else space?.asSpace()?.id == id
+        return when {
+            !matches -> null
+            error != null -> ConnectTenant(id, null)
+            else -> caughtUp()?.let { ConnectTenant(id, it) }
+        }
+    }
+
+    private fun ConnectTenantDto.caughtUp(): CaughtUp? {
         val cursor = cursor?.takeIf(CURSOR::matches) ?: return null
-        val caughtUp = CaughtUp(
-            cursor,
-            reset ?: return null,
-            changes ?: return null,
-            schema?.version ?: return null,
-            schema.databases.mapNotNull { database -> database.key?.let { database.id to it } }.toMap(),
-        )
-        return ConnectTenant(id, caughtUp)
+        return reset?.let { reset ->
+            changes?.let { changes ->
+                schema?.let { schema ->
+                    val keys = schema.databases.mapNotNull { database -> database.key?.let { database.id to it } }
+                    CaughtUp(cursor, reset, changes, schema.version, keys.toMap())
+                }
+            }
+        }
     }
 
     private fun JsonObject.asSpace(): SpaceDto? = try {

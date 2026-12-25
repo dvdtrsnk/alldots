@@ -68,7 +68,9 @@ class OfflineWarmup(
         }
         reads.read { work.catalog.projects() }
         reads.read { work.catalog.people() }
-        catalogReads(reads)
+        val changes = CalendarChanges()
+        reads.read { HttpCalendarCatalogRepository(api, changes).calendars() }
+        reads.read { HttpInvitationRepository(api, changes).invitations() }
         diary(reads, day)
         var overview: Overview? = null
         reads.read { overview = (HttpOverviewRepository(api).load() as? RepositoryResult.Content)?.value }
@@ -161,12 +163,6 @@ class OfflineWarmup(
             windows.drop(1).forEach { async { read(it) } }
         }
         async { reads.read { agenda.page(day, null) } }
-    }
-
-    private suspend fun catalogReads(reads: Reads) {
-        val changes = CalendarChanges()
-        reads.read { HttpCalendarCatalogRepository(api, changes).calendars() }
-        reads.read { HttpInvitationRepository(api, changes).invitations() }
     }
 
     private suspend fun diary(reads: Reads, day: CalendarDay) {
