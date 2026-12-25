@@ -69,7 +69,7 @@ import {
   REMINDER_KEYS,
   resetSpaceDay,
 } from "./seriesDays.js";
-import { listSpaceEventsByUid } from "./sync/boundEventPairing.js";
+import { listSpaceEventsByUid, lockSpaceEventUids } from "./sync/boundEventPairing.js";
 import { hasWaitingAttendeesChange } from "./sync/attendeesChangeJob.js";
 import { recordBoundEventPushIntent } from "./sync/boundEventPushStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./sync/calendarAccountSyncEnqueue.js";
@@ -590,13 +590,6 @@ function readPersonalSide(pool: Pool, attach: Attach, space: SpaceSide | null): 
   });
 }
 
-/** Holds the space's attaches of one UID back until the transaction ends, so one of them makes the Event. */
-async function lockSpaceEventUid(client: PoolClient, spaceId: string, icalUid: string): Promise<void> {
-  await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
-    `space-event-uid:${spaceId}:${icalUid}`,
-  ]);
-}
-
 interface WrittenAttach {
   eventId: string;
   bindingId: string;
@@ -677,7 +670,7 @@ async function writeSpaceEvents(
   const projectId = request?.projectId ?? null;
   if (projectId !== null) await requireLiveProject(client, projectId);
   const icalUid = text(icalUidOf(plan.master));
-  if (icalUid !== null) await lockSpaceEventUid(client, spaceId, icalUid);
+  if (icalUid !== null) await lockSpaceEventUids(client, spaceId, [icalUid]);
   // Before the look for the UID, which would take the Event of the member's own attach at the same time for another's.
   const existing = await findSpaceEvent(client, eventsDatabaseId, attach, known);
   if ((existing?.id ?? null) !== (space?.eventId ?? null)) throw attachOutdated();

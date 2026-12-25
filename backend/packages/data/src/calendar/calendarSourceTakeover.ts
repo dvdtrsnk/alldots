@@ -70,7 +70,7 @@ async function settleEventSource(client: PoolClient, spaceId: string, eventId: s
     standing = await readStanding();
   }
   if (standing === "live") return false;
-  // A cancellation is final, so it needs no lock of the item.
+  // Only the Event's return takes a cancellation back, under the `sourceOfTruth` rows, so it needs no lock of the item.
   if (standing !== "trashPending") await endSpaceEventBindingsById(client, spaceId, bindingIds);
   return true;
 }

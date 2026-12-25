@@ -2,16 +2,18 @@
 // the check each later step starts with. `calendarSyncApply.ts` runs the steps; those of the space Events bound to the
 // account's calendars are in `boundEventPass.ts`.
 import { DateTime } from "luxon";
-import type { PoolClient } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { getItemById } from "../../chokePoint/itemsStore.js";
+import { withTransaction } from "../../db/pool.js";
 import type { ValidationError } from "../../errors.js";
 import { areCalendarsEnabled } from "../../mail/mailboxServiceHooks.js";
 import type { ItemRow } from "../../types.js";
 import type { CalendarChanges, CalendarSyncWindow, RemoteCalendar, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import type { PairableEvent } from "./boundEventPairing.js";
-import type { BoundChange } from "./boundEventSync.js";
+import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import type { NotifiedCalendar } from "./calendarChangeNotifications.js";
+import type { AppliedSeriesVersion } from "./seriesSplit.js";
 import {
   getCalendarSyncPassClaim,
   type BoundRemoteEvent,
@@ -37,6 +39,26 @@ export interface FetchedCalendar {
    * binding a new one takes over, it is the new one.
    */
   exceptionSeries?: ReadonlyMap<string, RemoteEventFields | null>;
+  /** The remote ids of the calendar's Events that were stored when it was fetched. */
+  knownIds?: ReadonlySet<string>;
+}
+
+/**
+ * The changes without those of the series and single Events `seriesIds` and of their exceptions; `states` are the
+ * calendar's bound ones, which tell the series of a deleted exception.
+ */
+export function withoutSeries(
+  changes: CalendarChanges,
+  seriesIds: ReadonlySet<string>,
+  states: readonly BoundRemoteEvent[],
+): CalendarChanges {
+  if (seriesIds.size === 0) return changes;
+  const seriesOf = new Map(states.map((state) => [state.remoteId, seriesRemoteIdOf(state) ?? state.remoteId]));
+  return {
+    ...changes,
+    upserts: changes.upserts.filter((event) => !seriesIds.has(event.seriesRemoteId ?? event.remoteId)),
+    deletions: changes.deletions.filter((remoteId) => !seriesIds.has(seriesOf.get(remoteId) ?? remoteId)),
+  };
 }
 
 /** What the pass read before fetching; the apply goes ahead only while the tracked calendars still match it. */
@@ -97,16 +119,24 @@ export interface PreparedPass {
   knownBoundStates: Set<string>;
   /** The bound states whose binding had ended when the pass was prepared. */
   endedBoundStates: BoundRemoteEvent[];
-  /** The series (`seriesKey`) whose binding ended during the pass, whose remote events are Event operations now. */
+  /**
+   * The series (`seriesKey`) whose binding ended during the pass, which applies no more bound changes of them. Their
+   * remote events are Event operations then, but for a binding the pass made, whose copy the next pass looks up again.
+   */
   releasedSeries: Set<string>;
+  /** The bindings the pass made for the copies it paired. */
+  pairedBindingIds: Set<string>;
   /**
    * The calendars whose cursor stays, so that the next pass fetches their changes again: a change of a bound Event was
    * left to a push, which may end without it, or met a state a push stored since the pass was prepared, or a personal
-   * series was left to its pending push.
+   * series was left to its pending push, or a new copy to the pass that reads the one it replaces, or an event was
+   * listed whose deletion is held since the fetch, or had no state any more when the pass came to it.
    */
   heldCalendars: Set<string>;
   /** Changes of bound space Events that an Event rule refused. */
   refusedBoundChanges: number;
+  /** The versions of series the pass applied to a space as those of its source of truth. */
+  appliedSeries: AppliedSeriesVersion[];
   /** The remote events the pass may pair with a space Event instead of creating a personal Event of them. */
   pairable: PairableEvent<PassTarget>[];
   /** The account's addresses and the tenant's user; set when `pairable` is not empty. */
@@ -126,4 +156,19 @@ export async function enterClaimedStep(
   if (!account || account.deletedAt || !areCalendarsEnabled(account.properties)) return { kind: "skipped" };
   if ((await getCalendarSyncPassClaim(client, input.accountItemId)) !== passId) return { kind: "superseded" };
   return { account };
+}
+
+/** Runs `work` in a transaction of its own that starts with the check of the claim; `null` once it is done. */
+export async function inClaimedStep(
+  pool: Pool,
+  input: CalendarSyncApplyInput,
+  passId: string,
+  work: (client: PoolClient) => Promise<unknown>,
+): Promise<PassEnd | null> {
+  return withTransaction(pool, async (client) => {
+    const entered = await enterClaimedStep(client, input, passId);
+    if ("kind" in entered) return entered;
+    await work(client);
+    return null;
+  });
 }

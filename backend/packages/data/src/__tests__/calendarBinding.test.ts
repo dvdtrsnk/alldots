@@ -1316,6 +1316,7 @@ describe("the shape of space_event_bindings", () => {
     );
     expect(rows.map((row) => `${row.column_name}:${row.is_nullable}`)).toEqual([
       "calendar_item_id:NO",
+      "cancellation:YES",
       "created_at:NO",
       "ended_at:YES",
       "event_id:NO",

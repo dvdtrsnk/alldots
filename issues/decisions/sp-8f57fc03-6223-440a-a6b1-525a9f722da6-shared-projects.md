@@ -53,13 +53,14 @@ Decision: a link from a shared project to the diary, mail, health records, sleep
 own stays visible to the owner only. It is a row of the owner's personal tenant that names both ends, and becomes an ordinary link again
 when the sharing ends. Links in the text of pages stay as they are; for a member such a link leads nowhere.
 
-Lost, and named before the confirmation when the project has it: nothing. What a shared project cannot do meanwhile is listed in the
-proposal to the owner.
+Lost, and named before the confirmation when the project has it: nothing. What a shared project cannot do meanwhile is listed with the
+approved screens.
 
 ## 5. A subproject that is shared alone
 
 Decision: a personal subproject can be shared alone. Its owner sees it in its place under its parent, the invited person sees a project
-of its own and nothing of a parent. A subproject of a shared project is shared through it and cannot be shared again. Sharing a parent
+of its own and nothing of a parent. A subproject of a shared project is shared through it and cannot be shared again. That holds without a further step for every subproject, also one made, added or moved in later; one that is
+moved out leaves by the move of a single item (epic 13). Sharing a parent
 later leaves an already shared subproject in its own space, and the person is told before confirming.
 
 ## 6. Events of the project
@@ -97,16 +98,11 @@ Reason: in a personal tenant an agent may write to nearly everything of its owne
 Decision: a waiting change of a device follows its item on the server, to the project's present tenant. A change that cannot be applied is
 listed on the device as today, never dropped silently. Reason and details: the transfer decision, section 6.
 
-## 10. What waits for the owner
+## 10. The owner's approval
 
-These change what a person sees and are asked in the proposal, each with a recommendation; no issue of epic 11 depends on them:
-
-1. which tasks of shared projects are in Today (recommended: mine and unassigned);
-2. the color of a shared project's events (recommended: the project's color, else orange);
-3. whether editors may also change events that live in the owner's connected calendar (recommended: yes, with a switch in the sharing
-   window);
-4. whether the limits of the first version are acceptable: new mail is not assigned to a shared project by itself, an invited person
-   cannot link their own mail, and the events of section 6 stay with the owner.
+He approved the screens on 2026-12-25 with two remarks: subprojects are shared with their project without a further step, also later ones, and
+a waiting invitation is found in the app itself, in the profile or the settings too. The screens, his remarks and the controller's four decisions
+(tasks in Today, color of events, events of a connected calendar, limits of the first version) are in `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-approved-screens.md`.
 
 ## 11. When the program is done
 
@@ -127,7 +123,7 @@ The owner's list "Hotovo je, až" of 2026-12-25, translated. Every point is chec
   features stay, with "space" read as the hidden tenant of a shared project.
 - The program epic: "Moving an existing personal project into a space" is no longer out of scope; the owner no longer creates, renames or
   deletes a space, and deleting a space no longer erases content.
-- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3, once the owner answered question 1.
+- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: Today also has the unassigned tasks of shared projects.
 - `issues/decisions/sp-2085b71e-98df-45c0-8a14-7316a3f40064.md`: linking a mail thread to a project of a space and confirming an Inbox
   card into one stay as built, and the person sees "a project".
 - The program is not complete with epic 10. Epics 11, 12 and 13 follow, and its end is the last issue of epic 13.
