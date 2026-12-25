@@ -78,6 +78,8 @@ export function createMailThreadSpaceProjectSetRouteHandler(pool: Pool) {
     }
     const { spaceId, projectId, dryRun = false } = parsed.data;
     const userId = ctx.identity.user.id;
+    // Before the thread is read: somebody who is no member of the space learns nothing, and a viewer adds nothing.
+    await requireKeeperRole(pool, spaceId, userId);
     if (dryRun) {
       const { thread, messages } = await withTransaction(pool, async (client) => {
         const thread = await requireThread(client, requestedThreadId);

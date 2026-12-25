@@ -17,6 +17,11 @@ export function asSharedMailWriter<T>(fn: () => Promise<T>): Promise<T> {
   return writing.run(true, fn);
 }
 
+/** Whether the work runs inside `asSharedMailWriter`: a kept thread then has one project per source. */
+export function isSharedMailWriter(): boolean {
+  return writing.getStore() === true;
+}
+
 export async function assertNotKeptMail(client: PoolClient, database: DatabaseRow): Promise<void> {
   if (writing.getStore() === true || !database.system) return;
   if (database.ownerModuleId !== EMAILS_MODULE_ID && database.ownerModuleId !== THREADS_MODULE_ID) return;
