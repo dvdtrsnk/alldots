@@ -262,7 +262,7 @@ final class MacWindowsTests: XCTestCase {
     }
 
     /// A window of someone who is signed in.
-    private func open() async throws -> (MacWindows, NSWindow) {
+    fileprivate func open() async throws -> (MacWindows, NSWindow) {
         let composition = composition(session)
         self.composition = composition
         let windows = MacWindows(composition: composition, defaults: defaults)
@@ -290,5 +290,21 @@ final class MacWindowsTests: XCTestCase {
     private func eventually(_ condition: () -> Bool) async throws {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition())
+    }
+}
+
+// MARK: - Settings
+extension MacWindowsTests {
+
+    func testASharedProjectAskedForFromTheSettingsOpensInTheFrontWindow() async throws {
+        let (windows, window) = try await open()
+        let model = try XCTUnwrap(windows.active)
+        let settings = MacSettingsNavigation(windows: windows)
+        settings.openSharedProject(id: "p", spaceId: "s1", name: "Cottage")
+        XCTAssertEqual(model.sharing?.id, "p")
+        model.sharing = nil
+        settings.showSharing(projectId: "q")
+        XCTAssertEqual(model.sharing?.id, "q")
+        window.close()
     }
 }

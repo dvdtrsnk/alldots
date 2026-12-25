@@ -22,8 +22,11 @@ struct SharingPeople: View {
             if state.failedTransfer == .return {
                 Section {
                     SharingNotice(Text("sharing.failed.return", bundle: .module))
-                    Button { session.ask(.end) } label: { Text("sharing.retry", bundle: .module) }
-                        .accessibilityIdentifier(MacSharingIdentifiers.retry)
+                    // Only the owner can end the sharing, so only the owner can try it again.
+                    if isOwner {
+                        Button { session.ask(.end) } label: { Text("sharing.retry", bundle: .module) }
+                            .accessibilityIdentifier(MacSharingIdentifiers.retry)
+                    }
                 }
             }
             Section {
@@ -50,7 +53,10 @@ private extension SharingPeople {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 PersonInitials(names: [person.name]).accessibilityHidden(true)
-                Text(verbatim: person.name).lineLimit(1).truncationMode(.middle)
+                // A person without a name is called by their address, which alone is cut.
+                Text(verbatim: person.name)
+                    .lineLimit(person.name.contains("@") ? 1 : nil)
+                    .truncationMode(.middle)
                 Spacer(minLength: 0)
                 Text(verbatim: person.role.sharingTitle).foregroundStyle(.secondary)
             }
@@ -114,9 +120,7 @@ private extension SharingPeople {
             .menuStyle(.button)
             .menuIndicator(.hidden)
             .fixedSize()
-            .accessibilityLabel(
-                Text(verbatim: String(format: String(localized: "sharing.actions", bundle: .module), name))
-            )
+            .macHelp(Text(verbatim: String(format: String(localized: "sharing.actions", bundle: .module), name)))
     }
 
     @ViewBuilder var invite: some View {

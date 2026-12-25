@@ -282,22 +282,6 @@ private extension MacCollectionPage {
         session(id)?.whenRead { $0.send(.preview(.load(propertyKey: propertyKey))) }
     }
 
-    /// One item says what its deletion reaches; several are only counted.
-    func delete(_ ids: [String], _ title: String) {
-        if ids.count == 1, databaseKey == DatabaseKey.projects {
-            // The list stays when a shared project goes; only the page of an item leaves.
-            projectDeletion.run(
-                ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title,
-                ordinary: { session(ids[0])?.whenRead { $0.send(.deletion(.request)) } },
-                gone: {}
-            )
-        } else if ids.count == 1, let session = session(ids[0]) {
-            session.whenRead { $0.send(.deletion(.request)) }
-        } else if !ids.isEmpty {
-            deletion = PendingDeletion(ids: ids)
-        }
-    }
-
     /// What the list calls the row `id`, for a deletion that was asked for without a name.
     private func rowTitle(_ id: String) -> String {
         let rows = store.state.sections.flatMap { $0.tree.isEmpty ? $0.rows : $0.tree.map(\.row) }
@@ -321,6 +305,26 @@ private extension MacCollectionPage {
         case .page: isNaming = true
         case .section(let id, _): panels.adding = id
         case .row, nil: break
+        }
+    }
+}
+
+// MARK: - Deleting
+extension MacCollectionPage {
+
+    /// One item says what its deletion reaches; several are only counted.
+    func delete(_ ids: [String], _ title: String) {
+        if ids.count == 1, databaseKey == DatabaseKey.projects {
+            // The list stays when a shared project goes; only the page of an item leaves.
+            projectDeletion.run(
+                ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title,
+                ordinary: { session(ids[0])?.whenRead { $0.send(.deletion(.request)) } },
+                gone: {}
+            )
+        } else if ids.count == 1, let session = session(ids[0]) {
+            session.whenRead { $0.send(.deletion(.request)) }
+        } else if !ids.isEmpty {
+            deletion = PendingDeletion(ids: ids)
         }
     }
 }

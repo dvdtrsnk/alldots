@@ -184,8 +184,9 @@ iPhone and iPad app; the Mac app differs in this:
 - `MacNotifications` schedules the reminders and sets the Dock badge; the Mac has no
   silent pushes, system alarms, background tasks or App Intents.
 - Of shared projects it has the sharing sheet (`MacSharing`, "Share…" of a project) and
-  the waiting invitations, on top of the sidebar and in the Settings window. Both take a
-  project id alone, and the shared layer finds the tenant. No `MacDestination` names a
+  the waiting invitations, on top of the sidebar and in the Settings window. The sheet
+  takes a project id alone, and the shared layer finds the tenant; the invitations take
+  none and are answered by their own id. No `MacDestination` names a
   tenant, so `openSharedProject` of `MacWindowModel` is the one door to a project of
   another one, for an accepted invitation and a notification, and it shows the sharing
   sheet. It has no other screen of a shared space, so nothing else of a space may be

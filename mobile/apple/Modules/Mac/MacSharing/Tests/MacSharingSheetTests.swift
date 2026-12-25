@@ -137,6 +137,15 @@ final class MacSharingSheetTests: XCTestCase {
         switched.close()
     }
 
+    func testOnlyTheOwnerIsOfferedAnotherTryOfAFailedReturn() async throws {
+        for role in [SpaceRole.owner, .editor, .viewer] {
+            let sheet = ShownSheet(session(ProjectSharingState(phase: .shared, role: role, failedTransfer: .return)))
+            try await eventually { sheet.identifiers.contains(ids.notice) }
+            XCTAssertEqual(sheet.identifiers.contains(ids.retry), role == .owner, "\(role)")
+            sheet.close()
+        }
+    }
+
     func testTheCalendarLinkInItsThreeStates() async throws {
         let cases: [(ProjectSharingState, [String])] = [
             (ProjectSharingState(phase: .shared), [ids.feedStatus, ids.feedCreate]),

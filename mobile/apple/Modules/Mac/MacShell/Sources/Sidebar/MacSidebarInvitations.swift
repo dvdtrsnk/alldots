@@ -30,7 +30,7 @@ struct MacSidebarInvitations: View {
                     isAnswering: state.answeringId == invitation.id,
                     isDisabled: state.answeringId != nil,
                     accept: { shell.accept(invitation.id, in: window) },
-                    decline: { store.send(.decline(invitationId: invitation.id)) }
+                    decline: { shell.decline(invitation.id) }
                 )
                 .padding(10)
                 // No glass inside the glass of the sidebar.

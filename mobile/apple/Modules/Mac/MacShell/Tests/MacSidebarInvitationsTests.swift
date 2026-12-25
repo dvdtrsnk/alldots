@@ -53,6 +53,24 @@ final class MacSidebarInvitationsTests: MacShellViewTestCase {
         try await wait { buttons.allSatisfy { node($0)?.isAccessibilityEnabled?() == false } }
     }
 
+    func testTheEndOfTheAppWaitsForAnAnswerThatIsOnItsWay() async throws {
+        let model = invitations(["1"])
+        _ = try await show { $0.projectInvitations = { model } }
+        let shell = try XCTUnwrap(self.shell)
+        model.publish(ProjectInvitationsState(phase: .content, invitations: [row("1")], answeringId: "1"))
+        shell.decline("1")
+        var isDone = false
+        let finishing = Task {
+            _ = await MacPageWork.shared.finish()
+            isDone = true
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.actions, [.decline(invitationId: "1")])
+        XCTAssertFalse(isDone)
+        model.publish(ProjectInvitationsState(phase: .content))
+        await finishing.value
+    }
+
     func testAnAcceptedProjectOpensOnlyOverTheWindowItWasAcceptedIn() async throws {
         let model = invitations(["1"])
         let window = try await show { $0.projectInvitations = { model } }

@@ -146,7 +146,16 @@ public final class MacShellModel: ObservableObject {
     /// Accepts the invitation; its project then opens in `window`, if that window is still there.
     func accept(_ invitationId: String, in window: MacWindowModel) {
         accepting = window
-        invitations.send(.accept(invitationId: invitationId))
+        answer(.accept(invitationId: invitationId))
+    }
+
+    func decline(_ invitationId: String) {
+        answer(.decline(invitationId: invitationId))
+    }
+
+    /// The app does not quit and the person is not signed out while the answer is on its way.
+    private func answer(_ action: ProjectInvitationsAction) {
+        invitations.send(action, keepingWhile: { $0.answeringId != nil })
     }
 
     /// The app is in front again: the counts the server changed on its own are read again.

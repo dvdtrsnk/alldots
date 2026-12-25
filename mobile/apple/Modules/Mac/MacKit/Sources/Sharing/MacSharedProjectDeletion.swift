@@ -35,7 +35,7 @@ public struct MacSharedProjectDeletion {
         let session = MacPageWork.shared.endedSessions
         let model = models.makeProjectSharing(projectId: projectId)
         let read = await first(of: model, within: patience) { $0.phase != .loading }
-        guard !Task.isCancelled else { return .handled }
+        guard !Task.isCancelled, session == MacPageWork.shared.endedSessions else { return .handled }
         guard let read, !read.isPartOfShared else { return .ordinary }
         switch read.phase {
         case .loading, .error, .none, .preview:
@@ -54,7 +54,7 @@ public struct MacSharedProjectDeletion {
             guard model.state.phase == .shared, model.state.role == read.role else {
                 return await self(projectId, title: title, over: window)
             }
-            return await send(isOwner ? .end(trash: true) : .leave, to: model, over: window)
+            return await send(isOwner ? .end(trash: true) : .leave, to: model, of: session, over: window)
         }
     }
 }
@@ -64,14 +64,19 @@ private extension MacSharedProjectDeletion {
 
     @MainActor
     func send(
-        _ action: ProjectSharingAction, to model: any ProjectSharingScreenModel, over window: NSWindow?
+        _ action: ProjectSharingAction,
+        to model: any ProjectSharingScreenModel,
+        of session: Int,
+        over window: NSWindow?
     ) async -> Outcome {
         model.send(action)
         MacPageWork.shared.keep(while: { model.state.working }, isRefused: { model.state.writeFailure != nil })
-        // The request ends by itself, so it is waited for without a limit.
-        guard let ended = await first(of: model, within: nil, where: { !$0.working }), !Task.isCancelled else {
-            return .handled
+        // The request ends by itself, so it is waited for without a limit. It is waited for also when the page that
+        // asked is gone, so that its failure is still told: a task of its own takes no cancellation from the caller.
+        let waiting = Task { @MainActor in
+            await first(of: model, within: nil, where: { !$0.working })
         }
+        guard let ended = await waiting.value, session == MacPageWork.shared.endedSessions else { return .handled }
         guard let failure = ended.writeFailure else { return .gone }
         _ = await present(failureAlert(failure.macMessage), window)
         return .handled
