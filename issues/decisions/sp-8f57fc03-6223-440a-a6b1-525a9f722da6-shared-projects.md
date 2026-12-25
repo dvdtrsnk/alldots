@@ -111,8 +111,9 @@ Decision: every event of the project moves and is shown to every member like any
   change without the project, and it is written through their own account.
 
 The calendar copy of an event that somebody else organizes, or of a read-only or subscribed calendar, is a source of a kind that no code writes to (role
-`mirror`), not a source with a flag. The owner's own meeting with guests stays bound to their calendar as `sourceOfTruth` with the lock `guestsInvited`: only the
-owner changes it, through their own account. When the person with that copy
+`mirror`), not a source with a flag. The owner's own meeting with guests stays bound to their calendar as `sourceOfTruth` with the lock `guestsInvited`:
+only a person whose own calendar has the event with the right to change it (the owner, or a member with a writable copy) changes it, through their own account. A meeting whose
+guests were invited by mail lies in no calendar, so only the person whose mailbox invited changes it. When the person with that copy
 goes, another member's copy takes over; without one the event stays as it was. No sharing, end, leave or removal sends a mail, an invitation or a cancellation, or
 deletes anything in a calendar.
 
