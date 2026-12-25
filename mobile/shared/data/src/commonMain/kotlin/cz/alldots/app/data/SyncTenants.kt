@@ -34,7 +34,7 @@ internal class SyncTenants(
     private suspend fun connectedInOneRequest(): List<Pair<String?, String>>? {
         var answer: ConnectAnswer? = null
         val askedBy = positions.account()
-        val listed = api.spaces.refreshBy {
+        val listed = api.spaces.refreshBy(timeoutMillis) {
             SyncConnect(api).read(positions.sent(), timeoutMillis).also { answer = it }?.spaces
         }
         val tenants = answer?.tenants?.takeIf { listed != null }?.sortedBy { it.space.orEmpty() } ?: return null

@@ -133,6 +133,9 @@ internal class FakeSyncServer(val port: Int) {
     /** The status `GET /api/spaces` answers, the list only for `200`. */
     @Volatile var spacesStatus: HttpStatusCode = HttpStatusCode.OK
 
+    /** How long a read of an item of a space waits before it is answered. */
+    @Volatile var itemStallMillis = 0L
+
     /** The spaces whose shared project came back to the person: a read of an item of one of them answers `410`. */
     val returned = ConcurrentHashMap.newKeySet<String>()
 
@@ -248,6 +251,7 @@ internal class FakeSyncServer(val port: Int) {
     private fun Routing.spaceRoutes() {
         get("/api/spaces/{space}/api/items/{item}") {
             val space = call.parameters["space"].orEmpty()
+            if (itemStallMillis > 0) delay(itemStallMillis)
             if (space !in returned) return@get call.respond(HttpStatusCode.NotFound)
             val item = "10000000-0000-4000-8000-000000000001"
             val body = """{"error":{"code":"item_moved","details":{"itemId":"$item","spaceId":null}}}"""

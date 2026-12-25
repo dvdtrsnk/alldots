@@ -98,6 +98,8 @@ internal class SyncSocketCatchUpUnansweredConnectTest : SyncSocketCatchUpTest() 
 
 /** A connect answered by the one connect route. */
 internal class SyncSocketConnectTest : SyncSocketHarness() {
+    override val connectTimeoutMillis = 2_000L
+
     private fun tenant(id: String, cursor: String, reset: Boolean = false, version: String = "v1"): String {
         val space = if (id == "personal") "null" else server.spaceJson(id)
         return """{"tenant":"$id","space":$space,"cursor":"$cursor","reset":$reset,"changes":[],""" +
@@ -226,6 +228,22 @@ internal class SyncSocketConnectTest : SyncSocketHarness() {
         assertEquals("personal:11,$SPACE_A:12,$SPACE_B:31,$third:14", asked())
         window.socket.stop()
     }
+
+    @Test fun `a gone space that is not answered about holds a connect only for its time limit`() =
+        runBlocking<Unit> {
+            server.spaces = listOf(SPACE_A)
+            server.spaceProjects[SPACE_A] = "10000000-0000-4000-8000-000000000001"
+            server.connectReply = { reply(tenant("personal", "1"), tenant(SPACE_A, "2")) }
+            val window = connected()
+            server.itemStallMillis = 2 * WAIT_MILLIS
+
+            // Twice the limit of a connect's read, and well under the limit of a request without one.
+            withTimeout(3 * connectTimeoutMillis) {
+                reconnect { server.connectReply = { reply(tenant("personal", "3")) } }
+            }
+
+            window.socket.stop()
+        }
 
     @Test fun `an answer that is not of the tenants it names is read tenant by tenant`() = runBlocking<Unit> {
         server.spaces = listOf(SPACE_A)
