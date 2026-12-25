@@ -22,7 +22,14 @@ final class ProjectDeletion: ObservableObject {
     isolated deinit { running?.cancel() }
 
     // MARK: - Methods
-    /// `ordinary` deletes the project as any item; `gone` runs when the server took the shared one.
+    /// The page left the screen: nothing is asked or deleted for it any more. A deletion on its way still arrives.
+    func cancel() {
+        running?.cancel()
+        running = nil
+    }
+
+    /// `ordinary` deletes the project as any item; `gone` runs when the server took the shared one. Neither may hold
+    /// the page's view, which holds this object.
     func run(
         _ projectId: String,
         title: String,
@@ -33,7 +40,7 @@ final class ProjectDeletion: ObservableObject {
         let window = NSApp.keyWindow
         running = Task { [weak self, shared] in
             let outcome = await shared(projectId, title: title, over: window)
-            guard let self else { return }
+            guard let self, !Task.isCancelled else { return }
             running = nil
             switch outcome {
             case .ordinary: ordinary()

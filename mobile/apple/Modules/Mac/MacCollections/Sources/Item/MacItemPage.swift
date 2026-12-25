@@ -39,6 +39,7 @@ struct MacItemPage: View {
             .macSempSubject(subject)
             .itemAlerts(store)
             .filePreview(store, isInline: isFile)
+            .onDisappear { deletion.cancel() }
             .observing(store) { route($0) }
             .refreshesInBackground { if isActive { store.send(.refresh) } }
             .onChange(of: isActive) { _, isActive in if isActive { store.send(.refresh) } }
@@ -204,8 +205,8 @@ private extension MacItemPage {
         guard isProject else { return store.send(.deletion(.request)) }
         deletion.run(
             itemId, title: title ?? "",
-            ordinary: { store.send(.deletion(.request)) },
-            gone: { navigator.leave() }
+            ordinary: { [store] in store.send(.deletion(.request)) },
+            gone: { [navigator] in navigator.leave() }
         )
     }
 

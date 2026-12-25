@@ -104,7 +104,35 @@ final class ProjectDeletionTests: XCTestCase {
             return ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
         }
         let context = MacPageContext(destination: .item(id: "p", databaseKey: "projects"), placement: .tab)
-        let page = MacItemPage(itemId: "p", databaseKey: "projects", models: models)
+        let window = shown(MacItemPage(itemId: "p", databaseKey: "projects", models: models), in: context)
+        try await wait { context.commands.contains { $0.id == "item.delete" } }
+        context.commands.first { $0.id == "item.delete" }?.action()
+        try await wait { item.actions.contains(.deletion(.request)) }
+        XCTAssertEqual(asked, ["p"])
+        window.contentView = nil
+        window.close()
+    }
+
+    func testAPageThatLeftTheWindowDeletesNothing() async throws {
+        let item = ScriptedItemScreenModel(state: ItemState(phase: .content))
+        let sharing = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .loading))
+        let models = ScriptedScreenModelFactory()
+        models.item = { _, _ in item }
+        models.projectSharing = { _ in sharing }
+        let context = MacPageContext(destination: .item(id: "p", databaseKey: "projects"), placement: .tab)
+        let window = shown(MacItemPage(itemId: "p", databaseKey: "projects", models: models), in: context)
+        try await wait { context.commands.contains { $0.id == "item.delete" } }
+        context.commands.first { $0.id == "item.delete" }?.action()
+        try await Task.sleep(for: .milliseconds(50))
+        window.contentView = nil
+        try await wait { context.commands.isEmpty }
+        sharing.publish(ProjectSharingState(phase: .none))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(item.actions.contains(.deletion(.request)))
+        window.close()
+    }
+
+    private func shown(_ page: some View, in context: MacPageContext) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: .titled, backing: .buffered,
             defer: false
@@ -112,12 +140,7 @@ final class ProjectDeletionTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: page.environment(\.macPageContext, context))
         window.orderFrontRegardless()
-        try await wait { context.commands.contains { $0.id == "item.delete" } }
-        context.commands.first { $0.id == "item.delete" }?.action()
-        try await wait { item.actions.contains(.deletion(.request)) }
-        XCTAssertEqual(asked, ["p"])
-        window.contentView = nil
-        window.close()
+        return window
     }
 
     private func deletion(_ model: ScriptedProjectSharingScreenModel) -> ProjectDeletion {

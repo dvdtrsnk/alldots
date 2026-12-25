@@ -51,6 +51,7 @@ struct MacCollectionPage: View {
     var body: some View {
         content
             .background { ItemSessionHost(sessions: sessions) }
+            .onDisappear { projectDeletion.cancel() }
             .macPage(title: title, icon: icon, breadcrumb: breadcrumb)
             .macCommands(commands)
             .observing(store) { route($0) }
@@ -318,7 +319,10 @@ extension MacCollectionPage {
             // The list stays when a shared project goes; only the page of an item leaves.
             projectDeletion.run(
                 ids[0], title: title.isEmpty ? rowTitle(ids[0]) : title,
-                ordinary: { session(ids[0])?.whenRead { $0.send(.deletion(.request)) } },
+                ordinary: { [sessions, databaseKey, models] in
+                    sessions.session(ids[0], databaseKey: databaseKey, models: models)?
+                        .whenRead { $0.send(.deletion(.request)) }
+                },
                 gone: {}
             )
         } else if ids.count == 1, let session = session(ids[0]) {
