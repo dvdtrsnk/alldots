@@ -38,6 +38,8 @@ data class JournalState(
     val after: JournalPeriodContent? = null,
     val attachment: AttachmentPreviewState? = null,
     val transcriptsEnabled: Boolean = false,
+    /** The shared projects whose events of the day could not be read and are not listed. */
+    val unavailableProjects: List<String> = emptyList(),
 )
 
 /** What the diary shows for one period ([shown]), as [JournalState] lists it for the shown period. */
@@ -49,4 +51,5 @@ data class JournalPeriodContent(
     val events: List<JournalEventState>,
     val birthdays: List<JournalBirthdayState>,
     val inbox: List<JournalInboxState>,
+    val unavailableProjects: List<String> = emptyList(),
 )

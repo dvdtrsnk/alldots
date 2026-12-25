@@ -8,6 +8,7 @@ import cz.alldots.app.domain.JournalWeekPage
 import cz.alldots.app.domain.PageBlock
 import cz.alldots.app.domain.PageBlockType
 import cz.alldots.app.domain.PageMarkdown
+import cz.alldots.app.domain.spaceId
 
 private const val MAX_INDENT = 5
 
@@ -65,6 +66,7 @@ internal fun JournalEvent.toState() = JournalEventState(
     projectName = projectName,
     projectColor = projectColor,
     hasTranscript = hasTranscript,
+    spaceId = tenant.spaceId,
 )
 
 internal fun JournalInboxEntry.toState() = JournalInboxState(

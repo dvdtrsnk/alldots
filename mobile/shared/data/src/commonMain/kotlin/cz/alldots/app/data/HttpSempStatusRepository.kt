@@ -9,6 +9,7 @@ import cz.alldots.app.domain.SempService
 import cz.alldots.app.domain.SempStatusReport
 import cz.alldots.app.domain.SempStatusRepository
 import cz.alldots.app.domain.SempStatusSummary
+import cz.alldots.app.domain.Tenant
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
 import kotlinx.serialization.Serializable
@@ -53,7 +54,7 @@ internal data class SempProblemDto(
 
 /** `target` is an id, or `{ threadId, messageId }` for the chat of a failed reply. */
 @Serializable
-internal data class SempActionDto(val kind: String, val target: JsonElement)
+internal data class SempActionDto(val kind: String, val target: JsonElement, val spaceId: String? = null)
 
 @Serializable
 internal data class SempResolvedProblemDto(val id: String, val resolutionTitle: String, val resolvedAt: String)
@@ -121,7 +122,9 @@ private fun List<SempActionDto>.toDomain(): List<SempProblemAction> {
             "openChat" -> action.target.asChatTarget()?.let { SempProblemAction.OpenChat(it.first, it.second) }
             "openThread" -> action.target.asId()?.let(SempProblemAction::OpenThread)
             "disableHeartbeat" -> action.target.asId()?.let(SempProblemAction::DisableHeartbeat)
-            "openProject" -> action.target.asId()?.let(SempProblemAction::OpenProject)
+            "openProject" -> action.target.asId()?.let {
+                SempProblemAction.OpenProject(it, action.spaceId?.let(Tenant::Space))
+            }
             "reauthMailbox" -> action.target.asId()?.let(SempProblemAction::OpenMailbox)
             else -> null
         }

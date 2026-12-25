@@ -84,9 +84,9 @@ private extension JournalViewModel {
 
     func route(_ effect: JournalEffect) {
         switch effect {
-        case .openEvent(let id): router.showEvent(id: id)
+        case .openEvent(let id, _): router.showEvent(id: id)
         case .openInbox: router.showInbox()
-        case .openItem(let itemId, let databaseKey): router.showItem(itemId: itemId, databaseKey: databaseKey)
+        case .openItem(let itemId, let databaseKey, _): router.showItem(itemId: itemId, databaseKey: databaseKey)
         }
     }
 }

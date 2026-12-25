@@ -42,6 +42,8 @@ public struct SempTarget: Equatable, Hashable, Codable, Sendable {
     public let databaseId: String?
     public let mailThreadId: String?
     public let runId: String?
+    /// The space the object is in, nil for the person's own.
+    public let spaceId: String?
 
     public init(
         kind: SempTargetKind,
@@ -50,7 +52,8 @@ public struct SempTarget: Equatable, Hashable, Codable, Sendable {
         itemId: String? = nil,
         databaseId: String? = nil,
         mailThreadId: String? = nil,
-        runId: String? = nil
+        runId: String? = nil,
+        spaceId: String? = nil
     ) {
         self.kind = kind
         self.title = title
@@ -59,6 +62,7 @@ public struct SempTarget: Equatable, Hashable, Codable, Sendable {
         self.databaseId = databaseId
         self.mailThreadId = mailThreadId
         self.runId = runId
+        self.spaceId = spaceId
     }
 }
 

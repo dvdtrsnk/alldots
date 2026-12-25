@@ -13,7 +13,8 @@ extension RecordingRow {
             pairing: RecordingPairing(row.pairing),
             eventName: row.eventName,
             shortSummary: row.shortSummary,
-            processing: row.processing
+            processing: row.processing,
+            spaceId: row.spaceId
         )
     }
 }

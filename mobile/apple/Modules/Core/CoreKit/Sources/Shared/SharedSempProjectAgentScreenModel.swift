@@ -73,7 +73,9 @@ extension SharedSempProjectAgentScreenModel {
             hasUnsavedInstructions: state.hasUnsavedInstructions,
             refusedInstructions: Dictionary(
                 uniqueKeysWithValues: state.refusedInstructions.map { (SempSection($0.key), $0.value) }
-            )
+            ),
+            proposed: state.proposed.map { SempProposedText(text: $0.text, savedByName: $0.savedByName) },
+            answeringProposal: state.answeringProposal
         )
     }
 
@@ -83,6 +85,8 @@ extension SharedSempProjectAgentScreenModel {
         case .saveSection(let section, let from, let text):
             SharedSDK.SempProjectAgentActionSaveSection(section: section.shared, from: from, text: text)
         case .retrySave: SharedSDK.SempProjectAgentActionRetrySave.shared
+        case .acceptProposal: SharedSDK.SempProjectAgentActionAcceptProposal.shared
+        case .discardProposal: SharedSDK.SempProjectAgentActionDiscardProposal.shared
         case .resolveDrift(let answer): SharedSDK.SempProjectAgentActionResolveDrift(answer: answer.shared)
         case .setTool(let registrationId, let granted):
             SharedSDK.SempProjectAgentActionSetTool(registrationId: registrationId, granted: granted)

@@ -10,6 +10,7 @@ import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodPage
 import cz.alldots.app.domain.JournalQuarterPage
 import cz.alldots.app.domain.JournalWeekPage
+import cz.alldots.app.domain.Tenant
 import kotlinx.serialization.Serializable
 
 private val WEEK_NUMBER = Regex("-W(\\d{2})$")
@@ -60,7 +61,7 @@ internal data class JournalQuarterDto(
 }
 
 @Serializable
-internal data class JournalProjectDto(val name: String, val color: String? = null)
+internal data class JournalProjectDto(val name: String, val color: String? = null, val id: String? = null)
 
 @Serializable
 internal data class JournalTranscriptDto(val id: String)
@@ -75,6 +76,9 @@ internal data class JournalEventDto(
     val place: String? = null,
     val project: JournalProjectDto? = null,
     val transcript: JournalTranscriptDto? = null,
+    /** Only the timeline names the days; a diary's own answer is of one day. */
+    val date: String? = null,
+    val endDate: String? = null,
 ) {
     fun toDomain(): JournalEvent = JournalEvent(
         id = id,
@@ -99,7 +103,7 @@ internal data class JournalInboxTypeDto(val id: String? = null, val emoji: Strin
 
 /** The item a confirmed processing made (`openTarget` of the backend's `JournalInboxItemSummary`). */
 @Serializable
-internal data class JournalInboxTargetDto(val itemId: String, val databaseKey: String? = null)
+internal data class JournalInboxTargetDto(val itemId: String, val databaseKey: String? = null, val spaceId: String? = null)
 
 @Serializable
 internal data class JournalInboxDto(
@@ -125,7 +129,9 @@ internal data class JournalInboxDto(
             attachments.mapNotNull { it.toServerAttachment() }
         },
         typeId = type?.id,
-        target = openTarget?.let { JournalInboxTarget(it.itemId, it.databaseKey) },
+        target = openTarget?.let {
+            JournalInboxTarget(it.itemId, it.databaseKey, it.spaceId?.let(Tenant::Space) ?: Tenant.Personal)
+        },
     )
 }
 

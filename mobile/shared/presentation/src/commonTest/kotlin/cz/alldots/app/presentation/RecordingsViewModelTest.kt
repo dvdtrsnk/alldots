@@ -8,6 +8,7 @@ import cz.alldots.app.core.RecordingStatus
 import cz.alldots.app.domain.RecordingEntry
 import cz.alldots.app.domain.RecordingsRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -194,6 +195,46 @@ class RecordingsViewModelTest : MainDispatcherTest() {
         runCurrent()
         collector.cancel()
         assertEquals(listOf<RecordingsEffect>(RecordingsEffect.OpenTranscript("a")), received)
+        vm.close()
+    }
+
+    @Test fun `the poll reads only what is in process and a refresh reads everything`() = runTest(dispatcher) {
+        var polls = 0
+        var lists = 0
+        val repository = object : RecordingsRepository by ScriptedRecordings(emptyList()) {
+            override val unavailableProjects = listOf("Chata")
+
+            override suspend fun list(eventId: String?): RepositoryResult<List<RecordingEntry>> {
+                lists += 1
+                return RepositoryResult.Content(listOf(entry("a", RecordingStatus.PROCESSING)))
+            }
+
+            override suspend fun refreshProcessing(
+                shown: List<RecordingEntry>,
+            ): RepositoryResult<List<RecordingEntry>> {
+                polls += 1
+                return RepositoryResult.Content(listOf(entry("a").copy(tenant = Tenant.Space("s1"))))
+            }
+        }
+        val vm = RecordingsViewModel(repository)
+        val received = mutableListOf<RecordingsEffect>()
+        backgroundScope.launch { vm.effects.collect { received += it } }
+        runCurrent()
+        assertEquals(listOf("Chata"), vm.state.value.unavailableProjects)
+
+        advanceTimeBy(RECORDINGS_POLL_MILLIS)
+        runCurrent()
+        vm.onAction(RecordingsAction.Open("a"))
+        runCurrent()
+        assertEquals(1, polls)
+        assertEquals(1, lists)
+        assertEquals("s1", vm.state.value.recordings.single().spaceId)
+        assertEquals(listOf<RecordingsEffect>(RecordingsEffect.OpenTranscript("a", "s1")), received)
+
+        vm.onAction(RecordingsAction.Refresh)
+        runCurrent()
+        assertEquals(2, lists)
+        assertEquals(1, polls)
         vm.close()
     }
 

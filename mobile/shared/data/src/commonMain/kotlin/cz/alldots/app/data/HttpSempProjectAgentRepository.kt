@@ -9,6 +9,7 @@ import cz.alldots.app.domain.SempGuidance
 import cz.alldots.app.domain.SempGuidanceDocument
 import cz.alldots.app.domain.SempGuidanceSave
 import cz.alldots.app.domain.SempProjectAgentRepository
+import cz.alldots.app.domain.SempProposedGuidance
 import cz.alldots.app.domain.SempToolGrant
 import cz.alldots.app.domain.map
 import io.ktor.http.HttpMethod
@@ -35,7 +36,14 @@ internal data class SempGuidanceSectionsDto(
 )
 
 @Serializable
-internal data class SempGuidanceDto(val sections: SempGuidanceSectionsDto, val updatedAt: String? = null)
+internal data class SempProposedDto(val text: String, val version: Int, val savedByName: String? = null)
+
+@Serializable
+internal data class SempGuidanceDto(
+    val sections: SempGuidanceSectionsDto,
+    val updatedAt: String? = null,
+    val proposed: SempProposedDto? = null,
+)
 
 @Serializable
 internal data class SempDriftDto(val guidanceUpdatedAt: String? = null, val findings: List<SempDriftFindingDto>)
@@ -98,6 +106,19 @@ class HttpSempProjectAgentRepository(private val api: AuthenticatedApi) : SempPr
         }.toString()
         val response = api.send(HttpMethod.Put, "/api/projects/$projectId/agent-guidance", body = body)
         return savedOrConflict(projectId, response)
+    }
+
+    override suspend fun answerProposal(projectId: String, accept: Boolean): RepositoryResult<SempGuidanceDocument> {
+        val body = buildJsonObject { put("proposed", if (accept) "accept" else "discard") }.toString()
+        val response = api.send(HttpMethod.Put, "/api/projects/$projectId/agent-guidance", body = body)
+        // Nothing is proposed any more: what the server holds now says how the instructions stand.
+        val over = response is ApiResponse.Failure &&
+            (response.status == AuthenticatedApi.NOT_FOUND_STATUS || response.status == CONFLICT_STATUS)
+        return if (response is ApiResponse.Failure && !over) {
+            RepositoryResult.Failure(response.kind)
+        } else {
+            guidance(projectId)
+        }
     }
 
     override suspend fun drift(projectId: String): RepositoryResult<SempDrift> =
@@ -163,6 +184,7 @@ class HttpSempProjectAgentRepository(private val api: AuthenticatedApi) : SempPr
 private fun SempGuidanceDto.toDomain() = SempGuidanceDocument(
     SempGuidance(sections.purpose, sections.allowed, sections.notAllowed, sections.generalInstructions),
     updatedAt,
+    proposed?.let { SempProposedGuidance(it.text, it.version, it.savedByName) },
 )
 
 private fun SempGuidance.toDto() = SempGuidanceSectionsDto(purpose, allowed, notAllowed, general)

@@ -23,6 +23,8 @@ public struct TrashItemRow: Equatable, Sendable, Identifiable {
     public let databaseName: String
     public let deletedAt: String
     public let daysLeft: Int
+    /// The shared project the item was deleted from.
+    public let projectName: String?
 
     public init(
         id: String,
@@ -30,7 +32,8 @@ public struct TrashItemRow: Equatable, Sendable, Identifiable {
         databaseKey: String?,
         databaseName: String,
         deletedAt: String,
-        daysLeft: Int
+        daysLeft: Int,
+        projectName: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -38,6 +41,7 @@ public struct TrashItemRow: Equatable, Sendable, Identifiable {
         self.databaseName = databaseName
         self.deletedAt = deletedAt
         self.daysLeft = daysLeft
+        self.projectName = projectName
     }
 }
 
@@ -49,13 +53,22 @@ public struct TrashDatabaseRow: Equatable, Sendable, Identifiable {
     public let itemCount: Int
     public let archivedAt: String
     public let daysLeft: Int?
+    public let projectName: String?
 
-    public init(id: String, name: String, itemCount: Int, archivedAt: String, daysLeft: Int?) {
+    public init(
+        id: String,
+        name: String,
+        itemCount: Int,
+        archivedAt: String,
+        daysLeft: Int?,
+        projectName: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.itemCount = itemCount
         self.archivedAt = archivedAt
         self.daysLeft = daysLeft
+        self.projectName = projectName
     }
 }
 
@@ -73,6 +86,8 @@ public struct TrashState: Equatable, Sendable {
     public var selected: [String]
     public var working: Bool
     public var writeFailure: Failed?
+    /// The shared projects whose deleted things are not in the list.
+    public var unavailableProjects: [String]
 
     public init(
         phase: TrashPhase = .loading,
@@ -86,7 +101,8 @@ public struct TrashState: Equatable, Sendable {
         selecting: Bool = false,
         selected: [String] = [],
         working: Bool = false,
-        writeFailure: Failed? = nil
+        writeFailure: Failed? = nil,
+        unavailableProjects: [String] = []
     ) {
         self.phase = phase
         self.failure = failure
@@ -100,6 +116,7 @@ public struct TrashState: Equatable, Sendable {
         self.selected = selected
         self.working = working
         self.writeFailure = writeFailure
+        self.unavailableProjects = unavailableProjects
     }
 }
 

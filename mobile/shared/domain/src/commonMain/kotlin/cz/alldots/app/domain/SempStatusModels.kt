@@ -9,7 +9,7 @@ sealed interface SempProblemAction {
     data class OpenChat(val threadId: String, val messageId: String) : SempProblemAction
     data class OpenThread(val threadId: String) : SempProblemAction
     data class DisableHeartbeat(val heartbeatId: String) : SempProblemAction
-    data class OpenProject(val projectId: String) : SempProblemAction
+    data class OpenProject(val projectId: String, val tenant: Tenant? = null) : SempProblemAction
     data class OpenMailbox(val mailboxId: String) : SempProblemAction
 }
 

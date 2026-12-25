@@ -13,6 +13,10 @@ data class AccountTrashItem(
     val databaseName: String,
     val deletedAt: String,
     val daysLeft: Int,
+    /** The tenant that holds the item. */
+    val tenant: Tenant = Tenant.Personal,
+    /** The name of the shared project of an item of a space. */
+    val projectName: String? = null,
 )
 
 /** A deleted database that can be restored with all its items; [daysLeft] is `null` while it has no deadline. */
@@ -22,14 +26,28 @@ data class AccountTrashDatabase(
     val itemCount: Int,
     val archivedAt: String,
     val daysLeft: Int?,
+    val tenant: Tenant = Tenant.Personal,
+    val projectName: String? = null,
 )
 
 /** A page of the trash: [totalCount] is every item, [nextCursor] is `null` on the last page. */
-data class AccountTrashPage(val items: List<AccountTrashItem>, val totalCount: Int, val nextCursor: String?)
+data class AccountTrashPage(
+    val items: List<AccountTrashItem>,
+    val totalCount: Int,
+    val nextCursor: String?,
+    /** The names of the shared projects whose deleted things could not be read. */
+    val unavailableProjects: List<String> = emptyList(),
+)
 
 data class AccountRestoreResult(val id: String, val status: AccountRestoreStatus)
 
 interface AccountTrashRepository {
+    /** The names of the shared projects whose last read failed. */
+    val unavailableProjects: List<String> get() = emptyList()
+
+    /** How many deleted items the shared projects hold; one that cannot be read adds nothing. */
+    suspend fun sharedCount(): Int = 0
+
     suspend fun items(cursor: String?): RepositoryResult<AccountTrashPage>
 
     suspend fun databases(): RepositoryResult<List<AccountTrashDatabase>>
