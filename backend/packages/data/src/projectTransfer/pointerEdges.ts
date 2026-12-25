@@ -135,7 +135,7 @@ export async function removePointerEdge(
   if (!ends) return null;
   return inPlace(user, personalPlace(user), () =>
     withTransaction(pool, async (client) => {
-      const { rows } = await client.query<{ id: string; metadata: unknown }>(
+      const { rows, rowCount } = await client.query<{ id: string; metadata: unknown }>(
         `DELETE FROM personal_space_links
           WHERE tenant_id = app_tenant_default() AND item_a = $1 AND item_b = $2 AND database_key = $3
             AND relation_key = $4
@@ -143,7 +143,7 @@ export async function removePointerEdge(
         [ends.itemA, ends.itemB, ends.databaseKey, ends.relationKey],
       );
       const removed = rows[0];
-      return removed ? toEdge(ends, removed.id, removed.metadata) : null;
+      return rowCount && removed ? toEdge(ends, removed.id, removed.metadata) : null;
     }),
   );
 }
