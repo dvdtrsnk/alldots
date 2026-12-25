@@ -2593,6 +2593,7 @@
         "sharing.calendar.footer",
         "sharing.confirm",
         "sharing.contents.copied %lld",
+        "sharing.contents.health %lld",
         "sharing.contents.empty",
         "sharing.contents.kept",
         "sharing.contents.limits",
