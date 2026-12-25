@@ -79,10 +79,20 @@ export const agentPart = refusingPart(
       },
       semp_problems: {
         class: "refused",
-        columns: { id: "row", user_id: "user", source_id: historyItem, project_item_id: "item" },
+        columns: {
+          id: "row",
+          user_id: "user",
+          source_id: historyItem,
+          project_item_id: "item",
+          dedupe_key: { holds: ["item", "row"], never: "names a project only beside `project_item_id`" },
+          last_occurrence_key: { holds: ["row"], never: "names no item" },
+        },
         keys: { semp_problems_pkey: "rowStays" },
       },
-      semp_problem_occurrences: { class: "stays", columns: { problem_id: "row" } },
+      semp_problem_occurrences: {
+        class: "stays",
+        columns: { problem_id: "row", occurrence_key: { holds: ["row"], never: "names no item" } },
+      },
       agent_runs: {
         class: "stays",
         columns: {

@@ -28,9 +28,11 @@ Three exceptions: an issue whose explicit Task is to build or extend the
 choke-point itself, the purge of a whole tenant (`tenancy-and-security.md`,
 *Account deletion and purge*), and the move of a project between its owner's
 personal tenant and the project's space (`data/projectTransfer/`), whose rules are
-in `docs/architecture/data-model-and-writes.md` (*One write path*). The move is an
-exception to the store rule of §2 too: its parts read, delete and insert the rows
-of other modules themselves, because rows cross unchanged in one transaction.
+in `docs/architecture/data-model-and-writes.md` (*One write path*). The purge
+and the move are exceptions to the store rule of §2 too: the purge erases every
+tenant table itself, because the whole tenant goes, and the parts of the move read,
+delete and insert the rows of other modules, because rows cross unchanged in one
+transaction.
 
 A domain's transactional side effect on an item or relation-edge write — one
 that must share the write's own open transaction, per §4 below — is never

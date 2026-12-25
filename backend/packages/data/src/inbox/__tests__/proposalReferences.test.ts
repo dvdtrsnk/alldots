@@ -12,6 +12,7 @@ import { createViewTypeRegistry } from "../../chokePoint/viewTypeRegistry.js";
 import * as propertiesStore from "../../chokePoint/propertiesStore.js";
 import * as relationsStore from "../../chokePoint/relationsStore.js";
 import { withTransaction } from "../../db/pool.js";
+import { ConflictError } from "../../errors.js";
 import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { seedSystem } from "../../seed/seedSystem.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../../testSupport/testDb.js";
@@ -580,6 +581,28 @@ describe("the hooks that invalidate and restore the open proposals of an item (i
       ).toBeNull();
     },
   );
+
+  tenantIt("refuses an update that newly names an item that is gone, and changes nothing", async () => {
+    const card = await createTaskCard(await createProject("Alpha"));
+    const before = await readCard(card);
+
+    await expect(
+      storeOnCard(card, { referencedItemIds: [await createProject("Beta"), randomUUID()] }),
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    expect(await readCard(card)).toEqual(before);
+  });
+
+  tenantIt("lets an update keep an item the card already named when that item is gone", async () => {
+    const [alpha, beta] = [await createProject("Alpha"), await createProject("Beta")];
+    const card = await createTaskCard(alpha);
+    const purged = await pool.query("DELETE FROM items WHERE id = $1", [alpha]);
+    expect(purged.rowCount).toBe(1);
+
+    await storeOnCard(card, { referencedItemIds: [alpha, beta] });
+
+    expect((await readCard(card)).properties.referencedItemIds).toEqual([alpha, beta]);
+  });
 
   tenantIt("changes no card when the Processing proposals database is not there", async () => {
     const project = await createProject("Alpha");
