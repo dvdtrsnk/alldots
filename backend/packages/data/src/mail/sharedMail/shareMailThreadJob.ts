@@ -54,6 +54,10 @@ export function setSharedMailRuntime(runtime: SharedMailRuntime | null): void {
   boundRuntime = runtime;
 }
 
+export function getSharedMailRuntime(): SharedMailRuntime | null {
+  return boundRuntime;
+}
+
 /** Throws without a binding, so the queue keeps the job. */
 export function requireSharedMailRuntime(): SharedMailRuntime {
   if (boundRuntime === null) throw new Error("The shared mail runtime is not bound");
@@ -317,7 +321,8 @@ async function fillOne(run: Run, emailId: string, source: SourceMessage): Promis
       if (!(error instanceof MailContentUnavailableError)) throw error;
       const reason: MailContentUnavailableReason = error.reason;
       await writeKept(run, (client) => setSharedMailContentError(client, { emailId, userId: run.userId }, reason));
-      return reason === "attachmentTooLarge";
+      // A message without a mailbox has no provider a retry could ask.
+      return reason === "attachmentTooLarge" || source.mailboxless;
     }
     await writeKept(run, async (client) => {
       const result = await fillKeptMessage(client, { emailId, message: source, ...content });

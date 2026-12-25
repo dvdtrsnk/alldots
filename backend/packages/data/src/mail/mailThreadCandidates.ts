@@ -16,7 +16,8 @@ export interface MailThreadCandidates {
 const candidateRow = z.object({ thread_id: z.uuid(), at: z.string() });
 
 /**
- * The `size` newest threads with a live message in folder `folderId`, or in an Inbox folder when it is `null`, ordered
+ * The `size` newest threads with a live message in folder `folderId`, or in an Inbox folder when it is `null` (then also
+ * those with a message without a mailbox), ordered
  * as the list orders threads. Each thread's key is its newest live message of any folder, drafts included, by the
  * list's activity expression: never older than the thread's place in the list, which counts fewer of its messages.
  * Every thread the Inbox or folder list can show is a candidate, so a list computed over a window misses only threads
@@ -49,6 +50,10 @@ WITH schema_ids AS (
     AND (r.item_a = f.id OR r.item_b = f.id) AND (CASE WHEN fd.email_is_a THEN r.item_b ELSE r.item_a END) = f.id
   JOIN mail_message_meta m ON m.tenant_id = app_tenant_default()
     AND m.item_id = CASE WHEN fd.email_is_a THEN r.item_a ELSE r.item_b END AND m.thread_id IS NOT NULL
+  -- A project's Inbox list shows its threads without a mailbox too, which no folder leads to.
+  UNION
+  SELECT m.thread_id FROM mail_message_meta m
+  WHERE $1::uuid IS NULL AND m.tenant_id = app_tenant_default() AND m.mailbox_item_id IS NULL AND m.thread_id IS NOT NULL
 )
 SELECT m.thread_id,
   to_char(max(COALESCE(NULLIF(i.properties->>'date', '')::timestamptz, m.ingested_at, i.updated_at)) AT TIME ZONE 'UTC',

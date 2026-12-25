@@ -43,7 +43,6 @@ import {
   transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
-import { seedKeptMail } from "../testSupport/keptMailFixture.js";
 import { differenceOf, snapshotTenant } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -213,29 +212,6 @@ describe("a return that cannot run yet or at all", () => {
     );
     expect((await endShare(pool, owner, projectId)).id).not.toBe(transfer.id);
   });
-
-  // Without the attachment no other part of the move refuses: the messages alone have to.
-  it.each([true, false])(
-    "is refused while the space keeps mail (with an attachment: %s), which stays with the space",
-    async (attached) => {
-      await asEditor(shared, () => seedKeptMail(pool, { userId: shared.editor.userId, projectId }));
-      if (!attached) {
-        await adminPool.query("DELETE FROM mail_attachments WHERE tenant_id = $1", [shared.spaceId]);
-        await adminPool.query("DELETE FROM blobs WHERE tenant_id = $1", [shared.spaceId]);
-      }
-      const transfer = await endShare(pool, owner, projectId);
-
-      await runTransfer(pool, transfer.id);
-
-      expect(await transfersOf(adminPool, projectId)).toMatchObject([
-        { state: "done" },
-        { state: "failed", error_code: "project_not_shareable" },
-      ]);
-      expect(await tenantStatus(adminPool, shared.spaceId)).toBe("active");
-      const kept = await adminPool.query("SELECT 1 FROM mail_message_meta WHERE tenant_id = $1", [shared.spaceId]);
-      expect(kept.rows).toHaveLength(1);
-    },
-  );
 
   it("gives a mail thread of the owner that pointed at the project its project back", async () => {
     const threadItemId = await runInTenant(owner.tenantId, () =>

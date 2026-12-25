@@ -47,6 +47,15 @@ import { bringPages } from "./returnPages.js";
 import { COMPANIES_PROPERTY_KEY, insertReturnedValues } from "./returnedValuesStore.js";
 import { settleReturnedValueLinks } from "./returnValueLinks.js";
 import { insertReturnedEdges, readPointerEdges } from "./returnEdges.js";
+import {
+  foldedThreadIds,
+  insertKeptMail,
+  linkKeptThreads,
+  planKeptMail,
+  type KeptMailPlan,
+  settleOwnThreadLinks,
+  withoutKeptMailEdges,
+} from "./returnMail.js";
 import { addReturnedOptions, insertReturnedSchema, takeBackTrashedRows, type OptionKeys } from "./returnSchema.js";
 import {
   endSharedHealthRecords,
@@ -161,11 +170,13 @@ async function bringContent(
   const hiddenDatabases = await listCopies(client, spaceTenantId, "database");
   await takeBackTrashedRows(client, hiddenDatabases);
 
+  const mail = await planKeptMail(client, content, ownerUserId);
   const preparedBlobs = await readPreparedBlobs(client, transfer.id);
-  const blobIds = await adoptBlobs(client, content.blobs, preparedBlobs);
+  const blobIds = await adoptBlobs(client, blobsThatArrive(content, mail), preparedBlobs);
   const items = prepareItems(withBlobs(content, blobIds), target, options, ownerUserId);
   const fold = await foldReturnedCopies(client, spaceTenantId, items, content, transfer.projectItemId);
   const { originals: folded, addressed, originalsOfPages, plans, dropped, differences, persons } = fold;
+  for (const [copy, original] of mail.folded) folded.set(copy, original);
   const ids = new Map([...systemIds, ...folded]);
   const arriving = items.filter((item) => !folded.has(item.id) && !dropped.has(item.id));
   const arrivingIds = arriving.map((item) => item.id);
@@ -174,6 +185,7 @@ async function bringContent(
   const returnedPages = new Map(plans.map((plan) => [plan.copyId, plan.pageId]));
   await repointSubpages(client, arrivingIds, new Map([...folded, ...returnedPages]));
   const arrives = new Set(arrivingIds);
+  await insertKeptMail(client, content.mail, mail, blobIds);
   await restorePreparations(client, new Map([...content.preparations].filter(([itemId]) => arrives.has(itemId))));
   await rewriteBlobReferences(
     client,
@@ -208,18 +220,27 @@ async function bringContent(
 
   // Before the pointers become edges: a task linked to a copy is linked to its original again.
   await handBackHealthRecords(client, spaceTenantId, transfer.personalTenantId, health);
+  const droppedLinks = await settleOwnThreadLinks(client, spaceTenantId, content, mail, target, transfer);
+  for (let i = 0; i < droppedLinks; i += 1) unrestored.add("pointers");
   const pointers = await readPointerEdges(client, spaceTenantId, transfer.personalTenantId, folded, unrestored);
   await deleteMovedCreateKeys(client, spaceTenantId);
   await enqueueRollups(client);
 
   // Last, but for what follows from the edges: the cardinality trigger locks each relation of the owner until the commit.
-  const { own, touching } = sortEdges(content, target, ids, new Set(arrivingIds), unrestored);
+  const { own, touching } = sortEdges(
+    { ...content, edges: withoutKeptMailEdges(content.edges, mail, content.schema) },
+    target,
+    ids,
+    new Set(arrivingIds),
+    unrestored,
+  );
   const others = [...touching, ...parked.edges];
   const linked = await insertReturnedEdges(client, { own, touching: others, pointers }, unrestored);
   await rememberLinkedCompanies(client, target, linked, persons, transfer.projectItemId);
   // A task that is in an event again takes its day from it.
   const hosted = tasksOfHostEdges(target, [...others, ...pointers]);
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
+  await linkKeptThreads(client, content, mail, target, transfer.projectItemId);
   for (const bring of content.partReturns) await bring(half, ids);
   await settleReturnedValueLinks(client, parked.links);
   const trashAfter = transfer.trashAfter === true;
@@ -243,6 +264,7 @@ async function bringContent(
       oldId: owner.copyId,
       newId: owner.originalId,
     })),
+    ...foldedThreadIds(mail).map(([oldId, newId]): MovedId => ({ kind: "item", scope: "", oldId, newId })),
   ]);
   await deleteCopies(client, spaceTenantId);
 }
@@ -309,6 +331,16 @@ async function mapCalendarProjects(
   );
   const own = rows[0];
   if (own) for (const id of spaceProjects) ids.set(id, own.id);
+}
+
+/** The blobs of the space but those only a message names that the owner has already. */
+function blobsThatArrive(content: SpaceContent, mail: KeptMailPlan): SpaceContent["blobs"] {
+  const named = new Set(content.blobReferences.map((reference) => reference.blobId));
+  const folded = new Set<string>();
+  for (const { messageItemId, blobId } of content.mail.attachments) {
+    if (blobId !== null) (mail.folded.has(messageItemId) ? folded : named).add(blobId);
+  }
+  return content.blobs.filter((blob) => named.has(blob.id) || !folded.has(blob.id));
 }
 
 /** The content with each item naming the owner's blobs. */

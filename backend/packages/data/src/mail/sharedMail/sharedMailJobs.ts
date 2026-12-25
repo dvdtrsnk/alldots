@@ -9,6 +9,7 @@ import { deleteMailThreadLinks } from "../../projectTransfer/personalSpaceLinksS
 import { getUserTenantBinding } from "../../tenancy/tenantsStore.js";
 import type { BlobStorageWriter } from "../blobStorage.js";
 import { announceMailThreadChanged } from "../mailThreadActions.js";
+import { trashUnplacedAtBodyEnd } from "../mailboxlessThreads.js";
 import { lockMailThreadMutation } from "../mailThreadMutationGuard.js";
 import { readThreadWithAliases } from "./personalConversation.js";
 import { deleteRemovedSharedMailSource, listSharedMailSources } from "./sharedMailStore.js";
@@ -39,7 +40,9 @@ export async function handleSharedMailSettleTask(pool: Pool): Promise<void> {
               projectId: source.projectId,
               askedNotAfter: removedAt,
             });
-            if (deleted) announceMailThreadChanged(client, thread.threadId);
+            if (!deleted) return;
+            announceMailThreadChanged(client, thread.threadId);
+            trashUnplacedAtBodyEnd(client, [thread.itemId]);
           }),
         ),
       );

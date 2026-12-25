@@ -1,13 +1,13 @@
 // The read half of the move back: everything the space holds that its seed did not make leaves the space, live or
 // trashed, whether or not it hangs in the project's tree.
 import type { PoolClient } from "pg";
-import { ConflictError } from "../errors.js";
 import { z } from "zod";
 import { CALENDARS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
 import {
   listBlobReferences,
+  listMailBlobIds,
   readPreparations,
   readSourceBlobs,
   type BlobReference,
@@ -18,6 +18,7 @@ import { MCP_SERVERS_MODULE_ID } from "../seed/mcpModuleKeys.js";
 import { takeSpaceAgent, type SpaceAgent } from "./parts/agentReturn.js";
 import type { TransferHalf } from "./moveBetweenOwnTenants.js";
 import { projectNotShareable, SPACE_SEEDED_AT_SQL, type PartReturn } from "./parts/part.js";
+import { takeMail, type TakenMail } from "./returnMail.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -96,6 +97,7 @@ export interface SpaceContent {
   preparations: ReadonlyMap<string, string>;
   /** What each part that brings its own content back puts into the owner's tenant, once the items are there. */
   partReturns: readonly PartReturn[];
+  mail: TakenMail;
 }
 
 /**
@@ -126,11 +128,6 @@ async function listIds(client: PoolClient, sql: string, params: unknown[] = []):
 async function assertContentCanReturn(client: PoolClient, schema: SystemSchema): Promise<void> {
   for (const part of TRANSFER_PARTS) {
     if (await part.heldBySpace?.(client, schema)) throw projectNotShareable(part.name);
-  }
-  // The mail members added stays in the space, so the purge of the space would erase it.
-  const mail = await client.query("SELECT 1 FROM mail_threads WHERE tenant_id = app_tenant_default() LIMIT 1");
-  if (mail.rows.length > 0) {
-    throw new ConflictError("The project keeps mail that cannot come back yet", undefined, "project_not_shareable");
   }
 }
 
@@ -226,7 +223,10 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
     pages.map((page) => page.docId),
   );
   const blobReferences = await listBlobReferences(client, itemIds);
-  const blobs = await readSourceBlobs(client, [...new Set(blobReferences.map((reference) => reference.blobId))]);
+  const mailBlobs = await listMailBlobIds(client, itemIds);
+  const blobs = await readSourceBlobs(client, [
+    ...new Set([...blobReferences.map((reference) => reference.blobId), ...mailBlobs]),
+  ]);
   const preparations = await readPreparations(client, itemIds);
 
   const partReturns: PartReturn[] = [];
@@ -248,6 +248,8 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
   ]);
   const origins = await takeWholeRows(client, "item_origins", "item_id", itemIds);
   const signals = await takeWholeRows(client, "project_mail_signals", "project_item_id", itemIds);
+
+  const mail = await takeMail(client);
 
   await deleteWhatReturnsAsNew(client, itemIds);
   await assertUnreferenced(client, "items", itemIds);
@@ -305,6 +307,7 @@ export async function takeSpaceContent(half: TransferHalf): Promise<SpaceContent
     blobReferences,
     blobs,
     preparations,
+    mail,
   };
 }
 

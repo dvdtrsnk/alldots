@@ -390,6 +390,7 @@ The move makes the space `deleting`, which answers them as a space that does not
   what was written on the copy's page and subpages; the original's own document is not written. A pointer becomes an edge again, or stays when its other end is in
   another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
+  The mail the space keeps comes back with them (*Mail of a shared project* in `domain-mail-and-inbox.md`).
 - **What a copy never takes along.** A copy made for another project gets no returned page or anything under it, and
   none of the values a return filled into a field or companies it linked (`project_returned_values`). The project they
   came from gets them again. A value the owner removes and enters anew is theirs and goes to every project.
