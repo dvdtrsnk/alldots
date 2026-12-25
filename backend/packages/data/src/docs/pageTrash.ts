@@ -12,6 +12,7 @@ import { itemDeleteWithClient, restoreItemWithClient } from "../chokePoint/itemT
 import type { WriterIdentity, WriterKind } from "../chokePoint/writerKind.js";
 import { createActionQueueAffinity } from "../scheduler/actions.js";
 import type { CreatedBy, ItemRow } from "../types.js";
+import { assertParentNotShared } from "./detachedParent.js";
 import { mutateDocWithClient } from "./docPersistence.js";
 import { getDocByItemId } from "./docsStore.js";
 import { PAGES_MODULE_ID } from "./pagesDatabase.js";
@@ -221,6 +222,7 @@ export const pageItemDeleteHook: ItemDeleteHook = async (context) => {
 export const pageItemRestoreHook: ItemRestoreHook = async (context) => {
   const { client, database, item } = context;
   if (!database.system || database.ownerModuleId !== PAGES_MODULE_ID) return;
+  await assertParentNotShared(client, item.id);
   const epochChildIds = await lockChildPageIdsOfEpoch(client, database.id, item.id, context.deletedAtExact);
   for (const childId of [...epochChildIds].reverse()) {
     await restoreItemWithClient(

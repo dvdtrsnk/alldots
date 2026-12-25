@@ -316,7 +316,8 @@ A change to any of these paths must keep the order:
   items, as a write of a select value locks them) → the item rows (`FOR UPDATE`, since the move deletes them; id order,
   one statement) → the inline `databases` rows (id order) → the task tree lock and then the projects-tree lock, both
   shared → the items' edges (`FOR UPDATE`, id order: a removal of an edge locks neither end) → the project's content and
-  the cards read again, which have to be what was locked → the dependents, children before parents. Everything is written in the space after that, the edges last, because their cardinality
+  the cards read again, which have to be what was locked → the pages' `doc_snapshots` rows, then their `docs` rows, as
+  document writers lock them → the dependents, children before parents. Everything is written in the space after that, the edges last, because their cardinality
   locks are held to the commit. No search-lane work is registered in it, so it takes no search-flush lock. A lock that
   is not given in time rolls the move back, and the job repeats it. A writer that waited for a row of the project finds
   none afterwards, or fails at its commit with `23503`.

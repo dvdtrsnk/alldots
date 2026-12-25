@@ -2,7 +2,12 @@
 // value links, the rows and the schema of its inline databases, and the copies of its people and companies.
 import type { PoolClient } from "pg";
 import { enqueueRollupBackfill } from "../../rollup/recompute.js";
-import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID, PROJECTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
+import {
+  COMPANIES_MODULE_ID,
+  FILES_MODULE_ID,
+  PEOPLE_MODULE_ID,
+  PROJECTS_MODULE_ID,
+} from "../../seed/tenDatabaseKeys.js";
 import { insertCopies } from "../copiesStore.js";
 import { assertUnreferenced, insertRows, requireRowCount, takeRows } from "../movedRows.js";
 import { keepMovedCreateKeys } from "../movedCreateKeysStore.js";
@@ -337,12 +342,16 @@ interface CopiedItem {
   properties: string;
 }
 
-/** The copies of the project's people and companies, by original: all values, but of the owner's own person the name. */
+/**
+ * The copies of the project's people, companies and shared files, by original: all values, but of the owner's own person
+ * the name.
+ */
 async function readCopies({ client, transfer }: TransferHalf, set: ProjectSet): Promise<Map<string, CopiedItem>> {
   const copies = new Map<string, CopiedItem>();
   for (const [kind, databaseKey, originals] of [
     ["person", PEOPLE_MODULE_ID, set.personIds],
     ["company", COMPANIES_MODULE_ID, set.companyIds],
+    ["file", FILES_MODULE_ID, set.fileCopyIds],
   ] as const) {
     const { rows } = await client.query<{ id: string; properties: string }>(
       `SELECT id, (CASE WHEN id = $2 THEN jsonb_build_object('name', properties -> 'name') ELSE properties END)::text AS properties
@@ -376,5 +385,5 @@ async function insertCopiedItems(
        JOIN databases d ON d.tenant_id = app_tenant_default() AND d.system AND ${DATABASE_KEY_SQL} = copy.database_key`,
     [copies.map((c) => c.id), copies.map((c) => c.databaseKey), copies.map((c) => c.properties), ownerUserId],
   );
-  requireRowCount(result, copies.length, "the insert of copied people and companies");
+  requireRowCount(result, copies.length, "the insert of copied items");
 }

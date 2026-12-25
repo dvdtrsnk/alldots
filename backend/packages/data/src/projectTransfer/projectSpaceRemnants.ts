@@ -5,9 +5,12 @@ import { runInTenant } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import { getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { logger } from "./logger.js";
+import { prepareReturnContent } from "./returnContent.js";
 import { moveSpaceBack } from "./returnMove.js";
 import { listReturnedItemIds } from "./returnTake.js";
-import { findReturnOfSpace } from "./transferStore.js";
+import { transferStorages } from "./transferStorage.js";
+import { findReturnOfSpace, type ProjectTransfer } from "./transferStore.js";
+import { settleTransferFiles, type TransferRun } from "./transferSteps.js";
 
 /** Whether anything is left in the space in scope that its seed did not make. */
 async function holdsContent(client: PoolClient): Promise<boolean> {
@@ -16,6 +19,22 @@ async function holdsContent(client: PoolClient): Promise<boolean> {
     "SELECT 1 FROM databases WHERE tenant_id = app_tenant_default() AND NOT system LIMIT 1",
   );
   return rows.length > 0;
+}
+
+/** The steps of a return for what is left, outside the job, which has finished. */
+async function bringRemnants(pool: Pool, transfer: ProjectTransfer): Promise<void> {
+  const nothing = async () => {};
+  const run: TransferRun = {
+    pool,
+    transfer,
+    hold: nothing,
+    progress: nothing,
+    bytes: nothing,
+    storage: transferStorages(),
+  };
+  await prepareReturnContent.run(run);
+  await moveSpaceBack(run);
+  await settleTransferFiles.run(run);
 }
 
 /**
@@ -29,7 +48,9 @@ export async function mayPurgeProjectSpace(pool: Pool, spaceTenantId: string): P
   if (!(await runInTenant(spaceTenantId, () => withTransaction(pool, holdsContent)))) return true;
   const owner = await getUserTenantBinding(pool, transfer.ownerUserId);
   if (!owner || owner.status === "deleting") return true;
+  // The job's own settle step still deletes files of this transfer, so what is left waits for it.
+  if (transfer.state !== "done") return false;
   logger.error({ spaceId: spaceTenantId, transferId: transfer.id }, "project_space_not_empty");
-  if (owner.status === "active") await moveSpaceBack({ pool, transfer, hold: async () => {} });
+  if (owner.status === "active") await bringRemnants(pool, transfer);
   return false;
 }

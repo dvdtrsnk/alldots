@@ -1,6 +1,8 @@
 // The trash lifecycle for items: soft delete and restore of an item with its cascade (inline
 // databases, their rows and module expansions), and the permanent purge of an expired trashed
 // subtree.
+import { assertParentNotShared } from "../docs/detachedParent.js";
+import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
 import type { PoolClient } from "pg";
 import { listClosedAppModuleDatabaseIds } from "../appModules/closedAppModuleDatabases.js";
 import { listItemIdsInClosedScope } from "../appModules/closedItemPaths.js";
@@ -395,6 +397,8 @@ export async function purgeTrashedSubtreeWithClient(
   // on rows a restore of the same cascade holds while it waits on the root.
   const databaseOf = databaseLookup(client);
   const rootDatabase = await databaseOf(root.databaseId);
+  if (rootDatabase.system && rootDatabase.ownerModuleId === PAGES_MODULE_ID)
+    await assertParentNotShared(client, root.id);
   if (rootDatabase.ownerModuleId !== null) {
     await runItemPurgePreLockHooks(rootDatabase.ownerModuleId, {
       client,
