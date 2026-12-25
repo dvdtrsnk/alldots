@@ -55,6 +55,7 @@ internal data class InboxDecision(
  * choices of the
  * pickers and what is being written. The flows of the screen change it; [InboxViewModel] shows it.
  */
+@Suppress("TooManyFunctions") // One function for each question the flows ask about what the Inbox holds.
 internal class InboxModel {
     var cards: List<InboxCard> = emptyList()
     var types: List<InboxType> = emptyList()
@@ -68,8 +69,8 @@ internal class InboxModel {
     /** The shared projects the person owns. */
     var owned: List<SharedProject> = emptyList()
 
-    /** The cards whose own project was already looked at for a proposed shared one ([adoptProposals]). */
-    private val looked = mutableSetOf<String>()
+    /** The own project of each card as it was last looked at for a proposed shared one ([adoptProposals]). */
+    private val looked = mutableMapOf<String, String?>()
 
     /** The decision that waits for the server's own answer; `null` also once a failed change gave it up. */
     var confirming: InboxConfirming? = null
@@ -155,7 +156,7 @@ internal class InboxModel {
         choices.keys.retainAll { key -> key.substringBefore('|') in ids }
         asked.retainAll { key -> key.substringBefore('|') in ids }
         failed.retainAll { key -> key.substringBefore('|') in ids }
-        looked.retainAll(ids)
+        looked.keys.retainAll(ids)
         refusals.keys.retainAll(ids)
         val spaces = ownedSpaceIds()
         destinations.entries.retainAll { (id, destination) ->
@@ -172,18 +173,20 @@ internal class InboxModel {
     fun ownedSpaceIds(): Set<String> = owned.map { it.space.id }.toSet()
 
     /**
-     * A card proposed for a shared project holds its id as its own project: it starts with that destination, once, when
-     * its options are there, so that a later choice of the person stands.
+     * A card proposed for a shared project holds its id as its own project: it starts with that destination when its
+     * options are there. Each value of the own project is looked at once, so that a later choice of the person stands.
      */
     fun adoptProposals() {
         if (owned.isEmpty()) return
         val spaces = ownedSpaceIds()
         for (card in cards) {
-            if (card.id in looked || card.id == confirming?.cardId || card.space == null) continue
+            if (card.id == confirming?.cardId || card.space == null) continue
             val source = fieldsOf(card).firstOrNull { it.key == InboxFieldKeys.PROJECT }?.optionsSource ?: continue
             val options = choices[choicesKey(card.id, source)] ?: continue
-            looked += card.id
-            val proposed = card.idsOf(InboxFieldKeys.PROJECT).firstOrNull() ?: continue
+            val proposed = card.idsOf(InboxFieldKeys.PROJECT).firstOrNull()
+            if (card.id in looked && looked[card.id] == proposed) continue
+            looked[card.id] = proposed
+            if (proposed == null) continue
             val choice = options.firstOrNull { it.id == proposed && it.spaceId in spaces } ?: continue
             destinationOf(choice)?.let { destinations.getOrPut(card.id) { it } }
         }
@@ -193,7 +196,8 @@ internal class InboxModel {
     fun destinationOf(choice: InboxChoice): InboxDestination? {
         val spaceId = choice.spaceId ?: return null
         val id = choice.id ?: return null
-        return InboxDestination(spaceId, ProjectRef(id, choice.label, choice.color, spaceId = spaceId, isShared = isShared(id)))
+        val project = ProjectRef(id, choice.label, choice.color, spaceId = spaceId, isShared = isShared(id))
+        return InboxDestination(spaceId, project)
     }
 
     /** Whether [id] is the root of a shared project the person owns. */

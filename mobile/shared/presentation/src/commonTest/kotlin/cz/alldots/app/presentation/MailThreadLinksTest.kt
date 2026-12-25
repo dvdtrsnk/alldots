@@ -210,4 +210,13 @@ class MailThreadLinksTest : MailThreadSpaceFixture() {
         assertEquals("Rodina", vm.link?.spaceName)
         vm.close()
     }
+
+    @Test fun `a link is not shown as gone while the shared projects cannot be read`() = runTest(dispatcher) {
+        catalog.tree = RepositoryResult.Content(ProjectTree.of(emptyList()))
+        projects.step = { RepositoryResult.Failure(FailureKind.UNAVAILABLE) }
+        val vm = open(linked)
+
+        assertEquals(MailSpaceProjectPhase.ERROR, vm.link?.phase)
+        vm.close()
+    }
 }

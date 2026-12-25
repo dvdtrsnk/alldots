@@ -99,14 +99,17 @@ class MailSpaceSharing(
         catalog.projects().map { all -> all.filter { it.spaceId != null && !it.readOnly } }
 
     /**
-     * The names of [project], whether it is open or closed. The project list leaves out a tenant that did not answer,
-     * which is a failure and not a project that is gone.
+     * The names of [project], whether it is open or closed. The merged tree leaves out a tenant that did not answer:
+     * while the shared project is still the person's, or that cannot be read, this is a failure and not a project that
+     * is gone.
      */
     suspend fun names(project: MailSpaceProject): MailSpaceProjectNames {
-        val listed = (sharedProjects.sharedProjects() as? RepositoryResult.Content)?.value.orEmpty()
-        val shared = listed.firstOrNull { it.space.id == project.spaceId }
+        val read = sharedProjects.sharedProjects()
+        val listed = (read as? RepositoryResult.Content)?.value
+        val shared = listed?.firstOrNull { it.space.id == project.spaceId }
         val tree = catalog.projectTree()
-        val title = if (shared != null && tree is RepositoryResult.Content && !tree.value.reaches(project.spaceId)) {
+        val kept = listed == null || shared != null
+        val title = if (kept && tree is RepositoryResult.Content && !tree.value.reaches(project.spaceId)) {
             RepositoryResult.Failure(FailureKind.UNAVAILABLE)
         } else {
             tree.map { it.node(project.projectId)?.title }

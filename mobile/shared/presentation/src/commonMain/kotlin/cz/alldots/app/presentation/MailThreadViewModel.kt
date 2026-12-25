@@ -2,8 +2,8 @@ package cz.alldots.app.presentation
 
 import androidx.lifecycle.viewModelScope
 import cz.alldots.app.core.FailureKind
-import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.core.MailRefusal
+import cz.alldots.app.core.MailSpaceRefusal
 import cz.alldots.app.domain.MailContentRepository
 import cz.alldots.app.domain.MailDraft
 import cz.alldots.app.domain.MailDraftRepository
@@ -85,8 +85,7 @@ class MailThreadViewModel internal constructor(
         sharing,
         links = { detail?.spaceProjects.orEmpty() },
         suggestion = { detail?.suggestedProject },
-        linked = { wrote(it, linked = true) },
-        unlinked = { wrote(it, linked = false) },
+        wrote = ::wrote,
         reread = { unsure ->
             linkUnsure = linkUnsure || unsure
             reread()

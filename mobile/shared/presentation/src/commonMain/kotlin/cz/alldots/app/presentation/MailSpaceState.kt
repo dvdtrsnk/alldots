@@ -127,7 +127,10 @@ sealed interface MailThreadSpaceAction {
 
     data class OpenTaskForm(val project: MailSpaceProjectRef) : MailThreadSpaceAction
 
-    /** Makes a task in the project of the open form; [day] is `yyyy-MM-dd`, `null` for none. A blank [name] sends nothing. */
+    /**
+     * Makes a task in the project of the open form; [day] is `yyyy-MM-dd`, `null` for none. A blank [name] sends
+     * nothing.
+     */
     data class CreateTask(val name: String, val day: String?) : MailThreadSpaceAction
 
     data object CloseTaskForm : MailThreadSpaceAction
