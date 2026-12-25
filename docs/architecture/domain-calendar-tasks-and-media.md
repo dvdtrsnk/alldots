@@ -685,8 +685,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   - **No binding on an ended Event.** A pairing reads the space Event before it locks anything, so it can commit a
     binding after the Event ended. `takeOverSpaceEventSource` therefore ends every active binding of an Event that is `cancelled`, or that
     is trashed or purged with no push of the trash pending; a pending one ends them itself (*Writing a bound Event
-    through*). The members' next passes give their copies back. An accept the ending overtook has succeeded all the
-    same.
+    through*). The members' next passes give their copies back, but for one that brings a cancelled Event back (*The
+    return of a cancelled Event*). A pass that finds the Event ended after it bound the copy itself leaves the copy to
+    the next pass, which looks it up again. An accept the ending overtook has succeeded all the same.
   - **One Event at a time.** An ending with its handover and a takeover each hold the Event's `sourceOfTruth` rows,
     ended ones included, `FOR UPDATE` until they commit, so the second of two sees what the first committed. Before it
     changes a row, an ending holds them for every Event with an active binding of the member (or of the lost calendar),
@@ -1768,8 +1769,8 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   waited for it to decide a deletion (`recordPassRead`, *A deletion that is held*), the change notifications, the `ok`
   state (clearing the claim) and the resolution of the account's problem. After it, with no transaction open, the pushes
   of bound space Events that waited for a new sign-in or grant, for the member's tenant to be active or for this pass
-  are queued, but for those of an Event whose copy has its deletion held, one transaction per space the member belongs
-  to; a space where that fails is logged and left to the next pass. A pass that ends early (a failure, a stop, a newer
+  are queued, but for those of an Event whose copy has its deletion held, other than the trash of the whole Event, one
+  transaction per space the member belongs to; a space where that fails is logged and left to the next pass. A pass that ends early (a failure, a stop, a newer
   claim, an event that became bound) keeps its committed batches and the old cursors, or none where the prepare step
   ended the mark of a held deletion, so the next pass fetches the same changes and re-applies them by remote id and
   snapshot without duplicates. The result lists the Events added, changed and cancelled and whether this was the

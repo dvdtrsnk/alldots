@@ -709,17 +709,21 @@ export async function updateBoundEventRemoteState(
   return result.rowCount ?? 0;
 }
 
-/** Stores the address a bound remote event moved to, on a state that still has the one that was `read`. */
+/**
+ * Stores the address a bound remote event moved to, on a state that still has the one that was `read`. Returns the rows
+ * changed, none when the state is gone or has another address by now.
+ */
 export async function moveBoundEventRemoteState(
   client: Queryable,
   read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "href">,
   href: string | null,
-): Promise<void> {
-  await client.query(
+): Promise<number> {
+  const result = await client.query(
     `UPDATE bound_event_remote_state SET remote_href = $4
       WHERE calendar_item_id = $1 AND remote_id = $2 AND remote_href IS NOT DISTINCT FROM $3`,
     [read.calendarItemId, read.remoteId, read.href, href],
   );
+  return result.rowCount ?? 0;
 }
 
 /**
