@@ -20,10 +20,11 @@ import {
  * Closes an open occurrence of an active series whose next date has arrived as `missed` and stores the series' latest
  * due occurrence: a fixed series' last rule date on or before `today`, a floating series' `today`. The dates between
  * stay virtual. A date the series skips stores nothing: a fixed series goes back to the last date it does not skip, and
- * while there is none after the open occurrence, or a floating series skips today, that one stays open. A series that has ended leaves its last occurrence open. A created occurrence takes the assignees of the
- * series' current task and, in a space, every member's own values of it, whichever occurrence is closed. The series moves
- * to the created occurrence unless its current task is the occurrence of a date after `today`. Before it creates one it
- * locks the current task with `NOWAIT`: a member may hold that task and wait for this occurrence or the series.
+ * while there is none after the open occurrence, or a floating series skips today, that one stays open. A series that
+ * has ended leaves its last occurrence open. A created occurrence takes the assignees of the series' current task and,
+ * in a space, every member's own values of it, whichever occurrence is closed. The series moves to the created
+ * occurrence unless its current task is the occurrence of a date after `today`. Before it creates one it locks the
+ * current task with `NOWAIT`: a member may hold that task and wait for this occurrence or the series.
  */
 export async function closeMissedOccurrence(
   client: PoolClient,
