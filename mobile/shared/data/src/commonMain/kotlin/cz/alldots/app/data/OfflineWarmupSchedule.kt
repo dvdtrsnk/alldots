@@ -43,8 +43,12 @@ internal class OfflineWarmupSchedule(private val state: LayerState, private val 
     /** Runs the registered warm-up when one is due and may run now. */
     suspend fun runIfDue() {
         val due = pending.exchange(false)
-        val next = warmup.load()?.takeIf { due } ?: return
-        val account = next.account() ?: return
+        val next = warmup.load()?.takeIf { due }
+        val account = next?.account()
+        if (next != null && account != null) run(next, account)
+    }
+
+    private suspend fun run(next: OfflineWarmup, account: String) {
         if (!offline() && startsNow(Started(account))) next.run { !offline() }
         for (space in next.spaces()) {
             if (offline() || next.account() != account) return

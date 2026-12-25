@@ -111,17 +111,17 @@ private class WarmServer(dispatcher: CoroutineDispatcher) {
         val body = request.body.toByteArray().decodeToString().takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
         requests += "${request.method.value} $path$query$body"
         val json = headersOf(HttpHeaders.ContentType, "application/json")
-        if (path == "/api/spaces") return respond(spacesAnswer(), HttpStatusCode.OK, json)
         val space = SPACE_FORM.matchEntire(path)
-        if (space != null) {
-            val (id, inner) = space.destructured
-            if (id == losing && inner == "/api/items/p1") {
-                spaces = spaces - id
-                return respond("{}", HttpStatusCode.NotFound, json)
-            }
-            return if (id in spaces) answerFor(inner, json) else respond("{}", HttpStatusCode.NotFound, json)
+        return when {
+            path == "/api/spaces" -> respond(spacesAnswer(), HttpStatusCode.OK, json)
+            space != null -> answerForSpace(space.groupValues[1], space.groupValues[2], json)
+            else -> answerFor(path, json)
         }
-        return answerFor(path, json)
+    }
+
+    private fun MockRequestHandleScope.answerForSpace(id: String, inner: String, json: Headers): HttpResponseData {
+        if (id == losing && inner == "/api/items/p1") spaces = spaces - id
+        return if (id in spaces) answerFor(inner, json) else respond("{}", HttpStatusCode.NotFound, json)
     }
 
     private fun spacesAnswer() = """{"spaces":[""" + spaces.joinToString(",") {

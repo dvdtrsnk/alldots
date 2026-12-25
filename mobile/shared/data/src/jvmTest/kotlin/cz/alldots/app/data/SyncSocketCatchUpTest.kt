@@ -5,8 +5,8 @@ import io.ktor.http.HttpMethod
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.websocket.close
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -185,7 +185,8 @@ internal class SyncSocketConnectTest : SyncSocketHarness() {
         reconnect {
             server.spaces = listOf(SPACE_A, SPACE_B, third)
             server.connectReply = {
-                reply(tenant("personal", "11"), tenant(SPACE_A, "12", reset = true), failed(SPACE_B), tenant(third, "14"))
+                val first = tenant(SPACE_A, "12", reset = true)
+                reply(tenant("personal", "11"), first, failed(SPACE_B), tenant(third, "14"))
             }
         }
         listOf(null, SPACE_A, SPACE_B).forEach { window.readBooksIn(it) }
