@@ -46,7 +46,7 @@ struct NoteEditorScreen: View {
             .modifier(NoteOwnFormatBar(focus: givenFocus == nil ? ownFocus : nil))
             .sheet(isPresented: styledBinding) { styleList }
             .modifier(NoteLinkDialog(draft: $link) { address in saveLink(address) })
-            .modifier(NotePageTitle(title: viewModel.variant == .full ? state.title : nil))
+            .modifier(NotePageTitle(title: viewModel.variant == .full ? state.ownTitle : nil))
             .sensoryFeedback(.success, trigger: confirmations)
             .sensoryFeedback(.selection, trigger: interaction.swipe?.step)
             .sensoryFeedback(.selection, trigger: interaction.menu?.highlighted)
@@ -154,7 +154,7 @@ private extension NoteEditorScreen {
                     trail: viewModel.trail,
                     hint: hint,
                     focusTitle: viewModel.focusTitle,
-                    onRename: { viewModel.send(.setTitle($0)) },
+                    onRename: { viewModel.send(.setTitle($0, shown: $1)) },
                     onFirstBlock: { if let first = state.blocks.first { viewModel.beginEditing(first.id, at: 0) } }
                 )
             }
@@ -316,7 +316,7 @@ private extension NoteEditorScreen {
 
     func edit(_ edit: NoteEditorBlockEdit) {
         if case .makeSubpage = edit, !viewModel.variant.offersSubpages { return }
-        guard viewModel.canEdit, let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
+        guard viewModel.takes(edit), let edit = NoteFolding.applying(edit, in: state.blocks) else { return }
         if case .toggleDone(let blockId) = edit, state.blocks.first(where: { $0.id == blockId })?.done == false {
             confirmations += 1
         }

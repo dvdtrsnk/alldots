@@ -11,6 +11,8 @@ final class ItemViewModel: ObservableObject {
     private let model: any ItemScreenModel
     private let router: any CollectionsRouting
     let itemId: String
+    /// Opens the subpages linked from the notes a project shows on its page.
+    private(set) lazy var noteRouter = ProjectNoteRouter(router: router) { [weak self] in self?.state.header?.title }
 
     // MARK: - Published Properties
     @Published private(set) var state: ItemState

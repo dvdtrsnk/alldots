@@ -10,16 +10,20 @@ final class ChoiceTicksTests: XCTestCase {
     }
 
     func testAClickNamesTheTicksItWasMadeOverWhenTheItemHoldsOthers() {
-        let edit = { ChoiceTicks.edit(of: "tags", to: $0, over: $1, held: $2) }
-        let cases: [([String], [String], [String], ItemAction.Edit?)] = [
-            (["a", "b"], ["a"], ["a"], .setChoices(propertyKey: "tags", keys: ["a", "b"])),
-            (["a", "b"], ["b", "c"], ["c", "b"], .setChoices(propertyKey: "tags", keys: ["a", "b"])),
-            (["a", "b"], ["a"], ["c"], .setChoices(propertyKey: "tags", keys: ["a", "b"], shown: ["a"])),
-            ([], [], ["c"], .setChoices(propertyKey: "tags", keys: [], shown: [])),
-            (["a"], ["a", "b"], ["a"], nil)
-        ]
-        for (keys, selection, held, expected) in cases {
-            XCTAssertEqual(edit(keys, selection, held), expected)
+        func edit(to keys: [String], over selection: [String], held: [String]) -> ItemAction.Edit? {
+            ChoiceTicks.edit(of: "tags", to: keys, over: selection, held: held)
         }
+        let both = ["a", "b"]
+        XCTAssertEqual(edit(to: both, over: ["a"], held: ["a"]), .setChoices(propertyKey: "tags", keys: both))
+        XCTAssertEqual(edit(to: both, over: ["b", "c"], held: ["c", "b"]), .setChoices(propertyKey: "tags", keys: both))
+        XCTAssertEqual(
+            edit(to: both, over: ["a"], held: ["c"]),
+            .setChoices(propertyKey: "tags", keys: both, shown: ["a"])
+        )
+        XCTAssertEqual(
+            edit(to: [], over: [], held: ["c"]),
+            .setChoices(propertyKey: "tags", keys: [], shown: [])
+        )
+        XCTAssertNil(edit(to: ["a"], over: both, held: ["a"]), "the item holds it already")
     }
 }

@@ -175,8 +175,13 @@ final class NoteEditorViewModelTests: XCTestCase {
         return (viewModel, model)
     }
 
-    func testANoteTheMemberCanOnlyReadTakesNoTypingNoEditAndNoCursor() {
-        let blocks = [NoteEditorBlock(id: "a", type: .text)]
+    func testANoteTheMemberCanOnlyReadTakesNoTypingNoEditAndNoCursorButOpensItsSubpage() {
+        let blocks = [NoteEditorBlock(id: "a", type: .text), NoteEditorBlock(id: "p", type: .page)]
+        let refused: [NoteEditorBlockEdit] = [
+            .setType(blockIds: ["a"], type: .todo), .toggleType(blockIds: ["a"], type: .todo),
+            .toggleDone(blockId: "a"), .shiftIndent(blockIds: ["a"], delta: 1), .makeSubpage(blockId: "a"),
+            .move(blockIds: ["a"], targetIndex: 2), .duplicate(blockIds: ["a"]), .delete(blockIds: ["a"])
+        ]
         let cases: [(name: String, state: NoteEditorState, isEditable: Bool)] = [
             ("state read only", NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5, readOnly: true), true),
             ("owner read only", NoteEditorState(phase: .content, blocks: blocks, maxIndent: 5), false)
@@ -186,9 +191,11 @@ final class NoteEditorViewModelTests: XCTestCase {
             XCTAssertFalse(viewModel.canEdit, name)
             viewModel.beginEditing("a", at: 0)
             viewModel.typing(.setRuns(blockId: "a", runs: [NoteEditorRun("x")]))
-            viewModel.edit(.delete(blockIds: ["a"]))
+            refused.forEach(viewModel.edit)
             XCTAssertNil(viewModel.editingBlockId, name)
             XCTAssertTrue(model.actions.isEmpty, name)
+            viewModel.edit(.openPage(blockId: "p"))
+            XCTAssertEqual(model.actions, [.blocks(.openPage(blockId: "p"))], name)
         }
     }
 
