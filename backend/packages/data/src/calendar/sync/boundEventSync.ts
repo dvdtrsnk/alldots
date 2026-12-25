@@ -421,7 +421,7 @@ async function giveDayBack(
   const item = await liveItem(client, eventsDatabaseId, itemId);
   const series = await liveItem(client, eventsDatabaseId, masterEventId);
   const day = item === null || series === null ? null : regularDayOf(item.properties, series.properties);
-  if (series === null || day === null) return;
+  if (series === null || day === null || item?.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) return;
   const start = regularStartOf(series.properties, day);
   await writeExceptionDates(client, series, exceptionDatesWithout(series.properties, start));
 }
@@ -980,7 +980,7 @@ async function applyChange(
     const isSecondCopy = !isSource && row.baseSnapshot.pairedCopy !== undefined && source?.userId === binding.userId;
     const writer = { mayWrite, isSource, isSecondCopy, source, wakesNoPush, sourceVersionOf: options.sourceVersionOf };
     const outcome = await createException(client, events, change, writer, options.ownDay ?? null);
-    if (outcome.kind === "applied" && outcome.spaceEventId !== null) {
+    if (mayWrite && outcome.kind === "applied" && outcome.spaceEventId !== null) {
       await giveDayBack(client, events.id, binding.masterEventId, outcome.spaceEventId);
     }
     return isSource || outcome.kind !== "applied" ? outcome : { follows: "stored", isSecondCopy, ...outcome };
