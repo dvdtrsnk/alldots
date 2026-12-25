@@ -1038,10 +1038,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_push_state TO alld
 -- The provider identity and `base_snapshot` of an account calendar Event that was attached to a space: the remote
 -- event no longer has an Event in this tenant, `space_tenant_id` and `space_event_id` name the space Event it applies
 -- to (the series master, or the occurrence item of an exception). Written by the calendar binding and read by the
--- calendar sync, which creates no Event for a remote id held here. `kept_days`, on the state of a series: by the original
--- day (`YYYY-MM-DD`), the `description`, `url` and `alertMinutes` of an exception that a trash in the space deleted at
--- the provider, for the restore of the day. Nothing is written from them to the space. `sync_nonce`: the key of the
--- fingerprints in the space's `bound_event_sync_records`, renewed when what such a record says is stored here.
+-- calendar sync, which creates no Event for a remote id held here. `sync_nonce`: the key of the fingerprints in the
+-- space's `bound_event_sync_records`, renewed when what such a record says is stored here.
 CREATE TABLE public.bound_event_remote_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     calendar_item_id uuid NOT NULL,
@@ -1051,10 +1049,8 @@ CREATE TABLE public.bound_event_remote_state (
     base_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     space_tenant_id uuid NOT NULL,
     space_event_id uuid NOT NULL,
-    kept_days jsonb DEFAULT '{}'::jsonb NOT NULL,
     sync_nonce bytea NOT NULL,
     CONSTRAINT bound_event_remote_state_base_snapshot_check CHECK ((jsonb_typeof(base_snapshot) = 'object'::text)),
-    CONSTRAINT bound_event_remote_state_kept_days_check CHECK ((jsonb_typeof(kept_days) = 'object'::text)),
     CONSTRAINT bound_event_remote_state_sync_nonce_check CHECK ((octet_length(sync_nonce) = 32))
 );
 
@@ -1064,6 +1060,44 @@ ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_pkey PRIMARY KEY (tenant_id, calendar_item_id, remote_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_remote_state TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- bound_event_kept_days
+-- ----------------------------------------------------------------------------------------------------
+
+-- What a trash in the space deleted at the provider of one day of a bound series, in the tenant of the member of the
+-- source's calendar, for the restore of the day: the day is the original one (`day`) of the space series
+-- `space_event_id`, whatever calendar, account or provider id the series has by then. `kept` is the provider's version
+-- with all its fields, `base` what it is compared with, `trashed` the shared fields the item had in the trash, and
+-- `component` the provider's own text of the exception where it has one (CalDAV). `account_item_id` is the account the
+-- day was deleted from. `sync_nonce`: as in `bound_event_remote_state`, for the restore. A row goes with the restore
+-- or with the purge of the trash. Nothing is written from it to the space but what the member changed.
+CREATE TABLE public.bound_event_kept_days (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    space_event_id uuid NOT NULL,
+    day date NOT NULL,
+    account_item_id uuid NOT NULL,
+    kept jsonb NOT NULL,
+    base jsonb NOT NULL,
+    trashed jsonb NOT NULL,
+    component text,
+    sync_nonce bytea NOT NULL,
+    kept_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT bound_event_kept_days_base_check CHECK ((jsonb_typeof(base) = 'object'::text)),
+    CONSTRAINT bound_event_kept_days_kept_check CHECK ((jsonb_typeof(kept) = 'object'::text)),
+    CONSTRAINT bound_event_kept_days_sync_nonce_check CHECK ((octet_length(sync_nonce) = 32)),
+    CONSTRAINT bound_event_kept_days_trashed_check CHECK ((jsonb_typeof(trashed) = 'object'::text))
+);
+
+COMMENT ON TABLE public.bound_event_kept_days IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.bound_event_kept_days
+    ADD CONSTRAINT bound_event_kept_days_pkey PRIMARY KEY (tenant_id, space_tenant_id, space_event_id, day);
+
+CREATE INDEX bound_event_kept_days_kept_at_idx ON public.bound_event_kept_days USING btree (tenant_id, kept_at);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_kept_days TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- bound_event_sync_records
@@ -4239,6 +4273,9 @@ ALTER TABLE ONLY public.calendar_account_sync_state
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.bound_event_kept_days
+    ADD CONSTRAINT bound_event_kept_days_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -5057,6 +5094,12 @@ ALTER TABLE public.bound_event_push_state ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.bound_event_push_state AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.bound_event_push_state USING (true) WITH CHECK (true);
+
+ALTER TABLE public.bound_event_kept_days ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.bound_event_kept_days AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.bound_event_kept_days USING (true) WITH CHECK (true);
 
 ALTER TABLE public.bound_event_remote_state ENABLE ROW LEVEL SECURITY;
 

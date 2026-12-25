@@ -123,16 +123,20 @@ export interface BoundDayFields {
 /**
  * The fields of an occurrence item the provider has no exception for, as an exception of the series the calendar holds
  * as `state` would have them, beside those its space series gives the day. What the member keeps for themselves is the
- * snapshot's in both, so it is never a difference; for a restored day it is what was kept when its trash deleted the
- * exception, if anything was. `null` without a readable date.
+ * snapshot's in both, so it is never a difference; for a restored day it is that of `kept`, the version its trash
+ * deleted, if one was kept. `null` without a readable date.
  */
-export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent): BoundDayFields | null {
+export function boundDayFields(
+  event: PushedSpaceEvent,
+  state: BoundRemoteEvent,
+  kept: RemoteEventFields | null = null,
+): BoundDayFields | null {
   const { item, series } = event;
   const start = boundStartOf(item.properties, state);
   if (series === null || start === null) return null;
   const day = dayOfStart(start);
-  const kept = event.restoresDay ? state.keptDays?.[day] : undefined;
-  const onDay = { ...seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day), ...kept };
+  const own = kept === null ? {} : { description: kept.description, url: kept.url, alertMinutes: kept.alertMinutes };
+  const onDay = { ...seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day), ...own };
   const given: Record<string, unknown> = {
     ...series.properties,
     date: day,

@@ -50,7 +50,8 @@ import {
   type RemoteEventRef,
 } from "./adapter.js";
 import { exceptionDaysOf, fieldsOf } from "./boundEventCopy.js";
-import { asMergeBase, dayBaseOf, ownSeriesFieldsOn } from "./boundEventDay.js";
+import { asMergeBase, dayBaseOf, fieldsOfDayBase, ownSeriesFieldsOn } from "./boundEventDay.js";
+import { forgetKeptDay, keepBoundDay, type KeptDayKey } from "./boundEventKeptDayStore.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { lastFieldsOf } from "./boundEventPatch.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
@@ -99,10 +100,9 @@ import { syncWindow } from "./calendarSyncPass.js";
 import {
   deleteBoundEventRemoteStates,
   deleteBoundEventRemoteStatesOfSeries,
-  forgetBoundSeriesDay,
   getBoundEventRemoteStateOfSpaceEvent,
-  keepBoundSeriesDay,
   listBoundEventRemoteStates,
+  newSyncNonce,
   resolveCalendarSyncIds,
   type BoundRemoteEvent,
   type CalendarSyncIds,
@@ -124,6 +124,7 @@ import {
   comparedFields,
   hasUnseenDetails,
   isSentRestore,
+  localEventFields,
   mergedEtagOf,
   participantsOf,
   snapshotFields,
@@ -487,27 +488,17 @@ async function markHeldDay(context: PushContext, recurrenceId: string | null): P
  * stop does it too.
  */
 async function forgetRestoredDay(context: PushContext, plan: Extract<Executable, { kind: "update" }>): Promise<void> {
-  const day = boundDayOf(context.target.item.properties);
-  if (!isRestoredDayCode(context.lastErrorCode) || day === null) return;
+  const key = keptDayKeyOf(context);
+  if (!isRestoredDayCode(context.lastErrorCode) || key === null) return;
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
-    storeInMemberTenant(context, plan, async (client) => {
-      const series = await seriesOfException(client, context, plan.state);
-      if (series !== null) await forgetBoundSeriesDay(client, series, day);
-    }),
+    storeInMemberTenant(context, plan, (client) => forgetKeptDay(client, key)),
   );
 }
 
-/** The address of the series of the exception `read`, by its state as it is now; `null` for any other event. */
-async function seriesOfException(
-  client: PoolClient,
-  { spaceId, eventItemId }: PushContext,
-  read: BoundRemoteEvent,
-): Promise<Pick<BoundRemoteEvent, "calendarItemId" | "remoteId"> | null> {
-  const { calendarItemId } = read;
-  // A pass can have given the binding another series since, with the days kept of the former one.
-  const current = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
-  const remoteId = seriesRemoteIdOf(current ?? read);
-  return remoteId === null ? null : { calendarItemId, remoteId };
+/** The kept day of an occurrence item of a series; `null` when the item names no day. */
+function keptDayKeyOf({ spaceId, target }: PushContext): KeptDayKey | null {
+  const day = boundDayOf(target.item.properties);
+  return day === null ? null : { spaceTenantId: spaceId, spaceEventId: target.masterId, day };
 }
 
 async function planPush(client: PoolClient, context: PushContext): Promise<Plan> {
@@ -693,24 +684,41 @@ async function deleteUnlessChanged(
 }
 
 /**
- * Keeps the member's own values of the day with the state of its series: those of `current`, the provider's version, or
- * without one those of the stored version, unless the day is kept already, by an earlier run that read a newer one.
- * Nothing of an exception whose details nobody has seen, or that hides them.
+ * Keeps the member's version of the day before the trash deletes it, for the restore: `current`, the provider's, or
+ * without one the stored version, unless the day is kept already, by an earlier run that read a newer one. Nothing of an
+ * exception whose details nobody has seen, or that hides them.
  */
 async function keepDay(
   context: PushContext,
   plan: Extract<Executable, { kind: "delete" }>,
   current: RemoteEvent | null,
 ): Promise<void> {
-  const { state } = plan;
-  const day = boundDayOf(context.target.item.properties);
-  if (day === null || hasUnseenDetails(state) || current?.detailsHidden === true) return;
-  const values = current?.fields ?? lastFieldsOf(state);
-  await storeInMemberTenant(context, plan, async (client) => {
-    const series = await seriesOfException(client, context, state);
-    // Without a state of the series the binding ended, and no restore reaches the provider any more.
-    if (series !== null) await keepBoundSeriesDay(client, series, day, values, { onlyIfMissing: current === null });
-  });
+  const { state, endpoint } = plan;
+  const key = keptDayKeyOf(context);
+  if (key === null || hasUnseenDetails(state) || current?.detailsHidden === true) return;
+  const kept = current?.fields ?? lastFieldsOf(state);
+  const base = comparedBaseOf(state, kept);
+  const { item, spaceZone } = context.target;
+  const row = {
+    ...key,
+    accountItemId: endpoint.account.accountItemId,
+    kept,
+    base,
+    trashed: localEventFields(item.properties, spaceZone, true) ?? base,
+    component: current?.component ?? null,
+    nonce: newSyncNonce(),
+  };
+  await storeInMemberTenant(context, plan, (client) => keepBoundDay(client, row, { onlyIfMissing: current === null }));
+}
+
+/**
+ * What the version `kept` of an exception is compared with to tell what the member changed: the base of the day when the
+ * space never had the version, which waits for its merge or is not settled, else the stored version.
+ */
+function comparedBaseOf(state: BoundRemoteEvent, kept: RemoteEventFields): RemoteEventFields {
+  if (awaitsMerge(state)) return baseFieldsOf(snapshotFields(state.baseSnapshot));
+  const dayBase = dayBaseOf(state);
+  return dayBase === null ? lastFieldsOf(state) : asMergeBase(fieldsOfDayBase(dayBase), kept);
 }
 
 async function updateRemote(

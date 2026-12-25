@@ -61,6 +61,7 @@ export const SPACE_EXPORT_TABLES = {
   secrets: ["calendar_push_channels", "external_credentials", "mail_oauth_states", "tenant_keys"],
   /** Search and address indexes, queues, push and sync state, idempotency, checks, exports, recording requests. */
   technicalState: [
+    "bound_event_kept_days",
     "bound_event_push_state",
     "bound_event_remote_state",
     "bound_event_sync_records",

@@ -1,7 +1,13 @@
 // What a calendar adapter's answer and a stored `base_snapshot` must look like: the contract of `adapter.ts`, with the
 // bounds a pass accepts.
 import { z } from "zod";
-import { CalendarSyncProviderError, type CalendarChanges, type RemoteCalendar, type RemoteEvent } from "./adapter.js";
+import {
+  CalendarSyncProviderError,
+  MAX_EVENT_COMPONENT_LENGTH,
+  type CalendarChanges,
+  type RemoteCalendar,
+  type RemoteEvent,
+} from "./adapter.js";
 
 /** Bounds of what one pass accepts from an adapter; more is refused as `invalidResponse`. */
 const MAX_CALENDARS = 200;
@@ -69,6 +75,7 @@ const remoteEventSchema = z.strictObject({
   guestsCanInviteOthers: z.boolean().nullable().optional(),
   detailsHidden: z.literal(true).optional(),
   hasUnreadOverrides: z.literal(true).optional(),
+  component: z.string().max(MAX_EVENT_COMPONENT_LENGTH).optional(),
 });
 
 /** What `snapshotOf` stores in `base_snapshot`: a `RemoteEvent` without its address and what its ETag stands for. */
@@ -77,6 +84,7 @@ export const baseSnapshotSchema = remoteEventSchema.omit({
   href: true,
   etag: true,
   hasUnreadOverrides: true,
+  component: true,
 });
 
 const changesSchema = z.strictObject({

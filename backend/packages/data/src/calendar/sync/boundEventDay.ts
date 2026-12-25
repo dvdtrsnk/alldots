@@ -12,6 +12,7 @@ import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { DAY_FIELDS, keysOf, type DayField } from "./boundEventDayFields.js";
 import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
+import { mergeBoundEventFields } from "./eventMerge.js";
 import {
   baseFieldsOf,
   boundProviderChanges,
@@ -256,6 +257,61 @@ export function givenBackFields(
       (field) => unsettled?.chosen.has(field) !== true && (isSame(field, day.item, stored) || isBrought(field)),
     ),
   );
+}
+
+/** What a restore of a day makes of what its trash kept and of the item of the space. */
+export interface RestoredDay {
+  /** What the provider is to have: the shared fields merged, and what the member alone has as it was kept. */
+  fields: RemoteEventFields;
+  /** The shared fields that the item takes from the kept version. */
+  taken: DayField[];
+  /** The fields the member had changed to another value than the space chose after the trash, which stays. */
+  notTaken: DayField[];
+  /** Of `taken`, the fields of which the item had another value than the member's change was made on. */
+  replaced: DayField[];
+  /**
+   * What the kept day holds once the item has `taken`: the item's shared values are the member's version and what that
+   * is compared with, so a repeat or a later restore of the day takes nothing for a change of the member's again.
+   */
+  stored: Record<"kept" | "base" | "trashed", RemoteEventFields>;
+}
+
+/**
+ * Merges the version `kept` of a trashed exception, which the member changed against `base`, with the item of the space:
+ * `held` as a push reads it, and `sent` as the provider would have it. A field the member changed takes theirs, but one
+ * the item has another value of than it had in the trash (`trashed`) was chosen in the space after the member's version
+ * was gone, and stays.
+ */
+export function mergeKeptDay(
+  { kept, base, trashed }: Record<"kept" | "base" | "trashed", RemoteEventFields>,
+  { held, sent }: { held: RemoteEventFields; sent: RemoteEventFields },
+  privateDetails: boolean,
+): RestoredDay {
+  const { fields: merged } = mergeBoundEventFields({ ...base }, sent, kept);
+  const fields: RemoteEventFields = { ...merged, recurrenceId: sent.recurrenceId, alertMinutes: kept.alertMinutes };
+  if (privateDetails) Object.assign(fields, { description: kept.description, url: kept.url });
+  const restored: Omit<RestoredDay, "stored"> = { fields, taken: [], notTaken: [], replaced: [] };
+  const shared = sharedFields(privateDetails);
+  for (const field of shared) {
+    const isMembers = !isSame(field, kept, base);
+    const isChosen = !isSame(field, held, trashed);
+    if (isChosen || !isMembers) {
+      Object.assign(fields, pickKeys(sent, [field]));
+      if (isChosen && isMembers && !isSame(field, kept, sent)) restored.notTaken.push(field);
+      continue;
+    }
+    Object.assign(fields, pickKeys(kept, [field]));
+    if (isSame(field, sent, kept)) continue;
+    restored.taken.push(field);
+    if (!isSame(field, sent, base)) restored.replaced.push(field);
+  }
+  const trashedNow = { ...held, ...pickKeys(fields, restored.taken) };
+  const version = { ...kept, ...pickKeys(trashedNow, shared) };
+  return { ...restored, stored: { kept: version, base: version, trashed: trashedNow } };
+}
+
+function pickKeys(from: RemoteEventFields, fields: readonly DayField[]): Partial<RemoteEventFields> {
+  return Object.fromEntries(fields.flatMap(keysOf).map((key) => [key, from[key]]));
 }
 
 /**

@@ -111,6 +111,7 @@ const TENANT_TABLES = [
   "event_remote_state",
   "calendar_account_sync_state",
   "bound_event_push_state",
+  "bound_event_kept_days",
   "bound_event_remote_state",
   "bound_event_sync_records",
   "calendar_event_push_state",

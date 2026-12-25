@@ -167,6 +167,24 @@ export const exceptionOf = (
 /** More rounds than any deletion takes to be decided and followed by everything it queues. */
 const MAX_SETTLE_ROUNDS = 12;
 
+const keptDayRow = z.object({
+  day: z.string(),
+  description: z.string().nullable(),
+  url: z.string().nullable(),
+  alertMinutes: z.number().nullable(),
+});
+
+/** What a trash kept for the member of the tenant, by the original day: the values they alone have of it. */
+export async function keptDays(admin: Pool, tenantId: string) {
+  const { rows } = await admin.query(
+    `SELECT day::text AS day, kept->>'description' AS description, kept->>'url' AS url,
+            (kept->>'alertMinutes')::int AS "alertMinutes"
+       FROM bound_event_kept_days WHERE tenant_id = $1 ORDER BY day`,
+    [tenantId],
+  );
+  return Object.fromEntries(rows.map((row) => keptDayRow.parse(row)).map(({ day, ...own }) => [day, own]));
+}
+
 export function boundEventWorlds(admin: Pool, pool: Pool) {
   const chokePoint = createChokePoint(pool);
 
