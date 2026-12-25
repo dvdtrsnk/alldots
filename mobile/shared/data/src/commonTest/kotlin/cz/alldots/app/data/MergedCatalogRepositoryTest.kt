@@ -65,11 +65,14 @@ class MergedCatalogRepositoryTest {
     private val tenants = ItemTenants()
     private var listed = listOf(SPACE_A)
     private var beforeSchema: suspend () -> Unit = {}
+    private var beforeSecondPage: suspend () -> Unit = {}
+    private var personalPages = 0
 
     private val recorder = Recorder { request ->
         val path = request.url.encodedPath
         val space = Regex("^/api/spaces/([^/]+)/api/").find(path)?.groupValues?.get(1)
         if (path.endsWith("/api/schema")) beforeSchema()
+        if (space == null && path.endsWith("/query") && ++personalPages == 2) beforeSecondPage()
         when {
             path == "/api/spaces" -> json(
                 """{"spaces":[${listed.joinToString(",") {
@@ -219,6 +222,21 @@ class MergedCatalogRepositoryTest {
         }
 
         assertEquals(listOf("p"), projects().map { it.id })
+        assertEquals(Tenant.Personal, tenants.of("s"))
+    }
+
+    @Test fun `a space lost while the second page of another tenant is out is neither listed nor learned`() = runTest {
+        recorder.api.spaces.refresh()
+        shared = listOf(shared(SPACE_A, "s"))
+        personal = page(project("p", "Own"), next = "2")
+        inSpace[SPACE_A] = page(project("s", "Shared"))
+        beforeSecondPage = {
+            personal = page(project("q", "Other"))
+            listed = emptyList()
+            recorder.api.spaces.refresh(unlisted = SPACE_A)
+        }
+
+        assertEquals(listOf("q", "p"), projects().map { it.id }.sortedDescending())
         assertEquals(Tenant.Personal, tenants.of("s"))
     }
 

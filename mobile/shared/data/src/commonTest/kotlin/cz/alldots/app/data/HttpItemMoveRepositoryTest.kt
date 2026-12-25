@@ -105,9 +105,13 @@ class HttpItemMoveRepositoryTest {
             val moves = moves(Recorder { json(body, status) })
             var fromChanges = 0
             var toChanges = 0
+            val named = mutableListOf<Tenant>()
             val scope = UnconfinedTestDispatcher(testScheduler)
             val jobs = listOf(
-                moves.api(Tenant.Personal).changes.events.onEach { fromChanges++ }.launchIn(TestScope(scope)),
+                moves.api(Tenant.Personal).changes.events.onEach {
+                    fromChanges++
+                    named += tenants.of("i-$status")
+                }.launchIn(TestScope(scope)),
                 moves.api(to).changes.events.onEach { toChanges++ }.launchIn(TestScope(scope)),
             )
             val item = "i-$status"
@@ -119,6 +123,8 @@ class HttpItemMoveRepositoryTest {
             assertEquals(if (moved) 2 else 1, fromChanges)
             assertEquals(if (moved) 1 else 0, toChanges)
             assertEquals(if (moved) to else Tenant.Personal, tenants.of(item))
+            // The last thing a screen of `from` hears comes when the registry already names the new tenant.
+            assertEquals(if (moved) to else Tenant.Personal, named.last())
             jobs.forEach { it.cancel() }
         }
     }
