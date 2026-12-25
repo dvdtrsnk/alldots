@@ -16,7 +16,7 @@ export interface WriterIdentity {
   /** The user whose session or run made the write; set on every `agent` value. */
   onBehalfOfUserId?: string;
   /** The person at whose request an `agent` writes; absent for what the agent does on its own. */
-  askedByUserId?: string;
+  requestedByUserId?: string;
   /** Set by the approved executor only for its revalidated mutation. */
   approvedRequestId?: string;
   /** Set only on a `system` value, by the named process. */
