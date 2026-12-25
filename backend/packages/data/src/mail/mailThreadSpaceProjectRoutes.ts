@@ -129,10 +129,12 @@ export function createMailThreadSpaceProjectClearRouteHandler(pool: Pool) {
     const requestedThreadId = requireUuidParam(ctx.params, "threadId");
     const named = parseTarget(new URL(ctx.req.url ?? "", "http://localhost"));
     const userId = ctx.identity.user.id;
-    const { thread, targets } = await withTransaction(pool, async (client) => {
+    const { thread, targets, askedNotAfter } = await withTransaction(pool, async (client) => {
       const thread = await requireThread(client, requestedThreadId);
       const targets = named === null ? await listMailThreadLinks(client, { threadItemIds: [thread.itemId] }) : [named];
-      return { thread, targets };
+      // A link asked for again while the space erases is a later request and stays.
+      const { rows } = await client.query<{ now: string }>("SELECT now()::text AS now");
+      return { thread, targets, askedNotAfter: rows[0]?.now };
     });
     const member: MailThreadSpaceProject[] = [];
     for (const { spaceId, projectId } of targets) {
@@ -148,7 +150,8 @@ export function createMailThreadSpaceProjectClearRouteHandler(pool: Pool) {
       const current = await requireThread(client, requestedThreadId);
       let changed = false;
       for (const { spaceId, projectId } of targets) {
-        if (await deleteMailThreadLinks(client, { threadItemId: current.itemId, spaceId, projectId })) changed = true;
+        const link = { threadItemId: current.itemId, spaceId, projectId, askedNotAfter };
+        if (await deleteMailThreadLinks(client, link)) changed = true;
       }
       if (changed) announceMailThreadChanged(client, current.threadId);
       return readLinkedBody(client, current.threadId);

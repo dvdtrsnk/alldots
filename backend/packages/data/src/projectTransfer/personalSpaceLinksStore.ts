@@ -131,8 +131,19 @@ export async function deleteMailThreadLinks(
 
 /** Gives the links of one thread to another; a link both have stays once. */
 export async function moveMailThreadLinks(client: PoolClient, fromItemId: string, toItemId: string): Promise<void> {
-  for (const link of await listMailThreadLinks(client, { threadItemIds: [fromItemId] })) {
-    await upsertMailThreadLink(client, { ...link, threadItemId: toItemId });
-  }
+  // The link keeps when it was asked for, so a removal made before a merge still counts it as older.
+  await client.query(
+    `INSERT INTO personal_space_links
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata, created_at)
+     SELECT database_key, relation_key, item_a_tenant_id, $2, item_b_tenant_id, item_b, metadata, created_at
+       FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_a = $1 AND item_b_tenant_id <> tenant_id
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE
+       SET metadata = CASE
+         WHEN (EXCLUDED.metadata->>'askedAt')::timestamptz > (personal_space_links.metadata->>'askedAt')::timestamptz
+         THEN EXCLUDED.metadata ELSE personal_space_links.metadata END`,
+    [fromItemId, toItemId],
+  );
   await deleteMailThreadLinks(client, { threadItemId: fromItemId });
 }
