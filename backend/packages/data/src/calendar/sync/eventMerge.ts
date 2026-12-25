@@ -187,6 +187,33 @@ export function changedEventFields(from: RemoteEventFields, to: RemoteEventField
 }
 
 /**
+ * Whether the space keeps another value of a field than `provided`, the version of the member's that a move leaves as it
+ * is: `taken` has what the move takes of it, and `local` what the space has. The times and the zone are one field. The
+ * days a series leaves out are merged by day, and what only the member sees is never sent over theirs.
+ */
+export function keepsOtherValue(
+  provided: RemoteEventFields,
+  {
+    taken,
+    local: held,
+    privateDetails,
+  }: { taken: RemoteEventFields; local: RemoteEventFields; privateDetails: boolean },
+): boolean {
+  const local = withoutDerivedEnd(held, provided);
+  const hasOther = (version: RemoteEventFields, keys: readonly RemoteEventFieldKey[]): boolean =>
+    keys.some((key) => !isDeepStrictEqual(version[key], provided[key]));
+  const hasZones = [provided, taken, local].every(({ timeFrom, timeZone }) => timeFrom === null || timeZone !== null);
+  const fields: RemoteEventFieldKey[][] = [
+    ["name"],
+    ["place"],
+    ["recurrenceRule"],
+    [...SCHEDULE_GROUP_KEYS, ...(hasZones && provided.timeFrom !== null ? (["timeZone"] as const) : [])],
+    ...(privateDetails ? [] : ([["description"], ["url"]] satisfies RemoteEventFieldKey[][])),
+  ];
+  return fields.some((keys) => hasOther(taken, keys) && hasOther(local, keys));
+}
+
+/**
  * What of a change is lost with the version `base` it was made on: the fields it changed, none when that is the zone
  * alone, which a push gives an Event without one and which is no change of the member's.
  */

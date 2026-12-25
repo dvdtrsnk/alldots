@@ -539,7 +539,7 @@ const pushStateRow = z.object({ status: z.string(), attempts: z.number(), last_e
 
 async function pushOf(itemId: string) {
   const { rows } = await admin.query(
-    "SELECT status, attempts, last_error_code FROM bound_event_push_state WHERE event_item_id = $1",
+    "SELECT status, attempts, last_error_code FROM bound_event_push_state WHERE event_item_id = $1 AND status <> 'none'",
     [itemId],
   );
   return rows[0] === undefined ? null : pushStateRow.parse(rows[0]);

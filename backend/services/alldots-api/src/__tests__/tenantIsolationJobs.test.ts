@@ -117,6 +117,7 @@ import {
   attachSyncedEvent,
   FakeCalendarProvider,
   remoteEvent,
+  runAccountSyncPass,
   runBoundEventPush,
   runBoundEventReply,
   syncAccountCalendars,
@@ -3424,7 +3425,7 @@ describe("background task isolation across two tenants: api runtime", () => {
       const ORGANIZER = { email: "boss@example.test", name: "Boss", role: "CHAIR", status: "ACCEPTED" };
       const INVITED = { organizer: ORGANIZER, attendees: [ORGANIZER], selfStatus: "needsAction" };
 
-      type Person = Tenant & { fake: FakeCalendarProvider };
+      type Person = Tenant & { fake: FakeCalendarProvider; accountId: string };
 
       async function newPerson(event: ReturnType<typeof remoteEvent>): Promise<Person> {
         const person = await buildTenant(await createTestTenant(adminPool, { status: "provisioning" }));
@@ -3438,8 +3439,7 @@ describe("background task isolation across two tenants: api runtime", () => {
           ctag: null,
         });
         fake.putEvent("work", event);
-        await syncAccountCalendars(pool, person.tenantId, person.userId, fake);
-        return { ...person, fake };
+        return { ...person, fake, accountId: await syncAccountCalendars(pool, person.tenantId, person.userId, fake) };
       }
 
       /**
@@ -3535,6 +3535,33 @@ describe("background task isolation across two tenants: api runtime", () => {
         );
         expect(await fingerprint(meeting.outsider)).toEqual(outsiderBefore);
         expect(writes(meeting)).toEqual([]);
+      });
+
+      it("leave the space a record of a version that a member's pass brought, and nobody else one", async () => {
+        const meeting = await attachedMeeting({});
+        const { attacher, member, outsider, space, eventId } = meeting;
+        await pairIn(space, meeting);
+        const recordsIn = (tenant: Tenant) =>
+          rows(tenant, "SELECT tenant_id, event_item_id FROM bound_event_sync_records", []);
+        const pass = async (person: Person, remoteId: string) => {
+          const { icalUid } = person.fake.event("work", remoteId);
+          const event = remoteEvent(remoteId, { ...LUNCH, place: "Roof" }, { icalUid: icalUid ?? null, etag: '"2"' });
+          person.fake.putEvent("work", event);
+          await runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+        };
+        const others = () => Promise.all([member, outsider, spaceOfB].map((tenant) => fingerprint(tenant)));
+        const othersBefore = await others();
+
+        await pass(attacher, "lunch");
+
+        expect(await recordsIn(space)).toEqual([{ tenant_id: space.tenantId, event_item_id: eventId }]);
+        expect(await others()).toEqual(othersBefore);
+        const spaceBefore = await fingerprint(space);
+
+        await pass(outsider, "copy");
+
+        for (const tenant of [attacher, member, outsider, spaceOfB]) expect(await recordsIn(tenant)).toEqual([]);
+        expect(await fingerprint(space)).toEqual(spaceBefore);
       });
 
       it("get the member's answer once from a job of the space, none from one of another space", async () => {

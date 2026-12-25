@@ -20,6 +20,8 @@ struct ProjectTagsSheet: View {
     // MARK: - State
     /// The project's tags when the sheet opened, which the cross restores.
     @State private var original: [String]
+    /// The project's tags as the sheet knows them: those when it opened and those it created since.
+    @State private var seen: [String]
     @State private var selection: Set<String>
     @State private var newTag = ""
     /// The tag keys there were when the typed name was sent; nil while no new tag is on its way.
@@ -44,6 +46,7 @@ struct ProjectTagsSheet: View {
         self.send = send
         let held = Self.heldKeys(of: tags)
         _original = State(initialValue: held)
+        _seen = State(initialValue: held)
         _selection = State(initialValue: Set(held))
     }
 
@@ -237,12 +240,14 @@ private extension ProjectTagsSheet {
         let created = Self.added(since: keysBeforeAdd, now: options)
         if !created.isEmpty {
             selection.formUnion(created)
+            seen += created
             newTag = ""
             keysBeforeAdd = nil
         }
         let keys = Set(options.map(\.key))
         selection.formIntersection(keys)
         original.removeAll { !keys.contains($0) }
+        seen.removeAll { !keys.contains($0) }
     }
 
     func rename(_ option: FieldOption) {
@@ -253,7 +258,7 @@ private extension ProjectTagsSheet {
     /// which a created tag changed already.
     func close(committing: Bool) {
         let keys = committing ? selection : Set(original)
-        if let action = Self.choosing(keys, in: tags) { send(action) }
+        if let action = Self.choosing(keys, in: tags, over: seen) { send(action) }
         dismiss()
     }
 }
@@ -267,11 +272,14 @@ extension ProjectTagsSheet {
     }
 
     /// The write that sets `keys` on the project, in the order of the tags, leaving out a tag deleted meanwhile; nil
-    /// when the project already holds exactly those tags.
-    static func choosing(_ keys: Set<String>, in tags: FieldView) -> ItemAction? {
+    /// when the project already holds exactly those tags. It names the tags `seen` on the sheet when the project holds
+    /// others by now.
+    static func choosing(_ keys: Set<String>, in tags: FieldView, over seen: [String]? = nil) -> ItemAction? {
         let ordered = tags.options.map(\.key).filter(keys.contains)
-        guard Set(ordered) != Set(heldKeys(of: tags)) else { return nil }
-        return .edit(.setChoices(propertyKey: tags.propertyKey, keys: ordered))
+        let held = Set(heldKeys(of: tags))
+        guard Set(ordered) != held else { return nil }
+        let shown = seen.flatMap { Set($0) == held ? nil : $0 }
+        return .edit(.setChoices(propertyKey: tags.propertyKey, keys: ordered, shown: shown))
     }
 
     /// The existing tag a typed name means, whatever its case and surrounding spaces.

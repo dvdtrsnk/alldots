@@ -17,8 +17,9 @@ import { withTransaction } from "../db/pool.js";
 import { loadDocWithClient, mutateDoc } from "../docs/docPersistence.js";
 import { createSubpageWithClient, renamePageWithClient } from "../docs/pageOperations.js";
 import { PAGE_TITLE_MAX_LENGTH } from "../docs/pageTitle.js";
-import { NotFoundError, ValidationError } from "../errors.js";
+import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import { seedSystem } from "../seed/seedSystem.js";
+import { raceForItem } from "../testSupport/heldTransaction.js";
 import {
   createRuntimeRolePool,
   createTestProjectItem,
@@ -28,7 +29,7 @@ import {
   resetDatabase,
   writePageTextBlocks,
 } from "../testSupport/testDb.js";
-import type { CreatedBy } from "../types.js";
+import type { CreatedBy, ItemRow } from "../types.js";
 
 let admin: Pool;
 let runtime: Pool;
@@ -76,6 +77,16 @@ async function subpage(
 
 function rename(pageItemId: string, title: string, origin: CreatedBy = "user"): Promise<PageRenameOutput> {
   return inTenant((client) => renamePageWithClient(client, { pageItemId, title }, origin));
+}
+
+function renameAt(pageItemId: string, title: string, ifVersion: string | undefined): Promise<PageRenameOutput> {
+  return inTenant((client) => renamePageWithClient(client, { pageItemId, title, ifVersion }, "user"));
+}
+
+async function pageItem(pageItemId: string): Promise<ItemRow> {
+  const item = await runInTenant(tenant, () => createChokePoint(runtime).findItem(pageItemId));
+  if (!item) throw new Error(`Page ${pageItemId} is missing`);
+  return item;
 }
 
 async function docIdOf(itemId: string): Promise<string> {
@@ -279,6 +290,60 @@ describe("page.rename (issue #1725)", () => {
       title: "Release plan",
     });
     expect(await writtenState(checklist.pageItemId, project)).toEqual(afterFirst);
+  });
+
+  it("refuses a stale ifVersion as a conflict with the current page and writes neither the item nor the block", async () => {
+    const { project, checklist } = await projectWithChecklist();
+    const seen = await pageItem(checklist.pageItemId);
+    await rename(checklist.pageItemId, "Launch checklist");
+    const { id, version, properties } = await pageItem(checklist.pageItemId);
+    const before = await writtenState(checklist.pageItemId, project);
+
+    const error = await rejection(renameAt(checklist.pageItemId, "Release plan", seen.version));
+
+    expect(error).toBeInstanceOf(ConflictError);
+    expect(error).toMatchObject({
+      status: 409,
+      code: "version_conflict",
+      details: { current: { id, version, properties } },
+    });
+    expect(await writtenState(checklist.pageItemId, project)).toEqual(before);
+  });
+
+  it.each([
+    ["the current ifVersion", (item: ItemRow): string | undefined => item.version],
+    ["no ifVersion", (): string | undefined => undefined],
+  ])("renames the item and the block with %s after another rename", async (_label, versionOf) => {
+    const { project, checklist } = await projectWithChecklist();
+    await rename(checklist.pageItemId, "Launch checklist");
+    const current = await pageItem(checklist.pageItemId);
+
+    await renameAt(checklist.pageItemId, "Release plan", versionOf(current));
+
+    expect(await titleOf(checklist.pageItemId)).toBe("Release plan");
+    expect((await readBlocks(project))[1]?.text).toEqual([{ insert: "Release plan" }]);
+  });
+
+  it("lets one of two concurrent renames on the same ifVersion win", async () => {
+    const { project, checklist } = await projectWithChecklist();
+    const { version } = await pageItem(checklist.pageItemId);
+    const titles = ["Release plan", "Launch plan"];
+
+    const outcomes = await raceForItem(
+      (fn) => runInTenant(tenant, fn),
+      runtime,
+      admin,
+      checklist.pageItemId,
+      titles.map((title) => () => renameAt(checklist.pageItemId, title, version)),
+    );
+
+    const winner = titles.filter((_title, index) => outcomes[index]?.status === "fulfilled");
+    expect(winner).toHaveLength(1);
+    expect(outcomes.filter((outcome) => outcome.status === "rejected")).toEqual([
+      { status: "rejected", reason: expect.objectContaining({ code: "version_conflict" }) },
+    ]);
+    expect(await titleOf(checklist.pageItemId)).toBe(winner[0]);
+    expect((await readBlocks(project))[1]?.text).toEqual([{ insert: winner[0] }]);
   });
 
   it("renames only the item of an orphan, a page no block of the parent names", async () => {

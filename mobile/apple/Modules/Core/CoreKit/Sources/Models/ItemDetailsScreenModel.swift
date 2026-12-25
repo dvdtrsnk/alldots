@@ -160,6 +160,8 @@ public struct ItemDetailsState: Equatable, Sendable {
     public var saving = false
     /// Why the repeat of a closed occurrence of a repeating task cannot be changed here; `nil` when it can.
     public var repeatLock: RepeatLock?
+    /// Grows whenever another repeat is read, so an editor that is open can name the one it opened with.
+    public var repeatRevision = 0
 
     public init(
         phase: ItemDetailsPhase = .loading,

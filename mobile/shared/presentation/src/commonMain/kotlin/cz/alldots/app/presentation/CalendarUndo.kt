@@ -18,20 +18,24 @@ internal class CalendarUndo(private val undo: ItemUndo) {
 
     fun rescheduled(before: CalendarEntry, schedule: CalendarSchedule) {
         val kind = before.itemKind() ?: return
+        val back = ItemChange.Reschedule(before.schedule.stored())
+        val change = ItemChange.Reschedule(schedule.stored())
         undo.record(
             UndoKind.MOVE_ITEM,
-            undo = undo.change(kind, before.id, ItemChange.Reschedule(before.schedule.stored())),
-            redo = undo.change(kind, before.id, ItemChange.Reschedule(schedule.stored())),
+            undo = undo.change(kind, before.id, back, over = change),
+            redo = undo.change(kind, before.id, change, over = back),
         )
     }
 
     fun toggled(before: CalendarEntry) {
         if (before.kind != CalendarEntryKind.TASK || before.isSkipped) return
         val kind = before.itemKind() ?: return
+        val back = ItemChange.Done(before.isDone)
+        val change = ItemChange.Done(!before.isDone)
         undo.record(
             UndoKind.EDIT_ITEM,
-            undo = undo.change(kind, before.id, ItemChange.Done(before.isDone)),
-            redo = undo.change(kind, before.id, ItemChange.Done(!before.isDone)),
+            undo = undo.change(kind, before.id, back, over = change),
+            redo = undo.change(kind, before.id, change, over = back),
         )
     }
 

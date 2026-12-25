@@ -50,6 +50,11 @@ class CollectionUndoTest : MainDispatcherTest() {
             ),
             fake.updates.map { it.third },
         )
+        assertEquals<List<Map<String, FieldValue?>?>>(
+            listOf(mapOf("pinned" to FieldValue.Flag(true)), mapOf("pinned" to null)),
+            fake.updatedOver.drop(1),
+            "Undo and redo each name what the other step left",
+        )
         vm.close()
     }
 

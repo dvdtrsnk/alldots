@@ -205,7 +205,7 @@ private extension ItemDetailsScreen {
                 focus: descriptionFocus,
                 makeModel: { makeNote(.text(state.description)) },
                 router: NoSubpagesRouter(),
-                onTextChanged: { viewModel.send(.setDescription($0)) },
+                onTextChanged: { viewModel.send(.setDescription($0, shown: $1)) },
                 text: state.description,
                 isEditable: controls.canEdit
             )

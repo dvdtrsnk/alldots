@@ -49,12 +49,12 @@ export {
   deleteRelationWithClient,
   createRelationWithClient,
   setRelationWithClient,
-  type SetRelationInput,
   type CreateRelationInput,
   type UpdateRelationInput,
   type DeleteRelationInput,
   type RelationEdge,
 } from "./chokePoint/relationOps.js";
+export type { SetRelationInput } from "./chokePoint/relationEdgeContext.js";
 export {
   computeDestructiveResourceProjection,
   type ResourceSnapshot,

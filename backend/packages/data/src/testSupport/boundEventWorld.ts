@@ -523,7 +523,7 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
 
     async pushes(world: BoundWorld) {
       const { rows } = await admin.query(
-        "SELECT event_item_id, status FROM bound_event_push_state WHERE tenant_id = $1 ORDER BY event_item_id",
+        "SELECT event_item_id, status FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none' ORDER BY event_item_id",
         [world.space],
       );
       return z.array(pushRow).parse(rows);

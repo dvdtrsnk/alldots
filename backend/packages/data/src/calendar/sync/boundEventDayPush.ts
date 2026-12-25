@@ -27,7 +27,7 @@ import {
   type PutRemoteEventResult,
   type RemoteEventFields,
 } from "./adapter.js";
-import { boundDayFields, boundStartOf, tellCancelledChange } from "./boundEventOverwritten.js";
+import { boundDayFields, boundStartOf, tellCancelledChange, type StoredRead } from "./boundEventOverwritten.js";
 import {
   adapterFor,
   calendarOf,
@@ -43,6 +43,7 @@ import {
 } from "./boundEventPushContext.js";
 import { recordBoundEventPushRefusal, recordBoundEventPushRuleWait } from "./boundEventPushStore.js";
 import { writeAsSource } from "./boundEventSync.js";
+import { storedReadOf, syncTagOf } from "./boundEventSyncRecord.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import {
   forgetBoundSeriesDay,
@@ -50,6 +51,7 @@ import {
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
   listBoundExceptionsOfDay,
+  newSyncNonce,
   type BoundRemoteEvent,
   type CalendarSyncIds,
 } from "./calendarSyncStore.js";
@@ -184,9 +186,12 @@ export async function pushDay(context: PushContext, plan: DayPlan): Promise<Cale
 
 /** Tells the lost change; the pass that took the day off the series cancelled the item. */
 async function loseDay(context: PushContext, plan: DayCalendar): Promise<CalendarEventPushResult> {
+  const { record } = context.target;
+  const read: StoredRead = (state, event) =>
+    storedReadOf(new Map(record?.tag === syncTagOf(state) ? [[state.nonce, record]] : []))(state, event);
   const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   const overwritten = await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
-    storeInMemberTenant(context, plan, (client) => tellCancelledChange(client, calendar, context.target)),
+    storeInMemberTenant(context, plan, (client) => tellCancelledChange(client, calendar, context.target, read)),
   );
   return settle(context, "sent", null, overwritten.length > 0 ? { kind: "merged", overwritten } : { kind: "nothing" });
 }
@@ -297,6 +302,7 @@ async function createDay(
         baseSnapshot: sentSnapshot(context, { fields, seriesRemoteId, organizer: null, attendees: [], icalUid }),
         spaceTenantId: spaceId,
         spaceEventId: eventItemId,
+        nonce: newSyncNonce(),
       });
       await forgetBoundSeriesDay(client, series, dayOfStart(start));
       return true;
@@ -347,13 +353,14 @@ async function cancelDay(
       // stored its content with the former ETag.
       const [current] = await listBoundEventRemoteStates(client, [series.calendarItemId], [series.remoteId]);
       if (current?.etag !== series.etag || !isDeepStrictEqual(current.baseSnapshot, series.baseSnapshot)) return;
-      await storeVersion(client, series, {
+      const version = {
         calendarItemId: series.calendarItemId,
         remoteId: ref.remoteId,
         href: ref.href ?? series.href,
         etag: ref.etag,
         baseSnapshot: snapshotOf({ fields, seriesRemoteId: null, ...participantsOf(series.baseSnapshot) }),
-      });
+      };
+      await storeVersion(client, series, version, { keepsNonce: true });
     }),
   );
   return settle(

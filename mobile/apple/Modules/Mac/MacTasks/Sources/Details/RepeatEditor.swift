@@ -25,8 +25,8 @@ struct RepeatEditor: View {
     // MARK: - Body
     var body: some View {
         if isComposing {
-            RepeatRuleEditor(state: state, back: { isComposing = false }, save: { rule in
-                send(.setRepeatRule(rule))
+            RepeatRuleEditor(state: state, back: { isComposing = false }, save: { rule, revision in
+                send(.setRepeatRule(rule, revision: revision))
                 close()
             })
         } else {
@@ -78,15 +78,17 @@ struct RepeatRuleEditor: View {
     // MARK: - Dependencies
     let state: ItemDetailsState
     let back: () -> Void
-    let save: (RepeatRule) -> Void
+    /// Gets the rule and the repeat of the state the editor opened with, which the rule replaces.
+    let save: (RepeatRule, Int) -> Void
 
     // MARK: - State
     @State private var draft: RepeatRule
     @State private var ending: RepeatEnding
     @State private var pickedDates: Set<String>
+    @State private var revision: Int
 
     // MARK: - Init
-    init(state: ItemDetailsState, back: @escaping () -> Void, save: @escaping (RepeatRule) -> Void) {
+    init(state: ItemDetailsState, back: @escaping () -> Void, save: @escaping (RepeatRule, Int) -> Void) {
         self.state = state
         self.back = back
         self.save = save
@@ -94,6 +96,7 @@ struct RepeatRuleEditor: View {
         _draft = State(initialValue: rule)
         _ending = State(initialValue: rule.ending)
         _pickedDates = State(initialValue: Set(rule.dates))
+        _revision = State(initialValue: state.repeatRevision)
     }
 
     // MARK: - Body
@@ -124,7 +127,7 @@ private extension RepeatRuleEditor {
                 .accessibilityIdentifier(MacTasksIdentifiers.repeatBack)
             Text("repeat.custom", bundle: .module).font(MacTypography.bodyStrong)
             Spacer()
-            Button { save(normalized) } label: { Text("repeat.editor.save", bundle: .module) }
+            Button { save(normalized, revision) } label: { Text("repeat.editor.save", bundle: .module) }
                 .macButton(.primary)
                 .disabled(!normalized.isValid)
                 .accessibilityIdentifier(MacTasksIdentifiers.repeatSave)

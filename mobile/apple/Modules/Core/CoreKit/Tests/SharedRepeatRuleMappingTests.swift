@@ -19,13 +19,15 @@ final class SharedRepeatRuleMappingTests: XCTestCase {
         XCTAssertEqual(action.rule.weekdays.map(\.intValue), [1, 5])
         XCTAssertEqual(action.rule.until, "2027-03-31")
         XCTAssertNil(action.rule.count)
+        XCTAssertNil(action.revision)
         let counted = try XCTUnwrap(
-            Details.action(.setRepeatRule(RepeatRule(frequency: .daily, afterCompletion: true, count: 3)))
+            Details.action(.setRepeatRule(RepeatRule(frequency: .daily, afterCompletion: true, count: 3), revision: 2))
                 as? SharedSDK.ItemDetailsActionSetRepeatRule
         )
         XCTAssertEqual(counted.rule.frequency, .daily)
         XCTAssertTrue(counted.rule.afterCompletion)
         XCTAssertEqual(counted.rule.count?.intValue, 3)
+        XCTAssertEqual(counted.revision?.intValue, 2)
     }
 
     @MainActor

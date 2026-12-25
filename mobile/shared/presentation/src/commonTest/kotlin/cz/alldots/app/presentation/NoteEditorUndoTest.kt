@@ -468,6 +468,10 @@ class NoteEditorUndoTest : NoteEditorTest() {
         runCurrent()
 
         assertEquals("rename p1 Trip", pages.calls.last { it.startsWith("rename") })
+        undo.redo()
+        runCurrent()
+        assertEquals("rename p1 Renamed", pages.calls.last { it.startsWith("rename") })
+        assertEquals<List<String?>>(listOf("Trip", "Renamed", "Trip"), pages.renamedOver)
         vm.close()
     }
 

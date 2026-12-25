@@ -90,6 +90,13 @@ struct TaskDraft: Equatable {
         if projectId != row.projectId { actions.append(.moveToProject(taskId: row.id, projectId: projectId)) }
         return actions
     }
+
+    /// The change of `row` that leaving the card sends, with what the card showed of the task; `nil` when nothing
+    /// differs.
+    func change(of row: TaskRow) -> TasksAction? {
+        let actions = actions(changing: row)
+        return actions.isEmpty ? nil : .batch(actions, shown: ShownTask(row))
+    }
 }
 
 // MARK: - Private

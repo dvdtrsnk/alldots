@@ -10,17 +10,17 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-25T09:11:58.386Z"
+updatedAt: "2026-12-25T14:23:06.980Z"
 closedAt: null
 source: null
-approval: {"specSha256":"1aceae40a5edea91cd7a2bbc912c609ca2e0cbfa5d1954725e895e8246926a67","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T09:11:58.386Z"}
+approval: {"specSha256":"89b6ae593eb4a1d62cb80487bf0e49a7c29a6b97f4450fbbd39679a6fd0ebe9c","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:23:06.980Z"}
 resolution: null
 ---
-**Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3
+**Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200
 
 ## Context
 
-First issue of epic sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b. sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca keeps the links between a shared project and its owner's personal items as rows of `personal_space_links`, and parks the project's area. Nothing reads them yet. This issue serves both: the place of a shared project in a person's own list, and their personal links to it. The screens of epic 12 read what it builds.
+First issue of epic sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b. sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca keeps the links between a shared project and its owner's personal items as rows of `personal_space_links`, and parks the areas (`tags`) of its projects. Nothing reads them yet. The answers are those of section 4 of `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`. This issue serves both: the place of a shared project in a person's own list, and their personal links to it. The screens of epic 12 read what it builds.
 
 Paths are under `backend/packages/data/src/` unless they start with `backend/` or `docs/`.
 
@@ -28,32 +28,35 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 
 ### 1. The place
 
-Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `project_item_id` (primary key with the tenant), `area` (an option key of the tenant's own `Projects.tags`), `parent_project_id` (a live project of the same tenant, no foreign key), `updated_at`.
+Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `project_item_id` (primary key with the tenant), `areas` (option keys of the tenant's own `Projects.tags`, a multi-select), `parent_project_id` (a live project of the same tenant, no foreign key; for the root of a shared project only), `updated_at`. `project_item_id` is any project of the space, the root or one below it.
 
-- The move of sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca writes the owner's row from the project's area and parent instead of parking them; the return gives both back to the project and deletes the row.
-- `GET /api/shared-projects/places` lists the rows of the person's active memberships; `PUT /api/shared-projects/:projectId/place` with `{ area?, parentProjectId? }` writes them after the membership was read. An area that is no option, a parent that is trashed, foreign or itself below the shared project is refused. The pin and its order stay the member values they are.
-- The option of an area that is removed clears it in the rows, as in the projects. The row goes with the membership.
+- The move of sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca writes the owner's rows instead of parking: one for every moved project with its areas, an empty list included, and the parent in the root's. The return gives them back and deletes the rows; a project without a row gets the areas of the nearest one above it that has one, as the client showed it.
+- `GET /api/shared-projects/places` lists the rows of the person's active memberships; `PUT /api/shared-projects/:projectId/place` with `{ areas?, parentProjectId? }` writes them after the membership was read. An area that is no option, a parent for a project that is not the root, and a parent that is trashed, foreign or itself below the shared project is refused. The pin and its order stay the member values they are.
+- The option of an area that is removed is taken out of the rows, as out of the projects. The rows go with the membership, and a row with its project.
 
 ### 2. Personal links
 
-- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only.
+- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`. A health record that is shown to everybody at this project (`shown_project_ids` of its row in `project_transfer_copies`, sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) is left out there, and only there: the project lists it for everybody.
 - A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
 - `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
-- `mail_thread_space_links` is folded into `personal_space_links`: the table goes, the routes `PUT` and `DELETE /api/mail/threads/:threadId/space-project` and their readers use the rows, and a thread may have several projects as in the personal tenant. Mail stays with the owner of the project (`ownerOnly`).
+- A link between a mail thread and a shared project is no personal link: sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 makes the thread the project's, for every member. The answers of this section leave threads and mail out, and `PUT` or `DELETE` of `Threads.project` with a target in a space is refused with `409 item_link_elsewhere`; the thread's own route is the way.
 
-### 3. Documents
+### 3. Copies
 
-`docs/architecture/tenancy-and-security.md` (the two tables, the routes), `docs/architecture/domain-mail-and-inbox.md` (*Links to a space project*).
+People, companies, files used elsewhere too and health records exist twice while a project is shared: the owner's original and the copy in the project (`project_transfer_copies`). `GET /api/shared-projects/copies` answers the pairs of the person's own personal tenant, for active memberships and originals that are not in the trash: `{ "copies": [{ "spaceId", "kind": "person | company | file | healthRecord", "originalId", "copyId" }] }` (contract, section 4). A client leaves the copy out where it shows the original, and finds what hangs on the copy from the original. An invited person gets an empty list, and the former owner keeps theirs after a handover while they are a member.
+
+### 4. Documents
+
+`docs/architecture/tenancy-and-security.md` (the two tables, the routes).
 
 ## Touches
 
-- backend/packages/data/src/db/migrations/0001_baseline.sql (`shared_project_places`, `mail_thread_space_links`)
+- backend/packages/data/src/db/migrations/0001_baseline.sql (`shared_project_places`)
 - backend/packages/data/src/projects/sharedProjectPlacesStore.ts (new), backend/packages/data/src/projectTransfer/{personalSpaceLinksStore,returnMove,parts/items}.ts
 - backend/packages/data/src/chokePoint/{relationOps,relationExpansion,relatedOps}.ts, backend/packages/data/src/journal/journalEventLinks.ts
-- backend/packages/data/src/mail/{mailThreadSpaceLinksStore,mailThreadSpaceProjectRoutes,mailThreadSpaceCopyRoutes}.ts
 - backend/packages/data/src/tenancy/spaceExportTables.ts, backend/services/alldots-api/src/ (`sharedProjectsHandler.ts`, `routeMatrix/`, `__tests__/`)
-- docs/architecture/{tenancy-and-security,domain-mail-and-inbox}.md
+- docs/architecture/tenancy-and-security.md
 
 ## Scope
 
@@ -67,16 +70,17 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 ## Acceptance criteria
 
-- After a share the owner's place row names the area and the parent the project had, and after the return the project has the values the row had then.
-- An invited person sets an area and a parent of their own; neither the owner nor the space's rows show it.
-- The owner lists the diary entries, threads and health records of a shared project and of its subprojects, with the counts from before the sharing; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
+- After a share of a project with two areas and a parent, and with one subproject in another area and one in none, the owner's rows say exactly that; after the return each project has the values its row had then, and a subproject made meanwhile has those of the project above it.
+- `GET /api/shared-projects/copies` lists a person, a company and a file used elsewhere for the owner, none for an invited person or a stranger, none whose original is in the trash, and nothing after the return.
+- A parent for a subproject of the shared project is refused.
+- An invited person sets areas and a parent of their own; neither the owner nor the space's rows show it.
+- The owner lists the diary entries of a shared project and of its subprojects, and a health record linked to a task only, with the counts from before the sharing, and no mail; an invited person gets an empty list, then adds a diary entry of their own and sees only that.
 - A new link of a diary entry to a shared project is an edge after the return.
 - A person who is no member can neither link nor learn whether the project exists.
-- A thread linked before this change's routes and one linked by the move behave the same: listed at the project, found from the thread, gone for a former owner.
 
 ## Execution
 
-- Model: `claude-opus-5-6`.
+- Model: `claude-sonnet-5-6`.
 - The program integrates on the branch `feature/shared-spaces`. Work in a worktree created from
   `origin/feature/shared-spaces`; the pull request targets `feature/shared-spaces`, never `develop`.
 - Load `implement-issue` first, then the topic skills the Task touches.

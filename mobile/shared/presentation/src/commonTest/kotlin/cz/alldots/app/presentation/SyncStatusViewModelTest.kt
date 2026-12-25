@@ -7,6 +7,7 @@ import cz.alldots.app.domain.NoOfflineStatus
 import cz.alldots.app.domain.OfflineStatus
 import cz.alldots.app.domain.OfflineStatusSource
 import cz.alldots.app.domain.RefusedChange
+import cz.alldots.app.domain.RefusedValue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
@@ -150,6 +151,30 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         )
         vm.close()
     }
+
+    @Test fun `a refused change of a space shows what it wanted and what another member has there`() =
+        runTest(dispatcher) {
+            val values = listOf(
+                Triple("Name", "Mine", "Eva's"),
+                Triple("Date", "2026-12-24 09:00", "2026-12-25 10:00"),
+                Triple("Status", "Done", "In progress"),
+                Triple("Project", "Garden", ""),
+                Triple("Repeat", null, null),
+            )
+            source.status.value = OfflineStatus(
+                offline = false,
+                waiting = 0,
+                failed = 1,
+                refused = listOf(REFUSED.copy(values = values.map { RefusedValue(it.first, it.second, it.third) })),
+            )
+            val vm = SyncStatusViewModel(source)
+            runCurrent()
+            assertEquals(
+                values.map { RefusedValueRow(it.first, it.second, it.third) },
+                vm.state.value.refused.single().values,
+            )
+            vm.close()
+        }
 
     @Test fun `retrying or discarding a refused change hands its id over and the state follows`() =
         runTest(dispatcher) {

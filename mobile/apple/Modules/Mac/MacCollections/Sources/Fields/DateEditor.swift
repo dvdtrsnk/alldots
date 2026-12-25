@@ -10,11 +10,14 @@ struct DateEditor: View {
     // MARK: - Dependencies
     /// The picked day, `YYYY-MM-DD` or longer.
     let selected: String?
-    /// Hands over the picked day, nil for none.
-    let pick: (String?) -> Void
+    /// Hands over the picked day and the one it replaces, nil for none: a typed day replaces the one the typing began
+    /// over, any other the one the month shows.
+    let pick: (_ day: String?, _ shown: String?) -> Void
 
     // MARK: - State
     @State private var draft = ""
+    /// The day `draft` began as.
+    @State private var original: String?
     @State private var month = Date()
     @FocusState private var isFocused: Bool
     private let format = FieldFormat()
@@ -32,11 +35,11 @@ struct DateEditor: View {
             grid
             Divider()
             HStack(spacing: 2) {
-                Button { pick(format.iso(from: Date())) } label: { Text("date.today", bundle: .module) }
+                Button { pick(format.iso(from: Date()), selected) } label: { Text("date.today", bundle: .module) }
                     .accessibilityIdentifier(MacCollectionsIdentifiers.editorToday)
                 Spacer()
                 if selected != nil {
-                    Button { pick(nil) } label: { Text("field.clear", bundle: .module) }
+                    Button { pick(nil, selected) } label: { Text("field.clear", bundle: .module) }
                         .accessibilityIdentifier(MacCollectionsIdentifiers.editorClear)
                 }
             }
@@ -44,6 +47,7 @@ struct DateEditor: View {
         }
         .padding(12)
         .onAppear {
+            original = selected
             draft = selected.map(format.dayDraft) ?? ""
             month = selected.flatMap(format.date(fromISO:)) ?? Date()
         }
@@ -88,7 +92,7 @@ private extension DateEditor {
             isSelected: selected.map { $0.prefix(10) == iso } ?? false,
             isToday: format.isToday(iso),
             isInMonth: days.contains(day)
-        ) { pick(iso) }
+        ) { pick(iso, selected) }
             .accessibilityLabel(Text(verbatim: format.fullDay(iso)))
             .accessibilityIdentifier(MacCollectionsIdentifiers.editorDayPrefix + iso)
     }
@@ -106,9 +110,9 @@ private extension DateEditor {
 
     func submit() {
         if draft.trimmingCharacters(in: .whitespaces).isEmpty {
-            pick(nil)
+            pick(nil, original)
         } else if let iso = FieldDraft.day(draft) {
-            pick(iso)
+            pick(iso, original)
         }
     }
 }

@@ -162,8 +162,13 @@ class FakeNotePages : NotePageRepository {
             put("p1", "${markdown["p1"]}\n\n$links")
         }
 
-    override suspend fun rename(pageItemId: String, title: String): RepositoryResult<Unit> =
-        answer("rename $pageItemId $title") { }
+    /** The title each rename was said to be made over. */
+    val renamedOver = mutableListOf<String?>()
+
+    override suspend fun rename(pageItemId: String, title: String, over: String?): RepositoryResult<Unit> {
+        renamedOver += over
+        return answer("rename $pageItemId $title") { }
+    }
 
     private fun blocks(itemId: String) = NoteDocument.read(markdown[itemId].orEmpty()) { "x" }
 

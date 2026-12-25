@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
+import { vi } from "vitest";
 import { withTransaction } from "../db/pool.js";
-import { backendPid } from "./lockWaits.js";
+import { backendPid, countBackendsWaitingForLock } from "./lockWaits.js";
 
 /** A transaction that ran its write and stays open, with its locks held, until `release()`. */
 export interface HeldTransaction {
@@ -43,6 +44,37 @@ export async function holdTransaction(
     }),
   ]);
   return { pid, release, done };
+}
+
+/**
+ * Starts `writes` while another transaction holds the row of `itemId`, lets go once every one of them waits for a lock,
+ * and answers how each settled: none of them can have ended before the others began.
+ */
+export async function raceForItem(
+  runInTenant: <T>(fn: () => Promise<T>) => Promise<T>,
+  pool: Pool,
+  admin: Pool,
+  itemId: string,
+  writes: readonly (() => Promise<unknown>)[],
+): Promise<PromiseSettledResult<unknown>[]> {
+  const held = await holdTransaction(runInTenant, pool, (client) =>
+    client.query("SELECT id FROM items WHERE id = $1 FOR NO KEY UPDATE", [itemId]),
+  );
+  const settled = Promise.allSettled(writes.map((write) => write()));
+  try {
+    await vi.waitFor(
+      async () => {
+        const waiting = await countBackendsWaitingForLock(admin);
+        if (waiting !== writes.length) throw new Error(`${waiting} of ${writes.length} writes wait for a lock`);
+      },
+      { timeout: 20_000, interval: 25 },
+    );
+  } finally {
+    held.release();
+    await held.done;
+    await settled;
+  }
+  return settled;
 }
 
 /** What a settled write turned out to be: the error it threw, or `"committed"`. */
