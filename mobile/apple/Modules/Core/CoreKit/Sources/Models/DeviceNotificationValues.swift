@@ -95,6 +95,12 @@ public enum NotificationTarget: Equatable, Sendable {
     case invitations
     /// The spaces page of the profile: an invitation to a space or another change of one.
     case spaces
+    /// The invitations to projects that wait for an answer.
+    case projectInvitations
+    /// A shared project; `spaceId` is where its content lives.
+    case project(id: String, spaceId: String)
+    /// The list of projects.
+    case projects
     /// A request of Semp that waits for approval: a personal one, or with a `spaceId` one of that space.
     case approval(id: String, spaceId: String? = nil)
 }

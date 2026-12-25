@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T12:10:07.592Z"
-updatedAt: "2026-12-25T14:02:49.611Z"
+updatedAt: "2026-12-25T17:09:15.122Z"
 closedAt: null
 source: null
-approval: {"specSha256":"b9e62c7aa40454850fcc113e8a450ac46994b0620128d65b34ee93693cdf3c86","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:02:49.611Z"}
+approval: {"specSha256":"c9904786ff55a8d2a52df9956fdb4891a9a1f71d5c59cacc7a978a0557861371","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T17:09:15.122Z"}
 resolution: null
 ---
 **Blocked by:** sp-80e30530-0b02-4807-9faf-954a102c7921, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
@@ -34,7 +34,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 
 ### 2. Back
 
-In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space becomes `deleting`:
+In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space becomes `deleting`. This removes the refusal of a return for a space that holds kept mail (`project_not_shareable`), which sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 adds (section 4) and which stands until this issue, and its test becomes one of the return:
 
 | The space's thread | Becomes |
 |---|---|
