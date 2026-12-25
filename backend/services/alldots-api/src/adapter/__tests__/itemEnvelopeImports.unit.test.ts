@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // transaction, import them.
 
 const SOURCE_DIRECTORY = fileURLToPath(new URL("../../", import.meta.url));
-const UNPROJECTING = ["toItemEnvelope", "toItemEnvelopes", "toItemEnvelopeWithBlobs"];
+const UNPROJECTING = ["toItemEnvelope", "toItemEnvelopes", "toItemEnvelopesOn", "toItemEnvelopeWithBlobs"];
 const ENVELOPE_STATEMENT = /\b(?:import|export)\s+([^;]*?)\s+from\s+"[^"]*\/itemEnvelope\.js"/g;
 
 /** Whether `source` imports or re-exports a function that does not project, by name or as a whole module. */
@@ -50,6 +50,7 @@ describe("who serializes an item without projecting it", () => {
       ["probeHandler.ts"],
     ],
     ['export * from "./adapter/itemEnvelope.js";', ["probeHandler.ts"]],
+    ['import { toItemEnvelopesOn } from "./adapter/itemEnvelope.js";', ["probeHandler.ts"]],
     ['import type { ItemEnvelope } from "./adapter/itemEnvelope.js";', []],
   ])("tells a listener that writes %j", (source, expected) => {
     expect(offenders([{ path: "probeHandler.ts", source }])).toEqual(expected);
