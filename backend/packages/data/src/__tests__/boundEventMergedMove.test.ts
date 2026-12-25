@@ -850,7 +850,7 @@ describe("the deletion of a merged source whose member has the event elsewhere",
     if (listed === "after") {
       expect(await activeBindings(world, eventId)).toEqual([
         "owner work observer private",
-        "a spare sourceOfTruth private",
+        "a spare sourceOfTruth merged private",
       ]);
       return;
     }
