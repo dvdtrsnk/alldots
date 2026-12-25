@@ -97,8 +97,8 @@ export async function getEventSource(
 }
 
 /**
- * The binding a member answers a space Event through: their oldest active one that is not a `sourceOfTruth`, an
- * `attendee` one first; `null` when they hold none. Whether its account may answer is the provider copy's to say.
+ * The binding a member answers a space Event through: their oldest active `attendee` one, else their `mirror`; `null`
+ * when they hold neither. Whether its account may answer is the provider copy's to say.
  */
 export async function getActiveAnsweringBinding(
   client: Pool | PoolClient,
@@ -108,8 +108,8 @@ export async function getActiveAnsweringBinding(
 ): Promise<SpaceEventBinding | null> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
-      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role <> 'sourceOfTruth'
-      ORDER BY (role <> 'attendee'), (role <> 'mirror'), created_at, id
+      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role IN ('attendee', 'mirror')
+      ORDER BY (role <> 'attendee'), created_at, id
       LIMIT 1`,
     [spaceId, eventId, userId],
   );

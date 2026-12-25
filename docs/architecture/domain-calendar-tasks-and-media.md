@@ -544,9 +544,11 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     for a read-only calendar, else `guestsInvited` with a guest besides the account. The move and the sync of the source
     are its writers; a sync that finds the first guest, or the last one gone, changes the lock in the transaction that
     applies the change. The lock outlives its source and ends with the sharing only.
+    A locked Event takes a provider change from its source, from a `writable` `observer` that may change it, and from
+    any other copy of the meeting only with a later `SEQUENCE` than the facts hold (`sequence`, the highest one applied).
   - **A locked Event** (`boundEventWriteGuard.ts`). Name, date, times, zone, place, description, link, repetition,
     calendar, trash, restore and guests may be changed only by a member with an active binding of their own that is the
-    `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers` only when the copy lies in
+    `sourceOfTruth`, or a `writable` `observer` with the Event's UID (for `organizedByOthers`, either one only when its copy lies in
     the organizer's own calendar); everybody else gets `403 calendar_event_locked` with `details.reason` the lock. The
     switch opens a locked Event to nobody. A qualifying observer's change makes its binding the `sourceOfTruth` in the
     same transaction, and the former source becomes an `observer`; while a push waits the write is `409 conflict`. A

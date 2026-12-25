@@ -1,5 +1,5 @@
 // Queues the sending of a member's own `response` on a space Event (`boundEventReplyJob.ts`), in the transaction of
-// the member's write. Only a member who holds an active binding of the Event's series other than its `sourceOfTruth`
+// the member's write. Only a member who holds an active `attendee` or `mirror` binding of the Event's series
 // has their answer sent, and the job sends it only when the copy's account attends the meeting; a system writer's write
 // of a member's value is stored only.
 import { currentTenantScope } from "@alldots/shared";

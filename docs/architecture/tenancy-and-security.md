@@ -121,7 +121,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's
   membership of a space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes
   the space's memberships.
-- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`) keyed
+- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`, `sequence`) keyed
   by the series master or single Event and deleted with it: why the calendar decides about the Event, and the organizer
   and attendees as the calendar last gave them. Its writers are the move of a project and the sync of the Event's source
   (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
