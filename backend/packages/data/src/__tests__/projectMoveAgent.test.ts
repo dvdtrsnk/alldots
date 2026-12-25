@@ -9,6 +9,8 @@ import { NotFoundError } from "../errors.js";
 import { generatePermissionManifest } from "../manifest/permissionManifest.js";
 import { createCreateHeartbeatRouteHandler } from "../scheduler/createHeartbeatRoute.js";
 import { setProjectMcpGrantForAgentPage } from "../mcp/mcpAgentPageGrants.js";
+import { resolveGrantedMcpTool } from "../mcp/mcpToolInvocation.js";
+import { upsertMcpToolRegistration } from "../mcp/mcpToolRegistrationsStore.js";
 import { insertSpaceHandoff } from "../semp/sempSpaceHandoffsStore.js";
 import {
   decideGuidanceProposal,
@@ -127,6 +129,10 @@ async function addHistory(projectId: string, heartbeatId: string) {
     createAgentRun(client, { projectItemId: projectId, heartbeatId, triggeredBy: "heartbeat", task: "report" }),
   );
   await asOwner(pool, owner, (client) => finishAgentRun(client, run.id, "done", "Done"));
+  await adminPool.query(
+    `INSERT INTO agent_run_events (tenant_id, agent_run_id, kind, payload) VALUES ($1, $2, 'message', '{}')`,
+    [owner.tenantId, run.id],
+  );
   const approvalId = randomUUID();
   await adminPool.query(
     `INSERT INTO approval_requests (id, tenant_id, agent_run_id, tool_name, risk_class, payload, resource_snapshot)
@@ -239,7 +245,9 @@ describe("a project with an agent that is shared", () => {
       [projectId],
     );
     expect(runs).toEqual([{ id: history.runId }]);
-    expect(await inSpace(shared, async (client) => (await client.query("SELECT id FROM agent_runs")).rows)).toEqual([]);
+    for (const table of ["agent_runs", "agent_run_events", "approval_requests"]) {
+      expect(await inSpace(shared, async (client) => (await client.query(`SELECT 1 FROM ${table}`)).rows)).toEqual([]);
+    }
   });
 
   it("closes the open approval and keeps the tool from the space", async () => {
@@ -251,6 +259,7 @@ describe("a project with an agent that is shared", () => {
     expect(approvals).toEqual([{ status: "rejected" }]);
     expect(await grantsOf(owner.tenantId, projectId)).toEqual([]);
     expect(await grantsOf(shared.spaceId, projectId)).toEqual([]);
+    expect(await inSpace(shared, (client) => resolveGrantedMcpTool(client, projectId, setup.toolId))).toBeNull();
   });
 
   it("points an unread notification to the space and resolves what was waiting", async () => {
@@ -506,6 +515,19 @@ describe("a write of the project's agent that waits for the move", () => {
       });
     });
     expect((await guidanceOf(transfer.spaceTenantId, id))[0]?.markdown).toContain("Later");
+    await inSpace({ spaceId: transfer.spaceTenantId, editor: owner }, async (client) => {
+      const tool = await upsertMcpToolRegistration(client, {
+        mcpServerItemId: randomUUID(),
+        toolName: "forecast",
+        toolSchema: { type: "object" },
+      });
+      await setProjectMcpGrantForAgentPage(client, {
+        projectItemId: id,
+        mcpToolRegistrationId: tool.id,
+        granted: true,
+      });
+    });
+    expect(await grantsOf(transfer.spaceTenantId, id)).toHaveLength(1);
   });
 });
 
@@ -632,22 +654,36 @@ describe("a heartbeat created through the route while the move runs", () => {
 });
 
 describe("a write in the space that waits for the move back", () => {
-  it("is refused, and the owner can write once the project is back", async () => {
-    const { id } = await newAgentProject();
-    const shared = await share(id);
-    const transfer = await endShare(pool, owner, id);
-    const move = await pausedMove(transfer.id);
-    const late = outcomeOf(
-      inSpace(shared, async (client) => {
-        const current = await loadGuidanceSections(client, id);
+  const writes: [string, (client: PoolClient, projectId: string, setup: AgentSetup) => Promise<unknown>][] = [
+    [
+      "instructions",
+      async (client, projectId) => {
+        const current = await loadGuidanceSections(client, projectId);
         return saveGuidanceSections(client, {
           actorUserId: editor.userId,
-          projectItemId: id,
+          projectItemId: projectId,
           sections: sections(THEIRS),
           expectedUpdatedAt: current.updatedAt,
         });
-      }),
-    );
+      },
+    ],
+    [
+      "a grant",
+      (client, projectId, setup) =>
+        setProjectMcpGrantForAgentPage(client, {
+          projectItemId: projectId,
+          mcpToolRegistrationId: setup.toolId,
+          granted: true,
+        }),
+    ],
+  ];
+
+  it.each(writes)("is refused, and the owner can write once the project is back: %s", async (_name, write) => {
+    const { id, setup } = await newAgentProject();
+    const shared = await share(id);
+    const transfer = await endShare(pool, owner, id);
+    const move = await pausedMove(transfer.id);
+    const late = outcomeOf(inSpace(shared, (client) => write(client, id, setup)));
     try {
       await waitForBackendBlockedBy(adminPool, move.pid);
     } finally {
@@ -664,10 +700,16 @@ describe("a write in the space that waits for the move back", () => {
         sections: sections("Later"),
         expectedUpdatedAt: current.updatedAt,
       });
+      await setProjectMcpGrantForAgentPage(client, {
+        projectItemId: id,
+        mcpToolRegistrationId: setup.toolId,
+        granted: true,
+      });
     });
     expect((await guidanceOf(owner.tenantId, id))[0]).toEqual({
       markdown: expect.stringContaining("Later"),
       proposed_markdown: null,
     });
+    expect(await grantsOf(owner.tenantId, id)).toHaveLength(1);
   });
 });
