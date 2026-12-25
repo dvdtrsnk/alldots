@@ -2,8 +2,14 @@
 // where both ends are the owner's own and the relation has room. Edges are inserted last, since the cardinality trigger
 // locks each relation of the owner until the commit.
 import type { PoolClient } from "pg";
+import { deleteMailThreadSpaceLinksOfSpace } from "../mail/mailThreadSpaceLinksStore.js";
 import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
 import { insertEdges } from "./parts/edges.js";
+import {
+  deletePersonalSpaceLink,
+  lockPersonalSpaceLinks,
+  setPersonalSpaceLinkEnds,
+} from "./personalSpaceLinksStore.js";
 import type { Unrestored } from "./restoreParked.js";
 import type { ReturnedEdge } from "./returnTake.js";
 import { DATABASE_KEY_SQL, type SystemSchema } from "./systemSchema.js";
@@ -24,22 +30,7 @@ export async function readPointerEdges(
   ids: ReadonlyMap<string, string>,
   unrestored: Unrestored,
 ): Promise<PointerEdge[]> {
-  const { rows } = await client.query<{
-    id: string;
-    database_key: string;
-    relation_key: string;
-    item_a_tenant_id: string;
-    item_a: string;
-    item_b_tenant_id: string;
-    item_b: string;
-    metadata: string;
-  }>(
-    `SELECT id, database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b, metadata::text AS metadata
-       FROM personal_space_links
-      WHERE tenant_id = app_tenant_default() AND (item_a_tenant_id = $1 OR item_b_tenant_id = $1)
-      ORDER BY id FOR UPDATE`,
-    [spaceTenantId],
-  );
+  const rows = await lockPersonalSpaceLinks(client, spaceTenantId);
   const pointers: PointerEdge[] = [];
   for (const row of rows) {
     const aTenant = row.item_a_tenant_id === spaceTenantId ? personalTenantId : row.item_a_tenant_id;
@@ -48,24 +39,28 @@ export async function readPointerEdges(
     const itemB = ids.get(row.item_b) ?? row.item_b;
     if (aTenant !== personalTenantId || bTenant !== personalTenantId) {
       // The other end is in another space: the pointer stays.
-      await client.query(
-        `UPDATE personal_space_links SET item_a_tenant_id = $2, item_a = $3, item_b_tenant_id = $4, item_b = $5
-          WHERE tenant_id = app_tenant_default() AND id = $1`,
-        [row.id, aTenant, itemA, bTenant, itemB],
-      );
+      await setPersonalSpaceLinkEnds(client, {
+        id: row.id,
+        item_a_tenant_id: aTenant,
+        item_a: itemA,
+        item_b_tenant_id: bTenant,
+        item_b: itemB,
+      });
       continue;
     }
     const definition = await findDefinition(client, row.database_key, row.relation_key);
     if (definition === null || !(await bothExist(client, itemA, itemB))) {
-      await deletePointer(client, row.id);
+      await deletePersonalSpaceLink(client, row.id);
       unrestored.add("pointers");
       continue;
     }
-    await client.query(
-      `UPDATE personal_space_links SET item_a_tenant_id = $2, item_a = $3, item_b_tenant_id = $2, item_b = $4
-        WHERE tenant_id = app_tenant_default() AND id = $1`,
-      [row.id, personalTenantId, itemA, itemB],
-    );
+    await setPersonalSpaceLinkEnds(client, {
+      id: row.id,
+      item_a_tenant_id: personalTenantId,
+      item_a: itemA,
+      item_b_tenant_id: personalTenantId,
+      item_b: itemB,
+    });
     pointers.push({ pointerId: row.id, id: row.id, definitionId: definition, itemA, itemB, metadata: row.metadata });
   }
   return pointers;
@@ -89,10 +84,6 @@ async function bothExist(client: PoolClient, itemA: string, itemB: string): Prom
     [[itemA, itemB]],
   );
   return rows.length === new Set([itemA, itemB]).size;
-}
-
-async function deletePointer(client: PoolClient, id: string): Promise<void> {
-  await client.query("DELETE FROM personal_space_links WHERE tenant_id = app_tenant_default() AND id = $1", [id]);
 }
 
 type Inserted = "inserted" | "present" | "refused";
@@ -139,7 +130,7 @@ export async function insertReturnedEdges(
   }
   for (const pointer of edges.pointers) {
     if ((await insertEdgeWithRoom(client, pointer)) === "refused") unrestored.add("pointers");
-    else await deletePointer(client, pointer.pointerId);
+    else await deletePersonalSpaceLink(client, pointer.pointerId);
   }
 }
 
@@ -177,8 +168,5 @@ export async function insertThreadProjectEdges(
   for (const edge of edges) {
     if ((await insertEdgeWithRoom(client, edge)) === "refused") unrestored.add("mail_thread_space_links");
   }
-  await client.query(
-    "DELETE FROM mail_thread_space_links WHERE tenant_id = app_tenant_default() AND space_tenant_id = $1",
-    [spaceTenantId],
-  );
+  await deleteMailThreadSpaceLinksOfSpace(client, spaceTenantId);
 }
