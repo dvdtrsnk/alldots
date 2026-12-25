@@ -38,7 +38,7 @@ import {
 } from "@alldots/data";
 import { authenticateRequest } from "../authHandler.js";
 import { authenticateSpaceSession } from "./requestScope.js";
-import { toItemEnvelopeWithBlobs } from "./itemEnvelope.js";
+import { toShownItemEnvelope } from "./shownItems.js";
 import { toRelationEnvelope } from "./relationEnvelope.js";
 
 /** The header of an answer another tenant than the asked one gave: the space's id, or `personal`. */
@@ -548,7 +548,7 @@ async function writePersonal(
   values: Record<string, unknown>,
 ): Promise<unknown> {
   return inPlace(user, place, async () =>
-    toItemEnvelopeWithBlobs(pool, await writeOwnPersonalValues(pool, itemId, values, user.userId)),
+    toShownItemEnvelope(pool, await writeOwnPersonalValues(pool, itemId, values, user.userId)),
   );
 }
 
@@ -562,7 +562,7 @@ async function answerMovedCreate(pool: Pool, request: FollowedRequest, moved: Mo
       const items = await getItemsByIdsIncludingDeleted(client, [moved.itemId]);
       return (await projectPersonalValues(client, items))[0];
     });
-    return item ? toItemEnvelopeWithBlobs(pool, item) : null;
+    return item ? toShownItemEnvelope(pool, item) : null;
   });
   if (body === null) throw moved;
   request.res.setHeader(SPACE_HEADER, place.member ? place.tenantId : "personal");
