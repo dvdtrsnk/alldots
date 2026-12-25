@@ -94,6 +94,7 @@ import {
   type InvalidationEvent,
   type MailTransportFactory,
   installQueueSchema,
+  startProjectShare,
 } from "@alldots/data";
 import {
   createRuntimeRolePool,
@@ -215,8 +216,11 @@ interface SystemTaskCase {
 
 interface GlobalSystemTaskCase {
   tenancy: "system";
+  /** Of the tenants the test compares: A, B and tenant zero. */
   touchesTenantTables: false;
   seed(): Promise<Check>;
+  /** What the job carries; `{}` unless given. Called after `seed`. */
+  payload?(): Payload;
 }
 
 type TaskCase = TenantTaskCase | SystemTaskCase | GlobalSystemTaskCase;
@@ -453,9 +457,9 @@ async function runJobIn(tenant: Tenant, name: string, payload: Payload): Promise
   return jobKey;
 }
 
-async function runSystemJob(name: string): Promise<string> {
+async function runSystemJob(name: string, payload: Payload = {}): Promise<string> {
   const jobKey = randomUUID();
-  await runAsSystem("test:enqueue-system-job", () => enqueueJob(pool, name, {}, { jobKey }));
+  await runAsSystem("test:enqueue-system-job", () => enqueueJob(pool, name, payload, { jobKey }));
   await runOnce({ pgPool: pool, taskList });
   return jobKey;
 }
@@ -1127,6 +1131,16 @@ const triageGateway: AiGatewayClientPort = {
 };
 
 let journalDaysSeeded = 0;
+
+let startedShare: Awaited<ReturnType<typeof startProjectShare>> | undefined;
+
+async function startShareOf(tenant: Tenant) {
+  const databaseId = await moduleDatabaseId(tenant, "projects");
+  const project = await inTenant(tenant, () => chokePoint.createItem({ databaseId, properties: { name: "Garden" } }));
+  return runAsSystem("test:start-project-share", () =>
+    startProjectShare(pool, { userId: tenant.userId, projectId: project.id }),
+  );
+}
 
 const cases: Record<string, TaskCase> = {
   [CORE_TASK_NAMES.SEMP_THREAD_TITLE]: {
@@ -2545,6 +2559,52 @@ const cases: Record<string, TaskCase> = {
       };
     },
   },
+  // The run writes in the space the share made and reads the project of A; A itself stays as it was.
+  [CORE_TASK_NAMES.PROJECT_TRANSFER]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      startedShare = await startShareOf(tenantA);
+      await discardQueuedJobs();
+      const { id, spaceTenantId } = startedShare;
+      return async () => {
+        // No move is registered, so the share ends once its space is complete.
+        const { rows } = await adminPool.query(
+          `SELECT t.state, t.error_code, s.status, p.name, p.locale
+             FROM project_transfers t JOIN tenants s ON s.id = t.space_tenant_id
+             JOIN space_profiles p ON p.tenant_id = s.id WHERE t.id = $1 AND s.id = $2`,
+          [id, spaceTenantId],
+        );
+        expect(rows).toEqual([
+          {
+            state: "failed",
+            error_code: "move_missing",
+            status: "deleting",
+            name: "Garden",
+            locale: expect.any(String),
+          },
+        ]);
+      };
+    },
+    payload: () => ({ transferId: startedShare?.id }),
+  },
+  [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: {
+    tenancy: "system",
+    touchesTenantTables: false,
+    async seed() {
+      const shares = [await startShareOf(tenantA), await startShareOf(tenantB)];
+      // Without their jobs only the sweep brings the transfers on; the worker then runs what it queued.
+      await discardQueuedJobs();
+      return async () => {
+        const { rows } = await adminPool.query(
+          "SELECT state, error_code FROM project_transfers WHERE id = ANY($1::uuid[])",
+          [shares.map((share) => share.id)],
+        );
+        const ended = { state: "failed", error_code: "move_missing" };
+        expect(rows).toEqual([ended, ended]);
+      };
+    },
+  },
   [CORE_TASK_NAMES.EXTERNAL_SIGN_IN_STATES_SWEEP]: {
     tenancy: "system",
     touchesTenantTables: false,
@@ -3779,14 +3839,14 @@ describe("background task isolation across two tenants: api runtime", () => {
     );
 
     it.each(casesWhere((c): c is GlobalSystemTaskCase => c.tenancy === "system" && !c.touchesTenantTables))(
-      "%s: a run touching no tenant table leaves A, B and tenant zero unchanged",
+      "%s: a run touching no table of A, B and tenant zero leaves them unchanged",
       async (name, c) => {
         await discardQueuedJobs();
         const check = await c.seed();
         const tenants = [tenantA, tenantB, tenantZero];
         const before = await Promise.all(tenants.map((tenant) => fingerprint(tenant)));
 
-        expect(await jobOutcome(await runSystemJob(name))).toEqual(COMPLETED);
+        expect(await jobOutcome(await runSystemJob(name, c.payload?.()))).toEqual(COMPLETED);
 
         await check();
         expect(await Promise.all(tenants.map((tenant) => fingerprint(tenant)))).toEqual(before);

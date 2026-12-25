@@ -40,6 +40,8 @@ const SYSTEM_TASKS = [
   "queueFailedJobsPrune",
   "tenantExportExpirySweep",
   "tenantPurge",
+  "projectTransfer",
+  "projectTransferSweep",
   "blobsUnreferencedSweep",
   "peopleLastContactSweep",
   "pageOrphanSweep",

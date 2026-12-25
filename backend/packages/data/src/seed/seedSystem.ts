@@ -1,9 +1,10 @@
 import { createRelationPropertyWithClient } from "../chokePoint/relationPropertyWrites.js";
 import type { Pool, PoolClient } from "pg";
 import { ModuleRegistry } from "@alldots/module-registry";
+import type { SupportedLocale } from "../auth/locales.js";
 import { getTenantKind } from "../auth/usersStore.js";
 import { requireAffectedRows, withTransaction } from "../db/pool.js";
-import { getSpaceProfile } from "../tenancy/spaceProfilesStore.js";
+import { getSpaceProfile, insertSpaceProfileIfAbsent } from "../tenancy/spaceProfilesStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
@@ -98,6 +99,10 @@ async function lockTenantSeedInTransaction(client: PoolClient, caller: string): 
 export interface SeedSystemOptions {
   /** The System settings time zone of a space; a personal tenant always starts with `DEFAULT_TIMEZONE`. */
   spaceTimezone?: string;
+  /** Written with the seed when the space has no profile, so the space has its profile exactly when it is seeded. */
+  spaceProfile?: { name: string; locale: SupportedLocale };
+  /** Runs first in the seed's transaction, before it takes a lock; a throw writes nothing. */
+  beforeSeed?: (client: PoolClient) => Promise<void>;
 }
 
 /**
@@ -157,6 +162,7 @@ async function seedSystemInTransaction(
   moduleRegistry: ModuleRegistry,
   options: SeedSystemOptions,
 ): Promise<"created" | "already-seeded"> {
+  await options.beforeSeed?.(client);
   // Before the guard, so a concurrent seed waits here and then sees this one's rows.
   await lockTenantSeedInTransaction(client, "seedSystem");
   const existingSettings = await client.query(`SELECT id FROM databases WHERE owner_module_id = $1 AND system`, [
@@ -370,6 +376,7 @@ async function seedSpaceInTransaction(
   moduleRegistry: ModuleRegistry,
   options: SeedSystemOptions,
 ): Promise<void> {
+  if (options.spaceProfile) await insertSpaceProfileIfAbsent(client, options.spaceProfile);
   // The calendar names come from the profile's locale; a space whose profile was never written is not seeded.
   if ((await getSpaceProfile(client)) === null) {
     throw new Error("seedSystem: the space has no profile; refusing to seed it");

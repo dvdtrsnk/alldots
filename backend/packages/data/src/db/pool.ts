@@ -30,6 +30,8 @@ interface TransactionOwner {
   memberRole: MembershipRole | null;
   /** Search-lane enqueues registered while the body ran, in registration order. */
   searchJobs: PreparedJob[];
+  /** `runAtBodyEndOnce` work, one per key, in registration order. */
+  bodyEndWork: Map<symbol, (client: PoolClient) => Promise<void>>;
   /** `runBeforeCommitOnce` flushes, one per key, in registration order. */
   preCommitFlushes: Map<symbol, (client: PoolClient) => Promise<void>>;
 }
@@ -388,6 +390,19 @@ export function runBeforeCommitOnce(
   if (!owner.preCommitFlushes.has(key)) owner.preCommitFlushes.set(key, flush);
 }
 
+/**
+ * Runs `work` once in the active managed transaction of `client`, when its body has returned and before anything of the
+ * commit; a later registration under the same `key` is ignored. The transaction is still the managed one, so the work
+ * may write like the body, hooks, invalidations and search jobs included. A body that throws runs none of it, a
+ * savepoint rollback does not withdraw it, and work that throws rolls the whole transaction back.
+ */
+export function runAtBodyEndOnce(client: PoolClient, key: symbol, work: (client: PoolClient) => Promise<void>): void {
+  const owner = transactionOwner.getStore();
+  if (!owner?.active || owner.client !== client)
+    throw new Error("Work at the end of a transaction's body requires the active managed transaction of its client");
+  if (!owner.bodyEndWork.has(key)) owner.bodyEndWork.set(key, work);
+}
+
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -508,18 +523,25 @@ async function runTransaction<T>(
     try {
       if (scope) await client.query(SET_TENANT_SQL, [scopeGucValue(scope), true]);
       const memberRole = scope ? await lockScopeMember(client, scope) : null;
-      owner = {
+      const current: TransactionOwner = {
         client,
         active: true,
         keyedCallbacks: new Map(),
         tenantId: scope?.kind === "tenant" ? scope.tenantId : null,
         memberRole,
         searchJobs: [],
+        bodyEndWork: new Map(),
         preCommitFlushes: new Map(),
       };
+      owner = current;
       let result: T;
       try {
-        result = await transactionOwner.run(owner, () => fn(client));
+        result = await transactionOwner.run(owner, async () => {
+          const value = await fn(client);
+          if (current.failure) throw current.failure.error;
+          for (const work of current.bodyEndWork.values()) await work(client);
+          return value;
+        });
         if (owner.failure) throw owner.failure.error;
       } finally {
         // Closes registration before the flush: nothing can register or mark the owner from here on.
@@ -553,6 +575,7 @@ async function runTransaction<T>(
     } finally {
       owner?.keyedCallbacks.clear();
       owner?.searchJobs.splice(0);
+      owner?.bodyEndWork.clear();
       owner?.preCommitFlushes.clear();
     }
   } catch (error) {

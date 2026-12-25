@@ -5,9 +5,11 @@ import { createComputedKeyRegistry } from "../chokePoint/computedKeyRegistry.js"
 import { createViewTypeRegistry } from "../chokePoint/viewTypeRegistry.js";
 import { requireAffectedRows, withTransaction, type Queryable } from "../db/pool.js";
 import { seedDefaultInboxItemTypes } from "../inbox/defaultInboxTypes.js";
+import { isProjectSpace } from "../projectTransfer/transferStore.js";
 import { seedSystem, type SeedSystemOptions } from "../seed/seedSystem.js";
 import { logger } from "./logger.js";
 import { publishSpaceActivated } from "./membershipSignal.js";
+import { getSpaceProfile } from "./spaceProfilesStore.js";
 
 /**
  * Throws unless RLS applies to the connection's role: provisioning reads "already seeded?", which a
@@ -24,11 +26,18 @@ export async function assertRowSecurityActive(queryable: Queryable): Promise<voi
   }
 }
 
+/** `left-to-transfer`: a project space without a profile, which only its transfer can complete. */
+export type ProvisionOutcome = "created" | "already-provisioned" | "left-to-transfer";
+
 /**
  * Seeds the tenant's system databases, then moves `provisioning` to `active`; a personal tenant also gets the default
  * Inbox item types, which a space never has. A `suspended` tenant is seeded and stays suspended; `deleting` or
  * unknown rejects. Runs in the tenant's scope on a role RLS applies to. `options.spaceTimezone` is the time zone of a
  * space created now; a space provisioned without it starts in the default one.
+ *
+ * A project space is never activated here: it stays `provisioning` until its project has moved in. One that has no
+ * profile and gets none from `options.spaceProfile` is left as it is, since the name, locale and time zone are read in
+ * its owner's tenant by the transfer.
  *
  * Resolves `"created"` exactly when this call wrote the structural seed, so of two concurrent calls
  * exactly one reports it.
@@ -37,9 +46,12 @@ export async function provisionTenant(
   pool: Pool,
   tenantId: string,
   options: SeedSystemOptions = {},
-): Promise<"created" | "already-provisioned"> {
+): Promise<ProvisionOutcome> {
   return runInTenant(tenantId, async () => {
     await assertRowSecurityActive(pool);
+    if (options.spaceProfile === undefined && (await awaitsProfileOfTransfer(pool, tenantId))) {
+      return "left-to-transfer";
+    }
     const seeded = await seedSystem(pool, createViewTypeRegistry(), createComputedKeyRegistry(), options);
     // After the system seed, whose databases the defaults target. Only defaults the tenant's marker does not
     // list are created, so a repeated provisioning adds none.
@@ -54,6 +66,7 @@ export async function provisionTenant(
       ]);
       const status = rows[0]?.status;
       if (status === "provisioning") {
+        if (await isProjectSpace(client, tenantId)) return;
         const result = await client.query(
           "UPDATE tenants SET status = 'active', status_changed_at = now() WHERE id = $1",
           [tenantId],
@@ -66,6 +79,11 @@ export async function provisionTenant(
     });
     return seeded === "created" ? "created" : "already-provisioned";
   });
+}
+
+async function awaitsProfileOfTransfer(pool: Pool, tenantId: string): Promise<boolean> {
+  if ((await getTenantKind(pool)) !== "space" || (await getSpaceProfile(pool)) !== null) return false;
+  return isProjectSpace(pool, tenantId);
 }
 
 /**
