@@ -15,6 +15,7 @@ struct OverviewScreen: View {
     private let makeSearch: @MainActor () -> any SearchScreenModel
     private let router: any OverviewRouting
     private let title: String?
+    private let top: AnyView?
     @Environment(\.scenePhase)
     private var scenePhase
 
@@ -29,12 +30,14 @@ struct OverviewScreen: View {
         viewModel: @autoclosure @escaping () -> OverviewViewModel,
         makeSearch: @escaping @MainActor () -> any SearchScreenModel,
         router: any OverviewRouting,
-        title: String? = nil
+        title: String? = nil,
+        top: AnyView? = nil
     ) {
         _viewModel = StateObject(wrappedValue: viewModel())
         self.makeSearch = makeSearch
         self.router = router
         self.title = title
+        self.top = top
     }
 
     // MARK: - Body
@@ -122,6 +125,7 @@ private extension OverviewScreen {
 
     func overview(_ content: OverviewContent) -> some View {
         List {
+            top
             ForEach(OverviewRows.sections(content)) { section in
                 Section {
                     ForEach(section.rows) { row in OverviewRowButton(row: row) { viewModel.open($0) } }

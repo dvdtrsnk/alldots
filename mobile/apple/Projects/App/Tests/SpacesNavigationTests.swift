@@ -4,7 +4,7 @@ import XCTest
 @testable import Alldots
 
 /// The spaces page and the settings of a space are pages of the profile sheet's own stack, and a tapped notification
-/// about a space opens the sheet on the spaces page.
+/// about spaces opens the sheet on the spaces page.
 final class SpacesNavigationTests: XCTestCase {
 
     // MARK: - Tests
@@ -32,19 +32,14 @@ final class SpacesNavigationTests: XCTestCase {
     }
 
     @MainActor
-    func testATappedNotificationAboutSpacesOrProjectsOpensTheProfileSheetOnTheSpacesPage() {
-        let targets: [NotificationTarget] = [
-            .spaces, .projectInvitations, .project(id: "p1", spaceId: "s1"), .projects
-        ]
-        for target in targets {
-            let context = NavigationContext()
-            let calendar = SpacesStackSpy()
-            context.register(calendar, for: .calendar)
+    func testATappedNotificationAboutSpacesOpensTheProfileSheetOnTheSpacesPage() {
+        let context = NavigationContext()
+        let calendar = SpacesStackSpy()
+        context.register(calendar, for: .calendar)
 
-            context.open(target, chat: SempChatPresenter())
+        context.open(.spaces, chat: SempChatPresenter())
 
-            XCTAssertEqual(calendar.sheets, [.profile(opening: [.page(.spaces)])], "\(target)")
-        }
+        XCTAssertEqual(calendar.sheets, [.profile(opening: [.page(.spaces)])])
     }
 
     @MainActor

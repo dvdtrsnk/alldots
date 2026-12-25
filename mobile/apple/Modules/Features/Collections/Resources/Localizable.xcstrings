@@ -3244,6 +3244,22 @@
         }
       }
     },
+    "project.share" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share"
+          }
+        },
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sdílet"
+          }
+        }
+      }
+    },
     "project.settings" : {
       "localizations" : {
         "cs" : {

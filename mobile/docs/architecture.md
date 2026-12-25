@@ -80,14 +80,14 @@ DesignSystem      -> (nothing)
 Dependencies      -> CoreKit, FactoryKit
 NoteEditor        -> CoreKit, DesignSystem
 <X>Feature        -> CoreKit, DesignSystem   (Account, Auth, Calendar, Collections, Mail, Overview,
-                                              Recordings, Semp, Sleep, Spaces)
+                                              Recordings, Semp, Sharing, Sleep, Spaces)
 InboxFeature, JournalFeature, TasksFeature -> CoreKit, DesignSystem, NoteEditor
 NotesFeature      -> CoreKit, NoteEditor
 MacKit            -> CoreKit, DesignSystem
 MacShell, MacNotes, MacSettings, MacMail, MacCalendar, MacSemp, MacHabits, MacSleep -> CoreKit, DesignSystem, MacKit
 MacInbox, MacJournal, MacTasks, MacCollections, MacRecordings -> CoreKit, DesignSystem, MacKit, MacNotes
 AlldotsMac (the Mac app) -> CoreKit, Dependencies, DesignSystem, every Mac module
-Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the fifteen feature modules, NavigatorUI
+Alldots (the app) -> CoreKit, Dependencies, DesignSystem, the sixteen feature modules, NavigatorUI
 
 CoreKitTests          -> CoreKit (its import of SharedSDK links the framework through autolinking)
 DesignSystemTests     -> DesignSystem
@@ -541,7 +541,8 @@ process over `HttpPushRepository` (`shared/data`: `POST /api/push-subscriptions`
   and `NavigationContext.whenShown(_:route:)` waits for the Calendar stack to register.
   A `link_href` of `?page=project-invitations` (`NotificationTarget.ProjectInvitations`), of
   `?page=project&id=<project>&space=<space>` (`.Project`, only with both values) or of `?page=projects` (`.Projects`)
-  opens the spaces page of the profile on the iPhone and iPad and nothing on the Mac.
+  opens on the iPhone and iPad the profile sheet with the waiting invitations, the page of that shared project, or the
+  list of all projects, each on the Overview tab over whatever sheet was open, and nothing on the Mac.
   A `link_href` with an `approvalRequestId` is a request of Semp that waits for approval
   (`NotificationTarget.Approval`, with the `space_id` when it belongs to a space): it opens in the Semp chat instead, on
   the approvals with that request on top (`SempRoute.approval`), over the page an open chat shows, unless the wake guard
@@ -942,7 +943,7 @@ differ between the two platforms or where an app does something only its platfor
 | `apple/Modules/Core/DesignSystem/Sources/MessageComposer.swift`, `View+MessageComposer.swift` | the system message composer, iOS only: `MessageComposer.swift`, wrapped whole in `#if os(iOS)`, is the app's second UIKit view controller, a `UIViewControllerRepresentable` over MessageUI's `MFMessageComposeViewController`, which SwiftUI has no view for, reached through `import SwiftUI` and the one file that imports `MessageUI` (`docs/adr/2026-12-03-the-message-composer-is-the-second-uikit-view-controller-of-the-apple-app.md`). `MessageDraft` holds the recipient and the text and answers `canSend`, false on macOS and wherever the device cannot send messages; `messageComposer(draft:)` shows the composer as a sheet on iOS and nothing on macOS. One place shows it: the Tasks feature's invitee picker offers "Send Link in Messages" for a person or number without an e-mail address when `canSend`, with the Event's title, day, time and place as the text |
 | `apple/Modules/Core/DesignSystem/Sources/BarItem.swift`, `View+TrailingBarItems.swift`, `TrailingBarItemsBridge.swift` | the trailing items of a pushed screen's navigation bar (`docs/adr/2026-12-21-mobile-pushed-screens-list-their-trailing-bar-items-through-the-design-system.md`). A screen lists `BarItem`s (icon buttons and menus whose `BarMenuEntry`s are actions, choices, inline groups and submenus) with `trailingBarItems(_:)`. On iOS `TrailingBarItemsBridge.swift`, wrapped whole in `#if os(iOS)` with UIKit reached through `import SwiftUI`, holds a `UIViewControllerRepresentable` in the screen's background whose controller writes `navigationItem.rightBarButtonItems` of the controller the stack pushed in `viewWillAppear` and when the items' signature changes, because SwiftUI's `.toolbar` reaches that item only after the screen is laid out and its icons then appear after the push's slide. On macOS the same list is a SwiftUI `.toolbar` |
 | `apple/Projects/App/Sources/Background/CaptureBackgroundTasks.swift`, `CaptureBackgroundTask.swift`, `CaptureSending.swift`, `apple/Projects/App/Tests/CaptureBackgroundTasksTests.swift` | the background sending of the Inbox captures waiting in the outbox (`docs/adr/2026-11-27-apple-app-sends-waiting-inbox-captures-from-background-tasks.md`): the two `BGTaskScheduler` tasks, their scheduling and the only `import BackgroundTasks` are iOS only and wrapped whole in `#if os(iOS)`, because macOS has no `BGTaskScheduler` for apps; `CaptureSending` is compiled into both apps and sends when the app becomes active, and only on iOS schedules the tasks after a capture and when the app moves to the background |
-| `apple/Modules/Core/DesignSystem/Sources/ShortcutImporter.swift`, `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/TriggerCodePasteboard.swift`, `apple/Modules/Features/Spaces/Sources/Layers/PresentationLayer/Screens/SpaceSettingsScreen/FeedLinkPasteboard.swift` | platform files, all reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` (used by the Sleep and Account features and the app) opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code and `FeedLinkPasteboard` a calendar feed link's address to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
+| `apple/Modules/Core/DesignSystem/Sources/ShortcutImporter.swift`, `apple/Modules/Features/Sleep/Sources/Layers/PresentationLayer/Screens/SleepScreen/TriggerCodePasteboard.swift`, `apple/Modules/Features/Spaces/Sources/Layers/PresentationLayer/Screens/SpaceSettingsScreen/FeedLinkPasteboard.swift`, `apple/Modules/Features/Sharing/Sources/Layers/PresentationLayer/Screens/SharingScreen/FeedLinkPasteboard.swift` | platform files, all reached through `import SwiftUI` and never `import UIKit` or `import AppKit`. `ShortcutImporter` (used by the Sleep and Account features and the app) opens a `.shortcut` file with SwiftUI's `openURL` on both platforms; on iOS, when the system refuses to open it, `#if os(iOS)` presents a `UIActivityViewController` that offers Shortcuts, because SwiftUI cannot present a share sheet from the answer of a failed open (`ShareLink` needs a tap). `TriggerCodePasteboard` writes a trigger's code and `FeedLinkPasteboard` a calendar feed link's address to `UIPasteboard` on iOS and `NSPasteboard` on macOS, because SwiftUI has no API that writes the pasteboard |
 | `scripts/kmp-framework` | `SDK_NAME` selects the Kotlin target (`iphoneos`: `IosArm64`, `iphonesimulator`: `IosSimulatorArm64`, `macosx`: `MacosArm64`) and the embed folder (`.app/Frameworks` or `.app/Contents/Frameworks`) |
 | `build-logic/src/main/kotlin/alldots.kmp.gradle.kts` | the `macosArm64` target is built for `macosMinimum`, the iOS targets for `iosMinimum` |
 
@@ -1028,6 +1029,12 @@ id of the space the sharing names.
 - The invitations are read at the start, on a retry and after a change the window sees; no notification is needed.
 - A space may answer with no project, and an invitation with no space name; the app takes both until the screens that
   manage a space by its own id are removed (sp-095075f8-d646-4718-a275-e72b19a0fec9).
+
+On the iPhone and iPad the feature `Sharing` shows them. "Share" on a project page opens the sharing sheet of that
+project over its tab. The waiting invitations are a card on top of the overview and a section of the profile sheet,
+each with its own `ProjectInvitationsViewModel`, and an accepted project opens at once. When the person's own leave or
+deletion takes the project away, the sheet asks the app to close the project page, which shows the root of its tab; a
+project lost any other way is told by the app as the loss of a space.
 
 ## Kept data
 
