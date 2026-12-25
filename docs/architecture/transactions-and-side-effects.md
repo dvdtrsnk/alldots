@@ -16,7 +16,8 @@ concurrent writers are ordered. What may be written, and by whom, is in
   (`data/db/migrate.ts`) issue raw `BEGIN`.
 - `withTransaction` owns the whole lifecycle:
   - sets the transaction-local `app.tenant_id` from the active tenant scope right after `BEGIN`;
-  - runs `fn` under an invocation-scoped `TransactionOwner`;
+  - runs `fn` under an invocation-scoped `TransactionOwner`, and when it has returned the work registered with
+    `runAtBodyEndOnce`, which may write like `fn`;
   - flushes registered search-lane jobs, then `COMMIT`s, then fires after-commit callbacks;
   - on any failure discards callbacks, rolls back and rethrows the original error; a connection
     whose `ROLLBACK` failed is destroyed, never returned to the pool.
@@ -316,7 +317,7 @@ A change to any of these paths must keep the order:
 | Key | Held by |
 |---|---|
 | `hashtextextended(relation_definition_id::text, 0)` | relation cardinality trigger on every edge insert; the project tree guard (`projects/projectTreeGuard.ts`), blocking, on every write and delete of a tree edge and on the proposal pre-checks of one; try-locked by protected relation admissions |
-| `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), to the end of the transaction. Tenant from `app_tenant_default()` only |
+| `projects-tree:<tenant uuid>` | exclusive: every write of an edge of the project tree (`projects/projectTreeGuard.ts`), after the relation definition's lock above, to the end of the transaction; the start of a project's share (`projectTransfer/startProjectShare.ts`), after the lock of the user's account. Shared: the ancestor announcements of a content edge to a project and of the trash or restore of a project (`projects/projectTreeInvalidation.ts`), to the end of the transaction. Tenant from `app_tenant_default()` only |
 | `trash-purge:v1:<tenant uuid>` | `lockTrashPurge`: `purgeExpiredTrashSubtree`, from entry to end of transaction, and the personal transactions of an attach to a space and of a pairing, before any row, since both purge personal Events; tenant from `app_tenant_default()` only |
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |

@@ -81,7 +81,17 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   tenants only. The export of a space, a job without a member, reads the rows of the member who requested it. The purge
   of a user deletes their rows before it deletes their membership.
 - `space_profiles` is a tenant table keyed by `tenant_id` that holds a space's name, locale, color and icon.
-  A trigger refuses a row whose tenant is not of kind `space`.
+  A trigger refuses a row whose tenant is not of kind `space`. `project_item_id` names the project the space is of, with
+  a composite key to `items` that is checked at the commit and deletes nothing; it is null in a space made by hand and
+  until the project has moved in.
+- `project_transfers` is a global table (`id`, `owner_user_id`, `personal_tenant_id`, `space_tenant_id`,
+  `project_item_id`, `direction`, `trash_after`, `state`, `lease_id`, `lease_until`, `attempts`, `progress_at`,
+  `error_code`, `bytes_total`, `bytes_done`, `created_at`, `finished_at`) with the primary key `id`: one move of a project
+  between its owner's personal tenant and the space it has of its own (see *Project spaces*). It holds ids and states and
+  no content; a failure is stored as a code. Two partial unique indexes allow one `preparing` transfer per project and one
+  per space. The space and the project have no key, since a finished transfer outlives the purge of its space; the owner
+  and the personal tenant have one. Its only writer is `projectTransfer/transferStore.ts`, and only `alldots_data` holds a
+  privilege on it. The purge of a space leaves its rows, and the purge of a personal tenant deletes those of its user.
 - `backend/packages/data/src/tenancy/membershipsStore.ts` reads memberships: the active role of a user in a
   tenant (`getActiveMembership`, and `lockActiveMembership`, which holds the row `FOR SHARE`) and the
   user's active memberships in `active` spaces (`listActiveSpaceMemberships`). It also writes them: a role change, `left` or `removed`, and the activation of a
@@ -259,6 +269,46 @@ the seed with an error that names no content, and stays `provisioning`. The dele
 `provisioning` space, with or without a profile. It waits for the transaction of a running seed, and a creation or
 deploy seed that then finds the space `deleting` fails and does not activate it.
 
+The seed of one tenant holds locks on that tenant's rows only, so spaces are created at once and no write of another
+tenant waits for a seed. A transaction of a creation that fails with a transient conflict (a serialization failure or a
+deadlock) is run again.
+
+#### Project spaces
+
+A space with a row in `project_transfers` or a `project_item_id` in its profile is a project space: the hidden space of
+one project that its owner shares. `startProjectShare` (`projectTransfer/startProjectShare.ts`) creates it in one
+transaction in the scope of the owner's personal tenant, which writes the tenant (`provisioning`), the owner's membership,
+the transfer and its job. It locks the owner's account (`lockUserTenantBinding`) and then the project tree. It refuses a
+project that is missing, trashed or another user's with 404, a system project with 409 `project_not_shareable`, and one
+with a `preparing` transfer of a project above or below it with 409 `project_transfer_running`; a share of the project that
+is `preparing` is returned as it is. The project itself is not changed.
+
+The system task `projectTransfer` (`projectTransfer/transferJob.ts`) carries the transfer to its end. Its payload is the
+transfer's id; both tenants come from the row, and each is entered in its own scope.
+
+- **Lease.** A run takes the transfer for 5 minutes and renews the lease in the first statement of every transaction in
+  which a step writes. That statement locks the row to the commit, so a run whose lease ended writes nothing more. The
+  system task `projectTransferSweep` queues every minute the unfinished transfers without a live lease.
+- **Steps** (`projectTransfer/transferSteps.ts`). Each direction lists its `prepare` steps and its `move`, run while the
+  transfer is `preparing`, and its `settle` steps, run once the move has written `settling`. A step may run again at any
+  time. A direction without a `move` ends as `failed` with `move_missing`.
+- **Completion of the space**, the first step of a share. In one transaction it writes the profile (the project's name
+  cut to 120 characters, or the neutral word for projects when it has none, and the owner's locale) and the seed with the
+  owner's time zone; what is there already is left as it is. The profile's name is a copy for messages that have no access
+  to the project.
+- **Status.** `provisionTenant` never activates a project space, so it stays `provisioning`: it is in no list of spaces and
+  takes no request and no accepted invitation. The deploy seed leaves one without a profile to its transfer, because the
+  owner's locale and time zone cannot be read in the space's scope.
+- **Failure.** A failed attempt is repeated after 5 s, doubled by each failure up to 5 minutes. The tenth one, or 30
+  minutes without progress while the transfer is `preparing`, ends it as `failed`; the move starts the count anew. A
+  project that is trashed or gone ends it at once. A share that is still `preparing` is `cancelled` when its owner's
+  account is not active or its space is no longer `provisioning`; a return waits for the account. A share that fails
+  or is cancelled turns its space from `provisioning` to `deleting` in the same commit (`abandonProvisioningSpace`)
+  and leaves a space in any other status alone. A return that fails changes neither tenant.
+
+Inside a project space the project is the root of the tree and is guarded (*The project tree* in
+[data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
+
 `POST /api/spaces` and `GET /api/spaces` are mounted with `crossTenant: true`: the handler runs in system scope
 for any signed-in caller, takes the user from the session only and enters one space's scope at a time, so no
 query reads two tenants. A creation is counted per user under the `spaceCreate` throttle (20 a day).
@@ -434,6 +484,7 @@ Only these sources may supply a tenant identity:
 - a caller authenticated with an internal token, cross-checked against a row visible in that tenant;
 - an MCP run credential;
 - the secret of a space's calendar feed link, whose hash selects the link's row and with it the space and the member;
+- a row of `project_transfers` named by the job of a transfer, which gives the owner's personal tenant and the space;
 - a router function that resolves an external identifier.
 
 A tenant id from a request body, query string, caller-settable header, job payload
@@ -1048,7 +1099,8 @@ decides what is pushed is always their own, read in their personal tenant.
 
 - After provisioning, only `transitionTenantStatus` (`tenancy/tenantsStore.ts`) changes
   `tenants.status`: a conditional `UPDATE … WHERE id = $1 AND status = ANY($from)`. Zero rows mean
-  `409 invalid_account_status`, or `NotFoundError` when the tenant is missing.
+  `409 invalid_account_status`, or `NotFoundError` when the tenant is missing. A share that ends without its move deletes
+  the space it had begun (*Project spaces*).
 - A mutation that can change who counts as an active admin (a role change, or a status change of a
   tenant with an admin) starts with `lockAdminMembership`
   (`pg_advisory_xact_lock(hashtext('alldots_admin_membership'))`), locks the target user row
@@ -1232,7 +1284,7 @@ decides what is pushed is always their own, read in their personal tenant.
     3. delete the `space_invitations` rows of the tenant itself, which only a space has, then its
        `tenant_memberships` rows;
     4. delete the user's identity rows, their memberships in other tenants, then the invitations addressed to them in
-       every space and in any state, then the user;
+       every space and in any state and their `project_transfers`, then the user;
     5. insert the tombstone `tenant_deletions(tenant_id, requested_at, completed_at)`, which holds no
        email or user id;
     6. delete the `tenants` row;
