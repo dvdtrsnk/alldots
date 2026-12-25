@@ -33,13 +33,14 @@ internal class SyncTenants(
      */
     private suspend fun connectedInOneRequest(): List<Pair<String?, String>>? {
         var answer: ConnectAnswer? = null
+        val askedBy = positions.account()
         val listed = api.spaces.refreshBy {
             SyncConnect(api).read(positions.sent(), timeoutMillis).also { answer = it }?.spaces
         }
         val tenants = answer?.tenants?.takeIf { listed != null }?.sortedBy { it.space.orEmpty() } ?: return null
         val spaces = tenants.mapNotNull { it.space }
         positions.retain(spaces)
-        val changed = tenants.map { it.space to positions.changeOf(it) }.toMap()
+        val changed = tenants.map { it.space to positions.changeOf(it, askedBy) }.toMap()
         offline?.connected(changed.getValue(null), spaces.map { changed.getValue(it) })
         databaseKeys.clear()
         tenants.forEach { databaseKeys[it.space] = it.caughtUp?.databaseKeys ?: readDatabaseKeys(it.space) }

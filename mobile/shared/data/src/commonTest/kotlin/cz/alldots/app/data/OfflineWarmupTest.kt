@@ -104,12 +104,15 @@ private class WarmServer(dispatcher: CoroutineDispatcher) {
         },
     )
 
+    var onRequest: (String) -> Unit = {}
+
     private suspend fun MockRequestHandleScope.answer(request: HttpRequestData): HttpResponseData {
         check(reachable) { "no network" }
         val path = request.url.encodedPath
         val query = request.url.encodedQuery.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
         val body = request.body.toByteArray().decodeToString().takeIf { it.isNotEmpty() }?.let { " $it" }.orEmpty()
         requests += "${request.method.value} $path$query$body"
+        onRequest(path)
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         val space = SPACE_FORM.matchEntire(path)
         return when {
@@ -431,5 +434,18 @@ class OfflineWarmupTest {
         assertTrue(spaceRequests(SPACE_A).none { "page.md" in it || "tasks" in it || "calendar" in it })
         assertTrue(spaceRequests(SPACE_B).any { "page.md" in it })
         assertTrue(spaceRequests(SPACE_B).any { "calendar/agenda" in it })
+    }
+
+    @Test fun `the reads of a project stop once another account signs in`() = runTest {
+        val layer = layer()
+        val api = api(layer)
+        server.spaces = listOf(SPACE_A)
+        server.onRequest = { path ->
+            if (path.endsWith("/$SPACE_A/api/schema")) storage.save(StoredSession("https://s.example", "other"))
+        }
+
+        warmedUpFor(api, layer)
+
+        assertEquals(1, spaceRequests(SPACE_A).size)
     }
 }

@@ -171,6 +171,22 @@ internal class SyncSocketConnectTest : SyncSocketHarness() {
             window.socket.stop()
         }
 
+    @Test fun `an answer that arrives after another account signed in leaves no cursor behind`() =
+        runBlocking<Unit> {
+            server.spaces = listOf(SPACE_A)
+            server.connectReply = {
+                storage.save(StoredSession("http://127.0.0.1:${server.port}", "other"))
+                reply(tenant("personal", "100"), tenant(SPACE_A, "200"))
+            }
+            val window = connected()
+            assertEquals("", asked())
+
+            reconnect()
+
+            assertEquals("", asked())
+            window.socket.stop()
+        }
+
     @Test fun `a reset, a failed and a new tenant are each told as they are`() = runBlocking<Unit> {
         server.spaces = listOf(SPACE_A, SPACE_B)
         server.connectReply = { reply(tenant("personal", "1"), tenant(SPACE_A, "2"), tenant(SPACE_B, "3")) }
