@@ -6,6 +6,7 @@ import {
   getItemById,
   getItemsByIdsIncludingDeleted,
   holdItems,
+  setTrashedItemProperty,
   updateItemProperties,
 } from "../chokePoint/itemsStore.js";
 import { updateItemWithClient } from "../chokePoint/itemWrites.js";
@@ -259,11 +260,15 @@ export async function settleProposalsOfReturnedProject(client: PoolClient, space
   );
   for (const { id } of rows) {
     const card = await getItemById(client, config.processingProposalsDatabaseId, id);
-    // A card in the trash is left as it is: it says nothing until it is restored.
-    if (!card || card.deletedAt) continue;
+    if (!card) throw new Error("A locked proposal is gone");
     const results = readConfirmationResults(card.properties).map(({ spaceId: named, ...result }) =>
       named === spaceId ? result : { ...result, ...(named === undefined ? {} : { spaceId: named }) },
     );
+    if (card.deletedAt) {
+      // A card in the trash is in no inbox and no journal, so nothing is told about it.
+      await setTrashedItemProperty(client, config.processingProposalsDatabaseId, card.id, "results", results);
+      continue;
+    }
     await updateItemProperties(client, {
       databaseId: config.processingProposalsDatabaseId,
       itemId: card.id,
