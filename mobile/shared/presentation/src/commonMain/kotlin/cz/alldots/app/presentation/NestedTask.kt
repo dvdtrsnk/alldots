@@ -38,8 +38,8 @@ internal fun trailOf(task: WorkItem, loaded: Map<String, WorkItem>): List<String
 }
 
 /**
- * The rows of [rows] the task [taskId] may go under: neither it nor the row stays out of task trees, and the row is not
- * the task itself or below it among [loaded].
+ * The rows of [rows] the task [taskId] may go under: neither it nor the row stays out of task trees, both are of one
+ * tenant and the person can change both, and the row is not the task itself or below it among [loaded].
  */
 internal fun nestTargets(
     taskId: String,
@@ -47,9 +47,12 @@ internal fun nestTargets(
     loaded: List<WorkItem>,
     byId: Map<String, WorkItem>,
 ): List<String> {
-    if (byId[taskId]?.canJoinTaskTree != true) return emptyList()
+    val task = byId[taskId]?.takeIf { it.canJoinTaskTree } ?: return emptyList()
+    if (rows.any { it.id == taskId && it.readOnly }) return emptyList()
     val moving = loaded.withDescendantsOf(taskId).mapTo(mutableSetOf()) { it.id }
-    return rows.map { it.id }.filter { it !in moving && byId[it]?.canJoinTaskTree == true }
+    return rows.filterNot { it.readOnly }.map { it.id }.filter { id ->
+        id !in moving && byId[id]?.let { it.canJoinTaskTree && it.tenant == task.tenant } == true
+    }
 }
 
 /**

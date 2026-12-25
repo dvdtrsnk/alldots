@@ -8,17 +8,28 @@ import cz.alldots.app.domain.EventBindingRepository
 import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.ItemMoveRepository
 import cz.alldots.app.domain.ItemRepository
+import cz.alldots.app.domain.ItemTenants
 import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.SpaceAccess
 import cz.alldots.app.domain.SpaceDirectory
-import cz.alldots.app.domain.SpaceTasks
+import cz.alldots.app.domain.TaskLists
 import cz.alldots.app.domain.TaskRepository
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+
+/**
+ * The projects a sheet of the tenant [own] offers, those of every tenant of [catalog], and the move of the item to one
+ * of another tenant.
+ */
+@OptIn(ExperimentalObjCRefinement::class)
+@HiddenFromObjC
+class ProjectChoices(val own: Tenant, val catalog: CatalogRepository, val moves: ItemMoveRepository)
 
 /**
  * Creates the ViewModels of the task lists and of the Podrobnosti sheet for the SDK in the umbrella module. Hidden
@@ -42,7 +53,10 @@ class WorkViewModelFactory(
     enabledAppModules: Flow<Set<AppModuleKey>> = emptyFlow(),
     access: SpaceAccess? = null,
     private val directory: SpaceDirectory? = null,
-    spaces: SpaceTasks? = null,
+    lists: TaskLists? = null,
+    tenants: ItemTenants = ItemTenants(),
+    me: () -> String? = { null },
+    directoryOf: (String) -> SpaceDirectory? = { null },
     lostSpaces: Flow<String> = emptyFlow(),
     spaceChanges: Flow<Unit> = emptyFlow(),
     sharing: EventSharing? = null,
@@ -50,6 +64,7 @@ class WorkViewModelFactory(
     merges: EventMergeRepository? = null,
     foreignZone: (suspend () -> RepositoryResult<String?>)? = null,
     today: () -> String = ::deviceToday,
+    choices: ProjectChoices? = null,
 ) {
     private val tasksDependencies = TasksDependencies(
         tasks,
@@ -61,9 +76,14 @@ class WorkViewModelFactory(
         enabledAppModules,
         access,
         directory,
-        spaces,
+        lists,
         lostSpaces,
         spaceChanges,
+        // The list of one space moves nothing to another tenant.
+        lists?.let { choices?.moves },
+        tenants,
+        me,
+        directoryOf,
     )
     private val detailsDependencies =
         ItemDetailsDependencies(
@@ -79,6 +99,7 @@ class WorkViewModelFactory(
             bindings,
             merges,
             foreignZone,
+            choices,
         )
 
     /** One new ViewModel per call; the caller owns it (see [ScreenViewModel]). [today] is `yyyy-MM-dd`. */

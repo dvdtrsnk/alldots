@@ -16,6 +16,8 @@ import cz.alldots.app.core.SessionStorage
 import cz.alldots.app.core.UnavailableAudioPlayer
 import cz.alldots.app.core.UnavailableAudioRecorder
 import cz.alldots.app.core.UnavailableDeviceAlarms
+import cz.alldots.app.data.MergedTaskRepository
+import cz.alldots.app.data.MergedHabitsRepository
 import cz.alldots.app.data.ApiClient
 import cz.alldots.app.data.FileInboxAttachmentFiles
 import cz.alldots.app.data.FileMailThreadListCache
@@ -39,6 +41,7 @@ import cz.alldots.app.data.OfflineWarmup
 import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WorkData
+import cz.alldots.app.domain.NamedEventMerges
 import cz.alldots.app.domain.CalendarChanges
 import cz.alldots.app.domain.EventMergeRepository
 import cz.alldots.app.domain.EventSharing
@@ -62,7 +65,6 @@ import cz.alldots.app.domain.ServerEnvironments
 import cz.alldots.app.domain.SessionStatus
 import cz.alldots.app.domain.SpaceSearch
 import cz.alldots.app.domain.SpaceSearches
-import cz.alldots.app.domain.SpaceTodayTasks
 import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncMailThreadList
@@ -90,6 +92,7 @@ import cz.alldots.app.presentation.LoginViewModel
 import cz.alldots.app.presentation.OverviewViewModel
 import cz.alldots.app.presentation.OverviewViewModelFactory
 import cz.alldots.app.presentation.PlayerSeats
+import cz.alldots.app.presentation.ProjectChoices
 import cz.alldots.app.presentation.SearchViewModel
 import cz.alldots.app.presentation.SessionViewModel
 import cz.alldots.app.presentation.SettingsViewModel
@@ -355,28 +358,33 @@ class HomeSDK(
         null
     }
     internal val eventMerges: EventMergeRepository? =
-        if (offersSpaces) HttpEventMergeRepository(auth.api) else null
+        if (offersSpaces) NamedEventMerges(HttpEventMergeRepository(auth.api), shared.sharedProjects) else null
+
+    // The habits of the person's own tenant and of every shared project.
+    private val mergedHabits =
+        MergedHabitsRepository(HttpHabitsRepository(auth.api), shared) { HttpHabitsRepository(space(it).api) }
+
+    private val mergedTasks = MergedTaskRepository(work.tasks, shared) { space(it).tasks }
 
     private val workViewModels = WorkViewModelFactory(
-        work.tasks,
-        work.details,
-        work.catalog,
+        mergedTasks,
+        tenantItems,
+        shared.catalog,
         auth.api.changes,
-        DetailRepositories(work.attendance, HttpHabitsRepository(auth.api)),
+        DetailRepositories(work.attendance, mergedHabits),
         merge(syncChanges.changes(SyncTopic.CALENDAR), syncChanges.changes(SyncTopic.INVITATIONS)),
         calendarChanges,
         undo,
         auth.api.enabledAppModules,
-        spaces = SpaceTodayTasks(
-            spacesRepository,
-            { spaceId -> space(spaceId).tasks },
-            { spaceId -> space(spaceId).items },
-            { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id },
-        ),
+        lists = mergedTasks,
+        tenants = shared.tenants,
+        me = { (auth.status.value as? SessionStatus.SignedIn)?.session?.user?.id },
+        directoryOf = { space(it).directory },
         lostSpaces = auth.api.lostSpaces,
         spaceChanges = syncChanges.changesOfSpaces(SyncTopic.ITEMS),
         sharing = eventSharing,
         merges = eventMerges,
+        choices = ProjectChoices(Tenant.Personal, shared.catalog, shared.moves),
     )
 
     /** The Tasks screen. [today] is `yyyy-MM-dd`, asked again whenever the screen groups its tasks. */
@@ -463,7 +471,7 @@ class HomeSDK(
     val semp: SempSDK = SempSDK(auth.api, syncChanges, spacesRepository, { spaceId -> space(spaceId).approvals })
 
     /** The habits: the series the person tracks, with their streaks and days. */
-    val habits: HabitsSDK = HabitsSDK(auth.api)
+    val habits: HabitsSDK = HabitsSDK(auth.api, mergedHabits, syncChanges)
 
     /** App blocking: its settings and the pause before opening another app. */
     val appBlocking: AppBlockingSDK = AppBlockingSDK(auth.api)

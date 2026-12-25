@@ -11,11 +11,22 @@ import cz.alldots.app.domain.RepositoryResult
 import cz.alldots.app.domain.TaskFilter
 import cz.alldots.app.domain.TaskSections
 import cz.alldots.app.domain.WorkItem
+import cz.alldots.app.domain.isInDayOf
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.domain.foldForSearch
 import kotlinx.coroutines.CancellationException
 
 /** The projects the filter sheet offers, and every project as the tree that says what lies below each. */
-internal class TasksCatalog(val projects: List<ProjectRef> = emptyList(), val tree: ProjectTree? = null)
+internal class TasksCatalog(val projects: List<ProjectRef> = emptyList(), val tree: ProjectTree? = null) {
+    /** The shared spaces the person can only read. */
+    private val viewerSpaces: Set<String> = tree?.let { all ->
+        all.ids.mapNotNull { all.node(it) }.filter { it.readOnly }.mapNotNullTo(mutableSetOf()) { it.tenant.spaceId }
+    }.orEmpty()
+
+    /** Whether the person can only read [task]. */
+    fun readsOnly(task: WorkItem): Boolean =
+        task.tenant.spaceId in viewerSpaces || task.project?.let { tree?.node(it.id)?.readOnly } == true
+}
 
 /** [this] after a filter action; any other action leaves it as it is. */
 internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
@@ -24,7 +35,9 @@ internal fun TasksState.after(action: TasksAction): TasksState = when (action) {
     is TasksAction.SetFlaggedOnly -> copy(flaggedOnly = action.flaggedOnly)
     is TasksAction.SetHabitsOnly -> copy(habitsOnly = action.habitsOnly)
     is TasksAction.SetIncludeSubprojects -> copy(includeSubprojects = action.include)
-    TasksAction.ClearFilters -> copy(projectId = null, flaggedOnly = false, habitsOnly = false)
+    is TasksAction.SetAssignedToMeOnly -> copy(assignedToMeOnly = action.only)
+    TasksAction.ClearFilters ->
+        copy(projectId = null, flaggedOnly = false, habitsOnly = false, assignedToMeOnly = false)
     is TasksAction.Search -> copy(search = action.text.trim())
     else -> this
 }
@@ -36,8 +49,9 @@ internal fun TasksTab.newTaskDate(today: String): String? =
 /**
  * [this] with the groups, counts and options that [loaded], its filter, its search and its tab give on [today]. A task
  * closed a moment ago stays among the shown ones while it is in [lingering]. [habitSeries] are the series tracked as
- * habits, which mark their tasks and are what [habitsOnly] narrows to. Nothing is shaped before the tasks loaded,
- * or when [today] is no day.
+ * habits, which mark their tasks and are what [habitsOnly] narrows to. Today and Planned leave out what is not in the
+ * day of [TasksState.me]; subtasks still name their parents from the whole of [loaded]. [names] put names to the
+ * assignees of the shared spaces. Nothing is shaped before the tasks loaded, or when [today] is no day.
  */
 internal fun TasksState.shaped(
     loaded: List<WorkItem>,
@@ -45,6 +59,7 @@ internal fun TasksState.shaped(
     today: String,
     lingering: Set<String> = emptySet(),
     habitSeries: Set<String> = emptySet(),
+    names: Map<String, MemberNames> = emptyMap(),
 ): TasksState {
     val day = IsoDate.parse(today)
     if (phase != TasksPhase.CONTENT || day == null) return this
@@ -55,7 +70,10 @@ internal fun TasksState.shaped(
         habitSeries.takeIf { habitsOnly },
     )
     val needle = foldForSearch(search)
-    val matching = loaded.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
+    val offersMine = catalog.projects.any { it.spaceId != null }
+    val mineOnly = assignedToMeOnly && offersMine
+    val inView = loaded.inViewOf(tab, me).filter { !mineOnly || me in it.assignees }
+    val matching = inView.filter(filter::matches).filter { needle.isEmpty() || it.holds(needle) }
     val shown = if (hideDone) matching.filter { !it.isClosed || it.id in lingering } else matching
     val ownColors = catalog.projects.associate { it.id to it.color }
     val byId = loaded.associateBy { it.id }
@@ -64,30 +82,50 @@ internal fun TasksState.shaped(
         .filter { it.items.isNotEmpty() || it.kind == TaskSectionKind.TODAY }
         .map { section ->
             val rows = section.items.nestedForDisplay().map { (task, depth) ->
+                val viewers = catalog.readsOnly(task)
                 task.toRow(day, projectId, ownColors).copy(
+                    spaceId = task.tenant.spaceId,
+                    readOnly = viewers,
+                    canDelete = !viewers,
+                    projectShared = task.project?.let { catalog.tree?.node(it.id)?.shared } == true,
+                    assignees = names[task.tenant.spaceId]?.views(task.assignees).orEmpty(),
                     habit = task.series?.seriesId in habitSeries,
                     depth = depth,
                     parentTrail = if (depth == 0) trailOf(task, byId) else emptyList(),
                     hasSubtasks = task.id in parentIds,
-                    canOutdent = task.parent != null,
+                    canOutdent = task.parent != null && !viewers,
                 )
             }
             val nesting = rows.map { row -> row.copy(nestTargets = nestTargets(row.id, rows, loaded, byId)) }
             TaskGroup(section.kind, nesting.map { it.copy(canIndent = nesting.indentTarget(it.id) != null) })
         }
-    fun count(narrowed: TaskFilter): Int = loaded.count(narrowed::matches)
+    fun count(narrowed: TaskFilter): Int = inView.count(narrowed::matches)
     return copy(
         groups = groups,
         openCount = matching.count { !it.isClosed },
         projectOptions = (catalog.projects + chosenOutsideCatalog(catalog, loaded)).map { project ->
             val narrowed = filter.copy(projectId = project.id)
-            TaskFilterOption(project.id, project.title, project.color, count(narrowed), project.ancestors)
+            TaskFilterOption(
+                project.id,
+                project.title,
+                project.color,
+                count(narrowed),
+                project.ancestors,
+                project.spaceId,
+                project.isShared,
+            )
         },
         projectAllCount = count(filter.copy(projectId = null)),
-        matchesNothing = (filter.isActive || needle.isNotEmpty()) && matching.isEmpty(),
+        matchesNothing = (filter.isActive || mineOnly || needle.isNotEmpty()) && matching.isEmpty(),
+        offersAssignedToMe = offersMine,
+        assignedToMeOnly = mineOnly,
         newTaskDate = tab.newTaskDate(today),
     )
 }
+
+/** The tasks [tab] lists of [this] for [me]: on Today and Planned those in their day, else all of them. */
+internal fun List<WorkItem>.inViewOf(tab: TasksTab, me: String?): List<WorkItem> =
+    if (tab == TasksTab.TODAY || tab == TasksTab.PLANNED) filter { it.isInDayOf(me) } else this
 
 internal fun WorkItem.holds(needle: String): Boolean =
     listOf(title, description, project?.title.orEmpty()).any { foldForSearch(it).contains(needle) }
