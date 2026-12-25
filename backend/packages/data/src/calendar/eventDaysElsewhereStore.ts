@@ -32,13 +32,14 @@ export async function moveDaysElsewhere(
   newSeriesId: string,
   fromDay: string,
   delta: number,
-): Promise<void> {
-  await client.query(
+): Promise<number> {
+  const result = await client.query(
     `WITH moved AS (DELETE FROM event_days_elsewhere WHERE series_id = $1 AND day >= $3 RETURNING day)
      INSERT INTO event_days_elsewhere (series_id, day)
      SELECT $2, to_char(moved.day::date + $4::integer, 'YYYY-MM-DD') FROM moved`,
     [seriesId, newSeriesId, fromDay, delta],
   );
+  return result.rowCount ?? 0;
 }
 
 /** Deletes the marks of the series and returns them by series. */
