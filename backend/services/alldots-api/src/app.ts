@@ -88,6 +88,7 @@ import { createCalendarFeedRequestListener, isCalendarFeedPath, loggablePath } f
 import { createMailOauthCallbackRequestListener, MAIL_OAUTH_CALLBACK_PATH } from "./mailOauthCallbackHandler.js";
 import { sendJson } from "./adapter/http.js";
 import { createClientIpThrottle, type ClientIpThrottle } from "./clientIpThrottle.js";
+import { createSharedProjectRoutes } from "./sharedProjectsHandler.js";
 import { createSpaceRoutes } from "./spacesHandler.js";
 import { createSpaceMembersRoutes } from "./spaceMembersHandler.js";
 import { createMailContentProviders } from "./mailSyncAdapters.js";
@@ -159,6 +160,7 @@ export function createResourceRouteDefinitions(
   return [
     ...createAccountRoutes(pool, options),
     ...createSpaceRoutes(pool, throttle),
+    ...createSharedProjectRoutes(pool),
     ...createSpaceMembersRoutes(pool, options, throttle),
     ...createSempThreadRoutes(pool, heartbeatRuleKinds),
     ...createAdminRoutes(pool, options),

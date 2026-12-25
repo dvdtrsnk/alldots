@@ -8,6 +8,11 @@ import {
   prepareRecurrenceCommand,
   projectRecurrenceApproval,
 } from "./tasks/taskRecurrenceOwner.js";
+import {
+  sharedCopyEdgeChangedHook,
+  sharedCopyItemRestoreHook,
+  sharedCopyItemUpdateHook,
+} from "./projectTransfer/sharedCopyHooks.js";
 import { inboxTypeLockWriteHook, inboxTypeLockChangedHook } from "./inbox/inboxTypeLockHook.js";
 import { inboxTypeEdgeChangedHook } from "./inbox/inboxTypeEdgeHook.js";
 import { prepareProjectWrite, projectWriteTransform } from "./projects/projectWriteTransform.js";
@@ -499,6 +504,7 @@ const itemCreateHooks: readonly ItemCreateHook[] = [
 
 /** After the row update. */
 const itemUpdateHooks: readonly ItemUpdateHook[] = [
+  sharedCopyItemUpdateHook,
   // A user's or agent's change of an Event in a read-only account calendar is refused before any other rule runs.
   accountCalendarEventUpdateHook,
   // Another member's change of a space Event bound to its member's calendar is refused unless the member allows it.
@@ -609,6 +615,7 @@ const itemDeleteHooks: readonly ItemDeleteHook[] = [
 
 /** Per restored row of the cascade; a restore sends no invitation. */
 const itemRestoreHooks: readonly ItemRestoreHook[] = [
+  sharedCopyItemRestoreHook,
   // A space's MCP server is restored by its owner or the system alone.
   mcpServerItemTrashHook,
   // Another member's restore of a bound space Event is refused unless the member allows it.
@@ -688,6 +695,7 @@ const relationEdgeDeleteHooks: readonly RelationEdgeDeleteHook[] = [
 ];
 
 const relationEdgeChangedHooks: readonly RelationEdgeChangedHook[] = [
+  sharedCopyEdgeChangedHook,
   itemSearchEdgeChangedHook,
   inboxTypeLockChangedHook,
   // Removing a `Files.events` edge ends the file's company link. Must precede `linkRuleEdgeHook`: it reads the
