@@ -8,6 +8,7 @@ import { withTransaction } from "../db/pool.js";
 import { mutateDoc } from "../docs/docPersistence.js";
 import { getDocByItemId } from "../docs/docsStore.js";
 import { createSubpageWithClient } from "../docs/pageOperations.js";
+import { purgeTrashedSubtreeWithClient } from "../chokePoint/itemTrash.js";
 import { recomputePersonLastContact } from "../people/lastContact.js";
 import {
   handleSyncSharedCopiesOfMemberTask,
@@ -170,6 +171,16 @@ async function retype(itemId: string, from: string, text: string): Promise<void>
 
 const person = () => project.contacts.person;
 
+async function firmOf(tenantId: string): Promise<{ original: string }> {
+  const { rows } = await adminPool.query<{ original_id: string }>(
+    "SELECT original_id FROM project_transfer_copies WHERE tenant_id = $1 AND kind = 'company'",
+    [tenantId],
+  );
+  const original = rows[0]?.original_id;
+  if (original === undefined) throw new Error("There is no company");
+  return { original };
+}
+
 describe("a copy of a person or company follows its original", () => {
   let copy: string;
   beforeAll(async () => {
@@ -191,13 +202,11 @@ describe("a copy of a person or company follows its original", () => {
     expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "222", birthday: "1981-02-03" });
     expect(await properties(owner.tenantId, person())).toMatchObject({ phones: "333" });
 
-    // Once it equals the original again it follows again.
+    // Once a member puts back what the original has, it follows again, with no run in between.
     await updateCopy(copy, "people", { phones: "333" });
-    await update(owner, person(), "people", { contact: "phone" });
-    await drain();
     await update(owner, person(), "people", { phones: "444" });
     await drain();
-    expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "444", contact: "phone" });
+    expect(await properties(shared.spaceId, copy)).toMatchObject({ phones: "444" });
   });
 
   it("adds an option the space does not have", async () => {
@@ -408,6 +417,32 @@ describe("a person an editor brings into the project", () => {
     await expect(bring(editor.userId, editor.tenantId, itemId())).rejects.toThrow(error);
   });
 
+  it("brings the person anew with their company and subpage after the copies were purged", async () => {
+    const { pages } = await editor.world.run(() =>
+      withTransaction(pool, (client) =>
+        createSubpageWithClient(client, { parent: { itemId: mine }, title: "Under Eda" }, "user"),
+      ),
+    );
+    await drain();
+    const first = await copyOf(editor.tenantId, mine);
+    const firm = (await firmOf(editor.tenantId)).original;
+    const firmCopy = await copyOf(editor.tenantId, firm);
+    for (const [databaseKey, itemId] of [
+      ["people", first],
+      ["companies", firmCopy],
+    ] as const) {
+      await asEditor(shared, () => space.cp.softDeleteItem(space.databaseId(databaseKey), itemId));
+      await space.transaction((client) => purgeTrashedSubtreeWithClient(client, itemId, new Date(Date.now() + 60_000)));
+    }
+
+    const again = await bring(editor.userId, editor.tenantId, mine);
+    if (!("copy" in again)) throw new Error("Nothing was copied");
+    expect(again.copy.itemId).not.toBe(first);
+    const subpage = await copyOf(editor.tenantId, pages[0]?.pageItemId ?? "");
+    expect(await properties(shared.spaceId, subpage)).toMatchObject({ parentItemId: again.copy.itemId });
+    expect(await copyOf(editor.tenantId, firm)).not.toBe(firmCopy);
+  });
+
   it("refuses a viewer, and follows the person once they may write again", async () => {
     const changeRole = (role: "editor" | "viewer") =>
       runInTenant(shared.spaceId, () =>
@@ -441,13 +476,30 @@ describe("a person an editor brings into the project", () => {
   it("leaves the project's owner the person once and the editor the original, a member's change not overwritten", async () => {
     const mineCopy = await copyOf(editor.tenantId, mine);
     const petraCopy = await copyOf(owner.tenantId, person());
-    await updateCopy(petraCopy, "people", { phones: "member's number" });
+    const shed = await owner.world.run(() =>
+      owner.world.cp.createItem({ databaseId: owner.world.projectsDatabaseId, properties: { name: "Shed" } }),
+    );
+    const paint = await owner.world.newLinkedItem("tasks", "project", shed.id, { name: "Paint" });
+    await owner.world.link("tasks", "people", paint, person());
+    const second = await shareWithEditor(adminPool, pool, owner, shed.id);
+    const { rows: shedCopies } = await adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE space_tenant_id = $1 AND original_id = $2",
+      [second.spaceId, person()],
+    );
+    await update(owner, person(), "people", { emails: null });
+    await drain();
+    await updateCopy(petraCopy, "people", { phones: "member's number", emails: "member@example.test" });
     await update(owner, person(), "people", { phones: "999" });
     await drain();
     const transfer = await endShare(pool, owner, project.projects.root);
     await runTransferStrictly(pool, transfer.id);
 
     expect(await properties(owner.tenantId, person())).toMatchObject({ phones: "999" });
+    // What the return filled in reaches the other project's copy.
+    await drain();
+    expect(await properties(second.spaceId, shedCopies[0]?.copy_id ?? "")).toMatchObject({
+      emails: "member@example.test",
+    });
     expect(await pageTexts(owner.tenantId, person())).toEqual(
       expect.arrayContaining(["written by a member", expect.stringContaining("member's number")]),
     );

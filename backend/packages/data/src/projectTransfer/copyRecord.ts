@@ -16,14 +16,15 @@ import { LAST_CONTACT_FLOOR_KEY, LAST_CONTACT_PROPERTY_KEY } from "../people/las
 import { PAGES_MODULE_ID } from "../seed/pagesModuleKey.js";
 import { COMPANIES_MODULE_ID, PEOPLE_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSelfPersonId } from "../selfPerson.js";
-import { COMPANY_EDGES_KEY } from "./copyRecordKeys.js";
-import { lockCopyRows, recordCopy, saveCopyBase, type CopyRow } from "./copiesStore.js";
+import { COMPANY_EDGES_KEY, ORIGINAL_VALUES_KEY } from "./copyRecordKeys.js";
+import { deleteCopyRow, lockCopyRows, recordCopy, saveCopyBase, type CopyRow } from "./copiesStore.js";
 import type { InTenant } from "./moveBetweenOwnTenants.js";
 import { encodeDoc, listSubpageTree, presentState, repointPageBlocks } from "./pageDocs.js";
 import { addOptions, type UsedOption } from "./parts/items.js";
 import { readSystemSchema, requireDatabaseId, type SystemSchema } from "./systemSchema.js";
 
 const companyEdgesSchema = z.record(z.uuid(), z.uuid());
+const originalValuesSchema = z.record(z.string(), z.unknown());
 
 /** Stands in `companyEdges` for an edge a member made themselves, which is not removed with the original's. */
 const MEMBERS_EDGE = "00000000-0000-0000-0000-000000000000";
@@ -101,7 +102,10 @@ async function readOptions(
   });
 }
 
-/** Trashed companies too: an edge to one is not an unlink. */
+/**
+ * Trashed companies too: an edge to one is not an unlink. Their rows stay locked, so a company is copied once and a
+ * write of it either comes before the copy or finds it recorded.
+ */
 async function readCompanies(
   client: PoolClient,
   schema: SystemSchema,
@@ -114,7 +118,7 @@ async function readCompanies(
     `SELECT i.id, i.deleted_at IS NULL AS live FROM item_relations edge
        JOIN items i ON i.tenant_id = edge.tenant_id AND i.id = edge.${theirs}
       WHERE edge.tenant_id = app_tenant_default() AND edge.relation_definition_id = $1 AND edge.${mine} = $2
-      ORDER BY i.id`,
+      ORDER BY i.id FOR NO KEY UPDATE OF i`,
     [definition.id, personId],
   );
   return rows;
@@ -177,6 +181,32 @@ export async function makeCopy(run: CopyRun, original: Original): Promise<string
   );
   await syncPages(run, original, copyId);
   return copyId;
+}
+
+/**
+ * For a copy made anew after the old one was purged: forgets the copied subpages, which were under the old copy, and
+ * the companies whose copies were purged too, so the new copy gets them again. A company copy in the trash is kept.
+ */
+export async function forgetPurgedParts(run: CopyRun, original: Original): Promise<void> {
+  const { client, inTenant, spaceTenantId, personalTenantId } = run;
+  const ids = [
+    ...original.pages.slice(1).map((page) => page.itemId),
+    ...original.companies.map((company) => company.id),
+  ];
+  const rows = await inTenant(personalTenantId, () => lockCopyRows(client, spaceTenantId, ids));
+  if (rows.size === 0) return;
+  const there = await inTenant(spaceTenantId, async () => {
+    const found = await client.query<{ id: string }>(
+      "SELECT id FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])",
+      [[...rows.values()].map((row) => row.copyId)],
+    );
+    return new Set(found.rows.map((row) => row.id));
+  });
+  await inTenant(personalTenantId, async () => {
+    for (const [originalId, row] of rows) {
+      if (row.kind === "page" || !there.has(row.copyId)) await deleteCopyRow(client, spaceTenantId, originalId);
+    }
+  });
 }
 
 async function ensureCompanyCopy(run: CopyRun, originalId: string): Promise<string> {
@@ -259,9 +289,14 @@ export async function followCopy(run: CopyRun, original: Original, row: CopyRow)
   const base = { ...row.base };
   const edges = companyEdgesSchema.parse(base[COMPANY_EDGES_KEY] ?? {});
   delete base[COMPANY_EDGES_KEY];
+  const originalValues = originalValuesSchema.parse(base[ORIGINAL_VALUES_KEY] ?? {});
+  delete base[ORIGINAL_VALUES_KEY];
 
-  const present = await inTenant(spaceTenantId, (space) => mergeValues(space, original, row.copyId, base));
+  const present = await inTenant(spaceTenantId, (space) =>
+    mergeValues(space, original, row.copyId, base, originalValues),
+  );
   if (!present) return;
+  if (Object.keys(originalValues).length > 0) base[ORIGINAL_VALUES_KEY] = originalValues;
 
   const companies: [string, string][] = [];
   for (const company of original.companies) {
@@ -312,13 +347,15 @@ async function unlinkCompanies(
 /**
  * Field by field: a value the copy still has as it was taken gets the original's, and one that equals the original's is
  * taken as such again; a value a member changed stays. `lastContact` is the later of the two and never goes back.
- * Changes `base` to what was taken. `false` for a copy that is in the trash or gone.
+ * Changes `base` to what was taken and
+ * `seen` to what the original has where the member keeps another value. `false` for a copy that is in the trash or gone.
  */
 async function mergeValues(
   client: PoolClient,
   original: Original,
   copyId: string,
   base: Record<string, unknown>,
+  seen: Record<string, unknown>,
 ): Promise<boolean> {
   const databaseKey = COPY_DATABASES[original.kind];
   const schema = await readSystemSchema(client);
@@ -338,9 +375,13 @@ async function mergeValues(
       set(base, key, floor);
     } else if (isDeepStrictEqual(mine, theirs)) {
       set(base, key, theirs);
-    } else if (isDeepStrictEqual(mine, taken)) {
+      delete seen[key];
+    } else if (isDeepStrictEqual(mine, taken) || (Object.hasOwn(seen, key) && isDeepStrictEqual(mine, seen[key]))) {
       patch[key] = theirs;
       set(base, key, theirs);
+      delete seen[key];
+    } else {
+      seen[key] = theirs;
     }
   }
   await addUsedOptions(client, schema, original.options);
