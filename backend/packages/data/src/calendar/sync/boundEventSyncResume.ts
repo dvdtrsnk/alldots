@@ -57,8 +57,9 @@ export async function resumeChange(
   const version = change.kind === "cancel" ? null : change.event;
   const series = change.kind === "create" ? row : ownSeries;
   if (record.isGone) {
-    if (version === null) return { change, record, isSame: true };
-    if (series === null || change.kind === "cancel") throw new Error("An exception that came back has a series");
+    if (change.kind === "cancel") return { change, record, isSame: true };
+    // The states of a series and its exceptions go together: with both gone since the pass read them, it has no record.
+    if (series === null) return null;
     const live = { row: series, binding };
     return { change: { kind: "create", live, event: change.event }, record, isSame: false };
   }

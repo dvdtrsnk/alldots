@@ -54,18 +54,25 @@ export async function readOwnSourceRecords(
   return source?.userId === userId ? readOpenSyncRecords(pool, [source.calendarItemId]) : new Map();
 }
 
-/** The states by the space of their Event, which an exception that no item is joined to has from its series. */
-function statesBySpace(states: readonly BoundRemoteEvent[]): Map<string, BoundRemoteEvent[]> {
+/**
+ * The space of the Event of `state`, which an exception that no item is joined to has from its series in the same
+ * calendar, one of `states`; `null` when none tells it.
+ */
+export function spaceOfState(state: BoundRemoteEvent, states: readonly BoundRemoteEvent[]): string | null {
   const own = ownTenantId();
+  if (state.spaceTenantId !== own) return state.spaceTenantId;
+  const { calendarItemId } = state;
+  const series = states.find(
+    (row) => row.calendarItemId === calendarItemId && row.remoteId === seriesRemoteIdOf(state),
+  );
+  return series === undefined || series.spaceTenantId === own ? null : series.spaceTenantId;
+}
+
+function statesBySpace(states: readonly BoundRemoteEvent[]): Map<string, BoundRemoteEvent[]> {
   const spaces = new Map<string, BoundRemoteEvent[]>();
   for (const state of states) {
-    const { calendarItemId, spaceTenantId } = state;
-    const named =
-      spaceTenantId === own
-        ? states.find((row) => row.calendarItemId === calendarItemId && row.remoteId === seriesRemoteIdOf(state))
-        : state;
-    if (named === undefined || named.spaceTenantId === own) continue;
-    spaces.set(named.spaceTenantId, [...(spaces.get(named.spaceTenantId) ?? []), state]);
+    const spaceId = spaceOfState(state, states);
+    if (spaceId !== null) spaces.set(spaceId, [...(spaces.get(spaceId) ?? []), state]);
   }
   return spaces;
 }

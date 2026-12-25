@@ -613,7 +613,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       member's tenant leaves the new copy's version to a merge (`leaveVersionToMerge`), and the move is made again
       (`applyBoundChangeWithMove`). So the push of the item's waiting or next change reads the provider first and
       merges, wherever a run stopped, and does not overwrite the refused values.
-    - The limits: a copy that lived side by side brings nothing into an Event in the trash, and nobody is told. With two
+    - The limits: a copy that lived side by side brings nothing into an Event in the trash, and nobody is told. Nor when
+      no pass had read the calendar that the member moved an Event in the trash to, and it is restored before its push
+      ran: the space keeps its values, since nothing records what came with the move. With two
       other copies of the member the oldest becomes the source, and what differs in the other one
       is not carried over, also when the oldest is deleted next, but for a changed day, which a pass settles once that
       copy is the source.
@@ -1151,8 +1153,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     a zone has its series'; hidden details are none, *Adapters*), `recurrenceId` included, and clears its `cancelled`
     and `occurrenceDate`: the provider wins over a local edit of such a field, `alertMinutes` and private details stay
     unwritten as above, and the item keeps its id, page and edges.
-    Without a change of that item that waits, a version that was held back leaves an item with content of its own as it
-    is instead (*A day that is held back*).
+    Without a change of that item that waits, a version that was held back writes to an item with content of its own only
+    the fields in which it differs from the stored one (*A day that is held back*).
     When a change of that item waits for its
     push, the item keeps its content: the `sourceOfTruth` writes only `recurrenceId` and clears `occurrenceDate`, which
     mark an exception the provider holds. The state is stored with what the series gives that day as its snapshot

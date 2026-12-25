@@ -30,7 +30,8 @@ import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from
 import { readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY, EVENT_TIME_ZONE_PROPERTY_KEY } from "./syncedEventKeys.js";
 import { withTimesInEventZone } from "./zonedEventEdit.js";
-import { keysOf, plainFieldsOf, type DayField } from "./sync/boundEventDay.js";
+import { plainFieldsOf } from "./sync/boundEventDay.js";
+import { DAY_FIELDS, keysOf, type DayField } from "./sync/boundEventDayFields.js";
 import { addPersonFields, listPersonFields, removePersonFields } from "./sync/boundEventPushStore.js";
 
 /** The fields an occurrence copies from its series and keeps as they are on any day. */
@@ -137,8 +138,9 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
 };
 
 /**
- * What the write of its series gave the occurrence is nothing a person wrote there. A field of `chosen`, which a person
- * wrote before, stays theirs while it is not the series' as a whole, also when a sync wrote the series.
+ * What the write of its series gave the occurrence is nothing a person wrote there, also when it is only a part of a field,
+ * such as the end of a time whose start is the occurrence's own. A field of `chosen`, which a person wrote before, stays
+ * theirs while it is not the series' as a whole, also when a sync wrote the series.
  */
 async function forgetFollowedFields(
   client: PoolClient,
@@ -150,9 +152,12 @@ async function forgetFollowedFields(
   const occurrence = await itemsStore.getItemById(client, databaseId, occurrenceId);
   if (occurrence === null) return;
   const day = { item: occurrence.properties, series: series.properties, privateDetails: false };
-  const followed = plainFieldsOf(day).filter((field) => keysOf(field).some((key) => Object.hasOwn(patch, key)));
+  const plain = plainFieldsOf(day);
+  const isFollowed = (field: DayField): boolean =>
+    keysOf(field).some((key) => Object.hasOwn(patch, key)) && (plain.includes(field) || !chosen.has(field));
+  const followed = DAY_FIELDS.filter(isFollowed);
   if (followed.length > 0) await removePersonFields(client, occurrenceId, followed);
-  const kept = [...chosen].filter((field) => !followed.includes(field));
+  const kept = [...chosen].filter((field) => !isFollowed(field));
   if (kept.length > 0) await addPersonFields(client, occurrenceId, kept);
 }
 

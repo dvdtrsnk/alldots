@@ -2,13 +2,26 @@
 // (`boundEventSyncRecord.ts`). This module is its only writer. The rows are read and written in the scope of the space.
 import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
-import { parseFingerprint, type SyncRecord } from "./boundEventSyncRecord.js";
+import type { SyncRecord } from "./boundEventSyncRecord.js";
+
+const hmac = z.string().optional();
+const fingerprintSchema = z.strictObject({
+  name: hmac,
+  place: hmac,
+  description: hmac,
+  url: hmac,
+  schedule: hmac,
+  recurrenceRule: hmac,
+  exceptionDates: z.array(z.string()).optional(),
+});
+/** An HMAC of each field of a version, none of a field the record says nothing of. */
+export type Fingerprint = z.infer<typeof fingerprintSchema>;
 
 const recordRow = z.object({
   event_item_id: z.uuid(),
   binding_id: z.uuid(),
   tag: z.instanceof(Buffer),
-  fingerprint: z.unknown().transform(parseFingerprint),
+  fingerprint: fingerprintSchema,
   is_gone: z.boolean(),
   was_source: z.boolean(),
   is_notice_due: z.boolean(),

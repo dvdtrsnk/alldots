@@ -6,7 +6,7 @@
 import { z } from "zod";
 import type { Queryable } from "../../db/pool.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
-import { DAY_FIELDS, type DayField } from "./boundEventDay.js";
+import { DAY_FIELDS, type DayField } from "./boundEventDayFields.js";
 import {
   ACCOUNT_PUSH_ERROR_CODES,
   isRestoredDayCode,

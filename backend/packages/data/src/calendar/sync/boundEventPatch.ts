@@ -7,16 +7,8 @@ import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { resetPatch } from "../occurrenceReset.js";
 import { dayOfStart, EVENT_CANCELLED_PROPERTY_KEY, EVENT_RECURRENCE_ID_PROPERTY_KEY } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
-import {
-  DAY_FIELDS,
-  isPlainDay,
-  keysOf,
-  takenFields,
-  type DayBase,
-  type DayField,
-  type DayInSpace,
-  type DayVersion,
-} from "./boundEventDay.js";
+import { isPlainDay, takenFields, type DayBase, type DayInSpace, type DayVersion } from "./boundEventDay.js";
+import { DAY_FIELDS, keysOf, type DayField } from "./boundEventDayFields.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
   DETAIL_FIELD_KEYS,
@@ -110,7 +102,7 @@ export function contentOfNewItem(
   { privateDetails }: Pick<DayInSpace, "privateDetails">,
 ): RemoteEventFields {
   const { recurrenceId } = fields;
-  if (recurrenceId === null) return fields;
+  if (recurrenceId === null) return privateDetails ? { ...fields, description: null, url: null } : fields;
   const day = dayOfStart(recurrenceId);
   const taken = takenFields(event, { kind: "new", base }, { item: {}, series, privateDetails });
   const given = seriesFieldsOn(day, series, fields, { privateDetails: false, floating: false });

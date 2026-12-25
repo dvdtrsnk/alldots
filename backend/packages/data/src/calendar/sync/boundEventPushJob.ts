@@ -317,6 +317,7 @@ async function runPush(
 async function tellCancelled({ pool, spaceId }: ClaimedPush, target: BoundPushTarget): Promise<void> {
   if ((await withTransaction(pool, (c) => getActiveSpaceMembership(c, spaceId, target.userId))) === null) return;
   await inPersonalTenantScopeOf(pool, target.userId, async () => {
+    // Read before, in the space's tenant: the binding has ended, and no run writes a record of one that has.
     const open = await readOpenSyncRecords(pool, [target.calendarItemId]);
     await withTransaction(pool, async (client) => {
       const ids = await resolveCalendarSyncIds(client);

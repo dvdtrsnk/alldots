@@ -51,8 +51,8 @@ import {
   withDayBase,
   withGiven,
   type DayBase,
-  type DayField,
 } from "./boundEventDay.js";
+import type { DayField } from "./boundEventDayFields.js";
 import {
   boundEventFields,
   isLossTold,

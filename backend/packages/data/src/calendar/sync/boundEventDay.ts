@@ -9,6 +9,7 @@ import { copiedEndDate } from "../duplicateCalendarItem.js";
 import { occurrenceDayOf } from "../cancelledOccurrences.js";
 import { dayOfStart, EVENT_CANCELLED_PROPERTY_KEY, type LocalStart } from "../syncedEventFields.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
+import { DAY_FIELDS, keysOf, type DayField } from "./boundEventDayFields.js";
 import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
 import {
@@ -20,23 +21,13 @@ import {
   inSeriesZone,
   isSameSchedule,
   providedVersion,
-  SCHEDULE_GROUP_KEYS,
   seriesFieldsOn,
   snapshotFields,
   textOf,
 } from "./remoteEventPatch.js";
 
-export const DAY_FIELDS = [...DETAIL_FIELD_KEYS, "schedule"] as const;
-/** What a person or a calendar changes of a day as one: a text, or when the day's event is. */
-export type DayField = (typeof DAY_FIELDS)[number];
-
 /** An Event's properties or a provider's fields. */
 type EventContent = Readonly<Partial<Record<keyof RemoteEventFields, unknown>>>;
-
-/** The keys of a provider's fields that make up `field`. */
-export function keysOf(field: DayField): readonly (keyof RemoteEventFields)[] {
-  return field === "schedule" ? [...SCHEDULE_GROUP_KEYS, "timeZone"] : [field];
-}
 
 /** Whether two versions have the same value of the field. */
 export function isSame(field: DayField, one: EventContent, other: EventContent): boolean {

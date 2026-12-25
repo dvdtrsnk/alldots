@@ -131,7 +131,7 @@ import {
   leftToMerge,
   ownSourceCopy,
 } from "./boundEventPassStates.js";
-import { readOwnSourceRecords } from "./boundEventOpenRecords.js";
+import { readOwnSourceRecords, spaceOfState } from "./boundEventOpenRecords.js";
 import { storedReadOf } from "./boundEventSyncRecord.js";
 import { newState, newUnjoinedState, ownDayOf, ownTenantId, replaceMaster } from "./boundEventReplacement.js";
 
@@ -234,15 +234,9 @@ export async function tellLeftCancellations(
     const cancelled = await readCancelledChanges(pool, spaceId, memberUserId, eventIds);
     changes.push(...cancelled.map((change) => ({ spaceId, ...change })));
   }
-  // An exception that no state joined to its item yet names no space, but its series does.
-  const spaceOf = (row: BoundRemoteEvent) =>
-    row.spaceTenantId === own
-      ? rows.find(({ remoteId }) => remoteId === seriesRemoteIdOf(row))?.spaceTenantId
-      : row.spaceTenantId;
   const due = rows.flatMap((row) => {
-    const spaceId = spaceOf(row);
-    const isDue = openRecords.get(row.nonce)?.isNoticeDue === true;
-    return isDue && spaceId !== undefined && spaceId !== own ? [{ row, spaceId }] : [];
+    const spaceId = openRecords.get(row.nonce)?.isNoticeDue === true ? spaceOfState(row, rows) : null;
+    return spaceId === null ? [] : [{ row, spaceId }];
   });
   if (changes.length === 0 && due.length === 0) return null;
   return withTransaction(pool, async (client): Promise<PassEnd | null> => {

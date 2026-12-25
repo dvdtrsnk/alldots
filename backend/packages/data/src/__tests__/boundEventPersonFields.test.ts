@@ -273,6 +273,19 @@ it.each([
   expect(found.rows).toEqual(rows);
 });
 
+it("a day whose start another calendar brought has no choice of a person after they gave its series another end", async () => {
+  const t = await copies.dayCopy("second");
+  const id = await t.open();
+  await t.move({});
+  await t.move({ timeFrom: "08:45", timeTo: "09:30" });
+  await chooseAndSend(t, t.seriesId, { timeTo: "10:15" });
+
+  expect((await worlds.stored(id)).properties).toMatchObject({ timeFrom: "08:45", timeTo: "10:15" });
+  // No calendar has this mix of two times, so only the table tells what a later version of the day meets.
+  const { rows } = await admin.query("SELECT person_fields FROM bound_event_push_state WHERE event_item_id = $1", [id]);
+  expect(rows).toEqual([{ person_fields: [] }]);
+});
+
 it("a push that runs while a move leaves nothing of the day to send settles nothing", async () => {
   const world = await worlds.newWorld();
   const { a, owner, space } = world;

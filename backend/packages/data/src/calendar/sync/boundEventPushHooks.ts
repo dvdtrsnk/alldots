@@ -23,7 +23,7 @@ import {
 } from "../boundEventWriteGuard.js";
 import { listEventBindings, type SpaceEventBinding } from "../calendarBindingStore.js";
 import { enqueueCalendarBoundEventPush, enqueueCalendarSpaceEventPairing } from "./calendarAccountSyncEnqueue.js";
-import { DAY_FIELDS, keysOf } from "./boundEventDay.js";
+import { DAY_FIELDS, keysOf } from "./boundEventDayFields.js";
 import {
   addPersonFields,
   recordBoundEventPushIntent,

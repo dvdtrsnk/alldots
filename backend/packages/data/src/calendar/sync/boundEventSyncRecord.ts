@@ -4,29 +4,27 @@
 // space has of the copy already. It holds HMACs alone, keyed by the nonce of the member's state, so it says something only
 // while the state still has that nonce, and never to another member. Nothing here reads or writes the database.
 import { createHmac } from "node:crypto";
-import { z } from "zod";
 import type { ItemRow } from "../../types.js";
 import type { RemoteEventFields } from "./adapter.js";
 import {
-  DAY_FIELDS,
   dayBaseOf,
   fieldsOfDayBase,
   inOwnZone,
   isSame,
-  keysOf,
   neitherOf,
   newDayBase,
   withBrought,
   withDayBase,
   withGiven,
   type DayBase,
-  type DayField,
   type DayVersion,
 } from "./boundEventDay.js";
+import { DAY_FIELDS, keysOf, type DayField } from "./boundEventDayFields.js";
 import { followingSnapshot, pairedCopyOf, withPairedCopy } from "./boundEventCopy.js";
 import { lastFieldsOf } from "./boundEventPatch.js";
 import { seriesRemoteIdOf } from "./boundEventSync.js";
 import type { StoredRead } from "./boundEventOverwritten.js";
+import type { Fingerprint } from "./boundEventSyncRecordStore.js";
 import type { BoundRemoteEvent } from "./calendarSyncStore.js";
 import {
   baseFieldsOf,
@@ -40,20 +38,6 @@ import {
 
 /** A field a record can have, but for the days that a series leaves out, which have one HMAC each. */
 type RecordedField = DayField | "recurrenceRule";
-
-const hmac = z.string().optional();
-const fingerprintSchema = z.strictObject({
-  name: hmac,
-  place: hmac,
-  description: hmac,
-  url: hmac,
-  schedule: hmac,
-  recurrenceRule: hmac,
-  exceptionDates: z.array(z.string()).optional(),
-});
-/** An HMAC of each field of a version, none of a field the record says nothing of. */
-export type Fingerprint = z.infer<typeof fingerprintSchema>;
-export const parseFingerprint = (value: unknown): Fingerprint => fingerprintSchema.parse(value);
 
 /** What a run last wrote into the space from the copy with the binding. */
 export interface SyncRecord {
