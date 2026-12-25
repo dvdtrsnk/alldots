@@ -160,22 +160,29 @@ class ProjectMailLiveSDKTest {
 
     private fun File.holds(text: String) = walk().any { it.isFile && text in it.readText() }
 
-    /** Signs in, connects the socket and reads the project's list and its conversation. */
-    private suspend fun HomeSDK.readMail(): ProjectMailThreadViewModel {
+    /**
+     * Signs in and reads the project's list and its conversation; with [connected] the socket runs, which also has the
+     * window read the person's own mail ahead of its screens.
+     */
+    private suspend fun HomeSDK.readMail(connected: Boolean = true): ProjectMailThreadViewModel {
         val session = sessionViewModel().also { closers += it::close }
         withTimeout(MAIL_WAIT_MILLIS) { session.state.first { it.phase == SessionPhase.SIGNED_IN } }
-        sync.start()
-        val socket = withTimeout(MAIL_WAIT_MILLIS) { server.sockets.receive() }
-        server.sockets.send(socket)
-        // The first catch-up of a launch drops what was kept of the space's mail, so the reads wait for it.
-        until("the space caught up") { "GET /api/spaces/$MAIL_SPACE/api/sync/changes" in server.requests }
-        delay(SETTLE_MILLIS)
+        if (connected) connect()
         val list = space(MAIL_SPACE).projectMailViewModel(MAIL_PROJECT).also { closers += it::close }
         withTimeout(MAIL_WAIT_MILLIS) { list.state.first { it.phase == ProjectMailPhase.CONTENT } }
         val thread = space(MAIL_SPACE).projectMailThreadViewModel(THREAD).also { closers += it::close }
         withTimeout(MAIL_WAIT_MILLIS) { thread.state.first { it.phase == ProjectMailThreadPhase.CONTENT } }
         SECRETS.forEach { secret -> until("$secret is kept") { directory.holds(secret) } }
         return thread
+    }
+
+    private suspend fun HomeSDK.connect() {
+        sync.start()
+        val socket = withTimeout(MAIL_WAIT_MILLIS) { server.sockets.receive() }
+        server.sockets.send(socket)
+        // The first catch-up of a launch drops what was kept of the space's mail, so the reads wait for it.
+        until("the space caught up") { "GET /api/spaces/$MAIL_SPACE/api/sync/changes" in server.requests }
+        delay(SETTLE_MILLIS)
     }
 
     private suspend fun frame(text: String) {
@@ -187,9 +194,9 @@ class ProjectMailLiveSDKTest {
     }
 
     @Test fun `reading the mail of a project asks no personal mail and marks nothing read`() = runBlocking<Unit> {
-        sdk().readMail()
+        sdk().readMail(connected = false)
 
-        assertTrue(server.requests.none { " /api/mail" in it })
+        assertEquals(emptyList(), server.requests.filter { " /api/mail" in it })
         assertEquals(emptyList(), server.requests.filter { "/api/mail/" in it && !it.startsWith("GET ") })
         assertTrue(!directory.holds(PERSONAL_SECRET))
     }
