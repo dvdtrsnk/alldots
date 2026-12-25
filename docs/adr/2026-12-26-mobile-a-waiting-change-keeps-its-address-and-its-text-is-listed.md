@@ -36,9 +36,9 @@ the list asks again.
 ### A text the server will not take is listed
 
 A text of a page that the device cannot save any more, because its space is lost or the server answers `404` for it, is
-listed among the refused changes with the whole text, to be read, selected and discarded. It is not sent again. A page
-the person deleted on this device lists nothing. The page file is removed only once the list that holds the text is on
-the disk.
+listed among the refused changes with the lines the person wrote, to be read, selected and discarded. It is not sent
+again. A `404` of a page whose item the person deleted on this device lists nothing. The page file is removed only once
+the list that holds the text is on the disk.
 
 This narrows three rules of accepted records, which stay accepted otherwise:
 
@@ -49,13 +49,21 @@ This narrows three rules of accepted records, which stay accepted otherwise:
   [[2026-12-22-mobile-a-text-refused-for-a-viewer-leaves-the-page]]: it stays listed.
 - "a `404` forgets the page with its text" in the same record: the text is listed first.
 
+### A step of undo or redo follows the item
+
+A step was stored with the tenant its item was in. Its reads run with `FollowsMovedItems` in their coroutine context, and
+`AuthenticatedApi` sends such a read once more where the answer says the item is, naming the databases by the ids of the
+step's tenant; its writes go to the old address. The context carries it because a step is a closure over the repository
+ports, whose calls stay the same for a step and for a screen: a screen must learn of the move and replace itself. Only
+undo and redo use it.
+
 Rejected: rewriting the queue to the new tenant when a move is learned. A write that may already have reached the server
 would go out as a different request, the device would have to translate every id and address a later write refers to,
 and a move that the person makes twice, or that is learned halfway through, would have to be undone in the stored queue.
 
 ## Consequences
 
-- Nothing a person wrote is dropped by a move, and nothing is sent twice.
+- Nothing a person wrote is dropped by a move, and nothing is applied twice.
 - The device follows a move it has not been told of by its next request, at the price of one extra header and one
   status it has to read.
 - The list of refused changes can hold the text of a page of a space the person lost, until they discard it.

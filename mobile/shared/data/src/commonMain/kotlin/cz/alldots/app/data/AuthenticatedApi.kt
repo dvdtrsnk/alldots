@@ -15,8 +15,10 @@ import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.encodeURLPathPart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.concurrent.atomics.AtomicLong
@@ -163,8 +165,9 @@ class AuthenticatedApi(
     private val ownSpaces = SpaceMembership(this)
 
     /**
-     * The id of each space the person lost, once, after the device deleted what it kept of it; read again on every
-     * connect of the sync socket and after a request of a space that the server answered `404`.
+     * The id of each space that ended, after the device deleted what it kept of a lost one or moved what it kept of one
+     * whose project came back; found by the list read on every connect of the sync socket and after a request of a
+     * space that the server answered `404`.
      */
     val lostSpaces: Flow<String> get() = spaces.lost
 
@@ -183,17 +186,19 @@ class AuthenticatedApi(
      * space the device does not know yet, reads the list of the spaces again behind the request that told it: the list
      * is read through this api, so a request cannot wait for it. With [told], a move known before is told once more.
      */
-    internal suspend fun moved(itemId: String, from: String?, to: MovedTo, told: Boolean = false) {
-        val news = moves.moved(itemId, from, to.space)
-        if (!news && told && from != to.space) moves.told(itemId, from, to.space)
-        val layer = offline
-        val account = if (news) storage.load()?.let(::accountKey) else null
-        if (layer != null && account != null) {
-            layer.itemMoved(account, itemId, from, to.space)
-            val space = to.space
-            if (space != null && spaces.active?.contains(space) != true) layer.launch { spaces.refresh() }
+    internal suspend fun moved(itemId: String, from: String?, to: MovedTo, told: Boolean = false): Unit =
+        // A move is news once, so a caller that goes away between recording and applying it would leave it unapplied.
+        withContext(NonCancellable) {
+            val news = moves.moved(itemId, from, to.space)
+            if (!news && told && from != to.space) moves.told(itemId, from, to.space)
+            val layer = offline
+            val account = if (news) storage.load()?.let(::accountKey) else null
+            if (layer != null && account != null) {
+                layer.itemMoved(account, itemId, from, to.space)
+                val space = to.space
+                if (space != null && spaces.active?.contains(space) != true) layer.launch { spaces.refresh() }
+            }
         }
-    }
 
     /**
      * The app modules the signed-in account has switched off, as the windows of the process last learned the list,
@@ -306,8 +311,13 @@ class AuthenticatedApi(
     private suspend fun followed(session: StoredSession, request: ApiRequest, answer: ApiResponse): ApiResponse {
         val follows = request.method == HttpMethod.Get && currentCoroutineContext()[FollowsMovedItemsKey] != null
         val moved = (answer as? ApiResponse.Failure)?.itemMoved()?.takeIf { follows }
-        val there = moved?.let { dispatch(session, request.copy(space = it.to.space)) as? ApiResponse.Success }
-        return if (moved == null || there == null) answer else renamed(session, there, moved.to.space)
+        val there = moved?.let { dispatch(session, request.copy(space = it.to.space)) }
+        return when {
+            there is ApiResponse.Success -> renamed(session, there, moved.to.space)
+            // Without a usable answer there, the step is one to try again.
+            there == null || (there as ApiResponse.Failure).kind == FailureKind.UNAVAILABLE -> answer
+            else -> there
+        }
     }
 
     /** [there], an answer of the tenant [tenant], with its databases named by the ids of this api's tenant. */
@@ -346,10 +356,16 @@ class AuthenticatedApi(
      * Asks the space [space], which is not listed any more, where its item [itemId] is. It goes out past everything a
      * `404` of a space sets off, as it is asked while the list of the spaces is being read.
      */
-    internal suspend fun whereIs(space: String, itemId: String): ApiResponse {
+    internal suspend fun whereIs(space: String, itemId: String, requestTimeoutMillis: Long? = null): ApiResponse {
         val session = storage.load() ?: return refusalOf(null)
         val path = wirePath(space, "/api/items/${itemId.encodeURLPathPart()}")
-        return client.send(session.serverUrl, HttpMethod.Get, path, session.token)
+        return client.send(
+            session.serverUrl,
+            HttpMethod.Get,
+            path,
+            session.token,
+            requestTimeoutMillis = requestTimeoutMillis,
+        )
     }
 
     /**

@@ -88,11 +88,7 @@ class ReturnedSpaceTest : MovedItemsFixture() {
                 val device = waiting()
                 server.writesDown = true
                 server.end()
-                device.layer.store.spaces.project(account, FIRST_SPACE)
-                val answers: suspend () -> Unit = {
-                    device.connect()
-                }
-                probeAnswers(undecided) { answers() }
+                probeAnswers(undecided) { device.connect() }
 
                 assertEquals(listOf(FIRST_SPACE), device.queued().writes.map { it.shownIn }, "$undecided")
                 assertEquals(listOf<String?>(FIRST_SPACE), device.waitingPages().map { it.first.space })
@@ -123,5 +119,43 @@ class ReturnedSpaceTest : MovedItemsFixture() {
         assertEquals(listOf(null), device.queued().writes.map { it.shownIn })
         assertTrue(device.status().refused.isEmpty())
         assertTrue(gone.isEmpty())
+    }
+
+    @Test fun `a change of the values of a member is sent after the sharing ended without being compared`() = runTest {
+        server.share()
+        server.row(MOVED_TASK).values["response"] = "accepted"
+        val device = MovedDevice(this)
+        device.connect()
+        device.item(MOVED_TASK, FIRST_SPACE)
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        val body = """{"properties":{"response":"declined"},"ifVersion":"1"}"""
+        device.at(FIRST_SPACE).send(HttpMethod.Patch, "/api/items/$MOVED_TASK", body = body)
+        server.row(MOVED_TASK).values.remove("response")
+        server.row(MOVED_TASK).version = 2
+        server.end()
+
+        device.reconnect()
+
+        assertEquals("declined", server.row(MOVED_TASK).values["response"])
+        assertTrue(device.status().refused.isEmpty())
+        assertTrue(device.queued().writes.isEmpty())
+    }
+
+    @Test fun `a page that could not move when its space came back moves at the next read of the list`() = runTest {
+        val device = waiting()
+        server.writesDown = true
+        server.end()
+        // A directory in the place of the file makes its write fail.
+        val path = "${device.layer.store.root}/$account/pages/${keptFileName(null, MOVED_NOTE)}"
+        writeCacheFile("$path/in-the-way", "")
+
+        device.connect()
+        assertEquals(listOf<String?>(FIRST_SPACE), device.waitingPages().map { it.first.space })
+        deleteCachePath(path)
+        device.connect()
+
+        assertEquals(listOf<String?>(null), device.waitingPages().map { it.first.space })
+        assertEquals(1, device.moves.count { it.everything })
     }
 }

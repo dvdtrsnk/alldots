@@ -118,6 +118,8 @@ private class MovingServer(@Volatile var sharedIn: String?) {
             response.header("X-Alldots-Space", tenant ?: "personal")
         }
         val query = QUERY.matchEntire(path)
+        val name = NAME.find(body)?.groupValues?.get(1)
+        val target = TARGET.find(body)?.value
         when {
             path == "/api/spaces" -> json(
                 tenant?.let {
@@ -133,14 +135,13 @@ private class MovingServer(@Volatile var sharedIn: String?) {
                     .filterValues { !it.gone }.keys.sorted().joinToString(",") { json(it, asked) }
                 json("""{"items":[$listed],"nextCursor":null}""")
             }
-            path == "/api/databases/db-tasks-${suffix(asked)}/items" -> {
-                rows[MADE] = Row("tasks", NAME.find(body)!!.groupValues[1])
+            path == "/api/databases/db-tasks-${suffix(asked)}/items" && name != null -> {
+                rows[MADE] = Row("tasks", name)
                 json(json(MADE, asked), HttpStatusCode.Created)
             }
-            path == "/api/trash/restore" -> {
-                val id = TARGET.find(body)!!.value
-                rows.getValue(id).gone = false
-                json("""{"results":[{"id":"$id","status":"restored"}]}""")
+            path == "/api/trash/restore" && target != null -> {
+                rows.getValue(target).gone = false
+                json("""{"results":[{"id":"$target","status":"restored"}]}""")
             }
             item != null -> item(method, asked, item.groupValues[1], item.groupValues[2], body)
             else -> {

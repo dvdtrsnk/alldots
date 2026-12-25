@@ -735,10 +735,6 @@ private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, key: String): ApiR
 }
 
 /**
- * Reads the item [request] writes, in the tenant it is in now: the read and its answer, after at most
- * [MAX_FOLLOWED_MOVES] moves.
- */
-/**
  * How [request], the write [queued], goes out against the [item] that [reading] answered. A change queued in the
  * personal tenant whose item is in a space now is compared there, with nothing known of what the person saw: it goes
  * out where the server holds nothing or the same.
