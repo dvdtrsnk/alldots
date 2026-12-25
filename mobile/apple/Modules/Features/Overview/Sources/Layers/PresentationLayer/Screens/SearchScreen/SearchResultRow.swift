@@ -20,12 +20,20 @@ struct SearchResultRow: View {
                 .background(tile, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: result.title).font(.body).foregroundStyle(.primary)
-                if let spaceName = result.spaceName {
-                    Label(spaceName, systemImage: "person.2")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(Theme.Colors.brand)
-                        .accessibilityIdentifier(OverviewIdentifiers.resultSpace)
+                HStack(spacing: 4) {
+                    Text(verbatim: result.title).font(.body).foregroundStyle(.primary)
+                    if type == .project && result.isShared { SharedProjectMark() }
+                }
+                // A shared project would repeat its own title.
+                if type != .project, let spaceName = result.spaceName {
+                    HStack(spacing: 4) {
+                        Text(verbatim: spaceName)
+                        SharedProjectMark()
+                    }
+                    .font(.footnote)
+                    .foregroundStyle(Theme.Colors.secondaryText)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(OverviewIdentifiers.resultSpace)
                 }
                 if !subtitle.isEmpty {
                     Text(verbatim: subtitle).font(.footnote).foregroundStyle(Theme.Colors.secondaryText)

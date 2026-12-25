@@ -93,10 +93,10 @@ struct AppScene: View {
 }
 
 // MARK: - Subviews
-private extension AppScene {
+extension AppScene {
 
     /// Whether the tab bar shows Semp's button: on an iPhone-sized window only, where the tab bar is at the bottom.
-    var showsSempTab: Bool {
+    private var showsSempTab: Bool {
         #if os(iOS)
         horizontalSizeClass == .compact
         #else
@@ -209,7 +209,7 @@ private extension AppScene {
             )
         case .mailCompose(let start):
             AnyView(MailScreenFactory.compose { composition.models.makeMailCompose(start: start) })
-        case .projectMailSignals(let projectId):
+        case .projectMailSignals(let projectId, _):
             AnyView(
                 MailScreenFactory.projectSignals { composition.models.makeProjectMailSignals(projectId: projectId) }
             )
@@ -226,9 +226,7 @@ extension AppScene {
 
     /// The view of `destination`; a sheet gets a Semp bubble of its own, because it covers the one of the scene.
     static func destinationView(_ destination: AppDestination, composition: AppComposition) -> some View {
-        destinationContent(destination, composition: composition)
-            .sempSheetBubble(composition, enabled: destination.presentsAsSheet)
-            .coveredByLaterScreens(waitsForSheets: destination.space != nil)
+        MovedDestination(destination, composition: composition)
     }
 }
 

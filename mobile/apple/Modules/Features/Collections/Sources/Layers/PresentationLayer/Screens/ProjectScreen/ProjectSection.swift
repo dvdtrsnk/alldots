@@ -27,14 +27,23 @@ struct ProjectHeading: View {
     var count: Int?
     var level = ProjectHeadingLevel.one
     var isDimmed = false
+    /// The project is the root of a shared one, which the mark of it says.
+    var isShared = false
 
     // MARK: - Init
     init(title: LocalizedStringKey, count: Int? = nil, level: ProjectHeadingLevel = .one) {
         self.init(text: Text(title, bundle: .module), count: count, level: level)
     }
 
-    init(verbatim title: String, count: Int? = nil, level: ProjectHeadingLevel, isDimmed: Bool = false) {
+    init(
+        verbatim title: String,
+        count: Int? = nil,
+        level: ProjectHeadingLevel,
+        isDimmed: Bool = false,
+        isShared: Bool = false
+    ) {
         self.init(text: Text(verbatim: title), count: count, level: level, isDimmed: isDimmed)
+        self.isShared = isShared
     }
 
     private init(text: Text, count: Int?, level: ProjectHeadingLevel, isDimmed: Bool = false) {
@@ -51,6 +60,9 @@ struct ProjectHeading: View {
                 .font(level.font)
                 .tracking(-0.3)
                 .foregroundStyle(isDimmed ? Theme.Colors.secondaryText : Color.primary)
+            if isShared {
+                SharedProjectMark().padding(.leading, 4 - Theme.Spacing.small)
+            }
             if let count {
                 Text(String(count))
                     .font(.subheadline.weight(.semibold))
@@ -67,13 +79,44 @@ struct ProjectHeading: View {
 struct ProjectSection<Content: View>: View {
 
     // MARK: - Dependencies
-    let title: LocalizedStringKey
-    var count: Int?
-    var level = ProjectHeadingLevel.one
-    var indentsContent = true
-    @Binding var isOpen: Bool
-    let identifier: String
-    @ViewBuilder let content: Content
+    private let heading: ProjectHeading
+    private let indentsContent: Bool
+    @Binding private var isOpen: Bool
+    private let identifier: String
+    private let content: Content
+
+    // MARK: - Init
+    init(
+        title: LocalizedStringKey,
+        count: Int? = nil,
+        level: ProjectHeadingLevel = .one,
+        indentsContent: Bool = true,
+        isOpen: Binding<Bool>,
+        identifier: String,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.init(
+            heading: ProjectHeading(title: title, count: count, level: level),
+            indentsContent: indentsContent,
+            isOpen: isOpen,
+            identifier: identifier,
+            content: content
+        )
+    }
+
+    init(
+        heading: ProjectHeading,
+        indentsContent: Bool = true,
+        isOpen: Binding<Bool>,
+        identifier: String,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.heading = heading
+        self.indentsContent = indentsContent
+        _isOpen = isOpen
+        self.identifier = identifier
+        self.content = content()
+    }
 
     // MARK: - Body
     var body: some View {
@@ -83,7 +126,7 @@ struct ProjectSection<Content: View>: View {
             } label: {
                 HStack(spacing: Theme.Spacing.medium) {
                     ChevronSlot(symbol: "chevron.right", rotation: .degrees(isOpen ? 90 : 0))
-                    ProjectHeading(title: title, count: count, level: level)
+                    heading
                     Spacer(minLength: 0)
                 }
                 .contentShape(.rect)

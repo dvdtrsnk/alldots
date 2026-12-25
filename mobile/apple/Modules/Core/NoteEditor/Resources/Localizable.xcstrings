@@ -858,13 +858,13 @@
         "cs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tento prostor můžeš jen číst"
+            "value" : "Tenhle projekt můžeš jen číst"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You can only read this space"
+            "value" : "You can only read this project"
           }
         }
       }

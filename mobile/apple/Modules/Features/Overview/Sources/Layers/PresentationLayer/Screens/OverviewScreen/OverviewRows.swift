@@ -9,13 +9,12 @@ enum OverviewRows {
     // MARK: - Sections
     /// The cards of the overview in the order they are shown: each with the key of its title and its rows, none for a
     /// card without a row. The overview of a space has the Tasks and Recordings rows, the projects and the
-    /// collections, and the personal one lists the shared spaces below its collections.
+    /// collections.
     static func sections(_ content: OverviewContent) -> [OverviewSection] {
         [
             OverviewSection(titleKey: "overview.section.main", rows: main(content)),
             OverviewSection(titleKey: "overview.section.projects", rows: projects(content)),
-            OverviewSection(titleKey: "overview.section.collections", rows: collections(content)),
-            OverviewSection(titleKey: "overview.section.spaces", rows: spaces(content))
+            OverviewSection(titleKey: "overview.section.collections", rows: collections(content))
         ].filter { !$0.rows.isEmpty }
     }
 
@@ -154,6 +153,7 @@ enum OverviewRows {
                 tile: .tile(project.color, fallback: .purple),
                 title: Text(verbatim: project.name),
                 subtitle: status(project.status).map { Text(verbatim: $0) },
+                isShared: project.isShared,
                 target: .project(id: project.id),
                 identifier: OverviewIdentifiers.projectPrefix + project.id
             )
@@ -174,20 +174,10 @@ enum OverviewRows {
         }
     }
 
-    // MARK: - Spaces
-    /// A row for each shared space, which opens the overview of that space. A space has none of its own.
-    static func spaces(_ content: OverviewContent) -> [OverviewRow] {
-        guard !content.inSpace else { return [] }
-        return content.spaces.map { space in
-            OverviewRow(
-                id: space.id,
-                symbol: "person.2",
-                tile: .tile("#5856D6"),
-                title: Text(verbatim: space.name),
-                target: .space(id: space.id),
-                identifier: OverviewIdentifiers.spacePrefix + space.id
-            )
-        }
+    // MARK: - Unavailable projects
+    /// The shared projects that could not be loaded, named as one list, or nil when each of them loaded.
+    static func unavailableProjects(_ content: OverviewContent) -> String? {
+        content.unavailableProjects.isEmpty ? nil : content.unavailableProjects.formatted(.list(type: .and))
     }
 
     // MARK: - Words

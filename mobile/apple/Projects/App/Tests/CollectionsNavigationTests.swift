@@ -17,7 +17,7 @@ final class CollectionsNavigationTests: XCTestCase {
         context.register(overview, for: .overview)
         context.register(calendarStack, for: .calendar)
         let router = AppCollectionsRouter(context: context, tab: .overview)
-        router.showItem(itemId: "p1", databaseKey: "projects")
+        router.showItem(itemId: "p1", databaseKey: "projects", spaceId: nil)
         router.showCollection(projects)
         XCTAssertEqual(
             overview.pushed,
@@ -30,6 +30,25 @@ final class CollectionsNavigationTests: XCTestCase {
         XCTAssertTrue(overview.sheets.isEmpty)
     }
 
+    /// The caller names the tenant, so a shared project opens in its own and a personal link of it personally.
+    @MainActor
+    func testAnItemOpensInTheTenantTheCallerNamesWhateverTheTenantOfTheScreenIs() {
+        let context = NavigationContext()
+        let overview = StackSpy()
+        context.register(overview, for: .overview)
+        AppCollectionsRouter(context: context, tab: .overview)
+            .showItem(itemId: "p1", databaseKey: "projects", spaceId: "s1")
+        AppCollectionsRouter(context: context, tab: .overview, space: "s1")
+            .showItem(itemId: "pe1", databaseKey: "people", spaceId: nil)
+        XCTAssertEqual(
+            overview.pushed,
+            [
+                .collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview, space: "s1"),
+                .collectionItem(itemId: "pe1", databaseKey: "people", tab: .overview)
+            ]
+        )
+    }
+
     @MainActor
     func testARouterBelongsToOneTab() {
         let context = NavigationContext()
@@ -37,7 +56,7 @@ final class CollectionsNavigationTests: XCTestCase {
         let calendarStack = StackSpy()
         context.register(overview, for: .overview)
         context.register(calendarStack, for: .calendar)
-        AppCollectionsRouter(context: context, tab: .calendar).showItem(itemId: "p1", databaseKey: nil)
+        AppCollectionsRouter(context: context, tab: .calendar).showItem(itemId: "p1", databaseKey: nil, spaceId: nil)
         XCTAssertEqual(calendarStack.pushed, [.collectionItem(itemId: "p1", databaseKey: nil, tab: .calendar)])
         XCTAssertTrue(overview.pushed.isEmpty)
     }
@@ -52,7 +71,7 @@ final class CollectionsNavigationTests: XCTestCase {
         composition.navigation.register(journal, for: .journal)
         composition.navigation.register(calendarStack, for: .calendar)
 
-        composition.collectionsRouter(in: .journal).showItem(itemId: "p1", databaseKey: "projects")
+        composition.collectionsRouter(in: .journal).showItem(itemId: "p1", databaseKey: "projects", spaceId: nil)
         composition.collectionsRouter(in: .journal).showCollection(projects)
         composition.collectionsRouter(in: .calendar).showProjectAgent(projectId: "p2")
 
@@ -73,7 +92,7 @@ final class CollectionsNavigationTests: XCTestCase {
         let overview = StackSpy()
         context.register(overview, for: .overview)
         let router = AppCollectionsRouter(context: context, tab: .overview)
-        router.showEvent(itemId: "e1")
+        router.showEvent(itemId: "e1", spaceId: nil)
         XCTAssertEqual(
             overview.sheets,
             [.details(ItemDetailsTarget(kind: .event, id: "e1", tab: .overview, opening: .page))]
@@ -89,12 +108,12 @@ final class CollectionsNavigationTests: XCTestCase {
         let overview = StackSpy()
         context.register(overview, for: .overview)
         let router = AppCollectionsRouter(context: context, tab: .overview)
-        router.showItem(itemId: "t1", databaseKey: "tasks")
-        router.showItem(itemId: "e1", databaseKey: "events")
-        router.showItem(itemId: "pe1", databaseKey: "people")
-        router.showItem(itemId: "j1", databaseKey: "journal")
-        router.showItem(itemId: "b1", databaseKey: "books")
-        router.showItem(itemId: "c1", databaseKey: "companies")
+        router.showItem(itemId: "t1", databaseKey: "tasks", spaceId: nil)
+        router.showItem(itemId: "e1", databaseKey: "events", spaceId: nil)
+        router.showItem(itemId: "pe1", databaseKey: "people", spaceId: nil)
+        router.showItem(itemId: "j1", databaseKey: "journal", spaceId: nil)
+        router.showItem(itemId: "b1", databaseKey: "books", spaceId: nil)
+        router.showItem(itemId: "c1", databaseKey: "companies", spaceId: nil)
         XCTAssertEqual(
             overview.pushed,
             [
@@ -120,9 +139,9 @@ final class CollectionsNavigationTests: XCTestCase {
         let overview = StackSpy()
         context.register(overview, for: .overview)
         let router = AppCollectionsRouter(context: context, tab: .overview, closesSheet: true)
-        router.showItem(itemId: "p1", databaseKey: "projects")
+        router.showItem(itemId: "p1", databaseKey: "projects", spaceId: nil)
         router.showCollection(projects)
-        router.showEvent(itemId: "e1")
+        router.showEvent(itemId: "e1", spaceId: nil)
         router.showProjectMail(projectId: "p1", includeSubprojects: true)
         router.showProjectMailSignals(projectId: "p1")
         router.showProjectAgent(projectId: "p1")
@@ -208,9 +227,9 @@ final class CollectionsNavigationTests: XCTestCase {
         let overview = StackSpy()
         context.register(overview, for: .overview)
         AppCollectionsRouter(context: context, tab: .overview).showProjectMailSignals(projectId: "p1")
-        XCTAssertEqual(overview.pushed, [.projectMailSignals(projectId: "p1")])
+        XCTAssertEqual(overview.pushed, [.projectMailSignals(projectId: "p1", tab: .overview)])
         XCTAssertTrue(overview.sheets.isEmpty)
-        XCTAssertFalse(AppDestination.projectMailSignals(projectId: "p1").presentsAsSheet)
+        XCTAssertFalse(AppDestination.projectMailSignals(projectId: "p1", tab: .overview).presentsAsSheet)
     }
 
     @MainActor
@@ -264,12 +283,12 @@ final class CollectionsNavigationTests: XCTestCase {
     func testARouteBeforeTheStackIsRegisteredIsDroppedAndTheSameItemOnTopIsNotPushedTwice() {
         let context = NavigationContext()
         let router = AppCollectionsRouter(context: context, tab: .overview)
-        router.showItem(itemId: "p1", databaseKey: "projects")
+        router.showItem(itemId: "p1", databaseKey: "projects", spaceId: nil)
         let overview = StackSpy()
         context.register(overview, for: .overview)
         XCTAssertTrue(overview.pushed.isEmpty)
-        router.showItem(itemId: "p1", databaseKey: "projects")
-        router.showItem(itemId: "p1", databaseKey: "projects")
+        router.showItem(itemId: "p1", databaseKey: "projects", spaceId: nil)
+        router.showItem(itemId: "p1", databaseKey: "projects", spaceId: nil)
         XCTAssertEqual(overview.pushed, [.collectionItem(itemId: "p1", databaseKey: "projects", tab: .overview)])
     }
 }

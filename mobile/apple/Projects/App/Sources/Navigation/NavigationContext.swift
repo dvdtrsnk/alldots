@@ -25,10 +25,13 @@ final class NavigationContext {
     let passwordReset = PasswordResetPresentation()
     /// The window's debug menu sheet, which `openDebugMenu()` opens.
     let serverEnvironment = ServerEnvironmentPresentation()
-    /// The window's notice that the space it showed is gone, which `closeLostSpaces()` raises.
+    /// The window's notice that the project it showed is gone, which `closeLostSpaces()` raises.
     let lostSpace = LostSpacePresentation()
-    /// The shared spaces the person lost while a stack still holds a screen or a sheet of them.
-    private var lostSpaces: Set<String> = []
+    /// The items that moved to another tenant, which the screens of every stack follow.
+    let moved = MovedScreens()
+    /// The shared spaces the person lost while a stack still holds a screen or a sheet of them, with the name of the
+    /// project of each.
+    private var lostSpaces: [String: String?] = [:]
 }
 
 // MARK: - Stack registration
@@ -47,7 +50,8 @@ extension NavigationContext {
         stacks = [:]
         covered = [:]
         waitingRoutes = [:]
-        lostSpaces = []
+        lostSpaces = [:]
+        moved.reset()
     }
 
     /// The stack registered for `tab`, or nil before one is.
@@ -146,40 +150,42 @@ extension NavigationContext {
 // MARK: - Lost spaces
 extension NavigationContext {
 
-    /// The person lost the shared space `id`. A tab with something of the space in front closes at once
-    /// (`closeLostSpaces()`); one with something else in front keeps it open over what it holds of the space.
-    func closeSpace(_ id: String) {
-        lostSpaces.insert(id)
+    /// The person lost the shared space `id`, whose project was called `name`. A tab with something of the space in
+    /// front closes at once (`closeLostSpaces()`); one with something else in front keeps it open over what it holds of
+    /// the space.
+    func closeSpace(_ id: String, name: String?) {
+        lostSpaces.updateValue(name, forKey: id)
         closeLostSpaces()
     }
 
     /// Closes the stacks that hold something of a lost space in each tab that has something of that space in front:
     /// their sheets close and they show their roots. The Overview tab is then shown and the notice raised that the
-    /// space is gone. A space no stack holds anything of any more is forgotten, without a notice when its screens left
+    /// project is gone, unless one is shown already. A space no stack holds anything of any more is forgotten, without a notice when its screens left
     /// otherwise. Whoever shows a stack calls this each time the stack's depth or its sheet changed, or a
     /// sheet showed or hid the stack. Nothing happens while something covers the whole window.
     func closeLostSpaces() {
         guard !isBlocked, !lostSpaces.isEmpty else { return }
-        var closed = false
+        var closed: String?
         for tab in stacks.keys {
-            guard let space = front(of: tab)?.space, lostSpaces.contains(space) else { continue }
+            guard let space = front(of: tab)?.space, lostSpaces[space] != nil else { continue }
             for stack in layers(of: tab) where stack.holds(space: space) {
                 stack.showRoot()
-                closed = true
+                closed = closed ?? space
             }
         }
+        let name = closed.flatMap { lostSpaces[$0] ?? nil }
         let held = stacks.keys.flatMap(layers)
-        lostSpaces = lostSpaces.filter { space in held.contains { $0.holds(space: space) } }
-        guard closed else { return }
+        lostSpaces = lostSpaces.filter { space, _ in held.contains { $0.holds(space: space) } }
+        guard closed != nil else { return }
         select(.overview)
-        lostSpace.isShown = true
+        if !lostSpace.isShown { lostSpace.show(projectName: name) }
     }
 
     /// Something of `space` is about to open, which a person invited to the space again does while a stack still holds
     /// a screen from before the loss. When the space is still lost, the first read of the new screen finds the loss
     /// again.
     private func forgetLoss(of space: String?) {
-        if let space { lostSpaces.remove(space) }
+        if let space { lostSpaces.removeValue(forKey: space) }
     }
 
     /// The tab's own stack, then the own stack of each sheet that covers it, the sheet in front last.

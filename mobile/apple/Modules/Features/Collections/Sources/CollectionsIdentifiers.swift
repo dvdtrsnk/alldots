@@ -91,6 +91,11 @@ enum CollectionsIdentifiers {
     /// The heading of the owner's mail linked to a project of a space, which opens it.
     static let projectLinkedMail = "project.linkedMail"
     static let projectRelated = "project.related"
+    static let projectSharedLine = "project.sharedLine"
+    static let projectPersonalLinks = "project.personalLinks"
+    static let personalLinkGroupPrefix = "project.links."
+    static let personalLinkPrefix = "project.link."
+    static let unavailableProjects = "collection.unavailableProjects"
     /// The entry to Semp's settings in the project, in the project's settings.
     static let projectAgent = "project.settings.agent"
     /// Followed by the subproject's id, e.g. `project.subproject.p2`.

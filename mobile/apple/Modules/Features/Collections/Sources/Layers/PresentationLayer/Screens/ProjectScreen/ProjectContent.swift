@@ -33,7 +33,7 @@ struct ProjectContent: View {
 
     /// The sections that open and close.
     enum PageSection: Hashable {
-        case subprojects, related
+        case subprojects, related, personalLinks
 
         var isOpenByDefault: Bool { self != .related }
     }
@@ -43,7 +43,10 @@ struct ProjectContent: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.large) {
                 if let parent = state.project?.parent {
-                    ProjectParentButton(parent: parent) { show(.project(parent.id)) }
+                    ProjectParentButton(parent: parent) { show(.project(parent)) }
+                }
+                if header.isShared {
+                    SharedProjectLine { show(.sharing) }
                 }
                 ProjectLinkHeading(
                     title: "project.tasks",
@@ -58,6 +61,14 @@ struct ProjectContent: View {
                     )
                 }
                 relatedSection
+                if !state.personalLinks.isEmpty {
+                    PersonalLinksSection(
+                        groups: state.personalLinks,
+                        related: state.related,
+                        isOpen: binding(.personalLinks),
+                        send: send
+                    )
+                }
                 contentSection
                 AttributionSection(state: state)
             }

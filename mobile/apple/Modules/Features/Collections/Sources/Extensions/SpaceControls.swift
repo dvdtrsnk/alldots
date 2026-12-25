@@ -33,10 +33,23 @@ struct SpaceControls: Equatable {
     /// Whether the mail of a project, the signals that mark it and dropping a row on the Semp bubble are offered.
     var showsPersonalFeatures: Bool { !inSpace }
 
+    /// What the person may do with `row`: the merged list of projects says it row by row.
+    func controls(of row: CollectionRow) -> SpaceControls {
+        SpaceControls(inSpace: inSpace || row.spaceId != nil, readOnly: readOnly || row.readOnly)
+    }
+
     /// The collections connected to an item that a space has: its mail threads are not among them.
     func related(_ related: [RelatedView]) -> [RelatedView] {
         showsPersonalFeatures ? related : related.filter { $0.databaseKey != DatabaseKey.threads }
     }
+}
+
+// MARK: - Rows
+extension CollectionRow {
+
+    /// Whether the row may be put under another project: also the root of a shared project for its viewer, because
+    /// where it stands is their own.
+    var canMove: Bool { !readOnly || isShared }
 }
 
 // MARK: - Environment
@@ -46,12 +59,12 @@ extension EnvironmentValues {
 }
 
 // MARK: - Notice
-/// The line a screen shows while the member can only read the space.
+/// The line a screen shows while the member can only read the project.
 struct ReadOnlyNotice: View {
 
     // MARK: - Body
     var body: some View {
-        Label { Text("space.readOnly", bundle: .module) } icon: { Image(systemName: "eye") }
+        Label { Text("project.readOnly", bundle: .module) } icon: { Image(systemName: "eye") }
             .font(.footnote)
             .foregroundStyle(Theme.Colors.secondaryText)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -66,7 +79,7 @@ struct ReadOnlyNotice: View {
 // MARK: - Modifiers
 extension View {
 
-    /// Makes `row` an object the Semp bubble can be dropped on, except in a space: the bubble is the person's own chat.
+    /// Makes `row` an object the Semp bubble can be dropped on.
     func sempDropTarget(of row: CollectionRow, _ appearance: CollectionAppearance) -> some View {
         modifier(SempDropTarget(row: row, appearance: appearance))
     }
@@ -84,16 +97,9 @@ private struct SempDropTarget: ViewModifier {
     // MARK: - Dependencies
     let row: CollectionRow
     let appearance: CollectionAppearance
-    @Environment(\.spaceControls)
-    private var controls
 
     // MARK: - Body
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if controls.showsPersonalFeatures {
-            content.dropTarget(appearance.sempTarget(of: row))
-        } else {
-            content
-        }
+        content.dropTarget(appearance.sempTarget(of: row))
     }
 }

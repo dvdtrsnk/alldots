@@ -20,6 +20,7 @@ struct NotesField: View {
         TextField(text: $draft, axis: .vertical) { Text("item.media.notes.placeholder", bundle: .module) }
             .lineLimit(3...12)
             .focused($focused)
+            .holdsScreen(focused)
             .disabled(!field.editable)
             .accessibilityIdentifier(CollectionsIdentifiers.fieldPrefix + field.propertyKey)
             .onAppear { draft = saved }

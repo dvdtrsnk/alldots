@@ -11,7 +11,7 @@ struct SubprojectsSection: View {
     let project: ProjectView
     @Binding var isOpen: Bool
     let send: (ItemAction) -> Void
-    let open: (String) -> Void
+    let open: (ProjectLine) -> Void
 
     /// How far each level below the project moves a row to the right, as in the list of projects.
     private static let indent: CGFloat = 16
@@ -50,12 +50,13 @@ private extension SubprojectsSection {
             heading: ProjectHeading(
                 verbatim: line.project.title,
                 level: .three,
-                isDimmed: line.project.closed
+                isDimmed: line.project.closed,
+                isShared: line.project.isShared
             ),
             identifier: CollectionsIdentifiers.subprojectPrefix + line.id
-        ) { open(line.id) }
+        ) { open(line.project) }
             .padding(.leading, Self.indent * CGFloat(line.depth - 1))
-            .accessibilityLabel(Text(label(of: line)))
+            .accessibilityLabel(SharedProjectLabel.text(label(of: line), isShared: line.project.isShared))
     }
 
     /// The project's name, with that it is closed when it is, worded as one string so a translation can order it.
