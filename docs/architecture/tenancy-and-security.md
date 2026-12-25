@@ -364,6 +364,7 @@ the space. Members keep working until the move.
   notes, except a last contact, of which the later date holds. A pointer becomes an edge again, or stays when its other end is in
   another space. A row that was parked returns when what it names still exists, a newer row with the same key wins,
   and what does not return is counted by kind in `project_transfers.unrestored_counts`.
+  The mail the space keeps comes back with them (*Mail of a shared project* in `domain-mail-and-inbox.md`).
 - **The space is left empty.** The purge of a space whose project went back first checks that only rows of its seed are
   left. When anything else is there it logs `project_space_not_empty` and purges nothing in that run: it moves those
   rows the same way for an `active` owner, and waits while the account is not active. The space of an owner whose
