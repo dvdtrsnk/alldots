@@ -452,3 +452,7 @@ It is a sketch and no base to build on. It reads only the calendars of the pass,
 - Actor: `claude-delegated-by-david`
 - Model: `claude-opus-5-6`
 - Date: 2026-12-24
+
+## Correction (2026-12-25)
+
+The sentence that A3-D1 needs a server without sync tokens is wrong: the test shows it in the same way on one with them (`sp-ae14697f-8dc3-4810-a02a-e5e8a6230913-proofs.md`, A3-D1). By the decision of the controller it is no known limit any more; sp-ae14697f-8dc3-4810-a02a-e5e8a6230913 repairs it.
