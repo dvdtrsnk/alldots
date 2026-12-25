@@ -32,6 +32,8 @@ final class NavigationContext {
     /// The shared spaces the person lost while a stack still holds a screen or a sheet of them, with the name of the
     /// project of each.
     private var lostSpaces: [String: String?] = [:]
+    /// The deleted project each tab is still to leave.
+    var abandonedProjects: [AppTab: String] = [:]
 }
 
 // MARK: - Stack registration
@@ -51,6 +53,7 @@ extension NavigationContext {
         covered = [:]
         waitingRoutes = [:]
         lostSpaces = [:]
+        abandonedProjects = [:]
         moved.reset()
     }
 
@@ -164,6 +167,7 @@ extension NavigationContext {
     /// otherwise. Whoever shows a stack calls this each time the stack's depth or its sheet changed, or a
     /// sheet showed or hid the stack. Nothing happens while something covers the whole window.
     func closeLostSpaces() {
+        leaveAbandonedProjects()
         guard !isBlocked, !lostSpaces.isEmpty else { return }
         var closed: String?
         for tab in stacks.keys {
