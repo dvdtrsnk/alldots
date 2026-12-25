@@ -1002,8 +1002,9 @@ changed since (`mail/mailThreadChanges.ts`, hooks in `mail/mailThreadChangeHooks
   `tasks`), `POST /api/mail/threads/:threadId/tasks` (owner or editor), `GET /api/mail/messages/:emailId/content` (what
   is stored; otherwise `remote` with the reason; no provider is ever asked), and `POST
   …/attachments/:attachmentId/save`, which makes a Files item of the thread's projects. Bytes are read over
-  `GET /api/blobs/:id`. Global search, related items and relation reads work for kept mail; a mail search result carries
-  `mine`.
+  `GET /api/blobs/:id`. Global search, related items and relation reads work for kept mail; a mail search result of a
+  space carries `mine`. Every mail search result, personal or of a space, carries `messageId`: the stored `Message-ID`
+  of the message of its `itemId`, `null` for the ingest's `<no-message-id-…>` stand-ins.
 - `POST /api/mail/drafts` (personal) takes `replyTo: { spaceId, emailId }` from a member: a draft of the member's own
   mailbox with subject, quoted text and recipients, and `In-Reply-To` for an answer. Every read of the draft answers
   `replyTo` with `projectIds` while the member can still read the source. When an answer (not a forward) is sent, its

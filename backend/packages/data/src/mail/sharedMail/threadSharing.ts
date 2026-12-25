@@ -81,12 +81,12 @@ export async function openConversationInSpace(
     withTransaction(pool, (client) =>
       asSharedMailWriter(async () => {
         assertMemberMayWrite();
-        if (dryRun) return requireSpaceProject(client, added.projectId);
-        await lockKeptMail(client);
-        await requireSpaceProject(client, added.projectId);
         const [first] = added.messages;
         if (first === undefined)
           throw new ConflictError("The thread has no message to share", undefined, "mail_thread_not_shareable");
+        if (dryRun) return requireSpaceProject(client, added.projectId);
+        await lockKeptMail(client);
+        await requireSpaceProject(client, added.projectId);
         const threadId =
           added.intoThreadId ??
           (await findKeptThreadOf(client, added)) ??
