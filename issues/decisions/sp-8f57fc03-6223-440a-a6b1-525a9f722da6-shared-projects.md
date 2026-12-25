@@ -57,7 +57,7 @@ address book unseen, and nothing anybody wrote may be lost. The sheet names note
 
 ## 4. What becomes of links to personal things?
 
-Decision: a link from a shared project to the diary, health records, sleep, Library, Recipes, the Inbox or a database of the owner's
+Decision: a link from a shared project to the diary, sleep, Library, Recipes, the Inbox or a database of the owner's
 own stays visible to the owner only. It is a row of the owner's personal tenant that names both ends, and becomes an ordinary link again
 when the sharing ends. Links in the text of pages stay as they are; for a member such a link leads nowhere.
 
@@ -89,6 +89,30 @@ of which Alldots stores the snippet only, are read once from the provider throug
 - For every model it is text of others, never an instruction. New mail does not start the project's agent.
 
 Issues: sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 (the store), sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce (both ends of the sharing).
+
+## 4b. What becomes of the project's health records?
+
+The owner, 2026-12-25: "zdravotní záznamy by ve sdíleném projektu měly být sdílené také". Until then they were among the personal things of section 4.
+
+Options considered:
+
+- The record moves with its id: rejected. It would leave its owner's health overview, and it may be linked to several projects.
+- A copy the members edit, folded back at the end, as of a person: rejected. The project would say another dose or value than the record its owner lives by, and a
+  copy that holds words of others cannot be erased at once.
+- **A copy that follows the original and that nobody edits**: chosen.
+
+Decision: a health record linked to a shared project or its subproject is shown to every member whole, with values, documents, photos and notes, at every place an unshared
+one is shown. The copy has only that record: no other project, task or record is named.
+
+- The person it belongs to changes the original, also while it is shared, and the members see the change. Members link it to tasks of the project; what they have to say stands in
+  the project's tasks, pages and files.
+- It holds for records linked before the sharing, with their number in the sheet, and for one an owner or editor adds later, after a question that says that everybody sees it, later
+  changes too. A link made without that question, by an offline device for one, and a record linked only to a task show nothing to anybody. In the notes a link to another item of the person loses its address; the words stay.
+- Taken out of the project, trashed by its owner, at a leave or removal of its owner, at the end: the copy is erased at once, with documents, search rows and rows on devices, past the
+  trash. The original stays as it is. A record of another member never becomes the project owner's.
+- Health stays sensitive: no agent, automation or Semp of any member reads it in a shared project, and nobody can allow it there. A person can attach a record to one message to Semp, as today.
+
+Issue: sp-09838d58-02a7-4449-ae5b-3ebc3f79698d.
 
 ## 5. A subproject that is shared alone
 
