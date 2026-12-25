@@ -18,12 +18,24 @@ would see goes to the owner.
 "Měly by se všechny tyto sdílené objekty ukazovat úplně stejně jako ty nesdílené všem uživatelům s přístupem do toho projektu." It replaces the controller's first
 decision below.
 
-- Every task, event, page, file, recording and other item of a shared project is shown to every member where an unshared one is shown to its owner, whoever it is
-  assigned to: in the calendar (day, week, month, agenda), in Today, Planned and All, in lists, search and counts, and to Semp.
+- Every event, page, file, recording and other item of a shared project is shown to every member where an unshared one is shown to its owner: in the calendar (day, week,
+  month, agenda), in lists, search and counts, and to Semp. So are its tasks in the project itself, in All, in search and at everything they are linked to; a person's own day is
+  the exception below.
 - The initials on the row say whose task it is, and the filter "Assigned to me" narrows a list.
-- Reminders are not "shown". A task reminds the people it is assigned to, and every member while it is assigned to nobody; each with their own setting.
 - A person's own hiding works on these items as on their own: a hidden calendar, a filter, the switch "In my day" turned off for one item.
 - What belongs to one person stays theirs: their habit on a task (the task itself is shown to everybody), pin, area, order, note and links ("Only for you").
+
+### Whose day a task is in
+
+His later decision, the same evening: "Ten mechanismus pro zobrazení v kalendáři apod. podle přiřazení se mi líbí - zachovej ho i při předělání sdílených projektů. Nový úkol ve sdíleném
+projektu = je přiřazený pouze tvůrci, ale může být přiřazen i více lidem najednou." It replaces, for tasks, what the decision above says about the calendar, Today and Planned.
+
+- A person's Calendar (every view, agenda), Today, Planned, their counts and the reminders hold the tasks assigned to them, also together with others, and those assigned to nobody. A task
+  assigned only to somebody else is not there. The switch "In my day" of one item overrules this both ways, for this person only; what is in the day can remind.
+- A new task belongs to who makes it and to nobody else, wherever it is made; who confirms an Inbox card, who asks Semp and who moves a personal task into the project makes it. The form shows
+  it, and it can be given to several people at once or to nobody. The next day of a repeating task keeps its people.
+- Taken by the planner and the controller, told to the owner: the open tasks a project has when it is shared are assigned to its owner; what the project's agent makes by itself is assigned to
+  nobody; when a person leaves, their open tasks lose them, so that one nobody else has is in everybody's day.
 
 ## His decision on mail, people and events (2026-12-25)
 
@@ -48,7 +60,7 @@ problems and chats of the project's agent go to the owner and to who asked; page
 
 They follow the recommendations of the proposal and are easy to change; each is in one place of one issue.
 
-1. Replaced by the owner's decision above. (It kept tasks assigned to somebody else out of Today.)
+1. Replaced by the owner's decision *Whose day a task is in*, which keeps tasks assigned to somebody else out of Today and also says who a new one belongs to.
 2. Events of a shared project have the project's color, orange (`#FF9500`) without one.
 3. Members who may edit the project may change its events in the owner's connected calendar too, when the owner organizes them and they have no guests. The owner can switch it off when sharing and later.
 4. Replaced by the owner's decision above, but for one limit that stays and that the sharing sheet names: new mail of a new conversation is not added to a shared project by itself.
@@ -99,7 +111,7 @@ subproject of a shared project opens the sharing of the whole project.
 
 ## 6. Whose task it is
 
-Initials on the right of the row, two and "+1" for more people, nothing for a task without a person. Assigning works in the details and while editing the row.
+Initials on the right of the row, two and "+1" for more people, nothing for a task without a person. Assigning works in the details, while editing the row and in the form of a new task.
 "Assigned to me" moves from the segments into the filter.
 
 ## Without a further question
