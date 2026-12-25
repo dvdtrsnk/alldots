@@ -349,8 +349,8 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         val ids = queued?.ids.orEmpty()
         val settled = queued?.settled.orEmpty().filter { it.seq > acknowledged }.map { it.write }
         val writes = (settled + queued?.writes.orEmpty())
-            .filter { it.space == read.space }
-            .mapNotNull { it.pending(ids) }
+            .filter { it.shownIn == read.space }
+            .mapNotNull { it.inTenantOf(account, read.space)?.pending(ids) }
         val day = CalendarDay.parse(today())
         if (writes.isEmpty() || day == null) return answer
         val related = writes.flatMap(::relatedIds).distinct().mapNotNull { id ->
@@ -368,6 +368,18 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         val titles = related.mapNotNull { (id, kept) -> kept.titleOf()?.let { id to it } }.toMap()
         val context = ProjectionContext(databases, day, titles, created, schema?.objectAt("tenant")?.text("timezone"))
         return QueuedWriteProjection.apply(read, answer, writes, context)
+    }
+
+    /**
+     * [this] write as the tenant [space] that shows it has it: a create made in another tenant names its database by
+     * the id of the same key there; `null` when the device does not know that id.
+     */
+    private suspend fun QueuedWrite.inTenantOf(account: String, space: String?): QueuedWrite? {
+        if (this.space == space || newId == null) return this
+        val database = segment(path, DATABASE_SEGMENT) ?: return this
+        if (!path.startsWith("/api/databases/")) return this
+        val there = store.databaseIdIn(account, database, this.space, space) ?: return null
+        return copy(path = path.replaceFirst("/$database/", "/$there/"))
     }
 
     /** The items a write names besides the one it writes: the targets of its relations. */
