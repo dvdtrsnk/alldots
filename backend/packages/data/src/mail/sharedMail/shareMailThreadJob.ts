@@ -327,8 +327,9 @@ async function fillOne(run: Run, emailId: string, source: SourceMessage): Promis
       if (!(error instanceof MailContentUnavailableError)) throw error;
       const reason: MailContentUnavailableReason = error.reason;
       await writeKept(run, (client) => setSharedMailContentError(client, { emailId, userId: run.userId }, reason));
-      // Neither is worth a retry. A message that is gone may be back by the next sync, whose job asks once more.
-      return reason === "attachmentTooLarge" || reason === "messageNotFound";
+      // Neither is worth a retry. A message that is gone may be back by the next sync, whose job asks once more. A
+      // message without a mailbox has no provider a retry could ask.
+      return reason === "attachmentTooLarge" || reason === "messageNotFound" || source.mailboxless;
     }
     await writeKept(run, async (client) => {
       const result = await fillKeptMessage(client, { emailId, message: source, ...content });

@@ -47,6 +47,7 @@ export function seedKeptMail(pool: Pool, input: { userId: string; projectId: str
           body: "<p>Kept</p>",
           date: "2026-10-16T10:00:00.000Z",
           attachments: [],
+      mailboxless: false,
         },
         attachments: [attachment],
       });

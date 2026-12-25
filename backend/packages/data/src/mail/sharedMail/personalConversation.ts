@@ -52,6 +52,7 @@ const messageRow = z.object({
   body: z.string(),
   date: z.string().nullable(),
   attachments: z.array(attachmentRow),
+  mailboxless: z.boolean(),
 });
 
 export interface SourceMessage {
@@ -69,6 +70,7 @@ export interface SourceMessage {
   body: string;
   date: string | null;
   attachments: SourceAttachment[];
+  mailboxless: boolean;
 }
 
 /** What makes a message the same one in two mailboxes. */
@@ -119,7 +121,7 @@ export async function listKeptSourceMessages(client: PoolClient, threadId: strin
   const { rows } = await client.query(
     `${FOLDER_DEFINITION_CTE}
      SELECT m.item_id AS email_id, m.message_id, m.in_reply_to, m."references", m.envelope, m.preview_text,
-       m.content_state, m.message_kind,
+       m.content_state, m.message_kind, m.mailbox_item_id IS NULL AS mailboxless,
        COALESCE(i.properties->>'name', '') AS subject, COALESCE(i.properties->>'sender', '') AS sender,
        COALESCE(i.properties->>'recipients', '') AS recipients, COALESCE(i.properties->>'body', '') AS body,
        NULLIF(i.properties->>'date', '') AS date,
@@ -151,6 +153,7 @@ export async function listKeptSourceMessages(client: PoolClient, threadId: strin
       body: row.body,
       date: row.date,
       attachments: row.attachments,
+      mailboxless: row.mailboxless,
     };
   });
 }
