@@ -102,6 +102,7 @@ import {
   getBoundEventRemoteStateOfSpaceEvent,
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
+  forgetBoundEventEtag,
   moveBoundEventRemoteState,
   newSyncNonce,
   updateBoundEventRemoteState,
@@ -856,10 +857,12 @@ export async function applyBoundOperation(
   const mergeBase = outcome?.kind === "applied" ? outcome.mergeBase : undefined;
   const isLeft = outcome?.kind === "pendingPush" || outcome?.kind === "storedAnew";
   if (isLeft || mergeBase !== undefined) pass.heldCalendars.add(target.calendarItemId);
+  const readsFirst = outcome?.kind === "pendingPush" && outcome.readsFirst === true;
   if ((isLeft || outcome === null) && change.kind === "update" && row.href !== change.event.href) {
     const { href } = change.event;
     // The change is not stored, but a push finds the event only at its new address.
     return inClaimedStep(pool, input, passId, async (client) => {
+      if (readsFirst) await forgetBoundEventEtag(client, row);
       const moved = await moveBoundEventRemoteState(client, row, href);
       if (moved === 0) pass.heldCalendars.add(target.calendarItemId);
     });
@@ -876,6 +879,7 @@ export async function applyBoundOperation(
       deleteBoundEventRemoteStates(client, former.calendarItemId, [former.remoteId]),
     );
   }
+  if (readsFirst) return inClaimedStep(pool, input, passId, (client) => forgetBoundEventEtag(client, row));
   if (outcome === null || isLeft) return null;
   if (outcome.kind === "held") return inClaimedStep(pool, input, passId, (client) => holdDeletion(client, row));
   if (outcome.kind === "ended" && pass.pairedBindingIds.has(change.live.binding.bindingId)) {
@@ -1022,6 +1026,12 @@ export async function applyBoundOperation(
   });
   if (passEnd !== null) return passEnd;
   if (outcome.kind === "applied" && outcome.resumePush === true && outcome.spaceEventId !== null) {
+    if (outcome.readsFirst === true) {
+      const etag = change.kind === "cancel" ? row.etag : change.event.etag;
+      const stored = { calendarItemId: target.calendarItemId, remoteId: row.remoteId, etag };
+      const untold = await inClaimedStep(pool, input, passId, (client) => forgetBoundEventEtag(client, stored));
+      if (untold !== null) return untold;
+    }
     await resumeExceptionPush(pool, change.live.binding, outcome.spaceEventId);
   }
   return null;

@@ -106,6 +106,7 @@ import {
   resolveCalendarSyncIds,
   type BoundRemoteEvent,
   type CalendarSyncIds,
+  noteRefusedVersion,
 } from "./calendarSyncStore.js";
 import { changedEventFields, lostEventFields, mergeBoundEventFields, type EventMerge } from "./eventMerge.js";
 import { MAX_EVENT_PUSH_ATTEMPTS, type CalendarEventPushResult } from "./eventPushJob.js";
@@ -160,6 +161,8 @@ type Plan =
       fields: RemoteEventFields;
       /** What the space has of the event by a run that stopped before `state` named it. */
       open: SyncRecord | null;
+      /** The calendar takes no write: the push reads and merges, and ends when it has something to send. */
+      isReadOnly: boolean;
     }
   /** The space lost the exception of `state` by a run that stopped, and has a change of the day since. */
   | { kind: "goneDay"; endpoint: Endpoint; state: BoundRemoteEvent; ids: CalendarSyncIds };
@@ -537,12 +540,14 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
   }
   if (target.item.deletedAt !== null) return { kind: "delete", endpoint, state, ids };
   const calendar = await getItemById(client, ids.calendarsDatabaseId, state.calendarItemId);
-  if (calendar?.properties.readOnly === true) return { kind: "failed", code: "calendarNotWritable" };
+  // Without a stored ETag the provider is read first, and only a write then ends the push.
+  const isReadOnly = calendar?.properties.readOnly === true;
+  if (isReadOnly && state.etag !== null) return { kind: "failed", code: "calendarNotWritable" };
   const compared = open === null ? await comparedState(client, context, state) : state;
   const fields = boundEventFields(target, compared);
   return fields === null
     ? { kind: "failed", code: "invalidEvent" }
-    : { kind: "update", endpoint, state: compared, ids, fields, open };
+    : { kind: "update", endpoint, state: compared, ids, fields, open, isReadOnly };
 }
 
 /** What the space has of the Event that `state` does not name, by a run that stopped before it stored that. */
@@ -736,6 +741,7 @@ async function updateRemote(
     if (nothingToSend) return { kind: "sent", recurrenceId: base.recurrenceId };
     if (remote.detailsHidden === true) refuseHiddenWrite();
   }
+  if (plan.isReadOnly) return { kind: "failed", code: "calendarNotWritable" };
   let ref;
   try {
     ref = await adapter.putEvent(endpoint.remote, { ref: refOf(state), fields, base }, context.signal);
@@ -922,6 +928,9 @@ async function takeRemoteVersion(
     );
   } catch (error) {
     if (!(error instanceof ValidationError)) throw error;
+    await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+      storeInMemberTenant(context, plan, (client) => noteRefusedVersion(client, state, snapshotOf(remote))),
+    );
     return settle(context, "failed", "invalidEvent", { kind: "failed", code: "invalidEvent" });
   }
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
@@ -938,6 +947,7 @@ async function takeRemoteVersion(
       }
     });
     if (!needsPush) return "sent" as const;
+    if (plan.isReadOnly) return "readOnly" as const;
     if (remote.detailsHidden === true) refuseHiddenWrite();
     const adapter = await adapterFor(context, endpoint);
     let ref;
@@ -963,6 +973,10 @@ async function takeRemoteVersion(
   await markHeldDay(context, remote.fields.recurrenceId);
   if (outcome === "sent") await forgetRestoredDay(context, plan);
   const stored = storedSeriesOf(context);
+  if (outcome === "readOnly") {
+    const code = "calendarNotWritable";
+    return settle(context, "failed", code, { kind: "failed", code }, stored);
+  }
   return outcome === "conflict"
     ? settle(context, "conflict", "remoteConflict", { kind: "conflict" }, stored)
     : settle(context, "sent", null, { kind: "merged", overwritten: merge.overwritten }, stored);

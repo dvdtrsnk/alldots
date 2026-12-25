@@ -591,7 +591,7 @@ describe("what a trash kept of a day", () => {
     expect(await kept(at)).toEqual({});
   });
 
-  it("is not for another change of the day than its restore", async () => {
+  it("is for the restore still when the day is changed after that one ended", async () => {
     const at = await stage();
     await trash(at);
     await push(at);
@@ -599,14 +599,29 @@ describe("what a trash kept of a day", () => {
     at.world.a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("no such day");
     expect(await push(at)).toEqual({ kind: "failed", code: "unsupported" });
     await worlds.edit(at.world, at.world.b, at.itemId, { place: "Room B" });
-    // An item that a provider's exception made waits for one pass before its day is written as a new one.
-    await push(at);
-    await pass(at);
 
     expect(await push(at)).toEqual({ kind: "sent", operation: "update" });
 
-    expect(dayOf(at)).toMatchObject({ ...SERIES, place: "Room B" });
+    expect(dayOf(at)).toMatchObject({ ...OWN, place: "Room B" });
     expect(await kept(at)).toEqual({});
+  });
+
+  it("is told once when the restore ended and the series is then deleted at the provider", async () => {
+    const at = await stage();
+    await trashAndSend(at);
+    await restore(at);
+    at.world.a.fake.failNextWrite = new CalendarSyncWriteUnsupportedError("no such day");
+    expect(await push(at)).toEqual({ kind: "failed", code: "unsupported" });
+
+    at.world.a.fake.deleteEvent("work", "weekly");
+    // The first pass holds the deletion, the second one applies it.
+    await pass(at);
+    await pass(at);
+    await push(at);
+    await pass(at);
+    await push(at);
+
+    expect(await toldA(at)).toBe(1);
   });
 
   it("is forgotten when the member set the day back to its series and it is trashed again", async () => {

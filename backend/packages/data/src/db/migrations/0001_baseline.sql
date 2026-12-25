@@ -1016,6 +1016,7 @@ CREATE TABLE public.bound_event_push_state (
     lease_id uuid,
     lease_until timestamp with time zone,
     person_fields text[] DEFAULT '{}'::text[] NOT NULL,
+    restore_ended boolean DEFAULT false NOT NULL,
     CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
     CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
     CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text) OR (status = 'none'::text))),

@@ -27,6 +27,8 @@ export interface BoundWriter {
   current: SpaceEventBinding;
   isSource: boolean;
   mayWrite: boolean;
+  /** Whether the version has nothing that a push which ended has not met, so it wakes none. */
+  wakesNoPush: boolean;
 }
 
 /** A change whose earlier run wrote the space and stopped, by the record it left. */
