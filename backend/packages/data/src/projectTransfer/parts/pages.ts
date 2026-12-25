@@ -182,13 +182,19 @@ async function repointPreparedDoc(client: PoolClient, docId: string, ids: Readon
     repointPageBlocks(doc, ids);
     if (Buffer.from(Y.encodeStateVector(doc)).equals(before)) return;
     const { state, stateVector } = encodeDoc(doc);
-    await client.query(
-      "UPDATE doc_snapshots SET state = $2, state_vector = $3 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
-      [docId, state, stateVector],
+    requireAffectedRows(
+      await client.query(
+        "UPDATE doc_snapshots SET state = $2, state_vector = $3 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
+        [docId, state, stateVector],
+      ),
+      "doc_snapshots repoint",
     );
-    await client.query(
-      "UPDATE doc_snapshot_history SET state = $2 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
-      [docId, state],
+    requireAffectedRows(
+      await client.query(
+        "UPDATE doc_snapshot_history SET state = $2 WHERE tenant_id = app_tenant_default() AND doc_id = $1",
+        [docId, state],
+      ),
+      "doc_snapshot_history repoint",
     );
   } finally {
     doc.destroy();
