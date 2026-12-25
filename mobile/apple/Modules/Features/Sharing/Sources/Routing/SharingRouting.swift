@@ -7,6 +7,10 @@ public protocol SharingRouting: AnyObject {
 
     /// The person left the project of the open sheet or deleted it.
     func closeProject()
+
+    /// The project whose deletion the person asked for is gone, after the sheet was closed: its page, if it is still in
+    /// front, is left, and no other page.
+    func closeAbandonedProject()
 }
 
 /// A router for previews: it opens nothing.
@@ -17,4 +21,6 @@ final class PreviewSharingRouter: SharingRouting {
     func openProject(projectId: String, spaceId: String, name: String) {}
 
     func closeProject() {}
+
+    func closeAbandonedProject() {}
 }

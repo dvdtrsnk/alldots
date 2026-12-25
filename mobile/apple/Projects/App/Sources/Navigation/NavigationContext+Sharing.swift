@@ -25,6 +25,12 @@ extension NavigationContext {
         whenShown(.overview) { $0.presentSheet(.profile(), from: .overview) }
     }
 
+    /// Leaves the project `projectId` when its page is the top one of `tab`, in whatever tenant it is read by now.
+    func closeProject(_ projectId: String, ifInFrontOf tab: AppTab) {
+        guard case .collectionItem(projectId, _, _, _) = stack(for: tab)?.top else { return }
+        closeProject(in: tab)
+    }
+
     /// Leaves the project that the person has no more: its sheets close and `tab` shows its root.
     func closeProject(in tab: AppTab) {
         leaveSheets(in: tab)

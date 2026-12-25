@@ -220,6 +220,32 @@ final class SharingViewModelTests: XCTestCase {
 
     // MARK: - Endings
     @MainActor
+    func testADeletionThatEndsAfterTheSheetWasClosedStillLeavesThePageAndARefusedOneDoesNot() async throws {
+        for (refused, expected) in [(false, 1), (true, 0)] {
+            let model = ScriptedProjectSharingScreenModel(state: shared())
+            let router = SharingRouterSpy()
+            let viewModel = SharingViewModel(model: model, router: router)
+            let observer = Task { await viewModel.observe() }
+            try await eventually { model.observations == 1 }
+            viewModel.perform(.trash)
+
+            observer.cancel()
+            await observer.value
+            try await eventually { model.observations == 2 }
+            if refused {
+                model.publish(ProjectSharingState(
+                    phase: .shared, writeFailure: ProjectSharingFailure(kind: .unavailable)
+                ))
+            }
+            model.emit(.projectGone)
+            try await eventually(timeout: .milliseconds(500)) { router.abandoned > 0 }
+
+            XCTAssertEqual(router.abandoned, expected, "refused: \(refused)")
+            XCTAssertEqual(router.closed, 0)
+        }
+    }
+
+    @MainActor
     func testTheLossOfTheProjectClosesItOnlyWhenThePersonsOwnLeaveOrDeletionCausedIt() async throws {
         let endings: [(SharingConfirmation?, ProjectSharingEffect, Int)] = [
             (.leave, .projectGone, 1),
