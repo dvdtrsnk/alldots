@@ -1,5 +1,5 @@
 // The part `recordings` of a shared project: the transcripts of its projects and of their events, the recordings they
-// were made from, and the state of the transcription, so that nothing is transcribed and paid twice.
+// were made from, and the state of the transcription, so that what was transcribed is not transcribed and paid again.
 import type { PoolClient } from "pg";
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { FILES_MODULE_ID, TRANSCRIPTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
@@ -23,7 +23,7 @@ import {
   type OpenTranscriptionJob,
 } from "../../transcription/transcriptionJob.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
-import { insertRows, takeRows } from "../movedRows.js";
+import { insertRows, requireRowCount, takeRows } from "../movedRows.js";
 import { insertParkedRows, listParkedRows } from "../parkedRowsStore.js";
 import type { ProjectSet } from "../projectSet.js";
 import { requireDatabaseId, type SystemSchema } from "../systemSchema.js";
@@ -138,10 +138,11 @@ const pick = (computed: Record<string, unknown>, keys: readonly string[]): Recor
 async function addComputed(client: PoolClient, values: readonly Computed[]): Promise<void> {
   for (const { id, computed } of values) {
     if (Object.keys(computed).length === 0) continue;
-    await client.query(
+    const result = await client.query(
       "UPDATE items SET computed = computed || $2::jsonb WHERE tenant_id = app_tenant_default() AND id = $1",
       [id, JSON.stringify(computed)],
     );
+    requireRowCount(result, 1, "the computed values of a moved item");
   }
 }
 
@@ -165,7 +166,9 @@ async function insertRecordings(
     client,
     taken.computed.map(({ id, computed }) => ({ id, computed: pick(computed, CROSSING_KEYS) })),
   );
-  const here = (column: string) => `CASE WHEN x."${column}" = ANY($2::uuid[]) THEN x."${column}" END`;
+  // The column is interpolated: its type is the closed list of what can be.
+  const here = (column: "project_item_id" | "event_item_id" | "task_item_id") =>
+    `CASE WHEN x."${column}" = ANY($2::uuid[]) THEN x."${column}" END`;
   await insertRows(
     client,
     "recording_requests",
@@ -211,7 +214,12 @@ async function takeForSpace(half: TransferHalf, set: ProjectSet): Promise<PartIn
  */
 async function parkRequests(client: PoolClient, spaceTenantId: string, itemIds: readonly string[]) {
   const { rows } = await client.query<{ file_item_id: string }>(
-    `SELECT file_item_id, project_item_id, event_item_id FROM recording_requests
+    `SELECT file_item_id,
+            CASE WHEN (file_item_id = ANY($1::uuid[])) <> (project_item_id = ANY($1::uuid[]))
+                 THEN project_item_id END AS project_item_id,
+            CASE WHEN (file_item_id = ANY($1::uuid[])) <> (event_item_id = ANY($1::uuid[]))
+                 THEN event_item_id END AS event_item_id
+       FROM recording_requests
       WHERE tenant_id = app_tenant_default() AND CASE WHEN file_item_id = ANY($1::uuid[])
               THEN NOT (project_item_id = ANY($1::uuid[])) OR NOT (event_item_id = ANY($1::uuid[]))
               ELSE project_item_id = ANY($1::uuid[]) OR event_item_id = ANY($1::uuid[]) END
@@ -232,7 +240,9 @@ async function parkRequests(client: PoolClient, spaceTenantId: string, itemIds: 
  */
 async function parkActionItemLinks(client: PoolClient, spaceTenantId: string, itemIds: readonly string[]) {
   const { rows } = await client.query<{ transcript_item_id: string }>(
-    `SELECT s.transcript_item_id, s.action_item_id, s.task_item_id,
+    `SELECT s.transcript_item_id, s.action_item_id,
+            CASE WHEN (s.transcript_item_id = ANY($1::uuid[])) <> (s.task_item_id = ANY($1::uuid[]))
+                 THEN s.task_item_id END AS task_item_id,
             CASE WHEN s.transcript_item_id = ANY($1::uuid[]) AND NOT (s.owner_person_id = ANY($1::uuid[]))
                   AND NOT EXISTS (SELECT 1 FROM item_relations edge WHERE edge.tenant_id = s.tenant_id
                         AND (edge.item_a = s.owner_person_id AND edge.item_b = ANY($1::uuid[])
@@ -295,9 +305,11 @@ async function takeForOwner(half: TransferHalf, itemIds: readonly string[]): Pro
     const own = `coalesce(($3::jsonb ->> x.owner_person_id::text)::uuid, x.owner_person_id)`;
     await insertRecordings(client, taken, itemIds, ids, own);
     const parked = await listParkedRows(client, transfer.spaceTenantId, "items");
+    // What was parked for an item that was purged in the space has nowhere to go back to.
+    const returned = new Set(itemIds);
     await addComputed(
       client,
-      parked.flatMap(({ id, computed }) => (computed ? [{ id, computed }] : [])),
+      parked.flatMap(({ id, computed }) => (computed && returned.has(id) ? [{ id, computed }] : [])),
     );
     await restoreParkedLinks(client, transfer.spaceTenantId);
   };
@@ -331,7 +343,8 @@ export const recordingsPart: TransferPart = {
       [CORE_TASK_NAMES.TRANSCRIPTION_JOB]: "part",
       [CORE_TASK_NAMES.TRANSCRIPTION_CREATE]: "part",
       [CORE_TASK_NAMES.TRANSCRIPT_CARD_RECOMPUTE]: "stays",
-      [CORE_TASK_NAMES.TRANSCRIPT_SPEAKER_SUGGESTION]: "part",
+      // A space asks for no speakers, so a waiting run has nothing to do there.
+      [CORE_TASK_NAMES.TRANSCRIPT_SPEAKER_SUGGESTION]: "ends",
     },
   },
   related: (client, { itemIds, schema }) => relatedRecordings(client, schema, itemIds),

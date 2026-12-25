@@ -25,7 +25,8 @@ agents, approvals and the AI gateway in [agents-approvals-and-ai.md](agents-appr
 - Meetings arrive by email invitation (iMIP, `calendar/invitationIngestAction.ts`), except for an internet account
   with Calendars on, whose invitations come from its synced calendars (`calendar/sync/syncedInvitations.ts`) and whose
   e-mails the iMIP ingest skips; external calendars arrive by ICS subscription (`calendar/subscribedEventsImport.ts`), read-only, and through internet accounts, synced both ways.
-  Each stays inside one tenant until a member attaches it to a space or shares its project.
+  Each stays inside one tenant until a member attaches it to a space, or shares its project where *Events of a shared
+  project* lets it move.
 - An internet account's calendar is a Calendars row of `kind` `account` linked to its Mailboxes item by the
   `Calendars.account` ↔ `Mailboxes.calendars` relation (one-to-many). Its remote identity lives in tenant side tables
   keyed by item: `calendar_remote_state` (per calendar: `remote_id`, `remote_url`, `sync_token`, `ctag`,
@@ -589,8 +590,9 @@ mail names.
     `sourceOfTruth`, whose changes apply whatever the UID, but for the description and the link, which stay private. An
     `attendee` binding is a copy of an event someone else organizes (the account is an attendee). Every pairing makes its
     binding with `private_details` true, whatever the source's is: only the member who attached the Event was asked, and
-    only about the event they attached. So `false` stands only on a `sourceOfTruth` binding of that member that is
-    not `merged`, and the description and link of another member's copy and of a merged one stay out of the space.
+    only about the event they attached. So `false` stands only on a `sourceOfTruth` binding that is not `merged`, of
+    that member or of the owner whose shared project brought the Event, and the description and link of another member's
+    copy and of a merged one stay out of the space.
   - **A successor of a locked Event** is, in order: a `writable` `observer` that may change it, as `sourceOfTruth`; any
     other `observer`; an `attendee`, the last two as `mirror`. A later takeover chooses the same way, and a qualifying
     observer paired later replaces a `mirror`. The Event keeps its description and link. With nobody left it stays,
@@ -1518,7 +1520,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   keeps its own state and push, written as that one day of the series through the bound state. Trashed items stay with
   the owner.
 - **The kind** of a series or single Event is read by one function (`readEventKind`, `parts/eventKinds.ts`):
-  - *local*: in a calendar of the owner's own, or in none, with no remote event left. It moves without a binding. One
+  - *local*: in a calendar of the owner's own, or in none, with no remote event left, and one in a writable account
+    calendar that has no remote event and no push that is not `sent`. It moves without a binding. One
     whose move out of an account calendar waits to be sent makes the move wait; when that push is given up, the project
     is refused with `calendarEvents`.
   - *bound*: in an account calendar. It moves and stays bound to that calendar: as `mirror` when the account only
@@ -1539,15 +1542,16 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
   Event without a `timeZone` gets one when the zones of the two tenants differ: its snapshot's, else the owner's. A bound
   series gets the owner's binding with `private_details` false (a locked one records no push), its remote states become bound states
   (`bindEventRemoteStates`), a `pending` push becomes a bound push with its job, a `conflict` or `failed` one goes on as
-  a bound push in that state, and a skipped date the provider does not have yet is pushed. The other members' copies are
+  a bound push in that state (a series' push is `pending` instead when a cancellation of a day waits beside it, as after
+  any write of a space), and a skipped date the provider does not have yet is pushed. The other members' copies are
   paired after the commit (`calendarSpaceEventPairing`). Merge proposals of a moved Event are deleted.
 - **The move waits** for a sync pass of an account it takes an Event from (it holds the account's guard, waiting 2 s), a
   change of guests on its way and a leased push.
 - **Back to the owner** every binding of the space ends, and the records of the space's versions are deleted. Where the
   owner had an active binding, the source one first, the bound state of that calendar becomes `event_remote_state` again
-  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A
-  companion gets its key back, the facts and marks go, and a date a mark stood for leaves the series unless the provider
-  excludes it too. Every
+  and the Event is in that calendar; what a push of the source binding still needs goes on as a personal push. A push
+  waiting for another member's calendar ends with its binding and is not sent. A companion gets its key back, the
+  facts and marks go, and a date a mark stood for leaves the series unless the provider excludes it too. Every
   other Event is in the calendar of the owner's own it was in before, else in their default one, so none is created at a
   provider. A state that names no returned Event is dropped and its calendar read in full by the next pass. A meeting
   reached by mail gets its invitations back onto the `people` edges and its `shared_event_mail` row goes. The return
@@ -1606,7 +1610,8 @@ The move of a project into its space and back (`data/projectTransfer/`, *Project
 
 Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calendar_remote_state` and
 `event_remote_state` and `bound_event_remote_state` (`calendarSyncStore.ts` is their writer, but for the mark of a held
-deletion and the time a pass read the calendars, which `heldDeletionStore.ts` writes), of `calendar_push_channels`
+deletion and the time a pass read the calendars, which `heldDeletionStore.ts` writes, and for the writes when an Event
+comes back from a shared project, which are `returnedRemoteStateStore.ts`'s), of `calendar_push_channels`
 (`calendarPushChannelsStore.ts`) and the only writer as `CALENDAR_SYNC_WRITER`.
 
 - **Adapters.** `adapter.ts` is the contract: `listCalendars`, `fetchChanges(calendar, cursor, { window, known })` →
@@ -2446,7 +2451,7 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
   with the return.
 - A job that was waiting is queued again in the target. A running one holds the move until the transfer is 10 minutes
   old; after that the move takes the last checkpoint, the job is queued in the target, and the old run finds its items
-  gone and stops.
+  gone and stops. A provider call the old run is still making then is made again, and paid again.
 - A reference to what stays on the other side is emptied, parked and restored on the return: the project or Event of a
   recording request, the task of an action item and, where the space gets no copy of them, its person. The person of an
   action item otherwise becomes the copy in the space and the original again. A recording not transcribed yet follows
@@ -2473,8 +2478,8 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 
 ### Recording intake
 
-- `recording_requests` (one per Files item) is written only by `transcription/recordingIntake.ts`, inside the managed
-  upload transaction under the blob lock. Files row, then existing transcript, then Events (sorted) are reserved
+- `recording_requests` (one per Files item) is written by `transcription/recordingIntake.ts`, inside the managed
+  upload transaction under the blob lock, and by the project move (`projectTransfer/parts/recordings.ts`). Files row, then existing transcript, then Events (sorted) are reserved
   `FOR UPDATE NOWAIT`; 55P03 or a busy try-advisory answers `409 recording_busy`, marking the transaction
   rollback-only.
 - The request is inserted `ON CONFLICT DO NOTHING`; first accepted values win. A NULL Event may get its first live
@@ -2532,9 +2537,10 @@ recordings, and the recordings not transcribed yet that a `recording_requests` r
 
 ### Action item states and refs
 
-- `transcript_action_item_states` is written only by `transcription/transcriptActionItemStates.ts` under the
+- `transcript_action_item_states` is written by `transcription/transcriptActionItemStates.ts` under the
   transcript's row lock (route `PUT /api/transcripts/:id/action-items/:actionItemId/state`); a purge removes its rows
-  through their foreign keys (data-model-and-writes.md, *Storage*).
+  through their foreign keys (data-model-and-writes.md, *Storage*). The project move
+  (`projectTransfer/parts/recordings.ts`) takes them to the other tenant.
 - `transcriptSegment` refs are validated and labelled in batches (`transcription/transcriptSegmentRef.ts`), labelled by
   `resolveTranscriptDisplayName` plus the time stretch.
 

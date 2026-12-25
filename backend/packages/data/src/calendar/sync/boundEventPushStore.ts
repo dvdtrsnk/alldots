@@ -114,7 +114,6 @@ export async function recordBoundEventPushIntent(
   return Number(revision);
 }
 
-/** A change of the Event that waits for its push. */
 /** Records the push an Event brings into a space after it had ended as a conflict or a failure. */
 export async function insertSettledBoundEventPush(
   client: Queryable,
@@ -167,6 +166,7 @@ export async function takeBoundEventPushes(client: Queryable): Promise<TakenBoun
   });
 }
 
+/** A change of the Event that waits for its push. */
 export interface PendingBoundEventPush {
   operation: BoundEventPushOperation;
   /** The binding the change was made under. */

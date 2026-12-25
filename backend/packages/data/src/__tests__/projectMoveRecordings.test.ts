@@ -148,7 +148,9 @@ describe("the recordings of a shared project", () => {
     await clearQueue(adminPool);
     await runTransferStrictly(pool, share.id);
     spaceId = share.spaceTenantId;
-    const table = (name: string) => rows(`SELECT * FROM ${name} WHERE tenant_id = $1`, [spaceId]);
+    // The name is interpolated: it is one of the closed list of the type.
+    const table = (name: "recording_requests" | "transcript_action_item_states" | "item_automation") =>
+      rows(`SELECT * FROM ${name} WHERE tenant_id = $1`, [spaceId]);
     spaceAfter = {
       computed: await computedOf(spaceId, item.transcript),
       fileComputed: await computedOf(spaceId, item.file),
@@ -270,6 +272,51 @@ describe("what a recording names on the other side of the share", () => {
     );
     await runTransferStrictly(pool, back.id);
     expect(await read(owner.tenantId)()).toEqual(before);
+  });
+
+  it("leaves a link that moved with both its ends as the space cleared it", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const task = await owner.world.newLinkedItem("tasks", "project", projectId, { name: "Call back" });
+    const file = await newRecording(owner, "request cleared in the space");
+    const transcript = await inTenant(owner, () =>
+      createTranscriptRecord(pool, owner.world.databaseId("transcripts"), { name: "Call" }),
+    );
+    await owner.world.link("projects", "transcripts", projectId, transcript.id);
+    await inTenant(owner, () =>
+      withTransaction(pool, async (client) => {
+        await client.query("INSERT INTO recording_requests (file_item_id, project_item_id) VALUES ($1, $2)", [
+          file,
+          projectId,
+        ]);
+        await client.query(
+          `INSERT INTO transcript_action_item_states (transcript_item_id, action_item_id, state, task_item_id)
+           VALUES ($1, 0, 'added', $2)`,
+          [transcript.id, task],
+        );
+      }),
+    );
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+    await rows("UPDATE recording_requests SET project_item_id = NULL WHERE tenant_id = $1", [share.spaceTenantId]);
+    await rows(
+      "UPDATE transcript_action_item_states SET state = 'dismissed', task_item_id = NULL WHERE tenant_id = $1",
+      [share.spaceTenantId],
+    );
+
+    const back = await runAsSystem("test", () =>
+      startProjectShareEnd(pool, { userId: owner.userId, projectId, trash: false }),
+    );
+    await runTransferStrictly(pool, back.id);
+
+    expect(await rows("SELECT project_item_id FROM recording_requests WHERE tenant_id = $1", [owner.tenantId])).toEqual(
+      [{ project_item_id: null }],
+    );
+    expect(
+      await rows("SELECT state, task_item_id FROM transcript_action_item_states WHERE tenant_id = $1", [
+        owner.tenantId,
+      ]),
+    ).toEqual([{ state: "dismissed", task_item_id: null }]);
   });
 });
 

@@ -1,6 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CORE_TASK_NAMES } from "@alldots/queue";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import { handleCalendarEventPushTask } from "../calendar/sync/eventPushJob.js";
+import { MERGE_PROPOSAL_SOURCE_TABLE } from "../calendar/eventMergeProposals.js";
+import { writeNotification } from "../notifications/notify.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
@@ -92,6 +97,27 @@ async function shareRefusal(owner: ShareOwner, projectId: string): Promise<unkno
     observingErrors((_step, error) => errors.push(error)),
   );
   return errors[0];
+}
+
+/** Moves the Event between two of the owner's calendars, as the owner does. */
+async function changeCalendar(owner: ShareOwner, eventId: string, from: string, to: string): Promise<void> {
+  await owner.world.run(() =>
+    withTransaction(pool, async (client) => {
+      const property = await getPropertyByKey(client, owner.world.databaseId("events"), "calendar");
+      const edge = { relationPropertyId: property!.id, callerItemId: eventId };
+      await deleteRelationWithClient(client, { ...edge, targetItemId: from }, undefined, USER);
+      await createRelationWithClient(client, { ...edge, targetItemId: to }, undefined, USER);
+    }),
+  );
+}
+
+/** A day starts with the project of its series, and an Event has one project at a time. */
+async function moveDayToProject(owner: ShareOwner, day: string, from: string, to: string): Promise<void> {
+  await adminPool.query(
+    "DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+    [owner.tenantId, day, from],
+  );
+  await owner.world.link("events", "project", day, to);
 }
 
 async function bringBack(owner: ShareOwner, projectId: string): Promise<ProjectTransfer> {
@@ -301,15 +327,7 @@ describe("an event on its way out of an account calendar", () => {
       [owner.tenantId],
     );
     const work = (await calendarsOf(owner.tenantId, [eventId])).get(eventId)!;
-    await owner.world.run(() =>
-      withTransaction(pool, async (client) => {
-        const databaseId = owner.world.databaseId("events");
-        const property = await getPropertyByKey(client, databaseId, "calendar");
-        const edge = { relationPropertyId: property!.id, callerItemId: eventId };
-        await deleteRelationWithClient(client, { ...edge, targetItemId: work }, undefined, USER);
-        await createRelationWithClient(client, { ...edge, targetItemId: own!.id as string }, undefined, USER);
-      }),
-    );
+    await changeCalendar(owner, eventId, work, own!.id as string);
     const share = await prepareShare(adminPool, pool, owner, projectId);
 
     await runTransfer(pool, share.id);
@@ -324,6 +342,35 @@ describe("an event on its way out of an account calendar", () => {
     expect(await transfersOf(adminPool, projectId)).toMatchObject([
       { state: "failed", error_code: "project_not_shareable" },
     ]);
+  });
+});
+
+describe("a series of an account calendar with a day in another project", () => {
+  it("refuses the project, so the provider keeps the day", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent(
+      "work",
+      remoteEvent("sync", {
+        name: "Sync",
+        date: "2027-01-06",
+        timeFrom: "08:00",
+        recurrenceRule: "FREQ=WEEKLY;BYDAY=WE",
+      }),
+    );
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const [projectId, other] = [(await owner.world.newChain(1))[0]!, (await owner.world.newChain(1))[0]!];
+    const series = await syncedEventId(adminPool, owner.tenantId, "sync");
+    await owner.world.link("events", "project", series, projectId);
+    const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-13", owner.userId));
+    await moveDayToProject(owner, day, projectId, other);
+    const provided = JSON.stringify(fake.events("work"));
+
+    expect(await shareRefusal(owner, projectId)).toMatchObject({
+      cause: { code: "project_not_shareable", details: { part: "calendarEvents" } },
+    });
+    expect([...(await itemsOf(owner.tenantId, [series, day])).keys()].sort()).toEqual([series, day].sort());
+    expect(JSON.stringify(fake.events("work"))).toBe(provided);
   });
 });
 
@@ -372,6 +419,158 @@ describe("a day cancelled in a series whose push is held", () => {
   });
 });
 
+describe("an event on its way into an account calendar", () => {
+  it("makes the move wait until it is sent, and then moves bound to it", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await owner.world.newLinkedItem("events", "project", projectId, {
+      name: "Demo",
+      date: "2027-01-07",
+    });
+    const own = (await calendarsOf(owner.tenantId, [eventId])).get(eventId)!;
+    const [tracked] = await rows("SELECT calendar_item_id AS id FROM calendar_remote_state WHERE tenant_id = $1", [
+      owner.tenantId,
+    ]);
+    const work = tracked!.id as string;
+    await changeCalendar(owner, eventId, own, work);
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+
+    await runTransfer(pool, share.id);
+    expect(await transfersOf(adminPool, projectId)).toMatchObject([{ state: "preparing" }]);
+
+    await runInTenant(owner.tenantId, () =>
+      handleCalendarEventPushTask(pool, { eventItemId: eventId }, { adapters: fake.registry() }),
+    );
+    await letLeaseRunOut(adminPool, share.id);
+    await runTransferStrictly(pool, share.id);
+    expect(
+      await rows("SELECT space_event_id FROM bound_event_remote_state WHERE tenant_id = $1", [owner.tenantId]),
+    ).toEqual([{ space_event_id: eventId }]);
+    expect(fake.events("work")).toHaveLength(1);
+  });
+});
+
+describe("a change that still waits or is held when the project comes back", () => {
+  it.each(["pending", "conflict", "failed"] as const)("goes on as the owner's own %s push", async (status) => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent("work", remoteEvent("retro", { name: "Retro", date: "2027-01-07" }));
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await syncedEventId(adminPool, owner.tenantId, "retro");
+    await owner.world.link("events", "project", eventId, projectId);
+    await runInTenant(owner.tenantId, () =>
+      createChokePoint(pool).updateItem(
+        { databaseId: owner.world.databaseId("events"), itemId: eventId, propertiesPatch: { name: "Retro changed" } },
+        owner.userId,
+        owner.userId,
+        { writerKind: "user" },
+      ),
+    );
+    await adminPool.query("UPDATE calendar_event_push_state SET status = $2 WHERE tenant_id = $1", [
+      owner.tenantId,
+      status,
+    ]);
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+    await clearQueue(adminPool);
+
+    await bringBack(owner, projectId);
+
+    expect(
+      await rows("SELECT event_item_id, operation, status FROM calendar_event_push_state WHERE tenant_id = $1", [
+        owner.tenantId,
+      ]),
+    ).toEqual([{ event_item_id: eventId, operation: "update", status }]);
+    const sends = (await queuedJobs(adminPool)).filter((job) => job.task === CORE_TASK_NAMES.CALENDAR_EVENT_PUSH);
+    expect(sends.map((job) => job.tenantId)).toEqual(status === "pending" ? [owner.tenantId] : []);
+    if (status !== "pending") return;
+    await runInTenant(owner.tenantId, () =>
+      handleCalendarEventPushTask(pool, { eventItemId: eventId }, { adapters: fake.registry() }),
+    );
+    expect(fake.event("work", "retro").fields.name).toBe("Retro changed");
+  });
+});
+
+describe("a change that waits for the calendar of another member when the project comes back", () => {
+  it("ends with the binding and is not sent", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const fake = provider();
+    fake.putEvent("work", remoteEvent("retro", { name: "Retro", date: "2027-01-07" }));
+    await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    await owner.world.link("events", "project", await syncedEventId(adminPool, owner.tenantId, "retro"), projectId);
+    await runInTenant(owner.tenantId, async () =>
+      createChokePoint(pool).updateItem(
+        {
+          databaseId: owner.world.databaseId("events"),
+          itemId: await syncedEventId(adminPool, owner.tenantId, "retro"),
+          propertiesPatch: { name: "Retro changed" },
+        },
+        owner.userId,
+        owner.userId,
+        { writerKind: "user" },
+      ),
+    );
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+    // The source of the Event is no longer a calendar of the owner.
+    await adminPool.query("UPDATE space_event_bindings SET user_id = NULL WHERE tenant_id = $1", [share.spaceTenantId]);
+    await clearQueue(adminPool);
+
+    await bringBack(owner, projectId);
+
+    expect(
+      await rows("SELECT event_item_id FROM calendar_event_push_state WHERE tenant_id = $1", [owner.tenantId]),
+    ).toEqual([]);
+    const sends = (await queuedJobs(adminPool)).filter((job) => job.task === CORE_TASK_NAMES.CALENDAR_EVENT_PUSH);
+    expect(sends).toEqual([]);
+  });
+});
+
+describe("an open merge proposal of a moved event", () => {
+  it("is closed with its notification", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const projectId = (await owner.world.newChain(1))[0]!;
+    const eventId = await owner.world.newLinkedItem("events", "project", projectId, {
+      name: "Offsite",
+      date: "2027-01-07",
+    });
+    await runInTenant(owner.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        const { rows: proposal } = await client.query<{ id: string }>(
+          "INSERT INTO event_merge_proposals (event_item_id, space_tenant_id, space_event_id) VALUES ($1, $2, $3) RETURNING id",
+          [eventId, randomUUID(), randomUUID()],
+        );
+        await writeNotification(client, {
+          userId: owner.userId,
+          kind: "calendar_merge_proposed",
+          bodyKey: "notification.calendar_merge_proposed.body",
+          bodyParams: { event: "Offsite", space: "Team" },
+          linkHref: `?page=event&id=${eventId}`,
+          sourceTable: MERGE_PROPOSAL_SOURCE_TABLE,
+          sourceId: proposal[0]!.id,
+          transitionInstance: "proposed",
+          payload: { eventId },
+        });
+      }),
+    );
+
+    const share = await prepareShare(adminPool, pool, owner, projectId);
+    await runTransferStrictly(pool, share.id);
+
+    expect(await rows("SELECT 1 FROM event_merge_proposals WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+    expect(
+      await rows(
+        "SELECT resolved_at IS NOT NULL AS resolved FROM notifications WHERE source_table = $1 AND tenant_id = $2",
+        [MERGE_PROPOSAL_SOURCE_TABLE, owner.tenantId],
+      ),
+    ).toEqual([{ resolved: true }]);
+  });
+});
+
 describe("a day of a series that has another project", () => {
   it("stays with the owner, and the series in the space leaves its date out", async () => {
     const owner = await newShareOwner(adminPool, pool);
@@ -384,12 +583,7 @@ describe("a day of a series that has another project", () => {
       recurrence: { kind: "weekdays", days: ["wed"] },
     });
     const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-13", owner.userId));
-    // The day starts with the project of its series, and an Event has one project at a time.
-    await adminPool.query(
-      "DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
-      [owner.tenantId, day, shared],
-    );
-    await world.link("events", "project", day, other);
+    await moveDayToProject(owner, day, shared, other);
 
     const share = await prepareShare(adminPool, pool, owner, shared);
     await runTransferStrictly(pool, share.id);
