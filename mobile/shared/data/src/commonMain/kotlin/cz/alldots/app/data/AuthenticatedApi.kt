@@ -314,12 +314,11 @@ class AuthenticatedApi(
     private suspend fun followed(session: StoredSession, request: ApiRequest, answer: ApiResponse): ApiResponse {
         val follows = request.method == HttpMethod.Get && currentCoroutineContext()[FollowsMovedItemsKey] != null
         val moved = (answer as? ApiResponse.Failure)?.itemMoved()?.takeIf { follows }
-        val there = moved?.let { dispatch(session, request.copy(space = it.to.space)) }
-        return when {
-            there is ApiResponse.Success -> renamed(session, there, moved.to.space)
+        if (moved == null) return answer
+        return when (val there = dispatch(session, request.copy(space = moved.to.space))) {
+            is ApiResponse.Success -> renamed(session, there, moved.to.space)
             // Without a usable answer there, the step is one to try again.
-            there == null || (there as ApiResponse.Failure).kind == FailureKind.UNAVAILABLE -> answer
-            else -> there
+            is ApiResponse.Failure -> if (there.kind == FailureKind.UNAVAILABLE) answer else there
         }
     }
 

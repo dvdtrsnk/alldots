@@ -139,6 +139,37 @@ class ReturnedSpaceTest : MovedItemsFixture() {
         assertEquals(listOf(null), device.queued().writes.map { it.shownIn })
     }
 
+    @Test fun `a lost space lists each waiting create with its subtask`() = runTest {
+        server.share()
+        val device = MovedDevice(this)
+        device.connect()
+        device.disconnect()
+        device.layer.observed(UNANSWERED)
+        val made = device.create("Parent", space = FIRST_SPACE)
+        device.create("Child", parent = made, space = FIRST_SPACE)
+        server.reachable = true
+        server.remove()
+
+        device.connect()
+
+        assertEquals(2, device.status().refused.size)
+        assertTrue(device.queued().writes.isEmpty())
+    }
+
+    @Test fun `a space of which only reads are kept is asked about until it is decided`() = runTest {
+        server.share()
+        val device = MovedDevice(this)
+        device.connect()
+        device.item(MOVED_TASK, FIRST_SPACE)
+        server.end()
+
+        probeAnswers(500) { device.connect() }
+        assertTrue(device.moves.none { it.everything })
+        device.connect()
+
+        assertEquals(1, device.moves.count { it.everything })
+    }
+
     @Test fun `a change of the values of a member is sent after the sharing ended without being compared`() = runTest {
         server.share()
         server.row(MOVED_TASK).values["response"] = "accepted"

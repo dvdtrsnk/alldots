@@ -105,6 +105,9 @@ internal class MovedServer {
     /** The status that answers a read of an item in the tenant it is in, `null` for the true answer. */
     var readAnswer: Int? = null
 
+    /** A query of the personal tenant answers that this item moved. */
+    var queryMoved: String? = null
+
     /** The next probe of a space waits for this before it is answered. */
     var heldProbe: CompletableDeferred<Unit>? = null
 
@@ -220,6 +223,7 @@ internal class MovedServer {
             """"relations":{},"links":{}}"""
 
     private fun query(asked: String?, path: String): Answer {
+        queryMoved?.takeIf { asked == null }?.let { return gone(it, sharedIn) }
         val database = checkNotNull(QUERY_PATH.matchEntire(path)) { path }.groupValues[1]
         val items = rows.filter { (id, row) -> tenantOf(id) == asked && databaseId(row.database, asked) == database }
         val listed = items.entries.joinToString(",") { (id, row) -> json(id, row, asked) }

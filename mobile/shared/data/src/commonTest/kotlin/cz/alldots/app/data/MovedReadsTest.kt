@@ -49,6 +49,19 @@ class MovedReadsTest : MovedItemsFixture() {
             assertEquals(listOf(TO_SHARED, TO_SHARED, TO_SHARED), device.moves.toList())
         }
 
+    @Test fun `a query told that an item moved fails as unavailable and tells`() = runTest {
+        val device = MovedDevice(this)
+        server.share()
+        server.queryMoved = MOVED_TASK
+        val path = "/api/databases/${databaseId("tasks", null)}/query"
+
+        val answer = device.at(null).send(HttpMethod.Post, path, body = "{}")
+        runCurrent()
+
+        assertEquals(FailureKind.UNAVAILABLE, assertIs<ApiResponse.Failure>(answer).kind)
+        assertEquals(listOf(TO_SHARED), device.moves.toList())
+    }
+
     @Test fun `a gone answer that names no move is unreadable and moves nothing`() = runTest {
         val bodies = listOf(
             """{"error":{"code":"item_moved","details":{"itemId":"$MOVED_TASK"}}}""",
