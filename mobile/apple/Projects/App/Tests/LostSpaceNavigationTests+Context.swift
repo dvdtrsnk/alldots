@@ -7,6 +7,17 @@ import XCTest
 extension LostSpaceNavigationTests {
 
     @MainActor
+    func testTheNoticeNamesTheFirstProjectLostWhileItIsShown() {
+        let (context, _) = makeStack(holding: [space, .inbox(tab: .overview)])
+
+        context.closeSpace("s1", name: "Cottage")
+        context.closeSpace("s2", name: "Garden")
+
+        XCTAssertTrue(context.lostSpace.isShown)
+        XCTAssertEqual(context.lostSpace.projectName, "Cottage")
+    }
+
+    @MainActor
     func testNothingClosesUnderTheWakeGuardAndTheSpaceClosesOnceItIsGone() {
         let (context, stack) = makeStack(holding: [space, .inbox(tab: .overview)])
         var requested: [AppTab] = []
