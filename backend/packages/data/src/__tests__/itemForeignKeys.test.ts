@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Pool, PoolClient } from "pg";
 import { runAsSystem, runInTenant } from "@alldots/shared";
@@ -151,8 +151,26 @@ const KEYS: ItemKey[] = [
     behaviour: "cascade",
     insert: (c, id) =>
       c.query(
-        "INSERT INTO bound_event_remote_state (calendar_item_id, remote_id, space_tenant_id, space_event_id) VALUES ($1, 'remote', $2, $3)",
-        [id, randomUUID(), randomUUID()],
+        `INSERT INTO bound_event_remote_state (calendar_item_id, remote_id, space_tenant_id, space_event_id, sync_nonce)
+         VALUES ($1, 'remote', $2, $3, $4)`,
+        [id, randomUUID(), randomUUID(), randomBytes(32)],
+      ),
+  },
+  {
+    table: "bound_event_sync_records",
+    column: "event_item_id",
+    behaviour: "cascade",
+    insert: (c, id) =>
+      c.query(
+        `WITH binding AS (
+           INSERT INTO space_event_bindings
+             (tenant_id, event_id, role, calendar_item_id, writable, private_details, merged, state, ended_at)
+           VALUES (app_tenant_default(), $1, 'observer', $2, true, true, false, 'ended', now()) RETURNING id
+         )
+         INSERT INTO bound_event_sync_records
+           (event_item_id, binding_id, tag, fingerprint, is_gone, was_source, is_notice_due)
+         SELECT $1, id, $3, '{}', false, false, false FROM binding`,
+        [id, randomUUID(), randomBytes(32)],
       ),
   },
   {

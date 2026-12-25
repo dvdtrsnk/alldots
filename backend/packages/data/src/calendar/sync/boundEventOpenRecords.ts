@@ -1,0 +1,60 @@
+// The versions that a run brought into the spaces of the member and stopped before it stored them with the state of the
+// remote event (`boundEventSyncRecord.ts`): a pass asks for them before it reads the calendars, for the provider need not
+// list these events again.
+import type { Pool } from "pg";
+import { runDetachedAsSystem, runInTenant } from "@alldots/shared";
+import { getTenantUserId } from "../../auth/usersStore.js";
+import { withTransaction } from "../../db/pool.js";
+import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
+import { ownTenantId } from "./boundEventReplacement.js";
+import { seriesRemoteIdOf } from "./boundEventSync.js";
+import { syncTagOf } from "./boundEventSyncRecord.js";
+import { listSyncRecordsByTag } from "./boundEventSyncRecordStore.js";
+import type { OpenSyncRecord } from "./calendarSyncPass.js";
+import { listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
+
+/** The open records of the calendars' bound states, by the nonce of the state; none of a space the member left. */
+export async function readOpenSyncRecords(
+  pool: Pool,
+  calendarItemIds: readonly string[],
+): Promise<Map<string, OpenSyncRecord>> {
+  const open = new Map<string, OpenSyncRecord>();
+  const { userId, states } = await withTransaction(pool, async (client) => ({
+    userId: await getTenantUserId(client),
+    states: await listBoundEventRemoteStates(client, calendarItemIds),
+  }));
+  if (userId === null) return open;
+  for (const [spaceId, ofSpace] of statesBySpace(states)) {
+    const nonces = new Map(ofSpace.map((state) => [syncTagOf(state), state.nonce]));
+    const records = await runDetachedAsSystem("calendar-bound-sync", () =>
+      runInTenant(spaceId, () =>
+        withTransaction(pool, async (client) =>
+          (await getActiveSpaceMembership(client, spaceId, userId)) === null
+            ? []
+            : listSyncRecordsByTag(client, userId, [...nonces.keys()]),
+        ),
+      ),
+    );
+    for (const { tag, eventItemId, isGone, isNoticeDue, isLive } of records) {
+      const nonce = nonces.get(tag);
+      if (nonce !== undefined) open.set(nonce, { eventItemId, isGone, isNoticeDue, isLive });
+    }
+  }
+  return open;
+}
+
+/** The states by the space of their Event, which an exception that no item is joined to has from its series. */
+function statesBySpace(states: readonly BoundRemoteEvent[]): Map<string, BoundRemoteEvent[]> {
+  const own = ownTenantId();
+  const spaces = new Map<string, BoundRemoteEvent[]>();
+  for (const state of states) {
+    const { calendarItemId, spaceTenantId } = state;
+    const named =
+      spaceTenantId === own
+        ? states.find((row) => row.calendarItemId === calendarItemId && row.remoteId === seriesRemoteIdOf(state))
+        : state;
+    if (named === undefined || named.spaceTenantId === own) continue;
+    spaces.set(named.spaceTenantId, [...(spaces.get(named.spaceTenantId) ?? []), state]);
+  }
+  return spaces;
+}

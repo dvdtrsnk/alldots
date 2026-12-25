@@ -185,6 +185,13 @@ export async function tellCancelledChange(
   return lost;
 }
 
+/** Whether the member is told of a waiting change that is lost with the exception of `state`, as `tellCancelledChange` is. */
+export function isLossTold(event: PushedSpaceEvent, state: BoundRemoteEvent): boolean {
+  const fields = boundEventFields(event, state);
+  if (fields === null) return false;
+  return event.restoresDay || lostEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), fields).length > 0;
+}
+
 /**
  * Tells what the deletion of a bound event in `calendar` took of the waiting changes: the `lost` ones, before the
  * calendar's states are deleted, and those of which the version in the member's other calendar replaced a field.

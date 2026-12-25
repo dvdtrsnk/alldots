@@ -50,6 +50,7 @@ import {
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
   listBoundExceptionsOfDay,
+  newSyncNonce,
   type BoundRemoteEvent,
   type CalendarSyncIds,
 } from "./calendarSyncStore.js";
@@ -297,6 +298,7 @@ async function createDay(
         baseSnapshot: sentSnapshot(context, { fields, seriesRemoteId, organizer: null, attendees: [], icalUid }),
         spaceTenantId: spaceId,
         spaceEventId: eventItemId,
+        nonce: newSyncNonce(),
       });
       await forgetBoundSeriesDay(client, series, dayOfStart(start));
       return true;
@@ -347,13 +349,14 @@ async function cancelDay(
       // stored its content with the former ETag.
       const [current] = await listBoundEventRemoteStates(client, [series.calendarItemId], [series.remoteId]);
       if (current?.etag !== series.etag || !isDeepStrictEqual(current.baseSnapshot, series.baseSnapshot)) return;
-      await storeVersion(client, series, {
+      const version = {
         calendarItemId: series.calendarItemId,
         remoteId: ref.remoteId,
         href: ref.href ?? series.href,
         etag: ref.etag,
         baseSnapshot: snapshotOf({ fields, seriesRemoteId: null, ...participantsOf(series.baseSnapshot) }),
-      });
+      };
+      await storeVersion(client, series, version, { keepsNonce: true });
     }),
   );
   return settle(

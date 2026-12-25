@@ -1000,7 +1000,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space. `source_binding_id` is
 -- the `space_event_bindings` row, the Event's source of truth, that the change was admitted under; `NULL` for a trash no
 -- source admits, which reaches no provider and only ends the Event's bindings. It has no foreign key: binding rows are
--- deleted only with their space.
+-- deleted only with their space. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
+-- text's key, or `schedule` for the date, the times and the zone), never a value. A row that has only these, for an item
+-- no change of which a provider needs, has the status `none`.
 CREATE TABLE public.bound_event_push_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,
@@ -1013,10 +1015,11 @@ CREATE TABLE public.bound_event_push_state (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     lease_id uuid,
     lease_until timestamp with time zone,
+    person_fields text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
     CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
-    CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text))),
-    CONSTRAINT bound_event_push_state_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'conflict'::text, 'failed'::text]))),
+    CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text) OR (status = 'none'::text))),
+    CONSTRAINT bound_event_push_state_status_check CHECK ((status = ANY (ARRAY['none'::text, 'pending'::text, 'sent'::text, 'conflict'::text, 'failed'::text]))),
     CONSTRAINT bound_event_push_state_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT bound_event_push_state_desired_revision_check CHECK ((desired_revision >= 1))
 );
@@ -1037,7 +1040,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_push_state TO alld
 -- to (the series master, or the occurrence item of an exception). Written by the calendar binding and read by the
 -- calendar sync, which creates no Event for a remote id held here. `kept_days`, on the state of a series: by the original
 -- day (`YYYY-MM-DD`), the `description`, `url` and `alertMinutes` of an exception that a trash in the space deleted at
--- the provider, for the restore of the day. Nothing is written from them to the space.
+-- the provider, for the restore of the day. Nothing is written from them to the space. `sync_nonce`: the key of the
+-- fingerprints in the space's `bound_event_sync_records`, renewed when what such a record says is stored here.
 CREATE TABLE public.bound_event_remote_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     calendar_item_id uuid NOT NULL,
@@ -1048,8 +1052,10 @@ CREATE TABLE public.bound_event_remote_state (
     space_tenant_id uuid NOT NULL,
     space_event_id uuid NOT NULL,
     kept_days jsonb DEFAULT '{}'::jsonb NOT NULL,
+    sync_nonce bytea NOT NULL,
     CONSTRAINT bound_event_remote_state_base_snapshot_check CHECK ((jsonb_typeof(base_snapshot) = 'object'::text)),
-    CONSTRAINT bound_event_remote_state_kept_days_check CHECK ((jsonb_typeof(kept_days) = 'object'::text))
+    CONSTRAINT bound_event_remote_state_kept_days_check CHECK ((jsonb_typeof(kept_days) = 'object'::text)),
+    CONSTRAINT bound_event_remote_state_sync_nonce_check CHECK ((octet_length(sync_nonce) = 32))
 );
 
 COMMENT ON TABLE public.bound_event_remote_state IS 'alldots:tenancy=tenant';
@@ -1058,6 +1064,41 @@ ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_pkey PRIMARY KEY (tenant_id, calendar_item_id, remote_id);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_remote_state TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- bound_event_sync_records
+-- ----------------------------------------------------------------------------------------------------
+
+-- What a sync or a push last wrote from a member's copy of a bound Event into the space, for a run that stopped before
+-- it stored the version in the member's tenant: by the item and the `space_event_bindings` row of the copy. A record has
+-- HMACs alone, `tag` of a constant and `fingerprint` of each shared field of the version, with the `sync_nonce` of the
+-- member's `bound_event_remote_state` as the key, so no other member can tell a value from it. It says something only
+-- while `tag` fits that nonce, which the member's transaction renews. `is_gone`: the version was the deletion of an
+-- exception; `was_source`: the copy was the Event's source of truth; `is_notice_due`: the change took a value that waited
+-- for its push, which the member is still to be told.
+CREATE TABLE public.bound_event_sync_records (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    event_item_id uuid NOT NULL,
+    binding_id uuid NOT NULL,
+    tag bytea NOT NULL,
+    fingerprint jsonb NOT NULL,
+    is_gone boolean NOT NULL,
+    was_source boolean NOT NULL,
+    is_notice_due boolean NOT NULL,
+    CONSTRAINT bound_event_sync_records_fingerprint_check CHECK ((jsonb_typeof(fingerprint) = 'object'::text)),
+    CONSTRAINT bound_event_sync_records_tag_check CHECK ((octet_length(tag) = 32))
+);
+
+COMMENT ON TABLE public.bound_event_sync_records IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.bound_event_sync_records
+    ADD CONSTRAINT bound_event_sync_records_pkey PRIMARY KEY (tenant_id, event_item_id, binding_id);
+
+CREATE INDEX bound_event_sync_records_binding_idx ON public.bound_event_sync_records USING btree (tenant_id, binding_id);
+
+CREATE INDEX bound_event_sync_records_tag_idx ON public.bound_event_sync_records USING btree (tenant_id, tag);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_sync_records TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- calendar_account_sync_state
@@ -3483,6 +3524,8 @@ COMMENT ON TABLE public.space_event_bindings IS 'alldots:tenancy=global';
 ALTER TABLE ONLY public.space_event_bindings
     ADD CONSTRAINT space_event_bindings_pkey PRIMARY KEY (id);
 
+CREATE UNIQUE INDEX space_event_bindings_tenant_id_id_uq ON public.space_event_bindings USING btree (tenant_id, id);
+
 CREATE UNIQUE INDEX space_event_bindings_active_uq ON public.space_event_bindings USING btree (tenant_id, event_id, user_id, calendar_item_id) WHERE (state = 'active'::text);
 
 CREATE UNIQUE INDEX space_event_bindings_source_uq ON public.space_event_bindings USING btree (tenant_id, event_id) WHERE ((state = 'active'::text) AND (role = 'sourceOfTruth'::text));
@@ -4144,6 +4187,12 @@ ALTER TABLE ONLY public.bound_event_push_state
 ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.bound_event_sync_records
+    ADD CONSTRAINT bound_event_sync_records_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.bound_event_sync_records
+    ADD CONSTRAINT bound_event_sync_records_binding_id_tenant_fkey FOREIGN KEY (tenant_id, binding_id) REFERENCES public.space_event_bindings(tenant_id, id) ON DELETE CASCADE;
+
 ALTER TABLE ONLY public.calendar_event_push_state
     ADD CONSTRAINT calendar_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4696,6 +4745,9 @@ ALTER TABLE ONLY public.bound_event_push_state
 ALTER TABLE ONLY public.bound_event_remote_state
     ADD CONSTRAINT bound_event_remote_state_calendar_item_id_tenant_fkey FOREIGN KEY (tenant_id, calendar_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
+ALTER TABLE ONLY public.bound_event_sync_records
+    ADD CONSTRAINT bound_event_sync_records_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
 ALTER TABLE ONLY public.calendar_event_push_state
     ADD CONSTRAINT calendar_event_push_state_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
@@ -4946,6 +4998,12 @@ ALTER TABLE public.bound_event_remote_state ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.bound_event_remote_state AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.bound_event_remote_state USING (true) WITH CHECK (true);
+
+ALTER TABLE public.bound_event_sync_records ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.bound_event_sync_records AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.bound_event_sync_records USING (true) WITH CHECK (true);
 
 ALTER TABLE public.calendar_account_sync_state ENABLE ROW LEVEL SECURITY;
 

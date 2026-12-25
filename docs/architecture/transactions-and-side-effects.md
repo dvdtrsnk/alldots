@@ -172,7 +172,12 @@ Reference implementation: project agent guidance drift
   bookkeeping without a second provider write (`data/calendar/sync/boundEventPushJob.ts`). The push of one day of a
   series the provider has no exception of stores in both tenants after the provider's write, one transaction each: the
   state of a new exception in the member's tenant before its mark on the space item, and an excluded day on the space
-  series before the snapshot in the member's tenant (`data/calendar/sync/boundEventDayPush.ts`). A sync pass of a bound
+  series before the snapshot in the member's tenant (`data/calendar/sync/boundEventDayPush.ts`). Whatever a sync, a push
+  or a move writes from a member's copy into the space ends, in the same transaction, with a record of the version
+  (`bound_event_sync_records`), and the member's transaction after it renews the nonce by which the record is known. So
+  the run after one that stopped in between tells what the space has already, and writes the notification the other did
+  not (`data/calendar/sync/boundEventSyncRecord.ts`). A pass that reads new exceptions stores their states in one
+  transaction of the member's tenant before the first of them is offered to a space. A sync pass of a bound
   member does not write over a pending intent of the Event's active source binding (checked under the Event's row lock):
   the source's pass records the intent as a new revision, which keeps the count of its failed attempts, and queues the
   push, which merges the provider's change in, the pass of an observer that may write stores its state and queues it.
@@ -183,7 +188,8 @@ Reference implementation: project agent guidance drift
   And a pass that moves the source to the member's other copy: the transaction of the space that
   moves it reads both copies' states in a short transaction of the member's tenant that waits for no lock, writes what
   the member changed, merged with the intents that wait, and records these under the new binding with their pushes. When
-  an Event rule refuses values of that copy, the transaction rolls back, short transactions of the member's tenant leave
+  an Event rule refuses values of that copy, or the Event is in the trash, the transaction rolls back, short
+  transactions of the member's tenant leave
   those versions to the merge of a later push, and the move is made again without them. It
   holds the new binding's row, for which the step that stores an observer's change waits, and which then stores nothing
   and leaves the change to the next pass (`data/calendar/sync/boundEventMove.ts`). With no intent pending, the source's

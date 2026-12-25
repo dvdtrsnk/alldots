@@ -45,6 +45,7 @@ import { isCalendarDate } from "./eventValidationHook.js";
 import { isInAccountCalendar } from "./materializeEventOccurrence.js";
 import { refreshSeriesNextOccurrenceDate } from "./nextOccurrenceSeriesHooks.js";
 import { shiftDays } from "./recurrenceExpansion.js";
+import { listPersonFields, removePersonFields } from "./sync/boundEventPushStore.js";
 import {
   dayOfStart,
   EVENT_CANCELLED_PROPERTY_KEY,
@@ -367,6 +368,7 @@ export async function splitEventSeries(
 
   for (const occurrence of await lockOccurrencesFrom(client, events.id, seriesId, from)) {
     const propertiesPatch = repointPatch(occurrence, created.id, delta);
+    const chosen = await listPersonFields(client, occurrence.id);
     await withTimesInEventZone(() =>
       updateItemWithClient(
         client,
@@ -374,6 +376,8 @@ export async function splitEventSeries(
         { ...options, allowedSystemKeys: OCCURRENCE_PROPERTY_KEYS, systemOwnerProcess: CALENDAR_MODULE_ID },
       ),
     );
+    // The day moved with its series, which is no choice of a person for that day.
+    if (!chosen.has("schedule")) await removePersonFields(client, occurrence.id, ["schedule"]);
     const originalStart = movedOriginalStart(occurrence, delta);
     if (originalStart === null) continue;
     // `updateItemWithClient` takes a provider field only from the calendar sync and the calendar binding.
