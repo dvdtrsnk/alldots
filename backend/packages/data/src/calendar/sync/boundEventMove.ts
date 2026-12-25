@@ -38,6 +38,7 @@ import {
   inOwnZone,
   mergeBaseOfDay,
   newDayBase,
+  NOTHING_CHOSEN,
   ownSeriesFieldsOn,
   takenFields,
   withBroughtOf,
@@ -53,6 +54,7 @@ import {
 } from "./boundEventOverwritten.js";
 import {
   deleteBoundEventPush,
+  listPersonFields,
   listWaitingBoundEventPushes,
   recordBoundEventPushCancelled,
   recordBoundEventPushIntent,
@@ -511,8 +513,13 @@ async function carryFields(
     const formerBase = former === undefined ? null : dayBaseOf(former);
     const comparison =
       former === undefined || formerBase === null
-        ? ({ kind: "unsettled", base: newDayBase([base], "series"), row: state } as const)
-        : ({ kind: "unsettled", base: withBroughtOf(formerBase, dayBaseOf(state)), row: former } as const);
+        ? ({ kind: "unsettled", base: newDayBase([base], "series"), row: state, chosen: NOTHING_CHOSEN } as const)
+        : ({
+            kind: "unsettled",
+            base: withBroughtOf(formerBase, dayBaseOf(state)),
+            row: former,
+            chosen: await listPersonFields(move.client, item.id),
+          } as const);
     const shown = { item: item.properties, series: series.properties, privateDetails };
     const taken = takenFields(version, comparison, shown);
     patch = exceptionPatch(version, item.properties, { privateDetails, taken, isNew: false });
@@ -581,10 +588,12 @@ async function takeNewException(
   const fields = inOwnZone(fieldsOf(state), base, series.properties);
   const version = { fields, detailsHidden: hiddenIn(state) };
   const shown = { item: item.properties, series: series.properties, privateDetails };
-  const mergeBase = mergeBaseOfDay(version, base, state, shown);
-  if (!move.waiting.has(item.id) || hasOnlySeriesContent(item.properties, series.properties, privateDetails)) {
+  const chosen = known === null ? NOTHING_CHOSEN : await listPersonFields(move.client, item.id);
+  const mergeBase = mergeBaseOfDay(version, base, state, { ...shown, chosen });
+  const isFollowing = chosen.size === 0 && hasOnlySeriesContent(item.properties, series.properties, privateDetails);
+  if (!move.waiting.has(item.id) || isFollowing) {
     const comparison =
-      known === null ? ({ kind: "new", base } as const) : ({ kind: "unsettled", base, row: state } as const);
+      known === null ? ({ kind: "new", base } as const) : ({ kind: "unsettled", base, row: state, chosen } as const);
     const taken = takenFields(version, comparison, shown);
     const patch = exceptionPatch(version, item.properties, { privateDetails, taken, isNew: known === null });
     await writeUnlessRefused(move, item, patch, state, mergeBase);
@@ -621,7 +630,8 @@ async function dropException(
     (await hasOccurrenceAt(client, series.properties, start));
   const { privateDetails } = binding;
   const shown = { item: item.properties, series: series.properties, privateDetails };
-  const givenBack = givenBackFields(lastFieldsOf(state), base, shown);
+  const unsettled = base === null ? null : { base, chosen: await listPersonFields(client, item.id) };
+  const givenBack = givenBackFields(lastFieldsOf(state), unsettled, shown);
   if (hasDay && push !== undefined && !isMarked) {
     // The change is of a plain day of the series, whose push goes on.
     const patch = setBackPatch({ item, series, day, givenBack }, privateDetails);
@@ -705,13 +715,14 @@ async function settleNamedDay(
   }
   if (isStoredAnew !== undefined && (await isStoredAnew())) return { kind: "storedAnew" };
   const { event } = change;
-  const shown = item === null ? null : { item: item.properties, series: series.properties, privateDetails };
+  const chosen = await listPersonFields(client, row.spaceEventId);
+  const shown = item === null ? null : { item: item.properties, series: series.properties, privateDetails, chosen };
   const mergeBase = mergeBaseOfDay(event, day.base, row, shown);
   const merged = { ...applied, resumePush: true, mergeBase } as const;
   if (item === null || shown === null) return merged;
   const isNew = isNewVersion(event, row);
   const isCancelled = item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
-  const isFollowing = hasOnlySeriesContent(item.properties, series.properties, privateDetails);
+  const isFollowing = chosen.size === 0 && hasOnlySeriesContent(item.properties, series.properties, privateDetails);
   if (isCancelled && !isNew && pending?.restoresDay !== true) {
     await endWaitingChange(client, item, { series, source, privateDetails });
     return applied;
@@ -721,7 +732,7 @@ async function settleNamedDay(
     await writeBoundItem(client, events.id, item.id, marks, userId);
     return merged;
   }
-  const taken = takenFields(event, { kind: "unsettled", base: day.base, row }, shown);
+  const taken = takenFields(event, { kind: "unsettled", base: day.base, row, chosen }, shown);
   const fields = inOwnZone(event.fields, day.base, series.properties);
   const patch = exceptionPatch({ ...event, fields }, item.properties, { privateDetails, taken, isNew });
   await writeBoundItem(client, events.id, item.id, patch, userId);
@@ -750,7 +761,8 @@ async function setBackNamedDay(
   if (day === null || item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) return;
   const { privateDetails, userId } = binding;
   const shown = { item: item.properties, series: series.properties, privateDetails };
-  const givenBack = givenBackFields(lastFieldsOf(row), base, shown);
+  const chosen = await listPersonFields(client, item.id);
+  const givenBack = givenBackFields(lastFieldsOf(row), { base, chosen }, shown);
   await writeBoundItem(
     client,
     events.id,

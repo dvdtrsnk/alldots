@@ -21,15 +21,17 @@ import * as itemsStore from "../chokePoint/itemsStore.js";
 import { setPersonalValuesWithClient } from "../chokePoint/personalValueOps.js";
 import * as propertiesStore from "../chokePoint/propertiesStore.js";
 import { listMemberValues } from "../personalValues/memberPropertyValuesStore.js";
-import { personalDefault } from "../personalValues/personalContext.js";
+import { isSpaceTenant, personalDefault } from "../personalValues/personalContext.js";
 import { EVENTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
-import type { DatabaseRow } from "../types.js";
+import type { DatabaseRow, ItemRow } from "../types.js";
 import { readActiveBinding } from "./boundEventWriteGuard.js";
 import { copiedEndDate, EVENT_PROPERTY_KEYS } from "./duplicateCalendarItem.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "./eventOccurrenceId.js";
 import { readEventSeries, readSyncedEventSeries } from "./eventSeries.js";
 import { EVENT_RECURRENCE_ID_PROPERTY_KEY, EVENT_TIME_ZONE_PROPERTY_KEY } from "./syncedEventKeys.js";
 import { withTimesInEventZone } from "./zonedEventEdit.js";
+import { keysOf, plainFieldsOf } from "./sync/boundEventDay.js";
+import { removePersonFields } from "./sync/boundEventPushStore.js";
 
 /** The fields an occurrence copies from its series and keeps as they are on any day. */
 const FOLLOWED_KEYS = [...EVENT_PROPERTY_KEYS, "timeFrom", "timeTo"] as const;
@@ -129,8 +131,24 @@ export const seriesOccurrenceFollowItemUpdateHook: ItemUpdateHook = async ({
         { writer, allowedSystemKeys: [EVENT_TIME_ZONE_PROPERTY_KEY] },
       ),
     );
+    if (await isSpaceTenant(client)) await forgetFollowedFields(client, database.id, item, occurrenceId, patch);
   }
 };
+
+/** What the write of its series gave the occurrence is nothing a person wrote there. */
+async function forgetFollowedFields(
+  client: PoolClient,
+  databaseId: string,
+  series: ItemRow,
+  occurrenceId: string,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const occurrence = await itemsStore.getItemById(client, databaseId, occurrenceId);
+  if (occurrence === null) return;
+  const day = { item: occurrence.properties, series: series.properties, privateDetails: false };
+  const followed = plainFieldsOf(day).filter((field) => keysOf(field).some((key) => Object.hasOwn(patch, key)));
+  if (followed.length > 0) await removePersonFields(client, occurrenceId, followed);
+}
 
 /**
  * The write holds the series row `FOR SHARE`, so an occurrence that is being stored is waited for and one stored later

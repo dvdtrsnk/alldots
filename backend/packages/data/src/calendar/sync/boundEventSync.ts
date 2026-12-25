@@ -53,6 +53,7 @@ import {
   deleteBoundEventPush,
   getPendingBoundEventPush,
   isBoundEventPushSent,
+  listPersonFields,
   recordBoundEventPushCancelled,
   recordBoundEventPushIntent,
   restartBoundSeriesDayAttempts,
@@ -64,9 +65,11 @@ import {
   inOwnZone,
   mergeBaseOfDay,
   newDayBase,
+  NOTHING_CHOSEN,
   ownSeriesFieldsOn,
   takenFields,
   withGiven,
+  type ChosenFields,
   type DayBase,
   type DayComparison,
 } from "./boundEventDay.js";
@@ -460,8 +463,8 @@ interface UnjoinedException {
 }
 
 /** What `takenFields` compares the exception with. */
-function comparisonOf({ base, held }: UnjoinedException): DayComparison {
-  return held === null ? { kind: "new", base } : { kind: "unsettled", base, row: held };
+function comparisonOf({ base, held }: UnjoinedException, chosen: ChosenFields): DayComparison {
+  return held === null ? { kind: "new", base } : { kind: "unsettled", base, row: held, chosen };
 }
 
 /**
@@ -496,14 +499,15 @@ async function takeException(
     if (followsSeries && !(mayWrite && isSecondCopy)) return HELD_BACK;
     return { ...applied, namedBeside: besideOf({ item: item.properties, series, privateDetails }) };
   }
+  const chosen = held === null ? NOTHING_CHOSEN : await listPersonFields(client, item.id);
   const waits = pending !== null || (await isLeftUnmerged(client, binding, item));
-  if (waits && !followsSeries) {
+  if (waits && !(followsSeries && chosen.size === 0)) {
     await writeBoundItem(client, events.id, item.id, exceptionMarks(recurrenceId, item.properties), binding.userId);
-    const mergeBase = mergeBaseOfDay(event, base, held, { item: item.properties, series, privateDetails });
+    const mergeBase = mergeBaseOfDay(event, base, held, { item: item.properties, series, privateDetails, chosen });
     return { ...applied, resumePush: true, mergeBase };
   }
   const day = { item: item.properties, series, privateDetails };
-  const taken = takenFields(event, comparisonOf(exception), day);
+  const taken = takenFields(event, comparisonOf(exception, chosen), day);
   const fields = inOwnZone(event.fields, base, series);
   const isNew = held === null || isNewVersion(event, held);
   const patch = exceptionPatch({ ...event, fields }, item.properties, { privateDetails, taken, isNew });

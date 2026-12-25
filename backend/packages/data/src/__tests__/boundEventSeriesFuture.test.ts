@@ -163,7 +163,7 @@ async function stateOf(seriesId: string) {
     [space, spaceEventsDatabaseId],
   );
   const pushes = await admin.query(
-    "SELECT event_item_id, operation FROM bound_event_push_state WHERE tenant_id = $1 ORDER BY event_item_id",
+    "SELECT event_item_id, operation FROM bound_event_push_state WHERE tenant_id = $1 AND status <> 'none' ORDER BY event_item_id",
     [space],
   );
   return {

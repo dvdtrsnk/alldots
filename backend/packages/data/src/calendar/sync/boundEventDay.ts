@@ -157,12 +157,20 @@ function unseenDetails(
   );
 }
 
+/**
+ * The fields of the item whose value a person wrote last (`listPersonFields`). They say nothing of a day a pass has
+ * settled: there the space and the source agreed, and the source wins what it changes.
+ */
+export type ChosenFields = ReadonlySet<DayField>;
+
+export const NOTHING_CHOSEN: ChosenFields = new Set();
+
 /** What the exception of a day is compared with to tell what the member changed. */
 export type DayComparison =
   /** A new one, first read while the copy is the source. */
   | { kind: "new"; base: DayBase }
   /** One no pass has settled: `row` is its state, with the version stored last. */
-  | { kind: "unsettled"; base: DayBase; row: { baseSnapshot: Record<string, unknown> } }
+  | { kind: "unsettled"; base: DayBase; row: { baseSnapshot: Record<string, unknown> }; chosen: ChosenFields }
   /** One the space and the source agreed on in the version that `stored` are the fields of. */
   | { kind: "settled"; stored: Record<string, unknown>; isGivenUp: boolean };
 
@@ -186,8 +194,13 @@ function givenInSpace({ item, series }: Pick<DayInSpace, "item" | "series">): Ev
  */
 export function isPlainDay(day: DayInSpace): boolean {
   if (day.item[EVENT_CANCELLED_PROPERTY_KEY] === true) return false;
+  return plainFieldsOf(day).length === sharedFields(day.privateDetails).length;
+}
+
+/** The shared fields in which the item has what the series of the space gives the day. */
+export function plainFieldsOf(day: DayInSpace): DayField[] {
   const given = givenInSpace(day);
-  return sharedFields(day.privateDetails).every((field) => isSame(field, day.item, given));
+  return sharedFields(day.privateDetails).filter((field) => isSame(field, day.item, given));
 }
 
 function sharedFields(privateDetails: boolean): readonly DayField[] {
@@ -200,8 +213,8 @@ function sharedFields(privateDetails: boolean): readonly DayField[] {
  *
  * - of a new exception, what the member changed;
  * - of one no pass has settled, what the member changed and nobody changed in the space: the item has what its series
- *   gives the day, a value of the base or that of the stored version. Where the item has the last one, the member's next
- *   value follows it. None when the item had content of its own as the state came to name it and has it now, but for the
+ *   gives the day, a value of the base or that of the stored version, and no person wrote it there last. Where the item
+ *   has the last one, the member's next value follows it. None when the item had content of its own as the state came to name it and has it now, but for the
  *   fields in which the provider's version differs from the stored one;
  * - of a settled one, those that differ from the stored version, and of an item that is not the exception's any more also
  *   those in which it has what its series gives.
@@ -232,6 +245,7 @@ export function takenFields(event: DayVersion, comparison: DayComparison, day: D
   if (base.namedBeside !== "series" && !isPlainDay(day)) return new Set(seen.filter(isNewer));
   return new Set(
     seen.filter((field) => {
+      if (comparison.chosen.has(field)) return false;
       if (isSame(field, item, stored)) return isNewer(field) || isChanged(base, field, fields);
       const isFree =
         isSame(field, item, given) ||
@@ -244,27 +258,33 @@ export function takenFields(event: DayVersion, comparison: DayComparison, day: D
 
 /**
  * The fields of the item that go with the member's exception, whose stored version has the fields `stored`: those that
- * have its value, and of one no pass has settled also those with a value a sync brought. The rest is the space's own.
+ * have its value, and of one no pass has settled, with its base in `unsettled`, also those with a value a sync brought,
+ * but for what a person wrote last. The rest is the space's own.
  */
-export function givenBackFields(stored: RemoteEventFields, base: DayBase | null, day: DayInSpace): Set<DayField> {
+export function givenBackFields(
+  stored: RemoteEventFields,
+  unsettled: { base: DayBase; chosen: ChosenFields } | null,
+  day: DayInSpace,
+): Set<DayField> {
+  const isBrought = (field: DayField): boolean =>
+    unsettled !== null && hasBrought(unsettled.base, field) && isSame(field, day.item, unsettled.base.brought);
   return new Set(
     sharedFields(day.privateDetails).filter(
-      (field) =>
-        isSame(field, day.item, stored) ||
-        (base !== null && hasBrought(base, field) && isSame(field, day.item, base.brought)),
+      (field) => unsettled?.chosen.has(field) !== true && (isSame(field, day.item, stored) || isBrought(field)),
     ),
   );
 }
 
 /**
  * The fields a push merges the exception `event` with a waiting change of the item against: the base where the member
- * changed them, else the exception's own.
+ * changed them, else the exception's own. A value a person wrote last that is the base's own is a change too, so its
+ * base is one that neither side has.
  */
 export function mergeBaseOfDay(
   event: DayVersion,
   base: DayBase,
   row: { baseSnapshot: Record<string, unknown> } | null,
-  day: DayInSpace | null,
+  day: (DayInSpace & { chosen: ChosenFields }) | null,
 ): RemoteEventFields {
   const { fields } = event;
   const unseen = unseenDetails(event, row, base, day?.item ?? null);
@@ -272,12 +292,31 @@ export function mergeBaseOfDay(
   const merged: Record<string, unknown> = { ...fields };
   for (const field of DAY_FIELDS) {
     if (unseen.has(field) || !isChanged(base, field, fields)) continue;
-    // The item's own series gave it such a value, which is no change of the space's either.
-    const isPlain = day !== null && isSame(field, day.item, givenInSpace(day));
-    const from = isPlain ? spaceDayFields(fields, day) : known;
+    let from: EventContent = known;
+    if (day?.chosen.has(field) === true) {
+      if (isSame(field, day.item, known)) from = neitherOf(field, [day.item, fields]);
+    } else if (day !== null && isSame(field, day.item, givenInSpace(day))) {
+      // The item's own series gave it such a value, which is no change of the space's either.
+      from = spaceDayFields(fields, day);
+    }
     for (const key of keysOf(field)) merged[key] = from[key];
   }
   return asMergeBase(baseFieldsOf(merged), fields);
+}
+
+/** A value of the field that none of `versions` has. It is only compared with. */
+function neitherOf(field: DayField, versions: readonly EventContent[]): EventContent {
+  const values = [null, "-", "--"].map((text) => ({ [field]: text }));
+  const days = ["1970-01-01", "1970-01-02", "1970-01-03"].map((date) => allDayOn(date));
+  const value = (field === "schedule" ? days : values).find((each: EventContent) =>
+    versions.every((version) => !isSame(field, each, version)),
+  );
+  if (value === undefined) throw new Error("Two versions have three values of a field");
+  return value;
+}
+
+function allDayOn(date: string): EventContent {
+  return { date, endDate: null, timeFrom: null, timeTo: null, timeZone: null };
 }
 
 /** What the space's series gives the day of the exception with `fields`, as a provider would have it. */

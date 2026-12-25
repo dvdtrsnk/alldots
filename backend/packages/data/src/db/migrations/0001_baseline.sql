@@ -1000,7 +1000,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.blobs TO alldots_side;
 -- in the transaction of the Event's write and by the `calendarBoundEventPush` job, in the space. `source_binding_id` is
 -- the `space_event_bindings` row, the Event's source of truth, that the change was admitted under; `NULL` for a trash no
 -- source admits, which reaches no provider and only ends the Event's bindings. It has no foreign key: binding rows are
--- deleted only with their space.
+-- deleted only with their space. `person_fields`, of an occurrence item: the fields whose value a person wrote last (a
+-- text's key, or `schedule` for the date, the times and the zone), never a value. A row that has only these, for an item
+-- no change of which a provider needs, has the status `none`.
 CREATE TABLE public.bound_event_push_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     event_item_id uuid NOT NULL,
@@ -1013,10 +1015,11 @@ CREATE TABLE public.bound_event_push_state (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     lease_id uuid,
     lease_until timestamp with time zone,
+    person_fields text[] DEFAULT '{}'::text[] NOT NULL,
     CONSTRAINT bound_event_push_state_lease_check CHECK (((lease_id IS NULL) = (lease_until IS NULL))),
     CONSTRAINT bound_event_push_state_operation_check CHECK ((operation = ANY (ARRAY['update'::text, 'delete'::text]))),
-    CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text))),
-    CONSTRAINT bound_event_push_state_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'conflict'::text, 'failed'::text]))),
+    CONSTRAINT bound_event_push_state_source_binding_check CHECK (((source_binding_id IS NOT NULL) OR (operation = 'delete'::text) OR (status = 'none'::text))),
+    CONSTRAINT bound_event_push_state_status_check CHECK ((status = ANY (ARRAY['none'::text, 'pending'::text, 'sent'::text, 'conflict'::text, 'failed'::text]))),
     CONSTRAINT bound_event_push_state_attempts_check CHECK ((attempts >= 0)),
     CONSTRAINT bound_event_push_state_desired_revision_check CHECK ((desired_revision >= 1))
 );
