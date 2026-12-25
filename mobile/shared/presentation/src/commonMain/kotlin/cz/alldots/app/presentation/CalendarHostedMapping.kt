@@ -4,7 +4,7 @@ import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.EventTaskEntry
-import cz.alldots.app.domain.EventTaskState
+import cz.alldots.app.domain.status
 
 /**
  * The tasks listed inside events, as entries of their own so that they can be opened and ticked off. They carry no
@@ -15,14 +15,6 @@ internal fun hostedTasks(entries: List<CalendarEntry>): Map<String, CalendarEntr
     entries.filter { it.kind == CalendarEntryKind.EVENT }
         .flatMap { event -> event.tasks.map { task -> task.toEntry(event) } }
         .associateBy { it.id }
-
-/** The status an event's row of a task says: done there or elsewhere is done, or given up when it was skipped. */
-internal val EventTaskEntry.status: String
-    get() = when {
-        skipped -> CalendarEntry.STATUS_WONT_DO
-        state == EventTaskState.DONE || state == EventTaskState.DONE_ELSEWHERE -> CalendarEntry.STATUS_DONE
-        else -> CalendarEntry.STATUS_OPEN
-    }
 
 private fun EventTaskEntry.toEntry(event: CalendarEntry): CalendarEntry {
     return CalendarEntry(

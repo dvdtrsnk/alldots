@@ -70,6 +70,7 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
     private var tenant: Tenant = IN_SPACE
     private var viewer = false
     private var lockedEvent = false
+    private var elsewhere = false
     private var read: CompletableDeferred<Unit>? = null
 
     private fun task(id: String) = entry(
@@ -84,7 +85,8 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
     private fun row(id: String): EventTaskEntry {
         val status = server[id]
         val state = if (status == OPEN || status == MISSED) EventTaskState.OPEN else EventTaskState.DONE
-        return EventTaskEntry(id, id, state, null, skipped = status == WONT_DO)
+        val shown = if (elsewhere && state == EventTaskState.DONE) EventTaskState.DONE_ELSEWHERE else state
+        return EventTaskEntry(id, id, shown, null, skipped = status == WONT_DO)
     }
 
     private fun entries(): List<CalendarEntry> {
@@ -201,6 +203,30 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
             assertEquals(listOf("skip t" to OPEN), writesOfTheTask())
             vm.close()
         }
+
+    @Test fun `a row done elsewhere cannot be ticked and can still be given up`() = runTest(dispatcher) {
+        inEvent = true
+        elsewhere = true
+        server["t"] = DONE
+        val vm = loaded()
+        tick(vm)
+        assertEquals(emptyList(), writesOfTheTask())
+        skip(vm)
+        assertEquals(listOf("skip t in meeting" to DONE), writesOfTheTask())
+        vm.close()
+    }
+
+    @Test fun `a task done elsewhere by the turn of a tick that would open it is left alone`() = runTest(dispatcher) {
+        inEvent = true
+        server["t"] = DONE
+        val vm = loaded()
+        holdBehindAnotherTick(vm)
+        tick(vm)
+        elsewhere = true
+        letTheReadGo()
+        assertEquals(emptyList(), writesOfTheTask())
+        vm.close()
+    }
 
     @Test fun `a task is ticked done in an event nobody can edit`() = runTest(dispatcher) {
         inEvent = true

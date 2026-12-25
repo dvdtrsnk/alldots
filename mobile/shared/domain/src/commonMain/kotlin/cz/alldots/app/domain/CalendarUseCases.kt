@@ -74,7 +74,7 @@ class EditCalendarEntry(internal val repository: CalendarRepository) {
 
     suspend fun toggleDone(entry: CalendarEntry): RepositoryResult<Unit> =
         if (entry.isEditable && entry.kind == CalendarEntryKind.TASK) {
-            repository.setTaskDone(entry, !(entry.isDone || entry.isSkipped))
+            repository.setTaskDone(entry, wantedTaskStatus(entry.status, skip = false) == CalendarEntry.STATUS_DONE)
         } else {
             refused(false)
         }
@@ -176,30 +176,26 @@ suspend fun EditCalendarEntry.rescheduleFollowing(
     else -> repository.rescheduleFollowing(entry, schedule, over)
 }
 
-/**
- * Gives [task] the [status] its person wants: done, open again or won't do. In [event], when it lists the task, done and
- * won't do go by the event's command; anything else is written on the task. [over] is what
- * [CalendarRepository.setTaskDone] takes.
- */
+/** Makes [write] of [task]: by the command of [event] when it says so, else on the task itself. */
 suspend fun EditCalendarEntry.setStatus(
     task: CalendarEntry,
     event: CalendarEntry?,
-    status: String,
-    over: String?,
+    write: TaskStatusWrite,
 ): RepositoryResult<Unit> {
-    val host = event?.takeIf { status != CalendarEntry.STATUS_OPEN && it.tasks.any { row -> row.id == task.id } }
+    val host = event?.takeIf { write.byCommand }
+    val done = write.status == CalendarEntry.STATUS_DONE
     // A task is marked done also in an event nobody can edit; only the event's kind and tenant matter there.
     val fits = task.isEditable && task.kind == CalendarEntryKind.TASK && when {
         host == null -> true
-        status == CalendarEntry.STATUS_DONE -> host.kind == CalendarEntryKind.EVENT && task.tenant == host.tenant
+        done -> host.kind == CalendarEntryKind.EVENT && task.tenant == host.tenant
         else -> task.canSitIn(host)
     }
     return when {
         !fits -> refused(false)
-        host != null && status == CalendarEntry.STATUS_DONE -> repository.completeTaskInEvent(task, host, over)
-        host != null -> repository.skipTaskInEvent(task, host, over)
-        status == CalendarEntry.STATUS_WONT_DO -> repository.skipTask(task, over)
-        else -> repository.setTaskDone(task, status == CalendarEntry.STATUS_DONE, over)
+        host != null && done -> repository.completeTaskInEvent(task, host, write.over)
+        host != null -> repository.skipTaskInEvent(task, host, write.over)
+        write.status == CalendarEntry.STATUS_WONT_DO -> repository.skipTask(task, write.over)
+        else -> repository.setTaskDone(task, done, write.over)
     }
 }
 
