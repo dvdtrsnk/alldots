@@ -418,7 +418,14 @@ async function insertRest(
     [],
     "skip",
   );
-  await insertRows(client, "agent_database_grants", content.grants, {}, [], "skip");
+  await insertRows(
+    client,
+    "agent_database_grants",
+    content.grants,
+    { database_id: "coalesce(($2::jsonb ->> x.database_id::text)::uuid, x.database_id)" },
+    [map],
+    "skip",
+  );
   await insertRows(
     client,
     "item_origins",
