@@ -311,6 +311,34 @@ describe("a project shared and ended twice", () => {
   });
 });
 
+describe("instructions emptied in the space", () => {
+  it.each([
+    { by: "the owner", stay: [] },
+    { by: "an editor", stay: [{ markdown: expect.stringContaining(OWNER_INSTRUCTIONS), proposed_markdown: null }] },
+  ])("by $by", async ({ by, stay }) => {
+    const { id } = await newAgentProject();
+    const shared = await share(id);
+    const empty = (actorUserId: string) => async (client: PoolClient) => {
+      const current = await loadGuidanceSections(client, id);
+      await saveGuidanceSections(client, {
+        actorUserId,
+        projectItemId: id,
+        sections: sections(""),
+        expectedUpdatedAt: current.updatedAt,
+      });
+    };
+    if (by === "the owner") {
+      await runInTenant(shared.spaceId, () => withTransaction(pool, empty(owner.userId)), owner.userId);
+    } else {
+      await inSpace(shared, empty(editor.userId));
+    }
+    await comeBack(id);
+    expect(await guidanceOf(owner.tenantId, id)).toEqual(stay);
+    const drift = (await heartbeatsOf(owner.tenantId, id)).find((row) => row.name.startsWith("Detect"));
+    expect(drift).toMatchObject({ enabled: stay.length > 0, transferred_to: null });
+  });
+});
+
 describe("what another person changed in the space", () => {
   async function changedByEditor(): Promise<{ id: string; setup: AgentSetup }> {
     const project = await newAgentProject();

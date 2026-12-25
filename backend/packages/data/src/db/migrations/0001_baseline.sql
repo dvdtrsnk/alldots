@@ -2975,7 +2975,8 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.project_agent_guidance TO alld
 CREATE TABLE public.project_agent_guidance_versions (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     project_item_id uuid NOT NULL,
-    last_version timestamp with time zone
+    last_version timestamp with time zone,
+    cleared_by uuid
 );
 
 COMMENT ON TABLE public.project_agent_guidance_versions IS 'alldots:tenancy=tenant';
