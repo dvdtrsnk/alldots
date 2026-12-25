@@ -62,18 +62,21 @@ import {
 import { endpointOf, readPushedEvent, refOf, refuseHiddenWrite, type Endpoint } from "./eventPushEndpoint.js";
 import { baseFieldsOf, hasUnseenDetails, participantsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 
-interface DayTarget {
+interface DayCalendar {
   endpoint: Endpoint;
   ids: CalendarSyncIds;
+}
+
+interface DayTarget extends DayCalendar {
   /** The calendar's state of the series. */
   series: BoundRemoteEvent;
 }
 
 export type DayPlan =
-  /** The series lost the day, or the provider's deletion cancelled it, while the change waited. */
-  | ({ kind: "loseDay" } & DayTarget)
-  /** A pass has still to give the provider's exception of the day its item. */
-  | ({ kind: "awaitException" } & DayTarget)
+  /** The series lost the day, or the item is cancelled, so the change that waits is lost. */
+  | ({ kind: "loseDay" } & DayCalendar)
+  /** A pass has still to give the provider's exception of the day its item, or to settle what the member changed there. */
+  | ({ kind: "awaitException" } & DayCalendar)
   /** The provider hides the rule of the series, so what the calendar has of the day is not known. */
   | ({ kind: "awaitRule" } & DayTarget)
   /** Another space Event holds the provider's exception of the day, which the write would replace. */
@@ -178,7 +181,7 @@ export async function pushDay(context: PushContext, plan: DayPlan): Promise<Cale
 }
 
 /** Tells the lost change; the pass that took the day off the series cancelled the item. */
-async function loseDay(context: PushContext, plan: DayTarget): Promise<CalendarEventPushResult> {
+async function loseDay(context: PushContext, plan: DayCalendar): Promise<CalendarEventPushResult> {
   const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   const overwritten = await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, (client) => tellCancelledChange(client, calendar, context.target)),
@@ -196,7 +199,7 @@ async function loseDay(context: PushContext, plan: DayTarget): Promise<CalendarE
  */
 async function waitForSeries(
   context: PushContext,
-  { endpoint, kind }: DayTarget & Pick<DayPlan, "kind">,
+  { endpoint, kind }: DayCalendar & Pick<DayPlan, "kind">,
 ): Promise<CalendarEventPushResult> {
   const { pool, eventItemId, revision, target } = context;
   if (kind === "awaitRule") {
