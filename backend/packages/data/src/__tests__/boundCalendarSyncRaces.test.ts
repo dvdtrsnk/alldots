@@ -99,9 +99,11 @@ vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
     ...original,
     applyBoundChangeInSpace: async (...args: Parameters<typeof original.applyBoundChangeInSpace>) => {
       await HOOKS.run("beforeSpaceStep");
-      const outcome = await original.applyBoundChangeInSpace(...args);
-      await HOOKS.run("afterSpaceStep");
-      return outcome;
+      try {
+        return await original.applyBoundChangeInSpace(...args);
+      } finally {
+        await HOOKS.run("afterSpaceStep");
+      }
     },
     resumeExceptionPush: async (...args: Parameters<typeof original.resumeExceptionPush>) => {
       await HOOKS.run("beforeExceptionPushResumes");
@@ -2150,6 +2152,29 @@ describe("a series that moves to another address with a change of its own", () =
       const [series] = veventsOf(s.server.resource("work", "moved.ics")?.text ?? "");
       expect(linesOf(series, "LOCATION")).toEqual([`LOCATION:${push === "sent" ? "Roof" : "Room A"}`]);
       expect(await worlds.pushes(s.bound)).toMatchObject([{ status: push }]);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it("is read again when its trash was sent while a pass met a version that an Event rule refuses", async () => {
+    const s = await syncedCalDavSeries(admin, pool, "space");
+    try {
+      const refused = [...WEEKLY.filter((line) => !line.startsWith("RRULE")), LONG_RULE];
+      s.server.deleteResource("work", "weekly.ics");
+      s.server.putResource("work", "moved.ics", calendarResource(CALDAV_SERIES_ID, refused));
+      HOOKS.at("afterSpaceStep", () =>
+        runDetachedAsSystem("test", async () => {
+          await s.trash(s.seriesId);
+          expect((await s.push(s.seriesId))?.kind).toBe("sent");
+        }),
+      );
+      expect(await s.pass()).toMatchObject({ skippedEvents: 1 });
+      expect(HOOKS.waits("afterSpaceStep")).toBe(false);
+      expect(await worlds.boundStates(s.bound.a)).toEqual([]);
+
+      expect(await s.pass()).toMatchObject({ skippedEvents: 1 });
+      expect(await s.pass()).toMatchObject({ skippedEvents: 0 });
     } finally {
       await s.close();
     }

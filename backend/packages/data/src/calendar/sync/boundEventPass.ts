@@ -947,7 +947,10 @@ export async function applyBoundOperation(
   if ((isLeft || outcome === null) && change.kind === "update" && row.href !== change.event.href) {
     const { href } = change.event;
     // The change is not stored, but a push finds the event only at its new address.
-    return inClaimedStep(pool, input, passId, (client) => moveBoundEventRemoteState(client, row, href));
+    return inClaimedStep(pool, input, passId, async (client) => {
+      const moved = await moveBoundEventRemoteState(client, row, href);
+      if (moved === 0) pass.heldCalendars.add(target.calendarItemId);
+    });
   }
   if (outcome === null || isLeft) return null;
   if (outcome.kind === "held") return inClaimedStep(pool, input, passId, (client) => holdDeletion(client, row));

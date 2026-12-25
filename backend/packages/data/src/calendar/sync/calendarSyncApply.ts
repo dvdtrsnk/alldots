@@ -437,8 +437,9 @@ async function preparePass(
         const isOlder = isOlderSequence(event, own.row.baseSnapshot);
         if (isOlder && own.row.href !== event.href) {
           // The content stays, but a push finds the event only at its new address.
-          await moveBoundEventRemoteState(client, own.row, event.href);
-          own.row.href = event.href;
+          const moved = await moveBoundEventRemoteState(client, own.row, event.href);
+          if (moved === 0) heldCalendars.add(target.calendarItemId);
+          else own.row.href = event.href;
         }
         const versions = !isOlder ? [event] : isToSettle(own) ? restoredEvent(own.row) : [];
         for (const version of versions) changes.push({ kind: "update", live: own, event: version, isPairedSeries });
