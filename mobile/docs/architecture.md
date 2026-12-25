@@ -703,6 +703,8 @@ also owns no database: while it is off the Overview has no Habits row (`Overview
 sheet of a task offers no habit switch and reads no habit (`ItemDetailsState.canTrackHabit`), the Tasks screen marks no
 row and offers no habits filter (`TasksState.habitsEnabled`; a set filter is reset), and an open Habits screen ends
 (`HabitsEffect.Close`, through `finishWhenSwitchedOff`). The habits themselves stay on the server.
+A space serves the habits of its series too, and the sheet of a space reads and marks those under the person's own
+switch.
 App blocking (`AppModuleKey.APP_BLOCKING`, wire key `appBlocking`) is the fourth and also owns no database. It is the
 pause before another app opens, started by a Shortcuts automation the person creates by hand ("App is opened", "Run
 Immediately") around the Apple app's "Pause before opening an app" action. Its settings (`AppBlockingSettingsViewModel`:
@@ -1332,12 +1334,17 @@ item opens in its space, is moved there and is read-only for a viewer. An editor
 task in a space the form names (`NewItemAction.Create.spaceId`); a member's personal values of the item are set with
 `PUT /api/items/:id/personal`, never in the create or the series body.
 
-Today, search and the device's reminders follow the same tenants. The Today filter of the tasks tab also queries each
-active space for the tasks of today in the member's day (`todayOfMember`: the Today filter and `timelineVisibility`
-`shown`, or no value and the member among the `assignees`); the rows are kept in `TasksState.spaceGroups`, one group per
-space named by it and below the personal ones, carry their tenant and are written in their space (a viewer's are not
-written; `TaskRow.canDelete` is `false` for them and a delete does nothing); a space that fails is named in
-`unavailableSpaces` and a lost one's rows leave. A space's task or event offers the switch "In my day"
+Today, search and the device's reminders follow the same tenants. The tasks tab of the person shows one list over every
+tenant (`MergedTaskRepository`): the personal tenant and the space of each shared project are asked with the same plain
+query of the scope, which is what the warm-up keeps for offline. Each task carries its `tenant`, an id two tenants
+answer counts once as the space has it, a project whose space fails is named in `TasksState.unavailableProjects`, and a
+space made by hand is not read. Today and Planned then keep what is in the person's day (`WorkItem.isInDayOf`: their own
+`timelineVisibility`, and without one what is assigned to them or to nobody); All keeps every task. A new task of a
+shared project is its maker's unless they chose otherwise (`assigneesOfNew`). Writes follow the item to its tenant, a
+viewer's row takes only a new place in the order, a task goes under a task of its own tenant only, and a lost project's
+rows leave at once. Choosing a project of another tenant for a task or an event, or none for one of a shared project,
+moves it (`ItemMoveFlow`) after the person confirms. The habits of every shared project are read into the one habits
+list too (`MergedHabitsRepository`). A space's task or event offers the switch "In my day"
 (`ItemChange.InMyDay`, `PUT /api/items/:id/personal` with `timelineVisibility`), which a viewer can set. A viewer's own
 values (the reminder and alert, the travel time, the answer, the private note and "In my day") of an occurrence that is
 not stored are written to the item the occurrence reads them from, the series' event or a row of the task series,
