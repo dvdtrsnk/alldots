@@ -25,8 +25,8 @@ import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { relationTargetBlock } from "./relationTargetState.js";
+import { assertExpectedRelationTarget } from "./expectedRelationTarget.js";
 import {
-  assertExpectedRelationTarget,
   assertRelationDatabasesAppModuleOpen,
   assertRelationDatabasesNotArchived,
   assertRelationPropertyWritable,

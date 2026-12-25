@@ -1,18 +1,14 @@
 // Loads a relation edge's context (caller-side property and its definition) and the guards every
 // edge mutation runs against it: side normalization, system-owner writability and the
-// archived-database and disabled-app-module checks on both sides; also the expected target of a
-// single-valued side. Nothing here writes.
+// archived-database and disabled-app-module checks on both sides. Nothing here writes.
 import type { PoolClient } from "pg";
 import { ForbiddenError, ValidationError } from "../errors.js";
-import type { ItemRow, PropertyRow, RelationDefinitionRow } from "../types.js";
-import { isAppModuleSatellite } from "../appModules/closedAppModuleDatabases.js";
-import * as itemsStore from "./itemsStore.js";
+import type { PropertyRow, RelationDefinitionRow } from "../types.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { assertDatabaseAppModuleOpen, assertDatabaseNotArchived, assertItemAppModuleOpen } from "./databaseGuards.js";
 import { assertValueLinkHandoff, VALUE_LINKS_OWNER_PROCESS } from "./valueLinkWrites.js";
-import { assertWriterDatabaseAccess, PERSON_READER, readerOfWriter } from "../agentGrants/agentDatabaseAccess.js";
-import { versionConflictOf } from "./writeAnswer.js";
+import { assertWriterDatabaseAccess } from "../agentGrants/agentDatabaseAccess.js";
 import type { WriterIdentity } from "./writerKind.js";
 
 /** An edge write touches an item on each side, so both databases must be unarchived. */
@@ -158,40 +154,4 @@ export interface SetRelationInput {
   targetItemId: string | null;
   /** The target the caller last saw, `null` for none; another one is a conflict, unless it is `targetItemId` already. */
   expectedTargetItemId?: string | null;
-}
-
-/**
- * The target of a stored edge as a read shows it: `null` for one in the trash and for a satellite of a disabled app
- * module, which `expandItemRelations` leaves out.
- */
-async function visibleTargetId(
-  client: PoolClient,
-  targetDatabaseId: string,
-  targetItemId: string | null,
-): Promise<string | null> {
-  if (targetItemId === null) return null;
-  const target = await itemsStore.getItemById(client, targetDatabaseId, targetItemId);
-  if (target?.deletedAt !== null || (await isAppModuleSatellite(client, targetItemId))) return null;
-  return targetItemId;
-}
-
-/**
- * Refuses to replace the target of a single-valued side when a read shows another one than `expectedTargetItemId`
- * (`null` for none; absent asks nothing), unless that one is already what the write sets. An archived or closed target
- * database, where a read shows no target either, has refused the write before. The caller holds the lock of the
- * `caller` row and read `storedTargetId` behind it.
- */
-export async function assertExpectedRelationTarget(
-  client: PoolClient,
-  context: RelationEdgeContext,
-  caller: ItemRow,
-  storedTargetId: string | null,
-  input: SetRelationInput,
-  writer: WriterIdentity,
-): Promise<void> {
-  if (input.expectedTargetItemId === undefined) return;
-  const current = await visibleTargetId(client, context.targetDatabaseId, storedTargetId);
-  if (current === input.expectedTargetItemId || current === input.targetItemId) return;
-  const reader = readerOfWriter(writer) ?? (writer.writerKind === "user" ? PERSON_READER : undefined);
-  throw await versionConflictOf(client, reader, "Relation target is not the expected one", caller);
 }
