@@ -549,7 +549,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     purge of a space deletes its rows; the erasure of a deleted account keeps them, ended, with `user_id` null.
   - **Handover** (`endBindingsWithHandover`, `calendarBindingStore.ts`). When a `sourceOfTruth` binding ends any way
     other than the cancellation of its Event or the settled push of its trash (a leave, a removal, an account's
-    deletion, a change of role to `viewer`, the loss of the account or calendar, the erasure of a purged account), the
+    deletion, a change of role to `viewer`, the loss of the account or calendar, the erasure of a purged account, a
+    deletion that cancelled nothing because the member has another copy, *A deletion that is held*), the
     Event's oldest (`created_at`) active
     `observer` binding that is `writable` and whose member holds an `active` `owner` or `editor` membership becomes its
     `sourceOfTruth`; an `attendee` binding never does. A successor of the same member that is not `merged` takes the
@@ -614,20 +615,23 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     everybody, so it is not taken for a cancellation while the member may have moved the event: when the pass can
     neither replace the copy (`replaceMaster`) nor make another copy of the member's the source, it writes nothing in
     the space, and the binding stays the source. The member's state of the copy is marked with the time (`goneSince` in
-    its `base_snapshot`), and a new mark queues a pass of every calendar account of the member.
+    its `base_snapshot`), and a new mark queues a pass of the account and of every other one of the member's that is
+    waited for.
     - The accounts waited for have Calendars on and the consent, and do not wait for a new sign-in or grant. Every pass
       of theirs that ends or fails stores from when on it read the calendars
       (`calendar_account_sync_state.last_pass_read_since`), and the first one of each account after the mark queues the
       account that holds the deletion. A push writes no such time.
     - A provider tells a deletion once, so each pass of the account takes the marked states up again before it reads the
       exceptions of any series (`resolveHeldDeletions`): it asks for the event unless the fetch lists or deletes it, by
-      the rules and within the bound of the events a full fetch did not list (*Adapters*), also when the state's binding
-      ended. An event that is there ends the mark when the pass began to read after it, and the calendar is fetched in
-      full again, as the changes of the series and its days were left out meanwhile. One that is gone is a deletion of
-      this pass again, so the event that replaces it, or a copy bound to the Event by now, takes over with what the
-      member changed. An event that was not read stays held: the pass applies nothing of it and its exceptions, and one
-      whose binding ended becomes no personal Event. A new copy in the same calendar is then left to the next pass too,
-      for which the calendar's cursor stays, since only a pass that finds the old one gone can give it the binding.
+      the rules of the events a full fetch did not list (*Adapters*) and at most 100 of a calendar beside those, also
+      when the state's binding ended. An event that is there ends the mark when the pass began to read after it, and the
+      calendar is fetched in full again, as the changes of the series and its days were left out meanwhile. One that is
+      gone is a deletion of this pass again, so the event that replaces it, or a copy bound to the Event by now, takes
+      over with what the member changed. An event that was not read stays held: the pass applies nothing of it and its
+      exceptions, and one whose binding ended becomes no personal Event. When the fetch listed it, as when a push found
+      it gone meanwhile, the calendar's cursor stays, so that the next pass is told its new address too. A new copy in
+      the same calendar is then left to the next pass too, for which the calendar's cursor stays, since only a pass that
+      finds the old one gone can give it the binding.
     - The pass that finds the event gone once every such account was read since the mark decides (`decideDeletion`),
       after it read the member's states in a transaction of their tenant. When the member has another copy with the UID
       of the Event or of the deleted copy, in a synced calendar they can write to, that is no invitation and not held
@@ -647,17 +651,17 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
       is removed right after the move, another member's copy takes over without what changed. When the copy that spoke
       against the cancellation is deleted later, the Event stands with another source or none.
   - **The return of a cancelled Event** (`calendar/sync/boundEventReturn.ts`). The cancellation stores on the binding it
-    ends as the source what it did (`cancellation`): the UID of the deleted copy and the ids of the items it marked
-    `cancelled`. No route answers it, and the detachment of an erased user clears it. When a pass pairs a copy of the
+    ends as the source (`cancellation`) the UID of the deleted copy and the ids of the items that were `cancelled`
+    before. No route answers it, and the detachment of an erased user clears it. When a pass pairs a copy of the
     same member that has the Event's UID or the stored one, is in a calendar they can write to and is no invitation, the
     member being an `owner` or `editor`, the Event comes back, whether that copy is the deleted one or another. It must
     be live, cancelled or without an active source, its latest `sourceOfTruth` binding the one with the record, and no
     other live, not cancelled Event of the space may have one of the UIDs.
     - One transaction of the space takes the cancellation back. It holds the membership `FOR SHARE`, the advisory lock
       of each UID that an attach takes, the Event's `sourceOfTruth` rows `FOR UPDATE`, then the series before its items.
-      It clears `cancelled` on the Event and on each item whose day the copy has, as an exception or by its rule, when
-      the item is a recorded one or was created since the cancellation, as that of a day somebody opened. It queues the
-      pairing job for the copies of the other members. A day that was cancelled before stays so.
+      It clears `cancelled` on the Event and on each item, also one of a day somebody opened since, but for those that
+      were `cancelled` before and those of a day that the copy leaves out or that neither its rule nor the space's has.
+      It queues the pairing job for the copies of the other members.
     - Then the copy is paired as any is, as an `observer`, `merged` when its UID is not the Event's, and the late
       takeover of the same pass makes it the source, unless another member's copy was first. So the space keeps its
       values, and not a time the member changed while the Event was cancelled. A run that stops in between leaves a live
@@ -707,72 +711,73 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   scope, through the index on `items.properties->>'icalUid'`. Of the Events of several spaces the one whose active
   `sourceOfTruth` binding is the member's wins, then a cancelled one that comes back with a copy of theirs (*The return
   of a cancelled Event*), then one of which the member has another active binding, `observer` or `attendee`, through any
-  calendar, then any other; the memberships' order decides within each group (`findSpaceEventsByUid`). Before all of
-  them a copy that can be a source goes to an Event of the UID whose source is a copy of the member's that this pass
-  deletes or whose deletion is held in any account, first to one of the same calendar, and no two copies of a pass to
-  one such Event (`matchFor`). So a copy the member moves to another of their calendars follows the Event it followed
-  before, unless its UID also stands for an Event the member is the source of, which comes first. An Event whose active
-  `sourceOfTruth` is a copy of the member's with another UID than the Event's is found by the UID that copy has in its
-  stored snapshot too, whichever calendar or account of the member it is in, and comes after the Events with that UID
-  the member is the source of and before the cancelled ones and those they only follow. The binding such a match makes
-  is `merged`, and the copy writes nothing to the space before it is the source. No Event is found by the UID of a
-  merged copy that only follows it. A match is written in one transaction of the member's personal tenant under the
-  account's sync guard, which reads the membership `FOR SHARE` and writes nothing when it is no longer `active`: the
-  binding (`attendee` when the account is an attendee of an event someone else organizes, `observer` otherwise, whatever
-  the member's role, for the calendar, `writable` the calendar's `readOnly` negated, `private_details` true) and the
-  remote event's bound state with its provider snapshot. When another calendar of the member is the Event's source of
-  truth, the state of an `observer` copy also keeps in its `base_snapshot` (`pairedCopy`,
-  `calendar/sync/boundEventCopy.ts`) what a later move needs: the fields the source's copy has, moved on by each value a
-  sync of this copy brings into the space, a hash that names the version of that copy with all its exceptions, and the
-  window of the pass. An exception of the copy, also one it gets later, keeps only such fields: those of the source's
-  exception of that day (its base while no pass has settled that one), or its own when the sync made it an item of the
-  space. One of a day the source's copy has no exception of gets them, from the series' record, with the first value a
-  sync of it brings into the space; until then a move compares it with the space's series. The record is no part of the
-  provider's version, stays while the copy follows the Event and is left out when the copy becomes a personal Event
-  again. No Event or Invitations row is made. Nothing is written to the space Event at pairing. An override of a paired
-  series is a new exception (below), also when the space has an item of its day: the pairing stores it held back (*A day
-  that is held back*), and the same pass, or the next one when it stops, applies it by the rules there. Beside the
-  member's own source it gets no mark, and goes at once with the item the source's exception of that day has, unless
-  that one's own state still has the base of the day, or with the item of a day whose trash waits for its push to the
-  source's calendar; so does an exception that copy gets later, while the Event's active source is another binding of
-  the same member. A copy that became the source, or that is beside another member's source or none, is no second copy,
-  whatever its `pairedCopy` says. The source's exception of a trashed day goes with that day only while it has the
-  item's content, and is a new occurrence item of the space otherwise. The source's copy is taken as the pass leaves it,
-  with the changes the pass has still to apply. A binding has one remote master, so a remote event whose UID matches a
-  space Event the member's binding already holds a master state for in that calendar stays a personal Event, and of two
-  such events new in one pass one is paired. When the pass itself deletes the bound master or single Event of that
-  calendar, a new one with its UID takes over the binding instead (`replaceMaster`), whatever the binding's role, the
-  deleted one of the Event the new one was matched with before another with that UID (`replacedMaster`): in one
-  transaction under the account's sync guard the states of the new event and its overrides replace those of the old
-  series, an override taking the state of the old exception of the same day, with the old snapshot's fields as their
-  base. The pass applies the new event and overrides as changes of the bound ones in place of the deletion, so the Event
-  is not cancelled, and an exception the new series lacks as a deleted one. The state of such an exception stays under
-  the new series, marked `leftBehind`, until a pass or a push has applied the deletion: every fetch step adds the marked
-  ones to its deletions, as a provider need not tell a deletion again. A new copy of a source with another UID than the
-  Event's that takes the place of a deleted copy with yet another, such as the Event's, keeps that one's binding,
-  `merged` or not, with the role a new one would have, and is paired in every other way as in a new one, since what it
-  differs in from the deleted copy is no change of it. When a pass of another account made that binding the
-  `sourceOfTruth` after the lookup, it stays it, and the new copy counts as a new version of the former source's copy as
-  the lookup read it: the same pass applies what it differs in from that one, also on the days that one had an exception
-  of, one of the window that the new copy lacks included, and its other exceptions are new ones of the source, held back
-  on a day whose trash waits (`sinceSourceCopy`). An event that was stored here when the pass fetched the calendar and
-  that no state holds any more when it prepares was deleted by a push since: the pass leaves it out, and the calendar is
-  fetched in full again. The lookup runs once, before the batches, so it misses an Event that is attached, or a space
-  the member joins, during the pass; the job `calendarMergeProposals` looks the UIDs of the Events a batch created up
-  again (*Merge proposals*).
+  calendar, then any other; the memberships' order decides within each group (`findSpaceEventsByUid`). Of several
+  cancelled ones that come back the first is one that got no other copy of the pass, then one whose ended binding was in
+  the copy's calendar, then the one cancelled last (`matchFor`). Before all of them a copy that can be a source goes to
+  an Event of the UID whose source is a copy of the member's that this pass deletes or whose deletion is held in any
+  account, first to one of the same calendar, and no two copies of a pass to one such Event (`matchFor`). So a copy the
+  member moves to another of their calendars follows the Event it followed before, unless its UID also stands for an
+  Event the member is the source of, which comes first. An Event whose active `sourceOfTruth` is a copy of the member's
+  with another UID than the Event's is found by the UID that copy has in its stored snapshot too, whichever calendar or
+  account of the member it is in, and comes after the Events with that UID the member is the source of and before the
+  cancelled ones and those they only follow. The binding such a match makes is `merged`, and the copy writes nothing to
+  the space before it is the source. No Event is found by the UID of a merged copy that only follows it. A match is
+  written in one transaction of the member's personal tenant under the account's sync guard, which reads the membership
+  `FOR SHARE` and writes nothing when it is no longer `active`: the binding (`attendee` when the account is an attendee
+  of an event someone else organizes, `observer` otherwise, whatever the member's role, for the calendar, `writable` the
+  calendar's `readOnly` negated, `private_details` true) and the remote event's bound state with its provider snapshot.
+  When another calendar of the member is the Event's source of truth, the state of an `observer` copy also keeps in its
+  `base_snapshot` (`pairedCopy`, `calendar/sync/boundEventCopy.ts`) what a later move needs: the fields the source's
+  copy has, moved on by each value a sync of this copy brings into the space, a hash that names the version of that copy
+  with all its exceptions, and the window of the pass. An exception of the copy, also one it gets later, keeps only such
+  fields: those of the source's exception of that day (its base while no pass has settled that one), or its own when the
+  sync made it an item of the space. One of a day the source's copy has no exception of gets them, from the series'
+  record, with the first value a sync of it brings into the space; until then a move compares it with the space's
+  series. The record is no part of the provider's version, stays while the copy follows the Event and is left out when
+  the copy becomes a personal Event again. No Event or Invitations row is made. Nothing is written to the space Event at
+  pairing. An override of a paired series is a new exception (below), also when the space has an item of its day: the
+  pairing stores it held back (*A day that is held back*), and the same pass, or the next one when it stops, applies it
+  by the rules there. Beside the member's own source it gets no mark, and goes at once with the item the source's
+  exception of that day has, unless that one's own state still has the base of the day, or with the item of a day whose
+  trash waits for its push to the source's calendar; so does an exception that copy gets later, while the Event's active
+  source is another binding of the same member. A copy that became the source, or that is beside another member's source
+  or none, is no second copy, whatever its `pairedCopy` says. The source's exception of a trashed day goes with that day
+  only while it has the item's content, and is a new occurrence item of the space otherwise. The source's copy is taken
+  as the pass leaves it, with the changes the pass has still to apply. A binding has one remote master, so a remote
+  event whose UID matches a space Event the member's binding already holds a master state for in that calendar stays a
+  personal Event, and of two such events new in one pass one is paired. When the pass itself deletes the bound master or
+  single Event of that calendar, a new one with its UID takes over the binding instead (`replaceMaster`), whatever the
+  binding's role, the deleted one of the Event the new one was matched with before another with that UID
+  (`replacedMaster`): in one transaction under the account's sync guard the states of the new event and its overrides
+  replace those of the old series, an override taking the state of the old exception of the same day, with the old
+  snapshot's fields as their base. The pass applies the new event and overrides as changes of the bound ones in place of
+  the deletion, so the Event is not cancelled, and an exception the new series lacks as a deleted one. The state of such
+  an exception stays under the new series, marked `leftBehind`, until a pass or a push has applied the deletion: every
+  fetch step adds the marked ones to its deletions, as a provider need not tell a deletion again. A new copy of a source
+  with another UID than the Event's that takes the place of a deleted copy with yet another, such as the Event's, keeps
+  that one's binding, `merged` or not, with the role a new one would have, and is paired in every other way as in a new
+  one, since what it differs in from the deleted copy is no change of it. When a pass of another account made that
+  binding the `sourceOfTruth` after the lookup, it stays it, and the new copy counts as a new version of the former
+  source's copy as the lookup read it: the same pass applies what it differs in from that one, also on the days that one
+  had an exception of, one of the window that the new copy lacks included, and its other exceptions are new ones of the
+  source, held back on a day whose trash waits (`sinceSourceCopy`). An event that was stored here when the pass fetched
+  the calendar and that no state holds any more when it prepares was deleted by a push since: the pass leaves it out,
+  and the calendar is fetched in full again. The lookup runs once, before the batches, so it misses an Event that is
+  attached, or a space the member joins, during the pass; the job `calendarMergeProposals` looks the UIDs of the Events
+  a batch created up again (*Merge proposals*).
 - **Pairing a copy that existed before** (`calendar/sync/spaceEventPairingJob.ts`). The sync sees only remote events that
   changed, so a member's personal Event of the same provider event, which existed before the Event was attached or
   before the member joined, is paired by the tenant task `calendarSpaceEventPairing` (affinity `api`), a job of the
-  space. `attachEventToSpace` queues `{ eventId }` in its space transaction, and so does the restore of an Event that
-  has or had a `sourceOfTruth` binding, in the restore's transaction; `acceptSpaceInvitation` queues `{ userId }` in the
-  transaction that makes the membership `active`. The job keys name the space and the Event or user
-  (`calendar-space-event-pairing:<space id>:event:<id>` and `...:user:<id>`). `{ eventId }` pairs the Event, which must
-  be live, not cancelled, a series master or single Event and have or have had a `sourceOfTruth` binding, for every
-  `active` member, a viewer included, but the one whose binding is the active source; when the source ended with none
-  taking its place, the former source member is paired as well. `{ userId }` pairs for that member every such Event of
-  the space whose active `sourceOfTruth` binding is another member's, and every one whose `sourceOfTruth` binding ended
-  with none taking its place. `{ eventId }` first finishes or undoes an attach that a request left between its transactions
-  (above).
+  space. `attachEventToSpace` queues `{ eventId }` in its space transaction, and so do the restore of an Event that has
+  or had a `sourceOfTruth` binding, the return of a cancelled Event and a deletion that ends the source's binding only,
+  each in its own transaction; `acceptSpaceInvitation` queues `{ userId }` in the transaction that makes the membership
+  `active`. The job keys name the space and the Event or user (`calendar-space-event-pairing:<space id>:event:<id>` and
+  `...:user:<id>`). `{ eventId }` pairs the Event, which must be live, not cancelled, a series master or single Event
+  and have or have had a `sourceOfTruth` binding, for every `active` member, a viewer included, but the one whose
+  binding is the active source; when the source ended with none taking its place, the former source member is paired as
+  well. `{ userId }` pairs for that member every such Event of the space whose active `sourceOfTruth` binding is another
+  member's, and every one whose `sourceOfTruth` binding ended with none taking its place. `{ eventId }` first finishes
+  or undoes an attach that a request left between its transactions (above).
   - Each member is handled in sequence, in three transactions: the member's personal tenant plans the pairing; the
     space, entered as the member, records the invitation's answer and the copy's alert and travel time; the personal
     tenant pairs. The plan lists the
@@ -931,11 +936,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `private_details`, with the description and link of the space's series instead of its own; for any
   other binding the exception is held back. The series row is
   locked first, so two members' syncs, or a sync and a member who opens the occurrence, make one item. A deletion seen
-  through the `sourceOfTruth` binding cancels the Event and ends every binding of it (below), unless the member moved
-  the event between their own calendars, a new event with its UID takes over the binding (*Pairing at the sync*) or the
-  provider set an exception back to its series; one seen through another binding, unless it is taken over like that,
-  ends only that binding, for a series master or single Event, and deletes its states; a deleted exception of such a
-  binding deletes only its state.
+  through the `sourceOfTruth` binding cancels the Event and ends every binding of it (below) once it is decided, and
+  only the source's binding when the member has another copy they can write to (*A deletion that is held*), unless the
+  member moved the event between their own calendars, a new event with its UID takes over the binding (*Pairing at the
+  sync*) or the provider set an exception back to its series; one seen through another binding, unless it is taken over
+  like that, ends only that binding, for a series master or single Event, and deletes its states; a deleted exception of
+  such a binding deletes only its state.
 - **A day that is held back.** What a member changes on one day of a copy whose binding writes nothing to the space is no
   change of the space: the space gets no item, notification or push of it, and no route tells another member. While the
   space does not have the day either, the exception is held back: its state names the member's own tenant and the
@@ -1036,12 +1042,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   deletion deletes its states at once, and any other change releases the whole series in that calendar: its master,
   every exception with a state and every exception the pass brings become personal Events in the batches of the same
   pass, the master first. A binding this pass made itself is the exception: its states stay, and the next pass looks the
-  copy up again, which can bring the Event back (*The return of a cancelled Event*). A state deleted between the two
-  steps makes its one event a personal one too. A state that a push stored anew since the pass was prepared is left as
-  it is, because the fetched version may be the older one, and the calendar keeps its cursor. The space transaction
-  checks this for a change seen through the `sourceOfTruth` while it holds the Event's row, so the Event keeps its
-  version too. Wherever this section says that the calendar keeps its cursor, one that has to be fetched in full again
-  is stored without a cursor instead (*Apply*, *Final*).
+  copy up again, which can bring the Event back (*The return of a cancelled Event*). An event whose states are gone by
+  then is left to the next pass too, for which the calendar keeps its cursor: a push that sent a trash deleted them with
+  the event. A state that a push stored anew since the pass was prepared is left as it is, because the fetched version
+  may be the older one, and the calendar keeps its cursor. The space transaction checks this for a change seen through
+  the `sourceOfTruth` while it holds the Event's row, so the Event keeps its version too. Wherever this section says
+  that the calendar keeps its cursor, one that has to be fetched in full again is stored without a cursor instead
+  (*Apply*, *Final*).
   - The space transaction locks, in this order: the member's own membership; for a new exception, the memberships of the
     members with values of the series (`lockMembersWithValues`); the membership of the member who holds the
     `sourceOfTruth`, `FOR SHARE`; the Event's `sourceOfTruth` rows, ended ones included, in the order of
@@ -1076,6 +1083,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     the stored state as they are, and the space transaction records the intent as a new revision, which keeps the count
     of its failed attempts, and queues the push, which meets the provider's newer version and merges it. The calendar
     keeps its cursor, so the next pass fetches the change again and applies it when the push ended without merging it.
+    Only a new address of the event is stored at once, since the push finds it nowhere else.
     An observer's change is described above. The deletion of an exception alone waits the same way for the push of a
     change of its occurrence, which sets it back to its series or cancels it. The deletion of a series master or single
     Event does not wait for a push. When it moves the source, the waiting changes go with it (*A move between the source
@@ -1299,9 +1307,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     again or that replaced the copy gets the change, and so does a copy that became the source (*A move between the
     source member's own calendars*); a cancellation ends the change (*The binding's sync*), and an Event that lost its
     source keeps it, sent nowhere.
-  - The changes lost with a cancelled series or single Event, that of the push itself included, are told as a pass tells
-    them (*The binding's sync*), also when the job fails between the space write and the member's transaction. The
-    notification of a conflict, of a move or of an exception alone is lost then; the retry does not repeat it.
+  - The changes lost with a cancelled series or single Event are told by the pass that cancels it (*The binding's
+    sync*), or by the next one or the push when that pass stops before it did. A push that fails between the space write
+    and the member's transaction loses its notification of a conflict or of an exception alone; the retry does not
+    repeat it.
   - A refused credential or a missing grant leaves the intent `pending` with that error, and no retry can help before
     the member signs in again. Every applied pass of the account queues these intents again (`resumeWaitingBoundPushes`)
     for the Events, trashed ones included, whose active `sourceOfTruth` binding is the member's in a calendar of the
@@ -1442,7 +1451,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
 ### Internet account calendar sync
 
 Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calendar_remote_state` and
-`event_remote_state` and `bound_event_remote_state` (`calendarSyncStore.ts` is their only writer), of `calendar_push_channels`
+`event_remote_state` and `bound_event_remote_state` (`calendarSyncStore.ts` is their writer, but for the mark of a held
+deletion and the time a pass read the calendars, which `heldDeletionStore.ts` writes), of `calendar_push_channels`
 (`calendarPushChannelsStore.ts`) and the only writer as `CALENDAR_SYNC_WRITER`.
 
 - **Adapters.** `adapter.ts` is the contract: `listCalendars`, `fetchChanges(calendar, cursor, { window, known })` →
@@ -1480,57 +1490,55 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   series that ended before the window is neither read nor deleted. `null` is a deletion, an answered Event is applied
   like a listed one, but a series whose answer is marked `hasUnreadOverrides` keeps its former ETag, and a read that
   fails leaves the Event as it is and is logged with ids and the error's code; a refused sign-in or grant, a rate limit
-  and the pass's deadline fail the pass. One pass reads at most 100 such Events of a calendar, picked at random. An
-  exception is read after its unlisted series, and is left when the read of the series failed: a series that moved to
-  another calendar of the member has its exceptions answered with `null` too, and cancels none of them. When some Events
-  were left and one of those read was gone, or the provider was unavailable for a read, the calendar is stored without a
-  sync token and a ctag, so the next pass fetches it in full again. Whether a deleted exception is set back to its
-  series or cancelled is read from the series the fetch brought. When it brought
-  none, or the exception's original day or the day it was moved to lies outside the window, the pass reads the series
-  with `getEvent` around these days, once a series (`readExceptionSeries`); for a bound series whose binding a new one
-  takes over it reads the new one. A series that cannot be read counts as one without the day, for a push as well.
-  Microsoft resets an exception to a plain occurrence of its series when the series changes: its adapter sends a live
-  occurrence whose id is in `known` as an override with the series' content, in a full and an incremental fetch, which
-  keeps its remote state; Google keeps such an instance as well. A cancelled one is a deletion of an incremental fetch.
-  A provider answers a calendar the account lost as if its Events were gone. So a `null` counts, in a push of a change
-  (`readPushedEvent`) and after the reads of a full fetch, only while `listCalendars` still lists the calendar
-  (`requireListedCalendar`); otherwise the push or the pass fails as `providerUnavailable`, and the next pass handles
-  the calendar as no longer listed.
-  A provider sends an Event whose details the account may not see without them, which says nothing about the Event. The
-  adapter marks such an Event (`detailsHidden`) in every listing and in `getEvent`: Google's with the `visibility`
-  `private` or `confidential` while the account's `accessRole` is neither `writer` nor `owner`, and for a
-  `freeBusyReader` every one that is not `public`; Microsoft's with the `sensitivity` `private` in a calendar whose
-  `canViewPrivateItems` is `false`. Google's role is the one of the events listing and, for `getEvent`, of the calendar
-  list entry, read before the event. Microsoft's flag comes with `listCalendars`; `getEvent` for a calendar without it
-  reads the calendar when the event is private, and then the event again when the calendar shows it. A role or a flag
-  the provider does not name hides nothing.
-  Before a marked Event is compared with anything or stored, it is completed (`withStoredDetails`,
-  `remoteEventPatch.ts`): the title, place, description, link, participants, the account's own answer, whether guests
-  may invite and a missing UID are those of the stored version, and for a series the answer names no rule of, so are the
-  rule and the `exceptionDates`, moved to the start time of the answer. An answer without a rule names no
-  `exceptionDates`: the adapters leave them out, for a provider may name them in one answer and not in the next. The
-  schedule, the alert and a deletion are the provider's. So a hidden detail is never a change of the provider, and a
-  change made here is merged with the stored one. A new exception of a known series is completed with the details of the
-  series' stored version, and its new item gets the text the series has here; an item the day already has keeps its
-  own. An Event with no stored version is made without a title, or with the details of the version an ended binding
-  left. The mark stays in a stored version whose details nobody has seen: of an Event first seen hidden, and of an
-  exception that has its series' details. It ends when the details are seen, or when the version gets the details of the
-  event it replaces. When the account sees the details again, they are compared with the stored version and applied like
-  any change; for a bound Event whose state has the mark, *The binding's sync* says which of them are one. A push while
-  the stored version has the mark reads the provider's version first (*Writing a bound Event through*): that of a
-  personal Event merges it as after a refused write, and that of one day of a personal series waits as `seriesChanged`
-  when the details are visible by then or the series changed, and a trashed day as `seriesHidden` while no rule is
-  known, with no attempt counted. While the provider hides the details, a push of such an Event is refused by the same
-  rule as a bound one's. A move that would delete such an Event at the provider, to make it anew in another calendar or
-  because the new calendar is no account's, is `failed` (`unsupported`).
-  Limits: CalDAV marks nothing, because no server documents what it shows of another person's private event.
-  Microsoft's roles that hide the details of events that are not private are not recognized, since the calendar does not
-  name the member's role. A `reader` who is a guest of a private Google event may be shown its details, which are
-  treated as hidden. A day excluded at the provider while the series' rule is hidden stays on here until a pass or a push
-  reads the series with its rule. The other limits are named with the rules of a bound Event; that of a push over a
-  detail changed while it was hidden, and that of an exception deleted while nobody has seen its series' rule, hold for a
-  personal Event too. A change of the guests of a hidden Event is not refused: the adapters send back the guest list as
-  they read it, and a hidden answer has none.
+  and the pass's deadline fail the pass. One pass reads at most 100 such Events of a calendar, picked at random, beside
+  the held deletions it asks for again (*A deletion that is held*). An exception is read after its unlisted series, and
+  is left when the read of the series failed: a series that moved to another calendar of the member has its exceptions
+  answered with `null` too, and cancels none of them. When some Events were left and one of those read was gone, or the
+  provider was unavailable for a read, the calendar is stored without a sync token and a ctag, so the next pass fetches
+  it in full again. Whether a deleted exception is set back to its series or cancelled is read from the series the fetch
+  brought. When it brought none, or the exception's original day or the day it was moved to lies outside the window, the
+  pass reads the series with `getEvent` around these days, once a series (`readExceptionSeries`); for a bound series
+  whose binding a new one takes over it reads the new one. A series that cannot be read counts as one without the day,
+  for a push as well. Microsoft resets an exception to a plain occurrence of its series when the series changes: its
+  adapter sends a live occurrence whose id is in `known` as an override with the series' content, in a full and an
+  incremental fetch, which keeps its remote state; Google keeps such an instance as well. A cancelled one is a deletion
+  of an incremental fetch. A provider answers a calendar the account lost as if its Events were gone. So a `null`
+  counts, in a push of a change (`readPushedEvent`) and after the reads of a full fetch, only while `listCalendars`
+  still lists the calendar (`requireListedCalendar`); otherwise the push or the pass fails as `providerUnavailable`, and
+  the next pass handles the calendar as no longer listed. A provider sends an Event whose details the account may not
+  see without them, which says nothing about the Event. The adapter marks such an Event (`detailsHidden`) in every
+  listing and in `getEvent`: Google's with the `visibility` `private` or `confidential` while the account's `accessRole`
+  is neither `writer` nor `owner`, and for a `freeBusyReader` every one that is not `public`; Microsoft's with the
+  `sensitivity` `private` in a calendar whose `canViewPrivateItems` is `false`. Google's role is the one of the events
+  listing and, for `getEvent`, of the calendar list entry, read before the event. Microsoft's flag comes with
+  `listCalendars`; `getEvent` for a calendar without it reads the calendar when the event is private, and then the event
+  again when the calendar shows it. A role or a flag the provider does not name hides nothing. Before a marked Event is
+  compared with anything or stored, it is completed (`withStoredDetails`, `remoteEventPatch.ts`): the title, place,
+  description, link, participants, the account's own answer, whether guests may invite and a missing UID are those of
+  the stored version, and for a series the answer names no rule of, so are the rule and the `exceptionDates`, moved to
+  the start time of the answer. An answer without a rule names no `exceptionDates`: the adapters leave them out, for a
+  provider may name them in one answer and not in the next. The schedule, the alert and a deletion are the provider's.
+  So a hidden detail is never a change of the provider, and a change made here is merged with the stored one. A new
+  exception of a known series is completed with the details of the series' stored version, and its new item gets the
+  text the series has here; an item the day already has keeps its own. An Event with no stored version is made without a
+  title, or with the details of the version an ended binding left. The mark stays in a stored version whose details
+  nobody has seen: of an Event first seen hidden, and of an exception that has its series' details. It ends when the
+  details are seen, or when the version gets the details of the event it replaces. When the account sees the details
+  again, they are compared with the stored version and applied like any change; for a bound Event whose state has the
+  mark, *The binding's sync* says which of them are one. A push while the stored version has the mark reads the
+  provider's version first (*Writing a bound Event through*): that of a personal Event merges it as after a refused
+  write, and that of one day of a personal series waits as `seriesChanged` when the details are visible by then or the
+  series changed, and a trashed day as `seriesHidden` while no rule is known, with no attempt counted. While the
+  provider hides the details, a push of such an Event is refused by the same rule as a bound one's. A move that would
+  delete such an Event at the provider, to make it anew in another calendar or because the new calendar is no account's,
+  is `failed` (`unsupported`). Limits: CalDAV marks nothing, because no server documents what it shows of another
+  person's private event. Microsoft's roles that hide the details of events that are not private are not recognized,
+  since the calendar does not name the member's role. A `reader` who is a guest of a private Google event may be shown
+  its details, which are treated as hidden. A day excluded at the provider while the series' rule is hidden stays on
+  here until a pass or a push reads the series with its rule. The other limits are named with the rules of a bound
+  Event; that of a push over a detail changed while it was hidden, and that of an exception deleted while nobody has
+  seen its series' rule, hold for a personal Event too. A change of the guests of a hidden Event is not refused: the
+  adapters send back the guest list as they read it, and a hidden answer has none.
 - **Partial writes.** The stored fields hold less than the provider does (a text rendering of an HTML body, one display
   reminder, a place's name), so a write of an existing remote event names, as `base`, the provider's fields as last read
   or written: the base snapshot, or the version just read when a write is repeated after a conflict. The Google and Graph
@@ -1716,15 +1724,16 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   series left to its pending push), where a
   calendar the next pass has to fetch in full (*Adapters*) is stored with neither a sync token nor a ctag, also when it
   holds such a change, the re-queue of the pushes that waited for a new sign-in or grant, or for the series they are a
-  day of (*Write-back*), the confirmation of the bound remote events a push found gone before the pass read the calendars
-  (*Writing a bound Event through*), the change notifications, the
-  `ok` state (clearing the claim) and the resolution of the account's problem. After it, with no transaction open, the
-  pushes of bound space Events that waited for a new sign-in or grant, for the member's tenant to be active or for this
-  pass are queued, one transaction per space the member belongs to; a space where that fails is logged and left to the
-  next pass. A pass that ends early (a failure, a
-  stop, a newer claim, an event that became bound) keeps its committed batches and the old cursors, so the next pass
-  fetches the same changes and re-applies them by remote id and snapshot without duplicates. The result lists the Events
-  added, changed and cancelled and whether this was the account's initial sync, for notifications.
+  day of (*Write-back*), the time from which the pass read the calendars, with the queue of the member's accounts that
+  waited for it to decide a deletion (`recordPassRead`, *A deletion that is held*), the change notifications, the `ok`
+  state (clearing the claim) and the resolution of the account's problem. After it, with no transaction open, the pushes
+  of bound space Events that waited for a new sign-in or grant, for the member's tenant to be active or for this pass
+  are queued, but for those of an Event whose copy has its deletion held, one transaction per space the member belongs
+  to; a space where that fails is logged and left to the next pass. A pass that ends early (a failure, a stop, a newer
+  claim, an event that became bound) keeps its committed batches and the old cursors, or none where the prepare step
+  ended the mark of a held deletion, so the next pass fetches the same changes and re-applies them by remote id and
+  snapshot without duplicates. The result lists the Events added, changed and cancelled and whether this was the
+  account's initial sync, for notifications.
 - **Write-back** (`eventPushHooks.ts`, `eventPushJob.ts`, `eventMerge.ts`). A create, a change of a provider field
   (`name`, times, `place`, `description`, `url`, `alertMinutes`, `recurrence`), a trash, a restore or a calendar edge
   change of an Event by any writer but `calendarSync` (agents' writes after their usual approval included), in or out
@@ -1903,12 +1912,13 @@ Code under `calendar/sync/`; the owner of `calendar_account_sync_state`, `calend
   account calendar with 409 `syncedEvent`.
 - **Status.** `calendar_account_sync_state` (`status` `ok` | `error` | `never` | `needsReauthorization` |
   `needsConsent`, `last_successful_sync_at`, `failing_since`, `last_error_code`, `initial_sync_completed_at`,
-  `manual_sync_requested_at`, `apply_pass_id`). `calendarStatusOf` derives the rows' `calendarStatus`: `off` with Calendars off,
-  `needsConsent` while the OAuth grant lacks the calendar scope, else the stored status (`never` without a row). A
-  failed pass records, under the guard and only while Calendars is on, `needsReauthorization` for a refused credential
-  (or none stored), `needsConsent` for a refused calendar grant, otherwise `error` with the provider's code, `timeout`
-  or `unexpected`, and raises the account's Semp problem `calendarSyncError` (`calendar:<account>`, category `mail`,
-  critical for the first two). Calendars and Events stay as they were. Only `error` is rethrown for the queue's retry.
+  `manual_sync_requested_at`, `last_pass_read_since`, `apply_pass_id`). `calendarStatusOf` derives the rows'
+  `calendarStatus`: `off` with Calendars off, `needsConsent` while the OAuth grant lacks the calendar scope, else the
+  stored status (`never` without a row). A failed pass records, under the guard and only while Calendars is on,
+  `needsReauthorization` for a refused credential (or none stored), `needsConsent` for a refused calendar grant,
+  otherwise `error` with the provider's code, `timeout` or `unexpected`, and raises the account's Semp problem
+  `calendarSyncError` (`calendar:<account>`, category `mail`, critical for the first two). Calendars and Events stay as
+  they were. Only `error` is rethrown for the queue's retry.
 - **Triggers.** An account created with Calendars on or switched on queues a pass; the sweep
   `calendarAccountSyncSweep` (every 5 min) queues every account with Calendars on without a state row, `never` or
   `error`, or `ok` and last synced 4 min ago or more; a `needsReauthorization` or `needsConsent` account is left out

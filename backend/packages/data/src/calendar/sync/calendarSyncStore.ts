@@ -1,13 +1,13 @@
 // The calendar sync's side tables: `calendar_account_sync_state` (per account), `calendar_remote_state` (per account
-// calendar) and `event_remote_state` (per synced Event). This module is their only writer, and the only one that moves
-// an Event's remote state into `bound_event_remote_state`, which it reads, writes the provider's answers of and deletes.
-// The marks of held deletions there, and the times passes read from, are `heldDeletionStore.ts`.
+// calendar) and `event_remote_state` (per synced Event). This module writes them, moves an Event's remote state into
+// `bound_event_remote_state`, and reads that one, writes the provider's answers there and deletes from it. The marks of
+// held deletions there, and the times from which passes read an account, are written by `heldDeletionStore.ts`.
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getPropertyByKey } from "../../chokePoint/propertiesStore.js";
 import { getRelationDefinitionByPropertyId } from "../../chokePoint/relationsStore.js";
-import { requireSingleRow, type Queryable } from "../../db/pool.js";
+import { requireAffectedRows, requireSingleRow, type Queryable } from "../../db/pool.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import { MAILBOXES_MODULE_ID } from "../../seed/emailModuleKeys.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
@@ -318,9 +318,11 @@ export async function upsertCalendarRemoteState(
 
 /** Leaves the calendar without a cursor, so that the next pass fetches it in full. */
 export async function clearCalendarCursor(client: Queryable, calendarItemId: string): Promise<void> {
-  await client.query("UPDATE calendar_remote_state SET sync_token = NULL, ctag = NULL WHERE calendar_item_id = $1", [
-    calendarItemId,
-  ]);
+  const cleared = await client.query(
+    "UPDATE calendar_remote_state SET sync_token = NULL, ctag = NULL WHERE calendar_item_id = $1",
+    [calendarItemId],
+  );
+  requireAffectedRows(cleared, "calendar_remote_state cursor");
 }
 
 /** Ends the tracking of the given calendars; their Events' rows stay for the cleanup. Returns the rows deleted. */
@@ -682,6 +684,19 @@ export async function updateBoundEventRemoteState(
     [input.calendarItemId, input.remoteId, input.href, input.etag, JSON.stringify(input.baseSnapshot)],
   );
   return result.rowCount ?? 0;
+}
+
+/** Stores the address a bound remote event moved to, on a state that still has the one that was `read`. */
+export async function moveBoundEventRemoteState(
+  client: Queryable,
+  read: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "href">,
+  href: string | null,
+): Promise<void> {
+  await client.query(
+    `UPDATE bound_event_remote_state SET remote_href = $4
+      WHERE calendar_item_id = $1 AND remote_id = $2 AND remote_href IS NOT DISTINCT FROM $3`,
+    [read.calendarItemId, read.remoteId, read.href, href],
+  );
 }
 
 /**

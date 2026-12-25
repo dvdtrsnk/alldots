@@ -11,7 +11,7 @@ import {
 } from "../calendar/sync/adapter.js";
 import { handleCalendarAccountSyncTask } from "../calendar/sync/calendarAccountSyncJob.js";
 import { withTransaction } from "../db/pool.js";
-import { activateMembership } from "../tenancy/membershipsStore.js";
+import { recordGrantedOauthScopes } from "../mail/mailAccountSyncStateStore.js";
 import { changeSpaceMemberRole, leaveSpace } from "../tenancy/spaceMembers.js";
 import {
   queuedAccountSyncs,
@@ -20,7 +20,15 @@ import {
   syncedEventId,
   withoutDeletions,
 } from "../testSupport/accountCalendarFixture.js";
-import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import {
+  boundEventWorlds,
+  exceptionOf,
+  lunch,
+  LUNCH_UID,
+  weekly,
+  type BoundWorld,
+  type Person,
+} from "../testSupport/boundEventWorld.js";
 import {
   calendarResource,
   CALDAV_SERIES_ID,
@@ -36,9 +44,6 @@ import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSuppor
 pinServerDay("2026-12-01");
 
 const DAY = "2026-12-09";
-const UID = "lunch@provider.example";
-
-type Fields = Partial<Parameters<typeof remoteEvent>[1]>;
 
 let admin: Pool;
 let pool: Pool;
@@ -59,24 +64,6 @@ afterAll(async () => {
   await pool.end();
 });
 
-let versions = 0;
-const lunch = (remoteId: string, fields: Fields = {}, icalUid = UID) => {
-  versions += 1;
-  return remoteEvent(
-    remoteId,
-    {
-      name: "Lunch",
-      place: "Room A",
-      date: "2026-12-10",
-      timeFrom: "12:00",
-      timeTo: "13:00",
-      timeZone: "Europe/Prague",
-      ...fields,
-    },
-    { icalUid, etag: `"${remoteId}-${versions}"` },
-  );
-};
-
 /** `a`'s single event, attached to a space whose members may change it; `beside` is in their calendar `spare` by then. */
 async function sharedLunch(beside: RemoteEvent[] = []) {
   const world = await worlds.newWorld();
@@ -84,13 +71,6 @@ async function sharedLunch(beside: RemoteEvent[] = []) {
   for (const event of beside) world.a.fake.putEvent("spare", event);
   return { world, eventId: await worlds.attachRemote(world, world.a, lunch("lunch")) };
 }
-
-const isCancelled = async (id: string) => (await worlds.stored(id)).properties.cancelled === true;
-
-const active = async (world: BoundWorld, eventId: string) =>
-  (await worlds.bindings(world, eventId))
-    .filter(({ state }) => state === "active")
-    .map(({ who, calendar, role }) => `${who} ${calendar ?? "-"} ${role}`);
 
 /** The items whose lost change the three people were told of, one entry for each notification. */
 const toldIn = async ({ owner, a, b }: BoundWorld): Promise<string[]> => {
@@ -104,15 +84,6 @@ const toldIn = async ({ owner, a, b }: BoundWorld): Promise<string[]> => {
     .parse(rows)
     .map(({ source_id: id }) => id);
 };
-
-/** A new space that `a` is an editor of. */
-async function joinedWorld(a: Person): Promise<BoundWorld> {
-  const world = await worlds.newWorld();
-  await runAsSystem("test", () =>
-    withTransaction(pool, (client) => activateMembership(client, world.space, a.userId, "editor")),
-  );
-  return { ...world, a };
-}
 
 const LATER = "2026-12-16";
 const [FROM, TO] = ["2026-12-02", "2026-12-30"] as const;
@@ -150,11 +121,11 @@ describe("the source member moves the event", () => {
     a.fake.deleteEvent("work", "lunch");
     if (first === "copy") await worlds.pass(second);
     await worlds.pass(a);
-    expect(await isCancelled(eventId)).toBe(false);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
     await worlds.settle(world, [a, second]);
 
-    expect(await isCancelled(eventId)).toBe(false);
-    expect(await active(world, eventId)).toEqual(["a second sourceOfTruth"]);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
+    expect(await worlds.active(world, eventId)).toEqual(["a second sourceOfTruth"]);
     expect((await worlds.stored(eventId)).properties).toMatchObject({ timeFrom: "12:00", ...fields });
     expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
     expect(await toldIn(world)).toEqual([]);
@@ -183,7 +154,7 @@ describe("the source member moves the event", () => {
       await worlds.settle(world, [a]);
 
       expect(await shown(world)).toEqual(["12-02 11:00", "12-09 15:00", "12-16 11:00", "12-23 11:00", "12-30 11:00"]);
-      expect(await active(world, seriesId)).toEqual([`a ${calendar} sourceOfTruth`]);
+      expect(await worlds.active(world, seriesId)).toEqual([`a ${calendar} sourceOfTruth`]);
       expect(await worlds.personalEventCount(a, "Weekly")).toBe(0);
     },
   );
@@ -213,8 +184,8 @@ describe("the source member moves the event", () => {
     for (let passes = 0; passes < 3; passes += 1) await passWith(windowed);
 
     expect(await worlds.stored(eventId)).toMatchObject({ properties: { date: far } });
-    expect(await isCancelled(eventId)).toBe(false);
-    expect(await active(world, eventId)).toEqual(["a work sourceOfTruth"]);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
+    expect(await worlds.active(world, eventId)).toEqual(["a work sourceOfTruth"]);
     expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
   });
 
@@ -252,7 +223,7 @@ describe("the source member moves the event", () => {
         server.deleteResource("work", "weekly.ics");
         unread(server, calendar);
         await s.pass();
-        expect(await isCancelled(seriesId)).toBe(false);
+        expect(await worlds.isCancelled(seriesId)).toBe(false);
 
         server.unansweredResources.clear();
         server.resourceStatuses.clear();
@@ -271,7 +242,7 @@ describe("the source member moves the event", () => {
         expect((await worlds.timeline(bound, bound.owner, DAY, DAY)).map(({ timeFrom }) => timeFrom)).toEqual([
           "10:00",
         ]);
-        expect(await active(bound, seriesId)).toEqual([`a /calendars/owner/${calendar}/ sourceOfTruth`]);
+        expect(await worlds.active(bound, seriesId)).toEqual([`a /calendars/owner/${calendar}/ sourceOfTruth`]);
         expect(await worlds.heldCopies(bound.a)).toEqual([]);
         expect(await s.told()).toBe(0);
       } finally {
@@ -327,7 +298,7 @@ describe("the source member deletes the event", () => {
       await worlds.proposeMerges(a);
       await attachTwin?.(a);
       await worlds.acceptMerge(a, eventId);
-      expect(await active(world, eventId)).toEqual(["a other sourceOfTruth"]);
+      expect(await worlds.active(world, eventId)).toEqual(["a other sourceOfTruth"]);
       await change(world, [eventId]);
       return {
         world,
@@ -364,10 +335,27 @@ describe("the source member deletes the event", () => {
       await attempt(second);
       return {};
     },
+    "with a second account whose calendars nobody consented to": async ({ world: { a } }) => {
+      const second = await worlds.secondAccount(a, "second");
+      await runInTenant(a.tenantId, () =>
+        withTransaction(pool, (client) =>
+          recordGrantedOauthScopes(client, second.accountId, ["https://www.googleapis.com/auth/gmail.modify"]),
+        ),
+      );
+      return {};
+    },
+    "with an invitation to it": async ({ world, eventId, copy }) => {
+      const member = { email: "me@example.test", name: null, role: null, status: "NEEDS-ACTION" };
+      const organizer = { email: "boss@example.test", name: null, role: null, status: null };
+      world.a.fake.putEvent("spare", { ...copy("invited"), organizer, attendees: [member] });
+      await worlds.pass(world.a);
+      expect(await worlds.active(world, eventId)).toContainEqual("a spare attendee");
+      return {};
+    },
     "with a subscription to the space's own feed": async ({ world, eventId, copy }) => {
       world.a.fake.putEvent("feed", copy("subscribed"));
       await worlds.pass(world.a);
-      expect(await active(world, eventId)).toContainEqual("a feed observer");
+      expect(await worlds.active(world, eventId)).toContainEqual("a feed observer");
       return {};
     },
   };
@@ -387,9 +375,9 @@ describe("the source member deletes the event", () => {
     async (_what, share) => {
       const twins: { world: BoundWorld; eventId: string }[] = [];
       const shared = await share(async (a) => {
-        const twin = await joinedWorld(a);
+        const twin = await worlds.joinedWorld(a);
         const eventId = await worlds.attach(twin, a, await syncedEventId(admin, a.tenantId, "twin"));
-        expect(await active(twin, eventId)).toEqual(["a spare sourceOfTruth"]);
+        expect(await worlds.active(twin, eventId)).toEqual(["a spare sourceOfTruth"]);
         twins.push({ world: twin, eventId });
       });
       clear(shared.world.a, "spare");
@@ -399,8 +387,8 @@ describe("the source member deletes the event", () => {
         twins.map(({ world }) => world),
       );
       for (const { world, eventId } of twins) {
-        expect(await isCancelled(eventId)).toBe(true);
-        expect(await active(world, eventId)).toEqual([]);
+        expect(await worlds.isCancelled(eventId)).toBe(true);
+        expect(await worlds.active(world, eventId)).toEqual([]);
       }
       expect(twins).toHaveLength(1);
     },
@@ -414,8 +402,8 @@ describe("the source member deletes the event", () => {
     const { a } = world;
     clear(a, calendar);
     await worlds.pass(a);
-    expect(await isCancelled(eventId)).toBe(false);
-    expect(await active(world, eventId)).toContainEqual(`a ${calendar} sourceOfTruth`);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
+    expect(await worlds.active(world, eventId)).toContainEqual(`a ${calendar} sourceOfTruth`);
     expect(await toldIn(world)).toEqual([]);
 
     await whileHeld?.();
@@ -424,7 +412,7 @@ describe("the source member deletes the event", () => {
     for (const id of [eventId, ...(await worlds.occurrencesOf(eventId)).map((item) => item.id)]) {
       expect(await worlds.stored(id)).toMatchObject({ deleted: false, properties: { cancelled: true } });
     }
-    expect(await active(world, eventId)).toEqual([]);
+    expect(await worlds.active(world, eventId)).toEqual([]);
     expect(await worlds.boundStates(a)).toEqual([]);
     expect(await toldIn(world)).toEqual(changed);
     expect((await worlds.pushes(world)).map(({ status }) => status)).toEqual(changed.map(() => "sent"));
@@ -481,11 +469,11 @@ describe("the provider has the event again while its deletion is held", () => {
       a.fake.putEvent("work", exceptionOf("weekly", LATER, { timeFrom: "16:00", timeTo: "16:30" }));
       if (!listed) silent(a);
       await worlds.pass(a);
-      expect(await isCancelled(seriesId)).toBe(false);
+      expect(await worlds.isCancelled(seriesId)).toBe(false);
       await worlds.settle(world, [a]);
 
       expect(await worlds.heldCopies(a)).toEqual([]);
-      expect(await active(world, seriesId)).toEqual(["a work sourceOfTruth"]);
+      expect(await worlds.active(world, seriesId)).toEqual(["a work sourceOfTruth"]);
       expect(await shown(world)).toEqual(["12-02 09:00", "12-09 09:00", "12-16 16:00", "12-23 09:00", "12-30 09:00"]);
       expect(a.fake.event("work", "weekly").fields.place).toBe("Roof");
       expect((await worlds.stored(seriesId)).properties.place).toBe("Roof");
@@ -511,7 +499,7 @@ describe("the provider has the event again while its deletion is held", () => {
     await worlds.settle(world, [a]);
 
     expect(a.fake.event("work", "lunch").fields.place).toBe("Roof");
-    expect(await isCancelled(eventId)).toBe(false);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
   });
 });
 
@@ -526,7 +514,7 @@ describe("while the deletion is held", () => {
     expect(await worlds.push(world, a, item.id)).toEqual({ kind: "waiting", code: "remoteEventGone" });
     await worlds.settle(world, [a]);
 
-    expect(await isCancelled(seriesId)).toBe(true);
+    expect(await worlds.isCancelled(seriesId)).toBe(true);
     expect((await worlds.pushes(world)).filter(({ status }) => status === "pending")).toEqual([]);
     expect(await toldIn(world)).toEqual([]);
   });
@@ -561,7 +549,7 @@ describe("while the deletion is held", () => {
 
     a.fake.putEvent("other", weekly("moved", {}, { icalUid: "weekly@provider.example" }));
     await worlds.settle(world, [a]);
-    expect(await active(world, seriesId)).toEqual(["a other sourceOfTruth"]);
+    expect(await worlds.active(world, seriesId)).toEqual(["a other sourceOfTruth"]);
     expect(a.fake.event("other", "moved").fields.place).toBe("Roof");
     const days = a.fake.events("other").filter((event) => event.seriesRemoteId === "moved");
     expect(days.map(({ fields }) => [fields.date, fields.place])).toEqual([[DAY, "Attic"]]);
@@ -577,13 +565,13 @@ describe("while the deletion is held", () => {
     await worlds.pass(a);
     await worlds.trash(world, owner, eventId);
     expect(await worlds.push(world, a, eventId)).toEqual({ kind: "sent", operation: "delete" });
-    expect(await active(world, eventId)).toEqual([]);
+    expect(await worlds.active(world, eventId)).toEqual([]);
     expect(await worlds.boundStates(a)).toEqual([]);
 
     await worlds.restore(world, owner, eventId);
     await worlds.settle(world, [a]);
     expect(await worlds.stored(eventId)).toMatchObject({ deleted: false });
-    expect(await isCancelled(eventId)).toBe(false);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
     expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
   });
 
@@ -597,8 +585,8 @@ describe("while the deletion is held", () => {
     a.fake.removeCalendar("work");
     await worlds.settle(world, [a, b]);
 
-    expect(await isCancelled(eventId)).toBe(false);
-    expect(await active(world, eventId)).toEqual(["b work sourceOfTruth"]);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
+    expect(await worlds.active(world, eventId)).toEqual(["b work sourceOfTruth"]);
     expect(await worlds.boundStates(a)).toEqual([]);
   });
 
@@ -627,8 +615,8 @@ describe("while the deletion is held", () => {
       if (again) a.fake.putEvent("work", lunch("lunch"));
       await worlds.settle(world, [a]);
 
-      expect(await isCancelled(eventId)).toBe(false);
-      expect(await active(world, eventId)).toEqual(bound);
+      expect(await worlds.isCancelled(eventId)).toBe(false);
+      expect(await worlds.active(world, eventId)).toEqual(bound);
       expect(await worlds.boundStates(a)).toHaveLength(bound.length);
       expect(await worlds.personalEventCount(a, "Lunch")).toBe(personal);
     },
@@ -639,7 +627,7 @@ describe("while the deletion is held", () => {
     const { a, b, owner } = world;
     b.fake.putEvent("work", lunch("lunch-b"));
     await worlds.pass(b);
-    const other = await joinedWorld(a);
+    const other = await worlds.joinedWorld(a);
     const otherId = await worlds.attachRemote(other, other.b, lunch("elsewhere", { name: "Elsewhere" }));
     const seen = async () =>
       JSON.stringify([
@@ -656,19 +644,24 @@ describe("while the deletion is held", () => {
 
     expect(await worlds.heldCopies(a)).toEqual(["lunch"]);
     expect(await seen()).toBe(before);
-    expect(before).not.toContain(UID);
+    expect(before).not.toContain(LUNCH_UID);
   });
 });
 
-it("decides a deletion that a push found while a pass that knew nothing of it was on its way", async () => {
+it.each([
+  { listed: false, what: "is told nothing of the event" },
+  { listed: true, what: "listed it before" },
+])("decides a deletion that a push finds while a pass is on its way that $what", async ({ listed }) => {
   const { world, seriesId } = await sharedSeries();
   const { a, owner } = world;
   await worlds.edit(world, owner, seriesId, { place: "Roof" });
-  a.fake.deleteEvent("work", "weekly");
+  if (listed) await worlds.forgetCursors(a);
+  else a.fake.deleteEvent("work", "weekly");
   let pushes = 0;
   const registry = withoutDeletions(a.fake, async () => {
     if (pushes > 0) return;
     pushes += 1;
+    if (listed) a.fake.deleteEvent("work", "weekly");
     const pushed = await runDetachedAsSystem("test", () => worlds.push(world, a, seriesId));
     expect(pushed).toEqual({ kind: "waiting", code: "remoteEventGone" });
   });
@@ -677,14 +670,14 @@ it("decides a deletion that a push found while a pass that knew nothing of it wa
 
   vi.spyOn(a.fake, "registry").mockReturnValue(registry);
   await worlds.settle(world, [a]);
-  expect(await isCancelled(seriesId)).toBe(true);
+  expect(await worlds.isCancelled(seriesId)).toBe(true);
   expect(await toldIn(world)).toEqual([seriesId]);
 });
 
 it("follows the copies of two Events of one UID to another account, the deletions read first", async () => {
   const { world, eventId } = await sharedLunch([lunch("twin")]);
   const { a } = world;
-  const joined = await joinedWorld(a);
+  const joined = await worlds.joinedWorld(a);
   const otherId = await worlds.attach(joined, a, await syncedEventId(admin, a.tenantId, "twin"));
   const second = await worlds.secondAccount(a, "second");
   clear(a, "work");
@@ -694,8 +687,8 @@ it("follows the copies of two Events of one UID to another account, the deletion
   await worlds.settle([world, joined], [a, second]);
 
   for (const [of, id] of [[world, eventId] as const, [joined, otherId] as const]) {
-    expect(await isCancelled(id)).toBe(false);
-    expect(await active(of, id)).toEqual(["a second sourceOfTruth"]);
+    expect(await worlds.isCancelled(id)).toBe(false);
+    expect(await worlds.active(of, id)).toEqual(["a second sourceOfTruth"]);
   }
   expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
 });

@@ -251,9 +251,9 @@ export async function listOwnBindingsOfEvents(
   );
 }
 
-const eventCancellation = z.strictObject({ icalUid: z.string().nullable(), itemIds: z.array(z.uuid()) });
+const eventCancellation = z.strictObject({ icalUid: z.string().nullable(), cancelledBefore: z.array(z.uuid()) });
 
-/** What the deletion of a source's copy cancelled: the copy's UID and the items that got `cancelled` by it. */
+/** The deletion of a source's copy that cancelled the Event: the copy's UID and the items `cancelled` already then. */
 export type EventCancellation = z.infer<typeof eventCancellation>;
 
 /** Stores on the binding, which ended as the Event's source of truth with the cancellation, what that cancelled. */

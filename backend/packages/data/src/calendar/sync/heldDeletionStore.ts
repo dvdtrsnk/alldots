@@ -41,8 +41,9 @@ export async function endGoneMarks(
 }
 
 /**
- * The remote ids of the calendar's events whose deletion is held, in order, each with whether it was marked before
- * `readSince`: only what the provider answers from then on tells whether the event is there again.
+ * The remote ids of the calendar's events whose deletion is held, each with whether it was marked before `readSince`:
+ * only what the provider answers from then on tells whether the event is there again. Their order is random, so that a
+ * pass that reads some of them comes to each in the end, whichever cannot be read.
  */
 export async function listHeldDeletions(
   client: Queryable,
@@ -53,7 +54,7 @@ export async function listHeldDeletions(
     `SELECT remote_id, (base_snapshot->>'goneSince')::timestamptz < $2::timestamptz AS is_older
        FROM bound_event_remote_state
       WHERE calendar_item_id = $1 AND base_snapshot ? 'goneSince'
-      ORDER BY remote_id`,
+      ORDER BY random()`,
     [calendarItemId, readSince],
   );
   return rows.map((row) => ({ remoteId: row.remote_id, isOlder: row.is_older }));

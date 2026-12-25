@@ -823,35 +823,41 @@ describe("the deletion of a merged source whose member has the event elsewhere",
     },
   );
 
-  it.each(["after", "before"])(
-    "ends its binding only when the personal copy was listed %s the merged one became the source",
-    async (listed) => {
-      const world = await worlds.newWorld();
-      const { a, b, owner, space } = world;
-      const eventId = await worlds.attachRemote(world, b, lunch("lunch", UID));
-      a.fake.putEvent("other", lunch("copy", OWN_UID));
+  it.each([
+    { listed: "after", ends: "moves to it" },
+    { listed: "before", ends: "ends" },
+  ])("$ends when a personal copy was listed $listed the merged one became the source", async ({ listed }) => {
+    const world = await worlds.newWorld();
+    const { a, b, owner, space } = world;
+    const eventId = await worlds.attachRemote(world, b, lunch("lunch", UID));
+    a.fake.putEvent("other", lunch("copy", OWN_UID));
+    await worlds.pass(a);
+    await worlds.acceptMerge(a, eventId);
+    owner.fake.putEvent("work", lunch("followed", UID));
+    await worlds.pass(owner);
+    const list = async () => {
+      a.fake.putEvent("spare", lunch("moved", OWN_UID));
       await worlds.pass(a);
-      await worlds.acceptMerge(a, eventId);
-      owner.fake.putEvent("work", lunch("followed", UID));
-      await worlds.pass(owner);
-      const list = async () => {
-        a.fake.putEvent("spare", lunch("moved", OWN_UID));
-        await worlds.pass(a);
-      };
-      if (listed === "before") await list();
-      await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
-      if (listed === "after") await list();
-      expect(await activeBindings(world, eventId)).toContain("a other sourceOfTruth merged private");
-      a.fake.deleteEvent("other", "copy");
-      await worlds.settle(world, [a]);
+    };
+    if (listed === "before") await list();
+    await runAsSystem("test", () => leaveSpace(pool, space, b.userId));
+    if (listed === "after") await list();
+    expect(await activeBindings(world, eventId)).toContain("a other sourceOfTruth merged private");
+    a.fake.deleteEvent("other", "copy");
+    await worlds.settle(world, [a]);
 
-      expect(await isCancelled(eventId)).toBe(false);
-      if (listed === "after") return;
-      expect(await activeBindings(world, eventId)).toEqual(["owner work sourceOfTruth private"]);
-      expect(await worlds.personalEventCount(a, "Lunch")).toBe(1);
-      await expectChangeable(world, eventId);
-    },
-  );
+    expect(await isCancelled(eventId)).toBe(false);
+    if (listed === "after") {
+      expect(await activeBindings(world, eventId)).toEqual([
+        "owner work observer private",
+        "a spare sourceOfTruth private",
+      ]);
+      return;
+    }
+    expect(await activeBindings(world, eventId)).toEqual(["owner work sourceOfTruth private"]);
+    expect(await worlds.personalEventCount(a, "Lunch")).toBe(1);
+    await expectChangeable(world, eventId);
+  });
 
   it.each([["same", "follows"] as const, ["follows", "same"] as const])(
     "gives the new copy to its Event when two copies of that calendar go too, %s named first",

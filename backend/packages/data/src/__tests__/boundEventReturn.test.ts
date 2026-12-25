@@ -7,8 +7,15 @@ import type { CalendarSyncAdapter } from "../calendar/sync/adapter.js";
 import { withTransaction } from "../db/pool.js";
 import { activateMembership } from "../tenancy/membershipsStore.js";
 import { changeSpaceMemberRole } from "../tenancy/spaceMembers.js";
-import { remoteEvent, syncedEventId } from "../testSupport/accountCalendarFixture.js";
-import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
+import { syncedEventId } from "../testSupport/accountCalendarFixture.js";
+import {
+  boundEventWorlds,
+  exceptionOf,
+  lunch,
+  weekly,
+  type BoundWorld,
+  type Person,
+} from "../testSupport/boundEventWorld.js";
 import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
@@ -52,10 +59,6 @@ vi.mock("../calendar/sync/boundEventReturn.js", async (importOriginal) => {
 
 pinServerDay("2026-12-01");
 
-const UID = "lunch@provider.example";
-
-type Fields = Partial<Parameters<typeof remoteEvent>[1]>;
-
 let admin: Pool;
 let pool: Pool;
 let worlds: ReturnType<typeof boundEventWorlds>;
@@ -78,31 +81,6 @@ afterAll(async () => {
   await pool.end();
 });
 
-let versions = 0;
-const lunch = (remoteId: string, fields: Fields = {}, icalUid = UID) => {
-  versions += 1;
-  return remoteEvent(
-    remoteId,
-    {
-      name: "Lunch",
-      place: "Room A",
-      date: "2026-12-10",
-      timeFrom: "12:00",
-      timeTo: "13:00",
-      timeZone: "Europe/Prague",
-      ...fields,
-    },
-    { icalUid, etag: `"${remoteId}-${versions}"` },
-  );
-};
-
-const isCancelled = async (id: string) => (await worlds.stored(id)).properties.cancelled === true;
-
-const active = async (world: BoundWorld, eventId: string) =>
-  (await worlds.bindings(world, eventId))
-    .filter(({ state }) => state === "active")
-    .map(({ who, calendar, role }) => `${who} ${calendar ?? "-"} ${role}`);
-
 describe("a single event", () => {
   it.each(["lunch", "again"])("comes back as the space has it with the member's copy %s", async (remoteId) => {
     const world = await worlds.newWorld();
@@ -114,14 +92,14 @@ describe("a single event", () => {
     await worlds.setOwn(world, owner, eventId, { alertMinutes: 45 });
     a.fake.deleteEvent("work", "lunch");
     await worlds.settle(world, [a]);
-    expect(await isCancelled(eventId)).toBe(true);
-    expect(await active(world, eventId)).toEqual([]);
+    expect(await worlds.isCancelled(eventId)).toBe(true);
+    expect(await worlds.active(world, eventId)).toEqual([]);
 
     a.fake.putEvent("work", lunch(remoteId, { place: "Roof" }));
     await worlds.settle(world, [a]);
 
-    expect(await isCancelled(eventId)).toBe(false);
-    expect(await active(world, eventId)).toEqual(["a work sourceOfTruth"]);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
+    expect(await worlds.active(world, eventId)).toEqual(["a work sourceOfTruth"]);
     expect(await worlds.readAs(world, owner, eventId)).toMatchObject({
       name: "Lunch",
       place: "Roof",
@@ -139,7 +117,7 @@ async function cancelledLunch() {
   const eventId = await worlds.attachRemote(world, world.a, lunch("lunch"));
   world.a.fake.deleteEvent("work", "lunch");
   await worlds.settle(world, [world.a]);
-  expect(await isCancelled(eventId)).toBe(true);
+  expect(await worlds.isCancelled(eventId)).toBe(true);
   return { world, eventId };
 }
 
@@ -205,8 +183,8 @@ describe("a series", () => {
 
     for (const { remoteId } of a.fake.events(calendar)) a.fake.deleteEvent(calendar, remoteId);
     await worlds.settle(world, [a, b]);
-    expect(await isCancelled(seriesId)).toBe(true);
-    expect(await active(world, seriesId)).toEqual([]);
+    expect(await worlds.isCancelled(seriesId)).toBe(true);
+    expect(await worlds.active(world, seriesId)).toEqual([]);
 
     const items = await worlds.occurrencesOf(seriesId);
     expect(items.map(({ properties }) => properties.cancelled)).toEqual(items.map(() => true));
@@ -235,17 +213,17 @@ describe("a series", () => {
     if (given.stopped) {
       afterReturn = () => Promise.reject(new Error("The worker stopped"));
       await expect(worlds.pass(a)).rejects.toThrow("The worker stopped");
-      expect(await isCancelled(seriesId)).toBe(false);
-      expect(await active(world, seriesId)).toEqual([]);
+      expect(await worlds.isCancelled(seriesId)).toBe(false);
+      expect(await worlds.active(world, seriesId)).toEqual([]);
     }
     await worlds.pass(a);
-    expect(await active(world, seriesId)).toEqual([`a ${calendar} sourceOfTruth`]);
+    expect(await worlds.active(world, seriesId)).toEqual([`a ${calendar} sourceOfTruth`]);
     await worlds.settle(world, [a, b]);
 
-    expect(await isCancelled(seriesId)).toBe(false);
+    expect(await worlds.isCancelled(seriesId)).toBe(false);
     expect(await shown(world)).toEqual([...live, `${CHANGED} 11:00`, `${KEPT} 10:00`]);
     expect((await itemOf(seriesId, FAR))?.properties.cancelled).toBe(true);
-    expect((await active(world, seriesId)).sort()).toEqual([`a ${calendar} sourceOfTruth`, "b work observer"]);
+    expect((await worlds.active(world, seriesId)).sort()).toEqual([`a ${calendar} sourceOfTruth`, "b work observer"]);
     for (const person of [a, b]) expect(await worlds.personalEventCount(person, "Weekly")).toBe(0);
     expect(JSON.stringify(await worlds.readBindings(world, b, seriesId))).not.toContain(OWN_UID);
   });
@@ -272,8 +250,30 @@ describe("a series in between", () => {
     const exceptionDates = [SECOND, FOURTH].map((day) => `${day}T09:00`);
     a.fake.putEvent("work", weekly("again", { exceptionDates }, { icalUid: "weekly@provider.example" }));
     await worlds.settle(world, [a]);
-    expect(await isCancelled(seriesId)).toBe(false);
+    expect(await worlds.isCancelled(seriesId)).toBe(false);
     expect(await cancelledDays()).toEqual([SECOND, FOURTH]);
+  });
+
+  it("comes back on a day that only the space's own rule has", async () => {
+    const world = await worlds.newWorld();
+    const { a, owner } = world;
+    await worlds.writeThrough(world, a, true);
+    const { seriesId, remoteId } = await worlds.attachOwnRecurrence(world, a);
+    const copy = a.fake.event("work", remoteId);
+    a.fake.deleteEvent("work", remoteId);
+    await worlds.pass(a);
+    await worlds.edit(world, owner, seriesId, { recurrence: { kind: "weekdays", days: ["wed", "thu"] } });
+    const own = "2026-12-10";
+    for (const day of [SECOND, own]) await worlds.openOccurrence(world, owner, seriesId, day);
+    await worlds.settle(world, [a]);
+    expect(await worlds.isCancelled(seriesId)).toBe(true);
+
+    a.fake.putEvent("work", copy);
+    await worlds.settle(world, [a]);
+    expect((await worlds.timeline(world, owner, SECOND, own)).map(({ date, status }) => [date, status])).toEqual([
+      [SECOND, null],
+      [own, null],
+    ]);
   });
 
   it("comes back with a copy that a pass looked up before the cancellation and binds after it", async () => {
@@ -284,16 +284,16 @@ describe("a series in between", () => {
     const second = await worlds.secondAccount(a, "second");
     a.fake.deleteEvent("work", "weekly");
     for (const person of [a, second, a]) await worlds.pass(person);
-    expect(await isCancelled(seriesId)).toBe(false);
+    expect(await worlds.isCancelled(seriesId)).toBe(false);
     second.fake.putEvent("second", weekly("moved", {}, { icalUid }));
     second.fake.putEvent("second", exceptionOf("moved", THIRD, {}, { icalUid }));
     afterLookup = () => runDetachedAsSystem("test", () => worlds.pass(a));
     await worlds.pass(second);
-    expect(await isCancelled(seriesId)).toBe(true);
+    expect(await worlds.isCancelled(seriesId)).toBe(true);
     await worlds.settle(world, [a, second]);
 
-    expect(await isCancelled(seriesId)).toBe(false);
-    expect(await active(world, seriesId)).toEqual(["a second sourceOfTruth"]);
+    expect(await worlds.isCancelled(seriesId)).toBe(false);
+    expect(await worlds.active(world, seriesId)).toEqual(["a second sourceOfTruth"]);
     expect((await worlds.timeline(world, world.owner, SECOND, THIRD)).map(({ timeFrom }) => timeFrom)).toEqual([
       "09:00",
       "10:00",
@@ -314,9 +314,9 @@ describe("another member's copy is read", () => {
     await worlds.settle(world, [a, b]);
 
     expect(otherId).not.toBe(eventId);
-    expect(await isCancelled(eventId)).toBe(true);
-    expect(await active(world, eventId)).toEqual([]);
-    expect((await active(world, otherId)).sort()).toEqual(["a work observer", "b work sourceOfTruth"]);
+    expect(await worlds.isCancelled(eventId)).toBe(true);
+    expect(await worlds.active(world, eventId)).toEqual([]);
+    expect((await worlds.active(world, otherId)).sort()).toEqual(["a work observer", "b work sourceOfTruth"]);
   });
 
   it("once the Event is back and before the member's is paired: it is the source, which the member's follows", async () => {
@@ -329,8 +329,8 @@ describe("another member's copy is read", () => {
     a.fake.putEvent("work", lunch("again"));
     await worlds.settle(world, [a, b]);
 
-    expect(await isCancelled(eventId)).toBe(false);
-    expect((await active(world, eventId)).sort()).toEqual(["a work observer", "b work sourceOfTruth"]);
+    expect(await worlds.isCancelled(eventId)).toBe(false);
+    expect((await worlds.active(world, eventId)).sort()).toEqual(["a work observer", "b work sourceOfTruth"]);
     expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
   });
 });
@@ -363,7 +363,7 @@ describe("the Event stays as it is", () => {
     await worlds.settle(world, [a]);
 
     expect(await worlds.stored(eventId)).toMatchObject({ deleted: true });
-    expect(await active(world, eventId)).toEqual([]);
+    expect(await worlds.active(world, eventId)).toEqual([]);
     expect(await worlds.personalEventCount(a, "Lunch")).toBe(1);
   });
 
@@ -392,8 +392,8 @@ describe("the Event stays as it is", () => {
     await putCopy(world);
     await worlds.settle(world, [a]);
 
-    expect(await isCancelled(eventId)).toBe(true);
-    expect(await active(world, eventId)).toEqual([]);
+    expect(await worlds.isCancelled(eventId)).toBe(true);
+    expect(await worlds.active(world, eventId)).toEqual([]);
     expect(await worlds.personalEventCount(a, "Lunch")).toBe(1);
   });
 
@@ -405,9 +405,9 @@ describe("the Event stays as it is", () => {
     a.fake.putEvent("work", lunch("again"));
     await worlds.settle(world, [a, b]);
 
-    expect(await isCancelled(eventId)).toBe(true);
-    expect(await active(world, eventId)).toEqual([]);
-    expect((await active(world, otherId)).sort()).toEqual(["a work observer", "b work sourceOfTruth"]);
+    expect(await worlds.isCancelled(eventId)).toBe(true);
+    expect(await worlds.active(world, eventId)).toEqual([]);
+    expect((await worlds.active(world, otherId)).sort()).toEqual(["a work observer", "b work sourceOfTruth"]);
   });
 });
 
@@ -418,8 +418,8 @@ it("comes back with the copy the member can write to, whatever else of its UID t
   a.fake.putEvent("other", lunch("again"));
   await worlds.settle(world, [a]);
 
-  expect(await isCancelled(eventId)).toBe(false);
-  expect((await active(world, eventId)).sort()).toEqual(["a other sourceOfTruth"]);
+  expect(await worlds.isCancelled(eventId)).toBe(false);
+  expect((await worlds.active(world, eventId)).sort()).toEqual(["a other sourceOfTruth"]);
 });
 
 it.each(["work", "spare"])(
@@ -437,13 +437,13 @@ it.each(["work", "spare"])(
     a.fake.deleteEvent("work", "lunch");
     a.fake.deleteEvent("spare", "twin");
     await worlds.settle([world, other], [a]);
-    expect([await isCancelled(eventId), await isCancelled(otherId)]).toEqual([true, true]);
+    expect([await worlds.isCancelled(eventId), await worlds.isCancelled(otherId)]).toEqual([true, true]);
 
     a.fake.putEvent(calendar, lunch("again"));
     await worlds.settle([world, other], [a]);
     const isFirst = calendar === "work";
-    expect([await isCancelled(eventId), await isCancelled(otherId)]).toEqual([!isFirst, isFirst]);
-    expect(await active({ ...(isFirst ? world : other), a }, isFirst ? eventId : otherId)).toEqual([
+    expect([await worlds.isCancelled(eventId), await worlds.isCancelled(otherId)]).toEqual([!isFirst, isFirst]);
+    expect(await worlds.active({ ...(isFirst ? world : other), a }, isFirst ? eventId : otherId)).toEqual([
       `a ${calendar} sourceOfTruth`,
     ]);
   },

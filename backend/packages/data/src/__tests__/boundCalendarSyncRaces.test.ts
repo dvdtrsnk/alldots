@@ -36,7 +36,14 @@ import {
   withoutDeletions,
 } from "../testSupport/accountCalendarFixture.js";
 import { boundEventWorlds, exceptionOf, weekly, type BoundWorld, type Person } from "../testSupport/boundEventWorld.js";
-import { syncedCalDavSeries, WEEKLY } from "../testSupport/calDavSeries.js";
+import {
+  CALDAV_SERIES_ID,
+  calendarResource,
+  linesOf,
+  syncedCalDavSeries,
+  veventsOf,
+  WEEKLY,
+} from "../testSupport/calDavSeries.js";
 import { holdTransaction, outcomeOf } from "../testSupport/heldTransaction.js";
 import { backendPid, waitForBackendBlockedBy } from "../testSupport/lockWaits.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase, setTestTenantStatus } from "../testSupport/testDb.js";
@@ -1685,7 +1692,7 @@ describe("a push that meets a deletion its account's pass has not seen", () => {
   it.each([
     { what: "an event", event: () => timed("one", "One"), others: [] },
     {
-      what: "a series, marked on its exception,",
+      what: "a series with an exception",
       event: () => weekly("one"),
       others: [exceptionOf("one", "2026-12-09")],
     },
@@ -2018,7 +2025,7 @@ describe("the locks of an observer's pass", () => {
   });
 });
 
-describe("a series that is trashed and restored while a pass is between its fetch and its write", () => {
+describe("a series that is trashed and restored while a pass is on its way", () => {
   it.each([
     { full: true, sent: true },
     { full: false, sent: true },
@@ -2046,6 +2053,72 @@ describe("a series that is trashed and restored while a pass is between its fetc
       const sources = (await worlds.bindings(s.bound, seriesId)).filter(({ state }) => state === "active");
       expect(sources.map(({ role }) => role)).toEqual(sent ? [] : ["sourceOfTruth"]);
       expect(s.server.resource("work", "weekly.ics") === undefined).toBe(sent);
+    } finally {
+      await s.close();
+    }
+  });
+
+  it.each(["beforeSpaceStep", "afterSpaceStep"] as const)(
+    "stands, and is no personal Event, when its trash is sent %s",
+    async (step) => {
+      const s = await syncedCalDavSeries(admin, pool, "space");
+      try {
+        const { seriesId } = s;
+        s.put([...WEEKLY, "DESCRIPTION:Agenda"]);
+        HOOKS.at(step, () =>
+          runDetachedAsSystem("test", async () => {
+            await s.trash(seriesId);
+            expect((await s.push(seriesId))?.kind).toBe("sent");
+          }),
+        );
+        await s.pass();
+        expect(HOOKS.waits(step)).toBe(false);
+        expect(await worlds.personalEventCount(s.bound.a, "Weekly")).toBe(0);
+        await s.restore(seriesId);
+        for (let round = 0; round < 3; round += 1) await s.pass();
+
+        const { deleted, properties } = await worlds.stored(seriesId);
+        expect({ deleted, cancelled: properties.cancelled ?? null }).toEqual({ deleted: false, cancelled: null });
+        expect(await worlds.personalEventCount(s.bound.a, "Weekly")).toBe(0);
+      } finally {
+        await s.close();
+      }
+    },
+  );
+});
+
+describe("a series that moves to another address with a change of its own", () => {
+  it.each([
+    { what: "before a pass has seen it", pushedFirst: false, isListed: true },
+    { what: "after a push missed it at the former one", pushedFirst: true, isListed: true },
+    {
+      what: "after a push missed it while a pass that had listed it was on its way",
+      pushedFirst: false,
+      isListed: false,
+    },
+  ])("gets the space's change $what", async ({ pushedFirst, isListed }) => {
+    const s = await syncedCalDavSeries(admin, pool, "space");
+    try {
+      const { seriesId } = s;
+      await s.edit(seriesId, { place: "Roof" });
+      s.server.deleteResource("work", "weekly.ics");
+      s.server.putResource("work", "moved.ics", calendarResource(CALDAV_SERIES_ID, [...WEEKLY, "DESCRIPTION:Agenda"]));
+      const missed = async () => expect(await s.push(seriesId)).toMatchObject({ kind: "waiting" });
+      if (pushedFirst) await missed();
+      if (!isListed) s.afterNextFetch(() => runDetachedAsSystem("test", missed));
+      for (let round = 0; round < 4; round += 1) {
+        await s.pass();
+        await s.push(seriesId);
+      }
+
+      expect(await s.properties(seriesId)).toMatchObject({ place: "Roof", description: "Agenda" });
+      expect((await s.properties(seriesId)).cancelled ?? null).toBeNull();
+      const sources = (await worlds.bindings(s.bound, seriesId)).filter(({ state }) => state === "active");
+      expect(sources.map(({ role }) => role)).toEqual(["sourceOfTruth"]);
+      expect(await worlds.heldCopies(s.bound.a)).toEqual([]);
+      const [series] = veventsOf(s.server.resource("work", "moved.ics")?.text ?? "");
+      expect(linesOf(series, "LOCATION", "DESCRIPTION").sort()).toEqual(["DESCRIPTION:Agenda", "LOCATION:Roof"]);
+      expect(await s.told()).toBe(0);
     } finally {
       await s.close();
     }

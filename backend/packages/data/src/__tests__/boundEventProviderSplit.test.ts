@@ -86,7 +86,7 @@ it.each([
   const told = [
     {
       title: "work",
-      body: "The shared event Weekly ends with its last day. The series that follows it is only in your calendar",
+      body: "The shared event Weekly now ends earlier. The series that follows it is only in your calendar",
       link_href: `?page=event&id=${created?.id ?? ""}`,
     },
   ];
@@ -145,10 +145,12 @@ it("tells nobody of a series that the space itself ended earlier", async () => {
   const world = await worlds.newWorld();
   const { a, owner } = world;
   await worlds.writeThrough(world, a, true);
-  const { seriesId, remoteId } = await worlds.attachOwnRecurrence(world, a);
-  await worlds.edit(world, owner, seriesId, { recurrenceEnd: LAST });
+  const finite = weekly("weekly", { recurrenceRule: "FREQ=WEEKLY;BYDAY=WE;COUNT=4" });
+  const seriesId = await worlds.attachRemote(world, a, finite);
+  await worlds.edit(world, owner, seriesId, { date: "2026-11-25" });
   expect(await worlds.push(world, a, seriesId)).toMatchObject({ kind: "sent" });
-  a.fake.putEvent("work", a.fake.event("work", remoteId));
+  expect((await worlds.timeline(world, owner, LAST, TOO_LATE)).map(({ date }) => date)).toEqual([LAST]);
+  a.fake.putEvent("work", a.fake.event("work", "weekly"));
   a.fake.putEvent("work", weekly("later", { date: LOST }));
   await worlds.settle(world, [a]);
   expect(await worlds.personalEventCount(a, "Weekly")).toBe(1);

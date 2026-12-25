@@ -302,12 +302,13 @@ async function readRankedMatches(
 }
 
 /**
- * The space Events of each UID (a trashed, cancelled or occurrence item is none), the preferred first: those whose active
- * source of truth is the user's, then those whose source is a copy of the user's that has the UID although the Event has
- * another (`sourceCopy`), in any of their calendars, then the cancelled ones that come back with a copy of the user's
- * (`returning`), then those of which the user has another active binding, through any calendar, then the rest. Equals are in the order of the user's memberships. `deleted` are the user's copies the caller
- * found deleted at the provider; those whose deletion is held are read here. A space the user left while this ran has no
- * match. Call it in the scope of the user's personal tenant, with no transaction open.
+ * The space Events of each UID (a trashed, cancelled or occurrence item is none), the preferred first: those whose
+ * active source of truth is the user's, then those whose source is a copy of the user's that has the UID although the
+ * Event has another (`sourceCopy`), in any of their calendars, then the cancelled ones that come back with a copy of the
+ * user's (`returning`), then those of which the user has another active binding, through any calendar, then the rest.
+ * Equals are in the order of the user's memberships. `deleted` are the user's copies the caller found deleted at the
+ * provider; those whose deletion is held are read here. A space the user left while this ran has no match. Call it in
+ * the scope of the user's personal tenant, with no transaction open.
  */
 export async function findSpaceEventsByUid(
   pool: Pool,

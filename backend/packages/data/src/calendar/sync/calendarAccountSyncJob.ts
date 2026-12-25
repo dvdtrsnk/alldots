@@ -341,9 +341,7 @@ async function resolveHeldDeletions(
     const state = states.find((row) => row.remoteId === remoteId);
     if (state === undefined) continue;
     const { href, etag } = state;
-    if (isOlder ? listed.has(remoteId) || deleted.has(remoteId) : deleted.has(remoteId) && !listed.has(remoteId)) {
-      continue;
-    }
+    if (listed.has(remoteId) || deleted.has(remoteId)) continue;
     if (!isOlder || reads === MAX_UNLISTED_EVENT_READS) {
       held.add(remoteId);
       continue;

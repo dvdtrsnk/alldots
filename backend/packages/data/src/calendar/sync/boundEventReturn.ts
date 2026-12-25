@@ -1,7 +1,7 @@
 // The return of a space Event that the deletion of its source's copy cancelled: a copy of the same member is at the
 // provider again, so the event was not cancelled. The cancellation left a record on the binding it ended
-// (`EventCancellation`), by which the lookup finds the Event and which says what is taken back here. The space side only:
-// the pass then pairs the copy as an `observer`, and the late takeover makes it the source.
+// (`EventCancellation`), by which the lookup finds the Event and which says what is not taken back here. The space
+// side only: the pass then pairs the copy as an `observer`, and the late takeover makes it the source.
 import type { Pool, PoolClient } from "pg";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById } from "../../chokePoint/itemsStore.js";
@@ -35,12 +35,13 @@ import { filledText } from "./remoteEventPatch.js";
 type Copy = Pick<PairableEvent<unknown>, "event" | "overrides">;
 
 /**
- * Whether the copy has the occurrence of an item the cancellation marked: an exception of its start, or the day by the
- * series' rule.
+ * Whether the series that comes back has the occurrence of a cancelled item: the copy has an exception of its start, or
+ * the day by its rule, or does not leave it out while the space's series, which keeps its own rule, has it.
  */
 async function hasDayOf(
   client: PoolClient,
   { event, overrides }: Copy,
+  series: Record<string, unknown>,
   properties: Readonly<Record<string, unknown>>,
 ): Promise<boolean> {
   const start =
@@ -52,7 +53,7 @@ async function hasDayOf(
     recurrenceId !== null && dayOfStart(recurrenceId) === day;
   if (overrides.some(isException)) return true;
   if (namesStart(readExceptionDates(event.fields.exceptionDates) ?? [], start)) return false;
-  return !(await isDayGone(client, { ...event.fields }, day));
+  return !(await isDayGone(client, { ...event.fields }, day)) || !(await isDayGone(client, series, day));
 }
 
 async function clearCancelled(
@@ -70,7 +71,8 @@ async function clearCancelled(
 
 /**
  * Takes the cancellation of the Event `match` back for the member's `copy`. The Event is not `cancelled` any more, and
- * neither is an item of it that the cancellation marked or that was created since, but for the days the copy leaves out.
+ * neither is an item of it but for those that were before the cancellation and for the days the copy leaves out. The
+ * item of a day that was opened since has the mark of its series, so it is not among those the cancellation knew.
  * The copies of the other members are looked for again. An Event that lost the mark in an earlier run and still has no
  * source stays as it is. `false`, with nothing written, when the Event may not come back any more: it is trashed, has
  * another source, or another live Event of the space has the UID by now, or the member may not write there.
@@ -93,20 +95,20 @@ export async function returnCancelledEvent(
     await lockSpaceEventUids(client, spaceId, uids);
     await lockSourceRows(client, spaceId, [eventId]);
     const [record] = await listEventCancellations(client, spaceId, userId, { eventIds: [eventId], uids: [] });
+    if (record === undefined) return false;
     const master = await lockLiveItem(client, events, eventId);
-    if (record === undefined || master === null) return false;
+    if (master === null) return false;
     const live = await listSpaceEventsByUid(client, events.id, uids);
     if (live.some(({ id }) => id !== eventId)) return false;
     if (master.properties[EVENT_CANCELLED_PROPERTY_KEY] !== true) return true;
     await clearCancelled(client, events, eventId, userId);
     for (const itemId of await seriesItemIds(client, events.id, eventId)) {
+      if (record.cancellation.cancelledBefore.includes(itemId)) continue;
       const item = await lockLiveItem(client, events, itemId);
       if (item?.properties[EVENT_CANCELLED_PROPERTY_KEY] !== true) continue;
-      // The item of a day that was opened since took the mark from its series.
-      const isOfCancellation =
-        record.cancellation.itemIds.includes(itemId) || Date.parse(item.createdAt) >= record.endedAt.getTime();
-      if (!isOfCancellation) continue;
-      if (await hasDayOf(client, copy, item.properties)) await clearCancelled(client, events, itemId, userId);
+      if (await hasDayOf(client, copy, master.properties, item.properties)) {
+        await clearCancelled(client, events, itemId, userId);
+      }
     }
     await enqueueCalendarSpaceEventPairing(client, spaceId, { eventId });
     return true;

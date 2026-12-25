@@ -189,14 +189,15 @@ Reference implementation: project agent guidance drift
   and leaves the change to the next pass (`data/calendar/sync/boundEventMove.ts`). With no intent pending, the source's
   pass reads the stored state of the event again while it holds the Event's row, in a short transaction of the member's
   tenant that waits for no lock, and writes nothing when a push stored another version since the pass was prepared. The push writes its own merge only while its revision is current. Every
-  applied pass queues again the intents that waited for the member's account or for the pass itself. In the same
-  transaction it notes that it was applied on each waiting day of a series that waited since before the pass read the
-  calendars and whose series has no pending intent of its own. Two kinds of push wait for the pass itself. The push of a
-  day of a series whose write the provider refused, or whose exception a pass may still bring or settle, counts the
-  attempt in the space and then queues the pass in the member's tenant. A push that waits for a pass to tell what
-  became of its deleted remote event (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*, says which
-  do) first records that in the space, then marks the state and queues the pass in the member's tenant
-  (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
+  applied pass queues again the intents that waited for the member's account or for the pass itself, but for those of an
+  Event whose copy has its deletion held. In the same transaction it notes that it was applied on each waiting day of a
+  series that waited since before the pass read the calendars and whose series has no pending intent of its own. Two
+  kinds of push wait for the pass itself. The push of a day of a series whose write the provider refused, or whose
+  exception a pass may still bring or settle, counts the attempt in the space and then queues the pass in the member's
+  tenant. A push that waits for a pass to tell what became of its deleted remote event
+  (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*, says which do) first records that in the
+  space, then marks the state in the member's tenant, which queues the passes of the member's accounts when the mark is
+  new (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
 
 ## Exactly-once approved operations
 
@@ -322,7 +323,7 @@ A change to any of these paths must keep the order:
 | `pages-database:<tenant>` | first creation of the hidden Pages database |
 | search-flush class + tenant hash | pre-commit search-lane flush |
 | `calendars-default:<tenant>` | every writer of the Calendars default mark, before the calendar rows (`data/calendar/calendarRowHooks.ts`; `calendarItemUpdatePreLockHook` when a patch names `isDefault`) |
-| `space-event-uid:<space uuid>:<iCalendar UID>` | the space transaction of an attach, after the membership and before the binding rows and any item (`data/calendar/calendarBinding.ts`). To the end of the transaction |
+| `space-event-uid:<space uuid>:<iCalendar UID>` | the space transaction of an attach (`data/calendar/calendarBinding.ts`), and that of the return of a cancelled Event for the Event's UID and its copy's, in order (`data/calendar/sync/boundEventReturn.ts`); after the membership and before the binding rows and any item. To the end of the transaction |
 | `inboxSpaceConfirm:<attempt uuid>` | the space transaction that creates the items of an Inbox card confirmed into the space, after the membership and before any item (`data/inbox/spaceConfirmItems.ts`). To the end of the transaction |
 | `alldots_password_reset_request:<user uuid>` | `requestPasswordReset`, after the tenant binding lock and before the recent-token count |
 

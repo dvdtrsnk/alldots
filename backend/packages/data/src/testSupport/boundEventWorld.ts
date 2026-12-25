@@ -99,6 +99,28 @@ const timelineEvent = z.looseObject({
 });
 type TimelineEntry = z.infer<typeof timelineEvent>;
 
+export const LUNCH_UID = "lunch@provider.example";
+
+/** A lunch on Thursday 10 December 2026, 12:00-13:00 in Prague, as the provider lists it. */
+export const lunch = (
+  remoteId: string,
+  fields: Partial<Parameters<typeof remoteEvent>[1]> = {},
+  icalUid: string = LUNCH_UID,
+) =>
+  remoteEvent(
+    remoteId,
+    {
+      name: "Lunch",
+      place: "Room A",
+      date: "2026-12-10",
+      timeFrom: "12:00",
+      timeTo: "13:00",
+      timeZone: "Europe/Prague",
+      ...fields,
+    },
+    { icalUid, etag: `"${randomUUID()}"` },
+  );
+
 /** A weekly series on Wednesdays from 2 December 2026, 9:00-9:30 in Prague, as the provider lists it. */
 export const weekly = (
   remoteId: string,
@@ -346,6 +368,26 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     async attachOwnRecurrence(world: BoundWorld, person: Person): Promise<{ seriesId: string; remoteId: string }> {
       const { seriesId, remoteId } = await ownSyncedRecurrence(person);
       return { seriesId: await attach(world, person, seriesId), remoteId };
+    },
+
+    /** A new space that `person` is an editor of, as its `a`. */
+    async joinedWorld(person: Person): Promise<BoundWorld> {
+      const world = await this.newWorld();
+      await runAsSystem("test", () =>
+        withTransaction(pool, (client) => activateMembership(client, world.space, person.userId, "editor")),
+      );
+      return { ...world, a: person };
+    },
+
+    /** The active bindings of the Event, as "<who> <calendar> <role>", the oldest first. */
+    async active(world: BoundWorld, eventId: string): Promise<string[]> {
+      return (await this.bindings(world, eventId))
+        .filter(({ state }) => state === "active")
+        .map(({ who, calendar, role }) => `${who} ${calendar ?? "-"} ${role}`);
+    },
+
+    async isCancelled(itemId: string): Promise<boolean> {
+      return (await this.stored(itemId)).properties.cancelled === true;
     },
 
     /** The person with a second account of theirs, which has the one calendar `calendar` and passes of its own. */

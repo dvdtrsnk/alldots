@@ -3455,8 +3455,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 -- was another event than the space Event, and for one the sync made for a new copy, with the same UID, of a source of
 -- truth that was one, also after another event took the place of that copy. Such a binding never takes over the
 -- choice to share the description and link (`private_details`). `cancellation` is set on an ended `sourceOfTruth`
--- binding through which the provider's deletion cancelled the Event: the UID of the deleted copy and the ids of the
--- items the sync marked cancelled, by which the member's copy brings the Event back. It is cleared with `user_id`.
+-- binding through which the provider's deletion cancelled the Event: the UID of the deleted copy, by which
+-- the member's copy brings the Event back, and the ids of the items that were cancelled before and stay so. It is
+-- cleared with `user_id`.
 CREATE TABLE public.space_event_bindings (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid NOT NULL,

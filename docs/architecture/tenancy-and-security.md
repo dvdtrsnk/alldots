@@ -105,7 +105,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   bindings* in `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal
   tenant and has no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
   `tenant_memberships`. It holds no content; `cancellation` holds the UID of the copy whose deletion cancelled the Event
-  and the ids of the space's items that this cancelled, is answered by no route and is cleared with `user_id`. Only
+  and the ids of its items that were cancelled before, is answered by no route and is cleared with `user_id`. Only
   `alldots_data` holds a privilege on it. `endMembership` ends the member's active rows in the transaction that ends the
   membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's
   membership of a space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes

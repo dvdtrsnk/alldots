@@ -8,7 +8,6 @@ import {
   CalendarSyncWriteUnsupportedError,
 } from "../calendar/sync/adapter.js";
 import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
-import { } from "../testSupport/accountCalendarFixture.js";
 import { updateSpace } from "../tenancy/updateSpace.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {

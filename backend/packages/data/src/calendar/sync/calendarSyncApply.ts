@@ -391,11 +391,13 @@ async function preparePass(
   const pairable: PairableEvent<PassTarget>[] = [];
   const itemIds = new Map<string, Map<string, string>>();
   const knownBoundStates = new Set<string>();
+  const heldCalendars = new Set<string>();
   const endedBoundStates: BoundRemoteEvent[] = [];
   for (const target of targets) {
     const storedEvents = await listEventRemoteStates(client, target.calendarItemId);
     const storedIds = new Set(storedEvents.map((event) => event.remoteId));
-    const { boundRows, heldIds } = await takeUpBoundStates(client, input, target, storedIds);
+    const { boundRows, heldIds, isListedLeft } = await takeUpBoundStates(client, input, target, storedIds);
+    if (isListedLeft) heldCalendars.add(target.calendarItemId);
     for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
     // personal sync, which treats it as one it does not know, or as deleted when the provider has it no more. Its
@@ -494,7 +496,7 @@ async function preparePass(
     endedBoundStates,
     releasedSeries: new Set(),
     pairedBindingIds: new Set(),
-    heldCalendars: new Set(),
+    heldCalendars,
     refusedBoundChanges: 0,
     appliedSeries: [],
     pairable,
@@ -508,7 +510,8 @@ async function preparePass(
  * that stay held, exceptions included, of which `target` then has no change. The mark of an event the pass read after it
  * ends, and the calendar is fetched in full again: what the provider told of it meanwhile was left out. The cursor goes
  * with the mark, so that a pass that ends early leaves the same to the next one. An event that a mark was set on since
- * the fetch, or that the fetch did not ask for, stays held unless the provider deleted it.
+ * the fetch, or that the fetch did not ask for, stays held unless the provider deleted it. When it was listed
+ * (`isListedLeft`), the next pass has to be told of it again: only the listing tells an address it moved to.
  *
  * An event that was stored when the pass fetched the calendar and that no state holds any more was deleted by a push
  * since: the pass leaves it out and the calendar is fetched in full again.
@@ -518,7 +521,7 @@ async function takeUpBoundStates(
   { readSince }: CalendarSyncApplyInput,
   target: PassTarget,
   personalIds: ReadonlySet<string>,
-): Promise<{ boundRows: BoundRemoteEvent[]; heldIds: ReadonlySet<string> }> {
+): Promise<{ boundRows: BoundRemoteEvent[]; heldIds: ReadonlySet<string>; isListedLeft: boolean }> {
   const { calendarItemId } = target;
   const rows = await listBoundEventRemoteStates(client, [calendarItemId]);
   const boundIds = new Set(rows.map((row) => row.remoteId));
@@ -546,12 +549,13 @@ async function takeUpBoundStates(
   }
   const deleted = new Set(target.changes.deletions.filter((remoteId) => !listed.has(remoteId)));
   const held = new Set(marked.filter((remoteId) => !back.includes(remoteId) && !deleted.has(remoteId)));
+  const isListedLeft = [...held].some((remoteId) => listed.has(remoteId));
   target.changes = withoutSeries(target.changes, held, rows);
   const boundRows = back.length === 0 ? rows : await listBoundEventRemoteStates(client, [calendarItemId]);
   const heldIds = new Set(
     rows.filter((row) => held.has(seriesRemoteIdOf(row) ?? row.remoteId)).map((row) => row.remoteId),
   );
-  return { boundRows, heldIds };
+  return { boundRows, heldIds, isListedLeft };
 }
 
 /**
