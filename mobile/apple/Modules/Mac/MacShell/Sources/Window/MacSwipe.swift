@@ -72,11 +72,13 @@ final class MacSwipeArrow: NSView {
     required init?(coder: NSCoder) { nil }
 
     // MARK: - Methods
-    func show(_ progress: CGFloat, in bounds: NSRect) {
+    /// Shows it at the edge of `area`, the part of the page beside the bars.
+    func show(_ progress: CGFloat, in area: NSRect) {
         let isReady = progress >= 1
         let inset = -Self.size + progress * (Self.size + 14)
         setFrameOrigin(NSPoint(
-            x: direction == .back ? inset : bounds.width - Self.size - inset, y: (bounds.height - Self.size) / 2
+            x: direction == .back ? area.minX + inset : area.maxX - Self.size - inset,
+            y: area.midY - Self.size / 2
         ))
         image.contentTintColor = isReady ? .white : .secondaryLabelColor
         effectiveAppearance.performAsCurrentDrawingAppearance {

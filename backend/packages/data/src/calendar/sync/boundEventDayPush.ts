@@ -33,6 +33,7 @@ import {
   calendarOf,
   isStoredVersion,
   retryPush,
+  sentSnapshot,
   settle,
   sourceBindingOf,
   storeInMemberTenant,
@@ -43,6 +44,7 @@ import { recordBoundEventPushRefusal, recordBoundEventPushRuleWait } from "./bou
 import { writeAsSource } from "./boundEventSync.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import {
+  forgetBoundSeriesDay,
   getBoundEventRemoteStateOfSpaceEvent,
   insertBoundEventRemoteState,
   listBoundEventRemoteStates,
@@ -61,18 +63,21 @@ import {
 import { endpointOf, readPushedEvent, refOf, refuseHiddenWrite, type Endpoint } from "./eventPushEndpoint.js";
 import { baseFieldsOf, hasUnseenDetails, participantsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
 
-interface DayTarget {
+interface DayCalendar {
   endpoint: Endpoint;
   ids: CalendarSyncIds;
+}
+
+interface DayTarget extends DayCalendar {
   /** The calendar's state of the series. */
   series: BoundRemoteEvent;
 }
 
 export type DayPlan =
-  /** The series lost the day, or the provider's deletion cancelled it, while the change waited. */
-  | ({ kind: "loseDay" } & DayTarget)
-  /** A pass has still to give the provider's exception of the day its item. */
-  | ({ kind: "awaitException" } & DayTarget)
+  /** The series lost the day, or the item is cancelled, so the change that waits is lost. */
+  | ({ kind: "loseDay" } & DayCalendar)
+  /** A pass has still to give the provider's exception of the day its item, or to settle what the member changed there. */
+  | ({ kind: "awaitException" } & DayCalendar)
   /** The provider hides the rule of the series, so what the calendar has of the day is not known. */
   | ({ kind: "awaitRule" } & DayTarget)
   /** Another space Event holds the provider's exception of the day, which the write would replace. */
@@ -177,7 +182,7 @@ export async function pushDay(context: PushContext, plan: DayPlan): Promise<Cale
 }
 
 /** Tells the lost change; the pass that took the day off the series cancelled the item. */
-async function loseDay(context: PushContext, plan: DayTarget): Promise<CalendarEventPushResult> {
+async function loseDay(context: PushContext, plan: DayCalendar): Promise<CalendarEventPushResult> {
   const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   const overwritten = await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, (client) => tellCancelledChange(client, calendar, context.target)),
@@ -195,7 +200,7 @@ async function loseDay(context: PushContext, plan: DayTarget): Promise<CalendarE
  */
 async function waitForSeries(
   context: PushContext,
-  { endpoint, kind }: DayTarget & Pick<DayPlan, "kind">,
+  { endpoint, kind }: DayCalendar & Pick<DayPlan, "kind">,
 ): Promise<CalendarEventPushResult> {
   const { pool, eventItemId, revision, target } = context;
   if (kind === "awaitRule") {
@@ -274,17 +279,23 @@ async function createDay(
       // is one a pass stored since, which leaves the change to its own push.
       const stored = await listBoundEventRemoteStates(client, [calendarItemId], [seriesRemoteId, written.remoteId]);
       const own = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, calendarItemId);
-      if (own !== null) return true;
+      // The day has an exception again, so what a trash kept of it is of no use from here on.
+      if (own !== null) {
+        await forgetBoundSeriesDay(client, series, dayOfStart(start));
+        return true;
+      }
       if (stored.length !== 1 || stored[0]?.remoteId !== seriesRemoteId) return false;
+      const { icalUid } = written;
       await insertBoundEventRemoteState(client, {
         calendarItemId,
         remoteId: written.remoteId,
         href: written.href,
         etag: written.etag,
-        baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid: written.icalUid }),
+        baseSnapshot: sentSnapshot(context, { fields, seriesRemoteId, organizer: null, attendees: [], icalUid }),
         spaceTenantId: spaceId,
         spaceEventId: eventItemId,
       });
+      await forgetBoundSeriesDay(client, series, dayOfStart(start));
       return true;
     }),
   );
@@ -307,7 +318,9 @@ export async function markSentDay(context: PushContext, start: LocalStart): Prom
 
 /**
  * Adds the day to the series' exception dates at the provider, next to what the calendar has of the series: a change of
- * the series that waits has its own push. The space series gets it next to the days it holds by then.
+ * the series that waits has its own push. The space series gets it next to the days it holds by then. The day had no
+ * exception, so what an earlier trash kept of it is forgotten; with nothing to write it stays, for the trash that kept it
+ * may have stopped before this run.
  */
 async function cancelDay(
   context: PushContext,
@@ -325,6 +338,7 @@ async function cancelDay(
   }
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
+      await forgetBoundSeriesDay(client, series, day);
       // Another version is a later one, for the write was accepted on this one. A push of the series that merged has
       // stored its content with the former ETag.
       const [current] = await listBoundEventRemoteStates(client, [series.calendarItemId], [series.remoteId]);

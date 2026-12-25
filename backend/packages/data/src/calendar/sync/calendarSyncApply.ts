@@ -35,6 +35,7 @@ import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } f
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
+import { isToSettle, pairedCopyOf } from "./boundEventCopy.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -64,6 +65,7 @@ import {
   boundStateKey,
   deleteSettledBoundStates,
   goneRemoteIds,
+  isHeldVersion,
   pairRemoteEvents,
   restoredEvent,
   resumeWaitingBoundPushes,
@@ -394,21 +396,27 @@ async function preparePass(
     for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
     // personal sync, which treats it as one it does not know, or as deleted when a push and a later pass found it
-    // gone. Its state stays until the batch that handles it.
+    // gone. Its state stays until the batch that handles it. One that names this tenant, of an exception whose series
+    // is live, is offered to the space again as a bound change.
     const { live, ended } = await classifyBoundEvents(client, boundRows);
     endedBoundStates.push(...ended);
-    const boundVersions = new Map(boundRows.map((row) => [row.remoteId, row.baseSnapshot]));
+    const boundById = new Map(boundRows.map((row) => [row.remoteId, row]));
     const fetchedUpserts = target.changes.upserts.map((event) =>
-      withStoredDetails(event, boundVersions.get(event.remoteId)),
+      withStoredDetails(event, boundById.get(event.remoteId)?.baseSnapshot),
     );
     const fetched = new Set(fetchedUpserts.map((event) => event.remoteId));
     const deleted = new Set(
       [...target.changes.deletions, ...goneRemoteIds(ended)].filter((remoteId) => !fetched.has(remoteId)),
     );
     const deletions = [...deleted];
+    // A day that the space does not have as the member does is settled by the first pass that finds the copy to be the
+    // source, in the stored version when the provider sent none, or an older one.
+    const unsettled = live.filter(isToSettle).map(({ row }) => row);
     const upserts = [
       ...fetchedUpserts,
-      ...ended.flatMap((row) => (fetched.has(row.remoteId) || deleted.has(row.remoteId) ? [] : restoredEvent(row))),
+      ...[...ended, ...unsettled].flatMap((row) =>
+        fetched.has(row.remoteId) || deleted.has(row.remoteId) ? [] : restoredEvent(row),
+      ),
     ];
     const liveById = new Map(live.map((entry) => [entry.row.remoteId, entry]));
     const storedIds = new Set(storedEvents.map((event) => event.remoteId));
@@ -419,12 +427,17 @@ async function preparePass(
       const series = event.seriesRemoteId === null ? undefined : liveById.get(event.seriesRemoteId);
       // The series is cancelled in this pass, with its exceptions.
       if (series !== undefined && deleted.has(series.row.remoteId)) continue;
+      const isPairedSeries = series !== undefined && pairedCopyOf(series.row) !== null;
       if (own !== undefined) {
-        if (!isOlderSequence(event, own.row.baseSnapshot)) changes.push({ kind: "update", live: own, event });
+        const isOlder = isOlderSequence(event, own.row.baseSnapshot);
+        const versions = !isOlder ? [event] : isToSettle(own) ? restoredEvent(own.row) : [];
+        for (const version of versions) changes.push({ kind: "update", live: own, event: version, isPairedSeries });
       } else if (series !== undefined && seriesRemoteIdOf(series.row) === null && !storedIds.has(event.remoteId)) {
         const master = fetchedUpserts.find(({ remoteId }) => remoteId === series.row.remoteId);
         const version = master === undefined ? series.row.baseSnapshot : snapshotOf(master);
-        changes.push({ kind: "create", live: series, event: withSeriesDetails(event, version) });
+        const exception = withSeriesDetails(event, version);
+        const isHeld = isHeldVersion(boundById.get(event.remoteId), series.row, exception, version);
+        changes.push({ kind: "create", live: series, event: exception, isHeld });
       } else {
         personalUpserts.push(event);
       }

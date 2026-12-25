@@ -3,23 +3,27 @@
 // attendee binding, `calendarSyncApply.ts`) instead of creating a personal Event of it. The lookup runs with no
 // transaction of the apply open, one short read per space in the member's scope, in the order of their memberships. Of
 // the Events several spaces hold under one UID it prefers the one the member's calendars are bound to already, their own
-// source of truth first, so a copy they moved to another calendar follows the Event it followed before.
+// source of truth first, so a copy they moved to another calendar follows the Event it followed before. The copy that is
+// an Event's source of truth may have another UID than the Event: the sync finds the Event by that one too.
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
+import { getItemById } from "../../chokePoint/itemsStore.js";
 import { NotFoundError } from "../../errors.js";
 import { EVENTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, type MembershipRole } from "../../tenancy/membershipsStore.js";
 import { withTransaction } from "../../db/pool.js";
-import { listOwnBindingsOfEvents } from "../calendarBindingStore.js";
+import { getSourceOfTruthBinding, listOwnBindingsOfEvents } from "../calendarBindingStore.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import type { RemoteEvent } from "./adapter.js";
+import { copyIn, type EventCopy } from "./boundEventCopy.js";
 import { listWaitingDayTrashes, type WaitingDayTrash } from "./boundEventPushStore.js";
-import type { BoundRemoteEvent } from "./calendarSyncStore.js";
+import { seriesRemoteIdOf } from "./boundEventSync.js";
+import { listBoundEventRemoteStatesByIcalUids, type BoundRemoteEvent } from "./calendarSyncStore.js";
 
-/** A UID to look up, with the starts its remote series overrides, which pair with the series' occurrence items. */
+/** A UID to look up, with the starts its remote series overrides. */
 export interface UidLookup {
   uid: string;
   recurrenceIds: readonly string[];
@@ -27,32 +31,33 @@ export interface UidLookup {
 
 export interface SpaceEventMatch {
   spaceId: string;
-  /** The space Event that has the UID: a series master or a single Event. */
+  /** The space Event the UID stands for: a series master or a single Event. */
   eventId: string;
-  /** The occurrence item of the series that replaces each requested start; a start with no item is absent. */
-  occurrences: ReadonlyMap<string, string>;
-  /** The trashed days of the series whose trash waits for its push; none are read without a requested start. */
+  /** The user's copy that is the Event's source of truth, when the UID is that one's and not the Event's; else `null`. */
+  sourceCopy: EventCopy | null;
+  /**
+   * The trashed days of the series whose trash waits for its push; none are read without a requested start or an exception
+   * of `sourceCopy`.
+   */
   trashedDays: ReadonlyMap<string, WaitingDayTrash>;
 }
 
 const uidRow = z.object({ id: z.uuid(), uid: z.string() });
 const occurrenceRow = z.object({ id: z.uuid(), recurrence_id: z.string() });
 
-/** The live occurrence items of the series that have a `recurrenceId`, by it; `recurrenceIds` limits them to those starts. */
+/** The live occurrence items of the series that have a `recurrenceId`, by it. */
 export async function listSeriesOccurrences(
   client: PoolClient,
   eventsDatabaseId: string,
   seriesId: string,
-  recurrenceIds: readonly string[] | null,
 ): Promise<Map<string, string>> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT DISTINCT ON (properties->>'recurrenceId') id, properties->>'recurrenceId' AS recurrence_id
        FROM items
       WHERE database_id = $1 AND deleted_at IS NULL AND properties->>$2 = $3
         AND properties->>'recurrenceId' IS NOT NULL
-        AND ($4::text[] IS NULL OR properties->>'recurrenceId' = ANY($4::text[]))
       ORDER BY properties->>'recurrenceId', id`,
-    [eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId, recurrenceIds],
+    [eventsDatabaseId, EVENT_SERIES_ID_PROPERTY_KEY, seriesId],
   );
   return new Map(
     rows.map((raw) => {
@@ -82,22 +87,51 @@ export async function listSpaceEventsByUid(
   return rows.map((raw) => uidRow.parse(raw));
 }
 
-/** How a space Event is preferred among those with its UID, the lowest first. */
-const PREFERENCE = { source: 0, follower: 1, unbound: 2 } as const;
+/** How a space Event is preferred among those of one UID, the lowest first. */
+const PREFERENCE = { source: 0, sourceWithOtherUid: 1, follower: 2, unbound: 3 } as const;
 
-/** A space Event with a UID that is looked up, and its `PREFERENCE`. */
+/** A UID that is looked up, a space Event it stands for, and the `PREFERENCE` of that one. */
 interface RankedMatch {
   uid: string;
   rank: number;
   match: SpaceEventMatch;
 }
 
-/** The space's preferred Event of each UID, the first by id of those with equal preference. */
+/**
+ * The live, not cancelled Events of the space in scope that have another UID than their source of truth, by the UID of
+ * that one, with it: the user's copy among `copies`.
+ */
+async function listEventsByUidOfSource(
+  client: PoolClient,
+  eventsDatabaseId: string,
+  { spaceId, userId }: { spaceId: string; userId: string },
+  copies: readonly BoundRemoteEvent[],
+): Promise<{ id: string; uid: string; sourceCopy: EventCopy | null }[]> {
+  const found: { id: string; uid: string; sourceCopy: EventCopy | null }[] = [];
+  for (const copy of copies) {
+    const { spaceTenantId, spaceEventId: id, calendarItemId, baseSnapshot } = copy;
+    const uid = baseSnapshot.icalUid;
+    if (seriesRemoteIdOf(copy) !== null || spaceTenantId !== spaceId || typeof uid !== "string") continue;
+    const source = await getSourceOfTruthBinding(client, spaceId, id);
+    if (source?.userId !== userId || source.calendarItemId !== calendarItemId) continue;
+    const event = await getItemById(client, eventsDatabaseId, id);
+    if (event === null || event.deletedAt !== null) continue;
+    if (event.properties[EVENT_CANCELLED_PROPERTY_KEY] === true || event.properties.icalUid === uid) continue;
+    found.push({ id, uid, sourceCopy: copyIn(copies, { calendarItemId, spaceId, eventId: id }) });
+  }
+  return found;
+}
+
+/**
+ * The space's preferred Event of each UID, the first by id of those with equal preference. `copies` are the user's own of
+ * these UIDs.
+ */
 async function readMatches(
   client: PoolClient,
   spaceId: string,
   userId: string,
   lookups: readonly UidLookup[],
+  copies: readonly BoundRemoteEvent[],
 ): Promise<RankedMatch[]> {
   const matches: RankedMatch[] = [];
   const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
@@ -107,24 +141,30 @@ async function readMatches(
     events.id,
     lookups.map((lookup) => lookup.uid),
   );
-  if (found.length === 0) return matches;
+  if (found.length === 0 && copies.length === 0) return matches;
   const own = await listOwnBindingsOfEvents(
     client,
     spaceId,
     userId,
     found.map((row) => row.id),
   );
-  const ranked = found.map((row) => ({ ...row, rank: PREFERENCE[own.get(row.id) ?? "unbound"] }));
+  const ofSource = await listEventsByUidOfSource(client, events.id, { spaceId, userId }, copies);
+  const ranked = [
+    ...found.map((row) => ({ ...row, rank: PREFERENCE[own.get(row.id) ?? "unbound"], sourceCopy: null })),
+    ...ofSource.map((row) => ({ ...row, rank: PREFERENCE.sourceWithOtherUid })),
+  ];
   for (const row of ranked.sort((a, b) => a.rank - b.rank)) {
     if (matches.some(({ uid }) => uid === row.uid)) continue;
     const recurrenceIds = lookups.find((lookup) => lookup.uid === row.uid)?.recurrenceIds ?? [];
-    const occurrences =
-      recurrenceIds.length === 0
-        ? new Map<string, string>()
-        : await listSeriesOccurrences(client, events.id, row.id, recurrenceIds);
-    const trashedDays =
-      recurrenceIds.length === 0 ? new Map<string, WaitingDayTrash>() : await listWaitingDayTrashes(client, row.id);
-    matches.push({ uid: row.uid, rank: row.rank, match: { spaceId, eventId: row.id, occurrences, trashedDays } });
+    const hasExceptions = recurrenceIds.length > 0 || (row.sourceCopy?.exceptions.length ?? 0) > 0;
+    const trashedDays = !hasExceptions
+      ? new Map<string, WaitingDayTrash>()
+      : await listWaitingDayTrashes(client, row.id);
+    matches.push({
+      uid: row.uid,
+      rank: row.rank,
+      match: { spaceId, eventId: row.id, sourceCopy: row.sourceCopy, trashedDays },
+    });
   }
   return matches;
 }
@@ -135,11 +175,12 @@ async function readMatchesAsMember(
   userId: string,
   membership: { tenantId: string; role: MembershipRole },
   lookups: readonly UidLookup[],
+  copies: readonly BoundRemoteEvent[],
 ): Promise<RankedMatch[]> {
   try {
     return await runDetachedAsSystem("calendar-pairing", () =>
       runInSpace(membership.tenantId, { userId, role: membership.role }, () =>
-        withTransaction(pool, (client) => readMatches(client, membership.tenantId, userId, lookups)),
+        withTransaction(pool, (client) => readMatches(client, membership.tenantId, userId, lookups, copies)),
       ),
     );
   } catch (error) {
@@ -152,20 +193,26 @@ const listMemberships = (pool: Pool, userId: string) =>
   runDetachedAsSystem("calendar-pairing", () => listActiveSpaceMemberships(pool, userId));
 
 /** The matches of every space of the user's, the preferred first, those with equal preference in the memberships' order. */
-async function readRankedMatches(pool: Pool, userId: string, lookups: readonly UidLookup[]): Promise<RankedMatch[]> {
+async function readRankedMatches(
+  pool: Pool,
+  userId: string,
+  lookups: readonly UidLookup[],
+  copies: readonly BoundRemoteEvent[] = [],
+): Promise<RankedMatch[]> {
   if (lookups.length === 0) return [];
   const found: RankedMatch[] = [];
   for (const membership of await listMemberships(pool, userId)) {
-    found.push(...(await readMatchesAsMember(pool, userId, membership, lookups)));
+    found.push(...(await readMatchesAsMember(pool, userId, membership, lookups, copies)));
   }
   return found.sort((a, b) => a.rank - b.rank);
 }
 
 /**
  * The space Event of each UID (a trashed, cancelled or occurrence item is none): the one whose active source of truth is
- * the user's, else one of which the user has another active binding, through any calendar, else that of the first space
- * in the order of the user's memberships, which also decides between equals. A space the user left while this ran has no
- * match. Call it with no transaction open.
+ * the user's, else the one whose source is a copy of the user's that has the UID although the Event has another
+ * (`sourceCopy`), in any of their calendars, else one of which the user has another active binding, through any calendar,
+ * else that of the first space in the order of the user's memberships, which also decides between equals. A space the user
+ * left while this ran has no match. Call it in the scope of the user's personal tenant, with no transaction open.
  */
 export async function findSpaceEventsByUid(
   pool: Pool,
@@ -173,15 +220,18 @@ export async function findSpaceEventsByUid(
   lookups: readonly UidLookup[],
 ): Promise<Map<string, SpaceEventMatch>> {
   const found = new Map<string, SpaceEventMatch>();
-  for (const { uid, match } of await readRankedMatches(pool, userId, lookups)) {
+  if (lookups.length === 0) return found;
+  const uids = lookups.map((lookup) => lookup.uid);
+  const copies = await withTransaction(pool, (client) => listBoundEventRemoteStatesByIcalUids(client, uids));
+  for (const { uid, match } of await readRankedMatches(pool, userId, lookups, copies)) {
     if (!found.has(uid)) found.set(uid, match);
   }
   return found;
 }
 
 /**
- * The space Event of each UID in every space of the user's memberships, those of one UID in the order in which
- * `findSpaceEventsByUid` prefers them: a copy the first one cannot take may be another space's. Call it with no
+ * The space Event that has each UID itself, in every space of the user's memberships, those of one UID in the order in
+ * which `findSpaceEventsByUid` prefers them: a copy the first one cannot take may be another space's. Call it with no
  * transaction open.
  */
 export async function listSpaceEventsInEverySpace(
@@ -205,7 +255,7 @@ export function uidOf(event: RemoteEvent): string | null {
 
 /**
  * Whether an event with this UID takes the place of the bound master or single Event `row` that is deleted in the same
- * calendar: it has its UID, or `match`, the space Event with the UID, is the one `row` is bound to.
+ * calendar: it has its UID, or `match`, the space Event the UID stands for, is the one `row` is bound to.
  */
 export function takesPlaceOf(row: BoundRemoteEvent, uid: string | null, match: SpaceEventMatch | undefined): boolean {
   return (

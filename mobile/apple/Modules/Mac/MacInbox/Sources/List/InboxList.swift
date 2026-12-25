@@ -22,18 +22,19 @@ struct InboxList: View {
 
     // MARK: - Body
     var body: some View {
-        VStack(spacing: 0) {
-            InboxCaptureField(
-                capture: desk.capture,
-                draft: draft,
-                style: .box,
-                isDropTarget: isDropTarget,
-                onWriting: onWriting
-            )
-            .padding(.horizontal, 10)
-            .padding(.bottom, 8)
-            counter
-            rows
+        rows.macPageBar {
+            VStack(spacing: 0) {
+                InboxCaptureField(
+                    capture: desk.capture,
+                    draft: draft,
+                    style: .box,
+                    isDropTarget: isDropTarget,
+                    onWriting: onWriting
+                )
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+                counter
+            }
         }
         .onDrop(of: CaptureFile.droppedTypes, isTargeted: $isDropTarget) { providers in
             guard let file = CaptureFileReading(providers) else { return false }
@@ -101,8 +102,10 @@ private extension InboxList {
                 .foregroundStyle(desk.filter == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.Colors.appAccent))
         }
         .menuStyle(.button)
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
+        .menuIndicator(.hidden)
         .fixedSize()
+        .padding(.trailing, -8)
         .help(Text("inbox.filter", bundle: .module))
         .accessibilityIdentifier(MacInboxIdentifiers.filter)
     }
@@ -123,6 +126,7 @@ private extension InboxList {
                 .animation(reduceMotion ? nil : MacMetrics.animation, value: desk.sections.flatMap(\.rows).map(\.id))
                 .id(Self.top)
             }
+            .macEdgeOnceScrolled()
             // A new capture goes to the top, over the rows the list was scrolled to.
             .onChange(of: newCapture) { _, new in
                 if new != nil { proxy.scrollTo(Self.top, anchor: .top) }

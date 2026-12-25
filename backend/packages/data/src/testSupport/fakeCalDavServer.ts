@@ -72,6 +72,10 @@ export class FakeCalDavServer {
    * token to continue from, and refuses any other.
    */
   syncTokensSupported = true;
+  /** `false`: no answer names an ETag, neither a `getetag` property nor the header; `resource()` still tells it. */
+  etagsSupported = true;
+  /** `true`: a multistatus percent-encodes the `@` of a resource's address, which it otherwise leaves as it is. */
+  escapesAtSigns = false;
   /** `true`: a calendar-query whose VEVENT comp-filter has no time-range answers an empty multistatus. */
   eventFilterNeedsTimeRange = false;
   /** Resource names a calendar-multiget answers nothing about, as a server that leaves a requested href out. */
@@ -179,10 +183,19 @@ export class FakeCalDavServer {
   }
 
   /** A member of a multistatus: the resource's own status when one is set, `props`, or 404 without them. */
-  private member(href: string, file: string, props: string | null): string {
+  private member(path: string, file: string, props: string | null): string {
+    const href = this.escapesAtSigns ? path.replaceAll("@", "%40") : path;
     const status = this.resourceStatuses.get(file) ?? (props === null ? 404 : null);
     if (status !== null) return statusResponse(href, `${status} ${STATUS_CODES[status] ?? ""}`);
     return okResponse(href, props ?? "");
+  }
+
+  private etagProp(etag: string): string {
+    return this.etagsSupported ? `<d:getetag>${xmlEscape(etag)}</d:getetag>` : "";
+  }
+
+  private etagHeader(etag: string): Record<string, string> {
+    return this.etagsSupported ? { ETag: etag } : {};
   }
 
   private takeRefusal(): boolean {
@@ -324,9 +337,7 @@ export class FakeCalDavServer {
     const responses = [this.calendarResponse(path, located.stored)];
     if (depth === "1") {
       for (const [file, resource] of located.stored.resources) {
-        responses.push(
-          this.member(`${path}${file}`, file, `<d:resourcetype/><d:getetag>${xmlEscape(resource.etag)}</d:getetag>`),
-        );
+        responses.push(this.member(`${path}${file}`, file, `<d:resourcetype/>${this.etagProp(resource.etag)}`));
       }
     }
     return this.send(res, 207, multistatus(responses));
@@ -349,7 +360,7 @@ export class FakeCalDavServer {
           );
         }
         const all = [...stored.resources].map(([file, resource]) =>
-          okResponse(resourceHref(file), `<d:getetag>${xmlEscape(resource.etag)}</d:getetag>`),
+          okResponse(resourceHref(file), this.etagProp(resource.etag)),
         );
         return this.send(res, 207, multistatus(all));
       }
@@ -365,11 +376,7 @@ export class FakeCalDavServer {
       const touched = new Set(stored.changes.filter((change) => change.version > since).map((change) => change.file));
       const responses = [...touched].map((file) => {
         const resource = stored.resources.get(file);
-        return this.member(
-          resourceHref(file),
-          file,
-          resource === undefined ? null : `<d:getetag>${xmlEscape(resource.etag)}</d:getetag>`,
-        );
+        return this.member(resourceHref(file), file, resource === undefined ? null : this.etagProp(resource.etag));
       });
       return this.send(
         res,
@@ -384,9 +391,7 @@ export class FakeCalDavServer {
       }
       const responses = [...stored.resources]
         .filter(([, resource]) => !eventFilter || resource.text.includes("BEGIN:VEVENT"))
-        .map(([file, resource]) =>
-          this.member(resourceHref(file), file, `<d:getetag>${xmlEscape(resource.etag)}</d:getetag>`),
-        );
+        .map(([file, resource]) => this.member(resourceHref(file), file, this.etagProp(resource.etag)));
       return this.send(res, 207, multistatus(responses));
     }
     if (report === "calendar-multiget") {
@@ -399,7 +404,7 @@ export class FakeCalDavServer {
           file,
           resource === undefined
             ? null
-            : `<d:getetag>${xmlEscape(resource.etag)}</d:getetag><c:calendar-data>${xmlEscape(resource.text)}</c:calendar-data>`,
+            : `${this.etagProp(resource.etag)}<c:calendar-data>${xmlEscape(resource.text)}</c:calendar-data>`,
         );
       });
       return this.send(res, 207, multistatus(responses));
@@ -413,7 +418,7 @@ export class FakeCalDavServer {
     const status = located?.file ? this.resourceStatuses.get(located.file) : undefined;
     if (status !== undefined) return this.send(res, status, "");
     if (resource === undefined) return this.send(res, 404, "");
-    res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8", ETag: resource.etag });
+    res.writeHead(200, { "Content-Type": "text/calendar; charset=utf-8", ...this.etagHeader(resource.etag) });
     res.end(resource.text);
   }
 
@@ -426,7 +431,7 @@ export class FakeCalDavServer {
     if (req.headers["if-none-match"] === "*" && existing !== undefined) return this.send(res, 412, "");
     if (ifMatch !== undefined && ifMatch !== existing?.etag) return this.send(res, 412, "");
     const etag = this.putResource(located.name, located.file, body);
-    return this.send(res, existing === undefined ? 201 : 204, "", { ETag: etag });
+    return this.send(res, existing === undefined ? 201 : 204, "", this.etagHeader(etag));
   }
 
   private delete(req: IncomingMessage, res: ServerResponse, path: string): void {

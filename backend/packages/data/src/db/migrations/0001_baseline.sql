@@ -1035,7 +1035,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.bound_event_push_state TO alld
 -- The provider identity and `base_snapshot` of an account calendar Event that was attached to a space: the remote
 -- event no longer has an Event in this tenant, `space_tenant_id` and `space_event_id` name the space Event it applies
 -- to (the series master, or the occurrence item of an exception). Written by the calendar binding and read by the
--- calendar sync, which creates no Event for a remote id held here.
+-- calendar sync, which creates no Event for a remote id held here. `kept_days`, on the state of a series: by the original
+-- day (`YYYY-MM-DD`), the `description`, `url` and `alertMinutes` of an exception that a trash in the space deleted at
+-- the provider, for the restore of the day. Nothing is written from them to the space.
 CREATE TABLE public.bound_event_remote_state (
     tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
     calendar_item_id uuid NOT NULL,
@@ -1045,7 +1047,9 @@ CREATE TABLE public.bound_event_remote_state (
     base_snapshot jsonb DEFAULT '{}'::jsonb NOT NULL,
     space_tenant_id uuid NOT NULL,
     space_event_id uuid NOT NULL,
-    CONSTRAINT bound_event_remote_state_base_snapshot_check CHECK ((jsonb_typeof(base_snapshot) = 'object'::text))
+    kept_days jsonb DEFAULT '{}'::jsonb NOT NULL,
+    CONSTRAINT bound_event_remote_state_base_snapshot_check CHECK ((jsonb_typeof(base_snapshot) = 'object'::text)),
+    CONSTRAINT bound_event_remote_state_kept_days_check CHECK ((jsonb_typeof(kept_days) = 'object'::text))
 );
 
 COMMENT ON TABLE public.bound_event_remote_state IS 'alldots:tenancy=tenant';
@@ -3445,8 +3449,9 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 -- tenant) that follows the space Event (the series master of a series). `user_id` is null once that user's account is
 -- purged. An Event has at most one active `sourceOfTruth` binding, the one whose provider receives its changes, and one
 -- active binding per member and calendar. The provider identity is in the member's `bound_event_remote_state`. `merged` is
--- true for a binding made by an accepted merge proposal, whose copy was another event than the space Event, also after
--- another event took the place of that copy. Such a binding never takes over the choice to share the description and
+-- true for a binding made by an accepted merge proposal, whose copy was another event than the space Event, and for one
+-- the sync made for a new copy, with the same UID, of a source of truth that was one, also after another event took the
+-- place of that copy. Such a binding never takes over the choice to share the description and
 -- link (`private_details`).
 CREATE TABLE public.space_event_bindings (
     id uuid DEFAULT gen_random_uuid() NOT NULL,

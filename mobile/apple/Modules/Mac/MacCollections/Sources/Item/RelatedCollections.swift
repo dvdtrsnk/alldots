@@ -51,7 +51,7 @@ private struct RelatedButton: View {
                 }
             }
         }
-        .buttonStyle(RelatedButtonStyle(isQuiet: isEmpty))
+        .macButton(.second())
         .accessibilityValue(Text(verbatim: isCounted ? String(collection.count) : ""))
         .accessibilityIdentifier(MacCollectionsIdentifiers.relatedPrefix + (collection.databaseKey ?? collection.id))
     }
@@ -86,27 +86,7 @@ private struct AgentButton: View {
                 Text("project.agent", bundle: .module)
             }
         }
-        .buttonStyle(RelatedButtonStyle(isQuiet: false))
+        .macButton(.second())
         .accessibilityIdentifier(MacCollectionsIdentifiers.projectAgent)
-    }
-}
-
-private struct RelatedButtonStyle: ButtonStyle {
-
-    let isQuiet: Bool
-    @State private var isHovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(MacTypography.body)
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(
-                Color.primary.opacity(isHovering ? 0.08 : (isQuiet ? 0.02 : 0.045)),
-                in: .rect(cornerRadius: MacMetrics.Radius.small)
-            )
-            .opacity(configuration.isPressed ? 0.7 : 1)
-            .contentShape(.rect)
-            .onHover { isHovering = $0 }
     }
 }

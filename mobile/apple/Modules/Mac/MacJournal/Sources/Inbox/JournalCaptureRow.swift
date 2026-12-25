@@ -46,7 +46,7 @@ private extension JournalCaptureRow {
                     Text("journal.capture.placeholder", bundle: .module)
                 }
                 .textFieldStyle(.plain)
-                .font(.system(size: 13.5))
+                .font(MacTypography.body)
                 .lineLimit(1...8)
                 .focused($isWriting)
                 .onSubmit(send)
@@ -58,11 +58,15 @@ private extension JournalCaptureRow {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(Color.primary.opacity(isWriting ? 0.05 : 0.035), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .macCard()
         .overlay {
-            RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
-                .strokeBorder(border, lineWidth: isTargeted ? 1.5 : 1)
+            if isWriting, !isTargeted {
+                RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
+                    .strokeBorder(Theme.Colors.appAccent.opacity(0.5), lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
         }
+        .journalDropTarget(isTargeted, radius: MacMetrics.Radius.medium)
         .animation(MacMetrics.animation, value: isWriting)
         .animation(MacMetrics.animation, value: isTargeted)
         .contentShape(.rect)
@@ -71,11 +75,6 @@ private extension JournalCaptureRow {
     }
 
     var isTargeted: Bool { isDropTarget || isFieldDropTarget }
-
-    var border: Color {
-        if isTargeted { return Theme.Colors.appAccent }
-        return Color.primary.opacity(isWriting ? 0.16 : 0.07)
-    }
 
     var typeMenu: some View {
         Menu {
@@ -140,12 +139,8 @@ private extension JournalCaptureRow {
                 .macHelp(Text("journal.capture.remove", bundle: .module))
                 .accessibilityIdentifier(MacJournalIdentifiers.captureRemove)
         }
-        .font(MacTypography.body)
-        .padding(.horizontal, MacMetrics.Spacing.small)
-        .padding(.vertical, 4)
-        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .macChip()
         .frame(maxWidth: 420, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
         .padding(2)
     }
 
@@ -220,7 +215,7 @@ private extension View {
 
     /// A menu of the capture row: one symbol that fills under the pointer.
     func captureMenu() -> some View {
-        menuStyle(.button).buttonStyle(.macIcon).menuIndicator(.hidden).fixedSize()
+        menuStyle(.button).macButton(.icon).menuIndicator(.hidden).fixedSize()
     }
 }
 

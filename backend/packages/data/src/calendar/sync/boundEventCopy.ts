@@ -4,15 +4,26 @@
 // copy differs in from the source's as it was at the pairing. The record is kept in the copy's `base_snapshot`, next to
 // the provider's fields, by every version stored while the copy only follows the Event.
 import { createHash } from "node:crypto";
+import type { PoolClient } from "pg";
 import { z } from "zod";
-import { dayOfStart } from "../syncedEventFields.js";
+import { dayOfStart, type LocalStart } from "../syncedEventFields.js";
 import type { CalendarSyncWindow, RemoteEvent, RemoteEventFields } from "./adapter.js";
 import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
-import { seriesRemoteIdOf } from "./boundEventSync.js";
+import { seriesRemoteIdOf, type BoundChange, type LiveBoundEvent } from "./boundEventSync.js";
+import type { PreparedPass } from "./calendarSyncPass.js";
 import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
-import type { BoundRemoteEvent } from "./calendarSyncStore.js";
+import { listBoundEventRemoteStates, type BoundRemoteEvent } from "./calendarSyncStore.js";
 import { mergeBoundEventFields } from "./eventMerge.js";
-import { baseFieldsOf, REMOTE_EVENT_FIELD_KEYS, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+import {
+  baseFieldsOf,
+  comparedFields,
+  dayBaseOf,
+  hasUnseenDetails,
+  REMOTE_EVENT_FIELD_KEYS,
+  snapshotFields,
+  snapshotOf,
+  withDayBase,
+} from "./remoteEventPatch.js";
 
 const pairedCopySchema = z.strictObject({
   /**
@@ -89,9 +100,25 @@ export function pairedBeside(source: EventCopy, window: CalendarSyncWindow): Pai
   };
 }
 
+/** The days of the series `master` among its calendar's `states` that no pass has settled yet (`withDayBase`). */
+export function unsettledDaysOf(master: BoundRemoteEvent, states: readonly BoundRemoteEvent[]): Set<string> {
+  const days = new Set<string>();
+  for (const state of states) {
+    const { recurrenceId } = fieldsOf(state);
+    const isOfSeries = seriesRemoteIdOf(state) === master.remoteId;
+    if (isOfSeries && dayBaseOf(state) !== null && recurrenceId !== null) days.add(dayOfStart(recurrenceId));
+  }
+  return days;
+}
+
+/** What the space has of an exception of the source's copy: its fields, or the base of a day no pass has settled yet. */
+export function settledFieldsOf(exception: Pick<BoundRemoteEvent, "baseSnapshot">): RemoteEventFields {
+  return dayBaseOf(exception) ?? fieldsOf(exception);
+}
+
 /** The record of an exception of such a copy whose day the source's copy has as `exception`. */
 export function pairedWithException(exception: BoundRemoteEvent): PairedCopy {
-  return { base: fieldsOf(exception), source: null };
+  return { base: settledFieldsOf(exception), source: null };
 }
 
 /**
@@ -102,7 +129,7 @@ export function pairedWithSeriesDay(master: BoundRemoteEvent, former: BoundRemot
   const series = pairedCopyOf(master);
   const { recurrenceId } = fieldsOf(former);
   if (series === null || recurrenceId === null) return null;
-  return { base: { ...seriesFieldsOnDay(series.base, dayOfStart(recurrenceId)), recurrenceId }, source: null };
+  return { base: baseOfNamedDay(series.base, recurrenceId), source: null };
 }
 
 export function pairedCopyOf({ baseSnapshot }: Pick<BoundRemoteEvent, "baseSnapshot">): PairedCopy | null {
@@ -113,9 +140,50 @@ export function withPairedCopy(snapshot: Record<string, unknown>, pairedCopy: Pa
   return { ...snapshot, pairedCopy };
 }
 
-/** The snapshot as the provider's version alone, which is what another version is compared with. */
-export function withoutPairedCopy({ pairedCopy: _record, ...snapshot }: Record<string, unknown>) {
+/**
+ * The snapshot as the provider's version alone, which is what another version is compared with: without the record of the
+ * other copy and without the marks of a named day (`withDayBase`) and of a restored one (`withSentRestore`).
+ */
+export function withoutPairedCopy(marked: Record<string, unknown>): Record<string, unknown> {
+  const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, ...snapshot } = marked;
   return snapshot;
+}
+
+/** What the series with the fields `series` gives the day of an exception that starts there at `recurrenceId`. */
+export function baseOfNamedDay(series: RemoteEventFields, recurrenceId: LocalStart): RemoteEventFields {
+  return { ...seriesFieldsOnDay(series, dayOfStart(recurrenceId)), recurrenceId };
+}
+
+/**
+ * `snapshot`, that of `event`, the next version of the exception `former` of a copy that follows the Event, with the mark
+ * of `former` when that has one. What the sync brought into the space (`isBrought`) is from then on in the base too; the
+ * description and the link never are, for a copy that follows keeps its own.
+ */
+export function withKeptDayBase(
+  snapshot: Record<string, unknown>,
+  former: BoundRemoteEvent,
+  event: RemoteEvent,
+  isBrought: boolean,
+): Record<string, unknown> {
+  const marked = dayBaseOf(former);
+  if (marked === null) return snapshot;
+  const base = hasUnseenDetails(former) ? withFirstSeen(marked, event) : marked;
+  if (!isBrought) return withDayBase(snapshot, base);
+  const compared = comparedFields(former.baseSnapshot, event, { ...base }, true);
+  const { fields } = mergeBoundEventFields(compared, base, event.fields);
+  return withDayBase(snapshot, { ...fields, description: base.description, url: base.url });
+}
+
+/** `base` with the details of `event` that it has none of, since nobody had seen them: they are no change. */
+export function withFirstSeen(base: RemoteEventFields, { fields }: Pick<RemoteEvent, "fields">): RemoteEventFields {
+  const { name, place, description, url } = fields;
+  return {
+    ...base,
+    name: base.name ?? name,
+    place: base.place ?? place,
+    description: base.description ?? description,
+    url: base.url ?? url,
+  };
 }
 
 /**
@@ -136,4 +204,76 @@ export function snapshotOfFollowing(
     ...pairedCopy,
     base: { ...fields, description: base.description, url: base.url },
   });
+}
+
+/** The snapshot of `event`, the next version of the state `row` of a copy that follows the Event. */
+export async function followingSnapshot(
+  client: PoolClient,
+  row: BoundRemoteEvent,
+  event: RemoteEvent,
+  isBrought: boolean,
+): Promise<Record<string, unknown>> {
+  let pairedCopy = pairedCopyOf(row);
+  const seriesRemoteId = seriesRemoteIdOf(row);
+  if (pairedCopy === null && isBrought && seriesRemoteId !== null) {
+    const [master] = await listBoundEventRemoteStates(client, [row.calendarItemId], [seriesRemoteId]);
+    pairedCopy = master === undefined ? null : pairedWithSeriesDay(master, row);
+  }
+  if (pairedCopy !== null && hasUnseenDetails(row)) {
+    pairedCopy = { ...pairedCopy, base: withFirstSeen(pairedCopy.base, event) };
+  }
+  const compared = comparedFields(row.baseSnapshot, event, { ...pairedCopy?.base }, true);
+  const former = { ...row, baseSnapshot: { ...row.baseSnapshot, fields: compared } };
+  const snapshot = snapshotOfFollowing(former, event, { pairedCopy, isBrought });
+  return withKeptDayBase(snapshot, row, event, isBrought);
+}
+
+/** The changes of bound space Events that a pass applies. */
+type PassChanges = Pick<PreparedPass, "boundOperations">;
+
+/** The remote id of the series the change belongs to, the event itself for a single one. */
+export const seriesOf = ({ live: { row } }: BoundChange): string => seriesRemoteIdOf(row) ?? row.remoteId;
+
+/** Whether a day that the space does not have as the member does is to be settled, for the copy is the source. */
+export function isToSettle({ row, binding }: LiveBoundEvent): boolean {
+  return binding.role === "sourceOfTruth" && dayBaseOf(row) !== null;
+}
+
+/** The days of a series, or single Event, that the pass brings a new exception for. */
+export function newExceptionDays({ boundOperations }: PassChanges, series: BoundRemoteEvent): Set<string> {
+  const days = new Set<string>();
+  for (const { target, change } of boundOperations) {
+    if (change.kind !== "create" || target.calendarItemId !== series.calendarItemId) continue;
+    const { recurrenceId } = change.event.fields;
+    if (seriesOf(change) === series.remoteId && recurrenceId !== null) days.add(dayOfStart(recurrenceId));
+  }
+  return days;
+}
+
+/**
+ * What the copy's own series gives the day of `event`, an exception of it that this pass reads: the series as the pass
+ * leaves it, whichever of the two it applies first. `null` for an exception that names no start.
+ */
+export function ownSeriesDay({ boundOperations }: PassChanges, series: BoundRemoteEvent, { fields }: RemoteEvent) {
+  if (fields.recurrenceId === null) return null;
+  let given = fieldsOf(series);
+  for (const { change } of boundOperations) {
+    const { calendarItemId, remoteId } = change.live.row;
+    if (change.kind !== "update" || calendarItemId !== series.calendarItemId || remoteId !== series.remoteId) continue;
+    given = change.event.fields;
+  }
+  return baseOfNamedDay(given, fields.recurrenceId);
+}
+
+/** The base of the day whose exception this pass deleted and gives the item `itemId` anew, under another remote id. */
+export function replacedDayBase(
+  { boundOperations }: PassChanges,
+  calendarItemId: string,
+  itemId: string,
+): RemoteEventFields | null {
+  const replaced = boundOperations.find(
+    ({ change: { kind, live } }) =>
+      kind === "cancel" && live.row.calendarItemId === calendarItemId && live.row.spaceEventId === itemId,
+  );
+  return replaced === undefined ? null : dayBaseOf(replaced.change.live.row);
 }

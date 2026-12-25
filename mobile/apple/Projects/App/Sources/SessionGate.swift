@@ -12,6 +12,11 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
     private let signedIn: (SessionUser) -> SignedIn
     private let signedOut: () -> SignedOut
 
+    // MARK: - State
+    /// How many times someone signed in, which gives each sign-out a sign-in screen of its own: SwiftUI would bring
+    /// back the one still fading out, without the tasks that clear up after the session that ended.
+    @State private var signIns = 0
+
     // MARK: - Init
     /// `viewModel` runs once per gate, when SwiftUI creates the state object.
     init(
@@ -26,7 +31,13 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
 
     // MARK: - Body
     var body: some View {
-        content
+        // A stack keeps the screen that goes and the one that comes in place while they fade into each other.
+        ZStack { content }
+            // Only into the app: signing out clears up after the tabs, which must be gone by then.
+            .animation(isSignedIn ? .easeInOut(duration: 0.35) : nil, value: isSignedIn)
+            .onChange(of: isSignedIn) { _, isSignedIn in
+                if isSignedIn { signIns += 1 }
+            }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AppIdentifiers.sessionGate)
             .holdsLaunchCover(viewModel.state == .restoring)
@@ -37,6 +48,11 @@ struct SessionGate<SignedIn: View, SignedOut: View>: View {
 // MARK: - Subviews
 private extension SessionGate {
 
+    var isSignedIn: Bool {
+        if case .signedIn = viewModel.state { return true }
+        return false
+    }
+
     @ViewBuilder var content: some View {
         switch viewModel.state {
         case .restoring:
@@ -44,7 +60,7 @@ private extension SessionGate {
         case .unreachable:
             StatusView(.failure(message: Text("session.unreachable"), retry: { viewModel.retry() }))
         case .signedOut:
-            signedOut()
+            signedOut().id(signIns)
         case .signedIn(let user):
             signedIn(user)
         }

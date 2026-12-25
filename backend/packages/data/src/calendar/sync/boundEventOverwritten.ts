@@ -88,14 +88,20 @@ function assignBaseField(fields: RemoteEventFields, base: RemoteEventFields, key
   if (key === "url") fields.url = base.url;
 }
 
+/** The original day of an occurrence item, under which the state of its series keeps what the member had on it. */
+export function boundDayOf(occurrence: Record<string, unknown>): string | null {
+  const start = textOf(occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
+  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] ?? (start === null ? null : dayOfStart(start));
+  return isCalendarDate(day) ? day : null;
+}
+
 /**
  * The original start of an occurrence item in the series the calendar holds as `state`: its day at the time that series
  * starts. The start the item names can be that of the series in the calendar that was the source before.
  */
 export function boundStartOf(occurrence: Record<string, unknown>, state: BoundRemoteEvent): LocalStart | null {
-  const start = textOf(occurrence[EVENT_RECURRENCE_ID_PROPERTY_KEY]);
-  const day = occurrence[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] ?? (start === null ? null : dayOfStart(start));
-  if (!isCalendarDate(day)) return null;
+  const day = boundDayOf(occurrence);
+  if (day === null) return null;
   return formatLocalStart({ date: day, time: textOf(snapshotFields(state.baseSnapshot).timeFrom) });
 }
 
@@ -114,14 +120,16 @@ export interface BoundDayFields {
 /**
  * The fields of an occurrence item the provider has no exception for, as an exception of the series the calendar holds
  * as `state` would have them, beside those its space series gives the day. What the member keeps for themselves is the
- * snapshot's in both, so it is never a difference. `null` without a readable date.
+ * snapshot's in both, so it is never a difference; for a restored day it is what was kept when its trash deleted the
+ * exception, if anything was. `null` without a readable date.
  */
 export function boundDayFields(event: PushedSpaceEvent, state: BoundRemoteEvent): BoundDayFields | null {
   const { item, series } = event;
   const start = boundStartOf(item.properties, state);
   if (series === null || start === null) return null;
   const day = dayOfStart(start);
-  const onDay = seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day);
+  const kept = event.restoresDay ? state.keptDays?.[day] : undefined;
+  const onDay = { ...seriesFieldsOnDay(baseFieldsOf(snapshotFields(state.baseSnapshot)), day), ...kept };
   const given: Record<string, unknown> = {
     ...series.properties,
     date: day,

@@ -16,6 +16,14 @@ final class CalendarTimelineTests: XCTestCase {
         defer: true
     )
 
+    // MARK: - Hours
+    func testTheHoursKeepTheirWholeWidthWhenTheSystemsScrollBarsTakeSpace() {
+        show([])
+        view.scroll.scrollerStyle = .legacy
+        view.scroll.tile()
+        XCTAssertEqual(view.scroll.contentView.frame.width, view.bounds.width)
+    }
+
     // MARK: - Moving
     func testAMovedEventKeepsWhereItWasTaken() {
         let event = item("a", from: 600, to: 660)

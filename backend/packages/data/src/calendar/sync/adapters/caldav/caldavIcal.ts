@@ -1,7 +1,8 @@
 // iCalendar objects of a CalDAV calendar to and from the sync's Event payload, with ical.js. A resource holds one UID:
 // the series (or single Event) and the overrides of its occurrences. Writing back edits only the properties whose
 // modelled value changed, so everything else in the resource (attendees, other alarms, X- properties, VTIMEZONE)
-// stays as the server sent it. A new override has all of that from the series, but none of its display alarms when the
+// stays as the server sent it, but for the extra dates a changed schedule would bring back
+// (`removeCancelledExtraDates`). A new override has all of that from the series, but none of its display alarms when the
 // series has an alert and the day has none.
 import ICAL from "ical.js";
 import { DateTime, IANAZone } from "luxon";
@@ -646,19 +647,89 @@ function startsZone(fields: RemoteEventFields): SeriesZone {
   return fields.timeFrom === null ? null : fields.timeZone;
 }
 
+/** Replaces the first rule in its place, as it is the one a pass reads, and keeps any other; `null` removes them all. */
+function writeRule(component: ICAL.Component, rule: string | null): void {
+  if (rule === null) {
+    component.removeAllProperties("rrule");
+    return;
+  }
+  const value = ICAL.Recur.fromString(rule);
+  const first = component.getFirstProperty("rrule");
+  if (first === null) component.addPropertyWithValue("rrule", value);
+  else first.setValue(value);
+}
+
+/**
+ * What tells one start from another: the day, or the instant whatever zone it is written in. A floating time is wall
+ * clock in `zone`; without one it has no instant and is only the same as another floating one.
+ */
+function startKey(time: ICAL.Time, property: ICAL.Property, zone: SeriesZone): string {
+  if (time.isDate) return isoDate(time);
+  const own = ownZone(time, property);
+  if (own.kind === "converted") return String(own.time.toUnixTime() * 1000);
+  const source = own.kind === "named" ? own.zone : zone;
+  if (source === null) {
+    const start = localStartText(wallOf(time, "UTC"));
+    return time.second === 0 ? start : `${start}:${time.second}`;
+  }
+  return instantKey(wallOf(time, source).plus({ seconds: time.second }));
+}
+
+/** A wall clock time that a clock change repeats is the first of the two (RFC 5545). */
+function instantKey(start: DateTime): string {
+  return String((start.getPossibleOffsets()[0] ?? start).toMillis());
+}
+
+/** The starts (`startKey`) that the properties `name` of the components hold. */
+function startKeys(components: readonly ICAL.Component[], name: string, zone: SeriesZone): Set<string> {
+  const keys = new Set<string>();
+  for (const property of components.flatMap((component) => component.getAllProperties(name))) {
+    for (const value of property.getValues()) {
+      if (value instanceof ICAL.Time) keys.add(startKey(value, property, zone));
+    }
+  }
+  return keys;
+}
+
+/**
+ * Removes the extra dates (`RDATE`) that the resource excludes and the `fields` about to be written do not, as when the
+ * series starts at another time and its exclusions with it: they would be back. One with a live override stays.
+ */
+function removeCancelledExtraDates(series: ICAL.Component, parts: ResourceParts, fields: RemoteEventFields): void {
+  const excluded = new Set([
+    ...startKeys([series], "exdate", parts.zone),
+    ...startKeys(parts.cancelledOverrides, "recurrence-id", parts.zone),
+  ]);
+  const overridden = startKeys(parts.overrides, "recurrence-id", parts.zone);
+  const zone = startsZone(fields);
+  const stillExcluded = new Set(
+    (fields.exceptionDates ?? []).map((start) =>
+      zone === null || !start.includes("T") ? start : instantKey(DateTime.fromISO(start, { zone })),
+    ),
+  );
+  for (const property of series.getAllProperties("rdate")) {
+    const values = property.getValues();
+    const kept = values.filter((value) => {
+      const start: unknown = value instanceof ICAL.Period ? value.start : value;
+      if (!(start instanceof ICAL.Time)) return true;
+      const key = startKey(start, property, parts.zone);
+      return !excluded.has(key) || overridden.has(key) || stillExcluded.has(startKey(start, property, zone));
+    });
+    if (kept.length === 0) series.removeProperty(property);
+    else if (kept.length < values.length) property.setValues(kept);
+  }
+}
+
 /** `cancelledByOverride`: the exception dates that need no `EXDATE`, as a cancelled override stands for them. */
 function writeRecurrence(
   component: ICAL.Component,
   fields: RemoteEventFields,
   cancelledByOverride: ReadonlySet<string> = new Set(),
 ): void {
-  component.removeAllProperties("rrule");
   component.removeAllProperties("exdate");
   component.removeAllProperties("recurrence-id");
   const zone = startsZone(fields);
-  if (fields.recurrenceRule !== null) {
-    component.addPropertyWithValue("rrule", ICAL.Recur.fromString(fields.recurrenceRule));
-  }
+  writeRule(component, fields.recurrenceRule);
   const excluded = (fields.exceptionDates ?? []).filter((start) => !cancelledByOverride.has(start));
   if (excluded.length > 0) {
     component.addProperty(timeProperty("exdate", excluded.map(localStartValue), zone));
@@ -735,6 +806,7 @@ function writeFields(root: ICAL.Component, component: ICAL.Component, fields: Re
   // The zone of the occurrence starts follows the Event's times.
   if (timesChanged || changed(RECURRENCE_KEYS)) {
     const isSeries = parts !== null && parts.master === component;
+    if (isSeries) removeCancelledExtraDates(component, parts, fields);
     writeRecurrence(component, fields, isSeries ? settleCancelledOverrides(parts, component, fields) : undefined);
   }
   if (changed(["alertMinutes"])) writeAlert(component, fields.alertMinutes);

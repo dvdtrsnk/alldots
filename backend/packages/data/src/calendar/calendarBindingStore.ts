@@ -21,7 +21,10 @@ export interface SpaceEventBinding {
   calendarItemId: string;
   writable: boolean;
   privateDetails: boolean;
-  /** Made by an accepted merge proposal, for a copy that was another event than the space Event; it never changes. */
+  /**
+   * Made for a copy that was another event than the space Event: by an accepted merge proposal, or by the sync for the new
+   * copy of a source of truth that was one. It never changes.
+   */
   merged: boolean;
 }
 
@@ -292,6 +295,30 @@ export async function insertActiveSpaceEventBinding(
   );
   if (rows[0] === undefined) throw new Error("The member's active binding disappeared during its insert");
   return { ...bindingOf(bindingRow.parse(rows[0])), inserted: false };
+}
+
+/**
+ * Gives the member's binding `bindingId`, which another copy keeps, the role of that copy, unless it is the Event's source
+ * of truth by now or ended. Answers the binding as stored.
+ */
+export async function setFollowerRole(
+  client: PoolClient,
+  spaceId: string,
+  bindingId: string,
+  role: Exclude<BindingRole, "sourceOfTruth">,
+): Promise<SpaceEventBinding> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `UPDATE space_event_bindings SET role = $3
+      WHERE tenant_id = $1 AND id = $2 AND state = 'active' AND role <> 'sourceOfTruth'
+      RETURNING ${BINDING_COLUMNS}`,
+    [spaceId, bindingId, role],
+  );
+  const stored =
+    rows[0] === undefined
+      ? await getSpaceEventBindingById(client, spaceId, bindingId)
+      : bindingOf(bindingRow.parse(rows[0]));
+  if (stored === null) throw new Error("The binding that another copy keeps disappeared");
+  return stored;
 }
 
 /** Which of a space's active bindings end; the statements below take the conditions from constants only. */

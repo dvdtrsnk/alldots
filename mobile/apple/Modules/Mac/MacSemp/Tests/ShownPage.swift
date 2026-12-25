@@ -43,6 +43,12 @@ final class ShownPage {
         for _ in 0..<300 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// The AppKit views of `kind` in the page.
+    func views<Kind: NSView>(_ kind: Kind.Type) -> [Kind] {
+        func below(_ view: NSView) -> [Kind] { ((view as? Kind).map { [$0] } ?? []) + view.subviews.flatMap(below) }
+        return window.contentView.map(below) ?? []
+    }
+
     func close() {
         window.contentView = nil
         window.close()

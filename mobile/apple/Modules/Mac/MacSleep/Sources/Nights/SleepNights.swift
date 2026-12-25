@@ -37,7 +37,7 @@ struct SleepNights: View {
                 legend
             }
             .padding(14)
-            .sleepCard()
+            .macCard()
         }
         .observing(calendar)
     }
@@ -63,16 +63,16 @@ private extension SleepNights {
                 .padding(.leading, 6)
             Spacer()
             Button { move(by: -7) } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("sleep.nights.previous", bundle: .module))
                 .accessibilityIdentifier(MacSleepIdentifiers.nightsPrevious)
             Button { show(Self.first(for: calendar.state.today)) } label: {
                 Text("sleep.nights.thisWeek", bundle: .module)
             }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacSleepIdentifiers.nightsToday)
             Button { move(by: 7) } label: { Image(systemName: "chevron.right") }
-                .buttonStyle(.macIcon)
+                .macButton(.icon)
                 .macHelp(Text("sleep.nights.next", bundle: .module))
                 .accessibilityIdentifier(MacSleepIdentifiers.nightsNext)
         }
@@ -123,7 +123,7 @@ private extension SleepNights {
         ForEach(range.hours, id: \.self) { minutes in
             HStack(spacing: 8) {
                 Text(verbatim: SleepFormat.time(minutes + 720))
-                    .font(.system(size: 10).monospacedDigit())
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.tertiary)
                     .frame(width: Self.hours - 8, alignment: .trailing)
                 Rectangle().fill(MacColors.separator).frame(height: 1)
@@ -206,7 +206,7 @@ private struct SleepNightColumn: View {
                         .fontWeight(isToday ? .bold : .regular)
                         .foregroundStyle(isToday ? color : Color.primary)
                 }
-                .font(.system(size: 11).monospacedDigit())
+                .font(MacTypography.caption.monospacedDigit())
                 .frame(height: 28)
             }
             .frame(maxWidth: .infinity)
@@ -227,7 +227,7 @@ private struct SleepNightColumn: View {
 
     private func bar(_ night: SleepNightBar) -> some View {
         let top = CGFloat(range.place(night.start)) * height
-        return RoundedRectangle(cornerRadius: 6, style: .continuous)
+        return RoundedRectangle(cornerRadius: MacMetrics.Radius.small, style: .continuous)
             .fill((night.meetsGoal == false ? Color.orange : Theme.Colors.sleep).opacity(isHovering ? 1 : 0.85))
             .overlay(alignment: .top) {
                 if night.isChanged { SleepChangedMark().frame(width: 7, height: 7).padding(.top, 5) }

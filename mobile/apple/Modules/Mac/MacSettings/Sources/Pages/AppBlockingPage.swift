@@ -126,7 +126,7 @@ private extension AppBlockingPage {
     func figure(_ title: LocalizedStringKey, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title, bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
-            Text(verbatim: value).font(.system(size: 20, weight: .semibold))
+            Text(verbatim: value).font(.title.weight(.semibold))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)

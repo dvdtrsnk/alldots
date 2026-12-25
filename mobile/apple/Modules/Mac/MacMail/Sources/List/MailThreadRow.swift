@@ -50,14 +50,14 @@ private extension MailThreadRow {
     var header: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(verbatim: thread.sender)
-                .font(.system(size: 13, weight: thread.unread ? .bold : .medium))
+                .font(MacTypography.body.weight(thread.unread ? .bold : .medium))
                 .lineLimit(1)
             if thread.messageCount > 1 {
                 Text(verbatim: String(thread.messageCount))
-                    .font(.system(size: 10.5).monospacedDigit())
+                    .font(MacTypography.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
-                    .background(Color.secondary.opacity(0.13), in: .capsule)
+                    .background(Color.primary.opacity(MacMetrics.Fill.selected), in: .capsule)
             }
             Spacer(minLength: 0)
             Text(verbatim: MailFormatting.listTime(thread.lastMessageAt))
@@ -70,7 +70,7 @@ private extension MailThreadRow {
     var subject: some View {
         HStack(spacing: 5) {
             Text(verbatim: thread.subject)
-                .font(.system(size: 12.5, weight: thread.unread ? .semibold : .regular))
+                .font(MacTypography.body.weight(thread.unread ? .semibold : .regular))
                 .lineLimit(1)
             Spacer(minLength: 0)
             if thread.hasAttachment {
@@ -82,21 +82,53 @@ private extension MailThreadRow {
         }
     }
 
+    /// The account gives way to the names that say what the thread is about, and these to what Semp prepared where only
+    /// their first letters would be left.
     var tags: some View {
-        HStack(spacing: 4) {
-            if thread.hasSempDraft {
-                MailTag(text: mailText("mail.row.sempDraft"), symbol: "bubble.left", style: .draft)
-                    .layoutPriority(1)
+        Group {
+            if thread.hasSempDraft || person != nil || thread.fromSubproject {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
+                        draftTag
+                        aboutTags
+                        accountTags
+                    }
+                    HStack(spacing: 4) {
+                        draftTag
+                        aboutTags
+                    }
+                    HStack(spacing: 4) {
+                        draftTag
+                        HStack(spacing: 4) { aboutTags }
+                            .frame(idealWidth: 60, maxWidth: .infinity, alignment: .leading)
+                    }
+                    draftTag
+                }
+            } else {
+                HStack(spacing: 4) { accountTags }
             }
-            if let person { MailTag(text: person, style: .person) }
-            if thread.fromSubproject, let project = thread.projectName {
-                SubprojectChip(name: project, tint: Theme.Colors.appAccent)
-                    .help(mailText("mail.row.fromSubproject", project))
-            }
-            // The account gives way to the names that say what the thread is about.
-            if !thread.fromSubproject { ForEach(thread.mailboxNames, id: \.self) { MailTag(text: $0) } }
         }
         .padding(.top, 3)
+    }
+
+    @ViewBuilder var draftTag: some View {
+        if thread.hasSempDraft {
+            MailTag(text: mailText("mail.row.sempDraft"), symbol: "bubble.left", style: .draft).layoutPriority(1)
+        }
+    }
+
+    @ViewBuilder var aboutTags: some View {
+        if let person { MailTag(text: person, style: .person) }
+        if thread.fromSubproject, let project = thread.projectName {
+            SubprojectChip(name: project, tint: Theme.Colors.appAccent)
+                .help(mailText("mail.row.fromSubproject", project))
+        }
+    }
+
+    @ViewBuilder var accountTags: some View {
+        if !thread.fromSubproject {
+            ForEach(thread.mailboxNames, id: \.self) { MailTag(text: $0) }
+        }
     }
 
     /// The sender's relationship and the project (or the company) of the thread, as one tag.

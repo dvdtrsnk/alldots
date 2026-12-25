@@ -79,7 +79,7 @@ private extension MacAccountRow {
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
-        .buttonStyle(.macIcon)
+        .macButton(.icon)
         .fixedSize()
         .macHelp(Text("sidebar.new", bundle: .module))
         .accessibilityIdentifier(MacShellIdentifiers.new)

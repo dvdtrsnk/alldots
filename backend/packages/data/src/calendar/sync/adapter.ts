@@ -155,6 +155,18 @@ export interface RemoteEventRef {
   etag: string | null;
 }
 
+/** What a `RemoteEvent.href` is compared by: a server may percent-encode a path differently from one answer to the next. */
+export function remoteAddressKey(href: string): string {
+  const { origin, pathname } = new URL(href);
+  try {
+    return `${origin}${decodeURIComponent(pathname)}`;
+  } catch (error) {
+    // A stray `%` that is no escape: the path is compared as sent.
+    if (error instanceof URIError) return href;
+    throw error;
+  }
+}
+
 /** Where a written Event is at the provider now, and the UID the provider holds it under when its answer names it. */
 export interface PutRemoteEventResult extends RemoteEventRef {
   icalUid?: string | null;
@@ -212,7 +224,9 @@ export interface CalendarSyncAdapter {
   /**
    * A `null` cursor asks for a full fetch of `window`. `known` is the calendar's stored Events, those bound to a space
    * included (remote id, href, ETag): CalDAV compares its resources' ETags against them, and Microsoft sends an
-   * occurrence among them as an override, though it is a plain occurrence of its series again.
+   * occurrence among them as an override, though it is a plain occurrence of its series again. After a pass that did not
+   * store everything, or while another pass is storing, all their ETags are `null`: a CalDAV server whose
+   * resources are compared by ETags is then asked for every one it lists, unless its ctag did not change.
    */
   fetchChanges(
     calendar: RemoteCalendar,
@@ -221,8 +235,9 @@ export interface CalendarSyncAdapter {
   ): Promise<CalendarChanges>;
   /**
    * Creates the Event, or writes `fields` onto it when `ref` is set (conditional on `ref.etag` when the provider
-   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`. A new Event's
-   * answer names the UID it has at the provider, which is not always the one it was sent with.
+   * supports it). A conditional write the provider refuses throws `CalendarSyncEventConflictError`, and so does a new
+   * override of an occurrence that has a version of its own there. A new Event's answer names the UID it has at the
+   * provider, which is not always the one it was sent with.
    */
   putEvent(calendar: RemoteCalendar, event: PutRemoteEventInput, signal: AbortSignal): Promise<PutRemoteEventResult>;
   deleteEvent(calendar: RemoteCalendar, event: RemoteEventRef, signal: AbortSignal): Promise<void>;
@@ -319,7 +334,8 @@ export class CalendarSyncConsentRequiredError extends Error {
 
 /**
  * A conditional write found the Event changed or gone at the provider (HTTP 412, or an ETag other than the one the
- * sync stored). Not a sync failure: the caller fetches the provider's version and decides again.
+ * sync stored), or a new override met a version of its occurrence that is there already. Not a sync failure: the caller
+ * fetches the provider's version and decides again, or waits for the pass that brings it.
  */
 export class CalendarSyncEventConflictError extends Error {
   constructor(message = "The Event changed at the provider since it was last synced") {

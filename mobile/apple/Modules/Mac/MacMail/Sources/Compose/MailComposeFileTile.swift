@@ -20,7 +20,7 @@ struct MailComposeFileTile: View {
                     .frame(maxWidth: 180, alignment: .leading)
                     .fixedSize()
                 Text(verbatim: detail)
-                    .font(.system(size: 10.5))
+                    .font(MacTypography.caption)
                     .foregroundStyle(file.phase == .failed ? Theme.Colors.destructive : Theme.Colors.secondaryText)
                     .lineLimit(1)
             }
@@ -33,7 +33,7 @@ struct MailComposeFileTile: View {
         .padding(.leading, 6)
         .padding(.trailing, 9)
         .frame(height: 36)
-        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.medium))
+        .macCard()
         .help(detail)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacMailIdentifiers.composeFilePrefix + file.filename)

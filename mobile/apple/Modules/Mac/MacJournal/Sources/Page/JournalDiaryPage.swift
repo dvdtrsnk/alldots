@@ -22,8 +22,6 @@ struct JournalDiaryPage: View {
     @StateObject private var draft = JournalCaptureDraft()
     @Environment(\.macNavigator)
     private var navigator
-    @Environment(\.macPagePlacement)
-    private var placement
 
     // MARK: - State
     @State private var paper = JournalPaper()
@@ -33,7 +31,6 @@ struct JournalDiaryPage: View {
     /// The weeks and quarters, by their period key, that the person opened (true) or closed; the page decides about the
     /// others.
     @State private var opened: [String: Bool] = [:]
-    @State private var pageHeight: CGFloat = 0
     /// Whether the page the diary was opened on was shown, from which the person may have moved on since.
     @State private var hasShownRef = false
 
@@ -50,8 +47,8 @@ struct JournalDiaryPage: View {
     var body: some View {
         pages
             .overlay(alignment: .top) { header }
-            .background { MacPaper(scroll: paper.scroll).padding(.top, -underlap) }
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }, action: { pageHeight = $0 })
+            .macKeepsClearOfBars()
+            .background { MacPaper(scroll: paper.scroll) }
             .macPage(
                 title: JournalDates.pageTitle(of: diary.state.selection),
                 breadcrumb: [MacCrumb(String(localized: "journal.title", bundle: .module))],
@@ -122,7 +119,7 @@ private extension JournalDiaryPage {
     }
 
     var header: some View {
-        JournalHeader(paper: paper.scroll, underlap: underlap, paperHeight: pageHeight + underlap) {
+        JournalHeader(paper: paper) {
             JournalAxis(
                 link: axis,
                 rows: diary.state.axis,
@@ -142,15 +139,12 @@ private extension JournalDiaryPage {
             .macHelp(Text(verbatim: kind.previousTitle))
             .accessibilityIdentifier(MacJournalIdentifiers.previous)
         Button(action: goToday) { Text("journal.today", bundle: .module) }
-            .buttonStyle(.macQuiet)
+            .macButton(.quiet)
             .accessibilityIdentifier(MacJournalIdentifiers.today)
         Button { diary.send(.turn(steps: 1)) } label: { Image(systemName: "chevron.right") }
             .macHelp(Text(verbatim: kind.nextTitle))
             .accessibilityIdentifier(MacJournalIdentifiers.next)
     }
-
-    /// How far the paper and the glass go on up under the page header, which has no background of its own.
-    var underlap: CGFloat { placement == .embedded ? 0 : MacMetrics.pageHeaderHeight }
 
     var previewedFile: Binding<URL?> {
         Binding(get: { diary.state.attachment?.url }, set: { if $0 == nil { diary.send(.closeAttachment) } })

@@ -28,13 +28,13 @@ struct SettingsSidebar: View {
                     }
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 8)
             .padding(.bottom, 12)
         }
         .scrollBounceBehavior(.basedOnSize)
         .padding(.top, 44)
         .frame(width: Self.width)
-        .background(MacColors.sidebar)
+        .macGlass(.sidebar, in: .rect)
         .onMacKeyDown(isEnabled: takesArrows) { press in
             // A stepper or a radio button that has the keyboard takes the arrows itself.
             guard press.isPlain, !(NSApp.keyWindow?.firstResponder is NSControl) else { return false }
@@ -67,7 +67,7 @@ private extension SettingsSidebar {
                 .lineLimit(1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .frame(height: 44)
             .macRow(isSelected: selection == .profile)
         }
@@ -83,11 +83,13 @@ private extension SettingsSidebar {
         return Button { selection = place.page } label: {
             HStack(spacing: 8) {
                 AppIconTile(symbol: place.symbol, tint: place.tint, size: 20)
-                Text(verbatim: place.title).font(MacTypography.body).lineLimit(1)
+                Text(verbatim: place.title)
+                    .font(MacTypography.body.weight(isSelected ? .semibold : .regular))
+                    .lineLimit(1)
                 Spacer(minLength: 0)
                 badge(place.page)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .frame(height: MacMetrics.rowHeight)
             .macRow(isSelected: isSelected)
         }
@@ -107,7 +109,7 @@ private extension SettingsSidebar {
         }
         if count > 0 {
             Text(count, format: .number)
-                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .font(MacTypography.groupHeader.monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
                 .frame(minWidth: 17, minHeight: 17)

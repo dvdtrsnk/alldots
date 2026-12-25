@@ -70,7 +70,7 @@ struct TrashRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: entry.symbol)
-                .font(.system(size: 14))
+                .font(MacTypography.body)
                 .foregroundStyle(.secondary)
                 .frame(width: 22)
                 .accessibilityHidden(true)
@@ -81,7 +81,7 @@ struct TrashRow: View {
             Spacer(minLength: 12)
             if isHovering {
                 Button(action: restore) { Text("trash.restore", bundle: .module) }
-                    .controlSize(.small)
+                    .macButton(.chip())
                     .accessibilityIdentifier(MacSettingsIdentifiers.trashRestorePrefix + entry.id)
             } else if let daysLeft = entry.daysLeft {
                 Text(verbatim: SettingsWords.text("trash.daysLeft", daysLeft))

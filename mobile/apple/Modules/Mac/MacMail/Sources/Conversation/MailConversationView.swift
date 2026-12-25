@@ -117,6 +117,7 @@ private extension MailConversationView {
             .padding(.bottom, 40)
             .frame(maxWidth: .infinity)
         }
+        .macEdgeOnceScrolled()
     }
 
     var replyButtons: some View {
@@ -131,7 +132,7 @@ private extension MailConversationView {
         Button { store.send(.open(.reply(mode))) } label: {
             Label { Text(title, bundle: .module) } icon: { Image(systemName: symbol) }
         }
-        .buttonStyle(.mailOutline)
+        .macButton(.second())
         .accessibilityIdentifier("mail.thread.bottom.\(symbol)")
     }
 }
@@ -191,7 +192,7 @@ private struct MailConversationHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(verbatim: state.subject)
-                .font(.system(size: 20, weight: .semibold))
+                .font(MacTypography.sectionTitle)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
@@ -217,13 +218,8 @@ private struct MailConversationHeader: View {
         HStack(spacing: 5) {
             MailAvatar(name: state.senderName, address: state.senderAddress, size: 16)
             Text(verbatim: name)
-                .font(MacTypography.caption.weight(.medium))
-                .lineLimit(1)
         }
-        .padding(.leading, 2)
-        .padding(.trailing, 8)
-        .frame(height: 20)
-        .background(Color.secondary.opacity(0.12), in: .capsule)
+        .macChip()
         .help(state.senderAddress)
     }
 }

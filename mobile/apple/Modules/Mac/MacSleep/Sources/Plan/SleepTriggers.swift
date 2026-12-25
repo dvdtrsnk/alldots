@@ -44,7 +44,7 @@ private extension SleepTriggers {
         return Button { editing = trigger.map { SleepTriggerEditing(trigger: $0, isNew: true) } } label: {
             Label { Text("sleep.trigger.add", bundle: .module) } icon: { Image(systemName: "plus") }
         }
-        .buttonStyle(.macQuiet)
+        .macButton(.quiet)
         .disabled(trigger == nil)
         .help(Text("sleep.trigger.footer", bundle: .module))
         .accessibilityIdentifier(MacSleepIdentifiers.triggerAdd)
@@ -66,7 +66,7 @@ private extension SleepTriggers {
                     } label: {
                         Text("sleep.editor.add", bundle: .module)
                     }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .macPopover(item: edited { $0.isNew && $0.trigger.kind == .sleepModeOn }, width: 300) { editor($0) }
                 }
             }
@@ -102,7 +102,7 @@ private extension SleepTriggers {
                 symbol: symbol, tint: tint, title: Text(verbatim: title), subtitle: subtitle.map { Text(verbatim: $0) }
             ) {
                 Text(verbatim: trigger.code)
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(MacTypography.body.monospaced())
                     .foregroundStyle(.secondary)
             }
             .macRow()
@@ -233,13 +233,13 @@ private struct SleepTriggerEditor: View {
                     Button(role: .destructive) { delete(); close() } label: {
                         Text("sleep.trigger.delete", bundle: .module).foregroundStyle(Theme.Colors.destructive)
                     }
-                    .buttonStyle(.macQuiet)
+                    .macButton(.quiet)
                     .accessibilityIdentifier(MacSleepIdentifiers.triggerDelete)
                 }
                 Spacer()
-                Button(action: close) { Text("sleep.trigger.cancel", bundle: .module) }.buttonStyle(.macQuiet)
+                Button(action: close) { Text("sleep.trigger.cancel", bundle: .module) }.macButton(.quiet)
                 Button { save(trigger); close() } label: { Text("sleep.trigger.save", bundle: .module) }
-                    .buttonStyle(.macPrimary)
+                    .macButton(.primary)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier(MacSleepIdentifiers.triggerSave)
             }
@@ -304,6 +304,6 @@ private extension SleepTriggerEditor {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05), in: .rect(cornerRadius: MacMetrics.Radius.small))
+        .background(Color.primary.opacity(MacMetrics.Fill.hover), in: .rect(cornerRadius: MacMetrics.Radius.small))
     }
 }

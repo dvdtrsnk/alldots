@@ -77,6 +77,12 @@ const bindingRow = z.object({
 });
 
 const boundStateRow = z.object({ remote_id: z.string(), calendar: z.string(), space_event_id: z.uuid() });
+const exceptionStateRow = z.object({
+  remote_id: z.string(),
+  space_event_id: z.uuid(),
+  own: z.boolean(),
+  base_snapshot: z.looseObject({ heldBack: z.boolean().optional(), fields: z.record(z.string(), z.unknown()) }),
+});
 const pushRow = z.object({ event_item_id: z.uuid(), status: z.string() });
 
 const timelineBody = z.object({ items: z.array(z.looseObject({ kind: z.string() })) });
@@ -246,6 +252,16 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     return { seriesId: created.id, remoteId };
   }
 
+  async function exceptionRows(person: Person) {
+    const { rows } = await admin.query(
+      `SELECT remote_id, space_event_id, space_tenant_id = tenant_id AS own, base_snapshot
+         FROM bound_event_remote_state
+        WHERE tenant_id = $1 AND base_snapshot->>'seriesRemoteId' IS NOT NULL ORDER BY remote_id`,
+      [person.tenantId],
+    );
+    return z.array(exceptionStateRow).parse(rows);
+  }
+
   const readTimeline = async (from: string, to: string): Promise<TimelineEntry[]> => {
     const answer = await createCalendarTimelineRouteHandler(pool)({
       req: { url: `/api/calendar/timeline?from=${from}&to=${to}` },
@@ -300,6 +316,20 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
     async attachOwnRecurrence(world: BoundWorld, person: Person): Promise<{ seriesId: string; remoteId: string }> {
       const { seriesId, remoteId } = await ownSyncedRecurrence(person);
       return { seriesId: await attach(world, person, seriesId), remoteId };
+    },
+
+    /** The person with a second account of theirs, which has the one calendar `calendar` and passes of its own. */
+    async secondAccount(person: Person, calendar: string): Promise<Person> {
+      const fake = new FakeCalendarProvider();
+      fake.addCalendar({
+        remoteId: calendar,
+        url: `/cal/${calendar}/`,
+        name: calendar,
+        color: null,
+        readOnly: false,
+        ctag: null,
+      });
+      return { ...person, fake, accountId: await syncAccountCalendars(pool, person.tenantId, person.userId, fake) };
     },
 
     /** Makes the next pass of the person list every event again. */
@@ -451,6 +481,19 @@ export function boundEventWorlds(admin: Pool, pool: Pool) {
         .parse(rows)
         .map((row) => ({ calendar: row.calendar, remoteId: row.remote_id, spaceEventId: row.space_event_id }));
     },
+
+    /** The person's bound states of exceptions: whether each names their own tenant (`own`) and is marked as held back. */
+    async exceptionStates(person: Person) {
+      return (await exceptionRows(person)).map((row) => ({
+        remoteId: row.remote_id,
+        spaceEventId: row.space_event_id,
+        own: row.own,
+        held: row.base_snapshot.heldBack === true,
+      }));
+    },
+
+    /** The provider's versions that the person's bound states of exceptions hold. */
+    exceptionVersions: async (person: Person) => (await exceptionRows(person)).map((row) => row.base_snapshot),
 
     /** How many live personal Events of the person have this name. */
     async personalEventCount(person: Person, name: string): Promise<number> {

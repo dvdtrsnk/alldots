@@ -68,6 +68,6 @@ private struct FloatingTake: View {
                 TakeBar(take: take, style: .floating) { MacRecordingsPages.openPage(take.purpose.page) }
             }
         }
-        .frame(width: 400, height: 64)
+        .frame(width: 460, height: 64)
     }
 }

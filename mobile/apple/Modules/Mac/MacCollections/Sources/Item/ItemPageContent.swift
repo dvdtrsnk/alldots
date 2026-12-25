@@ -26,14 +26,14 @@ struct ItemPageContent: View {
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     if let photo {
-                        ItemPictureView(picture: photo) { Color.primary.opacity(0.05) }
+                        ItemPictureView(picture: photo) { Color.primary.opacity(MacMetrics.Fill.hover) }
                             .frame(height: isNarrow ? 190 : 280)
                             .clipShape(.rect(cornerRadius: MacMetrics.Radius.medium))
                             .accessibilityIdentifier(MacCollectionsIdentifiers.itemPhoto)
                     } else {
                         mark
                     }
-                    ItemTitleField(title: header.title, size: isNarrow ? 22 : 28, commit: commit)
+                    ItemTitleField(title: header.title, isNarrow: isNarrow, commit: commit)
                 }
             }
             if header.databaseKey == DatabaseKey.files { FilePanel(store: store) }

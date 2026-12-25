@@ -140,6 +140,44 @@ export async function copyItemMemberValues(
   );
 }
 
+/**
+ * For each member and personal property whose value differs between the two items: every item of `itemIds` where the
+ * member's value still reads as the one of `fromItemId` takes the one of `toItemId`. A member without a row reads the
+ * property's default. Call holding the items, so no member is writing a value of theirs, and after
+ * `copyItemMemberValues` between the two, which leaves the member a row on `toItemId` wherever the values differ.
+ * Returns each member and item where a value changed, once.
+ */
+export async function carryChangedMemberValues(
+  client: PoolClient,
+  input: { fromItemId: string; toItemId: string; itemIds: readonly string[] },
+): Promise<{ userId: string; itemId: string }[]> {
+  const { rows } = await client.query<{ user_id: string; item_id: string }>(
+    `WITH changed AS (
+       SELECT new.user_id, new.property_id, new.value, p.config->'default' AS default_value,
+              COALESCE(old.value, p.config->'default', 'null'::jsonb) AS old_value
+         FROM member_property_values new
+         JOIN properties p ON p.id = new.property_id AND p.personal
+         LEFT JOIN member_property_values old
+           ON old.user_id = new.user_id AND old.property_id = new.property_id AND old.item_id = $1
+        WHERE new.item_id = $2 AND new.value <> COALESCE(old.value, p.config->'default', 'null'::jsonb)
+     ), written AS (
+       INSERT INTO member_property_values (user_id, item_id, property_id, value)
+       SELECT c.user_id, i.id, c.property_id, c.value
+         FROM changed c
+        CROSS JOIN unnest($3::uuid[]) AS i(id)
+         LEFT JOIN member_property_values own
+           ON own.user_id = c.user_id AND own.property_id = c.property_id AND own.item_id = i.id
+        WHERE COALESCE(own.value, c.default_value, 'null'::jsonb) = c.old_value
+       ON CONFLICT (tenant_id, user_id, item_id, property_id)
+       DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+       RETURNING user_id, item_id
+     )
+     SELECT DISTINCT user_id, item_id FROM written ORDER BY item_id, user_id`,
+    [input.fromItemId, input.toItemId, [...input.itemIds]],
+  );
+  return rows.map((row) => ({ userId: row.user_id, itemId: row.item_id }));
+}
+
 /** Every row of the user in the tenant in scope; returns how many were deleted. */
 export async function deleteUserMemberValues(client: PoolClient, userId: string): Promise<number> {
   const result = await client.query("DELETE FROM member_property_values WHERE user_id = $1", [userId]);

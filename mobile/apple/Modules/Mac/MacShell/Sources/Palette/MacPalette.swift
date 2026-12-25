@@ -1,5 +1,4 @@
 import AppKit
-import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -15,6 +14,8 @@ struct MacPalette: View {
     /// Where the pointer last was: rows that scroll under a resting pointer do not take the selection.
     @State private var pointer = CGPoint.zero
     @FocusState private var isFocused: Bool
+    @Environment(\.colorSchemeContrast)
+    private var contrast
 
     // MARK: - Init
     init(window: MacWindowModel, shell: MacShellModel) {
@@ -27,11 +28,8 @@ struct MacPalette: View {
         let rows = sections.flatMap(\.rows)
         VStack(spacing: 0) {
             field
-            Rectangle().fill(MacColors.separator).frame(height: 1)
             if !typed.isEmpty { scopes }
             list(sections, rows: rows)
-            Rectangle().fill(MacColors.separator).frame(height: 1)
-            footer
         }
         .background { MacPanelKeys { key, modifiers in model.press(key, modifiers) } }
         .onChange(of: rows.count) { _, count in if model.cursor >= count { model.cursor = 0 } }
@@ -46,12 +44,25 @@ private extension MacPalette {
 
     var typed: MacPaletteQuery { model.typed }
 
+    /// Whether the answer to what is typed is still to come, also before the search has begun.
+    var isWaiting: Bool {
+        switch model.store.state.phase {
+        case .searching: true
+        case .recents: !typed.isEmpty
+        case .results, .empty, .failure: false
+        }
+    }
+
     var field: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").font(.system(size: 16)).foregroundStyle(.secondary)
+        HStack(spacing: MacPanelMetrics.rowPadding) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: MacPanelMetrics.iconSize)
+                .accessibilityHidden(true)
             TextField(text: $model.query) { Text("search.prompt", bundle: .module) }
                 .textFieldStyle(.plain)
-                .font(.system(size: 17))
+                .font(MacTypography.paletteField)
                 .focused($isFocused)
                 .macInitialFocus($isFocused)
                 .accessibilityIdentifier(MacShellIdentifiers.paletteField)
@@ -62,32 +73,34 @@ private extension MacPalette {
                     .macHelp(Text("search.clear", bundle: .module))
             }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 52)
+        .padding(.horizontal, MacPanelMetrics.margin)
+        .frame(height: MacPanelMetrics.fieldHeight)
     }
 
     var scopes: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 4) {
-                ForEach(MacPaletteModel.scopes, id: \.self) { scope in
-                    let isSelected = model.store.state.scope == scope
-                    Button { model.select(scope) } label: {
-                        Text(verbatim: scope?.title ?? String(localized: "search.scope.all", bundle: .module))
-                            .font(MacTypography.caption.weight(isSelected ? .semibold : .regular))
-                            .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                            .padding(.horizontal, 9)
-                            .frame(height: 22)
-                            .background(isSelected ? Theme.Colors.appAccent : .primary.opacity(0.06), in: .capsule)
+        let selected = model.store.state.scope
+        return ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+                HStack(spacing: 2) {
+                    ForEach(MacPaletteModel.scopes, id: \.self) { scope in
+                        Toggle(isOn: Binding(get: { selected == scope }, set: { _ in model.select(scope) })) {
+                            Text(verbatim: scope?.title ?? String(localized: "search.scope.all", bundle: .module))
+                        }
+                        .accessibilityIdentifier(MacShellIdentifiers.scopePrefix + (scope.map { "\($0)" } ?? "all"))
+                        .id(scope)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                    .accessibilityIdentifier(MacShellIdentifiers.scopePrefix + (scope.map { "\($0)" } ?? "all"))
                 }
+                .toggleStyle(.button)
+                .macButton(.quiet)
+                // The names then line up with the icons and headings of the rows: 8 beside a name are its own, and the
+                // shape reaches 4 further.
+                .padding(.horizontal, MacPanelMetrics.rowInset + 4)
             }
-            .padding(.horizontal, 14)
+            .onChange(of: selected) { _, scope in reader.scrollTo(scope) }
         }
         .scrollIndicators(.never)
-        .frame(height: 38)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, MacMetrics.Spacing.tiny)
     }
 
     func list(_ sections: [MacPaletteSection], rows: [MacPaletteRow]) -> some View {
@@ -97,6 +110,7 @@ private extension MacPalette {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(sections) { section in
                         heading(section)
+                            .padding(.top, section.id == sections.first?.id ? 0 : MacMetrics.Spacing.medium)
                         ForEach(section.rows) { row in
                             line(row, isSelected: row.id == selected)
                                 .id(row.id)
@@ -105,14 +119,14 @@ private extension MacPalette {
                     }
                     status
                 }
-                .padding(.horizontal, 8)
-                .padding(.bottom, 8)
+                .padding(.horizontal, MacPanelMetrics.rowInset)
             }
             .onChange(of: model.cursor) { _, cursor in
                 if rows.indices.contains(cursor) { reader.scrollTo(cursor == 0 ? sections.first?.id : rows[cursor].id) }
             }
         }
-        .frame(height: 400)
+        .macPanelList(maximum: 456, endRoom: 64, isWaiting: isWaiting)
+        .overlay(alignment: .bottom) { actions(isEnabled: !rows.isEmpty) }
     }
 
     func heading(_ section: MacPaletteSection) -> some View {
@@ -123,20 +137,20 @@ private extension MacPalette {
         }
         .font(MacTypography.groupHeader)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 8)
-        .padding(.top, 12)
-        .padding(.bottom, 4)
+        .padding(.horizontal, MacPanelMetrics.rowPadding)
+        .padding(.vertical, 6)
         .id(section.id)
         .accessibilityAddTraits(.isHeader)
     }
 
     func line(_ row: MacPaletteRow, isSelected: Bool) -> some View {
         Button { model.choose(row, MacDisposition.requested) } label: {
-            HStack(alignment: row.snippet == nil ? .center : .top, spacing: 10) {
-                MacPageIconView(row.icon, size: 22)
+            HStack(alignment: row.snippet == nil ? .center : .top, spacing: MacPanelMetrics.rowPadding) {
+                MacPanelIcon(icon: row.icon)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(typed.emphasised(row.title)).font(MacTypography.body).lineLimit(1).layoutPriority(1)
+                    HStack(alignment: .firstTextBaseline, spacing: MacMetrics.Spacing.small) {
+                        Text(typed.emphasised(row.title))
+                            .font(MacTypography.paletteRow).lineLimit(1).layoutPriority(1)
                         if let subtitle = row.subtitle {
                             Text(verbatim: subtitle)
                                 .font(MacTypography.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -151,14 +165,14 @@ private extension MacPalette {
                     }
                 }
                 Spacer(minLength: 0)
-                if let hint = row.hint { Text(verbatim: hint).font(MacTypography.caption).foregroundStyle(.tertiary) }
+                if let hint = row.hint { Text(verbatim: hint).font(MacTypography.caption).foregroundStyle(.secondary) }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .frame(minHeight: 34)
+            .padding(.horizontal, MacPanelMetrics.rowPadding)
+            .padding(.vertical, 7)
+            .frame(minHeight: MacMetrics.paletteRowHeight)
             .background(
                 Color.primary.opacity(isSelected ? MacMetrics.Fill.selected : 0),
-                in: .rect(cornerRadius: MacMetrics.Radius.small)
+                in: .rect(cornerRadius: MacPanelMetrics.rowRadius)
             )
             .contentShape(.rect)
         }
@@ -179,27 +193,73 @@ private extension MacPalette {
             }
         }
     }
+}
 
-    var footer: some View {
-        HStack(spacing: 14) {
-            key("↑↓", "search.hint.move")
-            key("⏎", "search.hint.open")
-            key("⌘⏎", "search.hint.newTab")
-            if !typed.isEmpty { key("⇥", "search.hint.scope") }
+// MARK: - Actions
+private extension MacPalette {
+
+    /// What the keys do, over the end of the list. Opening is also a button; the rest are hints.
+    func actions(isEnabled: Bool) -> some View {
+        HStack(spacing: MacMetrics.Spacing.medium) {
+            Group {
+                hint("↑↓", "search.hint.move")
+                if !typed.isEmpty { hint("⇥", "search.hint.scope") }
+                hint("esc", "search.hint.close")
+            }
+            .accessibilityHidden(true)
             Spacer()
-            key("esc", "search.hint.close")
+            HStack(spacing: 2) {
+                action("⏎", "search.hint.open", isMain: true)
+                Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 16)
+                action("⌘⏎", "search.hint.newTab", modifiers: .command)
+            }
+            .disabled(!isEnabled)
+            .padding(.horizontal, MacMetrics.Spacing.tiny)
+            .frame(height: 36)
+            .background(MacColors.actionBar, in: .capsule)
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.4 : 0.12))
+                    .allowsHitTesting(false)
+            }
         }
-        .padding(.horizontal, 16)
-        .frame(height: 32)
-        .accessibilityHidden(true)
+        .padding(.leading, MacPanelMetrics.margin)
+        .padding(.trailing, 10)
+        .padding(.vertical, 10)
+        // The rows go on beneath, where they cannot be seen, and must not take the clicks.
+        .contentShape(.rect)
+        .onTapGesture {}
     }
 
-    func key(_ keys: String, _ title: LocalizedStringKey) -> some View {
-        HStack(spacing: 5) {
-            Text(verbatim: keys).foregroundStyle(.secondary)
-            Text(title, bundle: .module).foregroundStyle(.tertiary)
+    func action(
+        _ key: String,
+        _ title: LocalizedStringKey,
+        modifiers: NSEvent.ModifierFlags = [],
+        isMain: Bool = false
+    ) -> some View {
+        Button { model.press(.submit, modifiers) } label: {
+            HStack(spacing: 6) {
+                Text(title, bundle: .module)
+                    .font(isMain ? MacTypography.bodyStrong : MacTypography.body)
+                    .foregroundStyle(isMain ? .primary : .secondary)
+                MacKeyCap(key).accessibilityHidden(true)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .frame(height: Self.actionHeight)
+            .macRow(radius: Self.actionHeight / 2)
         }
-        .font(MacTypography.caption)
+        .buttonStyle(.plain)
+        .focusable(false)
+    }
+
+    static var actionHeight: CGFloat { 28 }
+
+    func hint(_ key: String, _ title: LocalizedStringKey) -> some View {
+        HStack(spacing: 6) {
+            MacKeyCap(key)
+            Text(title, bundle: .module).font(MacTypography.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

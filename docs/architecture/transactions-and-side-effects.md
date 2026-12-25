@@ -83,11 +83,17 @@ concurrent writers are ordered. What may be written, and by whom, is in
   failing one rolls the transaction back, and a savepoint rollback does not withdraw one. Registration closes when
   the body returns. A flush takes its locks last, after every lock of the body. The mail thread change stamp is the
   one flush (`mail/mailThreadChanges.ts`, see `domain-mail-and-inbox.md`, Thread list changes).
-- Blob bytes are deleted after commit, best-effort, for the storage keys the committed transaction
-  returned; a failure leaves unreachable bytes but never undoes the commit. Bytes written before a transaction are
-  deleted when it fails, except when the error came from the `COMMIT` itself (`isCommitOutcomeUnknown`, `db/pool.ts`):
-  the transaction may be committed and its rows name them, so they stay, unreachable if it was not. The archive of a
-  tenant export is deleted either way.
+- Blob bytes are deleted after commit, best-effort, for the storage keys the committed transaction returned; a failure
+  leaves unreachable bytes but never undoes the commit. Bytes written before a transaction are deleted when it fails,
+  except when it is unknown whether the `COMMIT` went through: the transaction may be committed and its rows name
+  them, so they stay, unreachable if it was not. An upload (`blobs/fileUploadStore.ts`), a saved mail attachment
+  (`mail/mailAttachmentSave.ts`) and the mail sync (`mail/mailSyncPass.ts`) ask `isCommitOutcomeUnknown`
+  (`db/pool.ts`). A library cover (`library/libraryMetadataJob.ts`, `library/libraryCoverCandidateRouteHandlers.ts`)
+  and, in `alldots-transcribe`, the audio of a transcription (`transcriptionTask.ts`) and the images of an Inbox
+  attachment (`inboxAttachmentMetadata.ts`) go by whether the transaction's body had written the rows that name them:
+  a failure after that is the commit's. The speech of a Semp message (`sempSpeechHandler.ts`) is deleted only after
+  another transaction found no row that names it, and stays when that question fails too. The archive of a tenant
+  export is deleted either way.
 
 ### Guards and idempotency
 
@@ -185,8 +191,8 @@ Reference implementation: project agent guidance drift
   applied pass queues again the intents that waited for the member's account or for the pass itself. In the same
   transaction it notes that it was applied on each waiting day of a series that waited since before the pass read the
   calendars and whose series has no pending intent of its own. Two kinds of push wait for the pass itself. The push of a
-  day of a series whose write the provider refused, or whose exception a pass may still bring, counts the attempt in the
-  space and then queues the pass in the member's tenant. A push that waits for a pass to tell what
+  day of a series whose write the provider refused, or whose exception a pass may still bring or settle, counts the
+  attempt in the space and then queues the pass in the member's tenant. A push that waits for a pass to tell what
   became of its deleted remote event (`domain-calendar-tasks-and-media.md`, *Writing a bound Event through*, says which
   do) first records that in the space, then marks the state and queues the pass in the member's tenant
   (`data/calendar/sync/boundEventSync.ts`, `data/calendar/sync/boundEventPass.ts`).
@@ -272,7 +278,10 @@ A change to any of these paths must keep the order:
 - **Rollup dependency vs. source archive:** `upsertRollupDependency` takes `FOR SHARE` on the source
   `databases` row; archive/restore's `UPDATE` of that row waits, then scans dependencies in a new
   statement.
-- **Approval item patch:** database row (`FOR SHARE NOWAIT`) → item row (`NOWAIT`).
+- **Approval item patch:** database row (`FOR SHARE NOWAIT`) → item row (`NOWAIT`) → for a patch that names
+  `recurrence`, with a wait: in a space the stored occurrences of the series when it closes the current task (id order)
+  → the `task_recurrence` row → the same occurrences again. A completion takes its locks behind the item row in the same
+  order.
 - **Pages:** host row → subpage rows (id order) → host document. The page title mirror, `page.rename`,
   `page.duplicate`, `page.createSubpage`, `page.replace` and host/page trash follow it. The mirror
   job locks only children whose `parentItemId` is its host.

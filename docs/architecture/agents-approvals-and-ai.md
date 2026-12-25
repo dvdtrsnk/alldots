@@ -144,7 +144,12 @@ The project set on a mail thread never takes part in a send decision.
   request time and again at replay.
 - Projections reserve their inputs without waiting (`NOWAIT`, `tryLockRelationDefinition`); a held lock is
   `ApprovalResourceBusyError` (409 `approval_resource_busy`), which marks the transaction rollback-only and leaves an
-  approved request queued for retry. Only genuine `55P03` / false try-lock map to busy.
+  approved request queued for retry. Only genuine `55P03` / false try-lock map to busy. One projection waits: that of an
+  item patch that names `recurrence` waits for the `task_recurrence` row and, in a space when the patch also closes the
+  series' current task, before it for the stored occurrences (*Recurrence model* in
+  [domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md)). It takes them behind the item row in the
+  order of the completion itself, and each wait ends at the latest with the pool's `statement_timeout`
+  (`STATEMENT_TIMEOUT_MS` in `db/pool.ts`, 60 s): the call fails, and an approved request stays queued for retry.
 - Lock orders that must be kept:
   - relation put/set: relation-definition advisory, property/definition/database rows `FOR SHARE NOWAIT`, endpoint
     item rows (stable order), source edges `FOR UPDATE NOWAIT`, then `on` links;

@@ -143,7 +143,7 @@ private struct MiniCalendarDay: View {
                 .background(fill, in: .rect(cornerRadius: MacMetrics.Radius.small))
                 .overlay {
                     RoundedRectangle(cornerRadius: MacMetrics.Radius.small)
-                        .strokeBorder(Theme.Colors.selection, lineWidth: isCursor ? 1.5 : 0)
+                        .strokeBorder(MacColors.selection, lineWidth: isCursor ? 1.5 : 0)
                 }
                 .frame(maxWidth: .infinity)
                 .contentShape(.rect)
@@ -169,8 +169,9 @@ private struct MiniCalendarDay: View {
     }
 
     private var fill: Color {
-        if isSelected { return Theme.Colors.selection }
-        return .primary.opacity(isHovering && isEnabled ? MacMetrics.Fill.hover + 0.02 : 0)
+        if isSelected { return MacColors.selection }
+        guard isHovering, isEnabled else { return .clear }
+        return .primary.opacity(MacMetrics.Fill.hover)
     }
 }
 

@@ -67,8 +67,8 @@ private extension SleepNightPage {
                             Image(systemName: "bed.double")
                         }
                     }
-                    .buttonStyle(.macQuiet)
-                    .padding(.leading, -6)
+                    .macButton(.quiet)
+                    .padding(.leading, -8)
                     .accessibilityIdentifier(MacSleepIdentifiers.openPlans)
                 }
             }
@@ -77,7 +77,7 @@ private extension SleepNightPage {
 
     var title: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: name).font(placement == .tab ? MacTypography.pageTitle : .system(size: 21, weight: .bold))
+            Text(verbatim: name).font(placement == .tab ? MacTypography.pageTitle : MacTypography.panelTitle)
             Text(verbatim: SleepFormat.range(of: night) ?? night)
                 .font(MacTypography.body)
                 .foregroundStyle(.secondary)
@@ -118,6 +118,7 @@ private extension SleepNightPage {
                 Spacer(minLength: 0)
                 if state.night?.changed == true {
                     Button { reset() } label: { Text("sleep.night.reset", bundle: .module) }
+                        .macButton(.second())
                         .fixedSize()
                         .accessibilityIdentifier(MacSleepIdentifiers.resetNight)
                 }
@@ -125,7 +126,7 @@ private extension SleepNightPage {
             .font(MacTypography.body)
         }
         .padding(18)
-        .sleepCard()
+        .macCard()
     }
 
     /// The triggers with a switch each: off, the trigger skips this night only.

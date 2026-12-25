@@ -464,7 +464,11 @@ describe("pairing a member's copy of a space Event by its UID", () => {
         [world.space, masterId],
       ),
     ).toBe(0);
-    expect((await boundRows(world.b)).map((row) => row.remote_id)).toEqual(["weekly-b"]);
+    // The exception is held back: its state names the series, for the space has no item of the day.
+    expect((await boundRows(world.b)).map((row) => [row.remote_id, row.space_event_id])).toEqual([
+      ["weekly-b", masterId],
+      ["weekly-b-1", masterId],
+    ]);
     expect(await personalEventCount(world.b, "Weekly (moved)")).toBe(0);
   });
 });

@@ -20,6 +20,8 @@ struct AppScene: View {
     @StateObject private var composition: AppComposition
     @State private var rootNavigator = Navigator(configuration: .init())
     @State private var selectedTab: AppTab
+    /// Set by Semp's button of the tab bar and cleared at once, which moves the tab bar back to `selectedTab`.
+    @State private var sempSelected = false
     /// Where an item on a screen and the sheet of its details find each other, for the sheet to grow out of it.
     @Namespace private var itemZoom
     @Environment(\.horizontalSizeClass)
@@ -44,14 +46,19 @@ struct AppScene: View {
         let composition = composition
         let rootNavigator = $rootNavigator
         let selectedTab = $selectedTab
+        let sempSelected = $sempSelected
         let itemZoom = itemZoom
         SessionGate(viewModel: SessionViewModel(model: composition.models.makeSession())) { user in
             Self.tabs(
                 composition,
                 rootNavigator: rootNavigator.wrappedValue,
                 selectedTab: selectedTab,
+                selection: SceneTab.selection(selectedTab, sempSelected: sempSelected, chat: composition.sempChat),
                 showsSempTab: showsSempTab
             )
+                .onChange(of: sempSelected.wrappedValue) { _, selected in
+                    if selected { sempSelected.wrappedValue = false }
+                }
                 .environment(\.itemZoomNamespace, itemZoom)
                 .modifier(LiveUpdates(models: composition.models))
                 .modifier(UndoBridge(model: composition.models.makeUndo()))
@@ -116,6 +123,7 @@ private extension AppScene {
         _ composition: AppComposition,
         rootNavigator: Navigator,
         selectedTab: Binding<AppTab>,
+        selection: Binding<SceneTab>,
         showsSempTab: Bool
     ) -> some View {
         // The banner sits above the tab view rather than in a top safe-area inset of it: iOS lays the tabs' navigation
@@ -123,7 +131,7 @@ private extension AppScene {
         VStack(spacing: 0) {
             SyncStatusBanner(viewModel: SyncStatusViewModel(model: composition.models.makeSyncStatus()))
             PauseChipHost(presenter: composition.pause, composition: composition)
-            TabView(selection: SceneTab.selection(selectedTab, chat: composition.sempChat)) {
+            TabView(selection: selection) {
                 Tab(value: SceneTab.area(.overview)) {
                     Self.stack(.overview, composition) { OverviewTab.root(composition) }
                 } label: {
@@ -146,8 +154,10 @@ private extension AppScene {
                 // Semp's button, which the system draws apart from the tabs at the trailing end of an iPhone's tab
                 // bar. It opens no page: the Semp bubble docks over it (`SempDock`) and takes its touches. Where the
                 // tab bar is a sidebar or a top bar (iPad, macOS) the bubble floats and the button is not shown.
-                Tab("tab.semp", systemImage: "sparkles", value: SceneTab.semp, role: SceneTab.sempRole) {
+                Tab(value: SceneTab.semp, role: SceneTab.sempRole) {
                     Color.clear
+                } label: {
+                    Label { Text("tab.semp") } icon: { SempButtonIcon() }
                 }
                 .hidden(!showsSempTab)
                 .accessibilityIdentifier(AppIdentifiers.sempTab)
@@ -164,6 +174,7 @@ private extension AppScene {
             .navigationRoot(rootNavigator)
         }
         .sempOverlay(composition)
+        .landsLaunchDot(showsSempTab)
         .onAppear { composition.currentTab = selectedTab.wrappedValue }
         .onChange(of: selectedTab.wrappedValue, initial: true) { _, tab in composition.bannerStyle.select(tab) }
         .onChange(of: selectedTab.wrappedValue) { _, tab in composition.currentTab = tab }
@@ -173,13 +184,15 @@ private extension AppScene {
         .task { await composition.watchLostSpaces() }
         .modifier(LostSpaceNotice(presentation: composition.navigation.lostSpace))
         // Once the first tab is on screen, the other tabs read their content ahead of being opened.
-        .task {
-            // Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
-            guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
-            composition.preparedTabs.prepare(today: IsoDay.today())
-        }
+        .task { await prepareOtherTabs(composition) }
         // Signed in: a tapped notification opens.
         .onReceive(composition.notificationArrivals) { composition.openTappedNotification() }
+    }
+
+    /// Cancelled when the tabs go away, as on signing out: nothing is made ahead for a session that ended.
+    static func prepareOtherTabs(_ composition: AppComposition) async {
+        guard (try? await Task.sleep(for: .milliseconds(300))) != nil else { return }
+        composition.preparedTabs.prepare(today: IsoDay.today())
     }
 
     /// One tab's navigation stack around `root`; the stack registers itself with the scene's navigation each time its

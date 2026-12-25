@@ -57,12 +57,10 @@ struct MailLinkChip: View {
         let isFollowing = link?.type == .inherited
         return HStack(spacing: 4) {
             if let link { Image(systemName: MailLinkTexts.symbol(link)).font(.system(size: 9, weight: .semibold)) }
-            Text(verbatim: text).font(MacTypography.caption.weight(.medium)).lineLimit(1)
+            Text(verbatim: text)
         }
         .foregroundStyle(isFollowing ? Theme.Colors.appAccent : Theme.Colors.secondaryText)
-        .padding(.horizontal, 8)
-        .frame(height: 20)
-        .background((isFollowing ? Theme.Colors.appAccent : Color.secondary).opacity(0.12), in: .capsule)
+        .macChip(tint: isFollowing ? Theme.Colors.appAccent : nil)
         .contentShape(.capsule)
         .help(text)
     }

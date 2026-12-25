@@ -18,6 +18,7 @@ import {
 } from "./taskRecurrenceRule.js";
 import { withoutSpacePersonalValues } from "../personalValues/personalWriteGuard.js";
 import { firstStartOnOrAfter } from "./nextDueDate.js";
+import { lockStoredDaysBeforeAdvance } from "./taskOccurrenceFollow.js";
 import { isTaskInTree } from "./taskTree.js";
 import {
   createTaskRecurrence,
@@ -155,6 +156,19 @@ export function prepareRecurrenceCommand(value: unknown, stored: ItemRow, patch:
   return { intent, preconditions: { date: previousDate, recurrence: previousRecurrence } };
 }
 
+/**
+ * Before a command locks the series row: the locks of the advance that the same patch starts when it closes the task.
+ * The command can move the series' start back to the day the task has or is given, so the occurrences count from there.
+ */
+async function lockStoredDaysBeforeCommand(
+  client: PoolClient,
+  task: ItemRow,
+  patch: Record<string, unknown>,
+): Promise<void> {
+  const date = Object.hasOwn(patch, "date") ? patch.date : task.properties.date;
+  await lockStoredDaysBeforeAdvance(client, task, patch, isCalendarDate(date) ? date : undefined);
+}
+
 export async function applyRecurrenceCommand(
   client: PoolClient,
   task: ItemRow,
@@ -164,6 +178,7 @@ export async function applyRecurrenceCommand(
   preserveRouteWrite = false,
 ): Promise<Record<string, unknown>> {
   const seriesId = typeof task.properties.seriesId === "string" ? task.properties.seriesId : null;
+  await lockStoredDaysBeforeCommand(client, task, patch);
   const series = seriesId
     ? await getTaskRecurrenceBySeriesId(client, seriesId, true)
     : await getTaskRecurrence(client, task.id, true);
@@ -244,6 +259,7 @@ export async function applyRecurrenceCommand(
 export async function projectRecurrenceApproval(client: PoolClient, task: ItemRow, patch: Record<string, unknown>) {
   if (!Object.hasOwn(patch, "recurrence")) return null;
   const seriesId = typeof task.properties.seriesId === "string" ? task.properties.seriesId : null;
+  await lockStoredDaysBeforeCommand(client, task, patch);
   const series = seriesId ? await getTaskRecurrenceBySeriesId(client, seriesId, true) : null;
   if (!series || !series.active || series.itemId !== task.id)
     throw new ValidationError("Series changed before approval", { field: "recurrence" });

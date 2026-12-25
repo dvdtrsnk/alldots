@@ -1,6 +1,5 @@
 #if os(iOS)
 import CoreGraphics
-import DesignSystem
 import SempFeature
 import SwiftUI
 
@@ -35,35 +34,82 @@ struct SempLayer: View {
     // MARK: - Properties
     @Namespace private var zoom
     @State private var isKeyboardShown = false
+    /// The bubble's frame in global coordinates, where the chat zooms out of and back into.
+    @State private var bubbleFrame = CGRect.zero
+    /// Set from the chat's opening until its closing animation ended.
+    @State private var isChatOnScreen = false
 
     // MARK: - Body
     var body: some View {
+        // Set in the same update that presents the chat, so that the zoom finds its source drawn.
+        let chatOnScreen = presenter.isPresented || isChatOnScreen
+        // While the chat is on screen, `zoomSource` stands in for the bubble.
         let away = dock.stepsAside || dock.isGuarded || isKeyboardShown || dock.state == .hidden
+            || chatOnScreen
         SempScreenFactory.bubble(
             makeModel: { composition.models.makeSempBubble() },
             router: composition.sempRouter,
             registry: composition.dropTargets,
             dock: dock.state.dock,
-            zoom: zoom,
             isInFront: dock.isSceneActive && !presenter.isPresented,
             open: { presenter.present(.latest) },
-            reportFrame: { frame in hitRegion.bubble = frame }
+            reportFrame: { frame in
+                hitRegion.bubble = frame
+                bubbleFrame = frame
+            }
         )
         .opacity(away ? 0 : 1)
         .allowsHitTesting(!away)
         .animation(.snappy(duration: 0.2), value: away)
+        .background { zoomSource(drawn: chatOnScreen) }
         .onChange(of: away, initial: true) { _, isAway in hitRegion.bubbleShown = !isAway }
-        .onChange(of: presenter.isPresented, initial: true) { _, shown in hitRegion.chatShown = shown }
+        .onChange(of: presenter.isPresented, initial: true) { _, shown in
+            hitRegion.chatShown = shown
+            if shown { isChatOnScreen = true }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             isKeyboardShown = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             isKeyboardShown = false
         }
-        .fullScreenCoverOrSheet(isPresented: $presenter.isPresented) {
-            SempChatHost(presenter: presenter, composition: composition)
-                .navigationTransition(.zoom(sourceID: SempScreenFactory.bubbleTransitionID, in: zoom))
+        .fullScreenCover(
+            isPresented: $presenter.isPresented,
+            onDismiss: { isChatOnScreen = presenter.isPresented },
+            content: {
+                SempChatHost(presenter: presenter, composition: composition)
+                    .sempChatCard()
+                    .navigationTransition(.zoom(sourceID: Self.zoomID, in: zoom))
+            }
+        )
+    }
+}
+
+// MARK: - Subviews
+private extension SempLayer {
+
+    static let zoomID = "semp.chat"
+
+    /// The source of the chat's zoom: the bubble's face, exactly where the bubble is, drawn while the chat is on
+    /// screen. The bubble itself cannot be the source: the system zooms out of the middle of the screen when the source
+    /// is in the bubble's glass container or draws nothing, as the docked bubble does over the tab bar's button.
+    func zoomSource(drawn: Bool) -> some View {
+        GeometryReader { proxy in
+            let origin = proxy.frame(in: .global).origin
+            Image(systemName: SempScreenFactory.buttonSymbol)
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(width: bubbleFrame.width, height: bubbleFrame.height)
+                .glassEffect(.regular, in: Circle())
+                .matchedTransitionSource(id: Self.zoomID, in: zoom) { source in
+                    source.clipShape(RoundedRectangle(cornerRadius: bubbleFrame.width / 2))
+                }
+                .position(x: bubbleFrame.midX - origin.x, y: bubbleFrame.midY - origin.y)
         }
+        .opacity(drawn ? 1 : 0)
+        .animation(drawn ? nil : .easeOut(duration: 0.2), value: drawn)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 #endif

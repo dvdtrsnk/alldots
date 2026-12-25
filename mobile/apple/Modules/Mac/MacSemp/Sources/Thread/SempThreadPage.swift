@@ -56,6 +56,7 @@ struct SempThreadPage: View {
         .overlay {
             RoundedRectangle(cornerRadius: MacMetrics.Radius.medium)
                 .strokeBorder(Theme.Colors.appAccent, lineWidth: 2)
+                .fill(Theme.Colors.appAccent.opacity(0.08))
                 .padding(4)
                 .opacity(isTargeted ? 1 : 0)
                 .allowsHitTesting(false)
@@ -139,9 +140,7 @@ private extension SempThreadPage {
         }
         .macHelp(Text("semp.history.open", bundle: .module))
         .accessibilityIdentifier(MacSempIdentifiers.history)
-        .popover(isPresented: $isPickingChat, arrowEdge: .bottom) {
-            chatList.frame(width: 320, height: 460).presentationBackground(MacColors.floating)
-        }
+        .macPopover(isPresented: $isPickingChat, width: 320) { chatList.frame(height: 460) }
         Button(action: showNewChat) { Image(systemName: "square.and.pencil") }
             .macHelp(Text("semp.newChat.open", bundle: .module))
             .accessibilityIdentifier(MacSempIdentifiers.newChat)

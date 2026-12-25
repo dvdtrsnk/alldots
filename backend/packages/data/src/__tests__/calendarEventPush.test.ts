@@ -41,6 +41,7 @@ import {
 import { hiddenEvent } from "../testSupport/accountCalendarFixture.js";
 import { describeDaysOfCalDavSeries } from "../testSupport/calDavSeriesDaySuite.js";
 import { FakeCalendarProvider, remoteFields } from "../testSupport/fakeCalendarSyncAdapter.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 const USER: WriterIdentity = { writerKind: "user" };
@@ -670,38 +671,42 @@ describe("pushing local changes of synced Events", () => {
     expect(await pushState(walk)).toMatchObject({ status: "conflict" });
   });
 
-  it("keeps an Event a push stored after a full fetch was listed, and still trashes one the fetch lost", async () => {
-    const fake = provider();
-    const accountId = await syncedAccount(fake);
-    const dinner = await eventOf("dinner");
-    const swim = await createEvent(await calendarOf("family"), "Swim");
-    // Forgetting the cursor makes the next fetch a full one, listed before the push below creates the Event.
-    await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE remote_id = 'family'");
-    fake.deleteEvent("family", "dinner");
-    const base = fake.adapter();
-    const pushingAfterListing: CalendarSyncAdapter = {
-      ...base,
-      fetchChanges: async (calendar, cursor, options) => {
-        const changes = await base.fetchChanges(calendar, cursor, options);
-        if (calendar.remoteId === "family")
-          expect(await runPush(swim, fake)).toEqual({ kind: "sent", operation: "create" });
-        return changes;
-      },
-    };
-    const adapters = {
-      imap: () => pushingAfterListing,
-      gmail_api: () => pushingAfterListing,
-      graph_api: () => pushingAfterListing,
-    };
+  describe("with the stored Events inside the sync window", () => {
+    pinServerDay("2026-12-01");
 
-    const pass = await runInTenant(tenant, () =>
-      handleCalendarAccountSyncTask(runtime, { accountItemId: accountId }, { adapters }),
-    );
+    it("keeps an Event a push stored after a full fetch was listed, and still trashes one the fetch lost", async () => {
+      const fake = provider();
+      const accountId = await syncedAccount(fake);
+      const dinner = await eventOf("dinner");
+      const swim = await createEvent(await calendarOf("family"), "Swim");
+      // Forgetting the cursor makes the next fetch a full one, listed before the push below creates the Event.
+      await admin.query("UPDATE calendar_remote_state SET sync_token = NULL WHERE remote_id = 'family'");
+      fake.deleteEvent("family", "dinner");
+      const base = fake.adapter();
+      const pushingAfterListing: CalendarSyncAdapter = {
+        ...base,
+        fetchChanges: async (calendar, cursor, options) => {
+          const changes = await base.fetchChanges(calendar, cursor, options);
+          if (calendar.remoteId === "family")
+            expect(await runPush(swim, fake)).toEqual({ kind: "sent", operation: "create" });
+          return changes;
+        },
+      };
+      const adapters = {
+        imap: () => pushingAfterListing,
+        gmail_api: () => pushingAfterListing,
+        graph_api: () => pushingAfterListing,
+      };
 
-    expect(pass).toMatchObject({ kind: "applied", cancelled: [{ eventItemId: dinner }] });
-    expect(await liveEventsNamed("Swim")).toEqual([swim]);
-    expect(await liveEventsNamed("Dinner")).toEqual([]);
-    expect(await pushState(swim)).toMatchObject({ status: "sent" });
+      const pass = await runInTenant(tenant, () =>
+        handleCalendarAccountSyncTask(runtime, { accountItemId: accountId }, { adapters }),
+      );
+
+      expect(pass).toMatchObject({ kind: "applied", cancelled: [{ eventItemId: dinner }] });
+      expect(await liveEventsNamed("Swim")).toEqual([swim]);
+      expect(await liveEventsNamed("Dinner")).toEqual([]);
+      expect(await pushState(swim)).toMatchObject({ status: "sent" });
+    });
   });
 
   it("keeps the Event a pass made for a create when a change of it is in flight while the push stores", async () => {

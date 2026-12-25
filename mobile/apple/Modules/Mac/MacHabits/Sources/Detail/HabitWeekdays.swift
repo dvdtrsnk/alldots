@@ -22,7 +22,7 @@ struct HabitWeekdays: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .habitCard()
+        .macCard()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MacHabitsIdentifiers.weekdays)
     }
@@ -33,8 +33,9 @@ struct HabitWeekdays: View {
                 .font(MacTypography.caption.monospacedDigit())
                 .foregroundStyle(share == nil ? .tertiary : .primary)
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.primary.opacity(0.06))
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                RoundedRectangle(cornerRadius: MacMetrics.Radius.small, style: .continuous)
+                    .fill(Color.primary.opacity(MacMetrics.Fill.hover))
+                RoundedRectangle(cornerRadius: MacMetrics.Radius.small, style: .continuous)
                     .fill(Color.green.opacity(0.85))
                     .frame(height: Self.height * CGFloat(share ?? 0))
             }

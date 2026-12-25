@@ -15,7 +15,10 @@ struct SempChatHost: View {
     var body: some View {
         NavigationStack(path: $presenter.path) {
             page(presenter.root)
-                .navigationDestination(for: SempRoute.self) { page($0) }
+                .containerBackground(.clear, for: .navigation)
+                .navigationDestination(for: SempRoute.self) { route in
+                    page(route).containerBackground(.clear, for: .navigation)
+                }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { SempGrabber(close: presenter.dismiss) }
         .accessibilityElement(children: .contain)

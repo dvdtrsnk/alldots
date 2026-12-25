@@ -1,5 +1,6 @@
 import CoreKit
 import ImageIO
+import MacKit
 import SwiftUI
 
 /// The picture of the item `itemId`, as a view of it asks for it.
@@ -117,7 +118,7 @@ struct ItemPictureView<Placeholder: View>: View {
                 let read = await ItemPictureLoader.shared.image(of: picture, models: models)
                 // The row shows another picture by now, and its own task has the word.
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.16)) { image = read }
+                withAnimation(MacMetrics.animation) { image = read }
             }
     }
 }

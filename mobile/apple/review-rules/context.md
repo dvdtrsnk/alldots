@@ -116,6 +116,8 @@ the larger ones. Among the tests, the shared window helper
 `Projects/App/Tests/Support/SceneWindow.swift` branches on the window type. The
 decisions this platform is held to are
 `docs/adr/2026-12-21-mobile-the-mac-app-is-a-target-of-its-own-over-the-shared-core.md`,
+`docs/adr/2026-12-24-mobile-the-mac-app-draws-its-control-layer-in-liquid-glass.md`
+(`mobile/docs/mac-design.md` has its surfaces, tokens and checklist),
 `docs/adr/2026-10-24-kotlin-multiplatform-below-native-mobile-ui.md` (CoreKit's sources as the only production
 importer of the framework, the tool choices),
 `docs/adr/2026-10-24-shared-screen-viewmodel-lifecycle-and-native-hosting.md`,

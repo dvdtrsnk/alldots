@@ -15,17 +15,12 @@ struct SempToast: View {
     var body: some View {
         ZStack {
             if let toast {
-                HStack(spacing: 6) {
+                MacFloatingBar {
                     Image(systemName: toast == .cannotAdd ? "exclamationmark.circle" : "checkmark.circle.fill")
                         .foregroundStyle(toast == .cannotAdd ? Theme.Colors.sempWaiting : Theme.Colors.sempSuccess)
                     text(toast)
                 }
-                .font(MacTypography.bodyStrong)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(MacColors.floating, in: .capsule)
-                .overlay { Capsule().strokeBorder(Color.primary.opacity(0.1)) }
-                .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                .fixedSize()
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 8)))
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier(MacSempIdentifiers.toast)

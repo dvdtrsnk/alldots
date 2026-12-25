@@ -19,10 +19,8 @@ struct InboxPickRow: View {
             Group {
                 if field.type == .multi { chips } else { single }
             }
-            .popover(isPresented: isOpen, arrowEdge: .bottom) {
-                if let picker {
-                    InboxPickerList(picker: picker, send: send).frame(width: 290)
-                }
+            .macPopover(isPresented: isOpen, width: 290) {
+                if let picker { InboxPickerList(picker: picker, send: send) }
             }
         }
     }
@@ -124,7 +122,9 @@ private struct InboxChip: View {
             if choice.isNew { InboxNewTag() }
             if choice.id != nil {
                 Button(action: remove) {
-                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
                         .frame(width: 14, height: 14)
                         .contentShape(.rect)
                 }
@@ -133,11 +133,7 @@ private struct InboxChip: View {
                 .macHelp(Text("inbox.remove", bundle: .module))
             }
         }
-        .font(.system(size: 13))
-        .padding(.leading, 7)
-        .padding(.trailing, choice.id == nil ? 7 : 4)
-        .frame(height: 24)
-        .background(Color.primary.opacity(isHovering ? 0.1 : 0.065), in: .rect(cornerRadius: 5))
+        .macChip()
         .macHover($isHovering)
         .help(choice.title(in: fieldKey))
     }

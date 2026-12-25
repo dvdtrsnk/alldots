@@ -19,18 +19,11 @@ struct InboxPickerList: View {
     // MARK: - Body
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.tertiary).accessibilityHidden(true)
-                TextField(text: $search) { Text("inbox.picker.search", bundle: .module) }
-                    .textFieldStyle(.plain)
-                    .focused($isSearching)
-                    .macInitialFocus($isSearching)
-                    .accessibilityIdentifier(MacInboxIdentifiers.pickerSearch)
-            }
-            .font(MacTypography.body)
-            .padding(.horizontal, 12)
-            .frame(height: 36)
-            Divider()
+            MacSearchField(text: $search, prompt: inboxText("inbox.picker.search"))
+                .focused($isSearching)
+                .macInitialFocus($isSearching)
+                .accessibilityIdentifier(MacInboxIdentifiers.pickerSearch)
+                .padding(MacMetrics.Spacing.small)
             content
         }
         .background { InboxPopoverKeys { take($0) } }
@@ -52,6 +45,7 @@ private extension InboxPickerList {
                 Button { send(.openPicker(cardId: picker.cardId, key: picker.key)) } label: {
                     Text("inbox.picker.retry", bundle: .module)
                 }
+                .macButton(.second())
             }
             .font(MacTypography.body)
             .frame(maxWidth: .infinity)
@@ -72,9 +66,9 @@ private extension InboxPickerList {
                 LazyVStack(spacing: 1) {
                     ForEach(options, id: \.identity) { option in row(option).id(option.identity) }
                 }
-                .padding(6)
+                .padding([.horizontal, .bottom], 6)
             }
-            .frame(height: min(options.reduce(12) { $0 + ($1.hint == nil ? 29 : 41) }, 300))
+            .frame(height: min(options.reduce(6) { $0 + ($1.hint == nil ? 29 : 41) }, 300))
             .onChange(of: cursor) { _, id in if let id { proxy.scrollTo(id) } }
             .onAppear {
                 if let picked = options.first(where: \.selected) { proxy.scrollTo(picked.identity, anchor: .center) }

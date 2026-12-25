@@ -122,6 +122,23 @@ extension SceneWindow {
             return Double(average) / 255
         }
 
+        /// The place of the selected tab in the tab bar.
+        var selectedTabIndex: Int? {
+            window?.rootViewController.flatMap(Self.firstTabBarController)?.selectedIndex
+        }
+
+        /// Presses the button the tab bar draws apart from the others for its prominent tab, as VoiceOver does.
+        func pressProminentTab() throws {
+            let tabs = try XCTUnwrap(window?.rootViewController.flatMap(Self.firstTabBarController))
+            let button = Self.controls(in: tabs.tabBar)
+                .max { $0.convert($0.bounds, to: nil).midX < $1.convert($1.bounds, to: nil).midX }
+            try XCTUnwrap(button, "The tab bar must show its buttons").sendActions(for: .touchUpInside)
+        }
+
+        private static func controls(in view: UIView) -> [UIControl] {
+            (view as? UIControl).map { [$0] } ?? view.subviews.flatMap(controls)
+        }
+
         /// The navigation controller of the selected tab; SwiftUI builds a tab view and its stacks from UIKit
         /// controllers on iOS.
         private var selectedTabStack: UINavigationController? {
