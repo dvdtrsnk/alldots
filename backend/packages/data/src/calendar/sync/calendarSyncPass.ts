@@ -12,6 +12,7 @@ import type { PairableEvent } from "./boundEventPairing.js";
 import { seriesRemoteIdOf, type BoundChange } from "./boundEventSync.js";
 import { lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import type { NotifiedCalendar } from "./calendarChangeNotifications.js";
+import type { AppliedSeriesVersion } from "./seriesSplit.js";
 import {
   getCalendarSyncPassClaim,
   type BoundRemoteEvent,
@@ -127,6 +128,8 @@ export interface PreparedPass {
   heldCalendars: Set<string>;
   /** Changes of bound space Events that an Event rule refused. */
   refusedBoundChanges: number;
+  /** The versions of series the pass applied to a space as those of its source of truth. */
+  appliedSeries: AppliedSeriesVersion[];
   /** The remote events the pass may pair with a space Event instead of creating a personal Event of them. */
   pairable: PairableEvent<PassTarget>[];
   /** The account's addresses and the tenant's user; set when `pairable` is not empty. */

@@ -4,6 +4,7 @@
 // copy differs in from the source's as it was at the pairing. The record is kept in the copy's `base_snapshot`, next to
 // the provider's fields, by every version stored while the copy only follows the Event.
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { dayOfStart, type LocalStart } from "../syncedEventFields.js";
@@ -19,11 +20,13 @@ import {
   comparedFields,
   dayBaseOf,
   hasUnseenDetails,
+  isHeldBack,
   providedVersion,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
   snapshotOf,
   withDayBase,
+  withSeriesDetails,
 } from "./remoteEventPatch.js";
 
 const pairedCopySchema = z.strictObject({
@@ -295,4 +298,20 @@ export function replacedDayBase(
       kind === "cancel" && live.row.calendarItemId === calendarItemId && live.row.spaceEventId === itemId,
   );
   return replaced === undefined ? null : dayBaseOf(replaced.change.live.row);
+}
+
+/**
+ * Whether `event`, an exception of the bound `series` completed with the details of `seriesVersion`, is the version that
+ * its state `row` holds back for that series. Another address or ETag alone is no other version.
+ */
+export function isHeldVersion(
+  row: BoundRemoteEvent | undefined,
+  series: BoundRemoteEvent,
+  event: RemoteEvent,
+  seriesVersion: Record<string, unknown>,
+): boolean {
+  if (row === undefined || !isHeldBack(row) || row.spaceEventId !== series.spaceEventId) return false;
+  return restoredEvent(row).some((held) =>
+    isDeepStrictEqual(snapshotOf(withSeriesDetails(held, seriesVersion)), snapshotOf(event)),
+  );
 }

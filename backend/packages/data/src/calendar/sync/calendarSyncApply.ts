@@ -35,7 +35,7 @@ import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } f
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
-import { isToSettle, pairedCopyOf, restoredEvent } from "./boundEventCopy.js";
+import { isHeldVersion, isToSettle, pairedCopyOf, restoredEvent } from "./boundEventCopy.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -66,7 +66,6 @@ import {
   boundSincePrepared,
   boundStateKey,
   deleteSettledBoundStates,
-  isHeldVersion,
   pairRemoteEvents,
   resumeWaitingBoundPushes,
   tellLeftCancellations,
@@ -116,6 +115,7 @@ import {
   type BoundRemoteEvent,
   type StoredRemoteEvent,
 } from "./calendarSyncStore.js";
+import { tellSplitSeries } from "./seriesSplit.js";
 import { getEventPushState, listAccountWaitingEventPushes, markPersonalSeriesRead } from "./eventPushStore.js";
 
 export function trackedCalendarsSnapshot(calendars: readonly StoredAccountCalendar[]): TrackedCalendarsSnapshot {
@@ -230,7 +230,8 @@ interface BatchOutcome {
  * problem. Except in the account's initial sync, the Events added,
  * cancelled, or changed in title, time or place in a calendar that was tracked before this pass and has `notify` on are
  * notified; a change that leaves those fields as the Event already had them locally (the echo of a local edit) is not
- * news, and an Event whose invitation was notified gets no notice of its own. A pass that ends early writes none of
+ * news, and an Event whose invitation was notified gets no notice of its own. Whatever `notify` says, the member is told
+ * of a series of theirs that was split at the provider (`seriesSplit.ts`). A pass that ends early writes none of
  * these notices; an invitation's own notification commits with its batch. Once the final step committed, the pushes of
  * bound space Events that waited for
  * this pass are queued (`resumeWaitingBoundPushes`), except those whose copy has its deletion held.
@@ -494,6 +495,7 @@ async function preparePass(
     releasedSeries: new Set(),
     heldCalendars: new Set(),
     refusedBoundChanges: 0,
+    appliedSeries: [],
     pairable,
     pairing,
     memberUserId,
@@ -793,6 +795,7 @@ async function finishPass(
       (notice) => notice.kind === "cancelled" || !collected.invited.has(notice.eventItemId),
     ),
   });
+  await tellSplitSeries(client, { ids, accountItemId }, pass, collected.added);
   await recordCalendarSyncSuccess(client, accountItemId);
   await recordPassRead(client, ids, accountItemId, input.readSince);
   await resolveProblem(client, { dedupeKey: calendarProblemKey(accountItemId), resolutionKind: "recovered" });

@@ -99,6 +99,7 @@ import {
   type BoundRemoteEvent,
 } from "./calendarSyncStore.js";
 import {
+  baseFieldsOf,
   boundMergeBaseSnapshot,
   dayBaseOf,
   hasUnseenDetails,
@@ -703,22 +704,6 @@ function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: P
 }
 
 /**
- * Whether `event`, an exception of the bound `series` completed with the details of `seriesVersion`, is the version that
- * its state `row` holds back for that series. Another address or ETag alone is no other version.
- */
-export function isHeldVersion(
-  row: BoundRemoteEvent | undefined,
-  series: BoundRemoteEvent,
-  event: RemoteEvent,
-  seriesVersion: Record<string, unknown>,
-): boolean {
-  if (row === undefined || !isHeldBack(row) || row.spaceEventId !== series.spaceEventId) return false;
-  return restoredEvent(row).some((held) =>
-    isDeepStrictEqual(snapshotOf(withSeriesDetails(held, seriesVersion)), snapshotOf(event)),
-  );
-}
-
-/**
  * Exceptions are cancelled before their series. They are set back, created and changed after it, one that is set back
  * before a new one of its day. A copy that only follows the Event loses and gets its exceptions before any series is
  * cancelled: that of the member's source may make this copy the source, which then has the days the member moved.
@@ -978,6 +963,10 @@ export async function applyBoundOperation(
     if (untold !== null) return untold;
   }
   if (outcome.kind === "applied" && change.kind === "update" && isNewSeriesVersion(row, change.event)) {
+    if (outcome.follows === undefined) {
+      const before = baseFieldsOf(snapshotFields(row.baseSnapshot));
+      pass.appliedSeries.push({ calendarItemId: target.calendarItemId, before, event: change.event });
+    }
     await restartDayAttempts(pool, change.live.binding);
   }
   const passEnd = await withTransaction(pool, async (client): Promise<PassEnd | null> => {
