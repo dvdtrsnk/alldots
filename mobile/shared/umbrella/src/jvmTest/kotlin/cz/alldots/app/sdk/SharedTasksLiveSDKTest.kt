@@ -169,7 +169,8 @@ class SharedTasksLiveSDKTest {
     private val copies = mutableListOf<File>()
     private val closers = mutableListOf<() -> Unit>()
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(UnconfinedTestDispatcher())
+    // One thread, with the real clock: reads sent in one batch are collected for a real moment.
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         closers.forEach { it() }

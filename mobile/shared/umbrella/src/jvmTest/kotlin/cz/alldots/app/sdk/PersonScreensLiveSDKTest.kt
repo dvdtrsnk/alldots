@@ -93,7 +93,8 @@ class PersonScreensLiveSDKTest {
     private val server = PersonServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
 
-    @BeforeTest fun installMain() = Dispatchers.setMain(main)
+    // One thread, with the real clock: reads sent in one batch are collected for a real moment.
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         Dispatchers.resetMain()
