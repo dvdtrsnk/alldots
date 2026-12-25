@@ -402,7 +402,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
       const personalBefore = await written([owner.tenantId]);
       const [editor, viewer] = [await newSpaceMember("editor"), await newSpaceMember("viewer")];
 
-      const answer = await makeTask(threadId, { body: { name: "  Order soil ", date: "2026-12-24" } });
+      const answer = await makeTask(threadId, { body: { name: "  Order soil ", date: "2099-12-24" } });
 
       expect(answer).toEqual({ status: 201, body: { spaceId, taskId: expect.any(String) } });
       const { taskId } = answer.body;
@@ -422,7 +422,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
           }),
         );
         expect(seen.item).toMatchObject({
-          properties: { name: "Order soil", date: "2026-12-24" },
+          properties: { name: "Order soil", date: "2099-12-24" },
           createdBy: owner.userId,
         });
         expect(seen.edges?.map((edge) => edge.targetItemId)).toEqual([garden]);
@@ -555,7 +555,7 @@ describe("what the owner makes in the linked space from a mail thread", () => {
 
     it.each<[string, Record<string, unknown> | null, string]>([
       ["no body", null, "body"],
-      ["no name", { date: "2026-12-24" }, "name"],
+      ["no name", { date: "2099-12-24" }, "name"],
       ["a blank name", { name: "   " }, "name"],
       ["a name over the bound", { name: "x".repeat(501) }, "name"],
       ["a day that is no date", { name: "Order soil", date: "2026-13-01" }, "date"],

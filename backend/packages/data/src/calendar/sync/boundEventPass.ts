@@ -86,9 +86,12 @@ import {
   type BoundRemoteEvent,
 } from "./calendarSyncStore.js";
 import {
+  boundMergeBaseSnapshot,
   comparedFields,
   hasUnseenDetails,
-  mergeBaseSnapshot,
+  heldBackSnapshot,
+  isHeldBack,
+  providedVersion,
   snapshotFields,
   snapshotOf,
   withSeriesDetails,
@@ -212,10 +215,10 @@ export async function tellLeftCancellations(
  * spaces with no transaction open, then each match is written in one transaction of the member's tenant, which reads
  * the membership `FOR SHARE` and writes nothing for one that is no longer active. A paired event has a binding of the
  * member for the calendar (`attendee` when the account is an attendee of an event someone else organizes, `observer`
- * otherwise) and its remote state, and is no personal Event; an override of it is a state of the series' occurrence
- * item of the same `recurrenceId`, or a new exception when there is none. The states the event and its overrides still
- * have from a binding that ended are replaced; that of a new exception names the member's own tenant until the change
- * that creates it, so a pass that ends before it leaves the exception to the next one.
+ * otherwise) and its remote state, and is no personal Event. The states the event and its overrides still have from a
+ * binding that ended are replaced; that of an override names the member's own tenant, held back, until the change that
+ * applies it, so a pass that ends before it leaves the exception to the next one. Beside the member's own source it is
+ * not held back, and names an item at once when the source's copy or a trash that waits tells which.
  *
  * A binding has one remote master. An event whose UID the pass's deletion of a bound event frees takes over that one's
  * binding (`replaceMaster`); any other event of a binding that has a master already stays a personal Event.
@@ -267,14 +270,12 @@ export async function pairRemoteEvents(
     for (const row of outcome.stored) pass.knownBoundStates.add(boundStateKey(row));
     paired.add(candidate.event);
     for (const override of candidate.overrides) paired.add(override);
-    const withItem = new Set(
-      outcome.stored.filter((row) => row.spaceTenantId === match.spaceId).map((row) => row.remoteId),
-    );
     for (const override of overrides) {
-      if (override.fields.recurrenceId === null || withItem.has(override.remoteId)) continue;
+      const state = outcome.stored.find((row) => row.remoteId === override.remoteId);
+      if (state === undefined || state.spaceTenantId === match.spaceId) continue;
       pass.boundOperations.push({
         target: candidate.target,
-        change: { kind: "create", live: outcome.paired, event: override },
+        change: { kind: "create", live: outcome.paired, event: override, isHeld: isHeldBack(state) },
       });
     }
   }
@@ -317,10 +318,10 @@ function newState(
   };
 }
 
-/** The member's own tenant, which a pass runs in. */
-function ownTenantId(): string {
+/** The member's own tenant, in whose scope the bound states are written. */
+export function ownTenantId(): string {
   const scope = currentTenantScope();
-  if (scope?.kind !== "tenant") throw new Error("A calendar sync pass runs in the scope of a tenant");
+  if (scope?.kind !== "tenant") throw new Error("Bound states are written in the scope of a tenant");
   return scope.tenantId;
 }
 
@@ -337,7 +338,7 @@ function takenOver({ gone: _former, ...row }: BoundRemoteEvent, event: RemoteEve
       ...snapshotOf(event),
       fields,
       ...(detailsHidden === true ? { detailsHidden } : {}),
-      ...(awaitsMerge === true ? { awaitsMerge } : {}),
+      ...(awaitsMerge === true ? { awaitsMerge, provided: { fields: event.fields, etag: event.etag } } : {}),
       ...(pairedCopy === undefined ? {} : { pairedCopy }),
     },
   };
@@ -384,7 +385,8 @@ async function replaceMaster(
         const exception = withStoredDetails(override, row.baseSnapshot);
         const live = { row: takenOver(row, exception), binding };
         stored.push(live.row);
-        changes.push({ kind: "update", live, event: exception });
+        const isPairedSeries = pairedCopyOf(deleted) !== null;
+        changes.push({ kind: "update", live, event: exception, isPairedSeries });
         continue;
       }
       const { gone: _former, ...kept } = row;
@@ -466,13 +468,14 @@ async function pairOne(
       const trashed = match.trashedDays.get(dayOfStart(recurrenceId));
       const occurrenceId =
         (former?.spaceTenantId === match.spaceId ? former.spaceEventId : undefined) ??
-        match.occurrences.get(recurrenceId) ??
         // The day the member has in both calendars goes from both: the push of its trash follows the source.
         (beside !== null && trashed?.sourceBindingId === beside.source.id ? trashed.eventItemId : undefined);
       const state =
         occurrenceId === undefined
           ? newState(target.calendarItemId, override, ownTenant, match.eventId)
           : newState(target.calendarItemId, override, match.spaceId, occurrenceId);
+      // Held from the start: the copy can become the source before this pass applies it, or before the next one does.
+      if (beside === null) state.baseSnapshot = heldBackSnapshot(state.baseSnapshot);
       if (former !== undefined) {
         state.baseSnapshot = withPairedCopy(state.baseSnapshot, pairedWithException(former));
       }
@@ -530,7 +533,7 @@ function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: P
       // The deletion of the whole copy moves the source, which then compares the two.
       if (row.remoteId !== master.remoteId) after.delete(row.remoteId);
     } else {
-      // The state of an exception that has no item in the space yet names the member's own tenant.
+      // The state of an exception that no item of the space is joined to names the member's own tenant.
       const spaceTenantId = change.kind === "create" ? ownTenantId() : row.spaceTenantId;
       const { event } = change;
       after.set(event.remoteId, newState(row.calendarItemId, event, spaceTenantId, row.spaceEventId));
@@ -543,12 +546,38 @@ function copyAfterPass({ master, exceptions }: EventCopy, { boundOperations }: P
   };
 }
 
-/** A bound remote event whose binding ended comes back from its stored snapshot when the provider sent nothing newer. */
+/**
+ * The version a state holds, without what the sync marked it with: a bound remote event whose binding ended comes back
+ * from it, and an exception that is held back is offered again, when the provider sent nothing newer. One that waits
+ * for its merge comes back as the provider sent it, not with the fields it is to be merged against.
+ */
 export function restoredEvent(row: BoundRemoteEvent): RemoteEvent[] {
+  return storedEvent(row).map((event) => ({ ...event, ...providedVersion(row) }));
+}
+
+/** `restoredEvent` with the fields the state stores, which are the merge base of one that waits for its merge. */
+function storedEvent(row: BoundRemoteEvent): RemoteEvent[] {
   if (isLeftBehind(row)) return [];
-  const { awaitsMerge: _mark, ...stored } = withoutPairedCopy(row.baseSnapshot);
+  const { awaitsMerge: _merge, heldBack: _held, provided: _sent, ...stored } = withoutPairedCopy(row.baseSnapshot);
   const snapshot = baseSnapshotSchema.safeParse(stored);
-  return snapshot.success ? [{ ...snapshot.data, remoteId: row.remoteId, href: row.href, etag: row.etag }] : [];
+  const { remoteId, href, etag } = row;
+  return snapshot.success ? [{ ...snapshot.data, remoteId, href, etag }] : [];
+}
+
+/**
+ * Whether `event`, an exception of the bound `series` completed with the details of `seriesVersion`, is the version that
+ * its state `row` holds back for that series. Another address or ETag alone is no other version.
+ */
+export function isHeldVersion(
+  row: BoundRemoteEvent | undefined,
+  series: BoundRemoteEvent,
+  event: RemoteEvent,
+  seriesVersion: Record<string, unknown>,
+): boolean {
+  if (row === undefined || !isHeldBack(row) || row.spaceEventId !== series.spaceEventId) return false;
+  return restoredEvent(row).some((held) =>
+    isDeepStrictEqual(snapshotOf(withSeriesDetails(held, seriesVersion)), snapshotOf(event)),
+  );
 }
 
 /**
@@ -761,15 +790,21 @@ export async function deleteReplacedCopy(
   await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, remoteId);
 }
 
-/** Stores a version whose details nobody has seen as `complete` makes it; one stored since stays as it is. */
+/**
+ * Stores a version whose details nobody has seen as `complete` makes it; one stored since stays as it is. Of one that
+ * waits for its merge both the merge base and the version the provider sent are completed, each with its own fields.
+ */
 async function completeState(
   client: PoolClient,
   state: BoundRemoteEvent,
   complete: (event: RemoteEvent) => RemoteEvent,
 ): Promise<void> {
   if (!hasUnseenDetails(state)) return;
-  for (const event of restoredEvent(state)) {
-    await completeBoundEventSnapshot(client, state, snapshotOf(complete(event)));
+  const sent = providedVersion(state);
+  for (const event of storedEvent(state)) {
+    const completed = snapshotOf(complete(event));
+    const provided = sent && { ...sent, fields: complete({ ...event, fields: sent.fields }).fields };
+    await completeBoundEventSnapshot(client, state, provided === null ? completed : { ...completed, provided });
   }
 }
 
@@ -805,7 +840,10 @@ async function endGoneMark(
  * pass was prepared, a deletion deletes the state, a series' with its exceptions', and any other change releases the
  * whole series to the personal sync. A change that met a member's own waiting one stores nothing: the push of that one
  * merges both. Neither does one whose state a push stored anew since the pass was prepared, which may be the newer
- * version. In both cases the calendar's cursor stays and the next pass meets what the provider holds then.
+ * version. In both cases the calendar's cursor stays and the next pass meets what the provider holds then. The cursor
+ * also stays when the copy followed the Event in the space transaction and is the source by the second one. A new
+ * exception is stored for the next pass then, marked as held back unless it is a second copy's, since a provider that
+ * compares versions does not list it again; any other change stores nothing.
  */
 export async function applyBoundOperation(
   pool: Pool,
@@ -849,10 +887,9 @@ export async function applyBoundOperation(
     await lockItemForShare(client, input.ids.calendarsDatabaseId, target.calendarItemId);
     const { calendarItemId } = target;
     const follows = outcome.kind === "applied" ? outcome.follows : undefined;
-    if (follows !== undefined && !sameSnapshot && (await becameSource(client, change.live.binding))) {
-      pass.heldCalendars.add(calendarItemId);
-      return null;
-    }
+    const isLate = follows !== undefined && !sameSnapshot && (await becameSource(client, change.live.binding));
+    if (isLate) pass.heldCalendars.add(calendarItemId);
+    if (isLate && change.kind !== "create") return null;
     if (change.kind === "cancel") {
       const { accountItemId, ids } = input;
       const calendar = { ids, calendarItemId, accountItemId, spaceId: change.live.binding.spaceId };
@@ -871,11 +908,38 @@ export async function applyBoundOperation(
         pass.heldCalendars.add(calendarItemId);
         return null;
       }
+    }
+    const isHeld = outcome.heldBack === true;
+    if (change.kind === "update" && !isHeld) {
       const baseSnapshot =
         follows === undefined ? snapshotOf(event) : await followingSnapshot(client, row, event, follows === "brought");
       const stored = await updateBoundEventRemoteState(client, { ...answer, baseSnapshot });
       if (stored === 0) applyAsPersonal(pass, target, event);
-    } else if (outcome.spaceEventId !== null) {
+    } else if (outcome.spaceEventId === null || isLate) {
+      if (
+        change.kind === "update" &&
+        (await deleteBoundEventRemoteStates(client, calendarItemId, [row.remoteId])) === 0
+      ) {
+        applyAsPersonal(pass, target, event);
+        return null;
+      }
+      const snapshot =
+        follows === undefined || isLate
+          ? snapshotOf(event)
+          : change.kind === "update"
+            ? await followingSnapshot(client, row, event, false)
+            : await followingExceptionSnapshot(client, change.live, event, false);
+      // The move that made a second copy the source did not carry the day, so the next pass applies it as the source's.
+      const isMarked = isLate ? outcome.isSecondCopy !== true : isHeld;
+      const state = {
+        ...answer,
+        baseSnapshot: isMarked ? heldBackSnapshot(snapshot) : snapshot,
+        spaceTenantId: ownTenantId(),
+        spaceEventId: change.live.binding.masterEventId,
+      };
+      await insertBoundEventRemoteState(client, state);
+      pass.knownBoundStates.add(boundStateKey(state));
+    } else {
       const snapshot =
         follows === undefined
           ? snapshotOf(event)
@@ -884,7 +948,7 @@ export async function applyBoundOperation(
         ...answer,
         ...(mergeBase === undefined
           ? { baseSnapshot: snapshot }
-          : { etag: null, baseSnapshot: mergeBaseSnapshot(event, mergeBase) }),
+          : { etag: null, baseSnapshot: boundMergeBaseSnapshot(event, mergeBase) }),
         spaceTenantId: change.live.binding.spaceId,
         spaceEventId: outcome.spaceEventId,
       };
@@ -893,9 +957,6 @@ export async function applyBoundOperation(
       if (former !== null) await deleteBoundEventRemoteStates(client, calendarItemId, [former.remoteId]);
       await insertBoundEventRemoteState(client, state);
       pass.knownBoundStates.add(boundStateKey(state));
-    } else {
-      // The space holds no item for it, and it is no personal Event: what an earlier binding left of it goes.
-      await deleteBoundEventRemoteStates(client, calendarItemId, [event.remoteId]);
     }
     return null;
   });
