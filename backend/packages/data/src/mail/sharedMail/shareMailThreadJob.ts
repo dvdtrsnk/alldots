@@ -280,7 +280,7 @@ async function readContent(run: Run, source: SourceMessage, copies: KeptBytes[])
     const target = requireMailContentStorage(run.providers, "filesStorage");
     const key = await run.space(() => reserveKeptKey(run.pool, metadata.filename));
     try {
-      const stream = await providerPhase(locator, () => part.openStream());
+      const stream = await providerPhase(locator, async () => part.openStream());
       const written = await storeProviderBytes(target, key, stream);
       const bytes = { ...written, text: await extractKeptText(target, key, metadata.contentType) };
       copies.push(bytes);
