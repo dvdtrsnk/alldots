@@ -23,7 +23,7 @@ RLS in [tenancy-and-security.md](tenancy-and-security.md). Paths are relative to
 - A caller that already holds a transaction calls the `*WithClient` function with its client; the
   `ChokePoint` facade methods open their own `withTransaction`.
 - One operation writes these tables without the choke point: the move of a project between its owner's personal tenant
-  and the project's space (`data/projectTransfer/`). It is no mutation of an item. Rows leave one tenant with
+  and the project's space (`data/projectTransfer/`). The move of an item is no mutation of it. Rows leave one tenant with
   `DELETE ... RETURNING` and are inserted in the other with their ids, versions, times and attribution, so no create,
   update or delete runs, and no hook, heartbeat, history or notification with it. Devices are told with one `reset` per
   tenant instead of one message per row.

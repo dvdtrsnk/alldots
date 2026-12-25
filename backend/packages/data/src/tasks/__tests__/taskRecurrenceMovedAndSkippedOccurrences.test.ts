@@ -194,7 +194,7 @@ describe("moved, skipped and closed-ahead occurrences of a task series", () => {
     await put(id, { preset: "weekly" });
     await skip(id);
     await runInTenant(tenant, () =>
-      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, identity }),
+      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, req: {}, identity }),
     );
     const skipped = async () => (await admin.query("SELECT skipped_dates::text[] AS dates FROM task_recurrence")).rows;
     expect(await skipped()).toEqual([{ dates: ["2026-12-05"] }]);

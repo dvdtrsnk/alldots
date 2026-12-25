@@ -144,14 +144,14 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   another tenant and have no key. A read gives the link only while the user actively owns the space, and reads nothing of
   the space.
 - `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
-  tables of a personal tenant that hold what a project left behind when it moved into its space
-  (`space_tenant_id`). A pointer (`personal_space_links`) is an edge between an item of the owner's and one of the space:
-  the names of its relation (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and
-  metadata. A copy row names the person or company that stayed and its copy in the space with the values the copy was made
-  with (`base`), or the inline database that moved and the hidden database its trashed rows stay in. A parked row is a row, or a part of one, that the space has no
-  place for (`table_name`, `parked_row`), kept for the way back. A create key names the item it made and the space the
-  item is in now. An id of the space has no key, because it is a row of another tenant. Only `projectTransfer/` writes
-  them, each through its own store.
+  tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
+  (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
+  (`database_key`, `relation_key`), both ends as tenant and item, and the edge's id and metadata. The other three name
+  the space (`space_tenant_id`). A copy row names the person or company that stayed and its copy in the space with the
+  values the copy was made with (`base`), or the inline database that moved and the hidden database its trashed rows
+  stay in. A parked row is a row, or a part of one, that the space has no place for (`table_name`, `parked_row`), kept
+  for the way back. A create key names the item it made and the space the item is in now. An id of the space has no
+  key, because it is a row of another tenant. Only `projectTransfer/` writes them, each through its own store.
 - An operation that writes in two tenants, as the attach of an Event, the hand-off of a task and the confirmation of an
   Inbox card into a space do, uses transactions in the person's personal tenant and in the space, each in its own scope,
   never one transaction over both. There is one exception: the move of a project between its owner's personal tenant and
