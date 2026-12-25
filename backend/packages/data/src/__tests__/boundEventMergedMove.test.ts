@@ -1,7 +1,7 @@
 import "../domainWriteHooks.js";
 import type { Pool } from "pg";
-import { runAsSystem, runInTenant } from "@alldots/shared";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runAsSystem, runDetachedAsSystem, runInTenant } from "@alldots/shared";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { getSourceOfTruthBinding, setFollowerRole } from "../calendar/calendarBindingStore.js";
 import { CalendarSyncReauthorizationRequiredError } from "../calendar/sync/adapter.js";
 import { withTransaction } from "../db/pool.js";
@@ -21,6 +21,26 @@ import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSuppor
 // A member merged a copy with another UID into a space Event, the copy became the Event's source of truth, and the member
 // moves it to another of their calendars: the Event follows it there, as it follows a copy with the Event's own UID
 // (`boundEventCalendarMove.test.ts`). A deletion with no new copy that can be the source cancels the Event.
+
+const LOOKUP = vi.hoisted(() => ({ toCome: 0, after: () => Promise.resolve() }));
+
+vi.mock("../calendar/sync/boundEventPairing.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../calendar/sync/boundEventPairing.js")>();
+  return {
+    ...original,
+    findSpaceEventsByUid: async (...args: Parameters<typeof original.findSpaceEventsByUid>) => {
+      const found = await original.findSpaceEventsByUid(...args);
+      LOOKUP.toCome -= 1;
+      if (LOOKUP.toCome === 0) await LOOKUP.after();
+      return found;
+    },
+  };
+});
+
+/** Runs `step` once, when the `count`th lookup of Events by UID from here on has its answer. */
+function afterLookup(count: number, step: () => Promise<void>): void {
+  Object.assign(LOOKUP, { toCome: count, after: step });
+}
 
 pinServerDay("2026-12-01");
 
@@ -361,6 +381,38 @@ describe("the new copy of a merged source", () => {
     },
   );
 
+  it("brings what changed with the move when the deleted copy, in another account, becomes the source after the lookup", async () => {
+    const { world, eventId } = await mergedSource({ ...LUNCHES, copy: [lunch("copy", OWN_UID, { place: "Cafe" })] });
+    const { a, owner } = world;
+    const second = await worlds.secondAccount(a, "side");
+    second.fake.putEvent("side", lunch("same", UID));
+    await worlds.pass(second);
+
+    a.fake.deleteEvent("other", "copy");
+    second.fake.deleteEvent("side", "same");
+    second.fake.putEvent("side", lunch("moved", OWN_UID, { place: "Cafe", timeFrom: "11:00" }));
+    const sources: string[][] = [];
+    afterLookup(1, async () => {
+      await worlds.pass(a);
+      sources.push(await activeBindings(world, eventId));
+    });
+    await worlds.pass(second);
+
+    const bindings = ["owner work observer private", "a side sourceOfTruth private"];
+    expect(sources).toEqual([bindings]);
+    expect(await activeBindings(world, eventId)).toEqual(bindings);
+    expect(await isCancelled(eventId)).toBe(false);
+    const inTheSpace = { place: "Room A", timeFrom: "11:00", description: null, url: null };
+    expect(await inSpace(eventId)).toEqual(inTheSpace);
+    await worlds.pass(second);
+    expect(await inSpace(eventId)).toEqual(inTheSpace);
+    expect(await worlds.personalEventCount(a, "Lunch")).toBe(0);
+
+    await worlds.edit(world, owner, eventId, { place: "Roof" });
+    await worlds.push(world, second, eventId);
+    expect(contentOf({ ...second.fake.event("side", "moved").fields })).toEqual({ ...inTheSpace, place: "Roof" });
+  });
+
   it("has the role of an attendee in the place of an own copy when it is an invitation of someone else", async () => {
     const { world, eventId } = await mergedSource();
     const { a } = world;
@@ -538,6 +590,162 @@ describe("a series", () => {
     ]);
     await expectSourceIn(world, seriesId, "spare");
     expect(await shown(world)).toEqual(["2026-12-02 09:00", `${CHANGED} 16:00`, `${LATER} 09:00`]);
+  });
+
+  describe("whose deleted copy in another account becomes the source after the lookup", () => {
+    const [ONLY_SAME, ONLY_COPY, SET_BACK, LAST] = ["2026-12-30", "2027-01-06", "2027-01-13", "2027-01-20"] as const;
+    const others = { icalUid: UID };
+    const day = (series: string, on: string, fields: Fields = {}) =>
+      exceptionOf(series, on, fields, { icalUid: `${on}-${OWN_UID}` });
+    const daysOf = async (world: BoundWorld) =>
+      (await worlds.timeline(world, world.owner, "2026-12-02", LAST)).map(
+        (entry) => `${entry.date} ${entry.timeFrom ?? "-"}`,
+      );
+    /** The copy that `a` merged has not the exception of `ONLY_SAME`, and the one in the second account only that and `CHANGED`. */
+    async function start() {
+      const { world, eventId: seriesId } = await mergedSource({
+        shared: [
+          ...SERIES.shared,
+          ...[ONLY_SAME, ONLY_COPY, SET_BACK].map((on) => exceptionOf("weekly", on, {}, others)),
+        ],
+        copy: [
+          weekly("copy", LEFT_OUT, own),
+          day("copy", CHANGED, { place: "Cafe" }),
+          day("copy", ONLY_COPY, { place: "Cafe" }),
+          day("copy", SET_BACK),
+        ],
+      });
+      const second = await worlds.secondAccount(world.a, "side");
+      second.fake.putEvent("side", weekly("same", LEFT_OUT, others));
+      for (const on of [CHANGED, ONLY_SAME]) second.fake.putEvent("side", exceptionOf("same", on, {}, others));
+      await worlds.pass(second);
+      return { world, seriesId, second };
+    }
+    async function itemOf(seriesId: string, on: string): Promise<string> {
+      const item = (await worlds.occurrencesOf(seriesId)).find(({ properties }) => properties.date === on);
+      if (item === undefined) throw new Error("The space has no item of the day");
+      return item.id;
+    }
+    async function moveBetween(
+      { a }: BoundWorld,
+      second: Person,
+      moved: readonly Remote[],
+      meanwhile?: () => Promise<unknown>,
+    ): Promise<void> {
+      clear(a, "other");
+      for (const { remoteId } of second.fake.events("side")) second.fake.deleteEvent("side", remoteId);
+      for (const event of moved) second.fake.putEvent("side", event);
+      // The fetch looks the series up too, for the days of the deleted one.
+      afterLookup(2, async () => {
+        await worlds.pass(a);
+        if (meanwhile !== undefined) await runDetachedAsSystem("test", meanwhile);
+      });
+      await worlds.pass(second);
+      expect(LOOKUP.toCome).toBeLessThanOrEqual(0);
+    }
+
+    it.each([
+      { record: "as it was paired", changed: false },
+      { record: "older than the source's last change", changed: true },
+    ])("brings the changes of the series and its days, and keeps the other days, $record", async ({ changed }) => {
+      const { world, seriesId, second } = await start();
+      const { a } = world;
+      if (changed) {
+        a.fake.putEvent("other", weekly("copy", { ...LEFT_OUT, place: "Roof" }, own));
+        await worlds.pass(a);
+        expect((await inSpace(seriesId)).place).toBe("Roof");
+      }
+      await moveBetween(world, second, [
+        weekly("moved", { ...LEFT_OUT, place: "Attic" }, own),
+        day("moved", CHANGED, { place: "Cafe", timeFrom: "16:00", timeTo: "17:00" }),
+        day("moved", ONLY_COPY, { place: "Cafe" }),
+        // First changed with the move: `a`'s copy had no exception of it.
+        day("moved", ONLY_SAME, { timeFrom: "18:00", timeTo: "18:30" }),
+      ]);
+
+      for (const again of [false, true]) {
+        if (again) await worlds.pass(second);
+        expect(await isCancelled(seriesId)).toBe(false);
+        expect(await activeBindings(world, seriesId)).toContain("a side sourceOfTruth private");
+        expect((await inSpace(seriesId)).place).toBe("Attic");
+        expect(await daysOf(world)).toEqual([
+          "2026-12-02 09:00",
+          `${CHANGED} 16:00`,
+          `${LATER} 09:00`,
+          `${ONLY_SAME} 18:00`,
+          `${ONLY_COPY} 10:00`,
+          `${SET_BACK} 09:00`,
+          `${LAST} 09:00`,
+        ]);
+        const places = new Map(
+          (await worlds.occurrencesOf(seriesId)).map(({ properties }) => [properties.date, properties.place ?? null]),
+        );
+        // The merged copy's own place of a day is no change.
+        expect(places.get(CHANGED)).not.toBe("Cafe");
+        if (changed) expect(places.get(ONLY_COPY)).not.toBe("Cafe");
+      }
+      expect(await worlds.personalEventCount(a, "Weekly")).toBe(0);
+    });
+
+    it("sets a day back that the new copy, whose details the provider hides, lacks, and keeps one it never had", async () => {
+      const { world, seriesId, second } = await start();
+      const hidden = weekly("moved", { ...LEFT_OUT, recurrenceRule: null }, { ...own, detailsHidden: true });
+      await moveBetween(world, second, [hidden, day("moved", ONLY_COPY)]);
+      const days = [`${CHANGED} 09:00`, `${LATER} 09:00`, `${ONLY_SAME} 10:00`, `${ONLY_COPY} 10:00`];
+      expect(await daysOf(world)).toEqual(["2026-12-02 09:00", ...days, `${SET_BACK} 09:00`, `${LAST} 09:00`]);
+      expect(await isCancelled(seriesId)).toBe(false);
+    });
+
+    it("takes the day off the new copy when that one lacks an exception of a day whose trash waits", async () => {
+      const { world, seriesId, second } = await start();
+      const item = await itemOf(seriesId, ONLY_COPY);
+      await worlds.trash(world, world.owner, item);
+      await moveBetween(world, second, [weekly("moved", LEFT_OUT, own)]);
+      await worlds.push(world, second, item);
+      const { exceptionDates } = second.fake.event("side", "moved").fields;
+      expect(exceptionDates?.map((start) => start.slice(0, 10))).toEqual([EXCLUDED, ONLY_COPY]);
+      expect(await isCancelled(seriesId)).toBe(false);
+    });
+
+    it("merges a new exception of a trashed day that is restored after the lookup", async () => {
+      const { world, seriesId, second } = await start();
+      const { a, owner } = world;
+      a.fake.deleteEvent("other", `copy-${ONLY_COPY}`);
+      await worlds.pass(a);
+      await worlds.openOccurrence(world, owner, seriesId, ONLY_COPY);
+      const item = await itemOf(seriesId, ONLY_COPY);
+      await worlds.edit(world, owner, item, { place: "Roof" });
+      await worlds.trash(world, owner, item);
+      const changed = day("moved", ONLY_COPY, { timeFrom: "16:00", timeTo: "17:00" });
+      await moveBetween(world, second, [weekly("moved", LEFT_OUT, own), changed], () =>
+        worlds.restore(world, owner, item),
+      );
+      await worlds.push(world, second, item);
+      await worlds.pass(second);
+      expect(await inSpace(item)).toMatchObject({ place: "Roof", timeFrom: "16:00" });
+      expect(second.fake.event("side", `moved-${ONLY_COPY}`).fields).toMatchObject({
+        place: "Roof",
+        timeFrom: "16:00",
+      });
+    });
+
+    it("lets a day whose trash waits for its push go from the new copy too", async () => {
+      const { world, seriesId, second } = await start();
+      const item = await itemOf(seriesId, ONLY_COPY);
+      await worlds.trash(world, world.owner, item);
+      await moveBetween(world, second, [
+        weekly("moved", LEFT_OUT, own),
+        day("moved", CHANGED, { place: "Cafe" }),
+        day("moved", ONLY_COPY, { place: "Cafe", timeFrom: "16:00", timeTo: "17:00" }),
+        day("moved", SET_BACK),
+      ]);
+      const left = ["2026-12-02", CHANGED, LATER, ONLY_SAME, SET_BACK, LAST];
+      expect((await daysOf(world)).map((entry) => entry.slice(0, 10))).toEqual(left);
+      await worlds.push(world, second, item);
+      expect(second.fake.events("side").map(({ remoteId }) => remoteId)).not.toContain(`moved-${ONLY_COPY}`);
+      await worlds.pass(second);
+      expect((await daysOf(world)).map((entry) => entry.slice(0, 10))).toEqual(left);
+    });
   });
 
   it("takes the place of a series with the Event's UID, and brings what the source's copy had not", async () => {

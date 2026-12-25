@@ -646,7 +646,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `sourceOfTruth` binding is the member's wins, then one of which the member has another active binding, `observer` or
   `attendee`, through any calendar, then any other; the memberships' order decides within each group
   (`findSpaceEventsByUid`). So a copy the member moves to another of their calendars follows the Event it followed
-  before. An Event whose active `sourceOfTruth` is a copy of the member's with another UID than the Event's is found by
+  before, unless its UID also stands for an Event the member is the source of, which comes first. An Event whose active `sourceOfTruth` is a copy of the member's with another UID than the Event's is found by
   the UID that copy has in its stored snapshot too, whichever calendar or account of the member it is in, and comes
   after the Events with that UID the member is the source of and before those they only follow. The binding such a match
   makes is `merged`, and the copy writes nothing to the space before it is the source. No Event is found by the UID of a
@@ -685,10 +685,13 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   `leftBehind`, until a pass or a push has applied the deletion: every fetch step adds the marked ones to its
   deletions, as a provider need not tell a deletion again. A new copy of a source with another UID than the Event's that
   takes the place of a deleted copy with yet another, such as the Event's, keeps that one's binding, `merged` or not,
-  with the role a new one would have (a binding that became the `sourceOfTruth` meanwhile stays it), and is paired in
-  every other way as in a new one, since what it differs in from the deleted copy is no change of it. The lookup runs
-  once, before the batches, so it misses an Event that is attached, or a space the member joins, during the pass; the
-  job `calendarMergeProposals` looks the UIDs of the Events a batch created up again (*Merge proposals*).
+  with the role a new one would have, and is paired in every other way as in a new one, since what it differs in from the
+  deleted copy is no change of it. When a pass of another account made that binding the `sourceOfTruth` after the lookup,
+  it stays it, and the new copy counts as a new version of the former source's copy as the lookup read it: the same
+  pass applies what it differs in from that one, also on the days that one had an exception of, one of the window that
+  the new copy lacks included, and its other exceptions are new ones of the source, held back on a day whose trash waits
+  (`sinceSourceCopy`). The lookup runs once, before the batches, so it misses an Event that is attached, or a space the
+  member joins, during the pass; the job `calendarMergeProposals` looks the UIDs of the Events a batch created up again (*Merge proposals*).
 - **Pairing a copy that existed before** (`calendar/sync/spaceEventPairingJob.ts`). The sync sees only remote events that
   changed, so a member's personal Event of the same provider event, which existed before the Event was attached or
   before the member joined, is paired by the tenant task `calendarSpaceEventPairing` (affinity `api`), a job of the

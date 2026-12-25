@@ -18,7 +18,9 @@ import { getSourceOfTruthBinding, listOwnBindingsOfEvents } from "../calendarBin
 import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { EVENT_CANCELLED_PROPERTY_KEY } from "../syncedEventKeys.js";
 import type { RemoteEvent } from "./adapter.js";
+import { copyIn, type EventCopy } from "./boundEventCopy.js";
 import { listWaitingDayTrashes, type WaitingDayTrash } from "./boundEventPushStore.js";
+import { seriesRemoteIdOf } from "./boundEventSync.js";
 import { listBoundEventRemoteStatesByIcalUids, type BoundRemoteEvent } from "./calendarSyncStore.js";
 
 /** A UID to look up, with the starts its remote series overrides. */
@@ -31,9 +33,12 @@ export interface SpaceEventMatch {
   spaceId: string;
   /** The space Event the UID stands for: a series master or a single Event. */
   eventId: string;
-  /** The UID is not the Event's own but that of the user's copy that is its source of truth. */
-  merged: boolean;
-  /** The trashed days of the series whose trash waits for its push; none are read without a requested start. */
+  /** The user's copy that is the Event's source of truth, when the UID is that one's and not the Event's; else `null`. */
+  sourceCopy: EventCopy | null;
+  /**
+   * The trashed days of the series whose trash waits for its push; none are read without a requested start or an exception
+   * of `sourceCopy`.
+   */
   trashedDays: ReadonlyMap<string, WaitingDayTrash>;
 }
 
@@ -94,24 +99,25 @@ interface RankedMatch {
 
 /**
  * The live, not cancelled Events of the space in scope that have another UID than their source of truth, by the UID of
- * that one: the user's copy among `copies`.
+ * that one, with it: the user's copy among `copies`.
  */
 async function listEventsByUidOfSource(
   client: PoolClient,
   eventsDatabaseId: string,
   { spaceId, userId }: { spaceId: string; userId: string },
   copies: readonly BoundRemoteEvent[],
-): Promise<{ id: string; uid: string }[]> {
-  const found: { id: string; uid: string }[] = [];
-  for (const { spaceTenantId, spaceEventId: id, calendarItemId, baseSnapshot } of copies) {
+): Promise<{ id: string; uid: string; sourceCopy: EventCopy | null }[]> {
+  const found: { id: string; uid: string; sourceCopy: EventCopy | null }[] = [];
+  for (const copy of copies) {
+    const { spaceTenantId, spaceEventId: id, calendarItemId, baseSnapshot } = copy;
     const uid = baseSnapshot.icalUid;
-    if (spaceTenantId !== spaceId || typeof uid !== "string") continue;
+    if (seriesRemoteIdOf(copy) !== null || spaceTenantId !== spaceId || typeof uid !== "string") continue;
     const source = await getSourceOfTruthBinding(client, spaceId, id);
     if (source?.userId !== userId || source.calendarItemId !== calendarItemId) continue;
     const event = await getItemById(client, eventsDatabaseId, id);
     if (event === null || event.deletedAt !== null) continue;
     if (event.properties[EVENT_CANCELLED_PROPERTY_KEY] === true || event.properties.icalUid === uid) continue;
-    found.push({ id, uid });
+    found.push({ id, uid, sourceCopy: copyIn(copies, { calendarItemId, spaceId, eventId: id }) });
   }
   return found;
 }
@@ -144,18 +150,20 @@ async function readMatches(
   );
   const ofSource = await listEventsByUidOfSource(client, events.id, { spaceId, userId }, copies);
   const ranked = [
-    ...found.map((row) => ({ ...row, rank: PREFERENCE[own.get(row.id) ?? "unbound"], merged: false })),
-    ...ofSource.map((row) => ({ ...row, rank: PREFERENCE.sourceWithOtherUid, merged: true })),
+    ...found.map((row) => ({ ...row, rank: PREFERENCE[own.get(row.id) ?? "unbound"], sourceCopy: null })),
+    ...ofSource.map((row) => ({ ...row, rank: PREFERENCE.sourceWithOtherUid })),
   ];
   for (const row of ranked.sort((a, b) => a.rank - b.rank)) {
     if (matches.some(({ uid }) => uid === row.uid)) continue;
     const recurrenceIds = lookups.find((lookup) => lookup.uid === row.uid)?.recurrenceIds ?? [];
-    const trashedDays =
-      recurrenceIds.length === 0 ? new Map<string, WaitingDayTrash>() : await listWaitingDayTrashes(client, row.id);
+    const hasExceptions = recurrenceIds.length > 0 || (row.sourceCopy?.exceptions.length ?? 0) > 0;
+    const trashedDays = !hasExceptions
+      ? new Map<string, WaitingDayTrash>()
+      : await listWaitingDayTrashes(client, row.id);
     matches.push({
       uid: row.uid,
       rank: row.rank,
-      match: { spaceId, eventId: row.id, merged: row.merged, trashedDays },
+      match: { spaceId, eventId: row.id, sourceCopy: row.sourceCopy, trashedDays },
     });
   }
   return matches;
@@ -202,9 +210,9 @@ async function readRankedMatches(
 /**
  * The space Event of each UID (a trashed, cancelled or occurrence item is none): the one whose active source of truth is
  * the user's, else the one whose source is a copy of the user's that has the UID although the Event has another
- * (`merged`), in any of their calendars, else one of which the user has another active binding, through any calendar, else
- * that of the first space in the order of the user's memberships, which also decides between equals. A space the user left
- * while this ran has no match. Call it in the scope of the user's personal tenant, with no transaction open.
+ * (`sourceCopy`), in any of their calendars, else one of which the user has another active binding, through any calendar,
+ * else that of the first space in the order of the user's memberships, which also decides between equals. A space the user
+ * left while this ran has no match. Call it in the scope of the user's personal tenant, with no transaction open.
  */
 export async function findSpaceEventsByUid(
   pool: Pool,

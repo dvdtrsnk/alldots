@@ -571,7 +571,7 @@ export async function listBoundEventRemoteStates(
 
 /**
  * The bound remote states of series masters and single Events, in every calendar of the tenant, whose provider UID is one
- * of `icalUids`, in calendar and remote id order.
+ * of `icalUids`, and those of their exceptions, which can have UIDs of their own, in calendar and remote id order.
  */
 export async function listBoundEventRemoteStatesByIcalUids(
   client: Queryable,
@@ -579,7 +579,9 @@ export async function listBoundEventRemoteStatesByIcalUids(
 ): Promise<BoundRemoteEvent[]> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BOUND_REMOTE_COLUMNS} FROM bound_event_remote_state
-      WHERE base_snapshot->>'icalUid' = ANY($1::text[]) AND base_snapshot->>'seriesRemoteId' IS NULL
+      WHERE (calendar_item_id, COALESCE(base_snapshot->>'seriesRemoteId', remote_id)) IN (
+        SELECT calendar_item_id, remote_id FROM bound_event_remote_state
+         WHERE base_snapshot->>'icalUid' = ANY($1::text[]) AND base_snapshot->>'seriesRemoteId' IS NULL)
       ORDER BY calendar_item_id, remote_id`,
     [icalUids],
   );
