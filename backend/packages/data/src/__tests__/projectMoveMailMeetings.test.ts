@@ -4,6 +4,10 @@ import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import {
+  createInviteEventPersonRouteHandler,
+  createReplaceEventPeopleRouteHandler,
+} from "../calendar/eventParticipantsRouteHandlers.js";
 import { createInvitationReplyAction } from "../calendar/invitationReplyAction.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
 import { withTransaction } from "../db/pool.js";
@@ -273,6 +277,69 @@ describe("guests of the owner's meeting", () => {
     await deliverChanges(spaceId);
     expect(mails.sentTo(meeting.guest)).toEqual(["REQUEST", "REQUEST"]);
     expect(mails.sentTo(unsent.guest)).toEqual([]);
+  });
+
+  it("lets only the owner invite, resend and withdraw through the participant routes", async () => {
+    const email = "new-guest@example.test";
+    const personId = await inSpace(spaceId, asOwner(), async () => {
+      const cp = createChokePoint(pool);
+      const people = (await cp.listDatabases()).find((database) => database.ownerModuleId === "people")!;
+      return (await cp.createItem({ databaseId: people.id, properties: { name: "New guest", emails: email } })).id;
+    });
+    const [{ mailbox_item_id: mailboxId }] = (await rows(
+      "SELECT mailbox_item_id FROM shared_event_mail WHERE event_id = $1",
+      [meeting.eventId],
+    )) as [{ mailbox_item_id: string }];
+    const before = await rows("SELECT guests FROM shared_event_mail WHERE event_id = $1", [meeting.eventId]);
+    const current = (before[0]!.guests as { personId: string }[]).map((guest) => guest.personId);
+    const linked = await rows(
+      `SELECT CASE WHEN item_a = $2 THEN item_b ELSE item_a END AS id FROM item_relations r
+         JOIN relation_definitions d ON d.id = r.relation_definition_id
+         JOIN items person ON person.id = CASE WHEN item_a = $2 THEN item_b ELSE item_a END
+         JOIN databases db ON db.id = person.database_id AND db.owner_module_id = 'people'
+        WHERE r.tenant_id = $1 AND $2 IN (item_a, item_b)`,
+      [spaceId, meeting.eventId],
+    );
+    const spaceGuests = linked.map((row) => row.id as string);
+    expect(current).toHaveLength(1);
+    const put = (actor: Actor, personIds: string[]) =>
+      inSpace(spaceId, actor, () =>
+        createReplaceEventPeopleRouteHandler(pool)({
+          params: { id: meeting.eventId },
+          body: { people: personIds.map((id) => ({ personId: id })), sendInvites: true, mailboxId },
+          identity: { user: { id: actor.userId, locale: "en" } },
+        }),
+      );
+    const invite = (actor: Actor) =>
+      inSpace(spaceId, actor, () =>
+        createInviteEventPersonRouteHandler(pool)({
+          params: { id: meeting.eventId, personId },
+          body: { mailboxId },
+          identity: { user: { id: actor.userId, locale: "en" } },
+        }),
+      );
+    const sent = () => mails.sentTo({ personId, email });
+
+    await expect(put(asMember(), [...spaceGuests, personId])).rejects.toMatchObject({
+      code: "calendar_event_locked",
+    });
+    await expect(put(asMember(), [])).rejects.toMatchObject({ code: "calendar_event_locked" });
+    await put(asOwner(), [...spaceGuests, personId]);
+    await deliverChanges(spaceId);
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    expect(sent()).toEqual(["REQUEST"]);
+    expect((await factsOf(meeting.eventId))!.attendees).toHaveLength(2);
+    await expect(invite(asOwner())).rejects.toMatchObject({ code: "conflict" });
+    await expect(invite(asMember())).rejects.toMatchObject({ code: "calendar_event_locked" });
+    await deliverChanges(spaceId);
+    expect(sent()).toEqual(["REQUEST"]);
+
+    await put(asOwner(), spaceGuests);
+    await deliverChanges(spaceId);
+    await runQueuedPairingJobs(admin, pool, owner.tenantId);
+    expect(sent()).toEqual(["REQUEST", "CANCEL"]);
+    expect((await factsOf(meeting.eventId))!.attendees).toHaveLength(1);
+    expect(mails.sentTo(meeting.guest)).toEqual(["REQUEST", "REQUEST"]);
   });
 
   it("mails one cancellation when the owner trashes it", async () => {

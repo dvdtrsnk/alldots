@@ -121,14 +121,25 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's
   membership of a space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes
   the space's memberships.
-- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`, `sequence`) keyed
-  by the series master or single Event and deleted with it: why the calendar decides about the Event, and the organizer
-  and attendees as the calendar last gave them. Its writers are the move of a project and the sync of the Event's source
-  (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
+- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`,
+  `sequence`, `invited_by`, `meeting_uid`, `mail_revision`) keyed by the series master or single Event and deleted with
+  it: why the calendar or the mail decides about the Event, and the organizer and attendees as it last gave them.
+  `invited_by` is the user whose mailbox invited the guests, `meeting_uid` the UID of a meeting that came by mail. Its
+  writers are the move of a project, the sync of the Event's source and, for guests invited by mail, the job that writes
+  their answers (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
   `series_id`, `day`), deleted with the series: the days of a series whose items are in another project of the owner,
   which names neither the item nor the project. `shared_companion_events` is a tenant table of the owner's personal
   tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
   event that moved into a space. `space_tenant_id` and `space_event_id` have no key.
+- `shared_event_mail` is a tenant table of the personal tenant of the person whose mailbox a moved meeting is reached by
+  (`tenant_id`, `space_tenant_id`, `event_id`, `ical_uid`, `kind`, `mailbox_item_id`, `invitation_item_id`, `guests`,
+  `adopted`, `revision`), written by the move, the mail actions and that person's guest routes, and deleted by the
+  return. `space_tenant_id` and `event_id` name rows of another tenant and have no key. The space never holds the
+  mailbox or a delivery state.
+- Meetings reached by mail cross from the personal tenant into the space in one direction and back in the other, one
+  tenant at a time, as jobs of `calendarSpaceEventPairing` (`calendar/sharedEventMailJob.ts`): a change of the guests or
+  an answer is written into the space, and a change of the owner's meeting becomes messages in their tenant. The job that
+  adopts an organizer's update is the other one. Each enters the space only as an active member of it.
 - `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,
   `space_tenant_id`, `space_event_id`, `state`, `created_at`, `decided_at`) with the primary key `(tenant_id, id)`, a
   composite key from `event_item_id` to `items` that deletes with the Event, and a unique index over `(tenant_id,
