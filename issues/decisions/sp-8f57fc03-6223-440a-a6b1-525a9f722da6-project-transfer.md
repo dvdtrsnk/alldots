@@ -99,6 +99,8 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
   document still belongs to its item.
 - A deadlock, a lock that is not given within 5 seconds, or a file or page that changed since it was prepared rolls the move back,
   and the job tries again.
+- The Inbox cards that name an item and the columns of the inline databases are locked before the items, the tree locks (shared) and the
+  edges after them. That is the order most writers use; for the others the rule above holds, and the writer is repeated by the API.
 
 ## 3. What belongs to a project
 
@@ -107,13 +109,18 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
   event when they have none; files; pages and their subpages; inline databases with schema, views and rows. The set is the one the
   last reading under locks gives, not the union of the readings.
 - **The trash stays with the owner.** A person who deleted something before sharing did not share it. A link from the trash into the
-  project becomes a pointer. A cancelled day of a series goes along as an exception date.
+  project becomes a pointer. A cancelled day of a series goes along as an exception date,
+  and so does a stored day that stays because its own project is elsewhere; a stored day that moves without its series becomes a skipped date
+  of the owner's series. The trashed rows of an inline database stay in a hidden database with its plain columns, since a row
+  cannot be without one.
 - **A file used elsewhere too**, and every **person and company**, is copied and gets a new id; the owner's side keeps the map from the
   original to the copy. A copied person has the name, phones, contact and e-mail addresses, a company its name, number and address on the web. The
   relationship, the birthday, the notes page and the last contact stay with the original.
 - **An edge that is cut becomes a pointer** in the owner's tenant with two ends of the form (tenant, item), unless the other end has a
   copy; then the edge to the copy is the truth. A later transfer of either end rewrites the pointer.
-- **Rows that have no place in a space** are parked in the owner's tenant, from a closed list of tables with typed readers.
+- **Rows that have no place in a space** are parked in the owner's tenant, from a closed list of tables with typed readers. So is
+  the part of a row that names something on the other side: a condition of a view, an event in a task's trail, a relation of an inline
+  database to one that stays.
 - **Pages cross as a new document** with their present content. The stored state of a page holds every text ever deleted from it,
   and the sync socket sends that state to whoever may read the page. The new document is the state after Yjs garbage collection. The
   original document with its history stays in the owner's tenant, no longer tied to an item, and nobody else can reach it, whoever owns
@@ -156,7 +163,8 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
 - A page gets its original document back with the changes of the shared time appended, so its history is whole.
 - Instructions that differ and were not last saved by the owner wait for the owner's review, and a heartbeat that is new or changed comes
   back switched off. In a personal tenant an agent may write to nearly everything.
-- Pointers become edges where the relation has room; parked rows are put back where their other end still exists. What cannot be restored is
+- Pointers become edges where the relation has room; parked rows are put back where their other end still exists
+  and nothing that was changed in the shared time is overwritten by them. What cannot be restored is
   named in the report of the return.
 - Authorship, assignees and personal values of others are cleared, and the version of a changed item rises.
 - Deleting a shared project is the return and the trash in one commit. Agents stay off.
@@ -188,6 +196,8 @@ the plain `404` as today.
 - A subpage in the trash whose page is shared can be restored only after the sharing ended; it is not purged before.
 - The bytes of a project's files are stored twice while it is prepared.
 - Another member's name at a change or a task is lost with the return.
+- A view that was changed in the shared time keeps the change and not the conditions it lost on the way into the space. A stored day of a series
+  that had neither a project nor a parent keeps the project it was given.
 
 ## Actor and model
 
