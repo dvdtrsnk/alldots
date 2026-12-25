@@ -96,13 +96,15 @@
       "MacSempTests": { "project": "Modules/Mac/MacSemp", "sources": "Tests", "allowed": ["MacSemp", "CoreKit", "MacKit"], "mac": true },
       "MacSettings": { "project": "Modules/Mac/MacSettings", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacSettingsTests": { "project": "Modules/Mac/MacSettings", "sources": "Tests", "allowed": ["MacSettings", "CoreKit", "MacKit"], "mac": true },
+      "MacSharing": { "project": "Modules/Mac/MacSharing", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
+      "MacSharingTests": { "project": "Modules/Mac/MacSharing", "sources": "Tests", "allowed": ["MacSharing", "CoreKit", "MacKit"], "mac": true },
       "MacShell": { "project": "Modules/Mac/MacShell", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacShellTests": { "project": "Modules/Mac/MacShell", "sources": "Tests", "allowed": ["MacShell", "CoreKit", "MacKit"], "mac": true },
       "MacSleep": { "project": "Modules/Mac/MacSleep", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit"], "mac": true },
       "MacSleepTests": { "project": "Modules/Mac/MacSleep", "sources": "Tests", "allowed": ["MacSleep", "CoreKit", "MacKit"], "mac": true },
       "MacTasks": { "project": "Modules/Mac/MacTasks", "sources": "Sources", "allowed": ["CoreKit", "DesignSystem", "MacKit", "MacNotes"], "mac": true },
       "MacTasksTests": { "project": "Modules/Mac/MacTasks", "sources": "Tests", "allowed": ["MacTasks", "CoreKit", "MacKit"], "mac": true },
-      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacCalendar", "MacCollections", "MacHabits", "MacInbox", "MacJournal", "MacKit", "MacMail", "MacNotes", "MacRecordings", "MacSemp", "MacSettings", "MacShell", "MacSleep", "MacTasks"], "mac": true },
+      "AlldotsMac": { "project": "Projects/MacApp", "sources": "Sources", "allowed": ["CoreKit", "Dependencies", "DesignSystem", "MacCalendar", "MacCollections", "MacHabits", "MacInbox", "MacJournal", "MacKit", "MacMail", "MacNotes", "MacRecordings", "MacSemp", "MacSettings", "MacSharing", "MacShell", "MacSleep", "MacTasks"], "mac": true },
       "AlldotsMacTests": { "project": "Projects/MacApp", "sources": "Tests", "allowed": ["AlldotsMac", "CoreKit", "DesignSystem", "MacKit", "MacRecordings", "MacShell"], "mac": true }
     }
   },
@@ -3011,6 +3013,7 @@
     { "android": null, "apple": "MacRecordings", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacSemp", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacSettings", "keys": [], "catalogDefinesKeys": true },
+    { "android": null, "apple": "MacSharing", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacShell", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacSleep", "keys": [], "catalogDefinesKeys": true },
     { "android": null, "apple": "MacTasks", "keys": [], "catalogDefinesKeys": true }
