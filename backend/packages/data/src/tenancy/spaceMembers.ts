@@ -1,8 +1,8 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { runInTenant } from "@alldots/shared";
 import { endMemberSourceOfTruthBindings } from "../calendar/calendarBindingStore.js";
 import { takeOverAfterCommittedChange } from "../calendar/calendarSourceTakeover.js";
-import { withTransaction } from "../db/pool.js";
+import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { disconnectSpaceMcpServers } from "../mcp/mcpServerSpaceDisconnect.js";
 import { ConflictError, NotFoundError, ValidationError } from "../errors.js";
 import {
@@ -17,6 +17,7 @@ import {
   type SpaceMembership,
 } from "./membershipsStore.js";
 import { assertNoReturnRunning, assertNoTransferRunning } from "../projectTransfer/transferRefusals.js";
+import { unassignFormerMember } from "../tasks/unassignFormerMember.js";
 import { handOverSpaceAgents } from "./spaceAgentHandover.js";
 import { notifyMembershipChange } from "./spaceNotifications.js";
 import { endSpaceExports } from "./tenantExportsStore.js";
@@ -76,14 +77,23 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
   if (role === "editor") await takeOverAfterCommittedChange(pool, action.memberUserId, action.spaceId);
 }
 
+function withEndingMembership(pool: Pool, work: (client: PoolClient) => Promise<void>): Promise<void> {
+  return retryingTransientConflicts(() => withTransaction(pool, work));
+}
+
+/**
+ * A write of another member that names the one who goes may hold a task this has to change, while it waits for the
+ * membership this holds: the deadlock is retried.
+ */
 export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): Promise<void> {
-  await withTransaction(pool, async (client) => {
+  await withEndingMembership(pool, async (client) => {
     await lockSpaceForMembershipChange(client, action.spaceId);
     const memberships = await lockSpaceMemberships(client, action.spaceId, [action.actorUserId, action.memberUserId]);
     requireSpaceOwner(memberships, action.actorUserId);
     requireActiveNonOwner(memberships, action.memberUserId);
     await assertNoReturnRunning(client, action.spaceId);
     await endMembership(client, action.spaceId, action.memberUserId, "removed");
+    await unassignFormerMember(client, action.spaceId, action.memberUserId);
   });
   await notifyMembershipChange(pool, {
     spaceId: action.spaceId,
@@ -129,7 +139,7 @@ export async function transferSpaceOwnership(
 }
 
 export async function leaveSpace(pool: Pool, spaceId: string, userId: string): Promise<void> {
-  await withTransaction(pool, async (client) => {
+  await withEndingMembership(pool, async (client) => {
     await lockSpaceForMembershipChange(client, spaceId);
     const membership = (await lockSpaceMemberships(client, spaceId, [userId])).get(userId);
     if (membership?.state !== "active") throw new NotFoundError("Not found");
@@ -141,5 +151,6 @@ export async function leaveSpace(pool: Pool, spaceId: string, userId: string): P
       );
     }
     await endMembership(client, spaceId, userId, "left");
+    await unassignFormerMember(client, spaceId, userId);
   });
 }
