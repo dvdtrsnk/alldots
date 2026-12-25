@@ -120,6 +120,7 @@ import {
   comparedFields,
   dayBaseOf,
   hasUnseenDetails,
+  isSentRestore,
   mergedEtagOf,
   participantsOf,
   snapshotFields,
@@ -534,7 +535,8 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
 /**
  * The state the Event is compared with: `state`, or for a cancelled day that is restored while the calendar has an
  * exception of it, what the calendar's own series gives the day. That exception was never written into the space, so the
- * push reads it and merges the two.
+ * push reads it and merges the two. One that an earlier run of the restore sent is the space's own, and is compared as
+ * any other version a push stored.
  */
 async function comparedState(
   client: PoolClient,
@@ -543,7 +545,8 @@ async function comparedState(
 ): Promise<BoundRemoteEvent> {
   const { recurrenceId } = fieldsOf(state);
   const isCancelled = item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
-  if (!isRestore || !isCancelled || awaitsMerge(state) || series === null || recurrenceId === null) return state;
+  if (!isRestore || !isCancelled || awaitsMerge(state) || isSentRestore(state)) return state;
+  if (series === null || recurrenceId === null) return state;
   const master = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, series.id, state.calendarItemId);
   if (master === null) return state;
   const base = mergeBaseOf(baseOfNamedDay(fieldsOf(master), recurrenceId), fieldsOf(state));

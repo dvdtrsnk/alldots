@@ -27,12 +27,20 @@ interface Hooks {
   afterUpdate: (() => void) | null;
   /** The same for a deleted exception. */
   afterCancel: (() => void) | null;
+  /** Before a push writes the space as the source, once it has stored what it sent. */
+  beforeMark: (() => void) | null;
 }
-const HOOKS = vi.hoisted((): Hooks => ({ beforeSeries: null, afterUpdate: null, afterCancel: null }));
+const HOOKS = vi.hoisted((): Hooks => ({ beforeSeries: null, afterUpdate: null, afterCancel: null, beforeMark: null }));
 vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
   return {
     ...original,
+    writeAsSource: async (...args: Parameters<typeof original.writeAsSource>) => {
+      const { beforeMark } = HOOKS;
+      HOOKS.beforeMark = null;
+      beforeMark?.();
+      return original.writeAsSource(...args);
+    },
     applyBoundChangeInSpace: async (...args: Parameters<typeof original.applyBoundChangeInSpace>) => {
       const change: BoundChange = args[1];
       const { beforeSeries } = HOOKS;
@@ -68,7 +76,7 @@ beforeAll(async () => {
   worlds = boundEventWorlds(admin, pool);
 });
 afterEach(() => {
-  Object.assign(HOOKS, { beforeSeries: null, afterUpdate: null, afterCancel: null });
+  Object.assign(HOOKS, { beforeSeries: null, afterUpdate: null, afterCancel: null, beforeMark: null });
 });
 afterAll(async () => {
   await pool.end();
@@ -547,7 +555,6 @@ describe("the day after the pass that settled it", () => {
   });
 });
 
-/** The member takes the day off their second calendar. */
 /** The first copy, the source, takes the day off its series, which cancels the item. */
 async function cancelInSpace(t: SecondCopy): Promise<void> {
   const { a } = t.world;
@@ -556,6 +563,7 @@ async function cancelInSpace(t: SecondCopy): Promise<void> {
   expect(await t.item()).toMatchObject({ cancelled: true });
 }
 
+/** The member takes the day off their second calendar. */
 function takeOff({ second: { fake } }: SecondCopy): void {
   fake.putEvent("second", weekly("copy", { exceptionDates: [`${DAY}T09:00`] }, OWN));
   fake.deleteEvent("second", `copy-${DAY}`);
@@ -746,6 +754,38 @@ describe("a change in the space between the takeover and the pass that settles t
     expect(t.atProvider()).toMatchObject({ name: "Weekly", timeFrom: "09:00" });
     expect(await t.told()).toBe(0);
   });
+
+  it.each([
+    { what: "another title", restored: { name: "Planning" }, edit: { name: "Retro" }, name: "Retro" },
+    { what: "the title of the series again", restored: { name: "Retro" }, edit: { name: "Weekly" }, name: "Weekly" },
+  ])(
+    "reaches the calendar when it gives the restored day $what after a push that stopped once it had sent the restore",
+    async ({ restored, edit, name }) => {
+      const t = await secondCopy();
+      await t.move();
+      await cancelInSpace(t);
+      await t.takeOver();
+      await t.pass();
+      await t.trash(t.itemId);
+      await t.restore(t.itemId);
+      await t.edit(t.itemId, restored);
+      t.second.fake.deleteEvent("second", `copy-${DAY}`);
+      HOOKS.beforeMark = () => {
+        throw new Error("stopped");
+      };
+      await expect(t.settle()).rejects.toThrow("stopped");
+      expect(await t.item()).toMatchObject({ cancelled: true });
+      expect(t.atProvider()).toMatchObject(restored);
+
+      await t.edit(t.itemId, edit);
+      await t.settle();
+      await t.pass();
+
+      expect(await t.shown()).toEqual([`09:00 ${name}`]);
+      expect(t.atProvider()).toMatchObject({ name, timeFrom: "09:00" });
+      expect(await t.told()).toBe(0);
+    },
+  );
 
   it("is nobody's loss when only the series changed and the member took the day off", async () => {
     const t = await takenOver();

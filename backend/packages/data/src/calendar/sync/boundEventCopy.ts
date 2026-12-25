@@ -142,9 +142,10 @@ export function withPairedCopy(snapshot: Record<string, unknown>, pairedCopy: Pa
 
 /**
  * The snapshot as the provider's version alone, which is what another version is compared with: without the record of the
- * other copy and without the mark of a named day (`withDayBase`).
+ * other copy and without the marks of a named day (`withDayBase`) and of a restored one (`withSentRestore`).
  */
-export function withoutPairedCopy({ pairedCopy: _record, dayBase: _named, ...snapshot }: Record<string, unknown>) {
+export function withoutPairedCopy(marked: Record<string, unknown>): Record<string, unknown> {
+  const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, ...snapshot } = marked;
   return snapshot;
 }
 

@@ -502,10 +502,12 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   member's own tenant names no space Event of its own, only that of its series, and each pass offers it to the series
   again. It is of an exception whose series is bound anew while the exception's own change has not been applied
   (`bindEventRemoteStates`, `pairOne`), or of one the space does not have as the member does (*A day that is held
-  back*). An exception held back has the mark `heldBack` in the `base_snapshot` of its state, and one that names an
-  item although the space does not have the day as the member does has the base of the day there (`dayBase`, *A day that
-  is held back*). Both are no part of the provider's version: whatever compares or restores a snapshot leaves them
-  out. In the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a
+  back*). An exception held back has the mark `heldBack` in the `base_snapshot` of its state. One that a pass let name
+  an item with only its series' content, which the space therefore does not have as the member does, has the base of the
+  day there (`dayBase`, *A day that is held back*), and one with which a push restored a day has the mark `sentRestore`
+  (*Writing a bound Event through*). None of them is a part of the provider's version: whatever compares or restores a
+  snapshot leaves them out.
+  In the same transaction, which takes the tenant's trash purge lock before any row, as a purge does, and locks a
   series before its occurrence items, as a sync pass does, the personal Event is deleted
   and purged at once, exceptions and plain days before their series and all of them trashed before the first is purged,
   so the trash holds nothing to restore and no purge puts a day on the series that goes too. The page goes with the
@@ -1332,7 +1334,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     for the pass that settles the day. A change of an exception that is cancelled in the space is lost, but for the
     restore of its day: its push writes nothing and tells it, unless the item has, but for being cancelled, only what its
     series gives the day. A restore reads the exception and merges with it (`comparedState`), against what the calendar's
-    own series gives the day. A change that waits when the member brings the day back at the provider with a new
+    own series gives the day. An exception that the restore itself sent is the space's own version and no change of the
+    member's: its state has the mark `sentRestore`, so a push that stopped before the item was marked goes on from it.
+    A change that waits when the member brings the day back at the provider with a new
     exception is merged with that one, and the day is back.
   - Not pushed: participants and replies. The guests of a day stay as the series has them. A day on the `exceptionDates`
     of the series, one the attach or a purge put there included, goes with the next push of the series.

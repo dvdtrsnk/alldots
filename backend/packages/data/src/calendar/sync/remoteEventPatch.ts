@@ -265,6 +265,20 @@ export function dayBaseOf({ baseSnapshot }: { baseSnapshot: Record<string, unkno
   return baseSnapshot.dayBase === undefined ? null : remoteEventFieldsSchema.parse(baseSnapshot.dayBase);
 }
 
+/**
+ * The snapshot of an exception with which a push sent the restore of its day. Until the item is marked as sent it can
+ * still be cancelled, and the exception is then the space's own and no version of the member's. Every version stored
+ * after that has no mark. The mark is no part of the provider's version.
+ */
+export function withSentRestore(snapshot: Record<string, unknown>): Record<string, unknown> {
+  return { ...snapshot, sentRestore: true };
+}
+
+/** Whether the state still holds the version with which a push restored the day (`withSentRestore`). */
+export function isSentRestore({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): boolean {
+  return baseSnapshot.sentRestore === true;
+}
+
 export function snapshotFields(snapshot: Record<string, unknown>): Record<string, unknown> {
   const fields = snapshot.fields;
   return typeof fields === "object" && fields !== null && !Array.isArray(fields) ? { ...fields } : {};

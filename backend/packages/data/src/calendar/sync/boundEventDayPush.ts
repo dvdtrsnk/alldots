@@ -60,7 +60,14 @@ import {
   SERIES_READ_PUSH_CODE,
 } from "./eventPushStore.js";
 import { endpointOf, readPushedEvent, refOf, refuseHiddenWrite, type Endpoint } from "./eventPushEndpoint.js";
-import { baseFieldsOf, hasUnseenDetails, participantsOf, snapshotFields, snapshotOf } from "./remoteEventPatch.js";
+import {
+  baseFieldsOf,
+  hasUnseenDetails,
+  participantsOf,
+  snapshotFields,
+  snapshotOf,
+  withSentRestore,
+} from "./remoteEventPatch.js";
 
 interface DayCalendar {
   endpoint: Endpoint;
@@ -284,12 +291,14 @@ async function createDay(
         return true;
       }
       if (stored.length !== 1 || stored[0]?.remoteId !== seriesRemoteId) return false;
+      const { icalUid } = written;
+      const sent = snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid });
       await insertBoundEventRemoteState(client, {
         calendarItemId,
         remoteId: written.remoteId,
         href: written.href,
         etag: written.etag,
-        baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid: written.icalUid }),
+        baseSnapshot: isRestoredDayCode(context.lastErrorCode) ? withSentRestore(sent) : sent,
         spaceTenantId: spaceId,
         spaceEventId: eventItemId,
       });
