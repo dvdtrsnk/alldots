@@ -116,6 +116,7 @@ const TENANT_TABLES = [
   "event_calendar_facts",
   "event_days_elsewhere",
   "shared_companion_events",
+  "shared_event_mail",
   "calendar_event_push_state",
   "calendar_push_channels",
   "app_preferences",

@@ -1,6 +1,7 @@
 // An update moving an Event's time or place queues an updated invitation for people who were sent one; trashing
 // an Event queues a cancellation for every invitation, unless a calendar binding takes the Event over. Both queue in the
-// write's transaction. Restoring sends nothing.
+// write's transaction. Restoring sends nothing. An Event of a space whose guests were invited by mail carries no
+// invitations on its edges: the same writes queue a job that reads them from the inviter's tenant.
 import type { PoolClient } from "pg";
 import type { ItemDeleteHook, ItemUpdateHook } from "../chokePoint/hooks.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
@@ -13,10 +14,17 @@ import {
   readEventParticipantMetadata,
   type EventParticipantInvitation,
 } from "./eventParticipantEdgeHook.js";
+import { getMailFacts } from "./eventCalendarFactsStore.js";
 import { enqueueEventInvitation, readEventInvitationSnapshot } from "./eventInvitationJob.js";
+import { enqueueSharedMailChange } from "./sharedEventMailJob.js";
 
 function isEventsDatabase(database: DatabaseRow): boolean {
   return database.system && database.ownerModuleId === EVENTS_MODULE_ID;
+}
+
+/** Whether the Event is a meeting of the space in scope whose guests were invited by mail; no other tenant has facts. */
+async function hasSharedMailGuests(client: PoolClient, eventId: string): Promise<boolean> {
+  return (await getMailFacts(client, eventId)).invitedBy !== null;
 }
 
 async function listEventInvitations(
@@ -43,6 +51,9 @@ export const eventInvitationItemUpdateHook: ItemUpdateHook = async ({ client, da
   if (!isEventsDatabase(database) || !Object.hasOwn(propertiesPatch, "icalSequence")) return;
   const sequence = item.properties.icalSequence;
   if (typeof sequence !== "number") return;
+  if (await hasSharedMailGuests(client, item.id)) {
+    await enqueueSharedMailChange(client, item.id, { method: "REQUEST", sequence });
+  }
   for (const { personId, invitation } of await listEventInvitations(client, database, item)) {
     if (invitation.sentAt === undefined || invitation.status === "declined") continue;
     await enqueueEventInvitation(client, {
@@ -62,6 +73,12 @@ export const eventInvitationItemUpdateHook: ItemUpdateHook = async ({ client, da
  */
 export const eventInvitationItemDeleteHook: ItemDeleteHook = async ({ client, database, item, systemProcess }) => {
   if (!isEventsDatabase(database) || systemProcess === CALENDAR_BINDING_WRITER.systemProcess) return;
+  if (await hasSharedMailGuests(client, item.id)) {
+    await enqueueSharedMailChange(client, item.id, {
+      method: "CANCEL",
+      snapshot: await readEventInvitationSnapshot(client, item),
+    });
+  }
   const invitations = await listEventInvitations(client, database, item);
   if (invitations.length === 0) return;
   const snapshot = await readEventInvitationSnapshot(client, item);

@@ -32,7 +32,7 @@ import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
 import { readCalendarPartsOfEmail } from "./emailCalendarParts.js";
 import { deriveEventTimeProperties } from "./eventTime.js";
 import { parseICalendar, type ICalendarEvent } from "./icalendarParser.js";
-import { invitationEventFields } from "./invitationEventFields.js";
+import { adoptedEventPatch, invitationEventFields } from "./invitationEventFields.js";
 import { lockInvitationOfUid, notifyInvitation } from "./invitationRows.js";
 import { logger } from "./logger.js";
 
@@ -231,11 +231,6 @@ async function lockLinkedEvent(
   return itemsStore.lockItemById(client, events.id, relationsStore.otherSide(edge, invitationItemId));
 }
 
-/**
- * A field is adopted only while the Event still holds what the previous invitation fields produced (as stored by
- * the Events time rules), so a field the user changed is never overwritten. The title is never cleared: the system
- * writer is not held to the non-blank title rule a user write is, and an Event must keep a title.
- */
 function eventPatchOfUpdate(
   invitation: ItemRow,
   event: ICalendarEvent,
@@ -244,18 +239,7 @@ function eventPatchOfUpdate(
 ): Record<string, unknown> {
   const asStored = (properties: Record<string, unknown>) =>
     deriveEventTimeProperties(null, invitationEventFields({ id: invitation.id, properties }, timeZone), timeZone);
-  const previous = asStored(invitation.properties);
-  const next = asStored(parsedFields(event));
-  const patch: Record<string, unknown> = {};
-  // `time` is derived from the start and the end, which the Events write recomputes when the patch names one of them.
-  for (const key of new Set([...Object.keys(previous), ...Object.keys(next)])) {
-    if (key === "time") continue;
-    if (key === "name" && (typeof next.name !== "string" || next.name.trim() === "")) continue;
-    const previousValue = previous[key] ?? null;
-    const nextValue = next[key] ?? null;
-    if (nextValue !== previousValue && (linked.properties[key] ?? null) === previousValue) patch[key] = nextValue;
-  }
-  return patch;
+  return adoptedEventPatch(asStored(invitation.properties), asStored(parsedFields(event)), linked.properties);
 }
 
 /**
