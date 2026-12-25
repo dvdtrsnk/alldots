@@ -51,7 +51,8 @@ struct NoteEditorHeader: View {
             title = state.ownTitle
             if focusTitle { isTitleFocused = true }
         }
-        .onChange(of: state.ownTitle) { _, next in title = next }
+        // A title changed elsewhere does not replace one being typed.
+        .onChange(of: state.ownTitle) { shown, next in if title == shown { title = next } }
     }
 }
 
