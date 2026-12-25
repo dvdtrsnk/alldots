@@ -120,7 +120,7 @@ describe("membership signal", () => {
       await activateMembership(client, first, member, "editor");
       await activateMembership(client, second, member, "viewer");
     });
-    const signals = await signalsOf((client) => removeUserFromSpaces(client, member));
+    const signals = await signalsOf((client) => removeUserFromSpaces(client, member, async () => {}));
     expect(signals).toHaveLength(2);
     expect(signals).toEqual(
       expect.arrayContaining([

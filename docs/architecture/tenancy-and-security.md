@@ -467,7 +467,8 @@ The rules:
 - `runInTenant` accepts only a canonical UUID. Postgres sees a system scope as no tenant.
 - `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used to
   open shared I/O resources; to leave a tenant's scope for
-  another tenant that the caller's own state names: one user's tenants (below), a space whose active owner the person of
+  another tenant that the caller's own state names (also the space of a membership that the caller's transaction has
+  just ended, `runInSpaceOfEndedMembership`): one user's tenants (below), a space whose active owner the person of
   a Semp chat is (*Tenant kinds and memberships*) and the AI gateway's accounting of a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
   `ai_space_owner_tenant()` returns for the space in scope; and to announce a committed write, where the realtime
   publish re-enters the tenant of the caller's scope without its member ([Requests in a space](#requests-in-a-space),
@@ -674,6 +675,16 @@ decides what is pushed is always their own, read in their personal tenant.
   assignees of the series' current task, which is no new assignment: it writes none, whoever completed or stored the
   occurrence. The title and body hold at most 120 characters of the assigner's and of the task's name. The
   notification's `payload` holds the assigner's id as `assignerUserId`, by which the purge of that account deletes it.
+  A new task has its maker as assignee when the request names none
+  ([domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md)), and they are told nothing. The move of a
+  shared project assigns every live task it moves, finished ones too, to the project's owner alone and notifies nobody
+  (`projectTransfer/assignMovedTasks.ts`).
+- **The end of a membership** in a space that goes on (leaving, removal, the deletion of the account) takes the person
+  out of `assignees` of the open (`notDone`) tasks of the space, in the transaction of the end and through the choke
+  point (`tasks/unassignFormerMember.ts`): a task that was theirs alone is then assigned to nobody. A finished task
+  keeps the name, and so does a task in the trash. The tasks are locked after the membership row, so a write of another
+  member that holds such a task and waits for the row deadlocks with it; leaving and removal retry
+  (`retryingTransientConflicts`). The end of a sharing is not this: the return clears `assignees` whole.
 - **Reminders.** `GET /api/calendar/reminders` serves the space form (`read`): each member's own personal values of
   alert, travel time, notifications and alarm, and their own `notify` value of the space calendar, decide what they are
   reminded of. The resync job of a space sends its silent push to the `active` iOS registrations of every `active`

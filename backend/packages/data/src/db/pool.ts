@@ -594,6 +594,38 @@ export async function runTenantHalf<T>(
   if (!outer?.active || outer.client !== client || outer.tenantId !== null) {
     throw new Error("A tenant's half requires the active managed transaction of its client in a system scope");
   }
+  return runTenantPart(client, tenantId, fn);
+}
+
+/**
+ * What the end of a membership changes in its space (`tasks/unassignFormerMember.ts`), inside the transaction that
+ * ended it, whether that runs in a system scope or in the personal tenant of who goes. Works as `runTenantHalf` does,
+ * and gives `app.tenant_id` back afterwards.
+ */
+export async function runInSpaceOfEndedMembership<T>(
+  client: PoolClient,
+  spaceId: string,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const outer = transactionOwner.getStore();
+  if (!outer?.active || outer.client !== client) {
+    throw new Error("The end of a membership requires the active managed transaction of its client");
+  }
+  const { rows } = await client.query<{ tenant: string | null }>(
+    "SELECT current_setting('app.tenant_id', true) AS tenant",
+  );
+  await client.query(SET_TENANT_SQL, [spaceId, true]);
+  const result = await runDetachedAsSystem("ended-membership", () => runTenantPart(client, spaceId, fn));
+  await client.query(SET_TENANT_SQL, [rows[0]?.tenant ?? "", true]);
+  return result;
+}
+
+/** The caller is in a system scope and has set `app.tenant_id` to `tenantId`. */
+async function runTenantPart<T>(
+  client: PoolClient,
+  tenantId: string,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
   const owner = newTransactionOwner(client, tenantId, null);
   const callbacks = afterCommitCallbacks.get(client) ?? [];
   afterCommitCallbacks.set(client, callbacks);
@@ -601,7 +633,10 @@ export async function runTenantHalf<T>(
   try {
     const result = await runInTenant(tenantId, () => runOwnedBody(owner, fn));
     const registered = callbacks.splice(earlier);
-    callbacks.push(...registered.map((callback) => () => runInTenant(tenantId, callback)));
+    // The callbacks run in the scope that commits, which may be another tenant's.
+    callbacks.push(
+      ...registered.map((callback) => () => runDetachedAsSystem("tenant-half", () => runInTenant(tenantId, callback))),
+    );
     return result;
   } finally {
     clearTransactionOwner(owner);

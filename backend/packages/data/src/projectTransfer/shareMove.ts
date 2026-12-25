@@ -25,6 +25,7 @@ import type { PartInsert } from "./parts/part.js";
 import { listOwnEndsOfSpaceLinks } from "./personalSpaceLinksStore.js";
 import { isSameSet, readProjectSet, type ProjectSet } from "./projectSet.js";
 import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
+import { assignMovedTasks } from "./assignMovedTasks.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
@@ -87,11 +88,12 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
       for (const part of [...TRANSFER_PARTS].reverse()) inserts.unshift(await part.take(half, set, target));
       await publishSyncReset(half.client);
       await enqueueRemindersResync(half.client, half.transfer.personalTenantId);
-      return inserts;
+      return { inserts, itemIds: set.itemIds };
     },
-    writeHalf: async (half, inserts) => {
+    writeHalf: async (half, { inserts, itemIds }) => {
       const { client, transfer: moving } = half;
       for (const insert of inserts) await insert(half);
+      await assignMovedTasks(client, itemIds, moving.ownerUserId);
       await setSpaceProject(client, moving.projectItemId);
       await transitionTenantStatus(client, moving.spaceTenantId, ["provisioning"], "active");
       await publishSpaceActivated(client, moving.spaceTenantId);
