@@ -144,7 +144,8 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   another tenant and have no key. A read gives the link only while the user actively owns the space, and reads nothing of
   the space.
 - `project_transfer_blobs` and `project_transfer_pages` are tenant tables of a personal tenant that hold what a
-  running transfer prepared.
+  transfer prepared. The page rows of a share stay until its return, which finds by them the originals of items purged
+  in the space.
 - `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
   tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
   (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
@@ -313,8 +314,8 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
 - **Preparation of content**, before either move: the files are copied into the other tenant's directory
   (`project_transfer_blobs` of the owner names each attempt before it writes), and the pages are prepared as detached
   documents in the space, or appended to their originals on the way back (`project_transfer_pages`). Too little disk
-  space ends the transfer with `storage_full`. After the move the settle step deletes the files no row names, waiting
-  while an export of the source runs.
+  space ends the transfer with `storage_full`. After the move the settle step deletes the files no row names. On a share it
+  waits while an export of the owner's tenant runs; a return does not, since the space that was left is purged.
 - **Completion of the space**, the first step of a share. In one transaction it writes the profile (the project's name
   cut to 120 characters, or the neutral word for projects when it has none, and the owner's locale) and the seed with the
   owner's time zone; what is there already is left as it is. The profile's name is a copy for messages that have no access

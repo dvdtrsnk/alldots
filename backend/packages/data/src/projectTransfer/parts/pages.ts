@@ -1,6 +1,7 @@
 // The part `pages` of a shared project: the documents of its items and of their subpages. A page crosses as a new
 // document of its present content; the original stays with the owner, detached from the item that left. The notes of a
 // copied person or company are copied with their subpages.
+import { randomUUID } from "node:crypto";
 import { CORE_TASK_NAMES, enqueueJob } from "@alldots/queue";
 import type { PoolClient } from "pg";
 import * as Y from "yjs";
@@ -27,7 +28,7 @@ import {
 import { copiedOwnerIds, listPageOwnerIds } from "../preparePages.js";
 import type { ProjectSet } from "../projectSet.js";
 import { requireDatabaseId, type SystemSchema } from "../systemSchema.js";
-import { readPreparedPages, type PreparedPage } from "../transferPagesStore.js";
+import { readPreparedPages, savePreparedPage, type PreparedPage } from "../transferPagesStore.js";
 import { NotPreparedError } from "../transferStorage.js";
 import type { PartInsert, TransferPart } from "./part.js";
 
@@ -61,6 +62,18 @@ async function takePages(half: TransferHalf, set: ProjectSet, target: SystemSche
     if (prepared.get(source.itemId)?.sourceLastUpdateId === source.lastUpdateId) continue;
     if (changed.size === MAX_PAGES_WRITTEN_IN_MOVE) throw new NotPreparedError("too many changed pages");
     changed.set(source.itemId, await presentState(client, source.docId));
+  }
+
+  // The return finds the originals of a share by these rows, those of a page written only now included.
+  for (const source of sources) {
+    if (prepared.has(source.itemId)) continue;
+    await savePreparedPage(client, {
+      transferId: transfer.id,
+      itemId: source.itemId,
+      sourceDocId: source.docId,
+      sourceLastUpdateId: "-1",
+      preparedDocId: randomUUID(),
+    });
   }
 
   const subpages = await readSubpageCopies(client, set);

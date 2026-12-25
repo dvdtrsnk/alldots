@@ -28,11 +28,14 @@ async function takeFiles({ client, transfer }: TransferHalf, set: ProjectSet): P
   const blobs = await readSourceBlobs(client, [...new Set(references.map((reference) => reference.blobId))]);
   const prepared = await readPreparedBlobs(client, transfer.id);
   if (blobs.some((blob) => !prepared.has(blob.id))) throw new NotPreparedError("a file");
-  const preparations = await readPreparations(client, set.itemIds);
+  const preparations = await readPreparations(client, [...set.itemIds, ...set.fileCopyIds]);
 
   return async ({ client: into }, copies) => {
     const ids = await adoptBlobs(into, blobs, prepared);
-    await restorePreparations(into, preparations);
+    await restorePreparations(
+      into,
+      new Map([...preparations].map(([itemId, prepare]) => [copies.get(itemId) ?? itemId, prepare])),
+    );
     await rewriteBlobReferences(
       into,
       references.map((reference) => ({ ...reference, itemId: copies.get(reference.itemId) ?? reference.itemId })),

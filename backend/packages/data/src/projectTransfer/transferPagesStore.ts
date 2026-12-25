@@ -56,3 +56,15 @@ export async function deletePreparedPages(client: PoolClient, transferId: string
     transferId,
   ]);
 }
+
+/** Forgets what the shares into `spaceTenantId` prepared and returns the items whose pages they took. */
+export async function takeSharedPageItems(client: PoolClient, spaceTenantId: string): Promise<string[]> {
+  const { rows } = await client.query<{ item_id: string }>(
+    `DELETE FROM project_transfer_pages p USING project_transfers t
+      WHERE p.tenant_id = app_tenant_default() AND t.id = p.transfer_id AND t.space_tenant_id = $1
+        AND t.direction = 'share'
+     RETURNING p.item_id`,
+    [spaceTenantId],
+  );
+  return rows.map((row) => row.item_id);
+}

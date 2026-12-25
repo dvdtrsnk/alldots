@@ -76,8 +76,8 @@ async function endTransfer(
       await publishTenantDeactivated(client, transfer.spaceTenantId);
     }
   }
-  // What was copied for a transfer that does not happen is deleted by one more run of its job.
-  if (end.state !== "done" && transfer.bytesTotal > 0) await enqueueProjectTransfer(client, transfer.id, {});
+  // What was prepared for a transfer that does not happen is deleted by one more run of its job.
+  if (end.state !== "done") await enqueueProjectTransfer(client, transfer.id, {});
   logger.info(
     { transferId: transfer.id, direction: transfer.direction, state: end.state, errorCode: end.errorCode },
     "Project transfer ended",
@@ -87,7 +87,7 @@ async function endTransfer(
 /** Deletes what the preparation of a transfer that ended without its move left. */
 async function discardPrepared(pool: Pool, transferId: string, storage: () => TransferStorages): Promise<void> {
   const transfer = await getTransfer(pool, transferId);
-  if (!transfer || transfer.finishedAt === null || transfer.state === "done" || transfer.bytesTotal === 0) return;
+  if (!transfer || transfer.finishedAt === null || transfer.state === "done") return;
   await discardBlobs(pool, transfer, storage());
   await runInTenant(transfer.personalTenantId, () =>
     withTransaction(pool, (client) => deletePreparedPages(client, transfer.id)),
