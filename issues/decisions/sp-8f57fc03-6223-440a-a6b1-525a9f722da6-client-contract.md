@@ -48,7 +48,7 @@ One to twenty invitations. `calendarWriteThrough` may be left out and is then `t
 the finished sharing with `202` and ignores its body, for the owner only; people are added to a shared project through its invitations.
 
 A shared project that is deleted goes through `POST .../end` with `"trash": true`; when that is done the project is in the owner's trash and `GET .../sharing` answers `404`. The
-whole project comes back first and then goes to the trash as an ordinary project does on `DELETE`, its subprojects with it as there. `DELETE /api/items/:id` of its root is `409
+whole project comes back first and then its root goes to the trash, as an ordinary project's row does on `DELETE`; subprojects and content stay live, as there. `DELETE /api/items/:id` of its root is `409
 project_shared`.
 
 ### The preview
@@ -213,7 +213,7 @@ timeline, the agenda, the reminders, the search, the recordings (`/api/transcrip
   `openTarget` with `"spaceId"`.
 - **Mail** (sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200). A thread of the person's own mail has `"spaceProjects": [{ "spaceId", "projectId" }]`; `spaceProject`, the first of them, stays beside it until the
   last implementation issue of epic 12. `PUT /api/mail/threads/:threadId/space-project` `{ "spaceId", "projectId", "dryRun"?: true }` adds the conversation, for every owner and editor (`403
-  space_read_only`); the dry run answers `{ "preview": { "messages": 0, "attachments": 0, "attachmentBytes": 0 } }`, and a client shows it with the sentence that everybody in the
+  space_read_only`); the dry run answers `{ "preview": { "messages": 0, "attachments": 0, "attachmentBytes": 0, "attachmentsKnown": boolean } }` (`false` while older messages were not read, so there may be more), and a client shows it with the sentence that everybody in the
   project sees all messages, later ones too, before it adds. `DELETE` of it takes `?spaceId=&projectId=` and takes the conversation out.
   - In the space: `GET /api/mail/threads?projectId=&cursor=` (subprojects included), `GET /api/mail/threads/:id` with `"projects": [uuid]`, `"addedBy": [{ "userId", "displayName" }]`,
     `"mine": uuid or null` (the reader's own thread), `"canRemove": boolean`; `GET /api/mail/messages/:emailId/content`, whose `contentState` `remote` has `"reason"`: `pending`,

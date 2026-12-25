@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T12:10:07.592Z"
-updatedAt: "2026-12-25T12:13:42.657Z"
+updatedAt: "2026-12-25T12:18:25.164Z"
 closedAt: null
 source: null
-approval: {"specSha256":"27a8be6771618e75ab62bf554820cc8e79eed61b72a9985aa1af85cc73a2721c","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:13:42.657Z"}
+approval: {"specSha256":"8d08097537e9678870afaff297d8a2a6ccd81d44290f8c712ca6ae790a6039d5","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:18:25.164Z"}
 resolution: null
 ---
 **Blocked by:** sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200, sp-b76a935d-a98e-49ac-8805-76eccab2315e, sp-934e82ab-8cce-41ce-bf16-b8a050c7ed08
@@ -38,13 +38,13 @@ In the move back (sp-b76a935d-a98e-49ac-8805-76eccab2315e), before the space bec
 
 | The space's thread | Becomes |
 |---|---|
-| has a source of the project's owner whose thread lives | the owner's own thread with an ordinary edge `Threads.project`, and its edges to tasks and files; the copy does not move. Messages of the copy that the owner's thread lacks move into it |
+| has a source of the project's owner whose thread lives | the owner's own thread with an ordinary edge `Threads.project`, and its edges to tasks and files; the copy does not move. Messages of the copy that the owner's thread lacks move into it, looked up under `lockMailThreadMutation` of the personal tenant |
 | only other people added it, or the owner's own is gone | moves to the owner with its ids as a thread without a mailbox, text and attachments included |
 
 - Mail without a mailbox is shown at its project, in search and in related lists, and in no folder list, count of unread or sync. Nobody can answer it as its account; a reply is a new mail of the owner's own. When it is taken out of its last project it goes to the trash for 30 days, for it has no other home. Sharing again copies it from its stored text.
 - A body that was never read is asked for once more before the move, for at most two minutes in all; what is missing comes with its snippet and reason.
 - The rows of `personal_space_links` of the other members are deleted by a job in their tenants; their own mail is untouched.
-- With `trash` the threads that moved go to the trash with the project.
+- With `trash` only the root goes to the trash (sp-b76a935d-a98e-49ac-8805-76eccab2315e); its threads stay linked to it. A thread without a mailbox is purged when the last project it is linked to is purged.
 - The class of each table of mail is in `transferTables.ts`. The purge's check of sp-b76a935d-a98e-49ac-8805-76eccab2315e counts what is left of a copy that did not move as nothing to keep.
 
 ### 3. Documents
