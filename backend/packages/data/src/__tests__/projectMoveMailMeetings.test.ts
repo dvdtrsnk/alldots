@@ -334,6 +334,16 @@ describe("guests of the owner's meeting", () => {
     await deliverChanges(spaceId);
     expect(sent()).toEqual(["REQUEST"]);
 
+    await inSpace(spaceId, asMember(), async () => {
+      const cp = createChokePoint(pool);
+      const people = (await cp.listDatabases()).find((database) => database.ownerModuleId === "people")!;
+      await cp.updateItem(
+        { databaseId: people.id, itemId: personId, propertiesPatch: { emails: "moved@example.test" } },
+        member.userId,
+        member.userId,
+        { writerKind: "user" },
+      );
+    });
     await put(asOwner(), spaceGuests);
     await deliverChanges(spaceId);
     await runQueuedPairingJobs(admin, pool, owner.tenantId);
@@ -549,6 +559,14 @@ describe("a meeting somebody else organizes", () => {
         member.userId,
       ]),
     ).toEqual([{ value: "declined" }]);
+  });
+
+  it("lets the member who left answer into their own calendar again", async () => {
+    await runAsSystem("test", () =>
+      removeSpaceMember(pool, { spaceId, actorUserId: owner.userId, memberUserId: member.userId }),
+    );
+    await invitationMail.respond(memberMail, (await invitationOf(member.tenantId)).id as string, "accepted");
+    expect(await eventsOf(member.tenantId)).toHaveLength(1);
   });
 
   it("is marked cancelled when the organizer cancels it", async () => {

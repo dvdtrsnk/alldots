@@ -11,7 +11,8 @@ import { getRelationDefinitionByPropertyId, listRelationsForItem } from "../chok
 import { withTransaction } from "../db/pool.js";
 import { normalizeEmailAddress } from "../mail/personEmailIndexStore.js";
 import { INVITATIONS_MODULE_ID } from "../seed/invitationsKeys.js";
-import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
+import { getTenantUserId } from "../auth/usersStore.js";
+import { getActiveSpaceMembership, listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
 import { getTenantStatus } from "../tenancy/tenantsStore.js";
 import { findMailMeetings } from "../calendar/eventCalendarFactsStore.js";
 import { inSharedSpace } from "../calendar/sharedEventMailSpace.js";
@@ -59,7 +60,12 @@ export async function takeProjectEventOfInvitation(
   const row = await findSharedEventMailByInvitation(client, invitationItemId);
   const stored =
     row === null ? await readPointer(client, invitationItemId) : { spaceId: row.spaceId, eventId: row.eventId };
-  if (stored !== null) return (await getTenantStatus(client, stored.spaceId)) === "active" ? stored : null;
+  if (stored !== null) {
+    // A member who left answers in their own calendar again; the owner of the mail keeps the project's Event.
+    const userId = row === null ? await getTenantUserId(client) : null;
+    if (userId !== null && (await getActiveSpaceMembership(client, stored.spaceId, userId)) === null) return null;
+    return (await getTenantStatus(client, stored.spaceId)) === "active" ? stored : null;
+  }
   const relation = found === null ? null : await readEventRelation(client);
   if (found === null || relation === null) return null;
   const tenant = await client.query<{ id: string }>("SELECT app_tenant_default() AS id");
