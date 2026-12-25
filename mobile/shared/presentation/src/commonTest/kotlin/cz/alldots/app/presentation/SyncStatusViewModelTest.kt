@@ -81,6 +81,21 @@ class SyncStatusViewModelTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `a listed text reaches the row whole with whether it can be sent again`() = runTest(dispatcher) {
+        val text = "First line\nSecond line\n".repeat(40)
+        source.status.value = OfflineStatus(
+            offline = false,
+            waiting = 0,
+            failed = 2,
+            refused = listOf(REFUSED.copy(text = text, canRetry = false), REFUSED.copy(id = "w2", text = text)),
+        )
+        val vm = SyncStatusViewModel(source)
+        runCurrent()
+        assertEquals(listOf(text, text), vm.state.value.refused.map { it.text })
+        assertEquals(listOf(false, true), vm.state.value.refused.map { it.canRetry })
+        vm.close()
+    }
+
     @Test fun `a connection lost for less than a second never shows offline`() = runTest(dispatcher) {
         val vm = SyncStatusViewModel(source)
         runCurrent()

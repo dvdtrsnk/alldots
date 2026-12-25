@@ -27,4 +27,9 @@ final class MacAreasTests: XCTestCase {
         XCTAssertNil(factory.view(for: .pending(.finance)))
         XCTAssertNil(factory.view(for: .settings(.devices)))
     }
+
+    func testTheAppHasASharingSheetForAProject() {
+        let factory = MacPageFactory(models: ScriptedScreenModelFactory(), areas: MacAppComposition.areas)
+        XCTAssertNotNil(factory.sharing(projectId: "p"))
+    }
 }

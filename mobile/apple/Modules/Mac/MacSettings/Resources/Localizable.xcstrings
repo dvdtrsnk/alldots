@@ -4857,6 +4857,70 @@
         }
       }
     },
+    "projectInvitations.failed" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Na pozvánku se nepodařilo odpovědět"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The invitation could not be answered"
+          }
+        }
+      }
+    },
+    "projectInvitations.none" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Žádná pozvánka nečeká"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No invitation is waiting"
+          }
+        }
+      }
+    },
+    "projectInvitations.none.detail" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánka do projektu se ukáže tady a nahoře v postranním panelu."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An invitation to a project shows here and on top of the sidebar."
+          }
+        }
+      }
+    },
+    "projectInvitations.title" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pozvánky do projektů"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Project invitations"
+          }
+        }
+      }
+    },
     "serverEnvironment.confirm" : {
       "localizations" : {
         "cs" : {

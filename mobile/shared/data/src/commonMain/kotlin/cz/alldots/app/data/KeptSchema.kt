@@ -11,6 +11,20 @@ internal suspend fun OfflineStore.keptSchema(account: String, space: String?): J
     answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
         ?.let { parseJsonObject(it.body) }
 
+/**
+ * The id the tenant [to] has for the database [databaseId] of the tenant [from], found by its key in the kept schema of
+ * both; `null` when either does not tell.
+ */
+internal suspend fun OfflineStore.databaseIdIn(
+    account: String,
+    databaseId: String,
+    from: String?,
+    to: String?,
+): String? {
+    val key = keptSchema(account, from).databases().entries.firstOrNull { it.value == databaseId }?.key ?: return null
+    return keptSchema(account, to).databases()[key]
+}
+
 /** The database ids of [this] schema, by canonical key; none without one. */
 internal fun JsonObject?.databases(): Map<String, String> {
     val databases = this?.get("databases") as? JsonArray ?: emptyList()

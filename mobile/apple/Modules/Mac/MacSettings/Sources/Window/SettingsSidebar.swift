@@ -14,6 +14,8 @@ struct SettingsSidebar: View {
     let appBlocking: Bool
     /// Off while a list of the page has the arrows.
     let takesArrows: Bool
+    /// How many invitations to projects wait.
+    let invitations: Int
 
     static let width: CGFloat = 216
 
@@ -104,6 +106,7 @@ private extension SettingsSidebar {
         let count = switch page {
         case .internetAccounts: profile.figures?.mailAccountsNeedingReauth ?? 0
         case .semp: profile.figures?.problemCount ?? 0
+        case .projectInvitations: invitations
         case .profile, .internetAccount, .calendars, .notifications, .appearance, .modules, .devices, .aiUsage,
              .appBlocking, .trash, .about: 0
         }

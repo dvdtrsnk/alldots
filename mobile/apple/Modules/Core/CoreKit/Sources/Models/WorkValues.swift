@@ -77,13 +77,31 @@ public struct ProjectRef: Equatable, Hashable, Sendable, Identifiable {
     public let color: String?
     public let parentId: String?
     public let ancestors: [String]
+    /// The shared space the project lives in, nil for the person's own.
+    public let spaceId: String?
+    /// The root of a shared project, which carries the mark; its subprojects do not.
+    public let isShared: Bool
+    /// The person can only read what the project holds.
+    public let readOnly: Bool
 
-    public init(id: String, title: String, color: String? = nil, parentId: String? = nil, ancestors: [String] = []) {
+    public init(
+        id: String,
+        title: String,
+        color: String? = nil,
+        parentId: String? = nil,
+        ancestors: [String] = [],
+        spaceId: String? = nil,
+        isShared: Bool = false,
+        readOnly: Bool = false
+    ) {
         self.id = id
         self.title = title
         self.color = color
         self.parentId = parentId
         self.ancestors = ancestors
+        self.spaceId = spaceId
+        self.isShared = isShared
+        self.readOnly = readOnly
     }
 
     /// The names from the top-level project down to this one, itself last.

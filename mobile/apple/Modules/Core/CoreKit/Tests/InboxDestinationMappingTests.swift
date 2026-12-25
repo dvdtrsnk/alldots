@@ -10,7 +10,8 @@ final class InboxDestinationMappingTests: XCTestCase {
     // MARK: - Tests
     @MainActor
     func testACardKeepsItsDestinationItsRefusalAndItsConfirmation() {
-        let garden = SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: "p0", ancestors: ["House"])
+        let garden = SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: "p0", ancestors: ["House"],
+            spaceId: nil, isShared: false, readOnly: false)
         let headed = SharedInboxScreenModel.card(InboxKotlinBuilders.card(
             id: "a",
             destination: SharedSDK.InboxDestinationState(
@@ -93,7 +94,8 @@ final class InboxDestinationMappingTests: XCTestCase {
             cardId: "a",
             spaces: [SharedSDK.ShareSpace(id: "s1", name: "Family")],
             spaceId: "s1",
-            projects: [SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [])],
+            projects: [SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [],
+                spaceId: nil, isShared: false, readOnly: false)],
             projectsPhase: .error
         ))
         guard case .content(let content) = SharedInboxScreenModel.state(state) else {

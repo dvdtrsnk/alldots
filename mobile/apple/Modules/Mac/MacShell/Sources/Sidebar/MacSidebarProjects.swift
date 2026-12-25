@@ -257,6 +257,8 @@ private extension MacProjectRow {
             }
         }
         Divider()
+        Button { window.showSharing(projectId: row.id) } label: { Text("project.share", bundle: .module) }
+            .accessibilityIdentifier(MacShellIdentifiers.projectShare)
         Button { addSubproject() } label: { Text("project.newSubproject", bundle: .module) }
         Button { startRenaming() } label: { Text("project.rename", bundle: .module) }
         if let status = shell.projectStatus {
