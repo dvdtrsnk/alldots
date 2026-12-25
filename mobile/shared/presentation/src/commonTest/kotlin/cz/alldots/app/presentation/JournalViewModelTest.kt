@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModelStore
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.domain.JournalPeriod
 import cz.alldots.app.domain.JournalPeriodType
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -579,6 +580,28 @@ class JournalViewModelTest : MainDispatcherTest() {
         vm.onAction(JournalAction.Select(JournalPeriodKind.DAY, "2026-10-16"))
         runCurrent()
         assertEquals(2, reads())
+        vm.close()
+    }
+
+    @Test fun `an event of a shared project is opened in its space`() = runTest(dispatcher) {
+        repository.onPeriod = { period ->
+            val page = periodPage(period)
+            val shared = event().copy(id = "e2", tenant = Tenant.Space("s1"))
+            content(page.copy(events = page.events + shared, unavailableProjects = listOf("Chata")))
+        }
+        val vm = loaded()
+        val received = mutableListOf<JournalEffect>()
+        backgroundScope.launch { vm.effects.collect { received += it } }
+
+        vm.onAction(JournalAction.OpenEvent("e1"))
+        vm.onAction(JournalAction.OpenEvent("e2"))
+        runCurrent()
+
+        assertEquals(
+            listOf<JournalEffect>(JournalEffect.OpenEvent("e1"), JournalEffect.OpenEvent("e2", "s1")),
+            received,
+        )
+        assertEquals(listOf("Chata"), vm.state.value.unavailableProjects)
         vm.close()
     }
 

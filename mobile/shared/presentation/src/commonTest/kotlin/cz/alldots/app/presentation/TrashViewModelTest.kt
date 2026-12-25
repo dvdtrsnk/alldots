@@ -9,6 +9,7 @@ import cz.alldots.app.domain.AccountTrashItem
 import cz.alldots.app.domain.AccountTrashPage
 import cz.alldots.app.domain.AccountTrashRepository
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Tenant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -89,6 +90,28 @@ class TrashViewModelTest : MainDispatcherTest() {
         )
         vm.close()
     }
+
+    @Test fun `a deleted thing of a shared project names it and a project that was not read is named`() =
+        runTest(dispatcher) {
+            val shared = TASK.copy(tenant = Tenant.Space("s1"), projectName = "Chata")
+            val recipes = RECIPES.copy(tenant = Tenant.Space("s1"), projectName = "Chata")
+            val page = AccountTrashPage(listOf(shared), 1, null, unavailableProjects = listOf("Loď"))
+            val vm = viewModel(
+                ScriptedTrash(
+                    items = listOf({ RepositoryResult.Content(page) }),
+                    databases = listOf({ RepositoryResult.Content(listOf(recipes)) }),
+                ),
+            )
+            runCurrent()
+            assertEquals(listOf("Chata"), vm.state.value.items.map { it.projectName })
+            assertEquals(listOf("Loď"), vm.state.value.unavailableProjects)
+
+            vm.onAction(TrashAction.SelectTab(TrashTab.DATABASES))
+            runCurrent()
+
+            assertEquals(listOf("Chata"), vm.state.value.databases.map { it.projectName })
+            vm.close()
+        }
 
     @Test fun `an empty trash is content with no rows`() = runTest(dispatcher) {
         val trash = ScriptedTrash(items = listOf({ RepositoryResult.Content(AccountTrashPage(emptyList(), 0, null)) }))
