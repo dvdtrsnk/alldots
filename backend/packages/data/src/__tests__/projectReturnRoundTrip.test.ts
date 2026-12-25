@@ -50,6 +50,11 @@ async function addParkedTranscriptionRows(): Promise<void> {
   await owner.world.run(() =>
     withTransaction(pool, async (client) => {
       await writeComputed(client, transcripts, moved, "suggestSpeakers", { proposedSpeakers: [] });
+      // A request that stays and names the project, which the move takes from it until the return.
+      await client.query("INSERT INTO recording_requests (file_item_id, project_item_id) VALUES ($1, $2)", [
+        staying,
+        project.projects.root,
+      ]);
       await client.query(
         `INSERT INTO transcript_action_item_states (transcript_item_id, action_item_id, state, task_item_id)
          VALUES ($1, 0, 'added', $2)`,

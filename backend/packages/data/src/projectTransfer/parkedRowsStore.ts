@@ -90,8 +90,15 @@ const PARKED_ROWS = {
     z.object({ item_id: id, template: json }),
     z.object({ series_id: id, skipped_dates: z.array(z.string()) }),
   ]),
-  /** The task that an action item of a transcript that stays made, which moved. */
-  transcript_action_item_states: z.object({ transcript_item_id: id, action_item_id: z.number(), task_item_id: id }),
+  /** What an action item of a transcript named and cannot name while the project is shared: its task or its person. */
+  transcript_action_item_states: z.object({
+    transcript_item_id: id,
+    action_item_id: z.number(),
+    task_item_id: id.nullable().optional(),
+    owner_person_id: id.nullable().optional(),
+  }),
+  /** A recording request that loses the project or the Event it names, which stays on the other side. */
+  recording_requests: z.object({ file_item_id: id, project_item_id: id.nullable(), event_item_id: id.nullable() }),
 } as const;
 
 export type ParkedTable = keyof typeof PARKED_ROWS;

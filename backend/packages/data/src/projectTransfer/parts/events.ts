@@ -321,10 +321,10 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
       merged: false,
     });
     const moving = new Set([masterId, ...series.days.map((day) => day.id)]);
-    const pushed = new Set<string>();
+    let masterPush: TakenEventPush["status"] | null = null;
     for (const push of pushes) {
       if (!moving.has(push.eventItemId) || push.status === "sent") continue;
-      pushed.add(push.eventItemId);
+      if (push.eventItemId === masterId) masterPush = push.status;
       if (push.status === "pending") {
         await recordBoundEventPushIntent(client, push.eventItemId, "update", binding.id, {
           restoresDay: isRestoredDayCode(push.lastErrorCode),
@@ -337,7 +337,9 @@ async function bindInSpace({ client, transfer }: TransferHalf, taken: readonly T
         });
       }
     }
-    if (cancels && !pushed.has(masterId)) {
+    // A cancellation that waits is sent also beside a push of the series that is held in conflict or failed.
+    const cancellationWaits = pushes.some((push) => !moving.has(push.eventItemId) && push.status === "pending");
+    if (cancels && masterPush !== "pending" && (cancellationWaits || masterPush === null)) {
       await recordBoundEventPushIntent(client, masterId, "update", binding.id);
       await enqueueCalendarBoundEventPush(client, masterId);
     }
