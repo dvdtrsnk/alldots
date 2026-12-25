@@ -652,7 +652,7 @@ export async function listBoundEventRemoteStatesOfAccount(
 }
 
 /**
- * Removes the base of a day the space did not have (`withDayBase`) from states of the calendar, whatever else they hold.
+ * Settles days of the calendar: removes their base (`withDayBase`) from the states, whatever else they hold.
  * Returns the rows changed, none when no state holds one by now.
  */
 export async function forgetBoundDayBases(

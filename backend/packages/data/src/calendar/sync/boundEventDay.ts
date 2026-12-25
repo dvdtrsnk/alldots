@@ -1,0 +1,308 @@
+// Who changed what on a day of a bound series. The state of each exception that no pass has settled keeps the day's base:
+// what the member's own series gave the day, and what a sync of the copy brought into the space since. What the exception
+// has beside that is the member's change. `takenFields` decides from it which fields the item of the space takes, and
+// `givenBackFields` which ones go when the member's exception does; both decide per field, with the date, the times and
+// the zone as one.
+import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
+import { copiedEndDate } from "../duplicateCalendarItem.js";
+import { occurrenceDayOf } from "../cancelledOccurrences.js";
+import { dayOfStart, EVENT_CANCELLED_PROPERTY_KEY, type LocalStart } from "../syncedEventFields.js";
+import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
+import { seriesFieldsOnDay } from "./boundEventOverwritten.js";
+import { remoteEventFieldsSchema } from "./calendarSyncSchemas.js";
+import {
+  baseFieldsOf,
+  boundProviderChanges,
+  comparedFields,
+  DETAIL_FIELD_KEYS,
+  hasUnseenDetails,
+  inSeriesZone,
+  isSameSchedule,
+  providedVersion,
+  SCHEDULE_GROUP_KEYS,
+  seriesFieldsOn,
+  snapshotFields,
+  textOf,
+} from "./remoteEventPatch.js";
+
+export const DAY_FIELDS = [...DETAIL_FIELD_KEYS, "schedule"] as const;
+/** What a person or a calendar changes of a day as one: a text, or when the day's event is. */
+export type DayField = (typeof DAY_FIELDS)[number];
+
+/** An Event's properties or a provider's fields. */
+type EventContent = Readonly<Partial<Record<keyof RemoteEventFields, unknown>>>;
+
+/** The keys of a provider's fields that make up `field`. */
+export function keysOf(field: DayField): readonly (keyof RemoteEventFields)[] {
+  return field === "schedule" ? [...SCHEDULE_GROUP_KEYS, "timeZone"] : [field];
+}
+
+function isSame(field: DayField, one: EventContent, other: EventContent): boolean {
+  return field === "schedule" ? isSameSchedule(one, other) : textOf(one[field]) === textOf(other[field]);
+}
+
+/** What the member's own series, with the fields `series`, gives the day of an exception that starts at `recurrenceId`. */
+export function ownSeriesFieldsOn(series: RemoteEventFields, recurrenceId: LocalStart): RemoteEventFields {
+  return { ...seriesFieldsOnDay(series, dayOfStart(recurrenceId)), recurrenceId };
+}
+
+const dayBaseSchema = z.strictObject({
+  /**
+   * What the member's own series gave the day: when the exception was first stored and, when that is another content, when
+   * it was last stored. A provider sends the same exception for a day that its series left behind and for one that was
+   * put there, so neither is a change.
+   */
+  given: z.array(remoteEventFieldsSchema).min(1).max(2),
+  /** The values of the exception that a sync of the copy brought into the space. */
+  brought: remoteEventFieldsSchema.partial(),
+  /**
+   * What the item had when a state of the day came to name one last: only its series' content, or content of its own.
+   * `null` while none has.
+   */
+  namedBeside: z.enum(["series", "content"]).nullable(),
+});
+export type DayBase = z.infer<typeof dayBaseSchema>;
+
+/** The base of an exception whose own series gives the day `given`, the first and the last of these. */
+export function newDayBase(given: readonly RemoteEventFields[], namedBeside: DayBase["namedBeside"] = null): DayBase {
+  const [first, ...later] = given;
+  if (first === undefined) throw new Error("The base of a day needs what the series gives it");
+  const last = later.at(-1);
+  const isMoved = last !== undefined && !isDeepStrictEqual(last, first);
+  return { given: isMoved ? [first, last] : [first], brought: {}, namedBeside };
+}
+
+/** `base` with what the member's series gives the day by now, `null` when that is not known. */
+export function withGiven(base: DayBase, current: RemoteEventFields | null): DayBase {
+  return current === null ? base : { ...base, given: newDayBase([...base.given, current]).given };
+}
+
+/**
+ * The snapshot of an exception that no pass has settled yet, with the base of its day. The first pass that finds the copy
+ * to be the source of truth settles it. The mark is no part of the provider's version.
+ */
+export function withDayBase(snapshot: Record<string, unknown>, base: DayBase): Record<string, unknown> {
+  return { ...snapshot, dayBase: base };
+}
+
+/** The base of a day whose state has the mark of `withDayBase`, `null` for any other state. */
+export function dayBaseOf({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): DayBase | null {
+  return baseSnapshot.dayBase === undefined ? null : dayBaseSchema.parse(baseSnapshot.dayBase);
+}
+
+/** One version of the day in the place of its base: the series' last one, with what a sync brought. */
+export function fieldsOfDayBase({ given, brought }: DayBase): RemoteEventFields {
+  return baseFieldsOf({ ...given.at(-1), ...brought });
+}
+
+/**
+ * `base` with the fields in which `event`, the next version of the exception, differs from `former`: a sync has written
+ * them into the space. The description and the link never are, for a copy that follows keeps its own.
+ */
+export function withBrought(base: DayBase, former: EventContent, event: RemoteEventFields): DayBase {
+  const brought = { ...base.brought };
+  for (const field of ["name", "place", "schedule"] as const) {
+    if (isSame(field, former, event)) continue;
+    Object.assign(brought, Object.fromEntries(keysOf(field).map((key) => [key, event[key]])));
+  }
+  return { ...base, brought };
+}
+
+/** `base` with what a sync of the member's other copy brought of the day, by the base `other` of that. */
+export function withBroughtOf(base: DayBase, other: DayBase | null): DayBase {
+  return other === null ? base : { ...base, brought: { ...base.brought, ...other.brought } };
+}
+
+/** `base` with its details completed by `complete`, once somebody has seen those of the member's series. */
+export function withCompletedDetails(
+  base: DayBase,
+  complete: (fields: RemoteEventFields) => RemoteEventFields,
+): DayBase {
+  return { ...base, given: base.given.map(complete) };
+}
+
+function hasBrought({ brought }: DayBase, field: DayField): boolean {
+  return Object.hasOwn(brought, field === "schedule" ? "date" : field);
+}
+
+/** Whether the member changed the field: the exception has another value than a sync brought, or than the series gave. */
+function isChanged(base: DayBase, field: DayField, event: EventContent): boolean {
+  return hasBrought(base, field)
+    ? !isSame(field, event, base.brought)
+    : base.given.every((given) => !isSame(field, event, given));
+}
+
+/** The provider's version of an exception. */
+export type DayVersion = Pick<RemoteEvent, "fields" | "detailsHidden">;
+
+/**
+ * The details that are no change of the member's: those `event` hides, and those it is the first to show, where the item
+ * (`held`) has another value than the stored version `row` or the base has none.
+ */
+function unseenDetails(
+  event: DayVersion,
+  row: { baseSnapshot: Record<string, unknown> } | null,
+  base: DayBase,
+  held: EventContent | null,
+): Set<DayField> {
+  if (event.detailsHidden === true) return new Set(DETAIL_FIELD_KEYS);
+  if (row === null || !hasUnseenDetails(row)) return new Set();
+  const known = fieldsOfDayBase(base);
+  const compared = held === null ? {} : comparedFields(row.baseSnapshot, event, { ...held }, false);
+  return new Set(
+    DETAIL_FIELD_KEYS.filter(
+      (key) => known[key] === null || (held !== null && textOf(compared[key]) === textOf(event.fields[key])),
+    ),
+  );
+}
+
+/** What the exception of a day is compared with to tell what the member changed. */
+export type DayComparison =
+  /** A new one, first read while the copy is the source. */
+  | { kind: "new"; base: DayBase }
+  /** One no pass has settled: `row` is its state, with the version stored last. */
+  | { kind: "unsettled"; base: DayBase; row: { baseSnapshot: Record<string, unknown> } }
+  /** One the space and the source agreed on in the version that `stored` are the fields of. */
+  | { kind: "settled"; stored: Record<string, unknown>; isGivenUp: boolean };
+
+/** The item of the space for the day, and its series. */
+export interface DayInSpace {
+  item: Readonly<Record<string, unknown>>;
+  series: Readonly<Record<string, unknown>>;
+  /** Whether the binding keeps the member's description and link out of the space. */
+  privateDetails: boolean;
+}
+
+/** What the space's series gives the day of the item. */
+function givenInSpace({ item, series }: Pick<DayInSpace, "item" | "series">): EventContent {
+  const date = occurrenceDayOf(item) ?? textOf(item.date);
+  return { ...series, date, endDate: date === null ? null : copiedEndDate(series, date, undefined) };
+}
+
+/**
+ * Whether every shared field of the live item has what the series of the space gives the day, also when the item is
+ * marked as the provider's exception. Any other item has content of its own, and so has a cancelled one.
+ */
+export function isPlainDay(day: DayInSpace): boolean {
+  if (day.item[EVENT_CANCELLED_PROPERTY_KEY] === true) return false;
+  const given = givenInSpace(day);
+  return sharedFields(day.privateDetails).every((field) => isSame(field, day.item, given));
+}
+
+function sharedFields(privateDetails: boolean): readonly DayField[] {
+  return privateDetails ? ["name", "place", "schedule"] : DAY_FIELDS;
+}
+
+/**
+ * The fields that the item of the space takes from the version `event` of the day's exception, when no change of the item
+ * waits for its push:
+ *
+ * - of a new exception, what the member changed;
+ * - of one no pass has settled, what the member changed and nobody changed in the space: the item has what its series
+ *   gives the day, a value of the base or that of the stored version. Where the item has the last one, the member's next
+ *   value follows it. None when the item had content of its own as the state came to name it and has it now, but for the
+ *   fields in which the provider's version differs from the stored one;
+ * - of a settled one, those that differ from the stored version, and of an item that is not the exception's any more also
+ *   those in which it has what its series gives.
+ */
+export function takenFields(event: DayVersion, comparison: DayComparison, day: DayInSpace): Set<DayField> {
+  const { item, privateDetails } = day;
+  const { fields } = event;
+  const given = givenInSpace(day);
+  const shared = sharedFields(privateDetails);
+  if (comparison.kind === "settled") {
+    const { stored, isGivenUp } = comparison;
+    const changes = boundProviderChanges(fields, stored, true);
+    const isHidden = (field: DayField) => event.detailsHidden === true && field !== "schedule";
+    return new Set(
+      shared.filter(
+        (field) =>
+          keysOf(field).some((key) => Object.hasOwn(changes, key)) ||
+          (isGivenUp && !isHidden(field) && isSame(field, item, given)),
+      ),
+    );
+  }
+  const { base } = comparison;
+  const unseen = unseenDetails(event, comparison.kind === "new" ? null : comparison.row, base, item);
+  const seen = shared.filter((field) => !unseen.has(field));
+  if (comparison.kind === "new") return new Set(seen.filter((field) => isChanged(base, field, fields)));
+  const stored = providedVersion(comparison.row)?.fields ?? snapshotFields(comparison.row.baseSnapshot);
+  const isNewer = (field: DayField): boolean => !isSame(field, fields, stored);
+  if (base.namedBeside !== "series" && !isPlainDay(day)) return new Set(seen.filter(isNewer));
+  return new Set(
+    seen.filter((field) => {
+      if (isSame(field, item, stored)) return isNewer(field) || isChanged(base, field, fields);
+      const isFree =
+        isSame(field, item, given) ||
+        base.given.some((each) => isSame(field, item, each)) ||
+        (hasBrought(base, field) && isSame(field, item, base.brought));
+      return isFree && isChanged(base, field, fields);
+    }),
+  );
+}
+
+/**
+ * The fields of the item that go with the member's exception, whose stored version has the fields `stored`: those that
+ * have its value, and of one no pass has settled also those with a value a sync brought. The rest is the space's own.
+ */
+export function givenBackFields(stored: RemoteEventFields, base: DayBase | null, day: DayInSpace): Set<DayField> {
+  return new Set(
+    sharedFields(day.privateDetails).filter(
+      (field) =>
+        isSame(field, day.item, stored) ||
+        (base !== null && hasBrought(base, field) && isSame(field, day.item, base.brought)),
+    ),
+  );
+}
+
+/**
+ * The fields a push merges the exception `event` with a waiting change of the item against: the base where the member
+ * changed them, else the exception's own.
+ */
+export function mergeBaseOfDay(
+  event: DayVersion,
+  base: DayBase,
+  row: { baseSnapshot: Record<string, unknown> } | null,
+  day: DayInSpace | null,
+): RemoteEventFields {
+  const { fields } = event;
+  const unseen = unseenDetails(event, row, base, day?.item ?? null);
+  const known = fieldsOfDayBase(base);
+  const merged: Record<string, unknown> = { ...fields };
+  for (const field of DAY_FIELDS) {
+    if (unseen.has(field) || !isChanged(base, field, fields)) continue;
+    // The item's own series gave it such a value, which is no change of the space's either.
+    const isPlain = day !== null && isSame(field, day.item, givenInSpace(day));
+    const from = isPlain ? spaceDayFields(fields, day) : known;
+    for (const key of keysOf(field)) merged[key] = from[key];
+  }
+  return asMergeBase(baseFieldsOf(merged), fields);
+}
+
+/** What the space's series gives the day of the exception with `fields`, as a provider would have it. */
+function spaceDayFields(fields: RemoteEventFields, { series, privateDetails }: DayInSpace): RemoteEventFields {
+  const floating = fields.timeFrom !== null && fields.timeZone === null;
+  const day = dayOfStart(fields.recurrenceId ?? fields.date);
+  return seriesFieldsOn(day, { ...series }, fields, { privateDetails, floating });
+}
+
+/** `base` for the merge of an exception with `fields`, which is at another time only where `isSameSchedule` says so. */
+export function asMergeBase(base: RemoteEventFields, fields: RemoteEventFields): RemoteEventFields {
+  const { date, endDate, timeFrom, timeTo, timeZone, recurrenceId } = fields;
+  if (isSameSchedule(fields, base)) return { ...base, recurrenceId, date, endDate, timeFrom, timeTo, timeZone };
+  return { ...base, recurrenceId, ...(timeFrom !== null && timeZone === null ? { timeZone } : {}) };
+}
+
+/**
+ * The fields of an exception in the zone they are wall clock in when they name none: that of the member's own series, by
+ * `base`, else that of the space's `series`.
+ */
+export function inOwnZone(
+  fields: RemoteEventFields,
+  base: DayBase,
+  series: Readonly<Record<string, unknown>>,
+): RemoteEventFields {
+  if (fields.timeFrom === null || fields.timeZone !== null) return fields;
+  return inSeriesZone({ ...fields, timeZone: base.given.at(-1)?.timeZone ?? null }, { ...series });
+}

@@ -49,10 +49,12 @@ import {
   type RemoteEventFields,
   type RemoteEventRef,
 } from "./adapter.js";
-import { baseOfNamedDay, fieldsOf, unsettledDaysOf } from "./boundEventCopy.js";
+import { exceptionDaysOf, fieldsOf } from "./boundEventCopy.js";
+import { asMergeBase, dayBaseOf, ownSeriesFieldsOn } from "./boundEventDay.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
+import { lastFieldsOf } from "./boundEventPatch.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
-import { followsSeriesCancelled, mergeBaseOf } from "./boundEventMove.js";
+import { followsSeriesCancelled } from "./boundEventMove.js";
 import {
   boundDayOf,
   boundEventFields,
@@ -117,7 +119,6 @@ import {
   awaitsMerge,
   baseFieldsOf,
   comparedFields,
-  dayBaseOf,
   hasUnseenDetails,
   isSentRestore,
   mergedEtagOf,
@@ -527,7 +528,8 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
     }
   }
   // The space does not have the day as the member does, which the next pass settles: a write now would replace it unseen.
-  if (dayBaseOf(state) !== null) return { kind: "awaitException", endpoint, ids };
+  // One that a move left to a merge is read first.
+  if (dayBaseOf(state) !== null && !awaitsMerge(state)) return { kind: "awaitException", endpoint, ids };
   if (target.item.deletedAt !== null) return { kind: "delete", endpoint, state, ids };
   const calendar = await getItemById(client, ids.calendarsDatabaseId, state.calendarItemId);
   if (calendar?.properties.readOnly === true) return { kind: "failed", code: "calendarNotWritable" };
@@ -555,7 +557,7 @@ async function comparedState(
   if (series === null || recurrenceId === null) return state;
   const master = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, series.id, state.calendarItemId);
   if (master === null) return state;
-  const base = mergeBaseOf(baseOfNamedDay(fieldsOf(master), recurrenceId), fieldsOf(state));
+  const base = asMergeBase(ownSeriesFieldsOn(fieldsOf(master), recurrenceId), fieldsOf(state));
   return { ...state, etag: null, baseSnapshot: { ...state.baseSnapshot, fields: base } };
 }
 
@@ -648,7 +650,7 @@ async function keepDay(
   const { state } = plan;
   const day = boundDayOf(context.target.item.properties);
   if (day === null || hasUnseenDetails(state) || current?.detailsHidden === true) return;
-  const values = current?.fields ?? baseFieldsOf(snapshotFields(state.baseSnapshot));
+  const values = current?.fields ?? lastFieldsOf(state);
   await storeInMemberTenant(context, plan, async (client) => {
     const series = await seriesOfException(client, context, state);
     // Without a state of the series the binding ended, and no restore reaches the provider any more.
@@ -823,9 +825,9 @@ async function takeRemoteVersion(
 ): Promise<CalendarEventPushResult> {
   const { plan, remote, merge } = result;
   const { state, endpoint } = plan;
-  // A rule the provider changed takes no day away that a pass has still to settle.
+  // A rule the provider changed takes no day away that the calendar has an exception of.
   const exceptionDays = await inPersonalTenantOf(context.pool, context.target.userId, async (client) =>
-    unsettledDaysOf(state, await listBoundEventRemoteStates(client, [state.calendarItemId])),
+    exceptionDaysOf(state, await listBoundEventRemoteStates(client, [state.calendarItemId])),
   );
   let applied: BoundSpaceOutcome;
   try {

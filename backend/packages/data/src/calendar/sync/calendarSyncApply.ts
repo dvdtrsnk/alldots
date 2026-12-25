@@ -35,7 +35,7 @@ import { accountOwnAddresses, reconcileSyncedInvitations, type RestatedEvent } f
 import { getTenantUserId } from "../../auth/usersStore.js";
 import { takeOverAwaitingSources } from "../calendarSourceTakeover.js";
 import { setMemberBindingsWritable } from "../calendarBindingStore.js";
-import { isHeldVersion, isToSettle, pairedCopyOf, restoredEvent } from "./boundEventCopy.js";
+import { isToSettle, pairedCopyOf, restoredEvent } from "./boundEventCopy.js";
 import { isOlderSequence, pairableEvents, type PairableEvent } from "./boundEventPairing.js";
 import type { RemoteEvent, RemoteEventFields } from "./adapter.js";
 import {
@@ -60,6 +60,7 @@ import {
   enqueueCalendarEventPush,
   enqueueCalendarMergeProposals,
 } from "./calendarAccountSyncEnqueue.js";
+import { takeOverNewIds } from "./boundEventReplacement.js";
 import {
   applyBoundOperation,
   boundOrder,
@@ -69,6 +70,7 @@ import {
   pairRemoteEvents,
   resumeWaitingBoundPushes,
   tellLeftCancellations,
+  unjoinedStateOf,
 } from "./boundEventPass.js";
 import {
   enterClaimedStep,
@@ -397,8 +399,10 @@ async function preparePass(
   for (const target of targets) {
     const storedEvents = await listEventRemoteStates(client, target.calendarItemId);
     const storedIds = new Set(storedEvents.map((event) => event.remoteId));
-    const { boundRows, heldIds, isListedLeft } = await takeUpBoundStates(client, input, target, storedIds);
-    if (isListedLeft) heldCalendars.add(target.calendarItemId);
+    const taken = await takeUpBoundStates(client, input, target, storedIds);
+    const { heldIds } = taken;
+    if (taken.isListedLeft) heldCalendars.add(target.calendarItemId);
+    const { rows: boundRows, replacedIds } = await takeOverNewIds(client, target, taken.boundRows);
     for (const row of boundRows) knownBoundStates.add(boundStateKey(row));
     // A binding that ended elsewhere (the member left, was removed or became a viewer) leaves the remote event to the
     // personal sync, which treats it as one it does not know, or as deleted when the provider has it no more. Its
@@ -413,7 +417,11 @@ async function preparePass(
     const fetched = new Set(fetchedUpserts.map((event) => event.remoteId));
     const deletedSeries = new Set(target.changes.deletions);
     const endedDays = ended.filter((row) => deletedSeries.has(seriesRemoteIdOf(row) ?? "")).map((row) => row.remoteId);
-    const deleted = new Set([...target.changes.deletions, ...endedDays].filter((remoteId) => !fetched.has(remoteId)));
+    const deleted = new Set(
+      [...target.changes.deletions, ...endedDays].filter(
+        (remoteId) => !fetched.has(remoteId) && !replacedIds.has(remoteId),
+      ),
+    );
     const deletions = [...deleted];
     // A day that the space does not have as the member does is settled by the first pass that finds the copy to be the
     // source, in the stored version when the provider sent none, or an older one.
@@ -446,8 +454,8 @@ async function preparePass(
         const master = fetchedUpserts.find(({ remoteId }) => remoteId === series.row.remoteId);
         const version = master === undefined ? series.row.baseSnapshot : snapshotOf(master);
         const exception = withSeriesDetails(event, version);
-        const isHeld = isHeldVersion(boundById.get(event.remoteId), series.row, exception, version);
-        changes.push({ kind: "create", live: series, event: exception, isHeld });
+        const former = unjoinedStateOf(boundById.get(event.remoteId), series.row);
+        changes.push({ kind: "create", live: series, event: exception, former });
       } else {
         personalUpserts.push(event);
       }
