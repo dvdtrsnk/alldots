@@ -1,4 +1,5 @@
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -123,6 +124,7 @@ private extension CollectionHeaderView {
         if isSearching || !query.isEmpty || !state.search.isEmpty {
             MacSearchField(text: $query, prompt: searchPrompt, onSubmit: leaveSearch)
                 .focused($isSearchFocused)
+                .holdsScreen(isSearchFocused)
                 .macInitialFocus($isSearchFocused)
                 .onEscape(isEnabled: isSearchFocused, endSearch)
                 .onKeyPress(.downArrow) {

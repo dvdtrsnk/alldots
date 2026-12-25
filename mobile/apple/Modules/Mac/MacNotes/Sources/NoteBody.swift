@@ -1,5 +1,6 @@
 import AppKit
 import CoreKit
+import DesignSystem
 import MacKit
 import SwiftUI
 
@@ -41,6 +42,8 @@ struct NoteBody: View {
     private var isActive
     @Environment(\.macPagePlacement)
     private var placement
+    @Environment(\.macPageContext)
+    private var context
 
     // MARK: - Init
     init(
@@ -62,6 +65,7 @@ struct NoteBody: View {
     // MARK: - Body
     var body: some View {
         content
+            .modifier(NoteHold(editor: editor, store: editor.store))
             .observing(editor.store) { effect in
                 // An effect can come before the text shows, as when the page is gone. Once it shows, it takes every
                 // change of the options itself; the ones here are of the first time this view was made.
@@ -113,6 +117,7 @@ private extension NoteBody {
         options.gutter = configuration.showsHandles ? NoteBlockHandle.width : 0
         options.placeholder = configuration.placeholder
         options.noteId = NoteIdentity(source).clipId
+        options.spaceId = context?.destination.spaceId
         if case .text = source { options.keepsText = true } else { options.offersSubpages = true }
         options.isEmbedded = placement == .embedded
         options.title = configuration.title
@@ -141,6 +146,20 @@ private extension NoteBody {
             try? await Task.sleep(for: .seconds(1))
             listening.cancel()
         }
+    }
+}
+
+/// Keeps the page of a note as it is while the note has the caret or its text is not saved yet.
+private struct NoteHold: ViewModifier {
+
+    // MARK: - Dependencies
+    @ObservedObject var editor: NoteEditor
+    /// Observed here for `saving`, which the editor does not publish.
+    @ObservedObject var store: ScreenStore<NoteEditorState, NoteEditorAction, NoteEditorEffect>
+
+    // MARK: - Body
+    func body(content: Content) -> some View {
+        content.holdsScreen(editor.isFocused || store.state.saving || editor.isRenaming)
     }
 }
 

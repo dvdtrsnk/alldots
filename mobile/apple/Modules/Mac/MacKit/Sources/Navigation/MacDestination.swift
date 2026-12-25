@@ -3,7 +3,8 @@ import Foundation
 
 /// Every page of the Mac app. A value names what the page shows and nothing else, so that a tab can keep it in its
 /// history and restore it after a relaunch (`Codable`). The area that shows each page is the one whose
-/// `MacAreaPages.view(for:models:)` answers for it.
+/// `MacAreaPages.view(for:models:)` answers for it. `spaceId` is the tenant of what the page shows: the id of a shared
+/// project's space, or `nil` for the person's own.
 public enum MacDestination: Hashable, Codable, Sendable {
 
     /// The page of a new tab: a greeting, the search and the pages visited lately (MacShell).
@@ -21,19 +22,19 @@ public enum MacDestination: Hashable, Codable, Sendable {
     /// The task lists, started as `TasksStart` says: today, or the tasks of a project (MacTasks).
     case tasks(TasksStart = TasksStart())
     /// The details of a task or an event: its title, dates, people, project and note (MacTasks).
-    case item(kind: ItemKind, id: String)
+    case item(kind: ItemKind, id: String, spaceId: String? = nil)
     /// The page of an event: its notes, recordings, transcripts and tasks (MacRecordings).
-    case meeting(eventId: String)
+    case meeting(eventId: String, spaceId: String? = nil)
 
     // MARK: - Collections
     /// A collection of any database: all projects, people, the files of a project (MacCollections).
-    case collection(CollectionTarget)
+    case collection(CollectionTarget, spaceId: String? = nil)
     /// The page of an item of any database, a project among them. `databaseKey` is its database's canonical key, if the
     /// caller knows it (MacCollections).
-    case collectionItem(id: String, databaseKey: String?)
+    case collectionItem(id: String, databaseKey: String?, spaceId: String? = nil)
     /// The page of notes of an item. A subpage has the titles of the pages above it in `trail`, outermost first;
     /// `focusTitle` when it was just made from an empty block (MacNotes).
-    case note(itemId: String, trail: [String] = [], focusTitle: Bool = false)
+    case note(itemId: String, trail: [String] = [], focusTitle: Bool = false, spaceId: String? = nil)
 
     // MARK: - Mail
     /// The mail, on a list: everything, a project, a folder or a mailbox. `title` names the folder of a list that is
@@ -50,7 +51,7 @@ public enum MacDestination: Hashable, Codable, Sendable {
     /// A place of Semp: a conversation, the chats, a run, the requests or its health (MacSemp).
     case semp(MacSempPlace = .latest)
     /// The agent of a project: its instructions, tools, automatic tasks and runs (MacSemp).
-    case projectAgent(projectId: String)
+    case projectAgent(projectId: String, spaceId: String? = nil)
 
     // MARK: - Modules
     case habits
@@ -60,7 +61,7 @@ public enum MacDestination: Hashable, Codable, Sendable {
     case sleep(night: String? = nil)
     case recordings
     /// The transcript of a recording (MacRecordings).
-    case transcript(recordingId: String)
+    case transcript(recordingId: String, spaceId: String? = nil)
 
     // MARK: - Account
     /// The deleted items (MacSettings).
@@ -106,7 +107,7 @@ public enum MacSempPlace: Hashable, Codable, Sendable {
     case chats
     case approvals
     case status
-    case run(id: String, messageId: String?)
+    case run(id: String, messageId: String?, spaceId: String? = nil)
 
     /// The latest chat the person had.
     public static let latest = thread(start: .latest, threadId: nil, inboxItemId: nil, title: nil, meta: nil)

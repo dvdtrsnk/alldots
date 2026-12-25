@@ -19,7 +19,7 @@ struct NewProjectPanel: View {
     @FocusState private var isFocused: Bool
 
     // MARK: - Init
-    init(parentId: String?, models: any ScreenModelFactory) {
+    init(parentId: String?, models: any ContentScreenModelFactory) {
         self.parentId = parentId
         _store = StateObject(wrappedValue: CollectionStore(models.makeCollection(target: Self.target(under: parentId))))
     }

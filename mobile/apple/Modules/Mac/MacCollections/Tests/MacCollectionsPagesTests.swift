@@ -16,10 +16,10 @@ final class MacCollectionsPagesTests: XCTestCase {
     }
 
     func testAnItemNamedWithoutItsDatabaseShowsTheDetailsOfATaskAndOfAnEvent() {
-        XCTAssertEqual(MacItemPage.details(itemId: "i1", databaseKey: "events"), .item(kind: .event, id: "i1"))
-        XCTAssertEqual(MacItemPage.details(itemId: "i1", databaseKey: "tasks"), .item(kind: .task, id: "i1"))
-        XCTAssertNil(MacItemPage.details(itemId: "i1", databaseKey: "projects"))
-        XCTAssertNil(MacItemPage.details(itemId: "i1", databaseKey: nil))
+        XCTAssertEqual(MacItemPage.details(itemId: "i1", databaseKey: "events", spaceId: nil), .item(kind: .event, id: "i1"))
+        XCTAssertEqual(MacItemPage.details(itemId: "i1", databaseKey: "tasks", spaceId: nil), .item(kind: .task, id: "i1"))
+        XCTAssertNil(MacItemPage.details(itemId: "i1", databaseKey: "projects", spaceId: nil))
+        XCTAssertNil(MacItemPage.details(itemId: "i1", databaseKey: nil, spaceId: nil))
     }
 
     func testItCreatesProjectsAndNothingElse() {

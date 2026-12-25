@@ -27,7 +27,7 @@ final class ProjectDeletionTests: XCTestCase {
                 return ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
             }
             let target = CollectionTarget.whole(databaseKey: key, databaseId: nil)
-            MacCollectionPage(target: target, models: models).delete(["p"], "Alldots")
+            MacCollectionPage(target: target, models: models, sharing: models).delete(["p"], "Alldots")
             try await Task.sleep(for: .milliseconds(100))
             XCTAssertEqual(asked, expected, key)
         }
@@ -43,7 +43,9 @@ final class ProjectDeletionTests: XCTestCase {
             return ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
         }
         let context = MacPageContext(destination: .item(id: "p", databaseKey: "projects"), placement: .tab)
-        let window = shown(MacItemPage(itemId: "p", databaseKey: "projects", models: models), in: context)
+        let window = shown(MacItemPage(
+            itemId: "p", databaseKey: "projects", spaceId: nil, models: models, sharing: models
+        ), in: context)
         try await wait { context.commands.contains { $0.id == "item.delete" } }
         context.commands.first { $0.id == "item.delete" }?.action()
         try await wait { item.actions.contains(.deletion(.request)) }
@@ -59,7 +61,9 @@ final class ProjectDeletionTests: XCTestCase {
         models.item = { _, _ in item }
         models.projectSharing = { _ in sharing }
         let context = MacPageContext(destination: .item(id: "p", databaseKey: "projects"), placement: .tab)
-        let window = shown(MacItemPage(itemId: "p", databaseKey: "projects", models: models), in: context)
+        let window = shown(MacItemPage(
+            itemId: "p", databaseKey: "projects", spaceId: nil, models: models, sharing: models
+        ), in: context)
         try await wait { context.commands.contains { $0.id == "item.delete" } }
         context.commands.first { $0.id == "item.delete" }?.action()
         try await Task.sleep(for: .milliseconds(50))

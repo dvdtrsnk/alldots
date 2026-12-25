@@ -47,7 +47,7 @@ final class MacSharingSheetTests: XCTestCase {
             let model = ScriptedProjectSharingScreenModel(
                 state: ProjectSharingState(phase: .error, failure: failure)
             )
-            let sheet = ShownSheet(SharingSession(model: model))
+            let sheet = ShownSheet(SharingSession(projectId: "p", model: model))
             try await eventually { sheet.press(MacKitIdentifiers.emptyAction) }
             XCTAssertEqual(model.actions, [.retry])
             sheet.close()
@@ -56,7 +56,7 @@ final class MacSharingSheetTests: XCTestCase {
 
     func testContinuingSendsOneInviteeWithTheRole() {
         let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
-        let session = SharingSession(model: model)
+        let session = SharingSession(projectId: "p", model: model)
         session.address = "  petr@example.com "
         session.role = .viewer
         session.continueSharing()
@@ -106,7 +106,7 @@ final class MacSharingSheetTests: XCTestCase {
             XCTAssertFalse(alert.message.isEmpty)
             for agrees in [false, true] {
                 let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .shared))
-                let session = SharingSession(model: model) { _, _ in agrees }
+                let session = SharingSession(projectId: "p", model: model) { _, _ in agrees }
                 await session.ask(question).value
                 XCTAssertEqual(model.actions, agrees ? [action] : [], alert.title)
             }
@@ -180,7 +180,7 @@ final class MacSharingSheetTests: XCTestCase {
                 state: ProjectSharingState(phase: .shared, working: true)
             )
             written = model
-            SharingSession(model: model).send(.createFeedLink)
+            SharingSession(projectId: "p", model: model).send(.createFeedLink)
         }
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertNotNil(written)
@@ -195,7 +195,7 @@ final class MacSharingSheetTests: XCTestCase {
             let model = ScriptedProjectSharingScreenModel(
                 state: ProjectSharingState(phase: phase, writeFailure: failure)
             )
-            let sheet = ShownSheet(SharingSession(model: model))
+            let sheet = ShownSheet(SharingSession(projectId: "p", model: model))
             try await eventually { sheet.press(ids.failureDismiss) }
             XCTAssertEqual(model.actions, [.dismissFailure], "\(phase)")
             sheet.close()
@@ -209,11 +209,11 @@ final class MacSharingSheetTests: XCTestCase {
             told.append(alert)
             return true
         }
-        let left = SharingSession(model: model, present: present)
+        let left = SharingSession(projectId: "p", model: model, present: present)
         await left.ask(.leave).value
         told = []
         left.ended(.projectGone)
-        let other = SharingSession(model: model, present: present)
+        let other = SharingSession(projectId: "p", model: model, present: present)
         other.follow(ProjectSharingState(), ProjectSharingState(phase: .shared, projectName: "Chalupa"))
         other.ended(.sharingEnded)
         other.ended(.projectGone)
@@ -223,6 +223,6 @@ final class MacSharingSheetTests: XCTestCase {
     }
 
     private func session(_ state: ProjectSharingState) -> SharingSession {
-        SharingSession(model: ScriptedProjectSharingScreenModel(state: state))
+        SharingSession(projectId: "p", model: ScriptedProjectSharingScreenModel(state: state))
     }
 }

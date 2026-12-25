@@ -43,6 +43,6 @@ extension MacDestination {
 
     /// The project whose page this is.
     public var projectId: String? {
-        if case .collectionItem(let id, "projects") = self { id } else { nil }
+        if case .collectionItem(let id, "projects", _) = self { id } else { nil }
     }
 }

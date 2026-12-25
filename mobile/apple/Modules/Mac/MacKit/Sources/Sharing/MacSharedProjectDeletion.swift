@@ -54,7 +54,10 @@ public struct MacSharedProjectDeletion {
             guard model.state.phase == .shared, model.state.role == read.role else {
                 return await self(projectId, title: title, over: window)
             }
-            return await send(isOwner ? .end(trash: true) : .leave, to: model, of: session, over: window)
+            MacOwnDepartures.shared.begin(projectId)
+            return await send(
+                isOwner ? .end(trash: true) : .leave, to: model, projectId: projectId, of: session, over: window
+            )
         }
     }
 }
@@ -66,6 +69,7 @@ private extension MacSharedProjectDeletion {
     func send(
         _ action: ProjectSharingAction,
         to model: any ProjectSharingScreenModel,
+        projectId: String,
         of session: Int,
         over window: NSWindow?
     ) async -> Outcome {
@@ -78,6 +82,7 @@ private extension MacSharedProjectDeletion {
             guard let ended = await first(of: model, within: nil, where: { !$0.working }),
                   session == MacPageWork.shared.endedSessions else { return .handled }
             guard let failure = ended.writeFailure else { return .gone }
+            MacOwnDepartures.shared.cancel(projectId)
             _ = await present(failureAlert(failure.macMessage), window)
             return .handled
         }

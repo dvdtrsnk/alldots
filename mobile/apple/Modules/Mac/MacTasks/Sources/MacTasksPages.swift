@@ -8,8 +8,8 @@ public enum MacTasksPages: MacAreaPages {
     public static func view(for destination: MacDestination, models: any ScreenModelFactory) -> AnyView? {
         switch destination {
         case .tasks(let start): AnyView(TasksPage(start: start, models: models))
-        case .item(let kind, let id): AnyView(ItemDetailsPage(kind: kind, itemId: id, models: models))
-        case .start, .inbox, .journal, .calendar, .invitations, .meeting, .collection, .collectionItem, .note, .mail,
+        case .item(let kind, let id, nil): AnyView(ItemDetailsPage(kind: kind, itemId: id, models: models))
+        case .start, .inbox, .journal, .calendar, .invitations, .item, .meeting, .collection, .collectionItem, .note, .mail,
              .mailThread, .mailCompose, .projectMailSignals, .semp, .projectAgent, .habits, .habit, .sleep, .recordings,
              .transcript, .trash, .settings, .pending: nil
         }
