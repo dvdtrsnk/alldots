@@ -77,8 +77,9 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
   if (role === "editor") await takeOverAfterCommittedChange(pool, action.memberUserId, action.spaceId);
 }
 
-function withEndingMembership(pool: Pool, work: (client: PoolClient) => Promise<void>): Promise<void> {
-  return retryingTransientConflicts(() => withTransaction(pool, work));
+/** One transaction in the space's scope, repeated when it deadlocks (`removeSpaceMember`). */
+function withEndingMembership(pool: Pool, spaceId: string, work: (client: PoolClient) => Promise<void>): Promise<void> {
+  return runInTenant(spaceId, () => retryingTransientConflicts(() => withTransaction(pool, work)));
 }
 
 /**
@@ -86,14 +87,14 @@ function withEndingMembership(pool: Pool, work: (client: PoolClient) => Promise<
  * membership this holds: the deadlock is retried.
  */
 export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): Promise<void> {
-  await withEndingMembership(pool, async (client) => {
+  await withEndingMembership(pool, action.spaceId, async (client) => {
     await lockSpaceForMembershipChange(client, action.spaceId);
     const memberships = await lockSpaceMemberships(client, action.spaceId, [action.actorUserId, action.memberUserId]);
     requireSpaceOwner(memberships, action.actorUserId);
     requireActiveNonOwner(memberships, action.memberUserId);
     await assertNoReturnRunning(client, action.spaceId);
     await endMembership(client, action.spaceId, action.memberUserId, "removed");
-    await unassignFormerMember(client, action.spaceId, action.memberUserId);
+    await unassignFormerMember(client, action.memberUserId);
   });
   await notifyMembershipChange(pool, {
     spaceId: action.spaceId,
@@ -139,7 +140,7 @@ export async function transferSpaceOwnership(
 }
 
 export async function leaveSpace(pool: Pool, spaceId: string, userId: string): Promise<void> {
-  await withEndingMembership(pool, async (client) => {
+  await withEndingMembership(pool, spaceId, async (client) => {
     await lockSpaceForMembershipChange(client, spaceId);
     const membership = (await lockSpaceMemberships(client, spaceId, [userId])).get(userId);
     if (membership?.state !== "active") throw new NotFoundError("Not found");
@@ -151,6 +152,6 @@ export async function leaveSpace(pool: Pool, spaceId: string, userId: string): P
       );
     }
     await endMembership(client, spaceId, userId, "left");
-    await unassignFormerMember(client, spaceId, userId);
+    await unassignFormerMember(client, userId);
   });
 }

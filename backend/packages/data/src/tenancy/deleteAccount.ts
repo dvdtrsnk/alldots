@@ -26,7 +26,7 @@ import {
 } from "./membershipsStore.js";
 import { transitionTenantStatus } from "./tenantsStore.js";
 import { publishTenantDeactivated } from "./tenantStatusSignal.js";
-import { unassignFormerMember } from "../tasks/unassignFormerMember.js";
+import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
 
 /**
  * Wrong or stale password, or lockout, on account deletion or `changePassword`. Not a 401, so a typo does
@@ -180,7 +180,7 @@ async function attemptAccountDeletion(
       if (pending.length > 0) throw new SpaceOwnershipPendingError(pending.map((space) => space.spaceId));
       if (owned.length > 0) return owned.map((space) => space.spaceId);
       const stillOwned = await removeUserFromSpaces(client, deletion.userId, (spaceId) =>
-        unassignFormerMember(client, spaceId, deletion.userId),
+        enqueueFormerMemberUnassign(client, spaceId, deletion.userId),
       );
       if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
       await cancelTransfers(client, transferIds);

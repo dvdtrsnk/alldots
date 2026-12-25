@@ -1,21 +1,26 @@
 import "../domainWriteHooks.js";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { CORE_TASK_NAMES, runOnce } from "@alldots/queue";
+import { deleteSpace } from "../tenancy/spaceDeletion.js";
+import { enqueueFormerMemberUnassign } from "../tasks/unassignFormerMember.js";
+import { createCoreTaskList } from "../worker.js";
+import { runAsSystem, runDetachedAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { createUser } from "../auth/usersStore.js";
 import { duplicateCalendarItem } from "../calendar/duplicateCalendarItem.js";
 import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
 import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
 import { createItemWithRelationsWithClient } from "../chokePoint/itemCreateWithRelations.js";
-import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { createItemWithClient, updateItemWithClient } from "../chokePoint/itemWrites.js";
 import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
 import type { WriterIdentity } from "../chokePoint/writerKind.js";
 import { withTransaction } from "../db/pool.js";
-import { createActionQueueAffinity } from "../scheduler/actions.js";
+import { createActionQueueAffinity, createActionRegistry } from "../scheduler/actions.js";
 import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
+import { replayTenantDeletions } from "../tenancy/tenantPurgeJob.js";
 import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
 import { createSpace } from "../tenancy/createSpace.js";
 import { deleteAccountAsAdmin } from "../tenancy/deleteAccount.js";
@@ -109,6 +114,34 @@ async function told(taskId: string): Promise<string[]> {
     [taskId],
   );
   return rows.map((row) => row.user_id);
+}
+
+async function deleteEditor(space: Space): Promise<void> {
+  await runAsSystem("test", () => deleteAccountAsAdmin(pool, { actorUserId: space.owner, targetUserId: space.editor }));
+}
+
+async function replayEditor(space: Space, outcome: "marked" | "alreadyDeleting" = "marked"): Promise<void> {
+  const { rows } = await adminPool.query<{ tenant_id: string }>("SELECT tenant_id FROM users WHERE id = $1", [
+    space.editor,
+  ]);
+  const tenantIds = rows.map((row) => row.tenant_id);
+  const result = await replayTenantDeletions(pool, tenantIds);
+  expect(result[outcome]).toEqual(tenantIds);
+}
+
+async function queuedUnassignJobs(): Promise<number> {
+  const { rowCount } = await adminPool.query("SELECT 1 FROM graphile_worker.jobs WHERE task_identifier = $1", [
+    CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN,
+  ]);
+  return rowCount ?? 0;
+}
+
+/** Runs the queued jobs through the handler of the production task list. */
+async function runUnassignJobs(): Promise<void> {
+  const name = CORE_TASK_NAMES.FORMER_MEMBER_UNASSIGN;
+  const task = createCoreTaskList(pool, createActionRegistry())[name];
+  if (!task) throw new Error(`No task '${name}'`);
+  await runOnce({ pgPool: adminPool, taskList: { [name]: task } });
 }
 
 /** The ways a person makes a task in a space; each takes what the request says of `assignees`. */
@@ -419,9 +452,15 @@ describe.each([
   [
     "deletes their account",
     async (space: Space) => {
-      await runAsSystem("test", () =>
-        deleteAccountAsAdmin(pool, { actorUserId: space.owner, targetUserId: space.editor }),
-      );
+      await deleteEditor(space);
+      await runUnassignJobs();
+    },
+  ],
+  [
+    "is deleted again by a replayed ledger",
+    async (space: Space) => {
+      await replayEditor(space);
+      await runUnassignJobs();
     },
   ],
 ])("a member who %s", (_how, end) => {
@@ -436,5 +475,88 @@ describe.each([
     expect((await stored(alone)).assignees).toEqual([]);
     expect((await stored(together)).assignees).toEqual([space.other]);
     expect((await stored(finished)).assignees).toEqual([space.editor]);
+  });
+});
+
+it("ends the membership of a member who leaves while a write that names them holds their task", async () => {
+  const space = await newSpace();
+  const id = await create(space, { name: "Held" });
+  const write = (client: PoolClient, propertiesPatch: Record<string, unknown>) =>
+    updateItemWithClient(client, { databaseId: space.tasks, itemId: id, propertiesPatch });
+
+  let ending: Promise<unknown> = Promise.resolve();
+  await runInTenant(space.id, () =>
+    withTransaction(pool, async (client) => {
+      await write(client, { name: "Still held" });
+      ending = runDetachedAsSystem("test", () => leaveSpace(pool, space.id, space.editor));
+      await vi.waitFor(async () => {
+        const { rows } = await adminPool.query(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        );
+        expect(rows).not.toHaveLength(0);
+      });
+      // Waits for the membership row the end holds, while the end waits for the task: a deadlock.
+      await write(client, { assignees: [space.editor, space.owner] });
+    }),
+  );
+  await ending;
+
+  expect((await stored(id)).assignees).toEqual([space.owner]);
+});
+
+describe("the job that unassigns a deleted account", () => {
+  it("runs after the deletion committed, also once more", async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Held" });
+
+    await deleteEditor(space);
+    // A process that stops here has stored the job with the end of the membership.
+    expect((await stored(id)).assignees).toEqual([space.editor]);
+    await runUnassignJobs();
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => enqueueFormerMemberUnassign(client, space.id, space.editor)),
+    );
+    await runUnassignJobs();
+
+    expect((await stored(id)).assignees).toEqual([]);
+  });
+
+  it("is queued once by a ledger that is replayed twice", async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Held" });
+
+    await replayEditor(space);
+    await replayEditor(space, "alreadyDeleting");
+    expect(await queuedUnassignJobs()).toBe(1);
+    await runUnassignJobs();
+
+    expect((await stored(id)).assignees).toEqual([]);
+  });
+
+  it("ends without writing when the space is being deleted", async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Held" });
+    await deleteEditor(space);
+    await runAsSystem("test", () =>
+      deleteSpace(pool, { spaceId: space.id, actorUserId: space.owner, confirmName: "Shared" }),
+    );
+
+    await runUnassignJobs();
+
+    expect((await stored(id)).assignees).toEqual([space.editor]);
+    expect(await queuedUnassignJobs()).toBe(0);
+  });
+
+  it("takes the person off the tasks of the ended membership also when they are a member again", async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Held" });
+    await deleteEditor(space);
+    await runAsSystem("test", () =>
+      withTransaction(pool, (client) => activateMembership(client, space.id, space.editor, "editor")),
+    );
+
+    await runUnassignJobs();
+
+    expect((await stored(id)).assignees).toEqual([]);
   });
 });

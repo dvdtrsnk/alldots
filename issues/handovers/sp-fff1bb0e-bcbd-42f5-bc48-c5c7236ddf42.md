@@ -11,9 +11,9 @@ Repository-Issue: sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42
 - **`WriterIdentity.requestedByUserId`** (new, optional) is read by that transform. No caller sets it yet.
 - **Sharing** `projectTransfer/assignMovedTasks.ts`: every live moved task, open or finished, is assigned to the
   given person by a direct write, with no notification. The share passes the project's owner.
-- **The end of a membership** (leave, removal, account deletion, replay of a deletion) takes the person out of
-  `assignees` of the open tasks of the space in the same transaction (`tasks/unassignFormerMember.ts`,
-  `db/pool.ts#runInSpaceOfEndedMembership`). Leave and removal retry a deadlock.
+- **The end of a membership** takes the person out of `assignees` of the open tasks of the space
+  (`tasks/unassignFormerMember.ts`). Leaving and removal do it in their transaction, in the space's scope, and retry a
+  deadlock. Account deletion and replay queue the `formerMemberUnassign` job for each ended membership.
 
 ## Notes for dependants
 

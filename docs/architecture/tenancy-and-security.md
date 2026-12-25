@@ -481,8 +481,7 @@ The rules:
 - `runInTenant` accepts only a canonical UUID. Postgres sees a system scope as no tenant.
 - `runDetachedAsSystem` starts a fresh system scope whatever the current one is. It is used to
   open shared I/O resources; to leave a tenant's scope for
-  another tenant that the caller's own state names (also the space of a membership that the caller's transaction has
-  just ended, `runInSpaceOfEndedMembership`): one user's tenants (below), a space whose active owner the person of
+  another tenant that the caller's own state names: one user's tenants (below), a space whose active owner the person of
   a Semp chat is (*Tenant kinds and memberships*) and the AI gateway's accounting of a space's call, which enters the personal tenant of the space's owner, a tenant id that the router function
   `ai_space_owner_tenant()` returns for the space in scope; and to announce a committed write, where the realtime
   publish re-enters the tenant of the caller's scope without its member ([Requests in a space](#requests-in-a-space),
@@ -691,16 +690,23 @@ decides what is pushed is always their own, read in their personal tenant.
   assignees of the series' current task, which is no new assignment: it writes none, whoever completed or stored the
   occurrence. The title and body hold at most 120 characters of the assigner's and of the task's name. The
   notification's `payload` holds the assigner's id as `assignerUserId`, by which the purge of that account deletes it.
-  A new task has its maker as assignee when the request names none
-  ([domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md)), and they are told nothing. The move of a
-  shared project assigns every live task it moves, finished ones too, to the project's owner alone and notifies nobody
-  (`projectTransfer/assignMovedTasks.ts`).
+  A new task created without the key `assignees` has the person who makes it as its assignee, with the exceptions of
+  [domain-calendar-tasks-and-media.md](domain-calendar-tasks-and-media.md), and they are told nothing. The move of a
+  shared project assigns every live task it moves to the project's owner alone and notifies nobody
+  (`projectTransfer/assignMovedTasks.ts`), finished ones too, since a task of nobody is in every member's day, also on
+  the day it was done.
 - **The end of a membership** in a space that goes on (leaving, removal, the deletion of the account) takes the person
-  out of `assignees` of the open (`notDone`) tasks of the space, in the transaction of the end and through the choke
+  out of `assignees` of the open (`notDone`) tasks of the space, so that none is left in nobody's day, through the choke
   point (`tasks/unassignFormerMember.ts`): a task that was theirs alone is then assigned to nobody. A finished task
-  keeps the name, and so does a task in the trash. The tasks are locked after the membership row, so a write of another
-  member that holds such a task and waits for the row deadlocks with it; leaving and removal retry
-  (`retryingTransientConflicts`). The end of a sharing is not this: the return clears `assignees` whole.
+  keeps the name, as the record of whose it was, and so does a task in the trash. The end of a sharing is not this: the
+  return clears `assignees` whole.
+  - Leaving and removal do it in the transaction of the end, in the space's scope. The tasks are locked after the
+    membership row, so a write of another member that holds such a task and waits for the row deadlocks with it; the
+    end retries (`retryingTransientConflicts`).
+  - An account deletion and its replay end memberships in the personal tenant's transaction, which writes no other
+    tenant's rows: it queues `formerMemberUnassign` for each ended membership, and the job does the same in the space's
+    scope. It takes the person out whatever their membership is by then, does nothing for a space that is gone or being
+    deleted, and may be repeated.
 - **Reminders.** `GET /api/calendar/reminders` serves the space form (`read`): each member's own personal values of
   alert, travel time, notifications and alarm, and their own `notify` value of the space calendar, decide what they are
   reminded of. The resync job of a space sends its silent push to the `active` iOS registrations of every `active`
@@ -1285,7 +1291,8 @@ decides what is pushed is always their own, read in their personal tenant.
     that is already `deleting` is skipped, so every step may be repeated.
   - A second transaction in the personal tenant's scope repeats the refusals, sets the user's `active`
     memberships in the other spaces to `removed` (taking each space row and membership row in the order of
-    the membership changes; a `deleting` space is skipped) and begins the deletion of the personal tenant. A user who
+    the membership changes; a `deleting` space is skipped), queues for each the job that takes the user out of its
+    open tasks (*The end of a membership*) and begins the deletion of the personal tenant. A user who
     is still an owner of an `active` or `provisioning` space at that point is 409 `space_ownership_pending`, so the
     personal tenant is never begun while a space would lose its owner. Without spaces owned alone, the first
     transaction does this itself.
