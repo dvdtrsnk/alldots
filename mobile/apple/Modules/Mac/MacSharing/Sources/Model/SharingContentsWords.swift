@@ -104,7 +104,7 @@ private extension SharingContentsWords {
     func links(_ links: [ProjectKeptLinks]) -> String? {
         var names: [String] = []
         var total = 0
-        for link in links where link.count > 0 {
+        for link in links where link.count >= 1 {
             let name = databaseName(link)
             if !names.contains(name) { names.append(name) }
             total += link.count

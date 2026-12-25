@@ -23,6 +23,7 @@ public final class MacShellModel: ObservableObject {
     let projectEdits: MacProjectEdits
     /// Ends the session of this Mac.
     let signOut: @MainActor () -> Void
+    private let present: MacProjectEdits.Present
 
     // MARK: - Properties
     private var observations: [Task<Void, Never>] = []
@@ -33,12 +34,26 @@ public final class MacShellModel: ObservableObject {
     private weak var accepting: MacWindowModel?
 
     // MARK: - Init
-    public init(
+    public convenience init(
         pages: MacPageFactory,
         preferences: MacShellPreferences,
         defaults: UserDefaults = .standard,
         signOut: @escaping @MainActor () -> Void
     ) {
+        self.init(pages: pages, preferences: preferences, defaults: defaults, signOut: signOut) {
+            await $0.present(over: $1)
+        }
+    }
+
+    /// `present` shows the alert that tells why an answer to an invitation was refused.
+    init(
+        pages: MacPageFactory,
+        preferences: MacShellPreferences,
+        defaults: UserDefaults,
+        signOut: @escaping @MainActor () -> Void,
+        present: @escaping MacProjectEdits.Present
+    ) {
+        self.present = present
         self.pages = pages
         self.preferences = preferences
         self.signOut = signOut
@@ -83,7 +98,8 @@ public final class MacShellModel: ObservableObject {
                         title: String(localized: "invitation.failed", bundle: .module), message: message
                     )
                     let window = NSApp.keyWindow
-                    Task { await alert.present(over: window) }
+                    guard let present = self?.present else { return }
+                    Task { _ = await present(alert, window) }
                 }
             }
         colors = overview.$state.combineLatest(projects.$state)

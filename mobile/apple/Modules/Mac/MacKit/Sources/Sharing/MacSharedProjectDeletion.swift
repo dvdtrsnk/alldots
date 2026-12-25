@@ -8,7 +8,7 @@ public struct MacSharedProjectDeletion {
 
     /// `ordinary`: nothing was done, the item is deleted as any other. `handled`: it was told or cancelled. `gone`: the
     /// server took it.
-    public enum Outcome {
+    public enum Outcome: Sendable {
         case ordinary, handled, gone
     }
 

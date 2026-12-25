@@ -215,6 +215,7 @@ private struct SheetWindowReader: NSViewRepresentable {
 }
 
 // MARK: - Preview
+@MainActor
 private func sheetPreview(_ state: ProjectSharingState) -> some View {
     MacSharingSheet(session: SharingSession(model: ScriptedProjectSharingScreenModel(state: state)))
 }

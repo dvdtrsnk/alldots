@@ -1,6 +1,7 @@
 import CoreKit
 import Foundation
 
+// MARK: - SpaceRole
 extension SpaceRole {
 
     var sharingTitle: String {
@@ -12,6 +13,7 @@ extension SpaceRole {
     }
 }
 
+// MARK: - ProjectSharingBlock
 extension ProjectSharingBlock {
 
     var macMessage: String {
