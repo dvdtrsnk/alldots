@@ -14,7 +14,7 @@ const EXPORT_STATUS_KEYS: Record<TenantExportStatus, MessageKey> = {
 };
 
 /**
- * The caller's exports of what `operations` is bound to, their account or a space they own: the request, the list with
+ * The caller's exports of what `operations` is bound to, their account or a shared project they own: the request, the list with
  * the state of each, and the download of a ready one. The list is read again when `operations` changes identity.
  */
 export function ExportSection({
@@ -25,7 +25,7 @@ export function ExportSection({
 }: {
   operations: TenantExportOperations;
   /** The level that fits the page around the section. */
-  heading: "h2" | "h3";
+  heading: "h2" | "h4";
   description: string;
   requestFailureMessage: (error: unknown) => string;
 }) {
