@@ -2,6 +2,7 @@
 // pairing of a member's copies of space Events, the changes of bound events applied to the space and stored in the
 // member's tenant, the series a binding that ended gives back to the personal sync, and the pushes that waited for the
 // account. The space side of one change is `boundEventSync.ts`.
+import { listDaysElsewhere } from "../eventDaysElsewhereStore.js";
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { errorName, runDetachedAsSystem, runInTenant } from "@alldots/shared";
@@ -20,6 +21,7 @@ import {
   setFollowerRole,
   type NewSpaceEventBinding,
   type SpaceEventBinding,
+  isSourceRole,
 } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
 import { hasOccurrenceAt } from "../occurrenceReset.js";
@@ -116,7 +118,7 @@ import {
   withSeriesDetails,
   withStoredDetails,
 } from "./remoteEventPatch.js";
-import { invitationOf } from "./syncedInvitations.js";
+import { invitationOf, ownOrganizerOf, readCopyFacts } from "./syncedInvitations.js";
 import {
   boundStateKey,
   deleteReplacedCopy,
@@ -204,7 +206,11 @@ async function readCancelledChanges(
           if (item === null) continue;
           const masterId = boundMasterIdOf(item);
           const series = masterId === item.id ? null : await getItemById(client, events.id, masterId);
-          changes.push({ calendarItemId, event: { item, series, privateDetails, spaceZone, restoresDay } });
+          const daysElsewhere = await listDaysElsewhere(client, series?.id ?? item.id);
+          changes.push({
+            calendarItemId,
+            event: { item, series, privateDetails, spaceZone, restoresDay, daysElsewhere },
+          });
         }
         return changes;
       }),
@@ -446,6 +452,7 @@ async function pairOne(
       writable: !target.calendar.readOnly,
       privateDetails: true,
       merged: match.merged,
+      ownOrganizer: await ownOrganizerOf(client, input.ids, target.calendarItemId, event.organizer),
     });
     const states = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     const others = states.filter(
@@ -706,8 +713,15 @@ async function applyUnlessRefused(
     const kept = states.filter((state) => !isDeletedIn(pass, state));
     for (const day of exceptionDaysOf(row, kept)) exceptionDays.add(day);
   }
+  const calendarFacts =
+    change.kind === "cancel" || seriesRemoteIdOf(row) !== null
+      ? null
+      : await inPersonalTenantOf(pool, binding.userId, (client) =>
+          readCopyFacts(client, ids, row.calendarItemId, change.event),
+        );
   try {
     return await applyBoundChangeWithMove(pool, change, {
+      calendarFacts,
       isStoredAnew: () => inPersonalTenantOf(pool, binding.userId, (client) => isStoredAnew(client, change.live)),
       decideDeletion: (eventUid) =>
         inPersonalTenantOf(pool, binding.userId, (client) => decideDeletion(client, ids, pass, row, eventUid)),
@@ -757,7 +771,7 @@ async function isStoredAnew(client: PoolClient, { row }: LiveBoundEvent): Promis
  */
 async function becameSource(client: PoolClient, { spaceId, bindingId }: BoundBinding): Promise<boolean> {
   const current = await getSpaceEventBindingById(client, spaceId, bindingId, { lock: "share" });
-  return current?.role === "sourceOfTruth" && current.state === "active";
+  return current !== null && isSourceRole(current.role) && current.state === "active";
 }
 
 /** Tells the member the value of theirs that a run which stopped took, and could not tell, once the space has it. */

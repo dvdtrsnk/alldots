@@ -1322,6 +1322,7 @@ describe("the shape of space_event_bindings", () => {
       "event_id:NO",
       "id:NO",
       "merged:NO",
+      "own_organizer:YES",
       "private_details:NO",
       "role:NO",
       "state:NO",
@@ -1351,7 +1352,7 @@ describe("the shape of space_event_bindings", () => {
       /UNIQUE.*\(tenant_id, event_id, user_id, calendar_item_id\) WHERE \(state = 'active'::text\)/,
     );
     expect(byName.get("space_event_bindings_source_uq")).toMatch(
-      /UNIQUE.*\(tenant_id, event_id\) WHERE .*state = 'active'::text.*role = 'sourceOfTruth'::text/,
+      /UNIQUE.*\(tenant_id, event_id\) WHERE .*state = 'active'::text.*'sourceOfTruth'::text, 'mirror'::text/,
     );
   });
 

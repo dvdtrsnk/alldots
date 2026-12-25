@@ -37,6 +37,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { handleSharedCompanionPayload } from "../sharedCompanionJob.js";
 import { currentTenantScope, runDetachedAsSystem, runInSpace } from "@alldots/shared";
 import { getDatabaseByModuleId } from "../../chokePoint/databasesStore.js";
 import { getItemById, getItemsByIds, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
@@ -56,6 +57,7 @@ import { inPersonalTenantOf } from "../../tenancy/userTenants.js";
 import {
   insertActiveSpaceEventBinding,
   listActiveMemberBindings,
+  isSourceRole,
   listEventBindings,
   listEventIdsToPairFor,
   type BindingRole,
@@ -95,7 +97,7 @@ import { baseSnapshotSchema } from "./calendarSyncSchemas.js";
 import { hasUnsentSeriesPush } from "./eventPushStore.js";
 import { hasWaitingInvitationRespond } from "./invitationRespondJob.js";
 import { heldBackSnapshot } from "./remoteEventPatch.js";
-import { copyRoleOf, lockInvitationOfEvent } from "./syncedInvitations.js";
+import { copyRoleOf, lockInvitationOfEvent, ownOrganizerOf } from "./syncedInvitations.js";
 
 const payloadSchema = z.union([z.strictObject({ eventId: z.uuid() }), z.strictObject({ userId: z.uuid() })]);
 
@@ -166,7 +168,8 @@ interface PairedException {
 /** A copy of the space Event in one account calendar of a member: the Events to pair and what pairs with them. */
 export interface PersonalCopy {
   calendarItemId: string;
-  role: Exclude<BindingRole, "sourceOfTruth">;
+  role: Exclude<BindingRole, "sourceOfTruth" | "mirror">;
+  ownOrganizer: string | null;
   writable: boolean;
   /**
    * The master or single Event first, then its exceptions in id order, each with the space Event it pairs with. An
@@ -244,8 +247,8 @@ async function readWork(
   input: z.infer<typeof payloadSchema>,
 ): Promise<PairingWork[]> {
   if ("eventId" in input) {
-    const sources = (await listEventBindings(client, spaceId, input.eventId)).filter(
-      (binding) => binding.role === "sourceOfTruth",
+    const sources = (await listEventBindings(client, spaceId, input.eventId)).filter((binding) =>
+      isSourceRole(binding.role),
     );
     const event = sources.length === 0 ? null : await readSpaceEvent(client, input.eventId);
     if (event === null) return [];
@@ -316,6 +319,7 @@ async function judgeCopy(
   if (await hasWaitingAttendeesChange(client, master.id)) return "jobOnItsWay";
   return {
     calendarItemId: state.calendarItemId,
+    ownOrganizer: await ownOrganizerOf(client, ids, state.calendarItemId, snapshot.data.organizer),
     role: await copyRoleOf(client, ids, state.calendarItemId, {
       ...snapshot.data,
       remoteId: state.remoteId,
@@ -512,6 +516,7 @@ async function pairCopies(
       eventId: target.eventId,
       userId,
       role: copy.role,
+      ownOrganizer: copy.ownOrganizer,
       calendarItemId: copy.calendarItemId,
       writable: copy.writable,
       // Only an attach asks the member whether the space gets their description and link. A copy that becomes the source
@@ -577,8 +582,12 @@ async function readSpaceName(pool: Pool): Promise<string> {
   return profile.name;
 }
 
-/** Runs in the space's scope as a job of the space. */
+/**
+ * Runs in the space's scope as a job of the space, but for the refresh of a shared companion event, which its owner's
+ * tenant queues.
+ */
 export async function handleCalendarSpaceEventPairingTask(pool: Pool, payload: unknown): Promise<void> {
+  if (await handleSharedCompanionPayload(pool, payload)) return;
   const input = payloadSchema.parse(payload);
   const scope = currentTenantScope();
   if (scope?.kind !== "tenant") throw new Error("The space event pairing runs in the scope of a space");

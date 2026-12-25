@@ -112,7 +112,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   deletes the rest before it deletes the space's memberships.
 - `space_event_bindings` is a global table (`id`, `tenant_id`, `event_id`, `user_id`, `role`, `calendar_item_id`,
   `writable`, `private_details`, `merged`, `state`, `created_at`, `ended_at`, `cancellation`) with the primary key `id`:
-  which member's calendar copies follow a space Event, as `sourceOfTruth`, `observer` or `attendee` (see *Calendar
+  which member's calendar copies follow a space Event, as `sourceOfTruth`, `mirror`, `observer` or `attendee` (see *Calendar
   bindings* in `domain-calendar-tasks-and-media.md`). `calendar_item_id` is the member's calendar in their personal
   tenant and has no key; `user_id` is null once the member's account is erased, and has a key to the member's row of
   `tenant_memberships`. It holds no content; `cancellation` holds the UID of the copy whose deletion cancelled the Event
@@ -121,6 +121,14 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   membership, a change of role to `viewer` ends their `sourceOfTruth` rows only, the erasure of a deleted account's
   membership of a space keeps them, ended, with `user_id` null, and the purge of a space deletes them before it deletes
   the space's memberships.
+- `event_calendar_facts` is a tenant table of a space (`tenant_id`, `event_id`, `lock`, `organizer`, `attendees`, `sequence`) keyed
+  by the series master or single Event and deleted with it: why the calendar decides about the Event, and the organizer
+  and attendees as the calendar last gave them. Its writers are the move of a project and the sync of the Event's source
+  (`calendar/eventCalendarFactsStore.ts`). `event_days_elsewhere` is a tenant table of a space (`tenant_id`,
+  `series_id`, `day`), deleted with the series: the days of a series whose items are in another project of the owner,
+  which names neither the item nor the project. `shared_companion_events` is a tenant table of the owner's personal
+  tenant (`tenant_id`, `companion_key`, `space_tenant_id`, `space_event_id`, `shown`): the companion of a subscribed
+  event that moved into a space. `space_tenant_id` and `space_event_id` have no key.
 - `event_merge_proposals` is a tenant table of the member's personal tenant (`id`, `tenant_id`, `event_item_id`,
   `space_tenant_id`, `space_event_id`, `state`, `created_at`, `decided_at`) with the primary key `(tenant_id, id)`, a
   composite key from `event_item_id` to `items` that deletes with the Event, and a unique index over `(tenant_id,

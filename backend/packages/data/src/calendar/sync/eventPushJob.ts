@@ -7,6 +7,7 @@
 // A conditional write the provider refuses means the Event changed there too: the provider's version is read and
 // merged with the local one field by field against the base the last sync or push stored (the provider wins a field
 // changed on both sides), the merge is applied here as the calendar sync, and the result is pushed once more.
+import { seriesOf, type Series } from "./elsewhereDays.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -70,6 +71,7 @@ import {
   findEventByRemoteId,
   getEventAccountCalendar,
   getEventRemoteState,
+  updateBoundEventRemoteState,
   listEventRemoteStatesByRemoteIds,
   resolveCalendarSyncIds,
   upsertEventRemoteState,
@@ -193,11 +195,6 @@ type Plan =
     };
 
 /** The series of an override, as the sync stored it. */
-interface Series {
-  eventItemId: string;
-  stored: StoredRemoteEvent;
-}
-
 interface PushContext {
   pool: Pool;
   ids: CalendarSyncIds;
@@ -440,13 +437,17 @@ async function planPush(
     // A cancelled occurrence of a synced series that the provider never had as an override.
     if (item.deletedAt === null || seriesId === null) return { kind: "nothing" };
     const day = occurrenceDayOf(item.properties);
-    const series = await seriesOf(client, ids, seriesId);
+    const series = await seriesOf(client, ids, seriesId, target?.calendarItemId ?? null);
     if (day === null || series === null || series.item.deletedAt !== null) return { kind: "nothing" };
     if (await isDayGone(client, item, series.item, lastErrorCode)) return { kind: "nothing" };
     const { calendarItemId, remoteId } = series.series.stored;
     if (await hasExceptionOfDay(client, calendarItemId, remoteId, day)) return { kind: "conflict" };
     const endpoint = await endpointOf(client, ids, calendarItemId);
-    const fields = localEventFields(series.item.properties, tenantZone, false);
+    const { bound } = series.series;
+    const fields =
+      bound === undefined
+        ? localEventFields(series.item.properties, tenantZone, false)
+        : baseFieldsOf(snapshotFields(bound.baseSnapshot));
     if (endpoint === null || fields === null) return { kind: "nothing" };
     const exceptionDates = exceptionDatesWith(series.item.properties, [day]);
     return { kind: "cancelOccurrence", endpoint, series: series.series, day, fields: { ...fields, exceptionDates } };
@@ -464,7 +465,7 @@ async function planPush(
         series: null,
       };
     }
-    const series = await seriesOf(client, ids, seriesId);
+    const series = await seriesOf(client, ids, seriesId, targetEndpoint.calendarItemId);
     const seriesGone = series === null || series.item.deletedAt !== null;
     if (seriesGone ? wasRefused(lastErrorCode) : await isDayGone(client, item, series.item, lastErrorCode)) {
       const former = series?.item ?? (await getItemById(client, ids.eventsDatabaseId, seriesId));
@@ -526,24 +527,13 @@ async function planPush(
 async function isDayGone(
   client: PoolClient,
   occurrence: ItemRow,
-  series: ItemRow,
+  series: Pick<ItemRow, "properties">,
   lastErrorCode: string | null,
 ): Promise<boolean> {
   if (!waitedForSeries(lastErrorCode)) return false;
   const start = originalStartOf(occurrence.properties, series.properties);
   if (start === null || readSyncedEventSeries(series.properties)?.rule === null) return false;
   return !(await hasOccurrenceAt(client, series.properties, start));
-}
-
-async function seriesOf(
-  client: PoolClient,
-  ids: CalendarSyncIds,
-  seriesId: string,
-): Promise<{ series: Series; item: ItemRow } | null> {
-  const stored = await getEventRemoteState(client, seriesId);
-  const item = await getItemById(client, ids.eventsDatabaseId, seriesId);
-  if (stored === null || item === null) return null;
-  return { series: { eventItemId: seriesId, stored }, item };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -995,7 +985,14 @@ async function cancelOccurrence(
     if (!(error instanceof CalendarSyncEventConflictError)) throw error;
     return waitForSeries(context, endpoint);
   }
+  const written = snapshotOf({ fields, seriesRemoteId: null, ...participantsOf(series.stored.baseSnapshot) });
+  const version = { calendarItemId: endpoint.calendarItemId, remoteId: ref.remoteId, etag: ref.etag };
   await storeResult(context, endpoint.account.accountItemId, async (client) => {
+    if (series.bound !== undefined) {
+      const href = ref.href ?? series.stored.href;
+      await updateBoundEventRemoteState(client, { ...version, href, baseSnapshot: written }, { keepsNonce: false });
+      return "sent";
+    }
     const row = await lockItemById(client, context.ids.eventsDatabaseId, series.eventItemId);
     if (row === null) throw new NotFoundError("Not found");
     await updateItemWithClient(
@@ -1017,7 +1014,7 @@ async function cancelOccurrence(
       remoteId: ref.remoteId,
       href: ref.href ?? series.stored.href,
       etag: ref.etag,
-      baseSnapshot: snapshotOf({ fields, seriesRemoteId: null, ...participantsOf(series.stored.baseSnapshot) }),
+      baseSnapshot: written,
     });
     return "sent";
   });

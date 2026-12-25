@@ -13,6 +13,8 @@ import type { ItemRow } from "../types.js";
 import { CALENDAR_MODULE_ID } from "./calendarModuleId.js";
 import { copiedEndDate } from "./duplicateCalendarItem.js";
 import { parseOccurrenceId, SUBSCRIBED_EVENT_KEY_PROPERTY_KEY } from "./eventOccurrenceId.js";
+import { listSharedCompanionsByPrefix } from "./sharedCompanionEvents.js";
+import { enqueueSharedCompanionRefresh } from "./sharedCompanionJob.js";
 import { materializeEventOccurrence, type MaterializeEventOccurrenceOptions } from "./materializeEventOccurrence.js";
 import { readSchedule, readSubscribedEventCalendars } from "./timelineSubscribedEventSource.js";
 
@@ -176,15 +178,24 @@ export async function refreshCompanionEvents(
       FOR UPDATE`,
     [events.id, prefix],
   );
-  if (rows.length === 0) return;
+  const shared = await listSharedCompanionsByPrefix(client, prefix);
+  if (rows.length === 0 && shared.length === 0) return;
   const isOverride = text(row.properties.recurrenceId) !== null;
   const overridden = isOverride ? new Set<string>() : await overriddenDays(client, row);
+  // A series row refreshes the companions of its occurrences that no override replaces; an override row only the one
+  // of the day it replaces.
+  const isOfRow = (day: string | null): boolean =>
+    isOverride
+      ? day === occurrenceDay(row, null)
+      : day === null || (text(row.properties.recurrenceRule) !== null && !overridden.has(day));
+  for (const companion of shared) {
+    const day = companionDay(companion.key);
+    if (!isOfRow(day)) continue;
+    await enqueueSharedCompanionRefresh(client, companion, companionFields(row, isOverride ? null : day));
+  }
   for (const companion of rows) {
     const day = companionDay(companion.key);
-    // A series row refreshes the companions of its occurrences that no override replaces; an override row only the
-    // one of the day it replaces.
-    if (isOverride && day !== occurrenceDay(row, null)) continue;
-    if (!isOverride && day !== null && (text(row.properties.recurrenceRule) === null || overridden.has(day))) continue;
+    if (!isOfRow(day)) continue;
     const current = await itemsStore.getItemById(client, events.id, companion.id);
     if (current === null) continue;
     const fields = companionFields(row, isOverride ? null : day);

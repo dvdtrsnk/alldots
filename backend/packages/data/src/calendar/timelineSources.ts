@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import type { CalendarLock } from "./eventCalendarFactsStore.js";
 import type { WallClock } from "../calendarTime.js";
 import type { EventTaskCounts, EventTaskRow, EventTaskState } from "../tasks/taskStateInEvent.js";
 import type { CalendarTimelineLookups } from "./timelineLookups.js";
@@ -26,6 +27,8 @@ export interface CalendarTimelineItem {
   kind: "event" | "task";
   id: string;
   databaseId: string;
+  /** Of an Event in a space: why the reader may not change its calendar fields; `null` when they may. */
+  calendarLock?: CalendarLock | null;
   title: string;
   type: string | null;
   date: string;

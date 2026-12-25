@@ -7,9 +7,24 @@ import { requireAffectedRows } from "../db/pool.js";
 
 const BINDING_STATES = ["active", "ended"] as const;
 
-export const BINDING_ROLES = ["sourceOfTruth", "observer", "attendee"] as const;
+export const BINDING_ROLES = ["sourceOfTruth", "mirror", "observer", "attendee"] as const;
 
 export type BindingRole = (typeof BINDING_ROLES)[number];
+
+/** The roles of an Event's source, of which it has at most one: what its values are taken from. */
+const SOURCE_ROLES_SQL = "('sourceOfTruth', 'mirror')";
+
+/** Whether the Event takes its values from a binding of this role. */
+export const isSourceRole = (role: BindingRole): boolean => role === "sourceOfTruth" || role === "mirror";
+
+/**
+ * The role of a binding `b` that stops being the source. A copy of a meeting others organize that is not in the
+ * organizer's calendar stays one its member answers through.
+ */
+const DEMOTED_ROLE_SQL = `CASE WHEN EXISTS (
+  SELECT 1 FROM event_calendar_facts f
+   WHERE f.event_id = b.event_id AND f.lock = 'organizedByOthers'
+     AND b.own_organizer IS DISTINCT FROM lower(f.organizer->>'email')) THEN 'attendee' ELSE 'observer' END`;
 
 export interface SpaceEventBinding {
   id: string;
@@ -26,6 +41,8 @@ export interface SpaceEventBinding {
    * copy of a source of truth that was one. It never changes.
    */
   merged: boolean;
+  /** The organizer's address when the copy's calendar is that organizer's own, else `null`. */
+  ownOrganizer: string | null;
 }
 
 const bindingRow = z.object({
@@ -37,9 +54,10 @@ const bindingRow = z.object({
   writable: z.boolean(),
   private_details: z.boolean(),
   merged: z.boolean(),
+  own_organizer: z.string().nullable(),
 });
 
-const BINDING_COLUMNS = "id, role, state, user_id, calendar_item_id, writable, private_details, merged";
+const BINDING_COLUMNS = "id, role, state, user_id, calendar_item_id, writable, private_details, merged, own_organizer";
 
 function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
   return {
@@ -51,6 +69,7 @@ function bindingOf(row: z.infer<typeof bindingRow>): SpaceEventBinding {
     writable: row.writable,
     privateDetails: row.private_details,
     merged: row.merged,
+    ownOrganizer: row.own_organizer,
   };
 }
 
@@ -70,8 +89,27 @@ export async function getSourceOfTruthBinding(
   return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));
 }
 
-/** The member's oldest active `attendee` binding of a space Event (the series master for a series); `null` when they hold none. */
-export async function getActiveAttendeeBinding(
+/** The active source of a space Event, its `sourceOfTruth` or `mirror`; `null` when it has none. */
+export async function getEventSource(
+  client: Pool | PoolClient,
+  spaceId: string,
+  eventId: string,
+  options: { lock?: "share" } = {},
+): Promise<SpaceEventBinding | null> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
+      WHERE tenant_id = $1 AND event_id = $2 AND state = 'active' AND role IN ${SOURCE_ROLES_SQL}
+     ${options.lock === "share" ? "FOR SHARE" : ""}`,
+    [spaceId, eventId],
+  );
+  return rows[0] === undefined ? null : bindingOf(bindingRow.parse(rows[0]));
+}
+
+/**
+ * The binding a member answers a space Event through: their oldest active `attendee` one, else their `mirror`; `null`
+ * when they hold neither. Whether its account may answer is the provider copy's to say.
+ */
+export async function getActiveAnsweringBinding(
   client: Pool | PoolClient,
   spaceId: string,
   eventId: string,
@@ -79,8 +117,8 @@ export async function getActiveAttendeeBinding(
 ): Promise<SpaceEventBinding | null> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
-      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role = 'attendee'
-      ORDER BY created_at, id
+      WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role IN ('attendee', 'mirror')
+      ORDER BY (role <> 'attendee'), created_at, id
       LIMIT 1`,
     [spaceId, eventId, userId],
   );
@@ -130,7 +168,7 @@ export async function listEventIdsToPairFor(
 ): Promise<string[]> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT event_id FROM space_event_bindings
-      WHERE tenant_id = $1 AND role = 'sourceOfTruth'
+      WHERE tenant_id = $1 AND role IN ${SOURCE_ROLES_SQL}
       GROUP BY event_id
      HAVING bool_and(state <> 'active' OR user_id <> $2)
       ORDER BY event_id`,
@@ -152,7 +190,7 @@ const FOLLOWED_EVENTS = `SELECT o.tenant_id, o.event_id FROM space_event_binding
 
 /**
  * The space Events of which the user holds an active binding and that have no active `sourceOfTruth` binding, whether
- * one ended or the Event was never attached. Their `sourceOfTruth` rows are first held `FOR SHARE`, so an ending that
+ * one ended, the source is a `mirror`, or the Event was never attached. The rows of their sources are first held `FOR SHARE`, so an ending that
  * has not committed yet is waited for instead of being read as an active source. Call it inside a transaction.
  */
 export async function listEventsAwaitingSource(
@@ -167,7 +205,7 @@ export async function listEventsAwaitingSource(
   ];
   await client.query(
     `SELECT 1 FROM space_event_bindings s
-      WHERE s.role = 'sourceOfTruth' AND (s.tenant_id, s.event_id) IN (${FOLLOWED_EVENTS})
+      WHERE s.role IN ${SOURCE_ROLES_SQL} AND (s.tenant_id, s.event_id) IN (${FOLLOWED_EVENTS})
       ORDER BY s.tenant_id, s.event_id, s.created_at, s.id
         FOR SHARE`,
     params,
@@ -207,7 +245,7 @@ export async function listActiveMemberBindings(
   if (keys.length === 0) return new Map();
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT b.tenant_id, b.event_id, b.id, b.role, b.state, b.user_id, b.calendar_item_id, b.writable, b.private_details,
-            b.merged
+            b.merged, b.own_organizer
        FROM space_event_bindings b
        JOIN unnest($2::uuid[], $3::uuid[], $4::uuid[]) AS k(tenant_id, event_id, calendar_item_id)
          ON b.tenant_id = k.tenant_id AND b.event_id = k.event_id AND b.calendar_item_id = k.calendar_item_id
@@ -238,7 +276,7 @@ export async function listOwnBindingsOfEvents(
   eventIds: readonly string[],
 ): Promise<Map<string, OwnBinding>> {
   const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT event_id, bool_or(role = 'sourceOfTruth') AS is_source FROM space_event_bindings
+    `SELECT event_id, bool_or(role IN ${SOURCE_ROLES_SQL}) AS is_source FROM space_event_bindings
       WHERE tenant_id = $1 AND user_id = $2 AND state = 'active' AND event_id = ANY($3::uuid[])
       GROUP BY event_id`,
     [spaceId, userId, eventIds],
@@ -265,7 +303,7 @@ export async function recordEventCancellation(
 ): Promise<void> {
   const result = await client.query(
     `UPDATE space_event_bindings SET cancellation = $3
-      WHERE tenant_id = $1 AND id = $2 AND state = 'ended' AND role = 'sourceOfTruth'`,
+      WHERE tenant_id = $1 AND id = $2 AND state = 'ended' AND role IN ${SOURCE_ROLES_SQL}`,
     [spaceId, bindingId, JSON.stringify(cancellation)],
   );
   requireAffectedRows(result, "the cancelled Event's source");
@@ -299,7 +337,7 @@ export async function listEventCancellations(
     `SELECT event_id, calendar_item_id, ended_at, cancellation FROM (
        SELECT DISTINCT ON (b.event_id) b.event_id, b.user_id, b.calendar_item_id, b.state, b.ended_at, b.cancellation
          FROM space_event_bindings b
-        WHERE b.tenant_id = $1 AND b.role = 'sourceOfTruth'
+        WHERE b.tenant_id = $1 AND b.role IN ${SOURCE_ROLES_SQL}
           AND b.event_id IN (SELECT c.event_id FROM space_event_bindings c
                               WHERE c.tenant_id = $1 AND c.user_id = $2 AND c.cancellation IS NOT NULL
                                 AND (c.event_id = ANY($3::uuid[]) OR c.cancellation->>'icalUid' = ANY($4::text[])))
@@ -328,6 +366,7 @@ export interface NewSpaceEventBinding {
   writable: boolean;
   privateDetails: boolean;
   merged: boolean;
+  ownOrganizer?: string | null;
 }
 
 /**
@@ -347,10 +386,12 @@ export async function insertActiveSpaceEventBinding(
     input.writable,
     input.privateDetails,
     input.merged,
+    input.ownOrganizer ?? null,
   ];
   const inserted = await client.query<Record<string, unknown>>(
-    `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged, state)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active')
+    `INSERT INTO space_event_bindings (tenant_id, event_id, user_id, role, calendar_item_id, writable, private_details, merged,
+                                       own_organizer, state)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active')
      ON CONFLICT (tenant_id, event_id, user_id, calendar_item_id) WHERE state = 'active' DO NOTHING
      RETURNING ${BINDING_COLUMNS}`,
     values,
@@ -367,17 +408,17 @@ export async function insertActiveSpaceEventBinding(
 
 /**
  * Gives the member's binding `bindingId`, which another copy keeps, the role of that copy, unless it is the Event's source
- * of truth by now or ended. Answers the binding as stored.
+ * by now or ended. Answers the binding as stored.
  */
 export async function setFollowerRole(
   client: PoolClient,
   spaceId: string,
   bindingId: string,
-  role: Exclude<BindingRole, "sourceOfTruth">,
+  role: Exclude<BindingRole, "sourceOfTruth" | "mirror">,
 ): Promise<SpaceEventBinding> {
   const { rows } = await client.query<Record<string, unknown>>(
     `UPDATE space_event_bindings SET role = $3
-      WHERE tenant_id = $1 AND id = $2 AND state = 'active' AND role <> 'sourceOfTruth'
+      WHERE tenant_id = $1 AND id = $2 AND state = 'active' AND role NOT IN ${SOURCE_ROLES_SQL}
       RETURNING ${BINDING_COLUMNS}`,
     [spaceId, bindingId, role],
   );
@@ -413,7 +454,7 @@ function endingCondition(ending: Ending): { condition: string; sourceOfTruthOnly
 }
 
 /**
- * Holds the Events' `sourceOfTruth` rows, ended ones included, until the transaction ends. Whatever ends a binding by
+ * Holds the rows of the Events' sources (`sourceOfTruth` and `mirror`), ended ones included, until the transaction ends. Whatever ends a binding by
  * `endBindingsWithHandover`, whatever promotes a successor and the settled trash of the Event take these first, so for
  * one Event the second of them reads what the first committed. With `share` the caller only needs the Event's source to
  * stay as it is, and does not wait for another such caller.
@@ -426,7 +467,7 @@ export async function lockSourceRows(
 ): Promise<void> {
   await client.query(
     `SELECT id FROM space_event_bindings
-      WHERE tenant_id = $1 AND event_id = ANY($2::uuid[]) AND role = 'sourceOfTruth'
+      WHERE tenant_id = $1 AND event_id = ANY($2::uuid[]) AND role IN ${SOURCE_ROLES_SQL}
       ORDER BY event_id, created_at, id
         ${mode === "share" ? "FOR SHARE" : "FOR UPDATE"}`,
     [spaceId, eventIds],
@@ -454,59 +495,99 @@ export async function setBindingPrivateDetails(
 const QUALIFIES_AS_SOURCE = `o.state = 'active' AND o.role = 'observer' AND o.writable
           AND m.state = 'active' AND m.role IN ('owner', 'editor')`;
 
-/** The Events among `eventIds` that lost their source and have a successor, which `takeOverEndedSource` would promote. */
+/** The locked facts `f` of the Event of the binding `o`, `NULL` columns for an open Event. */
+const FACTS_JOIN = `LEFT JOIN event_calendar_facts f ON f.tenant_id = o.tenant_id AND f.event_id = o.event_id AND f.lock IS NOT NULL`;
+
+/**
+ * Whether the member of `o` may change the calendar fields of the Event whose facts are `f` through their copy, as
+ * `boundEventWriteGuard.ts` reads it: any open Event; a locked one only with a copy of the Event itself, and one
+ * organized by others only with a copy in the organizer's own calendar.
+ */
+const MAY_CHANGE_THROUGH = `(f.lock IS NULL OR NOT o.merged AND (f.lock <> 'organizedByOthers'
+          OR o.own_organizer = lower(f.organizer->>'email')))`;
+
+/** A space Event's source-less or mirrored state, as `listEventsWithSuccessor` judges it. */
+const NEEDS_SUCCESSOR = (event: string): string => `NOT EXISTS (SELECT 1 FROM space_event_bindings a
+                         WHERE a.tenant_id = $1 AND a.event_id = ${event}
+                           AND a.role = 'sourceOfTruth' AND a.state = 'active')`;
+
+/**
+ * The bindings that may take an Event over, the best first: a writable observer that may change it, as its
+ * `sourceOfTruth`; for a locked Event else any other observer and then an attendee, as its `mirror`. A `mirror` gives
+ * way only to the first kind. `candidates` has `id`, `event_id` and `is_source_of_truth`.
+ */
+const CANDIDATES = `SELECT o.id, o.event_id, (${QUALIFIES_AS_SOURCE} AND ${MAY_CHANGE_THROUGH}) AS is_source_of_truth,
+        o.role AS role, o.created_at
+   FROM space_event_bindings o
+   JOIN tenant_memberships m ON m.tenant_id = o.tenant_id AND m.user_id = o.user_id
+   ${FACTS_JOIN}
+  WHERE o.tenant_id = $1 AND o.event_id = ANY($2::uuid[]) AND o.state = 'active' AND o.role IN ('observer', 'attendee')
+    AND m.state = 'active'
+    AND (${QUALIFIES_AS_SOURCE} AND ${MAY_CHANGE_THROUGH}
+         OR f.lock IS NOT NULL AND NOT EXISTS (SELECT 1 FROM space_event_bindings x
+                                                WHERE x.tenant_id = o.tenant_id AND x.event_id = o.event_id
+                                                  AND x.state = 'active' AND x.role = 'mirror'))
+    AND ${NEEDS_SUCCESSOR("o.event_id")}
+    AND EXISTS (SELECT 1 FROM space_event_bindings e
+                 WHERE e.tenant_id = $1 AND e.event_id = o.event_id AND e.role IN ${SOURCE_ROLES_SQL}
+                   AND (e.state = 'ended' OR e.role = 'mirror'))`;
+
+/** The Events among `eventIds` that lost their source, or have a `mirror`, and have a successor. */
 export async function listEventsWithSuccessor(
   client: PoolClient,
   spaceId: string,
   eventIds: readonly string[],
 ): Promise<Set<string>> {
-  const { rows } = await client.query<Record<string, unknown>>(
-    `SELECT DISTINCT o.event_id FROM space_event_bindings o
-       JOIN tenant_memberships m ON m.tenant_id = o.tenant_id AND m.user_id = o.user_id
-      WHERE o.tenant_id = $1 AND o.event_id = ANY($2::uuid[]) AND ${QUALIFIES_AS_SOURCE}
-        AND EXISTS (SELECT 1 FROM space_event_bindings e
-                     WHERE e.tenant_id = $1 AND e.event_id = o.event_id
-                       AND e.role = 'sourceOfTruth' AND e.state = 'ended')
-        AND NOT EXISTS (SELECT 1 FROM space_event_bindings a
-                         WHERE a.tenant_id = $1 AND a.event_id = o.event_id
-                           AND a.role = 'sourceOfTruth' AND a.state = 'active')`,
-    [spaceId, eventIds],
-  );
+  const { rows } = await client.query<Record<string, unknown>>(`SELECT DISTINCT c.event_id FROM (${CANDIDATES}) c`, [
+    spaceId,
+    eventIds,
+  ]);
   return new Set(rows.map((row) => eventIdRow.parse(row).event_id));
 }
 
 /**
- * Makes the Event's oldest active `observer` binding that is writable and whose member holds an active `owner` or
- * `editor` membership its `sourceOfTruth`; nothing when the Event has no ended `sourceOfTruth` binding, has an active
- * one, or has no such observer. A successor of the same member as the latest ended one that is not `merged` takes over
- * its `private_details`. Any other gets them true: only the member who shared an Event chose to share their details, and
- * they chose it for that event, not for one merged into it. The caller holds `lockSourceRows`.
+ * Gives the Event the best of its `CANDIDATES`; nothing when it never had a source, has a `sourceOfTruth`, or has no
+ * candidate. A `mirror` it has becomes an observer first. A successor of the same member as the latest ended source
+ * that is not `merged` takes over its `private_details`. Any other gets them true: only the member who shared an Event
+ * chose to share their details, and they chose it for that event, not for one merged into it. The caller holds
+ * `lockSourceRows`.
  */
 async function promoteSuccessor(client: PoolClient, spaceId: string, eventId: string): Promise<void> {
-  await client.query(
-    `WITH ended AS (
-       SELECT user_id, private_details FROM space_event_bindings
-        WHERE tenant_id = $1 AND event_id = $2 AND role = 'sourceOfTruth' AND state = 'ended'
-        ORDER BY ended_at DESC, id
-        LIMIT 1
-     ), successor AS (
-       SELECT o.id FROM space_event_bindings o
-         JOIN tenant_memberships m ON m.tenant_id = o.tenant_id AND m.user_id = o.user_id
-        WHERE o.tenant_id = $1 AND o.event_id = $2 AND ${QUALIFIES_AS_SOURCE}
-          AND NOT EXISTS (SELECT 1 FROM space_event_bindings a
-                           WHERE a.tenant_id = $1 AND a.event_id = $2
-                             AND a.state = 'active' AND a.role = 'sourceOfTruth')
-        ORDER BY o.created_at, o.id
-        LIMIT 1
-          FOR UPDATE OF o
-     )
-     UPDATE space_event_bindings s
-        SET role = 'sourceOfTruth',
-            private_details = s.merged OR s.user_id IS DISTINCT FROM ended.user_id OR ended.private_details
-       FROM successor, ended
-      WHERE s.id = successor.id`,
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT c.id, c.is_source_of_truth FROM (${CANDIDATES}) c
+      ORDER BY NOT c.is_source_of_truth, c.role <> 'observer', c.created_at, c.id
+      LIMIT 1`,
+    [spaceId, [eventId]],
+  );
+  if (rows[0] === undefined) return;
+  const successor = z.object({ id: z.uuid(), is_source_of_truth: z.boolean() }).parse(rows[0]);
+  // The former source: the latest ended one, or the mirror that now gives way.
+  const former = await client.query<Record<string, unknown>>(
+    `SELECT user_id, private_details FROM space_event_bindings
+      WHERE tenant_id = $1 AND event_id = $2 AND role IN ${SOURCE_ROLES_SQL} AND (state = 'ended' OR role = 'mirror')
+      ORDER BY (state = 'active') DESC, ended_at DESC, id
+      LIMIT 1`,
     [spaceId, eventId],
   );
+  await client.query(
+    `UPDATE space_event_bindings b SET role = ${DEMOTED_ROLE_SQL}
+      WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.state = 'active' AND b.role = 'mirror'`,
+    [spaceId, eventId],
+  );
+  const ended = z.object({ user_id: z.uuid().nullable(), private_details: z.boolean() }).parse(former.rows[0]);
+  const result = await client.query(
+    `UPDATE space_event_bindings
+        SET role = $3, private_details = merged OR user_id IS DISTINCT FROM $4::uuid OR $5::boolean
+      WHERE tenant_id = $1 AND id = $2 AND state = 'active'`,
+    [
+      spaceId,
+      successor.id,
+      successor.is_source_of_truth ? "sourceOfTruth" : "mirror",
+      ended.user_id,
+      ended.private_details,
+    ],
+  );
+  requireAffectedRows(result, "the successor of the source");
 }
 
 /**
@@ -533,6 +614,8 @@ export async function moveSourceToOwnCopy(
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT ${BINDING_COLUMNS} FROM space_event_bindings
       WHERE tenant_id = $1 AND event_id = $2 AND user_id = $3 AND state = 'active' AND role = 'observer' AND writable
+        AND EXISTS (SELECT 1 FROM space_event_bindings o ${FACTS_JOIN}
+                     WHERE o.tenant_id = $1 AND o.id = space_event_bindings.id AND ${MAY_CHANGE_THROUGH})
       ORDER BY created_at, id
         FOR UPDATE`,
     [spaceId, eventId, source.userId],
@@ -591,7 +674,7 @@ async function endBindingsWithHandover(client: PoolClient, spaceId: string, endi
     [spaceId, ...params],
   );
   const lostSource = ended.rows
-    .filter((row) => row.role === "sourceOfTruth")
+    .filter((row) => row.role === "sourceOfTruth" || row.role === "mirror")
     .map((row) => eventIdRow.parse(row).event_id)
     .sort();
   for (const eventId of lostSource) await promoteSuccessor(client, spaceId, eventId);
@@ -668,6 +751,33 @@ export async function lockActiveEventBindings(client: PoolClient, spaceId: strin
     [spaceId, eventId],
   );
   return rows.map((row) => row.id);
+}
+
+/**
+ * Makes the member's observer `bindingId` the Event's `sourceOfTruth` for a change of theirs, so that it goes out
+ * through their own calendar; the former source, a `mirror` too, becomes an observer. The caller holds
+ * `lockSourceRows`. `sharesDetails` lets the change of the description or link go along.
+ */
+export async function handOverToWriter(
+  client: PoolClient,
+  spaceId: string,
+  eventId: string,
+  bindingId: string,
+  { sharesDetails }: { sharesDetails: boolean },
+): Promise<void> {
+  // An Event has at most one active source, so the old one gives way first.
+  await client.query(
+    `UPDATE space_event_bindings b SET role = ${DEMOTED_ROLE_SQL}
+      WHERE b.tenant_id = $1 AND b.event_id = $2 AND b.state = 'active' AND b.role IN ${SOURCE_ROLES_SQL}
+        AND b.id <> $3`,
+    [spaceId, eventId, bindingId],
+  );
+  const result = await client.query(
+    `UPDATE space_event_bindings SET role = 'sourceOfTruth', private_details = private_details AND NOT $3
+      WHERE tenant_id = $1 AND id = $2 AND state = 'active'`,
+    [spaceId, bindingId, sharesDetails],
+  );
+  requireAffectedRows(result, "the writer's source");
 }
 
 /** Ends every active binding of a space Event, whoever's. Returns how many ended. */

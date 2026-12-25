@@ -3710,13 +3710,15 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 
 -- Ids, roles, states, flags and the UID in `cancellation` only: a member's calendar Event (`calendar_item_id`, a
 -- calendar of the member's personal tenant) that follows the space Event (the series master of a series). `user_id`
--- is null once that user's account is purged. An Event has at most one active `sourceOfTruth` binding, the one whose
--- provider receives its changes, and one active binding per member and calendar. The provider identity is in the
+-- is null once that user's account is purged. An Event has at most one active binding of the roles `sourceOfTruth`, the
+-- one whose provider receives its changes, and `mirror`, whose copy the Event takes its values from and to which
+-- nothing is written, and one active binding per member and calendar. `own_organizer` is the organizer's address when
+-- the copy's calendar is that organizer's own, else null. The provider identity is in the
 -- member's `bound_event_remote_state`. `merged` is true for a binding made by an accepted merge proposal, whose copy
 -- was another event than the space Event, and for one the sync made for a new copy, with the same UID, of a source of
 -- truth that was one, also after another event took the place of that copy. Such a binding never takes over the
--- choice to share the description and link (`private_details`). `cancellation` is set on an ended `sourceOfTruth`
--- binding through which the provider's deletion cancelled the Event: the UID of the deleted copy, by which
+-- choice to share the description and link (`private_details`). `cancellation` is set on an ended `sourceOfTruth` or
+-- `mirror` binding through which the provider's deletion cancelled the Event: the UID of the deleted copy, by which
 -- the member's copy brings the Event back, and the ids of the items that were cancelled before and stay so. It is
 -- cleared with `user_id`.
 CREATE TABLE public.space_event_bindings (
@@ -3729,13 +3731,14 @@ CREATE TABLE public.space_event_bindings (
     writable boolean NOT NULL,
     private_details boolean NOT NULL,
     merged boolean NOT NULL,
+    own_organizer text,
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
     cancellation jsonb,
-    CONSTRAINT space_event_bindings_cancellation_check CHECK (((cancellation IS NULL) OR ((state = 'ended'::text) AND (role = 'sourceOfTruth'::text) AND (user_id IS NOT NULL)))),
+    CONSTRAINT space_event_bindings_cancellation_check CHECK (((cancellation IS NULL) OR ((state = 'ended'::text) AND (role = ANY (ARRAY['sourceOfTruth'::text, 'mirror'::text])) AND (user_id IS NOT NULL)))),
     CONSTRAINT space_event_bindings_ended_check CHECK (((state = 'ended'::text) = (ended_at IS NOT NULL))),
-    CONSTRAINT space_event_bindings_role_check CHECK ((role = ANY (ARRAY['sourceOfTruth'::text, 'observer'::text, 'attendee'::text]))),
+    CONSTRAINT space_event_bindings_role_check CHECK ((role = ANY (ARRAY['sourceOfTruth'::text, 'mirror'::text, 'observer'::text, 'attendee'::text]))),
     CONSTRAINT space_event_bindings_state_check CHECK ((state = ANY (ARRAY['active'::text, 'ended'::text])))
 );
 
@@ -3748,13 +3751,111 @@ CREATE UNIQUE INDEX space_event_bindings_tenant_id_id_uq ON public.space_event_b
 
 CREATE UNIQUE INDEX space_event_bindings_active_uq ON public.space_event_bindings USING btree (tenant_id, event_id, user_id, calendar_item_id) WHERE (state = 'active'::text);
 
-CREATE UNIQUE INDEX space_event_bindings_source_uq ON public.space_event_bindings USING btree (tenant_id, event_id) WHERE ((state = 'active'::text) AND (role = 'sourceOfTruth'::text));
+CREATE UNIQUE INDEX space_event_bindings_source_uq ON public.space_event_bindings USING btree (tenant_id, event_id) WHERE ((state = 'active'::text) AND (role = ANY (ARRAY['sourceOfTruth'::text, 'mirror'::text])));
 
 CREATE INDEX space_event_bindings_event_idx ON public.space_event_bindings USING btree (tenant_id, event_id);
 
 CREATE INDEX space_event_bindings_user_idx ON public.space_event_bindings USING btree (tenant_id, user_id) WHERE (state = 'active'::text);
 
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_event_bindings TO alldots_data;
+
+-- Nothing is pushed to a `mirror`: the push state accepts no such binding, and the settled pushes a binding had while
+-- it was the source go when it becomes a `mirror`.
+CREATE FUNCTION public.refuse_bound_event_push_to_mirror() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM space_event_bindings WHERE id = NEW.source_binding_id AND role = 'mirror') THEN
+    RAISE EXCEPTION 'a mirror binding receives no change' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER bound_event_push_state_mirror_trigger BEFORE INSERT OR UPDATE ON public.bound_event_push_state FOR EACH ROW EXECUTE FUNCTION public.refuse_bound_event_push_to_mirror();
+
+CREATE FUNCTION public.drop_bound_event_pushes_of_mirror() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'pg_temp'
+    AS $$
+BEGIN
+  DELETE FROM bound_event_push_state WHERE tenant_id = NEW.tenant_id AND source_binding_id = NEW.id;
+  RETURN NULL;
+END
+$$;
+
+CREATE TRIGGER space_event_bindings_mirror_trigger AFTER UPDATE OF role ON public.space_event_bindings FOR EACH ROW WHEN ((new.role = 'mirror'::text)) EXECUTE FUNCTION public.drop_bound_event_pushes_of_mirror();
+
+-- ----------------------------------------------------------------------------------------------------
+-- event_calendar_facts
+-- ----------------------------------------------------------------------------------------------------
+
+-- What an Event of a space says about its calendar, by the series master or single Event: why its calendar fields are
+-- locked, the organizer and attendees as the calendar last gave them, and the latest SEQUENCE a copy brought. An
+-- Event without a row is open.
+CREATE TABLE public.event_calendar_facts (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    event_id uuid NOT NULL,
+    lock text,
+    organizer jsonb,
+    attendees jsonb DEFAULT '[]'::jsonb NOT NULL,
+    sequence integer,
+    CONSTRAINT event_calendar_facts_lock_check CHECK ((lock = ANY (ARRAY['organizedByOthers'::text, 'readOnlyCalendar'::text, 'guestsInvited'::text]))),
+    CONSTRAINT event_calendar_facts_organizer_check CHECK ((jsonb_typeof(organizer) = 'object'::text)),
+    CONSTRAINT event_calendar_facts_attendees_check CHECK ((jsonb_typeof(attendees) = 'array'::text))
+);
+
+COMMENT ON TABLE public.event_calendar_facts IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.event_calendar_facts
+    ADD CONSTRAINT event_calendar_facts_pkey PRIMARY KEY (tenant_id, event_id);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_calendar_facts TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- event_days_elsewhere
+-- ----------------------------------------------------------------------------------------------------
+
+-- The days of a space series whose items are in another project of its owner: each is on the series' exceptionDates,
+-- and no calendar is told of that entry.
+CREATE TABLE public.event_days_elsewhere (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    series_id uuid NOT NULL,
+    day text NOT NULL,
+    CONSTRAINT event_days_elsewhere_day_check CHECK ((day ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text))
+);
+
+COMMENT ON TABLE public.event_days_elsewhere IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_pkey PRIMARY KEY (tenant_id, series_id, day);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.event_days_elsewhere TO alldots_side;
+
+-- ----------------------------------------------------------------------------------------------------
+-- shared_companion_events
+-- ----------------------------------------------------------------------------------------------------
+
+-- A companion of a subscribed event that moved into a space, in its owner's tenant: the companion's key and the Event
+-- of the space. The feed's import refreshes that Event by it, and the owner's timeline leaves the feed's own entry out
+-- while `shown`.
+CREATE TABLE public.shared_companion_events (
+    tenant_id uuid DEFAULT public.app_tenant_default() NOT NULL,
+    companion_key text NOT NULL,
+    space_tenant_id uuid NOT NULL,
+    space_event_id uuid NOT NULL,
+    shown boolean DEFAULT true NOT NULL
+);
+
+COMMENT ON TABLE public.shared_companion_events IS 'alldots:tenancy=tenant';
+
+ALTER TABLE ONLY public.shared_companion_events
+    ADD CONSTRAINT shared_companion_events_pkey PRIMARY KEY (tenant_id, space_tenant_id, space_event_id);
+
+CREATE INDEX shared_companion_events_key_idx ON public.shared_companion_events USING btree (tenant_id, companion_key);
+
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.shared_companion_events TO alldots_side;
 
 -- ----------------------------------------------------------------------------------------------------
 -- space_invitations
@@ -4406,6 +4507,15 @@ ALTER TABLE ONLY public.blobs
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
+ALTER TABLE ONLY public.event_calendar_facts
+    ADD CONSTRAINT event_calendar_facts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
+ALTER TABLE ONLY public.shared_companion_events
+    ADD CONSTRAINT shared_companion_events_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
+
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
@@ -4988,6 +5098,12 @@ ALTER TABLE ONLY public.agent_database_grants
 ALTER TABLE ONLY public.calendar_account_sync_state
     ADD CONSTRAINT calendar_account_sync_state_account_item_id_tenant_fkey FOREIGN KEY (tenant_id, account_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
+ALTER TABLE ONLY public.event_calendar_facts
+    ADD CONSTRAINT event_calendar_facts_event_id_tenant_fkey FOREIGN KEY (tenant_id, event_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
+ALTER TABLE ONLY public.event_days_elsewhere
+    ADD CONSTRAINT event_days_elsewhere_series_id_tenant_fkey FOREIGN KEY (tenant_id, series_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
+
 ALTER TABLE ONLY public.bound_event_push_state
     ADD CONSTRAINT bound_event_push_state_event_item_id_tenant_fkey FOREIGN KEY (tenant_id, event_item_id) REFERENCES public.items(tenant_id, id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED;
 
@@ -5239,6 +5355,24 @@ ALTER TABLE public.blobs ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON public.blobs AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
 
 CREATE POLICY tenant_rows ON public.blobs USING (true) WITH CHECK (true);
+
+ALTER TABLE public.event_calendar_facts ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.event_calendar_facts AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.event_calendar_facts USING (true) WITH CHECK (true);
+
+ALTER TABLE public.event_days_elsewhere ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.event_days_elsewhere AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.event_days_elsewhere USING (true) WITH CHECK (true);
+
+ALTER TABLE public.shared_companion_events ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON public.shared_companion_events AS RESTRICTIVE USING ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default))) WITH CHECK ((tenant_id = ( SELECT public.app_tenant_default() AS app_tenant_default)));
+
+CREATE POLICY tenant_rows ON public.shared_companion_events USING (true) WITH CHECK (true);
 
 ALTER TABLE public.bound_event_push_state ENABLE ROW LEVEL SECURITY;
 

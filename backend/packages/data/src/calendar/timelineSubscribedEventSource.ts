@@ -1,4 +1,6 @@
 import { DateTime } from "luxon";
+import { subscribedEventKey } from "./eventPages.js";
+import { listShownCompanionKeys } from "./sharedCompanionEvents.js";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
@@ -265,6 +267,13 @@ export async function readSubscribedEventTimelineItems(
     overridden.set(key, (overridden.get(key) ?? new Set()).add(recurrenceId));
   }
 
+  // An entry that a shared project shows as its own Event is left out here.
+  const shared = await listShownCompanionKeys(client);
+  const isShared = (row: StoredRow, day: string | null): boolean =>
+    shared.has(
+      subscribedEventKey(calendarByEvent.get(row.id)?.calendar_id ?? null, text(row.properties.uid) ?? row.id, day),
+    );
+
   const itemsOf = (entry: ScheduledRow, expand: boolean): CalendarTimelineItem[] => {
     const { row, schedule, recurrence } = entry;
     const calendar = calendarByEvent.get(row.id);
@@ -300,11 +309,15 @@ export async function readSubscribedEventTimelineItems(
       version: row.version,
       readOnly: true,
     });
-    if (recurrence === null) return [toItem(schedule, row.id)];
+    if (recurrence === null) {
+      const day = text(row.properties.recurrenceId)?.slice(0, 10) ?? null;
+      return isShared(row, day) ? [] : [toItem(schedule, row.id)];
+    }
     const replaced = overridden.get(seriesKey(calendar?.calendar_id, text(row.properties.uid)));
     const { occurrences, expanded } = occurrencesOf({ ...entry, recurrence }, context, expand);
     return occurrences
       .filter(({ originalStart }) => !recurrence.exceptions.has(originalStart) && !replaced?.has(originalStart))
+      .filter(({ schedule: shown }) => !isShared(row, expanded ? shown.date : null))
       .slice(0, MAX_OCCURRENCES_PER_SERIES)
       .map(({ schedule: shown }) => toItem(shown, expanded ? formatOccurrenceId(row.id, shown.date) : row.id));
   };

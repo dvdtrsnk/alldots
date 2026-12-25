@@ -1,6 +1,7 @@
 // "This and all future events" of a local Event series with a `recurrence` rule: ending the series before a day, or
 // splitting it there into a new series that the client then edits. Both run in the caller's transaction and lock the
 // series row before any of its occurrence items, the order an occurrence's own writes take.
+import { moveDaysElsewhere } from "./eventDaysElsewhereStore.js";
 import { DateTime } from "luxon";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -365,6 +366,7 @@ export async function splitEventSeries(
     userId,
   });
   await copyItemMemberValues(client, { fromItemId: series.id, toItemId: created.id });
+  await moveDaysElsewhere(client, series.id, created.id, from, delta);
 
   for (const occurrence of await lockOccurrencesFrom(client, events.id, seriesId, from)) {
     const propertiesPatch = repointPatch(occurrence, created.id, delta);
