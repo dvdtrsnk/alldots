@@ -357,27 +357,36 @@ describe("the place of an item", () => {
     expect(await projectOf(shared, "tasks", trashed)).toEqual([root]);
   });
 
-  it("is the root for a live subtask whose trashed parent task is purged", async () => {
+  it.each([
+    { position: "a live subtask of a purged task", levels: 2 },
+    { position: "a live task below a trashed subtask of a purged task", levels: 3 },
+  ])("is the root for $position", async ({ levels }) => {
     const { space, root } = shared;
     const tasks = space.databaseId("tasks");
-    const parent = await space.run(() => space.cp.createItem({ databaseId: tasks, properties: { name: "Parent" } }));
-    const subtask = await space.run(() => space.cp.createItem({ databaseId: tasks, properties: { name: "Sub" } }));
-    await space.link("tasks", "parent", subtask.id, parent.id);
-    const [property] = (await space.run(() => space.cp.listProperties(tasks))).filter(({ key }) => key === "project");
-    await space.run(() =>
-      space.cp.setRelation({
-        relationPropertyId: String(property?.id),
-        callerItemId: subtask.id,
-        targetItemId: null,
-      }),
-    );
-    expect(await projectOf(shared, "tasks", subtask.id)).toEqual([]);
-    await space.run(() => space.cp.softDeleteItem(tasks, parent.id));
-    await space.run(() => space.cp.restoreItem(tasks, subtask.id));
+    const project = (await space.run(() => space.cp.listProperties(tasks))).find(({ key }) => key === "project");
+    const branch: string[] = [];
+    for (let level = 1; level <= levels; level += 1) {
+      const task = await space.run(() =>
+        space.cp.createItem({ databaseId: tasks, properties: { name: `Level ${level}` } }),
+      );
+      const parentId = branch.at(-1);
+      if (parentId !== undefined) {
+        await space.link("tasks", "parent", task.id, parentId);
+        await space.run(() =>
+          space.cp.setRelation({ relationPropertyId: String(project?.id), callerItemId: task.id, targetItemId: null }),
+        );
+      }
+      branch.push(task.id);
+    }
+    const [top = "", leaf = ""] = [branch[0], branch.at(-1)];
+    expect(await projectOf(shared, "tasks", leaf)).toEqual([]);
+    await space.run(() => space.cp.softDeleteItem(tasks, top));
+    await space.run(() => space.cp.restoreItem(tasks, leaf));
 
-    await space.run(() => space.cp.purgeExpiredTrashSubtree(parent.id, FUTURE));
+    const purged = await space.run(() => space.cp.purgeExpiredTrashSubtree(top, FUTURE));
 
-    expect(await projectOf(shared, "tasks", subtask.id)).toEqual([root]);
+    expect(purged.purgedItemIds).toEqual(branch.slice(0, -1));
+    expect(await projectOf(shared, "tasks", leaf)).toEqual([root]);
   });
 
   it("is left as it is by the check of an edge that is not written", async () => {

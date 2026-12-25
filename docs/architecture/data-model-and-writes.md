@@ -407,7 +407,7 @@ decision and its rejected alternatives are in
   `project_shared`; the hook of the trash runs before a row is locked and also when an agent's request is judged, so
   no approval is queued. Nothing stands beside the root: a project without a parent, and a Task that is no subtask, an
   Event or a Transcript without a project, gets the root when the body of the transaction that created or restored it,
-  removed its edge or purged its project or parent task has returned (`runAtBodyEndOnce` in `db/pool.ts`), so a write
+  removed its edge or purged its project or a task above it has returned (`runAtBodyEndOnce` in `db/pool.ts`), so a write
   that gives the item its place in the same transaction keeps it. A write that puts an item of the root into another
   project takes the root's edge away first, also a `relation.put`, which otherwise never replaces a value; a pre-check
   of an edge takes nothing away. System projects stay without a parent. In every other tenant the hooks change

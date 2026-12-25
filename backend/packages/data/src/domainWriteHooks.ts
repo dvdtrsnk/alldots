@@ -18,8 +18,9 @@ import {
   projectSpaceEdgeWriteHook,
   projectSpaceItemCreateHook,
   projectSpaceItemRestoreHook,
-  projectSpaceItemPurgePreLockHook,
+  projectSpaceProjectPurgePreLockHook,
   projectSpaceRootPreLockHook,
+  projectSpaceTaskPurgePreLockHook,
 } from "./projectTransfer/projectSpaceGuard.js";
 import { taskTreeEdgeDeleteHook, taskTreeEdgeWriteHook } from "./tasks/taskTreeGuard.js";
 import {
@@ -427,9 +428,10 @@ const itemPurgePreLockHooks: readonly (readonly [string, ItemPurgePreLockHook])[
   // See the delete hook of the same name.
   [PROJECTS_MODULE_ID, projectSpaceRootPreLockHook],
   // What a purged project or parent task held in a project space gets the root, once the purge removed its edges.
-  [PROJECTS_MODULE_ID, projectSpaceItemPurgePreLockHook],
-  [TASKS_MODULE_ID, projectSpaceItemPurgePreLockHook],
+  [PROJECTS_MODULE_ID, projectSpaceProjectPurgePreLockHook],
   [TASKS_MODULE_ID, taskTreeItemPurgePreLockHook],
+  // Under the lock of the task tree.
+  [TASKS_MODULE_ID, projectSpaceTaskPurgePreLockHook],
   [TASKS_MODULE_ID, taskSeriesItemPurgePreLockHook],
   [MCP_SERVERS_MODULE_ID, mcpServerItemPurgePreLockHook],
   // Lock order: a series' row before its occurrence item's, as their trash takes them.

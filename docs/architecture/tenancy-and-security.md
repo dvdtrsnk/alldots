@@ -49,7 +49,8 @@ status_changed_at)` is global. `users.tenant_id` is `NOT NULL UNIQUE` and names 
 
 - Every table carries `COMMENT ON TABLE <t> IS 'alldots:tenancy=tenant'` or `'alldots:tenancy=global'`,
   written by the migration that creates it. Global is only for identity-plane, admin-plane and
-  operator tables that hold no user content.
+  operator tables that hold no user content. `project_transfers` is global because a transfer belongs to two tenants;
+  it holds ids and states only.
 - Every unique index, unique constraint or primary key on a tenant table leads with `tenant_id`.
   Two exceptions: a server-generated surrogate key, and a key scoped by the server-generated id of a
   parent row in the same tenant (such as `properties (database_id, key)`). Unique and foreign-key
@@ -280,8 +281,8 @@ one project that its owner shares. `startProjectShare` (`projectTransfer/startPr
 transaction in the scope of the owner's personal tenant, which writes the tenant (`provisioning`), the owner's membership,
 the transfer and its job. It locks the owner's account (`lockUserTenantBinding`) and then the project tree. It refuses a
 project that is missing, trashed or another user's with 404, a system project with 409 `project_not_shareable`, and one
-with a `preparing` transfer of a project above or below it with 409 `project_transfer_running`; a share of the project that
-is `preparing` is returned as it is. The project itself is not changed.
+with a `preparing` return of its own, or a `preparing` transfer of a project above or below it, with 409
+`project_transfer_running`; a share of the project that is `preparing` is returned as it is. The project itself is not changed.
 
 The system task `projectTransfer` (`projectTransfer/transferJob.ts`) carries the transfer to its end. Its payload is the
 transfer's id; both tenants come from the row, and each is entered in its own scope.

@@ -24,7 +24,7 @@ import {
   TASKS_MODULE_ID,
   TRANSCRIPTS_MODULE_ID,
 } from "../seed/tenDatabaseKeys.js";
-import { getTaskTreeDefinitionId } from "../tasks/taskTree.js";
+import { getTaskTreeDefinitionId, listTaskDescendantIds } from "../tasks/taskTree.js";
 
 /** Key of the relation property that holds the project of a Task, an Event and a Transcript. */
 const PROJECT_KEY = "project";
@@ -166,14 +166,21 @@ export const projectSpaceEdgeChangedHook: RelationEdgeChangedHook = async ({ cli
   if (op === "delete") placeAtBodyEnd(client, [itemA, itemB]);
 };
 
-/** What a purged project or parent task held; the purge removes the edges itself, without the edge hooks. */
-export const projectSpaceItemPurgePreLockHook: ItemPurgePreLockHook = async ({ client, itemId }) => {
+/** What a purged project held; the purge removes the edges itself, without the edge hooks. */
+export const projectSpaceProjectPurgePreLockHook: ItemPurgePreLockHook = async ({ client, itemId }) => {
   if ((await getProjectSpaceRoot(client)) === null) return;
   const edges = await relationsStore.listAllRelationsForItem(client, itemId);
   placeAtBodyEnd(
     client,
     edges.map((edge) => (edge.itemA === itemId ? edge.itemB : edge.itemA)),
   );
+};
+
+/** Every task below a purged one: the purge takes the trashed subtasks along, and a live one may stand below any. */
+export const projectSpaceTaskPurgePreLockHook: ItemPurgePreLockHook = async ({ client, itemId }) => {
+  if ((await getProjectSpaceRoot(client)) === null) return;
+  const taskTreeId = await getTaskTreeDefinitionId(client);
+  if (taskTreeId !== null) placeAtBodyEnd(client, await listTaskDescendantIds(client, taskTreeId, itemId));
 };
 
 function isPlaced(database: { system: boolean; ownerModuleId: string | null }): boolean {
