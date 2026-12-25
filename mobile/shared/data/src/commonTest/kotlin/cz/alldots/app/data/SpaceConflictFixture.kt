@@ -48,6 +48,7 @@ internal const val OCCURRENCE_PATH = "/api/events/series/series-1/occurrences/20
 internal const val TASK_OCCURRENCE_PATH = "/api/tasks/series/series-1/occurrences/2026-11-23"
 internal const val SERIES_PATH = "/api/items/series-1"
 internal const val IN_SPACE = "/api/spaces/$SPACE_A"
+internal const val CONFLICT_EVENT = "ev1"
 private val PROJECT_EDGES = listOf("p1", "p2", "p3", "p4").map { "$CONFLICT_PATH/relations/project/$it" }
 internal const val CONFLICT_SCHEMA = """{"tenant":{"timezone":"UTC","today":"2026-11-23"},"databases":[
     {"databaseId":"db-task","key":"tasks","name":"Tasks","properties":[
@@ -242,6 +243,7 @@ internal class SpaceItemServer {
             "$CONFLICT_PATH/relations/project" -> relate(body)
             "/api/tasks/$CONFLICT_ITEM/recurrence" -> repeat(sent, url.parameters["ifVersion"])
             "$CONFLICT_PATH/page/title" -> retitle(body)
+            "/api/tasks/$CONFLICT_ITEM/completed-in-event/$CONFLICT_EVENT" -> completeInEvent(body)
             "/api/databases/db-project/items" ->
                 HttpStatusCode.Created to
                     """{"id":"p-server","databaseId":"db-project","version":"1",""" +
@@ -285,6 +287,16 @@ internal class SpaceItemServer {
         values["recurrence"] = if (body == null) JsonNull else recurrence(preset)
         version += 1
         return HttpStatusCode.OK to item()
+    }
+
+    /** Closes the task in the event as the real route does, which refuses any field but `status`. */
+    private fun completeInEvent(body: JsonObject): Pair<HttpStatusCode, String> {
+        val status = body["status"]?.jsonPrimitive?.contentOrNull ?: "done"
+        if (body.keys.any { it != "status" } || status !in listOf("done", "wontDo")) {
+            return refusal(HttpStatusCode.BadRequest, "invalid")
+        }
+        edit("status" to status)
+        return HttpStatusCode.OK to """{"tasks":[]}"""
     }
 
     private fun retitle(body: JsonObject): Pair<HttpStatusCode, String> {

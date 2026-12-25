@@ -24,8 +24,15 @@ against item tables from a service, worker, or script.
 Why: idempotency, `ifVersion` checks, `owner`/`locked` enforcement, event
 emission and audit history all live there; a bypassing write is invisible to them.
 
-The one exception: an issue whose explicit Task is to build or extend the
-choke-point itself.
+Three exceptions: an issue whose explicit Task is to build or extend the
+choke-point itself, the purge of a whole tenant (`tenancy-and-security.md`,
+*Account deletion and purge*), and the move of a project between its owner's
+personal tenant and the project's space (`data/projectTransfer/`), whose rules are
+in `docs/architecture/data-model-and-writes.md` (*One write path*). The purge
+and the move are exceptions to the store rule of §2 too: the purge erases every
+tenant table itself, because the whole tenant goes, and the parts of the move read,
+delete and insert the rows of other modules, because rows cross unchanged in one
+transaction.
 
 A domain's transactional side effect on an item or relation-edge write — one
 that must share the write's own open transaction, per §4 below — is never
@@ -221,7 +228,8 @@ injection without the invariant written down.
 
 ## Before committing, check
 
-- [ ] No raw SQL mutation of item tables outside the data layer's write path.
+- [ ] No raw SQL mutation of item tables outside the data layer's write path
+      (§1 names the exceptions).
 - [ ] Every field written is owned by the process this code runs in.
 - [ ] No agent/LLM-driven code path reaches a write without approval/`confirm`.
 - [ ] New write behavior is tested through the choke point, not the internals.
@@ -246,7 +254,8 @@ injection without the invariant written down.
       transaction spans a slow external call.
 - [ ] Success events depend on what this call actually wrote, and payloads
       come from `RETURNING`.
-- [ ] Another module's tables are written only through that module's store.
+- [ ] Another module's tables are written only through that module's store
+      (§1 names the exceptions).
 - [ ] Every entry point, timer and callback of new code runs under
       `runInTenant`/`runAsSystem`.
 - [ ] No value is interpolated into SQL text, tests included; any unavoidable

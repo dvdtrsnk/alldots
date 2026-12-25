@@ -518,6 +518,10 @@ The project set on a mail thread never takes part in a send decision.
 - Item hooks invalidate/restore open cards referencing an archived or deleted item via `referencedItemIds` with
   `FOR UPDATE SKIP LOCKED`, never waiting for a card another transaction holds; the confirming transaction's own card is
   skipped via `runWhileConfirmingCard`. Every writer of `proposal` stores `referencedItemIds`.
+- A card holds each item it newly names `FOR KEY SHARE` (`proposalReferenceHoldCreateHook`, `proposalReferenceHoldUpdateHook`)
+  and is refused with 409 when one is gone: no foreign key ties `referencedItemIds`.
+- The move of a shared project locks the cards that name one of its items, before the items, and waits for a confirm. An
+  open one becomes `rejected` with the reason `projectShared`; a confirmed one gets the space in its `results`.
 - Source split order: card `FOR UPDATE`, source Inbox item `FOR UPDATE`, card's `sourceInbox` edge `FOR SHARE`. Writers
   holding the source reserve cards `NOWAIT`.
 - A confirmation into a space and its undo hold the card's row only in their transactions of the personal tenant, never
