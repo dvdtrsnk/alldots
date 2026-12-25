@@ -18,6 +18,7 @@ import cz.alldots.app.data.HttpSempRunRepository
 import cz.alldots.app.data.HttpSempSpaceAgentRepository
 import cz.alldots.app.data.HttpSpaceOverviewRepository
 import cz.alldots.app.data.RecordingsData
+import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SpaceCalendars
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.AuthRepository
@@ -70,8 +71,10 @@ import kotlinx.coroutines.flow.merge
  * The content of one shared space: the screens of [HomeSDK] that a space has, over repositories bound to the space, so
  * what they request, keep, queue and reload on is the space's and no other tenant's. Its recordings, recorder and
  * transcripts, the page of an event and the agent of a project read and write the space's. [recorder] is the
- * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays personal (the tasks routes, the calendar, mail,
- * the Inbox, the chat with Semp, the journal, sleep and habits) is not sent from here; [HomeSDK.space] hands it out.
+ * device's microphone and [playerSeats] share its speaker with the other tenants. A route of a family that stays
+ * personal (the calendar beyond what a space serves, mail, the Inbox, the chat with Semp, the journal and sleep) is not
+ * sent from here; [HomeSDK.space] hands it out. The tasks routes, the habit of a series and the habits are served in a
+ * space.
  *
  * [lost] emits once when the person is no member of the space any more, after the device deleted what it kept of it;
  * the app closes the space's screens on it, those under a screen or a sheet of something else once that is gone.
@@ -79,7 +82,7 @@ import kotlinx.coroutines.flow.merge
 @Suppress("LongParameterList") // The composition root hands over each part a space shares with the window.
 class SpaceContentSDK internal constructor(
     val spaceId: String,
-    api: AuthenticatedApi,
+    internal val api: AuthenticatedApi,
     auth: AuthRepository,
     spaces: SpacesRepository,
     syncChanges: SyncChanges,
@@ -90,6 +93,7 @@ class SpaceContentSDK internal constructor(
     recorder: AudioRecorder,
     playerSeats: PlayerSeats,
     zones: SpaceZones,
+    internal val shared: SharedContent,
 ) {
     private val reads = HttpCollectionReads(api)
     private val work = WorkData(api)
