@@ -300,3 +300,22 @@ async function hasLiveOccurrence(
   );
   return rows[0]?.found === true;
 }
+
+/**
+ * The days the series of `master` leaves out once it is the space's: `cancelledDays` among them. The regular entry of a
+ * day that one of the live `occurrences` stands for is not one, as a restored day stays on the member's list.
+ */
+export function listedDaysOfSeries(
+  master: Record<string, unknown>,
+  cancelledDays: Parameters<typeof exceptionDatesWith>[1],
+  occurrences: readonly Record<string, unknown>[],
+): LocalStart[] {
+  let listed = exceptionDatesWith(master, cancelledDays);
+  for (const occurrence of occurrences) {
+    const day = regularDayOf(occurrence, master);
+    if (day === null) continue;
+    const series = { ...master, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: listed };
+    listed = exceptionDatesWithout(series, regularStartOf(series, day)) ?? [];
+  }
+  return listed;
+}

@@ -56,14 +56,7 @@ import {
   type SpaceEventBinding,
 } from "./calendarBindingStore.js";
 import { takeOverSpaceEventSource } from "./calendarSourceTakeover.js";
-import {
-  exceptionDatesWith,
-  exceptionDatesWithout,
-  namesStart,
-  readCancelledDays,
-  regularDayOf,
-  regularStartOf,
-} from "./cancelledOccurrences.js";
+import { listedDaysOfSeries, namesStart, readCancelledDays } from "./cancelledOccurrences.js";
 import { EVENT_SERIES_ID_PROPERTY_KEY, parseOccurrenceId } from "./eventOccurrenceId.js";
 import { EVENT_RECURRENCE_END_PROPERTY_KEY, EVENT_RECURRENCE_PROPERTY_KEY } from "./eventRecurrenceRule.js";
 import { logger } from "./logger.js";
@@ -349,19 +342,9 @@ function spaceEventContent(
   return { properties, personalValues };
 }
 
-/**
- * The days the space's series leaves out: those of the member's, a day the member cancelled among them. The regular entry
- * of a day that a live occurrence stands for is not one, as a restored day stays on the member's list.
- */
 function spaceExceptionDates({ master, cancelledDays, exceptions, plainDays }: AttachPlan): LocalStart[] {
-  let listed = exceptionDatesWith(master.item.properties, cancelledDays);
-  for (const item of [...exceptions.map((day) => day.item), ...plainDays]) {
-    const day = regularDayOf(item.properties, master.item.properties);
-    if (day === null) continue;
-    const series = { ...master.item.properties, [EVENT_EXCEPTION_DATES_PROPERTY_KEY]: listed };
-    listed = exceptionDatesWithout(series, regularStartOf(series, day)) ?? [];
-  }
-  return listed;
+  const live = [...exceptions.map((day) => day.item), ...plainDays].map((item) => item.properties);
+  return listedDaysOfSeries(master.item.properties, cancelledDays, live);
 }
 
 /** The content of the series master or single Event, with the days the space's series leaves out. */

@@ -3,7 +3,6 @@ import { DateTime } from "luxon";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteEventFields } from "../sync/adapter.js";
 import {
-  generateVtimezone,
   overrideRemoteId,
   parseCalendarResource,
   parseOverrideRemoteId,
@@ -12,6 +11,7 @@ import {
   setAttendeeParticipation,
   updateResource,
 } from "../sync/adapters/caldav/caldavIcal.js";
+import { generateVtimezone } from "../sync/adapters/caldav/caldavTimezone.js";
 import { CalendarSyncWriteUnsupportedError } from "../sync/adapter.js";
 
 const ADDRESS = { href: "https://caldav.example.test/cal/event.ics", etag: '"1"' };

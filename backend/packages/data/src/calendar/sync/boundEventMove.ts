@@ -85,12 +85,8 @@ import {
 import {
   applyBoundChangeInSpace,
   cancelItem,
-  dayWithChoices,
-  lockLiveItem,
-  pendingPushTo,
   setBackToSeries,
   spacePatch,
-  withoutReturnedDays,
   writeBoundItem,
   type BoundBinding,
   type BoundChange,
@@ -99,6 +95,7 @@ import {
   type CopyMove,
   type NamedDay,
 } from "./boundEventSync.js";
+import { dayWithChoices, lockLiveItem, pendingPushTo, withoutReturnedDays } from "./boundEventDayItems.js";
 import {
   fingerprintOf,
   resumedState,

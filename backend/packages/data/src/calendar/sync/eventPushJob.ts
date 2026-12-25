@@ -10,7 +10,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { getTenantUserId } from "../../auth/usersStore.js";
 import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
@@ -21,17 +20,12 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
-import { endMemberBindings } from "../calendarBindingStore.js";
-import { exceptionDatesWith, isRegularStartOf, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
-import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
+import { exceptionDatesWith, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
+import { EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { readSyncedEventSeries } from "../eventSeries.js";
 import { logger } from "../logger.js";
 import { changesDays, hasOccurrenceAt } from "../occurrenceReset.js";
-import {
-  clearsRecurrenceReplacedByProviderRule,
-  dayOfStart,
-  SYNCED_EVENT_PROPERTY_KEYS,
-} from "../syncedEventFields.js";
+import { clearsRecurrenceReplacedByProviderRule, SYNCED_EVENT_PROPERTY_KEYS } from "../syncedEventFields.js";
 import {
   EVENT_EXCEPTION_DATES_PROPERTY_KEY,
   EVENT_RECURRENCE_ID_PROPERTY_KEY,
@@ -73,7 +67,6 @@ import {
 } from "./remoteEventPatch.js";
 import {
   deleteEventRemoteStates,
-  findEventByRemoteId,
   getEventAccountCalendar,
   getEventRemoteState,
   listEventRemoteStatesByRemoteIds,
@@ -81,11 +74,8 @@ import {
   upsertEventRemoteState,
   type CalendarSyncIds,
   type StoredRemoteEvent as StoredRemoteEventRow,
-  clearCalendarCursor,
-  deleteBoundEventRemoteStatesOfSeries,
-  listBoundEventRemoteStates,
-  releaseCalendarSyncPass,
 } from "./calendarSyncStore.js";
+import { keepRestoredDay, storeOwnedEvent } from "./eventPushStates.js";
 import {
   claimEventPush,
   getEventPushState,
@@ -702,59 +692,6 @@ async function loseDay(
   return current ? { kind: "merged", overwritten } : { kind: "superseded" };
 }
 
-/**
- * Stores what a push wrote as the state of its personal Event, which alone owns the remote event from then on: a
- * personal Event the sync made for it (a pass that read the provider between the write and this store) is removed, and
- * a binding such a pass made of it ends. `false`, with nothing written, when a personal Event with a change of its own
- * holds it.
- */
-async function storeOwnedEvent(
-  client: PoolClient,
-  context: PushContext,
-  accountItemId: string,
-  state: Parameters<typeof upsertEventRemoteState>[1],
-): Promise<boolean> {
-  const duplicate = await findEventByRemoteId(client, state.calendarItemId, state.remoteId);
-  if (duplicate !== null && duplicate !== context.eventItemId) {
-    await lockItemById(client, context.ids.eventsDatabaseId, duplicate);
-    if ((await getEventPushState(client, duplicate)) !== null) return false;
-    await deleteEventRemoteStates(client, [duplicate]);
-    await itemDeleteWithClient(client, context.ids.eventsDatabaseId, duplicate, {
-      queueAffinity: createActionQueueAffinity(),
-      writer: CALENDAR_SYNC_WRITER,
-    });
-  }
-  await endBindingOfOwnEvent(client, accountItemId, state.calendarItemId, state.remoteId);
-  await upsertEventRemoteState(client, state);
-  return true;
-}
-
-/**
- * Ends the member's binding of the remote event and removes its bound states and those of its exceptions. When an
- * exception's went, the next pass has to read it again: the calendar loses its cursor, a running pass its claim.
- */
-async function endBindingOfOwnEvent(
-  client: PoolClient,
-  accountItemId: string,
-  calendarItemId: string,
-  remoteId: string,
-): Promise<void> {
-  const bound = await listBoundEventRemoteStates(client, [calendarItemId], [remoteId]);
-  const userId = await getTenantUserId(client);
-  if (userId !== null && bound.length > 0) {
-    await endMemberBindings(
-      client,
-      userId,
-      bound.map((row) => ({ spaceId: row.spaceTenantId, eventId: row.spaceEventId, calendarItemId })),
-    );
-  }
-  const removed = await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, remoteId);
-  if (removed === bound.length) return;
-  await clearCalendarCursor(client, calendarItemId);
-  await releaseCalendarSyncPass(client, accountItemId);
-  await enqueueCalendarAccountSync(client, accountItemId);
-}
-
 async function createRemote(
   context: PushContext,
   endpoint: Endpoint,
@@ -808,7 +745,7 @@ async function createRemote(
     }));
     if (taken) return "conflict";
     if (series !== null && isRestoredDayCode(context.lastErrorCode)) {
-      await keepRestoredDay(client, context, series, fields.recurrenceId);
+      await keepRestoredDay(client, context, series.eventItemId, fields.recurrenceId);
     }
     return "sent";
   });
@@ -817,33 +754,6 @@ async function createRemote(
     return { kind: "conflict" };
   }
   return { kind: "sent", operation };
-}
-
-/**
- * Stores, on a restored exception that came as the provider's own and so has no `occurrenceDate`, the day whose regular
- * occurrence it stands for: what an attach of the series takes off its list by. The start it names tells that only until
- * the series gets another start time.
- */
-async function keepRestoredDay(
-  client: PoolClient,
-  { ids, eventItemId }: PushContext,
-  series: Series,
-  recurrenceId: string | null,
-): Promise<void> {
-  const item = await getItemById(client, ids.eventsDatabaseId, eventItemId);
-  const master = await getItemById(client, ids.eventsDatabaseId, series.eventItemId);
-  if (item === null || item.deletedAt !== null || master === null || recurrenceId === null) return;
-  if (item.properties[EVENT_OCCURRENCE_DATE_PROPERTY_KEY] != null) return;
-  if (!isRegularStartOf(master.properties, recurrenceId)) return;
-  await updateItemWithClient(
-    client,
-    {
-      databaseId: ids.eventsDatabaseId,
-      itemId: eventItemId,
-      propertiesPatch: { [EVENT_OCCURRENCE_DATE_PROPERTY_KEY]: dayOfStart(recurrenceId) },
-    },
-    { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: [EVENT_OCCURRENCE_DATE_PROPERTY_KEY] },
-  );
 }
 
 async function updateRemote(

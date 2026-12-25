@@ -8,13 +8,13 @@ import type { SpaceEventBinding } from "../calendarBindingStore.js";
 import { dayBaseOf, fieldsOfDayBase } from "./boundEventDay.js";
 import {
   baseOfUnjoined,
-  pendingPushTo,
   stateOf,
   type BoundBinding,
   type BoundChange,
   type BoundChangeOptions,
   type BoundSpaceOutcome,
 } from "./boundEventSync.js";
+import { pendingPushTo } from "./boundEventDayItems.js";
 import { fingerprintOf, resumedState, syncTagOf, type RecordScope, type SyncRecord } from "./boundEventSyncRecord.js";
 import { getSyncRecordByTag, writeSyncRecord } from "./boundEventSyncRecordStore.js";
 import type { ReplacedNotice } from "./boundEventOverwritten.js";
