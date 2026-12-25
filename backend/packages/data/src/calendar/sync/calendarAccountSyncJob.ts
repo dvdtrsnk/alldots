@@ -45,12 +45,13 @@ import {
   spaceEventKey,
   uidOf,
 } from "./boundEventPairing.js";
+import { readOpenSyncRecords } from "./boundEventOpenRecords.js";
 import { isLeftBehind, seriesRemoteIdOf } from "./boundEventSync.js";
 import { CalendarAccountSyncBusyError, lockCalendarAccountSync } from "./calendarAccountSyncGuard.js";
 import { enqueueCalendarAccountSync } from "./calendarAccountSyncEnqueue.js";
 import { parseCalendarChanges, parseRemoteCalendars, parseRemoteEvent } from "./calendarSyncSchemas.js";
 import { applyCalendarSync, trackedCalendarsSnapshot, type CalendarSyncApplyResult } from "./calendarSyncApply.js";
-import { syncWindow, withoutSeries, type FetchedCalendar } from "./calendarSyncPass.js";
+import { syncWindow, withoutSeries, type FetchedCalendar, type OpenSyncRecord } from "./calendarSyncPass.js";
 import { readCalendarSyncMode, recordPassRead } from "./heldDeletions.js";
 import { listHeldDeletions } from "./heldDeletionStore.js";
 import { accountOwnAddresses, invitationOf } from "./syncedInvitations.js";
@@ -67,6 +68,7 @@ import {
   readDatabaseTime,
   recordManualCalendarSyncRequest,
   resolveCalendarSyncIds,
+  type BoundRemoteEvent,
   type CalendarSyncFailureStatus,
   type CalendarSyncIds,
   type ManualCalendarSyncSchedule,
@@ -174,6 +176,10 @@ export async function handleCalendarAccountSyncTask(
       // Stored before the Events, whose addresses are on that server: every later pass and push starts there.
       await withTransaction(pool, (client) => recordResolvedCalDavUrl(client, accountItemId, delegatedServerUrl));
     }
+    const openRecords = await readOpenSyncRecords(
+      pool,
+      prologue.tracked.map((calendar) => calendar.calendarItemId),
+    );
     for (const calendar of calendars) {
       const stored = cursors.get(calendar.remoteId);
       const cursor = stored ? { syncToken: stored.syncToken, ctag: stored.ctag } : null;
@@ -207,9 +213,11 @@ export async function handleCalendarAccountSyncTask(
       const resolved = held.changes.full
         ? await resolveUnlistedEvents({ ...fetch, changes: held.changes }, held.seriesIds)
         : { calendar, changes: held.changes, refetch: false };
+      const taken = await withOpenEvents({ ...fetch, changes: resolved.changes }, openRecords, held.seriesIds);
       fetched.push({
         ...resolved,
-        exceptionSeries: await readExceptionSeries(fetch, resolved.changes),
+        changes: taken,
+        exceptionSeries: await readExceptionSeries(fetch, taken),
         knownIds: new Set(known.map((ref) => ref.remoteId)),
       });
     }
@@ -219,6 +227,7 @@ export async function handleCalendarAccountSyncTask(
       tracked: trackedCalendarsSnapshot(prologue.tracked),
       readSince: prologue.readSince,
       fetched,
+      openRecords,
       guardWaitMs: CALENDAR_SYNC_GUARD_WAIT_MS,
       ...(options.batchEvents === undefined ? {} : { batchEvents: options.batchEvents }),
       ...(options.afterBatch === undefined ? {} : { afterBatch: options.afterBatch }),
@@ -371,6 +380,70 @@ async function resolveHeldDeletions(
     deletions: [...changes.deletions, ...gone],
   };
   return { changes: withoutSeries(taken, held, states), seriesIds };
+}
+
+/**
+ * The changes with the provider's version of each event whose version in the space no state names (`openRecords`) and that
+ * the fetch does not tell of, read with no transaction open: that is what such a version is compared with. An exception
+ * that is gone is a deletion only while its series is there, else the series is one. An event that was not read is left
+ * for the next pass: its read failed, or there are more than `MAX_UNLISTED_EVENT_READS`. Failures are those of
+ * `resolveUnlistedEvents`. The events of `heldSeriesIds` are left out (`resolveHeldDeletions`).
+ */
+async function withOpenEvents(
+  { pool, adapter, accountItemId, calendarItemId, calendar, changes, window, signal }: CalendarFetch,
+  openRecords: ReadonlyMap<string, OpenSyncRecord>,
+  heldSeriesIds: ReadonlySet<string>,
+): Promise<CalendarChanges> {
+  if (openRecords.size === 0) return changes;
+  const states = await withTransaction(pool, (client) => listBoundEventRemoteStates(client, [calendarItemId]));
+  const answered = new Map<string, RemoteEvent>();
+  const listed = new Set(changes.upserts.map((event) => event.remoteId));
+  const deleted = new Set(changes.deletions.filter((remoteId) => !listed.has(remoteId)));
+  const gone = new Set<string>();
+  const unread = new Set<string>();
+  let reads = 0;
+  const read = async (state: BoundRemoteEvent): Promise<void> => {
+    const { remoteId, href, etag } = state;
+    if ([listed, deleted, answered, gone, unread].some((known) => known.has(remoteId))) return;
+    if (reads === MAX_UNLISTED_EVENT_READS) {
+      unread.add(remoteId);
+      return;
+    }
+    reads += 1;
+    try {
+      const remote = await adapter.getEvent(calendar, { remoteId, href, etag }, { window, signal });
+      if (remote === null) {
+        gone.add(remoteId);
+        return;
+      }
+      const answer = parseRemoteEvent(remote);
+      answered.set(remoteId, { ...answer, etag: mergedEtagOf(answer, state, answer.etag) });
+    } catch (error) {
+      const { status, code } = failureRecordOf(error, signal);
+      if (status !== "error" || code === "rateLimited" || signal.aborted) throw error;
+      unread.add(remoteId);
+      logger.warn(
+        { accountItemId, calendarItemId, eventItemId: state.spaceEventId, code },
+        "Calendar sync could not read an Event that a stopped pass had applied and leaves it as it is",
+      );
+    }
+  };
+  for (const state of states) {
+    const seriesRemoteId = seriesRemoteIdOf(state);
+    if (openRecords.get(state.nonce)?.isLive !== true || heldSeriesIds.has(seriesRemoteId ?? state.remoteId)) continue;
+    if (seriesRemoteId !== null && deleted.has(seriesRemoteId)) continue;
+    await read(state);
+    if (seriesRemoteId === null || !gone.has(state.remoteId)) continue;
+    const series = states.find((row) => row.remoteId === seriesRemoteId);
+    if (series !== undefined) await read(series);
+    if (!listed.has(seriesRemoteId) && !answered.has(seriesRemoteId)) gone.delete(state.remoteId);
+  }
+  if (gone.size > 0) await requireListedCalendar(adapter, calendar, signal);
+  return {
+    ...changes,
+    upserts: [...changes.upserts, ...answered.values()],
+    deletions: [...changes.deletions, ...gone],
+  };
 }
 
 /** A stored Event the fetch did not list; `eventItemId` is the personal Event or the space Event it applies to. */
