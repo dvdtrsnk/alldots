@@ -1,0 +1,84 @@
+package cz.alldots.app.data
+
+import cz.alldots.app.domain.MovedItem
+import cz.alldots.app.domain.Tenant
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlin.concurrent.atomics.AtomicReference
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
+
+private const val MOVES_BUFFER = 64
+private const val MOVE_STEPS = 3
+
+/** One move as it is kept: of the item [item], or with `null` of everything, out of the tenant [from]. */
+private data class MovedFrom(val item: String?, val from: String?)
+
+/**
+ * Where the items the device learned to have moved are now, in memory only: what must outlive the process is on the
+ * queued write and in the place of the page file.
+ */
+@OptIn(ExperimentalAtomicApi::class)
+internal class KeptMoves {
+    private val moves = AtomicReference<Map<MovedFrom, MovedTo>>(emptyMap())
+    private val mutableItems = MutableSharedFlow<MovedItem>(
+        extraBufferCapacity = MOVES_BUFFER,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Each move once it is learned, and each time a read is told of one. */
+    val items: Flow<MovedItem> = mutableItems.asSharedFlow()
+
+    /** The tenant the item [itemId] of the tenant [space] is in now, `space` itself when no move of it is known. */
+    fun tenantOf(itemId: String, space: String?): String? {
+        val known = moves.load()
+        var tenant = space
+        repeat(MOVE_STEPS) {
+            val next = known[MovedFrom(itemId, tenant)] ?: known[MovedFrom(null, tenant)] ?: return tenant
+            tenant = next.space
+        }
+        return tenant
+    }
+
+    /** Records that the item [itemId] moved from [from] to [to], and answers whether that is news. */
+    fun moved(itemId: String, from: String?, to: String?): Boolean {
+        if (from == to) return false
+        val before = record { known ->
+            known - MovedFrom(itemId, to) + (MovedFrom(itemId, from) to MovedTo(to))
+        }
+        val news = before[MovedFrom(itemId, from)] != MovedTo(to)
+        if (news) mutableItems.tryEmit(MovedItem(itemId, tenant(from), tenant(to)))
+        return news
+    }
+
+    /** Tells once more that the item [itemId] is in [to], for a screen that was opened after the move was learned. */
+    fun told(itemId: String, from: String?, to: String?) {
+        mutableItems.tryEmit(MovedItem(itemId, tenant(from), tenant(to)))
+    }
+
+    /** As [moved], for everything of the space [space], whose shared project [projectId] came back. */
+    fun returned(space: String, to: String?, projectId: String): Boolean {
+        if (space == to) return false
+        val before = record { known ->
+            known.filterValues { it.space != space } + (MovedFrom(null, space) to MovedTo(to))
+        }
+        val news = before[MovedFrom(null, space)] != MovedTo(to)
+        if (news) mutableItems.tryEmit(MovedItem(projectId, Tenant.Space(space), tenant(to), everything = true))
+        return news
+    }
+
+    fun clear() {
+        moves.store(emptyMap())
+    }
+
+    /** Applies [change] and answers the moves as they were before it. */
+    private fun record(change: (Map<MovedFrom, MovedTo>) -> Map<MovedFrom, MovedTo>): Map<MovedFrom, MovedTo> {
+        while (true) {
+            val current = moves.load()
+            if (moves.compareAndSet(current, change(current))) return current
+        }
+    }
+
+    private fun tenant(space: String?): Tenant = space?.let { Tenant.Space(it) } ?: Tenant.Personal
+}
