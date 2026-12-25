@@ -12,7 +12,7 @@ import { NotFoundError } from "../errors.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
 import { deleteCopyRow, listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
-import { followCopy, hasNotes, makeCopy, readOriginal, type CopyRun } from "./copyRecord.js";
+import { followCopy, forgetPurgedParts, hasNotes, makeCopy, readOriginal, type CopyRun } from "./copyRecord.js";
 import { withinBothTenants } from "./moveBetweenOwnTenants.js";
 import { enqueueSharedCopySync } from "./sharedCopyQueue.js";
 import { isProjectSpace } from "./transferStore.js";
@@ -123,6 +123,7 @@ export async function bringIntoSharedProject(
         });
         if (exists) return { copy: { spaceId, itemId: row.copyId } };
         await inTenant(personalTenantId, () => deleteCopyRow(client, spaceId, original.id));
+        await forgetPurgedParts(run, original);
       }
       return { copy: { spaceId, itemId: await makeCopy(run, original) } };
     });
