@@ -305,7 +305,7 @@ export { seedTenDatabasesInTransaction, type TenDatabases } from "./seed/seedTen
 export { manifest as systemDatabasesModuleManifest } from "./seed/systemDatabasesModuleManifest.js";
 export * from "./systemSettings.js";
 export * from "./calendarTime.js";
-export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB } from "./worker.js";
+export { createCoreTaskList, createApiCoreTaskList, CORE_CRONTAB, setSharedMailRuntime } from "./worker.js";
 export { createAgentTaskList, noopAgentQueueTask, type AgentQueueTaskHandler } from "./agentWorker.js";
 export {
   mergeModuleTaskListForAffinity,

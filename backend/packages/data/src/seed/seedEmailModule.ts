@@ -101,6 +101,57 @@ export async function createThreadsDatabase(
   return threads;
 }
 
+/**
+ * The databases that hold the mail members of a shared project keep in its space: Threads, and Emails without
+ * Mailboxes, Folders, read or flag state. Every Emails value is system-owned. Returns the Emails `attachments`
+ * relation property, which only a saved attachment gets an edge of.
+ */
+export async function seedSharedMailDatabasesInTransaction(
+  client: PoolClient,
+  input: {
+    ownerProjectItemId: string;
+    projectsDatabaseId: string;
+    companiesDatabaseId: string;
+    filesDatabaseId: string;
+    computedKeyRegistry: ComputedKeyRegistry;
+  },
+): Promise<{ attachmentsRelationPropertyId: string }> {
+  const threads = await createThreadsDatabase(
+    client,
+    input.ownerProjectItemId,
+    input.projectsDatabaseId,
+    input.companiesDatabaseId,
+    input.computedKeyRegistry,
+  );
+  const emails = await createDb(client, "Emails", EMAILS_MODULE_ID, input.ownerProjectItemId);
+  await createProps(client, emails.id, [
+    { key: "name", name: "Subject", type: "title", owner: "system" },
+    { key: "sender", name: "Sender", type: "text", owner: "system" },
+    { key: "recipients", name: "Recipients", type: "text", owner: "system" },
+    { key: "body", name: "Body", type: "longText", owner: "system" },
+    { key: "date", name: "Date", type: "date", owner: "system", config: { includeTime: true } },
+  ]);
+  const attachments = await createRelationPropertyWithClient(
+    client,
+    {
+      sourceDatabaseId: emails.id,
+      key: "attachments",
+      name: "Attachments",
+      targetDatabaseId: input.filesDatabaseId,
+      cardinality: "one_to_many",
+      owner: "system",
+      ownerProcess: EMAILS_MODULE_ID,
+    },
+    { ownerProcess: EMAILS_MODULE_ID },
+    input.computedKeyRegistry,
+  );
+  const locked = await client.query(`UPDATE databases SET schema_locked = true WHERE id = ANY($1::uuid[])`, [
+    [emails.id, threads.id],
+  ]);
+  if (locked.rowCount !== 2) throw new Error("Expected two mail databases to be locked");
+  return { attachmentsRelationPropertyId: attachments.property.id };
+}
+
 export interface EmailModuleResult {
   mailboxes: DatabaseRow;
   folders: DatabaseRow;

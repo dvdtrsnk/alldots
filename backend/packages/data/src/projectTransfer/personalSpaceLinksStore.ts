@@ -71,3 +71,65 @@ export async function listOwnEndsOfSpaceLinks(client: PoolClient, spaceTenantId:
   );
   return rows.map((row) => row.id);
 }
+
+// A mail thread's link to a project of a space is the pointer of its `Threads.project` edge: `item_a` the thread's item
+// in the tenant in scope, `item_b` the project in the space.
+
+export interface MailThreadLink {
+  threadItemId: string;
+  spaceId: string;
+  projectId: string;
+}
+
+/** `false` when the link is there already; it then counts as made now, so an older removal leaves it. */
+export async function upsertMailThreadLink(client: PoolClient, link: MailThreadLink): Promise<boolean> {
+  const { rows } = await client.query<{ inserted: boolean }>(
+    `INSERT INTO personal_space_links
+       (database_key, relation_key, item_a_tenant_id, item_a, item_b_tenant_id, item_b)
+     VALUES ('threads', 'project', app_tenant_default(), $1, $2, $3)
+     ON CONFLICT (tenant_id, item_a, item_b, database_key, relation_key) DO UPDATE SET created_at = now()
+     RETURNING (xmax = 0) AS inserted`,
+    [link.threadItemId, link.spaceId, link.projectId],
+  );
+  return rows[0]?.inserted === true;
+}
+
+export async function listMailThreadLinks(
+  client: PoolClient,
+  filter: { threadItemIds?: readonly string[]; spaceId?: string; projectId?: string },
+): Promise<MailThreadLink[]> {
+  const { rows } = await client.query<{ item_a: string; item_b_tenant_id: string; item_b: string }>(
+    `SELECT item_a, item_b_tenant_id, item_b FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id <> tenant_id
+        AND ($1::uuid[] IS NULL OR item_a = ANY($1)) AND ($2::uuid IS NULL OR item_b_tenant_id = $2)
+        AND ($3::uuid IS NULL OR item_b = $3)
+      ORDER BY created_at, id`,
+    [filter.threadItemIds ?? null, filter.spaceId ?? null, filter.projectId ?? null],
+  );
+  return rows.map((row) => ({ threadItemId: row.item_a, spaceId: row.item_b_tenant_id, projectId: row.item_b }));
+}
+
+/** `false` when none was deleted. */
+export async function deleteMailThreadLinks(
+  client: PoolClient,
+  filter: { threadItemId: string; spaceId?: string; projectId?: string; createdNotAfter?: string },
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `DELETE FROM personal_space_links
+      WHERE tenant_id = app_tenant_default() AND database_key = 'threads' AND relation_key = 'project'
+        AND item_a_tenant_id = tenant_id AND item_b_tenant_id <> tenant_id AND item_a = $1
+        AND ($2::uuid IS NULL OR item_b_tenant_id = $2) AND ($3::uuid IS NULL OR item_b = $3)
+        AND ($4::timestamptz IS NULL OR created_at <= $4)`,
+    [filter.threadItemId, filter.spaceId ?? null, filter.projectId ?? null, filter.createdNotAfter ?? null],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/** Gives the links of one thread to another; a link both have stays once. */
+export async function moveMailThreadLinks(client: PoolClient, fromItemId: string, toItemId: string): Promise<void> {
+  for (const link of await listMailThreadLinks(client, { threadItemIds: [fromItemId] })) {
+    await upsertMailThreadLink(client, { ...link, threadItemId: toItemId });
+  }
+  await deleteMailThreadLinks(client, { threadItemId: fromItemId });
+}

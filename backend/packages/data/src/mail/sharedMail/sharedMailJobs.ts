@@ -1,0 +1,66 @@
+// The two jobs a space runs for its kept mail: `sharedMailSettle` deletes the link each removed source left in its
+// member's personal tenant and then the source, and `sharedMailBytes` deletes files no blob names.
+import type { Pool } from "pg";
+import { z } from "zod";
+import { currentTenantScope, runDetachedAsSystem, runInTenant, TenantScopeMissingError } from "@alldots/shared";
+import { withTransaction } from "../../db/pool.js";
+import { deleteMailThreadLinks } from "../../projectTransfer/personalSpaceLinksStore.js";
+import { getUserTenantBinding } from "../../tenancy/tenantsStore.js";
+import type { BlobStorageWriter } from "../blobStorage.js";
+import { announceMailThreadChanged } from "../mailThreadActions.js";
+import { lockMailThreadMutation } from "../mailThreadMutationGuard.js";
+import { readThreadWithAliases } from "./personalConversation.js";
+import { deleteRemovedSharedMailSource, listSharedMailSources } from "./sharedMailStore.js";
+import { lockKeptMail } from "./spaceThreads.js";
+
+export async function handleSharedMailSettleTask(pool: Pool): Promise<void> {
+  const scope = currentTenantScope();
+  if (scope?.kind !== "tenant") throw new TenantScopeMissingError("Settling shared mail belongs to a space");
+  const spaceId = scope.tenantId;
+  const removed = (
+    await withTransaction(pool, (client) => listSharedMailSources(client, { includeRemoved: true }))
+  ).filter((source) => source.removedAt !== null);
+  for (const source of removed) {
+    const removedAt = source.removedAt;
+    if (removedAt === null) continue;
+    const binding = await getUserTenantBinding(pool, source.userId);
+    // The tenant of a deleted account goes with its links.
+    if (binding !== null && binding.status !== "deleting") {
+      await runDetachedAsSystem("shared-project-mail", () =>
+        runInTenant(binding.tenantId, () =>
+          withTransaction(pool, async (client) => {
+            await lockMailThreadMutation(client);
+            const thread = await readThreadWithAliases(client, source.sourceThreadId);
+            if (thread === null) return;
+            const deleted = await deleteMailThreadLinks(client, {
+              threadItemId: thread.itemId,
+              spaceId,
+              projectId: source.projectId,
+              createdNotAfter: removedAt,
+            });
+            if (deleted) announceMailThreadChanged(client, thread.threadId);
+          }),
+        ),
+      );
+    }
+    await withTransaction(pool, async (client) => {
+      await lockKeptMail(client);
+      await deleteRemovedSharedMailSource(client, source);
+    });
+  }
+}
+
+const bytesPayloadSchema = z.object({ storageKeys: z.array(z.string().min(1).max(1024)) });
+
+export async function handleSharedMailBytesTask(
+  pool: Pool,
+  storage: BlobStorageWriter,
+  payload: unknown,
+): Promise<void> {
+  for (const storageKey of bytesPayloadSchema.parse(payload).storageKeys) {
+    const { rowCount } = await withTransaction(pool, (client) =>
+      client.query("SELECT 1 FROM blobs WHERE tenant_id = app_tenant_default() AND storage_key = $1", [storageKey]),
+    );
+    if (rowCount === 0) await storage.delete(storageKey);
+  }
+}
