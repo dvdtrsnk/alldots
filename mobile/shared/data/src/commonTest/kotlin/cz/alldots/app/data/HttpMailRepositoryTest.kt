@@ -347,7 +347,8 @@ class HttpMailRepositoryTest {
         assertEquals(listOf("Petr Novák"), detail.companyLink?.sourceTitles)
         assertEquals(MailLinkKind.BROKEN, detail.projectLink?.kind)
         assertEquals(MailLinkBreaker.AGENT, detail.projectLink?.brokenBy)
-        assertEquals(MailSpaceProject("s1", "sp1"), detail.spaceProject)
+        assertEquals(listOf(MailSpaceProject("s1", "sp1")), detail.spaceProjects)
+        assertNull(detail.suggestedProject)
         assertEquals(listOf("inbox", "drafts"), detail.messages.map { it.folderPurpose })
         val first = detail.messages.first()
         assertEquals("Ahoj", first.bodyText)
@@ -367,13 +368,26 @@ class HttpMailRepositoryTest {
     }
 
     @Test
-    fun aThreadThatIsNotLinkedToASpaceHasNoSpaceProject() = runTest {
-        val link = """"spaceProject":{"spaceId":"s1","projectId":"sp1"}"""
-        val server = server { HttpStatusCode.OK to DETAIL.replace(link, """"spaceProject":null""") }
+    fun aThreadMapsItsLinkedProjectsAndTheSuggestedOne() = runTest {
+        val first = MailSpaceProject("s1", "sp1")
+        val second = MailSpaceProject("s2", "sp2")
+        val old = """"spaceProject":{"spaceId":"s1","projectId":"sp1"}"""
+        val both = """"spaceProjects":[{"spaceId":"s1","projectId":"sp1"},{"spaceId":"s2","projectId":"sp2"}]"""
+        val suggested = """"suggestedProject":{"spaceId":"s2","projectId":"sp2"}"""
+        val cases = listOf(
+            "$old,$both" to (listOf(first, second) to null),
+            old to (listOf(first) to null),
+            """"spaceProject":null""" to (emptyList<MailSpaceProject>() to null),
+            """"spaceProjects":[],$suggested""" to (emptyList<MailSpaceProject>() to second),
+            """$old,"suggestedProject":null""" to (listOf(first) to null),
+        )
+        for ((fields, expected) in cases) {
+            val server = server { HttpStatusCode.OK to DETAIL.replace(old, fields) }
 
-        val detail = assertIs<RepositoryResult.Content<MailThreadDetail>>(server.mail().thread(THREAD)).value
+            val detail = assertIs<RepositoryResult.Content<MailThreadDetail>>(server.mail().thread(THREAD)).value
 
-        assertNull(detail.spaceProject)
+            assertEquals(expected, detail.spaceProjects to detail.suggestedProject, fields)
+        }
     }
 
     @Test
