@@ -1,7 +1,8 @@
 // The part `agent` of a shared project. Until instructions, heartbeats and grants of tools can cross, a project that has
 // any, or an agent at work, is refused. Its finished runs are the owner's history and stay.
 import { CORE_TASK_NAMES } from "@alldots/queue";
-import { finds, refusingPart, type ColumnClass } from "./part.js";
+import { MCP_SERVERS_MODULE_ID } from "../../seed/mcpModuleKeys.js";
+import { finds, holdsItemsOf, refusingPart, SPACE_SEEDED_AT_SQL, type ColumnClass } from "./part.js";
 
 const HISTORY = "names the item for the owner's history";
 
@@ -221,6 +222,30 @@ export const agentPart = refusingPart(
         `SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = ANY($1::uuid[])
             AND btrim(coalesce(properties ->> 'agents', '')) <> ''`,
         [itemIds],
+      ))
+    );
+  },
+  async (client, schema) => {
+    // The seed of a space has heartbeats of its own.
+    const made = [
+      "project_agent_guidance",
+      "project_agent_guidance_versions",
+      "project_mcp_grants",
+      "agent_guidance_drift_findings",
+      `project_heartbeats WHERE tenant_id = app_tenant_default() AND created_at IS DISTINCT FROM ${SPACE_SEEDED_AT_SQL}`,
+    ];
+    for (const from of made) {
+      // The sources are the constants of the list above.
+      const sql = `SELECT 1 FROM ${from.includes(" WHERE ") ? from : `${from} WHERE tenant_id = app_tenant_default()`}`;
+      if (await finds(client, sql, [])) return true;
+    }
+    return (
+      (await holdsItemsOf(client, schema, MCP_SERVERS_MODULE_ID)) ||
+      (await finds(
+        client,
+        `SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND btrim(coalesce(properties ->> 'agents', '')) <> ''
+            AND created_at IS DISTINCT FROM ${SPACE_SEEDED_AT_SQL}`,
+        [],
       ))
     );
   },
