@@ -1057,6 +1057,22 @@
         }
       }
     },
+    "spaces.refusal.transferRunning" : {
+      "localizations" : {
+        "cs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Projekt se právě přesouvá. Zkus to za chvíli."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The project is being moved right now. Try again in a moment."
+          }
+        }
+      }
+    },
     "spaces.refusal.validationFailed" : {
       "localizations" : {
         "en" : {
