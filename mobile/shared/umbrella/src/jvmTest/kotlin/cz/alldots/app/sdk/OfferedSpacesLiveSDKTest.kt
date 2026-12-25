@@ -138,8 +138,8 @@ class OfferedSpacesLiveSDKTest {
     private val server = TwoTenantServer()
     private val storage = InMemorySessionStorage().apply { save(StoredSession(server.url, "tok")) }
 
-    // The reads of several tenants wait for each other before they go out, which a test dispatcher never lets pass.
-    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Unconfined)
+    // One thread, with the real clock: reads sent in one batch are collected for a real moment.
+    @BeforeTest fun installMain() = Dispatchers.setMain(Dispatchers.Default.limitedParallelism(1))
 
     @AfterTest fun tearDown() {
         Dispatchers.resetMain()
@@ -149,7 +149,7 @@ class OfferedSpacesLiveSDKTest {
     private suspend fun foundTasks(offersSpaces: Boolean): List<Pair<String?, String?>> {
         val search = HomeSDK(sessionStorage = storage, offersSpaces = offersSpaces).searchViewModel()
         search.onAction(SearchAction.QueryChanged("roof"))
-        // A retry searches at once, without the wait for more typing.
+        // A retry searches at once, without waiting for more typing.
         search.onAction(SearchAction.Retry)
         val found = withTimeout(OFFERED_WAIT_MILLIS) { search.state.first { it.phase == SearchPhase.RESULTS } }
         search.close()

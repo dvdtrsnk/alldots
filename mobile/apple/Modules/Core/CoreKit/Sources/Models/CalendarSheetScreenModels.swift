@@ -240,13 +240,15 @@ public struct NewItemCalendarGroup: Equatable, Sendable {
 }
 
 /// The new item sheet. `groups` are the calendars a new event can be put on, by where they come from: the own ones
-/// first, then those of each internet account, then the calendar of each space the member may add to; no group is
-/// empty. `calendars` are the same calendars in one list, and `spaces` the spaces a new task can be put in.
+/// first, then those of each internet account, then the calendar of each space without a shared project the member may
+/// add to; no group is empty. `calendars` are the same calendars in one list, `spaces` the spaces a new task can be put
+/// in, and `projects` those a new item can be put in, shared ones too, but none the member only reads.
 public struct NewItemState: Equatable, Sendable {
 
     public var phase: NewItemPhase
     public var groups: [NewItemCalendarGroup]
     public var defaultDay: String
+    public var projects: [ProjectRef]
 
     public var calendars: [NewItemCalendar] {
         groups.flatMap(\.calendars)
@@ -256,18 +258,25 @@ public struct NewItemState: Equatable, Sendable {
         groups.compactMap(\.space)
     }
 
-    public init(phase: NewItemPhase, groups: [NewItemCalendarGroup] = [], defaultDay: String) {
+    public init(
+        phase: NewItemPhase,
+        groups: [NewItemCalendarGroup] = [],
+        defaultDay: String,
+        projects: [ProjectRef] = []
+    ) {
         self.phase = phase
         self.groups = groups
         self.defaultDay = defaultDay
+        self.projects = projects
     }
 }
 
 /// The values of the new item form. The times are minutes of the day and are read only when `timed` (the end only
 /// when `hasEnd`); an empty `calendarId` is the default calendar and an empty `endDay` an event that ends on `day`.
 /// `url`, `alertMinutes` (before the start) and `travelMinutes` belong to an event, `flagged` to a task; `nil` is no
-/// alert or no travel time. An event is created in the tenant of its calendar; a task in the space `spaceId`, or in
-/// the person's own tasks when it is empty.
+/// alert or no travel time. `projectId` is the project of the new item and decides its tenant: with one of a shared
+/// tenant `calendarId` and `spaceId` are not read. Without a project an event is created in the tenant of its calendar,
+/// and a task in the space `spaceId`, or in the person's own tasks when it is empty.
 public struct NewItemDraft: Equatable, Sendable {
 
     public let kind: NewItemKind
@@ -289,6 +298,7 @@ public struct NewItemDraft: Equatable, Sendable {
     /// The last day a repeating event occurs on, `YYYY-MM-DD`; empty for a series without an end.
     public let repeatEnd: String
     public let spaceId: String
+    public let projectId: String
 
     public init(
         kind: NewItemKind,
@@ -308,7 +318,8 @@ public struct NewItemDraft: Equatable, Sendable {
         repeatRule: NewItemRepeat = .never,
         flagged: Bool = false,
         repeatEnd: String = "",
-        spaceId: String = ""
+        spaceId: String = "",
+        projectId: String = ""
     ) {
         self.kind = kind
         self.title = title
@@ -328,6 +339,7 @@ public struct NewItemDraft: Equatable, Sendable {
         self.flagged = flagged
         self.repeatEnd = repeatEnd
         self.spaceId = spaceId
+        self.projectId = projectId
     }
 }
 
@@ -340,7 +352,8 @@ public enum NewItemAction: Equatable, Sendable {
 
 public enum NewItemEffect: Equatable, Sendable {
 
-    case created(itemId: String)
+    /// The item exists, in the space `spaceId` or in the person's own tenant.
+    case created(itemId: String, spaceId: String? = nil)
 }
 
 public typealias NewItemScreenModel = ScreenModel<NewItemState, NewItemAction, NewItemEffect>

@@ -14,6 +14,7 @@ import cz.alldots.app.core.UnavailableDeviceAlarms
 import cz.alldots.app.core.WakeStorage
 import cz.alldots.app.data.ApiClient
 import cz.alldots.app.data.AuthenticatedApi
+import cz.alldots.app.data.BatchedReminderCalendars
 import cz.alldots.app.data.HttpAccountNotificationRepository
 import cz.alldots.app.data.HttpAppPreferencesRepository
 import cz.alldots.app.data.HttpCalendarRepository
@@ -21,9 +22,6 @@ import cz.alldots.app.data.HttpPushRepository
 import cz.alldots.app.data.HttpSleepRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.domain.CalendarChanges
-import cz.alldots.app.domain.SpaceReminderCalendar
-import cz.alldots.app.domain.SpaceReminderCalendars
-import cz.alldots.app.domain.map
 import cz.alldots.app.presentation.AppPreferencesSync
 import cz.alldots.app.presentation.AppPreferencesSyncFactory
 import cz.alldots.app.presentation.DebugAlarms
@@ -79,14 +77,7 @@ class DevicePushSDK(
     private val sleep = HttpSleepRepository(api)
     private val preferences = HttpAccountNotificationRepository(api)
     private val calendar = HttpCalendarRepository(api, CalendarChanges())
-    private val spacesRepository = api.offeredSpaces(offersSpaces)
-
-    /** The calendar of each space the person is an active member of, read over the space's own api. */
-    private val spaceCalendars = SpaceReminderCalendars {
-        spacesRepository.spaces().map { spaces ->
-            spaces.map { SpaceReminderCalendar(it, HttpCalendarRepository(api.inSpace(it.id), CalendarChanges())) }
-        }
-    }
+    private val spaceCalendars = BatchedReminderCalendars(api, api.offeredSpaces(offersSpaces))
 
     val notifications: DeviceNotifications = DeviceNotificationsFactory(
         HttpPushRepository(api),

@@ -271,7 +271,8 @@ class HttpCalendarRepository(
 
     /**
      * Creates the item in one request. The chosen calendar of an event is an initial relation, because the server
-     * links an event created without one to the default calendar, and an event has one calendar only.
+     * links an event created without one to the default calendar, and an event has one calendar only. The project is
+     * one too, so the item is never there without it.
      */
     private suspend fun createIn(
         databaseId: String,
@@ -279,7 +280,11 @@ class HttpCalendarRepository(
         draft: NewCalendarItem,
     ): RepositoryResult<String> {
         val calendar = draft.calendarId.takeIf { draft.kind == CalendarEntryKind.EVENT }
-        val relations = calendar?.let { listOf(CalendarCreateRelation(CALENDAR_RELATION, listOf(it))) }
+        val relations = listOfNotNull(
+            calendar?.let { CalendarCreateRelation(CALENDAR_RELATION, listOf(it)) },
+            draft.projectId?.let { CalendarCreateRelation(WorkKeys.PROJECT, listOf(it)) },
+        ).ifEmpty { null }
+
         val values = personal.split(databaseKey, draft.toProperties())
         val body = ApiJson.encodeToString(CalendarCreateRequest(values.shared, relations))
         val created = api.send(
