@@ -60,6 +60,7 @@ import {
   FakeCalendarProvider,
   remoteEvent,
   runAccountSyncPass,
+  runPassesUntilDecided,
   runQueuedMergeProposalJobs,
   runQueuedPairingJobs,
   syncAccountCalendars,
@@ -377,6 +378,7 @@ const editPersonalEvent = (person: Person, itemId: string, propertiesPatch: Reco
   inTenant(person.tenantId, (client) => updateEvent(client, itemId, propertiesPatch, person.userId));
 
 const pass = (person: Person) => runAccountSyncPass(pool, person.tenantId, person.accountId, person.fake);
+const passUntilDecided = (person: Person) => runPassesUntilDecided(admin, pool, person);
 
 /** The person invites a guest to their own synced Event, which queues the change for the provider. */
 const inviteToOwnEvent = async (person: Person, itemId: string): Promise<void> => {
@@ -2410,7 +2412,7 @@ describe("an event two members attach", () => {
       occupy: async (world: World) => {
         const eventId = await attach(world);
         world.a.fake.deleteEvent("work", "lunch");
-        await pass(world.a);
+        await passUntilDecided(world.a);
         expect((await spaceItem(world, eventId)).properties.cancelled).toBe(true);
       },
     },
@@ -2628,7 +2630,7 @@ describe("an attach the member's request did not finish", () => {
     const world = await newWorld({ aEvents: [{ ...event, fields: { ...event.fields, ...details } }] });
     const cancelledId = await takenOverByB(world);
     world.b.fake.deleteEvent("work", "lunch-b");
-    await pass(world.b);
+    await passUntilDecided(world.b);
     expect((await spaceItem(world, cancelledId)).properties).toMatchObject({ cancelled: true, ...details });
 
     const eventId = await attachAs(world, world.a, "lunch", true);

@@ -25,8 +25,8 @@ export type BoundEventPushOperation = (typeof BOUND_EVENT_PUSH_OPERATIONS)[numbe
 export const MEMBER_SUSPENDED_PUSH_CODE = "memberSuspended";
 
 /**
- * The code of a pending push that found its remote event deleted: it waits for the sync of the account, which may know
- * of an event that replaced it or of another copy the member moved it to.
+ * The code of a pending push whose source's copy has its deletion held: it waits for the sync of the member's accounts,
+ * which may bring an event that replaced it or another copy the member moved it to.
  */
 export const REMOTE_GONE_PUSH_CODE = "remoteEventGone";
 
@@ -270,13 +270,15 @@ export async function isBoundEventPushSent(
  * member's to resume, in id order: the Event, or the series of an occurrence item, has its active
  * `sourceOfTruth` binding in one of the member's `calendarItemIds`. The waiting trash of an Event that has lost its
  * source is every bound member's to resume: its push reaches no provider any more, but it ends the bindings that keep
- * the meeting out of their own calendars.
+ * the meeting out of their own calendars. Of the Events whose source's copy is one of `held`, only the trash of the
+ * whole Event is resumed.
  */
 export async function listAccountWaitingBoundEventPushes(
   client: Queryable,
   spaceId: string,
   userId: string,
   calendarItemIds: readonly string[],
+  held: readonly { eventId: string; calendarItemId: string }[],
 ): Promise<string[]> {
   const { rows } = await client.query<Record<string, unknown>>(
     `SELECT p.event_item_id
@@ -286,13 +288,24 @@ export async function listAccountWaitingBoundEventPushes(
         AND EXISTS (SELECT 1 FROM space_event_bindings b
                      WHERE b.tenant_id = $1 AND b.event_id::text = COALESCE(i.properties->>$5, i.id::text)
                        AND b.user_id = $2 AND b.calendar_item_id = ANY($3::uuid[]) AND b.state = 'active'
+                       AND (NOT EXISTS (SELECT 1 FROM unnest($6::uuid[], $7::uuid[]) AS h(event_id, calendar_item_id)
+                                         WHERE h.event_id = b.event_id AND h.calendar_item_id = b.calendar_item_id)
+                            OR p.operation = 'delete' AND i.id = b.event_id)
                        AND (b.role = 'sourceOfTruth'
                             OR p.operation = 'delete'
                                AND NOT EXISTS (SELECT 1 FROM space_event_bindings s
                                                 WHERE s.tenant_id = b.tenant_id AND s.event_id = b.event_id
                                                   AND s.state = 'active' AND s.role = 'sourceOfTruth')))
       ORDER BY p.event_item_id`,
-    [spaceId, userId, calendarItemIds, RESUMED_PUSH_CODES, EVENT_SERIES_ID_PROPERTY_KEY],
+    [
+      spaceId,
+      userId,
+      calendarItemIds,
+      RESUMED_PUSH_CODES,
+      EVENT_SERIES_ID_PROPERTY_KEY,
+      held.map(({ eventId }) => eventId),
+      held.map(({ calendarItemId }) => calendarItemId),
+    ],
   );
   return rows.map((raw) => eventItemIdRow.parse(raw).event_item_id);
 }

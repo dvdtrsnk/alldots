@@ -30,7 +30,7 @@ vi.mock("../calendar/sync/boundEventSync.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../calendar/sync/boundEventSync.js")>();
   return {
     ...original,
-    // Ends the pass or push once the space's transaction that took the deleted master or single Event committed.
+    // Ends the pass once the space's transaction that took the deleted master or single Event committed.
     applyBoundChangeInSpace: async (...args: Parameters<typeof original.applyBoundChangeInSpace>) => {
       const outcome = await original.applyBoundChangeInSpace(...args);
       const [, { kind, live }] = args;
@@ -252,7 +252,7 @@ describe("the source member moves the event to another writable calendar of the 
     const eventId = await worlds.attachRemote(world, world.a, lunch("lunch"));
     world.a.fake.putEvent("feed", lunch("subscribed"));
     world.a.fake.deleteEvent("work", "lunch");
-    await worlds.pass(world.a);
+    await worlds.settle(world, [world.a]);
     expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
     expect(await bindingsBrief(world, eventId)).toEqual(["a work sourceOfTruth ended", "a feed observer ended"]);
   });
@@ -269,12 +269,12 @@ describe("what changes while the source member moves the event to another of the
   const WEEKLY = { icalUid: "weekly@provider.example" };
   const [DAY, SECOND_DAY, THIRD_DAY] = ["2026-12-09", "2026-12-16", "2026-12-23"] as const;
 
-  /** How the deletion of the old copy is met: by a pass, or by a push first; either may end once the space is written. */
+  /** How the deletion of the old copy is met: by a pass, or by a push first; the pass may end once the space is written. */
   const WAYS = [
     { way: "a pass", byPush: false, stops: false },
     { way: "a pass that stops after the space was written", byPush: false, stops: true },
-    { way: "a push", byPush: true, stops: false },
-    { way: "a push that stops after the space was written", byPush: true, stops: true },
+    { way: "a push before the pass", byPush: true, stops: false },
+    { way: "a push before the pass, which stops after the space was written", byPush: true, stops: true },
   ];
   type Way = (typeof WAYS)[number];
   const PASS_WAYS = WAYS.filter(({ byPush }) => !byPush);
@@ -316,17 +316,17 @@ describe("what changes while the source member moves the event to another of the
     runAccountSyncPass(pool, person.tenantId, person.accountId, { registry: () => withoutDeletions(person.fake) });
 
   /**
-   * The deletion of the old copy is met; `waitingId` is an item whose change waits. Everything queued then runs, and is
+   * The deletion of the old copy is met, by a pass the provider does not tell it when a push was first; `waitingId` is an
+   * item whose change waits. Everything queued then runs, and is
    * `refused` when that is what the pushes left are expected to end with.
    */
   async function meet(world: BoundWorld, { byPush, stops }: Way, waitingId: string, refused = false): Promise<void> {
     const { a } = world;
     if (byPush) {
       expect(await worlds.push(world, a, waitingId)).toEqual({ kind: "waiting", code: "remoteEventGone" });
-      await passWithoutDeletions(a);
     }
     mocks.stopsAfterMove = stops;
-    const met = byPush ? worlds.push(world, a, waitingId) : worlds.pass(a);
+    const met = byPush ? passWithoutDeletions(a) : worlds.pass(a);
     if (stops) await met.catch(() => undefined);
     else await met;
     expect(mocks.stopsAfterMove).toBe(false);
@@ -1219,7 +1219,7 @@ describe("a move while another space of the member's has an Event with the same 
     const otherEventId = await shareInOther(other);
 
     member.fake.deleteEvent("work", "lunch");
-    await worlds.pass(member);
+    await worlds.passUntilDecided(member);
 
     expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
     expect(await bindingsBrief(shared, eventId)).toEqual(["a work sourceOfTruth ended"]);
@@ -1347,6 +1347,7 @@ describe("the source member deletes the event", () => {
       for (const calendar of calendars) world.a.fake.deleteEvent(calendar, "lunch");
       await worlds.pass(world.a);
     }
+    await worlds.passUntilDecided(world.a);
 
     expect((await worlds.stored(eventId)).properties.cancelled).toBe(true);
     expect((await worlds.bindings(world, eventId)).map((binding) => binding.state)).toEqual(
@@ -1391,6 +1392,7 @@ describe("the source member deletes the event", () => {
   it("waits for another member's pass that is about to write the Event, and then cancels", async () => {
     const { world, eventId } = await attachedLunch();
     world.a.fake.deleteEvent("work", "lunch");
+    await worlds.holdDeletions(world.a);
     world.b.fake.putEvent("work", lunch("lunch-b", { place: "Roof" }, "lunch-b-2"));
 
     const { parkedSeen, waited, parked, outcome } = await actWhileParked(
@@ -1414,6 +1416,7 @@ describe("the source member deletes the event", () => {
   it("does not deadlock with another member's pass that takes its binding before it writes the Event", async () => {
     const { world, eventId } = await attachedLunch();
     world.a.fake.deleteEvent("work", "lunch");
+    await worlds.holdDeletions(world.a);
     world.b.fake.putEvent("work", lunch("lunch-b", { place: "Roof" }, "lunch-b-2"));
     const { rows } = await admin.query("SELECT id FROM space_event_bindings WHERE event_id = $1 AND user_id = $2", [
       eventId,
