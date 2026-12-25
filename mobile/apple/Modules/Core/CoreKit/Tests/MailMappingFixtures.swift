@@ -69,13 +69,13 @@ extension XCTestCase {
         savePhase: SharedSDK.MailAttachmentSavePhase = .idle,
         saveFailure: SharedSDK.FailureKind? = nil,
         saveUnavailable: SharedSDK.MailContentUnavailable? = nil,
-        spaceCopy: SharedSDK.MailAttachmentCopy = SharedSDK.MailAttachmentCopy(phase: .idle, item: nil, failure: nil)
+        spaceCopies: [SharedSDK.MailSpaceProjectRef: SharedSDK.MailAttachmentCopy] = [:]
     ) -> SharedSDK.MailAttachmentItem {
         SharedSDK.MailAttachmentItem(
             attachmentId: "a1", filename: "a.pdf", contentType: "application/pdf", byteSize: 840,
             project: SharedSDK.MailLinkedValue(text: "Web", link: link), fileItemId: fileItemId,
             savePhase: savePhase, saveFailure: saveFailure, saveUnavailable: saveUnavailable,
-            spaceCopy: spaceCopy
+            spaceCopies: spaceCopies
         )
     }
 
@@ -126,8 +126,10 @@ extension XCTestCase {
     }
 
     func threadSpace(
-        spaces: [SharedSDK.ShareSpace] = [],
-        link: SharedSDK.MailSpaceProjectView? = nil,
+        canLink: Bool = false,
+        links: [SharedSDK.MailSpaceProjectView] = [],
+        suggested: SharedSDK.MailSpaceProjectView? = nil,
+        question: SharedSDK.MailShareQuestion? = nil,
         writingLink: Bool = false,
         picker: SharedSDK.MailSpacePicker? = nil,
         creatingTask: Bool = false,
@@ -136,8 +138,10 @@ extension XCTestCase {
         failure: SharedSDK.MailSpaceFailure? = nil
     ) -> SharedSDK.MailThreadSpaceState {
         SharedSDK.MailThreadSpaceState(
-            spaces: spaces,
-            link: link,
+            canLink: canLink,
+            links: links,
+            suggested: suggested,
+            question: question,
             writingLink: writingLink,
             picker: picker,
             creatingTask: creatingTask,

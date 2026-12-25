@@ -64,7 +64,7 @@ final class AttachmentMappingTests: XCTestCase {
         let state = SharedSDK.InboxState(
             phase: .content, failure: nil, cards: [], handled: 0, dropped: 0, canUndo: false, refreshing: false,
             busy: false, result: nil, problem: nil, problemFailure: nil, picker: nil,
-            attachment: preview(.open, path: "/cache/Invoice.pdf"), destinations: nil, kept: [], changedItem: nil
+            attachment: preview(.open, path: "/cache/Invoice.pdf"), kept: [], changedItem: nil
         )
         guard case .content(let content) = SharedInboxScreenModel.state(state) else {
             return XCTFail("The state must be content")

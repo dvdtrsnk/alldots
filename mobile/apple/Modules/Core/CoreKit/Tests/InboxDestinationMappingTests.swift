@@ -38,13 +38,6 @@ final class InboxDestinationMappingTests: XCTestCase {
         XCTAssertEqual(headed.refusal, .moduleOff)
         XCTAssertTrue(headed.confirming)
 
-        let personal = SharedInboxScreenModel.card(InboxKotlinBuilders.card(
-            id: "a",
-            destination: SharedSDK.InboxDestinationState(target: nil, omitted: [], omitsUnnamed: false, shared: nil)
-        ))
-        XCTAssertEqual(personal.destination, InboxDestination())
-        XCTAssertNil(personal.refusal)
-        XCTAssertFalse(personal.confirming)
         XCTAssertNil(SharedInboxScreenModel.card(InboxKotlinBuilders.card(id: "a")).destination)
     }
 
@@ -67,7 +60,13 @@ final class InboxDestinationMappingTests: XCTestCase {
             hasUnnamed: true
         )
         let destination = SharedSDK.InboxDestinationState(
-            target: nil, omitted: [], omitsUnnamed: false, shared: content
+            target: SharedSDK.InboxSpaceTarget(spaceId: "s1", spaceName: "Family", project: SharedSDK.ProjectRef(
+                id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [], spaceId: "s1", isShared: true,
+                readOnly: false
+            )),
+            omitted: [],
+            omitsUnnamed: false,
+            shared: content
         )
         let mappedEnd = CoreKit.InboxSharedValue(key: "timeTo", label: "To", content: .clock("10:00"))
         XCTAssertEqual(
@@ -89,31 +88,6 @@ final class InboxDestinationMappingTests: XCTestCase {
     }
 
     @MainActor
-    func testTheChoiceOfADestinationKeepsItsSpacesAndProjects() {
-        let state = InboxKotlinBuilders.inboxState(.content, destinations: SharedSDK.InboxDestinationPicker(
-            cardId: "a",
-            spaces: [SharedSDK.ShareSpace(id: "s1", name: "Family")],
-            spaceId: "s1",
-            projects: [SharedSDK.ProjectRef(id: "p1", title: "Garden", color: nil, parentId: nil, ancestors: [],
-                spaceId: nil, isShared: false, readOnly: false)],
-            projectsPhase: .error
-        ))
-        guard case .content(let content) = SharedInboxScreenModel.state(state) else {
-            return XCTFail("The state must be content")
-        }
-        XCTAssertEqual(
-            content.destinations,
-            CoreKit.InboxDestinationPicker(
-                cardId: "a",
-                spaces: [CoreKit.ShareSpace(id: "s1", name: "Family")],
-                spaceId: "s1",
-                projects: [CoreKit.ProjectRef(id: "p1", title: "Garden")],
-                projectsPhase: .failed
-            )
-        )
-    }
-
-    @MainActor
     func testEveryRefusalOfASpaceIsMapped() {
         let refusals: [(SharedSDK.InboxSpaceRefusal, CoreKit.InboxSpaceRefusal)] = [
             (.notFound, .notFound), (.notOwner, .notOwner), (.projectUnavailable, .projectUnavailable),
@@ -122,20 +96,6 @@ final class InboxDestinationMappingTests: XCTestCase {
         ]
         XCTAssertEqual(refusals.count, SharedSDK.InboxSpaceRefusal.allCases.count)
         refusals.forEach { XCTAssertEqual($0.0.refusal, $0.1) }
-    }
-
-    @MainActor
-    func testTheDestinationActionsBecomeTheirKotlinActions() throws {
-        let open = SharedInboxScreenModel.action(.openDestinations(cardId: "a"))
-        XCTAssertEqual((open as? SharedSDK.InboxActionOpenDestinations)?.cardId, "a")
-        let space = SharedInboxScreenModel.action(.pickSpace("s1"))
-        XCTAssertEqual((space as? SharedSDK.InboxActionPickSpace)?.spaceId, "s1")
-        let personal = try XCTUnwrap(
-            SharedInboxScreenModel.action(.pickSpace(nil)) as? SharedSDK.InboxActionPickSpace
-        )
-        XCTAssertNil(personal.spaceId)
-        let project = SharedInboxScreenModel.action(.pickProject("p1"))
-        XCTAssertEqual((project as? SharedSDK.InboxActionPickProject)?.projectId, "p1")
     }
 
     @MainActor
