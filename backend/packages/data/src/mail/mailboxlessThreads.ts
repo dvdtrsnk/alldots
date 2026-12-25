@@ -76,9 +76,10 @@ async function trashUnplaced(client: PoolClient): Promise<void> {
   const threadItemIds = [...(unlinked.get(client) ?? [])];
   unlinked.delete(client);
   const options = { queueAffinity: createActionQueueAffinity(), writer: SYSTEM_WRITER };
-  const unplaced = await listUnplaced(client, threadItemIds);
-  if (unplaced.length === 0) return;
+  // Most edges belong to no thread without a mailbox, which needs no lock. The list that is acted on is read under it.
+  if ((await listUnplaced(client, threadItemIds)).length === 0) return;
   await lockMailThreadMutation(client);
+  const unplaced = await listUnplaced(client, threadItemIds);
   const emailsDatabaseId = await requireDatabaseId(client, EMAILS_MODULE_ID);
   const threadsDatabaseId = await requireDatabaseId(client, THREADS_MODULE_ID);
   for (const thread of unplaced) {
@@ -88,22 +89,29 @@ async function trashUnplaced(client: PoolClient): Promise<void> {
 }
 
 /**
- * A `Threads.project` edge went away. Whether the thread lost its last project is judged when the transaction's body
- * has ended, so that replacing the project trashes nothing. A space keeps its mail by its sources instead.
+ * These threads may have lost their last project, by an edge or a link to a space. A mailbox-less one that did goes to
+ * the trash, judged when the transaction's body has ended, so that replacing the project trashes nothing.
+ */
+export function trashUnplacedAtBodyEnd(client: PoolClient, itemIds: readonly string[]): void {
+  let threadItemIds = unlinked.get(client);
+  if (!threadItemIds) {
+    threadItemIds = new Set();
+    unlinked.set(client, threadItemIds);
+  }
+  for (const itemId of itemIds) threadItemIds.add(itemId);
+  runAtBodyEndOnce(client, UNLINKED_WORK, trashUnplaced);
+}
+
+/**
+ * A `Threads.project` edge went away. A space keeps its mail by its sources instead.
  */
 export const mailboxlessThreadEdgeDeleteHook: RelationEdgeDeleteHook = async (context) => {
   const { client, edgeContext, callerItemId, targetItemId } = context;
   if (isSharedMailWriter()) return;
   const definitionId = await projectDefinitionId(client);
   if (definitionId === null || edgeContext.reldef.id !== definitionId) return;
-  let threadItemIds = unlinked.get(client);
-  if (!threadItemIds) {
-    threadItemIds = new Set();
-    unlinked.set(client, threadItemIds);
-  }
   // Which of the two is the thread is settled by the query over `mail_threads`.
-  threadItemIds.add(callerItemId).add(targetItemId);
-  runAtBodyEndOnce(client, UNLINKED_WORK, trashUnplaced);
+  trashUnplacedAtBodyEnd(client, [callerItemId, targetItemId]);
 };
 
 /** Purging a project erases the mailbox-less threads that were in no other one. */

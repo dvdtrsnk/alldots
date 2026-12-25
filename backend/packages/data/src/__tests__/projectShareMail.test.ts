@@ -1,4 +1,5 @@
 import "../domainWriteHooks.js";
+import { randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInTenant } from "@alldots/shared";
@@ -6,7 +7,10 @@ import { createRelationWithClient, deleteRelationWithClient } from "../chokePoin
 import { withTransaction } from "../db/pool.js";
 import { listMailThreads } from "../mail/mailThreadListQuery.js";
 import { getMailSummary } from "../mail/mailSummary.js";
-import { createMailThreadSpaceProjectSetRouteHandler } from "../mail/mailThreadSpaceProjectRoutes.js";
+import {
+  createMailThreadSpaceProjectClearRouteHandler,
+  createMailThreadSpaceProjectSetRouteHandler,
+} from "../mail/mailThreadSpaceProjectRoutes.js";
 import { getSpaceMailThreadDetail, listSpaceMailThreads } from "../mail/sharedMail/spaceReads.js";
 import { lockMailThreadMutation } from "../mail/mailThreadMutationGuard.js";
 import { moveIntoSpace } from "../projectTransfer/shareMove.js";
@@ -381,6 +385,38 @@ describe("the place of a thread without a mailbox", () => {
     });
 
     expect(await stored(received.emailId)).toEqual({ trashed: false });
+  });
+
+  it("goes to the trash when it is taken out of its last project, one of a space", async () => {
+    const local = await unplaced("Before the space");
+    const received = await mailboxless("<out-of-space@x>", local);
+    const projectId = randomUUID();
+    await admin.query(
+      `INSERT INTO personal_space_links (tenant_id, database_key, relation_key, item_a_tenant_id, item_a,
+         item_b_tenant_id, item_b) VALUES ($1, 'threads', 'project', $1, $2, $3, $4)`,
+      [owner.tenantId, received.threadItemId, shared.spaceId, projectId],
+    );
+    const { world } = owner;
+    await world.run(async () => {
+      const property = await world.cp.getPropertyByKey(world.databaseId("threads"), "project");
+      await world.cp.deleteRelation({
+        relationPropertyId: property!.id,
+        callerItemId: received.threadItemId,
+        targetItemId: local,
+      });
+    });
+    expect(await stored(received.emailId)).toEqual({ trashed: false });
+
+    await runInTenant(owner.tenantId, () =>
+      createMailThreadSpaceProjectClearRouteHandler(pool)({
+        params: { threadId: received.threadId },
+        req: { url: `/?spaceId=${shared.spaceId}&projectId=${projectId}` },
+        identity: { user: { id: owner.userId } },
+      }),
+    );
+
+    expect(await stored(received.emailId)).toEqual({ trashed: true });
+    expect(await stored(received.threadItemId)).toEqual({ trashed: true });
   });
 
   it("stays when its local project is purged while it is in a project of a space too", async () => {
