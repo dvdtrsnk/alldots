@@ -5,6 +5,7 @@ import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant, type SpaceMember } from "@alldots/shared";
 import { withTransaction } from "../db/pool.js";
 import { listActiveSpaceMemberships } from "../tenancy/membershipsStore.js";
+import { readMovedIds } from "./movedIdsStore.js";
 
 /** The user whose tenants are searched. */
 export interface MovedItemUser {
@@ -121,4 +122,34 @@ export async function isEndedProjectSpace(pool: Pool, userId: string, spaceId: s
     ),
   );
   return (rowCount ?? 0) > 0;
+}
+
+/**
+ * Where the page of `docId` lives now, for a socket that still uses it in `spaceId` (`null`: the personal tenant):
+ * its item and the other tenant of the user that holds it, or `null` when nothing of the user's explains its absence.
+ */
+export async function locateMovedDocument(
+  pool: Pool,
+  user: MovedItemUser,
+  spaceId: string | null,
+  docId: string,
+): Promise<{ itemId: string; movedTo: string | null } | null> {
+  const places = await listPlaces(pool, user);
+  const requested = places.find((place) => place.tenantId === (spaceId ?? user.personalTenantId));
+  let itemId: string | null = null;
+  if (requested) {
+    itemId = await itemOfDocument(pool, user, requested, docId);
+  } else if (spaceId !== null && (await isEndedProjectSpace(pool, user.userId, spaceId))) {
+    const moved = await inPlace(user, personalPlace(user), () =>
+      withTransaction(pool, (client) => readMovedIds(client, spaceId)),
+    );
+    itemId = moved.find((row) => row.kind === "document" && row.oldId === docId)?.newId ?? null;
+  }
+  if (itemId === null) return null;
+  for (const place of places) {
+    if (place !== requested && (await itemsHeldIn(pool, user, place, [itemId])).has(itemId)) {
+      return { itemId, movedTo: place.member ? place.tenantId : null };
+    }
+  }
+  return null;
 }

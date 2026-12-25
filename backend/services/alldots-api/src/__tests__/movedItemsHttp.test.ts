@@ -2,15 +2,18 @@ import { createServer, type Server } from "node:http";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { WebSocket, type RawData } from "ws";
+import * as Y from "yjs";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { runInTenant } from "@alldots/shared";
+import { runInSpace, runInTenant } from "@alldots/shared";
 import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "@alldots/data/testSupport";
 import { createProjectTreeWorld } from "@alldots/data/testSupport/projectTreeFixtures";
 import { endShare, shareWithEditor, type SharedProject } from "@alldots/data/testSupport/projectReturnFixtures";
 import { runTransferStrictly, type ShareOwner } from "@alldots/data/testSupport/projectTransferFixtures";
 import {
+  createDocStore,
   createUser,
   hashPassword,
   loadFullModuleRegistry,
@@ -19,6 +22,13 @@ import {
   provisionTenant,
   type PasswordResetMailer,
 } from "@alldots/data";
+import {
+  appendClientUpdateId,
+  buildBinaryFrame,
+  createSyncServer,
+  wireRealtimeHooks,
+  type SyncServer,
+} from "@alldots/realtime";
 import { createDispatcher } from "../app.js";
 
 // A device that was offline while its project moved sends what it has to the address it knows.
@@ -30,6 +40,61 @@ const moduleRegistry = await loadFullModuleRegistry();
 const databaseList = z.object({ databases: z.array(z.object({ id: z.string(), key: z.string().nullable() })) });
 const itemBody = z.object({ id: z.string(), version: z.string(), properties: z.record(z.string(), z.unknown()) });
 
+const frameBody = z.record(z.string(), z.unknown());
+
+/** A y-protocols sync update of one inserted text. */
+function yjsUpdate(text: string): Buffer {
+  const ydoc = new Y.Doc();
+  ydoc.getText("body").insert(0, text);
+  const bytes = Y.encodeStateAsUpdate(ydoc);
+  const length: number[] = [];
+  for (let n = bytes.length; ; n >>>= 7) {
+    length.push(n > 127 ? (n & 127) | 128 : n);
+    if (n <= 127) break;
+  }
+  return Buffer.concat([Buffer.from([2, ...length]), Buffer.from(bytes)]);
+}
+
+/** A device's open socket: its text frames are kept until a test takes them. */
+function device(socket: WebSocket) {
+  const frames: Array<Record<string, unknown>> = [];
+  socket.on("message", (data: RawData, isBinary: boolean) => {
+    if (!isBinary && Buffer.isBuffer(data)) frames.push(frameBody.parse(JSON.parse(data.toString("utf8"))));
+  });
+  return {
+    frames,
+    /** Resolves once the server answered with the page, so an update sent afterwards finds the page open. */
+    async open(docId: string, spaceId?: string): Promise<void> {
+      const answered = new Promise<void>((resolve) => {
+        socket.on("message", function onPage(_data: RawData, isBinary: boolean) {
+          if (!isBinary) return;
+          socket.off("message", onPage);
+          resolve();
+        });
+      });
+      socket.send(JSON.stringify({ type: "doc:open", docId, ...(spaceId === undefined ? {} : { spaceId }) }));
+      await answered;
+    },
+    /** Asks for a page the server does not answer with. */
+    ask: (docId: string, spaceId?: string) =>
+      socket.send(JSON.stringify({ type: "doc:open", docId, ...(spaceId === undefined ? {} : { spaceId }) })),
+    update: (docId: string, text: string, id: string) =>
+      socket.send(buildBinaryFrame(docId, appendClientUpdateId(yjsUpdate(text), id))),
+    close: () => socket.close(),
+    async take(type: string): Promise<Record<string, unknown>> {
+      const found = await vi.waitFor(
+        () => {
+          const index = frames.findIndex((frame) => frame.type === type);
+          if (index < 0) throw new Error(`No ${type} frame yet`);
+          return frames.splice(index, 1)[0];
+        },
+        { timeout: 20_000 },
+      );
+      return frameBody.parse(found);
+    },
+  };
+}
+
 interface Person extends ShareOwner {
   headers: Record<string, string>;
 }
@@ -39,6 +104,8 @@ describe("a request whose item moved", () => {
   let runtimePool: Pool;
   let server: Server;
   let baseUrl: string;
+  let sync: SyncServer;
+  const sessions = new Map<string, { tenantId: string; userId: string; sessionId: string }>();
 
   beforeAll(async () => {
     adminPool = getTestPool();
@@ -52,7 +119,15 @@ describe("a request whose item moved", () => {
       blobStorage: new LocalFsBlobStorageWriter(join(tmpdir(), `alldots-test-blobs-${randomUUID()}`)),
       maxFileSizeBytes: 10 * 1024 * 1024,
     });
+    wireRealtimeHooks(runtimePool);
+    sync = await createSyncServer(runtimePool, {
+      authenticate: async (req) =>
+        sessions.get(new URL(req.url ?? "/", "http://localhost").searchParams.get("user") ?? "") ?? null,
+      revalidateSession: async () => true,
+      heartbeatIntervalMs: 30_000,
+    });
     server = createServer(dispatch);
+    server.on("upgrade", (req, socket, head) => sync.handleUpgrade(req, socket, head));
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("expected a bound TCP address");
@@ -60,6 +135,7 @@ describe("a request whose item moved", () => {
   }, 180_000);
 
   afterAll(async () => {
+    await sync?.close();
     await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
     await runtimePool?.end();
   });
@@ -105,6 +181,17 @@ describe("a request whose item moved", () => {
       etag: response.headers.get("etag"),
       body: response.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text,
     };
+  }
+
+  async function connect(person: Person) {
+    sessions.set(person.userId, { tenantId: person.tenantId, userId: person.userId, sessionId: randomUUID() });
+    const socket = new WebSocket(`${baseUrl.replace("http", "ws")}/api/sync?user=${person.userId}`);
+    const opened = device(socket);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => resolve());
+      socket.once("error", reject);
+    });
+    return opened;
   }
 
   /** A project of `owner` with two tasks and a person linked to one. */
@@ -213,5 +300,51 @@ describe("a request whose item moved", () => {
     expect(read.properties).toMatchObject({ name: "Dig deeper", alarm: true });
     const renamed = itemBody.parse((await call(owner, "GET", `/api/items/${project.id}`)).body);
     expect(renamed.properties).toMatchObject({ name: "Garden beds", pinned: true });
+  });
+
+  it("tells an owner's open device where its page went, in both directions, and stores what it sends there", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const docStore = createDocStore(runtimePool);
+    const docId = await runInTenant(owner.tenantId, async () => {
+      await docStore.putBlock(project.dig, { id: "root", flavour: "page" }, "user");
+      const doc = await docStore.getDoc(project.dig);
+      if (!doc) throw new Error("The task has no page");
+      return doc.id;
+    });
+    const socket = await connect(owner);
+    await socket.open(docId);
+    socket.update(docId, "before", "before");
+    await socket.take("doc:ack");
+    const warn = vi.spyOn(console, "warn");
+
+    const shared = await shareWithEditor(adminPool, runtimePool, owner, project.id);
+    await socket.take("spaces");
+    socket.update(docId, "offline", "offline");
+    expect(await socket.take("doc:moved")).toEqual({
+      type: "doc:moved",
+      docId,
+      itemId: project.dig,
+      movedTo: shared.spaceId,
+    });
+    // The page has a new document where the item is now; the device asks for it by the item.
+    const moved = await runInSpace(shared.spaceId, { userId: owner.userId, role: "owner" }, () =>
+      docStore.getDoc(project.dig),
+    );
+    if (!moved) throw new Error("The page did not move with its item");
+    await socket.open(moved.id, shared.spaceId);
+    socket.update(moved.id, "offline", "resent");
+    expect(await socket.take("doc:ack")).toMatchObject({ docId: moved.id, clientUpdateId: "resent" });
+
+    socket.frames.length = 0;
+    const transfer = await endShare(runtimePool, owner, project.id);
+    await runTransferStrictly(runtimePool, transfer.id);
+    await socket.take("spaces");
+    socket.ask(moved.id, shared.spaceId);
+    expect(await socket.take("doc:moved")).toMatchObject({ docId: moved.id, itemId: project.dig, movedTo: null });
+    expect(socket.frames.filter((frame) => frame.type === "reset")).toEqual([]);
+    expect(warn.mock.calls.filter((args) => JSON.stringify(args).includes("realtime_message"))).toEqual([]);
+    warn.mockRestore();
+    socket.close();
   });
 });
