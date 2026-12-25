@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 private fun changesSince(cursor: String, reset: Boolean, vararg changes: String) =
     """{"cursor":"$cursor","reset":$reset,"changes":[${changes.joinToString(",")}]}"""
@@ -242,6 +243,7 @@ internal class SyncSocketConnectTest : SyncSocketHarness() {
                 reconnect { server.connectReply = { reply(tenant("personal", "3")) } }
             }
 
+            assertTrue(server.requests.any { it.startsWith("GET /api/spaces/$SPACE_A/api/items/") })
             window.socket.stop()
         }
 
