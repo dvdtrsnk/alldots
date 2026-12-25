@@ -26,7 +26,8 @@ private fun QueuedWrite.fills(relation: Boolean): Boolean =
 
 /**
  * [this] waiting write once the server acknowledged [settled], an own change of the same item: what the server stored for
- * the keys that one wrote is what the person saw there.
+ * the keys that one wrote is what the person saw there. A change of a key they saw no value of is held by the version it
+ * names alone, so where [settled] was written against that one, it names the version [settled] left.
  */
 internal fun QueuedWrite.seenAfter(settled: SettledWrite, ids: Map<String, String>): QueuedWrite {
     val ofOneItem = space == settled.write.space && itemId(ids) == settled.write.itemId(ids)
@@ -34,7 +35,16 @@ internal fun QueuedWrite.seenAfter(settled: SettledWrite, ids: Map<String, Strin
     val request = toRequest()
     val stored = request.comparedChange()?.keys.orEmpty()
         .mapNotNull { key -> settled.storedValue(key, request.setsRelation())?.let { key to it } }.toMap()
-    return copy(before = seen + stored, over = over - stored.keys)
+    val held = request.namedVersion()
+    val unseen = request.comparedChange()?.keys.orEmpty().any { it !in seen && it !in over && it !in stored }
+    val moved = settled.version?.takeIf { unseen && held != null && held == settled.against }
+    return (if (moved == null) this else naming(moved)).copy(before = seen + stored, over = over - stored.keys)
+}
+
+/** [this] write against [version] of its item, or without a condition for `null`. */
+private fun QueuedWrite.naming(version: String?): QueuedWrite {
+    val request = toRequest().againstVersion(version)
+    return copy(body = request.body, query = request.query.map { (name, value) -> listOf(name, value) })
 }
 
 /**
@@ -43,13 +53,7 @@ internal fun QueuedWrite.seenAfter(settled: SettledWrite, ids: Map<String, Strin
  */
 internal fun QueuedWrite.seeing(replaced: Map<String, JsonElement>): QueuedWrite {
     val seen = before?.takeIf { replaced.isNotEmpty() } ?: return this
-    val request = toRequest().againstVersion(null)
-    return copy(
-        body = request.body,
-        query = request.query.map { (name, value) -> listOf(name, value) },
-        before = seen + replaced,
-        over = over - replaced.keys,
-    )
+    return naming(null).copy(before = seen + replaced, over = over - replaced.keys)
 }
 
 /** What own changes made of an item one after the other: its [version] after the last and what the server [stored]. */

@@ -377,6 +377,25 @@ class SpaceOwnChangesTest : SpaceConflictFixture() {
         assertEquals(mapOf<String, JsonElement>("description" to JsonNull), restarted.single().before)
     }
 
+    @Test fun `own changes of an item the device keeps no answer of are written one after the other`() = runTest {
+        for (theirs in listOf(null, "Eva's")) {
+            val own = SpaceOwnChangesTest()
+            with(own) {
+                val device = Device(this@runTest)
+                device.disconnect()
+                for ((key, value) in listOf("name" to "Mine", "description" to "Mine too", "timeFrom" to "10:00")) {
+                    device.editRow("1", key, value)
+                }
+                theirs?.let { server.edit("description" to it) }
+                device.reconnect()
+
+                val held = listOf("name", "description", "timeFrom").map(server::text)
+                assertEquals(theirs?.let { listOf("Plan", it, "09:00") } ?: listOf("Mine", "Mine too", "10:00"), held)
+                assertEquals(if (theirs == null) 0 else 3, device.refused().size)
+            }
+        }
+    }
+
     @Test fun `a change queued by an earlier version of the app is written as that version would`() = runTest {
         val body = """{\"properties\":{\"name\":\"Mine\"},\"ifVersion\":\"1\"}"""
         val written = """{"version":$OFFLINE_FILE_VERSION,"account":"$account",""" +

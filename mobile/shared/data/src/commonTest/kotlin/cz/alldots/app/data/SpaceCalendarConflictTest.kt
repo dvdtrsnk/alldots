@@ -8,6 +8,7 @@ import cz.alldots.app.domain.CalendarSchedule
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
+import cz.alldots.app.domain.Schedule
 import cz.alldots.app.domain.SeriesPlace
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -224,6 +225,20 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
             assertEquals("15:00", server.seriesText("timeFrom"))
             assertEquals(listed, device.refused())
         }
+
+    @Test fun `a stored occurrence moved and made longer with the later ones is written`() = runTest {
+        server.becomeOccurrence()
+        server.edit("endDate" to "2026-11-24")
+        val device = Device(this)
+        device.series()
+        val moved = Schedule("2026-11-25", "10:00", null, endDate = "2026-11-28")
+        device.changeFollowing(device.occurrence(), ItemChange.Reschedule(moved))
+        device.reconnect()
+
+        val held = listOf("date", "endDate", "timeFrom")
+        assertEquals(listOf("2026-11-25", "2026-11-28", "10:00"), held.map(server::text))
+        assertTrue(device.refused().isEmpty())
+    }
 
     @Test fun `an end another member gave a series stays when an older one is sent`() = runTest {
         server.becomeOccurrence()

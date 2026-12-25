@@ -165,14 +165,22 @@ internal class SpaceItemServer {
     private fun series() = """{"id":"series-1","databaseId":"db-event","version":"$seriesVersion",""" +
         """"properties":${JsonObject(series)},"links":{}}"""
 
-    /** Splits the series before its first occurrence, which only moves it to the day named. */
+    /** Splits the series before its first occurrence, which only moves it and its stored occurrence to the day named. */
     private fun split(body: JsonObject): Pair<HttpStatusCode, String> {
         body["to"]?.let {
             if (series["endDate"] == series["date"]) series["endDate"] = it
             series["date"] = it
             seriesVersion += 1
+            if ("seriesId" in values) moveOccurrence(it.jsonPrimitive.content)
         }
         return HttpStatusCode.OK to series()
+    }
+
+    /** The split moves a stored occurrence as a whole. */
+    private fun moveOccurrence(day: String) {
+        val shift = daysBetween(text("date"), day)
+        val end = text("endDate")?.let(CalendarDay::parse)?.plusDays(shift)?.toString()
+        edit(*listOfNotNull("date" to day, end?.let { "endDate" to it }).toTypedArray())
     }
 
     private fun patchSeries(body: JsonObject): Pair<HttpStatusCode, String> {

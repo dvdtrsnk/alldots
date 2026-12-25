@@ -225,7 +225,8 @@ internal class KeptQueue(private val store: OfflineStore) {
      *
      * [stored] is what the server stored for a write of a space. It takes the place of what the person saw in every
      * change of the same item that waits, for the keys this one wrote: they made those changes over their own value.
-     * Nothing else moves what a waiting change has, so a value another member writes meanwhile is found.
+     * The version named by a waiting change of a key they saw no value of moves with it ([seenAfter]). Nothing else
+     * moves what a waiting change has, so a value another member writes meanwhile is found.
      */
     suspend fun complete(
         account: String,
