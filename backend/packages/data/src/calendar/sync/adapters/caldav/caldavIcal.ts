@@ -668,7 +668,10 @@ function startKey(time: ICAL.Time, property: ICAL.Property, zone: SeriesZone): s
   const own = ownZone(time, property);
   if (own.kind === "converted") return String(own.time.toUnixTime() * 1000);
   const source = own.kind === "named" ? own.zone : zone;
-  if (source === null) return localStartText(wallOf(time, "UTC"));
+  if (source === null) {
+    const start = localStartText(wallOf(time, "UTC"));
+    return time.second === 0 ? start : `${start}:${time.second}`;
+  }
   return instantKey(wallOf(time, source).plus({ seconds: time.second }));
 }
 

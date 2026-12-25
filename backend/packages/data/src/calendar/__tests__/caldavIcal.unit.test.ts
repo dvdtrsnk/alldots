@@ -672,6 +672,11 @@ describe("writing the schedule of a series with lines the Events model does not 
       start: ":20261202T140000Z",
       lines: ["RDATE:20261209T140030Z", "EXDATE:20261209T140000Z"],
     },
+    {
+      what: "one half a minute after an exclusion, both floating",
+      start: ":20261202T140000",
+      lines: ["RDATE:20261209T140030", "EXDATE:20261209T140000"],
+    },
   ])("keeps an extra date that only looks excluded: $what", ({ start, lines }) => {
     const text = resource(`DTSTART${start}`, "RRULE:FREQ=WEEKLY", ...lines);
     const [day = ""] = fieldsOf(text).exceptionDates ?? [];
