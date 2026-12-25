@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import type { Pool, PoolClient } from "pg";
+import type { Pool } from "pg";
 import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
 import { runSeed } from "../db/runSeed.js";
 import { withTransaction } from "../db/pool.js";
@@ -11,6 +11,7 @@ import {
   type TransferStep,
   type TransferSteps,
 } from "../projectTransfer/transferSteps.js";
+import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { acceptSpaceInvitation } from "../tenancy/spaceInvitations.js";
 import { listUserSpaces } from "../tenancy/spaceProfilesStore.js";
@@ -436,22 +437,16 @@ it("cancels a share whose space is no longer provisioning", async () => {
   expect(await stored(projectId)).toMatchObject({ state: "cancelled", error_code: "space_closed" });
 });
 
-it("runs the settle steps once the move committed, and repeats only those, with attempts of their own", async () => {
-  const { projectId, transfer } = await newShare();
-  await adminPool.query("UPDATE project_transfers SET attempts = 9 WHERE id = $1", [transfer.id]);
-  const calls: string[] = [];
-  const settleOnce = vi.fn(async () => {
-    calls.push("settle");
-    if (settleOnce.mock.calls.length === 1) throw new Error("not yet");
-  });
-  const steps: TransferSteps = {
+describe("a transfer that has moved", () => {
+  /** A share whose move commits as the real one does, with one settle step. */
+  const movingSteps = (transfer: ProjectTransfer, calls: string[], settle: () => Promise<void>): TransferSteps => ({
     share: {
       prepare: [{ name: "prepare", run: async () => void calls.push("prepare") }],
       move: {
         name: "move",
         run: async ({ hold }) => {
           calls.push("move");
-          await withTransaction(pool, async (client: PoolClient) => {
+          await withTransaction(pool, async (client) => {
             await hold(client);
             await client.query("UPDATE project_transfers SET state = 'settling', attempts = 0 WHERE id = $1", [
               transfer.id,
@@ -460,20 +455,75 @@ it("runs the settle steps once the move committed, and repeats only those, with 
           });
         },
       },
-      settle: [{ name: "settle", run: settleOnce }],
+      settle: [
+        {
+          name: "settle",
+          run: () => {
+            calls.push("settle");
+            return settle();
+          },
+        },
+      ],
     },
     return: { prepare: [], settle: [] },
-  };
+  });
 
-  await runTransfer(pool, transfer.id, steps);
-  expect(await stored(projectId)).toMatchObject({ state: "settling", attempts: 1 });
-  await letProgressAge(transfer.id);
-  await letLeaseRunOut(adminPool, transfer.id);
-  await runTransfer(pool, transfer.id, steps);
+  it("repeats only the settle steps, with attempts of their own", async () => {
+    const { projectId, transfer } = await newShare();
+    await adminPool.query("UPDATE project_transfers SET attempts = 9 WHERE id = $1", [transfer.id]);
+    const calls: string[] = [];
+    const settle = vi.fn(async () => {});
+    settle.mockRejectedValueOnce(new Error("not yet"));
+    const steps = movingSteps(transfer, calls, settle);
 
-  expect(calls).toEqual(["prepare", "move", "settle", "settle"]);
-  expect(await stored(projectId)).toMatchObject({ state: "done", error_code: null, finished: true });
-  expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("active");
+    await runTransfer(pool, transfer.id, steps);
+    expect(await stored(projectId)).toMatchObject({ state: "settling", attempts: 1 });
+    await letProgressAge(transfer.id);
+    await letLeaseRunOut(adminPool, transfer.id);
+    await runTransfer(pool, transfer.id, steps);
+
+    expect(calls).toEqual(["prepare", "move", "settle", "settle"]);
+    expect(await stored(projectId)).toMatchObject({ state: "done", error_code: null, finished: true });
+    expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("active");
+  });
+
+  it("never fails: after ten failures it is tried every hour, also for an inactive owner, until it is done", async () => {
+    const other = await newShareOwner(adminPool, pool);
+    const { projectId, transfer } = await newShare(other);
+    let settle = (): Promise<void> => Promise.reject(new TransferFailedError("project_unavailable"));
+    const steps = movingSteps(transfer, [], () => settle());
+    const pauseOf = async () => {
+      const { rows } = await adminPool.query<{ minutes: number }>(
+        "SELECT round(extract(epoch FROM lease_until - now()) / 60)::int AS minutes FROM project_transfers WHERE id = $1",
+        [transfer.id],
+      );
+      return rows[0]?.minutes;
+    };
+    await runTransfer(pool, transfer.id, steps);
+    await setTestTenantStatus(adminPool, other.tenantId, "suspended");
+
+    for (let attempt = 2; attempt <= 11; attempt += 1) {
+      await letLeaseRunOut(adminPool, transfer.id);
+      await runTransfer(pool, transfer.id, steps);
+      expect(await stored(projectId)).toMatchObject({ state: "settling", attempts: attempt, error_code: null });
+      if (attempt >= 10) expect(await pauseOf()).toBe(60);
+      else expect(await pauseOf()).toBeLessThanOrEqual(5);
+    }
+    // A run that died counts as a failure as well: the next one waits its hour.
+    await adminPool.query("UPDATE project_transfers SET lease_id = $2 WHERE id = $1", [transfer.id, randomUUID()]);
+    await letLeaseRunOut(adminPool, transfer.id);
+    await runTransfer(pool, transfer.id, steps);
+    expect(await stored(projectId)).toMatchObject({ state: "settling", attempts: 12, lease_id: null });
+    expect(await pauseOf()).toBe(60);
+    expect(await transferJobs(adminPool, transfer.id)).toHaveLength(1);
+    expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("active");
+
+    settle = () => Promise.resolve();
+    await letLeaseRunOut(adminPool, transfer.id);
+    await runTransfer(pool, transfer.id, steps);
+    expect(await stored(projectId)).toMatchObject({ state: "done", error_code: null, finished: true });
+    expect(await tenantStatus(adminPool, transfer.spaceTenantId)).toBe("active");
+  });
 });
 
 describe("the sweep", () => {

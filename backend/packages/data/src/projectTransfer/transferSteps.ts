@@ -30,7 +30,8 @@ export interface TransferRun {
 
 /**
  * One piece of a transfer. It may run again at any time, also after it finished or stopped half-way, so it finds what
- * was done before. An error it throws is retried after a pause; `TransferFailedError` ends the transfer.
+ * was done before. An error it throws is retried after a pause; in a step of the preparation or the move,
+ * `TransferFailedError` ends the transfer instead.
  */
 export interface TransferStep {
   name: string;

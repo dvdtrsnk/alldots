@@ -35,6 +35,10 @@ const MAX_ATTEMPTS = 10;
 const NO_PROGRESS_MINUTES = 30;
 const FIRST_PAUSE_SECONDS = 5;
 const LONGEST_PAUSE_SECONDS = 300;
+/** Between the attempts of a transfer that has moved and failed as often as one in preparation may. */
+const EXHAUSTED_PAUSE_SECONDS = 3600;
+/** Before the account of a return's owner is looked at again. */
+const INACTIVE_OWNER_PAUSE_SECONDS = 300;
 /** Before a move that was not ready, which is no failure, is asked again. */
 const MOVE_NOT_READY_PAUSE_SECONDS = 60;
 
@@ -46,18 +50,23 @@ class TransferLeaseLostError extends Error {
   }
 }
 
-/** 5 s after the first failed attempt, doubled by each one, at most 5 min; ten attempts fit into half an hour. */
+/**
+ * 5 s after the first failed attempt, doubled by each one, at most 5 min; ten attempts fit into half an hour. A transfer
+ * that has moved is tried for ever, once an hour after the tenth.
+ */
 function pauseSeconds(attempts: number): number {
+  if (attempts >= MAX_ATTEMPTS) return EXHAUSTED_PAUSE_SECONDS;
   return Math.min(FIRST_PAUSE_SECONDS * 2 ** (attempts - 1), LONGEST_PAUSE_SECONDS);
 }
 
 /**
- * Which rule ends a transfer after `attempts` failed runs, or `null` while it may go on. Time alone ends only a transfer
- * that has not moved: what is left after the move is tried until its attempts are used up.
+ * Which rule ends a transfer after `attempts` failed runs, or `null` while it may go on. None ends one that has moved:
+ * its project has arrived and only the rest is left to do.
  */
 function exhaustion(state: TransferState, attempts: number, stalled: boolean): TransferErrorCode | null {
+  if (state !== "preparing") return null;
   if (attempts >= MAX_ATTEMPTS) return "attempts_exhausted";
-  return stalled && state === "preparing" ? "no_progress" : null;
+  return stalled ? "no_progress" : null;
 }
 
 /**
@@ -91,6 +100,11 @@ async function pauseAndQueue(
   await enqueueProjectTransfer(client, transferId, { runAt });
 }
 
+/** The project has moved, and what is left to do keeps failing. */
+function logUnsettled(transferId: string, attempts: number): void {
+  logger.error({ transferId, attempts }, "Project transfer moved its project but does not settle");
+}
+
 /**
  * Takes the lease of an unfinished transfer nobody works on, or ends the transfer or pauses it when a rule says so;
  * `null` when there is nothing to run. A lease that ran out with its run still named is a run that died, which counts
@@ -103,24 +117,31 @@ async function claimTransfer(pool: Pool, transferId: string): Promise<ProjectTra
     const { transfer, stalled } = locked;
     const attempts = transfer.attempts + (transfer.leaseId === null ? 0 : 1);
 
-    const owner = await getUserTenantBinding(client, transfer.ownerUserId);
-    if (owner?.status !== "active") {
-      if (transfer.direction === "return") {
-        // Waiting is no failure and no lack of progress: the return goes on once the account is active again.
-        await pauseAndQueue(client, transfer.id, { seconds: LONGEST_PAUSE_SECONDS, attempts, progress: true });
-        return null;
-      }
-      if (transfer.state === "preparing") {
+    if (transfer.state === "preparing") {
+      const owner = await getUserTenantBinding(client, transfer.ownerUserId);
+      if (owner?.status !== "active") {
+        if (transfer.direction === "return") {
+          // Waiting is no attempt and no lack of progress: the return goes on once the account is active again.
+          await pauseAndQueue(client, transfer.id, {
+            seconds: INACTIVE_OWNER_PAUSE_SECONDS,
+            attempts: transfer.attempts,
+            progress: true,
+          });
+          return null;
+        }
         await endTransfer(client, transfer, { state: "cancelled", errorCode: "owner_inactive", attempts });
         return null;
       }
-    }
-    if (
-      transfer.direction === "share" &&
-      transfer.state === "preparing" &&
-      (await getTenantStatus(client, transfer.spaceTenantId)) !== "provisioning"
-    ) {
-      await endTransfer(client, transfer, { state: "cancelled", errorCode: "space_closed", attempts });
+      if (
+        transfer.direction === "share" &&
+        (await getTenantStatus(client, transfer.spaceTenantId)) !== "provisioning"
+      ) {
+        await endTransfer(client, transfer, { state: "cancelled", errorCode: "space_closed", attempts });
+        return null;
+      }
+    } else if (transfer.leaseId !== null && attempts >= MAX_ATTEMPTS) {
+      logUnsettled(transfer.id, attempts);
+      await pauseAndQueue(client, transfer.id, { seconds: pauseSeconds(attempts), attempts, progress: false });
       return null;
     }
     // A transfer whose job never ran is tried once, however long it waited for a worker.
@@ -202,11 +223,15 @@ async function recordFailure(pool: Pool, claimed: ProjectTransfer, leaseId: stri
   logger.warn({ transferId: claimed.id, errorName: errorName(error) }, "Project transfer attempt failed");
   await whileHeld(pool, { transferId: claimed.id, leaseId }, async (client, { transfer, stalled }) => {
     const attempts = transfer.attempts + 1;
-    const errorCode = error instanceof TransferFailedError ? error.code : exhaustion(transfer.state, attempts, stalled);
+    const errorCode =
+      transfer.state === "preparing" && error instanceof TransferFailedError
+        ? error.code
+        : exhaustion(transfer.state, attempts, stalled);
     if (errorCode !== null) {
       await endTransfer(client, transfer, { state: "failed", errorCode, attempts });
       return;
     }
+    if (attempts >= MAX_ATTEMPTS) logUnsettled(transfer.id, attempts);
     await pauseAndQueue(client, transfer.id, { seconds: pauseSeconds(attempts), attempts, progress: false });
   });
 }

@@ -299,12 +299,16 @@ transfer's id; both tenants come from the row, and each is entered in its own sc
 - **Status.** `provisionTenant` never activates a project space, so it stays `provisioning`: it is in no list of spaces and
   takes no request and no accepted invitation. The deploy seed leaves one without a profile to its transfer, because the
   owner's locale and time zone cannot be read in the space's scope.
-- **Failure.** A failed attempt is repeated after 5 s, doubled by each failure up to 5 minutes. The tenth one, or 30
-  minutes without progress while the transfer is `preparing`, ends it as `failed`; the move starts the count anew. A
-  project that is trashed or gone ends it at once. A share that is still `preparing` is `cancelled` when its owner's
-  account is not active or its space is no longer `provisioning`; a return waits for the account. A share that fails
-  or is cancelled turns its space from `provisioning` to `deleting` in the same commit (`abandonProvisioningSpace`)
-  and leaves a space in any other status alone. A return that fails changes neither tenant.
+- **Failure.** A failed attempt is repeated after 5 s, doubled by each failure up to 5 minutes. While the transfer is
+  `preparing`, the tenth one, or 30 minutes without progress, ends it as `failed`, and a project that is trashed or
+  gone ends it at once. A share that is still `preparing` is `cancelled` when its owner's account is not active or its
+  space is no longer `provisioning`. A `preparing` return waits for the account: it is looked at every 5 minutes,
+  which counts no attempt and as progress. A share that fails or is cancelled turns its space from `provisioning` to
+  `deleting` in the same commit (`abandonProvisioningSpace`) and leaves a space in any other status alone. A return
+  that fails changes neither tenant.
+- **After the move** nothing fails: the project has arrived, so a `settling` transfer ends only as `done`, whatever
+  its owner's account is. The commit of the move sets `attempts` to 0. From the tenth failed attempt on the pause is
+  one hour, and each failure is logged as an error with the transfer's id.
 
 Inside a project space the project is the root of the tree and is guarded (*The project tree* in
 [data-model-and-writes.md](data-model-and-writes.md#the-project-tree)).
