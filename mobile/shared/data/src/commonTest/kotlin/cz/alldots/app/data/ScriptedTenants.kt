@@ -66,6 +66,10 @@ class ScriptedTenants {
     val facets = mutableMapOf<String, String>()
     val failing = mutableSetOf<String>()
 
+    /** What each habit of a tenant did today: `done`, another day state, or `null` for none planned. */
+    val habits = mutableMapOf<String, List<String?>>()
+    val search = mutableMapOf<String, String>()
+
     /** Every request as `tenant METHOD path`, a batch's entries each as their own. */
     val requests = mutableListOf<String>()
     val bodies = mutableListOf<Pair<String, String>>()
@@ -140,6 +144,8 @@ class ScriptedTenants {
             method != "GET" && written != null -> items[tenant].orEmpty()
                 .firstOrNull { it.id == written.groupValues[1] }?.let { json(tenant, it) } ?: JsonObject(emptyMap())
             path == "/api/spaces" -> spaces()
+            path == "/api/habits" -> habits(tenant)
+            path == "/api/search" -> parseJsonObject(search[tenant] ?: """{"groups":[]}""")
             path == "/api/shared-projects/places" -> places()
             path == "/api/shared-projects/copies" -> copies()
             path == "/api/schema" -> schema(tenant)
@@ -159,6 +165,14 @@ class ScriptedTenants {
         return parseJsonObject(
             """{"place":{"projectId":"$projectId","spaceId":"${project.space}","areas":null,"parentProjectId":null}}""",
         )!!
+    }
+
+    private fun habits(tenant: String): JsonElement {
+        val habits = habits[tenant].orEmpty().mapIndexed { index, today ->
+            """{"seriesId":"$tenant-$index","status":"active","enabledOn":"2026-01-01","stats":{"currentStreak":0,""" +
+                """"bestStreak":0,"doneCount":0${today?.let { ""","today":"$it"""" }.orEmpty()}}}"""
+        }
+        return parseJsonObject("""{"today":"2026-12-25","habits":[${habits.joinToString(",")}]}""")!!
     }
 
     private fun spaces() = buildJsonObject {

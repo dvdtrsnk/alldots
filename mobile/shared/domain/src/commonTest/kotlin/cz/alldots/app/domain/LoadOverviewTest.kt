@@ -66,4 +66,19 @@ class LoadOverviewTest {
 
         assertEquals(FailureKind.UNAVAILABLE, assertIs<RepositoryResult.Failure>(failed).kind)
     }
+
+    @Test fun `pins of several tenants are one list by their order`() = runTest {
+        val loaded = load(
+            Overview(
+                SUMMARY,
+                listOf(
+                    project("mine", 2.0),
+                    project("theirs", 1.0).copy(tenant = Tenant.Space("s1"), shared = true),
+                ),
+                emptyList(),
+            ),
+        )
+
+        assertEquals(listOf("theirs", "mine"), loaded.projects.map { it.id })
+    }
 }
