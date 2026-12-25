@@ -404,6 +404,11 @@ async function writeMemberValues(
   const isEmpty = answer === undefined && !hasReminder;
   const copied = new Set(copies.flatMap((copy) => copy.events.map(({ eventItemId }) => eventItemId)));
   const write = async (client: PoolClient): Promise<boolean> => {
+    // With nothing kept and nothing an earlier run wrote, no row is locked: a write of the Event is not waited for.
+    if (isEmpty) {
+      const written = await listCopiedMemberValues(client, member.userId, [...reminders.keys()]);
+      if (!written.some((row) => copied.has(row.copiedFrom))) return true;
+    }
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     if (events === null) return isEmpty;
     await lockItemById(client, events.id, eventId);

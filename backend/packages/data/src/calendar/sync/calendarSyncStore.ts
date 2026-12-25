@@ -85,11 +85,13 @@ export async function claimCalendarSyncPass(client: Queryable, accountItemId: st
   );
 }
 
-/** Ends the claim of a running pass, which then stores no cursor. */
-export async function releaseCalendarSyncPass(client: Queryable, accountItemId: string): Promise<void> {
-  await client.query("UPDATE calendar_account_sync_state SET apply_pass_id = NULL WHERE account_item_id = $1", [
-    accountItemId,
-  ]);
+/** Ends the claim of a running pass, which then stores no cursor. Returns the rows changed, none without a row. */
+export async function releaseCalendarSyncPass(client: Queryable, accountItemId: string): Promise<number> {
+  const result = await client.query(
+    "UPDATE calendar_account_sync_state SET apply_pass_id = NULL WHERE account_item_id = $1",
+    [accountItemId],
+  );
+  return result.rowCount ?? 0;
 }
 
 /** The pass that claimed the account last; `null` without a claim or without a row. */
