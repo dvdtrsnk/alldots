@@ -44,7 +44,7 @@ async function takeItems(half: TransferHalf, set: ProjectSet, target: SystemSche
   const copies = await readCopies(half, set);
   const options = await readUsedOptions(client, set, target, copies);
   const ids = new Map([...systemIds, ...[...copies].map(([original, copy]) => [original, copy.id] as const)]);
-  const personal = [...personalValues, ...(await takeKeptNotes(client, set, target, copies))];
+  const personal = [...personalValues, ...(await takeKeptNotes(client, set, target))];
 
   const inline = await readInlineSchema(client, set.databaseIds, new Set(systemIds.keys()));
   const edges = await takeEdges(half, set, inline, ids, new Set(copies.keys()));
@@ -240,14 +240,9 @@ async function readPersonalValues(client: PoolClient, set: ProjectSet, target: S
 
 const PRIVATE_NOTE_KEY = "privateNote";
 
-/** The private notes the owner had when the project came back the last time; that of a person goes to the new copy. */
-async function takeKeptNotes(
-  client: PoolClient,
-  set: ProjectSet,
-  target: SystemSchema,
-  copies: ReadonlyMap<string, CopiedItem>,
-): Promise<PersonalValue[]> {
-  const notes = await takePrivateNotes(client, [...set.itemIds, ...copies.keys()]);
+/** The private notes the owner had when the project came back the last time. */
+async function takeKeptNotes(client: PoolClient, set: ProjectSet, target: SystemSchema): Promise<PersonalValue[]> {
+  const notes = await takePrivateNotes(client, set.itemIds);
   if (notes.length === 0) return [];
   const { rows } = await client.query<{ id: string; database_key: string }>(
     `SELECT i.id, ${DATABASE_KEY_SQL} AS database_key FROM items i
@@ -260,8 +255,7 @@ async function takeKeptNotes(
   for (const note of notes) {
     const property = target.properties.get(`${databaseKeys.get(note.item_id)}.${PRIVATE_NOTE_KEY}`);
     if (!property) continue;
-    const itemId = copies.get(note.item_id)?.id ?? note.item_id;
-    kept.set(itemId, { itemId, propertyId: property.id, value: JSON.stringify(note.value) });
+    kept.set(note.item_id, { itemId: note.item_id, propertyId: property.id, value: JSON.stringify(note.value) });
   }
   return [...kept.values()];
 }

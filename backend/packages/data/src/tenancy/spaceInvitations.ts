@@ -309,9 +309,11 @@ export async function acceptSpaceInvitation(pool: Pool, invitationId: string, us
   await withTransaction(pool, async (client) => {
     const binding = await lockUserTenantBinding(client, userId);
     if (binding?.status !== "active") throw new UnauthorizedError();
+    // Addressed to the caller before anything about the space answers. In any state, so the invitee of an invitation
+    // that a return revoked is told of the return.
     const { rows } = await client.query<{ tenant_id: string }>(
-      "SELECT tenant_id FROM space_invitations WHERE id = $1",
-      [invitationId],
+      "SELECT tenant_id FROM space_invitations WHERE id = $1 AND email = (SELECT email FROM users WHERE id = $2)",
+      [invitationId, userId],
     );
     const spaceId = rows[0]?.tenant_id;
     if (spaceId === undefined) throw new NotFoundError("Not found");
