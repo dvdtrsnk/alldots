@@ -154,7 +154,7 @@ private extension NoteEditorScreen {
                     trail: viewModel.trail,
                     hint: hint,
                     focusTitle: viewModel.focusTitle,
-                    onRename: { viewModel.send(.setTitle($0)) },
+                    onRename: { viewModel.send(.setTitle($0, shown: $1)) },
                     onFirstBlock: { if let first = state.blocks.first { viewModel.beginEditing(first.id, at: 0) } }
                 )
             }

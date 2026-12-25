@@ -163,10 +163,18 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
         return onWindow(from, to)
     }
 
-    override suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit> {
+    /** What the last move was said to be made over, `null` for where the entry was read. */
+    var lastOver: CalendarSchedule? = null
+
+    override suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule?,
+    ): RepositoryResult<Unit> {
         calls += "reschedule ${entry.id}"
         lastSchedule = schedule
         lastRescheduled = entry
+        lastOver = over
         return write()
     }
 
@@ -228,10 +236,12 @@ class FakeCalendarRepository(val changes: CalendarChanges = CalendarChanges()) :
     override suspend fun rescheduleFollowing(
         entry: CalendarEntry,
         schedule: CalendarSchedule,
+        over: CalendarSchedule?,
     ): RepositoryResult<String> {
         calls += "reschedule following ${entry.id}"
         lastSchedule = schedule
         lastRescheduled = entry
+        lastOver = over
         return when (val written = write()) {
             is RepositoryResult.Content -> RepositoryResult.Content(splitSeriesId ?: entry.seriesId.orEmpty())
             is RepositoryResult.Failure -> written

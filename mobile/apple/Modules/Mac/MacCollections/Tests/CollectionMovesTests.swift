@@ -96,6 +96,11 @@ final class CollectionMovesTests: XCTestCase {
             .setFlag(itemIds: ["a", "b"], propertyKey: "pinned", isOn: true)
         )
         XCTAssertNil(CollectionAction.Table(.unlink(propertyKey: "company"), itemIds: ["a"]))
+        let typed = ItemAction.Edit.setText(propertyKey: "note", text: "Mine", shown: "Old")
+        XCTAssertEqual(
+            CollectionAction.Table(typed, itemIds: ["a", "b"], on: "b"),
+            .setText(itemIds: ["a", "b"], propertyKey: "note", text: "Mine", shown: ["b": "Old"])
+        )
     }
 
     // MARK: - Helpers

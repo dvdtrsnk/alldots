@@ -358,7 +358,7 @@ describe("the task routes in a space", () => {
     expect(await readTask(editor, id)).toMatchObject({ date: "2026-12-08", seriesId });
 
     const cleared = await inScope(space, space.editor, () =>
-      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, ...taskContext(editor) }),
+      createTaskRecurrenceClearRouteHandler(pool)({ params: { id }, body: undefined, ...taskContext(editor), req: {} }),
     );
     expect(cleared.item.properties).toMatchObject({ seriesId: null, recurrence: null });
     expect(await readTask(editor, id)).toMatchObject({ seriesId: null, date: "2026-12-08" });

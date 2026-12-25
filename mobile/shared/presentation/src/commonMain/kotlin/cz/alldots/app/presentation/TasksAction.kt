@@ -42,9 +42,10 @@ sealed interface TasksAction {
 
     /**
      * The writes of one gesture, such as the fields of a card that was closed: one undo takes them all back. Only the
-     * actions that write a task count.
+     * actions that write a task count. [shown] is what the card showed of its task when it was opened, passed when the
+     * list shows the task otherwise by now.
      */
-    data class Batch(val actions: List<TasksAction>) : TasksAction
+    data class Batch(val actions: List<TasksAction>, val shown: ShownTask? = null) : TasksAction
 
     /** Makes the task a subtask of the task shown above it on its level, when it [TaskRow.canIndent]. */
     data class IndentTask(val taskId: String) : TasksAction
@@ -109,6 +110,17 @@ sealed interface TasksAction {
     data class OpenDetails(val taskId: String) : TasksAction
     data object DismissNotice : TasksAction
 }
+
+/** What a task's card shows of the task it is opened on, in the fields a person changes there. */
+data class ShownTask(
+    val title: String,
+    val notes: String,
+    val date: String?,
+    val timeFrom: String?,
+    val timeTo: String?,
+    val projectId: String?,
+    val flagged: Boolean,
+)
 
 sealed interface TasksEffect {
     /** Opens the task; a task of a shared space opens in the space [spaceId]. */

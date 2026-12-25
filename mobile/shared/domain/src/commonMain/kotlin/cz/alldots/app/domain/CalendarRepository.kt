@@ -177,8 +177,16 @@ interface CalendarRepository : EventTaskRepository {
     /** Everything on the calendar from [from] to [to], both days included (at most 93 days). */
     suspend fun window(from: CalendarDay, to: CalendarDay): RepositoryResult<CalendarWindow>
 
-    /** Changes the schedule of a stored entry, or of a series occurrence, which is stored first. */
-    suspend fun reschedule(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<Unit>
+    /**
+     * Changes the schedule of a stored entry, or of a series occurrence, which is stored first. [over] is the schedule
+     * the person saw the entry at when they moved it, passed when [entry] was read again since: in a space the move is
+     * refused when another member moved it.
+     */
+    suspend fun reschedule(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule? = null,
+    ): RepositoryResult<Unit>
 
     /** Marks a task done or open again; an occurrence of a series is stored first. */
     suspend fun setTaskDone(entry: CalendarEntry, done: Boolean): RepositoryResult<Unit>
@@ -210,10 +218,13 @@ interface CalendarRepository : EventTaskRepository {
      * Gives [entry], an occurrence of a repeating event, and every later occurrence of its series [schedule]: the
      * later ones move by as many days and to the same times. Answers the id of the series that holds them afterwards:
      * a new one, or the series itself when its first occurrence moved it as a whole. A repository that cannot split a
-     * series refuses.
+     * series refuses. [over] is what [reschedule] takes.
      */
-    suspend fun rescheduleFollowing(entry: CalendarEntry, schedule: CalendarSchedule): RepositoryResult<String> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun rescheduleFollowing(
+        entry: CalendarEntry,
+        schedule: CalendarSchedule,
+        over: CalendarSchedule? = null,
+    ): RepositoryResult<String> = RepositoryResult.Failure(FailureKind.REJECTED)
 
     /** Creates an event or a task; answers its id. */
     suspend fun create(draft: NewCalendarItem): RepositoryResult<String>

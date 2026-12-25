@@ -15,12 +15,14 @@ struct NoteEditorHeader: View {
     /// What the meta line says instead while blocks are edited or selected.
     let hint: LocalizedStringKey?
     let focusTitle: Bool
-    let onRename: (String) -> Void
+    /// Gets the typed title, and the one it was typed over when the page has another one by now.
+    let onRename: (String, String?) -> Void
     /// Return in the title goes to the first block.
     let onFirstBlock: () -> Void
 
     // MARK: - State
     @State private var title = ""
+    @State private var typing = NoteTitleTyping()
     @FocusState private var isTitleFocused: Bool
 
     // MARK: - Body
@@ -33,10 +35,12 @@ struct NoteEditorHeader: View {
                     .focused($isTitleFocused)
                     .submitLabel(.next)
                     .onSubmit {
-                        onRename(title)
+                        rename()
                         onFirstBlock()
                     }
-                    .onChange(of: isTitleFocused) { _, focused in if !focused { onRename(title) } }
+                    .onChange(of: isTitleFocused) { _, focused in
+                        if focused { typing.begin(title: state.ownTitle) } else { rename() }
+                    }
                     .accessibilityIdentifier(NoteEditorIdentifiers.title)
             } else if !state.ownTitle.isEmpty {
                 Text(verbatim: state.ownTitle)
@@ -53,6 +57,7 @@ struct NoteEditorHeader: View {
         }
         .onChange(of: state.ownTitle) { shown, next in
             title = Self.fieldTitle(title, shown: shown, next: next, isTyping: isTitleFocused)
+            typing.pageRenamed(to: next, taken: title == next)
         }
     }
 }
@@ -64,6 +69,11 @@ extension NoteEditorHeader {
     /// everything else gives way to the page's title, a rename that was refused included.
     static func fieldTitle(_ field: String, shown: String, next: String, isTyping: Bool) -> String {
         isTyping && field != shown ? field : next
+    }
+
+    private func rename() {
+        let shown = typing.send(title, title: state.ownTitle)
+        onRename(title, shown)
     }
 }
 

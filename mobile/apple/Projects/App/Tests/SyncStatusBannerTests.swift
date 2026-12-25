@@ -77,6 +77,17 @@ final class SyncStatusBannerTests: XCTestCase {
     }
 
     @MainActor
+    func testAValueOfARefusedChangeSaysBothItsTextsOrNone() throws {
+        let words = try XCTUnwrap(
+            RefusedChangesSheet.words(of: RefusedValue(property: "Place", mine: "Office", theirs: ""))
+        )
+        XCTAssertTrue(words.mine.contains("Office"), words.mine)
+        XCTAssertTrue(words.theirs.contains(String(localized: "sync.refused.nothing")), words.theirs)
+        XCTAssertFalse([words.mine, words.theirs].contains { $0.contains("sync.") }, "The texts are in the catalog")
+        XCTAssertNil(RefusedChangesSheet.words(of: RefusedValue(property: "Repeat", mine: nil, theirs: nil)))
+    }
+
+    @MainActor
     func testARefusedEditOfACapturedItemSaysWhatItsCardDoes() {
         let reason = { (item: InboxItemRefusal?) in
             RefusedChangesSheet.reason(

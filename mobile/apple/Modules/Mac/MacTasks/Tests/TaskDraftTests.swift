@@ -128,6 +128,16 @@ final class TaskDraftTests: XCTestCase {
         )
     }
 
+    func testTheChangeOfATaskNamesWhatTheCardShowed() {
+        var draft = TaskDraft(row: row)
+        XCTAssertNil(draft.change(of: row))
+        draft.flagged = true
+        XCTAssertEqual(
+            draft.change(of: row),
+            .batch([.flag(taskId: "t1", flagged: true)], shown: ShownTask(row))
+        )
+    }
+
     func testTheBlanksAroundNotesAreNotAChange() {
         var draft = TaskDraft(row: row)
         draft.notes = " Dvě věty.\n"

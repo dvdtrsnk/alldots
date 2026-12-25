@@ -15,6 +15,13 @@ final class MacProjectEditsTests: XCTestCase {
     private weak var written: ScriptedItemScreenModel?
 
     // MARK: - Writes
+    func testARenameNamesTheTitleItWasTypedOver() async throws {
+        let model = ScriptedItemScreenModel(state: ready)
+        let edits = edits(model)
+        edits.rename("p", to: "New", over: "Old")
+        try await wait { model.actions == [.edit(.rename("New", shown: "Old"))] }
+    }
+
     func testRenamingAndPinningWriteTheProjectAndTellNothing() async throws {
         let model = ScriptedItemScreenModel(state: ItemState(phase: .loading))
         let edits = edits(model)

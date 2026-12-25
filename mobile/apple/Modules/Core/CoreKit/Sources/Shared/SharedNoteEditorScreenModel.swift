@@ -75,7 +75,7 @@ extension SharedNoteEditorScreenModel {
         case .typing(let typing): Self.typing(typing)
         case .blocks(let edit): Self.blocks(edit)
         case .tapBelow: SharedSDK.NoteEditorActionTapBelow.shared
-        case .setTitle(let title): SharedSDK.NoteEditorActionSetTitle(title: title)
+        case .setTitle(let title, let shown): SharedSDK.NoteEditorActionSetTitle(title: title, shown: shown)
         case .flush: SharedSDK.NoteEditorActionFlush.shared
         case .showText(let markdown): SharedSDK.NoteEditorActionShowText(markdown: markdown)
         case .batch(let actions): SharedSDK.NoteEditorActionBatch(actions: actions.map(Self.action))
@@ -88,7 +88,7 @@ extension SharedNoteEditorScreenModel {
         switch onEnum(of: effect) {
         case .openPage(let open): .openPage(pageId: open.pageId, title: open.title, focusTitle: open.focusTitle)
         case .pendingMark(let pending): .pendingMark(NoteEditorMark(pending.mark))
-        case .textChanged(let changed): .textChanged(changed.markdown)
+        case .textChanged(let changed): .textChanged(changed.markdown, shown: changed.shown)
         case .close: .close
         }
     }

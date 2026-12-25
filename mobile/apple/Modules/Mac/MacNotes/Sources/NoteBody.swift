@@ -32,7 +32,7 @@ struct NoteBody: View {
     private let configuration: NoteConfiguration
     private let focus: MacNoteFocus?
     private let text: String?
-    private let onTextChanged: @MainActor (String) -> Void
+    private let onTextChanged: @MainActor (String, String?) -> Void
     @Environment(\.macNavigator)
     private var navigator
     @Environment(\.macTextScale)
@@ -49,7 +49,7 @@ struct NoteBody: View {
         configuration: NoteConfiguration,
         focus: MacNoteFocus?,
         text: String? = nil,
-        onTextChanged: @escaping @MainActor (String) -> Void = { _ in }
+        onTextChanged: @escaping @MainActor (String, String?) -> Void = { _, _ in }
     ) {
         self.editor = editor
         self.source = source

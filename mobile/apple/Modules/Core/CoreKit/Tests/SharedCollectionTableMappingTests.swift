@@ -52,7 +52,11 @@ final class SharedCollectionTableMappingTests: XCTestCase {
         XCTAssertEqual(action(.sort(nil)), SharedSDK.CollectionActionTableSort(propertyKey: nil, descending: false))
         XCTAssertEqual(
             action(.setText(itemIds: ids, propertyKey: "note", text: "Hi")),
-            SharedSDK.CollectionActionTableSetText(itemIds: ids, propertyKey: "note", text: "Hi")
+            SharedSDK.CollectionActionTableSetText(itemIds: ids, propertyKey: "note", text: "Hi", shown: [:])
+        )
+        XCTAssertEqual(
+            action(.setText(itemIds: ids, propertyKey: "note", text: "Hi", shown: ["a": "Old"])),
+            SharedSDK.CollectionActionTableSetText(itemIds: ids, propertyKey: "note", text: "Hi", shown: ["a": "Old"])
         )
         XCTAssertEqual(
             action(.setNumber(itemIds: ids, propertyKey: "year", number: 2.5)),

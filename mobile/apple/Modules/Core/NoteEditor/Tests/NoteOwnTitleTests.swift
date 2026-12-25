@@ -35,6 +35,42 @@ final class NoteOwnTitleTests: XCTestCase {
         }
     }
 
+    func testATitleTypedWhileThePageIsRenamedNamesTheOneItWasTypedOver() {
+        var typing = NoteTitleTyping()
+        typing.begin(title: "Beds")
+        typing.pageRenamed(to: "Herbs", taken: false)
+        XCTAssertEqual(typing.send("Raised beds", title: "Herbs"), "Beds")
+    }
+
+    func testATitleTypedOverTheOneThePageHasNamesNone() {
+        var typing = NoteTitleTyping()
+        typing.begin(title: "Beds")
+        XCTAssertNil(typing.send("Raised beds", title: "Beds"))
+
+        typing = NoteTitleTyping()
+        typing.begin(title: "Beds")
+        typing.pageRenamed(to: "Herbs", taken: true)
+        XCTAssertNil(typing.send("Raised beds", title: "Herbs"), "the field took the new title")
+    }
+
+    func testATitleTypedWhileTheOneBeforeItIsOnItsWayIsTypedOverThatOne() {
+        var typing = NoteTitleTyping()
+        typing.begin(title: "Beds")
+        _ = typing.send("Herbs", title: "Beds")
+        typing.begin(title: "Beds")
+        typing.pageRenamed(to: "Herbs", taken: false)
+        XCTAssertNil(typing.send("Herbs and more", title: "Herbs"))
+    }
+
+    func testATitleSentIsTheOneTypedOverUntilThePageHasAnother() {
+        // The shared model knows whether the rename behind it failed.
+        var typing = NoteTitleTyping()
+        typing.begin(title: "Beds")
+        _ = typing.send("Herbs", title: "Beds")
+        typing.begin(title: "Beds")
+        XCTAssertEqual(typing.send("Raised beds", title: "Beds"), "Herbs")
+    }
+
     func testASubpageOfASubpageOpensUnderTheTitleOfTheOneItIsOn() async throws {
         let model = ScriptedNoteEditorScreenModel(
             state: NoteEditorState(
@@ -51,7 +87,7 @@ final class NoteOwnTitleTests: XCTestCase {
             trail: ["Garden"],
             model: model,
             router: router,
-            onTextChanged: { _ in }
+            onTextChanged: { _, _ in }
         )
         let observing = Task { await viewModel.observe() }
         defer { observing.cancel() }

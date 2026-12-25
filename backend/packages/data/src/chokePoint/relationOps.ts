@@ -25,6 +25,7 @@ import * as itemsStore from "./itemsStore.js";
 import * as propertiesStore from "./propertiesStore.js";
 import * as relationsStore from "./relationsStore.js";
 import { relationTargetBlock } from "./relationTargetState.js";
+import { assertExpectedRelationTarget } from "./expectedRelationTarget.js";
 import {
   assertRelationDatabasesAppModuleOpen,
   assertRelationDatabasesNotArchived,
@@ -35,6 +36,7 @@ import {
   normalizeRelationSides,
   type RelationEdgeContext,
   type RelationEndpointItems,
+  type SetRelationInput,
   type SystemRelationWriteContext,
 } from "./relationEdgeContext.js";
 import {
@@ -715,12 +717,6 @@ export async function transferMailThreadRelationsWithClient(
   }
 }
 
-export interface SetRelationInput {
-  relationPropertyId: string;
-  callerItemId: string;
-  targetItemId: string | null;
-}
-
 /** Replaces the single-valued side of a relation within the caller's transaction. */
 export async function setRelationWithClient(
   client: PoolClient,
@@ -734,6 +730,7 @@ export async function setRelationWithClient(
     relationPropertyId: input.relationPropertyId.toLowerCase(),
     callerItemId: input.callerItemId.toLowerCase(),
     targetItemId: input.targetItemId?.toLowerCase() ?? null,
+    expectedTargetItemId: input.expectedTargetItemId?.toLowerCase() ?? input.expectedTargetItemId,
   };
   const edgeContext = await loadWritableRelationEdgeContext(client, input.relationPropertyId, undefined, writer, {
     callerItemId: input.callerItemId,
@@ -767,6 +764,7 @@ export async function setRelationWithClient(
     });
     return existing;
   }
+  await assertExpectedRelationTarget(client, edgeContext, caller, oldTarget, input, writer);
   if (existing && oldTarget !== null && input.targetItemId !== null) {
     await loadCreatableRelationEdgeContext(
       client,

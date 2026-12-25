@@ -33,7 +33,7 @@ extension TasksPage {
         case .new:
             if let add = open.draft.addAction() { create(add, from: open.draft) }
         case .existing(let row):
-            send(open.draft.actions(changing: row))
+            if let change = open.draft.change(of: row) { write(change) }
         }
     }
 
