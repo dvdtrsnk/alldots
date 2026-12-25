@@ -190,7 +190,8 @@ Order inside the caller's transaction:
   success. A write into an archived database is refused before any of it. A new route that replaces a value of an item
   a space can hold takes an optional expectation the same way and checks it after the item's row lock: a queued change
   of the mobile app is written only while the server still holds what its person saw, and only the server can keep
-  another write out between that comparison and the write.
+  another write out between that comparison and the write. The command that closes a task in an event (`PUT
+  /api/tasks/:id/completed-in-event/:event`) takes none: the app compares its status before it sends it.
 
 ### Pre-write transforms
 

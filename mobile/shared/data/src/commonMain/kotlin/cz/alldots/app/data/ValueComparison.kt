@@ -66,6 +66,19 @@ internal class ValueComparison(
     fun replaced(): Map<String, JsonElement> =
         change.keys.associateWith(::held).filterNot { (key, held) -> passes(key, held) }
 
+    /**
+     * The status key when the write sets the status the server holds already, though its person saw another or none that
+     * is known. What the server stored for it is then not what they saw: a change behind this one is compared with what
+     * they saw before both.
+     */
+    fun foundSet(): Set<String> {
+        val key = WorkKeys.STATUS
+        val set = storedChange[key] ?: return emptySet()
+        val held = held(key)
+        val seen = before[key] ?: over[key]
+        return setOfNotNull(key.takeIf { held.sameAs(set) && seen?.sameAs(held) != true })
+    }
+
     /** The write refused by the server unless the item still is as it was read. */
     fun conditional(): ApiRequest =
         if (request.setsRelation()) {
