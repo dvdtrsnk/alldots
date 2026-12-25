@@ -77,8 +77,16 @@ final class NoteEditor: NSObject, ObservableObject {
         return shape.outline
     }
     /// A title that is typed and not sent yet, and the one the page has until the server took the title sent last.
-    var titleDraft: String?
+    var titleDraft: String? {
+        didSet {
+            guard titleDraft != nil else { return typedOver = nil }
+            if oldValue == nil { typedOver = isRenaming ? sentTitle : face.title }
+        }
+    }
     private var renamedTitle: String?
+    /// The title sent last, and the one that was shown when the typing of `titleDraft` began.
+    private var sentTitle: String?
+    private var typedOver: String?
     /// What was typed while the server makes a subpage of an empty line; nil while none is being made.
     var typedAhead: NoteTypedAhead?
     /// Whether the note changed since its owner, who keeps it as text, was last given its text.
@@ -248,10 +256,12 @@ extension NoteEditor {
     /// Sends the title typed last.
     func rename() {
         guard let title = titleDraft, !face.path.isEmpty else { return }
+        let shown = typedOver == face.title ? nil : typedOver
         titleDraft = nil
         guard title != face.title else { return }
         renamedTitle = store.currentState.path.last?.title
-        send(.setTitle(title))
+        sentTitle = title
+        send(.setTitle(title, shown: shown))
     }
 
     /// Whether the title sent last is still on its way: a page that got another one since is not waited for.

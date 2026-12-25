@@ -34,7 +34,7 @@ final class NoteEditorFixture {
         window.makeFirstResponder(view)
         observing = Task { [weak self, editor] in
             await editor.store.observe { effect in
-                if case .textChanged(let markdown) = effect { self?.written.append(markdown) }
+                if case .textChanged(let markdown, _) = effect { self?.written.append(markdown) }
             }
         }
     }

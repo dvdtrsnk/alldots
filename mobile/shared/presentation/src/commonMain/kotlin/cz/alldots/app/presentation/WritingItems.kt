@@ -1,5 +1,6 @@
 package cz.alldots.app.presentation
 
+import cz.alldots.app.domain.CollectionItem
 import kotlinx.coroutines.Job
 
 /**
@@ -10,6 +11,9 @@ import kotlinx.coroutines.Job
  */
 internal class WritingItems(private val changed: () -> Unit = {}) {
     private val jobs = mutableMapOf<String, Job>()
+
+    /** The items as the answers of their last writes left them, by id. */
+    private val answered = mutableMapOf<String, CollectionItem>()
 
     /** The changes that wait for a write to end. */
     private val waiting = mutableSetOf<Job>()
@@ -31,6 +35,18 @@ internal class WritingItems(private val changed: () -> Unit = {}) {
         changed()
         job.invokeOnCompletion { changed() }
     }
+
+    /** The answer of a write left [item], laid over what was shown of it. */
+    fun answered(item: CollectionItem) {
+        answered[item.id] = item
+    }
+
+    /**
+     * Whether [item] is what the answer of a write left, not read since. Its version is then the answer's, which may
+     * hold less than is shown: another member may have cleared a value, or the server refused the change since. A
+     * change made to it says what it shows.
+     */
+    fun showsAnswer(item: CollectionItem): Boolean = answered[item.id] == item
 
     /** Remembers [job] as a change that waits for the writes before it, so [cancel] drops it with them. */
     fun waits(job: Job) {

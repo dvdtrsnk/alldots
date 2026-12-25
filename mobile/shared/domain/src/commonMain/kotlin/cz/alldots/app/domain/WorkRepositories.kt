@@ -78,8 +78,12 @@ class SpaceTodayTasks(
 interface ItemRepository {
     suspend fun load(kind: ItemKind, id: String): RepositoryResult<WorkItem>
 
-    /** Writes [change] to [item] (naming its version) and answers the item as the server now holds it. */
-    suspend fun update(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem>
+    /**
+     * Writes [change] to [item] (naming its version) and answers the item as the server now holds it. [over] is the
+     * change that would set what the person saw where this one writes, passed by a caller who read the item again since
+     * or shows something else than [item]: in a space the change is refused when another member wrote a third value.
+     */
+    suspend fun update(item: WorkItem, change: ItemChange, over: ItemChange? = null): RepositoryResult<WorkItem>
 
     /** Moves the item to the trash, from where it can be restored for 30 days. */
     suspend fun delete(kind: ItemKind, id: String): RepositoryResult<Unit>
@@ -95,10 +99,15 @@ interface ItemRepository {
 
     /**
      * Writes [change] to [item], an occurrence of a repeating event, and to every later occurrence of its series, and
-     * answers the occurrence as the server now holds it. A repository that cannot split a series refuses.
+     * answers the occurrence as the server now holds it. A repository that cannot split a series refuses. [over] is
+     * what [update] takes, for a change that takes back or repeats one of the later occurrences; without it the person
+     * saw what [item] holds.
      */
-    suspend fun updateFollowing(item: WorkItem, change: ItemChange): RepositoryResult<WorkItem> =
-        RepositoryResult.Failure(FailureKind.REJECTED)
+    suspend fun updateFollowing(
+        item: WorkItem,
+        change: ItemChange,
+        over: ItemChange? = null,
+    ): RepositoryResult<WorkItem> = RepositoryResult.Failure(FailureKind.REJECTED)
 }
 
 /** The projects and people a task or an event can be filtered or tied by. */

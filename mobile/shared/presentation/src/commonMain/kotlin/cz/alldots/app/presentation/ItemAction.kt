@@ -28,24 +28,38 @@ sealed interface ItemAction {
      * last.
      */
     sealed interface Edit : ItemAction {
-        /** Writes the title, sent when the person submits it. */
-        data class Rename(val title: String) : Edit
+        /**
+         * Writes the title, sent when the person submits it. [shown] is the title they began to type over, passed when
+         * the item has another one by now.
+         */
+        data class Rename(val title: String, val shown: String? = null) : Edit
 
         /**
          * Writes what the person typed into a text, long text, link, date, time or number property, read by the
-         * property's kind; an empty text clears it, and one that is no such value changes nothing.
+         * property's kind; an empty text clears it, and one that is no such value changes nothing. [shown] is the text
+         * they began to type over, passed when the property shows another one by now.
          */
-        data class SetText(val propertyKey: String, val text: String) : Edit
+        data class SetText(val propertyKey: String, val text: String, val shown: String? = null) : Edit
 
-        /** Writes a number property; `null` clears it. */
-        data class SetNumber(val propertyKey: String, val number: Double?) : Edit
+        /** Writes a number property; `null` clears it. [shown] is what [SetText] says. */
+        data class SetNumber(val propertyKey: String, val number: Double?, val shown: String? = null) : Edit
         data class SetFlag(val propertyKey: String, val on: Boolean) : Edit
 
-        /** Writes a member property: exactly these members, from the member picker; none clears it. */
-        data class SetMembers(val propertyKey: String, val userIds: List<String>) : Edit
+        /**
+         * Writes a member property: exactly these members, from the member picker; none clears it. [shown] are the ones
+         * the picker opened with.
+         */
+        data class SetMembers(
+            val propertyKey: String,
+            val userIds: List<String>,
+            val shown: List<String>? = null,
+        ) : Edit
 
-        /** Writes a select (one key or none) or multi-select (any number of keys). */
-        data class SetChoices(val propertyKey: String, val keys: List<String>) : Edit
+        /**
+         * Writes a select (one key or none) or multi-select (any number of keys). [shown] are the ones the person chose
+         * over, passed when the property holds others by now.
+         */
+        data class SetChoices(val propertyKey: String, val keys: List<String>, val shown: List<String>? = null) : Edit
 
         /** Chooses [key] in a select or multi-select, or takes it away when the item holds it once the edit is due. */
         data class ToggleChoice(val propertyKey: String, val key: String) : Edit

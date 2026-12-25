@@ -95,6 +95,34 @@ class CalendarUndoTest : MainDispatcherTest() {
         vm.close()
     }
 
+    @Test fun `undo and redo each name what the other step left`() = runTest(dispatcher) {
+        fun on(day: String) = ItemChange.Reschedule(Schedule(day, "10:00", "11:30"))
+        val cases = listOf(
+            Triple(
+                MEETING,
+                CalendarAction.Gesture.MoveToDay("meeting", "2026-10-17"),
+                listOf<ItemChange>(on("2026-10-17"), on(MEETING.schedule.date.toString())),
+            ),
+            Triple(
+                INVOICE,
+                CalendarAction.Gesture.ToggleDone("invoice"),
+                listOf<ItemChange>(ItemChange.Done(true), ItemChange.Done(false)),
+            ),
+        )
+        for ((item, action, left) in cases) {
+            work.updatedOver.clear()
+            val vm = loaded(item)
+            act(vm, action)
+            work.undo.undo()
+            runCurrent()
+            work.undo.redo()
+            runCurrent()
+
+            assertEquals<List<ItemChange?>>(left, work.updatedOver, item.id)
+            vm.close()
+        }
+    }
+
     @Test fun `a duplicate is deleted by undo and an occurrence of a series is not stored`() = runTest(dispatcher) {
         val vm = loaded(MEETING, entry("standup", seriesId = "s1"))
         val kinds = kinds()
