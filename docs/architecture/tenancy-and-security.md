@@ -137,12 +137,16 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   a space its person owns (see *Handing work to a space* in `agents-approvals-and-ai.md`). `space_tenant_id`,
   `project_item_id` and `agent_run_id` name rows of another tenant and have no key. The run in the space names the
   hand-off back in `agent_runs.handoff_id`, unique per tenant and without a key for the same reason.
-- `mail_thread_space_links` is a tenant table of a personal tenant (`tenant_id`, `thread_id`, `space_tenant_id`,
-  `project_item_id`, `created_at`) with the primary key `(tenant_id, thread_id)` and a composite key from `thread_id` to
-  `mail_threads` that deletes with the thread: the project of a space the owner of that space keeps a mail thread next to
-  (see *Links to a space project* in `domain-mail-and-inbox.md`). `space_tenant_id` and `project_item_id` name rows of
-  another tenant and have no key. A read gives the link only while the user actively owns the space, and reads nothing of
-  the space.
+- A mail thread added to a shared project is linked by rows of `personal_space_links` in the adder's personal tenant.
+  `shared_mail_sources` and `shared_mail_messages` are tenant tables of the space: who added which conversation, and whose
+  source message each kept message stands for. Their ids of the personal tenant have no key and are shown to no other
+  member (see *Mail of a shared project* in `domain-mail-and-inbox.md`).
+- The job that copies mail into a space (`shareMailThread`) runs in the adder's personal tenant and writes the space as
+  that member, in separate transactions. What crosses is the conversation the member added: the messages with their
+  headers but Bcc, bodies and attachments, as copies with blobs of the space. No Bcc, draft, message only in Junk or
+  Trash, flag, folder, label, mailbox, credential, signal, summary or personal link crosses. No other member causes a
+  read of the adder's mailbox. Taking a conversation out, or erasing the adder's account, erases every copy no other
+  member's source holds, past the trash, files included.
 - `personal_space_links`, `project_transfer_copies`, `project_transfer_parked_rows` and `moved_create_keys` are tenant
   tables of a personal tenant that hold what a project left behind when it moved into its space. A pointer
   (`personal_space_links`) is an edge between an item of the owner's and one of the space: the names of its relation
@@ -163,7 +167,7 @@ tenant_memberships (tenant_id, user_id)`, next to the single-column key to `user
   and the job takes the user from the tenant it runs in, never from its payload. Every one of them enters the space only as its active owner
   (`runInSpace`, `ownerOnly`), so after a transfer or a departure nothing in the space is read or written. The card
   keeps the ids and labels of what it made; the space keeps no reference to the card or its source.
-- A task and a copy of an attachment made from a linked mail thread (*Links to a space project* in
+- A task and a copy of an attachment made from a linked mail thread (*Mail of a shared project* in
   `domain-mail-and-inbox.md`) read the personal tenant, write no row there and make their items in the space. The bytes
   of a file cross from one tenant to another only as a copy: they are read from the personal tenant's storage and streamed
   into the space's own file ingest, which stores them under the space's key with a blob row of the space. Bytes only the
@@ -509,8 +513,9 @@ Only these sources may supply a tenant identity:
 - a space named by the body of a personal route, or stored in a row of the user's own personal tenant, once that user's
   active membership in it with the role the operation requires has been read; the scope that then opens for them
   (`runInSpace`) reads it again in the space's transaction. The copy of an MCP server
-  (`POST /api/mcp-servers/:id/copy-to-space`), the link of a mail thread to a project (`PUT
-  /api/mail/threads/:threadId/space-project`) and what is made in the space from a linked thread (`POST
+  (`POST /api/mcp-servers/:id/copy-to-space`), the sharing of a mail thread to a project (`PUT` and `DELETE
+  /api/mail/threads/:threadId/space-project`, an `owner` or `editor`) and its jobs, a reply to kept mail (`POST
+  /api/mail/drafts` with `replyTo`, any member) and what is made in the space from a linked thread (`POST
   /api/mail/threads/:threadId/space-tasks`, `POST
   /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space`), the confirmation of an Inbox card into a space
   (`POST /api/proposals/:id/confirm` with `space`), the job that settles it (`inboxSpaceConfirmSettle`) and its undo
@@ -565,8 +570,10 @@ A request names a space through the space-scoped path `/api/spaces/<id>/api/<res
   `PATCH /api/projects/:id/mcp-grants/:registrationId` and `PATCH /api/mcp-tool-registrations/:id`). `POST
   /api/mcp-servers/:id/copy-to-space` is personal only: it reads the session user's personal tenant and writes the named
   space in one transaction each, the space entered as its owner. So are `PUT` and `DELETE
-  /api/mail/threads/:threadId/space-project`: the `PUT` checks the named project in the space, entered as its owner, and
-  both write the personal tenant only. `POST /api/mail/threads/:threadId/space-tasks` and `POST
+  /api/mail/threads/:threadId/space-project`, which enter the named space as the member, an owner or editor, and write
+  it and the personal tenant in separate transactions. In the space form, the kept mail's list, detail, message content
+  and bytes are `read`, and its task, attachment save and `DELETE /api/mail/threads/:threadId/project` are `write`; a
+  path whose first declared route is personal answers 404 there. `POST /api/mail/threads/:threadId/space-tasks` and `POST
   /api/mail/messages/:emailId/attachments/:attachmentId/copy-to-space` are personal only too: they read the thread's link
   in the personal tenant and write the linked space, entered as its owner. `POST /api/proposals/:id/confirm` and
   `POST /api/proposals/:id/reopen` are personal only as well and may write a space the user owns: the first confirmation

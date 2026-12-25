@@ -9,9 +9,9 @@ import { createRelationWithClient } from "../chokePoint/relationOps.js";
 import { getRelationDefinitionByPropertyId } from "../chokePoint/relationsStore.js";
 import { requireAffectedRows } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
-import { resolveMailModuleIds } from "./mailModuleIds.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
-import { THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { EMAILS_MODULE_ID, THREADS_MODULE_ID } from "../seed/emailModuleKeys.js";
+import { FILES_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import type { BlobStorageWriter } from "./blobStorage.js";
 import { EMAILS_RELATION_CONTEXT } from "./emailsRelationContext.js";
 import { extractAttachmentText, isTextExtractableContentType } from "./attachmentTextExtraction.js";
@@ -254,12 +254,22 @@ export async function recordIndexedAttachments(
   );
 }
 
+/** Without the Folders and Mailboxes databases, which a space that keeps mail does not have. */
+async function requireAttachmentDatabaseIds(
+  client: PoolClient,
+): Promise<{ emailsDatabaseId: string; filesDatabaseId: string }> {
+  const emails = await getDatabaseByModuleId(client, EMAILS_MODULE_ID);
+  const files = await getDatabaseByModuleId(client, FILES_MODULE_ID);
+  if (!emails || !files) throw new Error("The tenant has no Emails or Files database");
+  return { emailsDatabaseId: emails.id, filesDatabaseId: files.id };
+}
+
 /** The live Files item the Email links over `attachments` for a stored attachment (same blob and name), if any. */
 export async function findAttachmentFileItem(
   client: PoolClient,
   input: { messageItemId: string; blobId: string; filename: string },
 ): Promise<string | null> {
-  const { emailsDatabaseId, filesDatabaseId } = await resolveMailModuleIds(client);
+  const { emailsDatabaseId, filesDatabaseId } = await requireAttachmentDatabaseIds(client);
   const property = await getPropertyByKey(client, emailsDatabaseId, "attachments");
   const definition = property ? await getRelationDefinitionByPropertyId(client, property.id) : null;
   if (!definition) throw new Error("Emails.attachments is not seeded");
@@ -297,7 +307,7 @@ export async function saveMailAttachmentFile(
   input: { messageItemId: string; attachmentId: string; fetched: FetchedAttachmentBytes | null },
 ): Promise<{ fileItemId: string; fetchedKeyUsed: boolean }> {
   await lockMailThreadMutation(client);
-  const { emailsDatabaseId, filesDatabaseId } = await resolveMailModuleIds(client);
+  const { emailsDatabaseId, filesDatabaseId } = await requireAttachmentDatabaseIds(client);
   const { rows } = await client.query<{
     blob_id: string | null;
     filename: string;

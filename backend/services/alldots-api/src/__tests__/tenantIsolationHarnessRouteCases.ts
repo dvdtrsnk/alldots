@@ -208,8 +208,9 @@ async function mergeProposalState(proposalId: string): Promise<string | undefine
 /** What is stored for the threads of the tenant, read as the superuser. */
 async function threadSpaceLinks(tenantId: string): Promise<{ threadId: string; projectId: string }[]> {
   const { rows } = await adminPool.query<{ threadId: string; projectId: string }>(
-    `SELECT thread_id AS "threadId", project_item_id AS "projectId"
-       FROM mail_thread_space_links WHERE tenant_id = $1 ORDER BY thread_id`,
+    `SELECT t.id AS "threadId", l.item_b AS "projectId"
+       FROM personal_space_links l JOIN mail_threads t ON t.tenant_id = l.tenant_id AND t.item_id = l.item_a
+      WHERE l.tenant_id = $1 AND l.database_key = 'threads' ORDER BY t.id, l.item_b`,
     [tenantId],
   );
   return rows;

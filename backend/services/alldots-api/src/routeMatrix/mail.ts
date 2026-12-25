@@ -30,8 +30,15 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     public: false,
     tenancy: "tenant",
   },
-  // prettier-ignore
-  { name: "mail thread detail", method: "GET", path: `/api/mail/threads/${EXAMPLE_ID}`, surface: "api", public: false, tenancy: "tenant" },
+  {
+    name: "mail thread detail",
+    method: "GET",
+    path: `/api/mail/threads/${EXAMPLE_ID}`,
+    surface: "api",
+    public: false,
+    tenancy: "tenant",
+    space: "read",
+  },
   {
     name: "mail draft create",
     method: "POST",
@@ -39,7 +46,6 @@ export const MAIL_ROUTES: RouteMatrixEntry[] = [
     surface: "api",
     public: false,
     tenancy: "tenant",
-    space: "read",
   },
   {
     name: "mail draft read",
