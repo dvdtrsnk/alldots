@@ -138,6 +138,44 @@ final class SharingNavigationTests: XCTestCase {
     }
 }
 
+// MARK: - Real scene
+extension SharingNavigationTests {
+
+    @MainActor
+    func testTheRealSceneShowsTheSharingSheetOfAProject() async throws {
+        let sharing = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .none))
+        let models = SignedInModels()
+        models.scriptedProjectSharing = sharing
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+
+        scene.navigation.presentSheet(.projectSharing(projectId: "p1", tab: .overview), from: .overview)
+
+        try await eventually { sharing.observations > 0 }
+        XCTAssertGreaterThan(sharing.observations, 0, "The presented sheet observes the sharing of the project")
+        window.close()
+    }
+
+    @MainActor
+    func testTheRealProfileSheetShowsTheInvitations() async throws {
+        let invitations = ScriptedProjectInvitationsScreenModel(state: ProjectInvitationsState(phase: .content))
+        let models = SignedInModels()
+        models.scriptedProjectInvitations = invitations
+        let window = try SceneWindow(closedAfter: self)
+        let scene = AppComposition(models: models)
+        try await window.show(AppScene(composition: scene))
+        try await eventually { invitations.observations > 0 }
+        let overviewObservations = invitations.observations
+
+        scene.navigation.presentSheet(.profile(), from: .overview)
+
+        try await eventually { invitations.observations > overviewObservations }
+        XCTAssertGreaterThan(invitations.observations, overviewObservations, "The profile observes them too")
+        window.close()
+    }
+}
+
 // MARK: - Spies
 private extension SharingNavigationTests {
 

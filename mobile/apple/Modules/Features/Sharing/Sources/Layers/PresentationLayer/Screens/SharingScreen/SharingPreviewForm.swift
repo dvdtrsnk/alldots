@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import SwiftUI
 
 /// "Before you share the project": what the others would see, or why the project cannot be shared. Nothing is sent

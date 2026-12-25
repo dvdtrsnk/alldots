@@ -25,6 +25,60 @@ final class SharingViewModelTests: XCTestCase {
         )
     }
 
+    // MARK: - Intents
+    @MainActor
+    func testEveryIntentWithoutAConfirmationSendsItsAction() {
+        let invitation = ProjectPendingInvitationRow(id: "i1", email: "karel@example.com", role: .viewer)
+        let intents: [((SharingViewModel) -> Void, ProjectSharingAction)] = [
+            ({ $0.retry() }, .retry),
+            ({ $0.back() }, .back),
+            ({ $0.revoke(invitation) }, .revoke(invitationId: "i1")),
+            ({ $0.changeRole(of: self.petr, to: .viewer) }, .changeRole(userId: "u2", role: .viewer)),
+            ({ $0.setCalendarWriteThrough(false) }, .setCalendarWriteThrough(false)),
+            ({ $0.createFeedLink() }, .createFeedLink),
+            ({ $0.dismissFailure() }, .dismissFailure)
+        ]
+        for (intent, action) in intents {
+            let model = ScriptedProjectSharingScreenModel(state: shared())
+            intent(SharingViewModel(model: model, router: SharingRouterSpy()))
+            XCTAssertEqual(model.actions, [action])
+        }
+    }
+
+    @MainActor
+    func testCancellingAnInvitationDropsItsDrafts() {
+        let viewModel = SharingViewModel(
+            model: ScriptedProjectSharingScreenModel(state: shared()), router: SharingRouterSpy()
+        )
+        viewModel.startInviting()
+        viewModel.email = "petr@example.com"
+        viewModel.role = .viewer
+
+        viewModel.cancelInviting()
+
+        XCTAssertEqual(viewModel.email, "")
+        XCTAssertEqual(viewModel.role, .editor)
+        XCTAssertFalse(viewModel.isInviting)
+    }
+
+    @MainActor
+    func testTheTimeOfTheFeedLinkIsReadWithAndWithoutFractionsOfASecond() {
+        let times: [(Bool, String?, Date?)] = [
+            (true, "2026-12-25T10:00:00Z", Date(timeIntervalSince1970: 1_798_192_800)),
+            (true, "2026-12-25T10:00:00.500Z", Date(timeIntervalSince1970: 1_798_192_800.5)),
+            (true, "yesterday", nil),
+            (true, nil, nil),
+            (false, "2026-12-25T10:00:00Z", nil)
+        ]
+        for (isActive, created, expected) in times {
+            let state = ProjectSharingState(phase: .shared, feedLinkActive: isActive, feedLinkCreatedAt: created)
+            let model = ScriptedProjectSharingScreenModel(state: state)
+            let viewModel = SharingViewModel(model: model, router: SharingRouterSpy())
+
+            XCTAssertEqual(viewModel.feedLinkSince, expected, created ?? "-")
+        }
+    }
+
     // MARK: - Invitations
     @MainActor
     func testContinueInviteAndConfirmSendTheAddressAndRoleTyped() {

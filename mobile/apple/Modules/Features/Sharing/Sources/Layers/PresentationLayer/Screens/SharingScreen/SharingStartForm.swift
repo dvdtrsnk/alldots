@@ -1,5 +1,4 @@
 import CoreKit
-import DesignSystem
 import SwiftUI
 
 /// A project that is not shared: the person to invite and their role.
