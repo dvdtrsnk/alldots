@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T08:59:48.114Z"
-updatedAt: "2026-12-25T12:09:24.348Z"
+updatedAt: "2026-12-25T12:14:49.197Z"
 closedAt: null
 source: null
-approval: {"specSha256":"5a46ee5509924de1ae087ed8aea1416a456cdabd2ce604824101be4a1b6e585a","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:09:24.348Z"}
+approval: {"specSha256":"a2218eb81c29d8c931bf10538e37d2aed90b7ec01cea5ba7a158ae86b7e30234","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T12:14:49.197Z"}
 resolution: null
 ---
 **Blocked by:** sp-5d51c99c-ced5-4ecb-b910-0a318cf3c165, sp-79abbc6b-da28-4115-9b39-5650078a8969
@@ -104,7 +104,7 @@ A `settling` transfer never becomes `failed` (sp-5d51c99c-ced5-4ecb-b910-0a318cf
 - backend/packages/data/src/sync/syncChangeLog.ts, backend/packages/shared/src/{realtimeChannel,index}.ts, backend/packages/realtime/src/pgNotifyPublisher.ts (the reset row and the channel's name)
 - backend/packages/data/src/tasks/, backend/packages/data/src/chokePoint/ (the lock of the writers that name an item without a foreign key)
 - backend/packages/data/src/observability/observabilityCheckSystem.ts and its test
-- backend/packages/data/src/testSupport/, backend/services/alldots-api/src/__tests__/tenantIsolationJobs.test.ts, .github/scripts/write-safety-baseline.json
+- backend/packages/data/src/testSupport/, backend/services/alldots-api/src/__tests__/tenantIsolationJobs.test.ts, .github/scripts/write-safety-baseline.json (new entries only for a statement of `projectTransfer/` or of a test fixture whose rows are counted elsewhere, as those of `takeRows` against the insert, or for which no row is a right result: search rows, an option the space already has, older pointers, views without such a creator, rollup values and trashed rows; no connection that leaks)
 - backend/review-rules/rules.md
 - docs/architecture/{tenancy-and-security,data-model-and-writes,transactions-and-side-effects,edges-io-and-errors,domain-calendar-tasks-and-media,agents-approvals-and-ai}.md (the sections named above)
 
