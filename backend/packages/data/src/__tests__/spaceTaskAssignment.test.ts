@@ -318,7 +318,7 @@ describe("other ways a task is made in a space", () => {
       chokePoint.createItem({ databaseId: space.tasks, properties: { name: "Prune" } }, undefined, undefined, {
         writerKind: "agent",
         agentProjectItemId: project.id,
-        askedByUserId: space.editor,
+        requestedByUserId: space.editor,
       }),
     );
 
