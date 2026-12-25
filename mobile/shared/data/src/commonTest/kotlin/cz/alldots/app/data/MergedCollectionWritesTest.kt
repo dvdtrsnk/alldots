@@ -186,4 +186,18 @@ class MergedCollectionWritesTest {
             world.sent().map { it.first },
         )
     }
+
+    @Test fun `a subproject of a space made by hand loses its parent in that space`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add("hand", Scripted("sub", "projects", mapOf("name" to "sub")))
+        }
+        val own = Tenant.Space("hand")
+        val writes = MergedCollectionWrites(own, { server.shared.writesOf(it) }, server.reads(own), server.shared)
+
+        val outcome = writes.moveProject("sub", null, null)
+
+        assertEquals(RepositoryResult.Content(ProjectMoveOutcome.Moved), outcome)
+        assertTrue(server.requests.last().startsWith("hand "), server.requests.toString())
+    }
 }

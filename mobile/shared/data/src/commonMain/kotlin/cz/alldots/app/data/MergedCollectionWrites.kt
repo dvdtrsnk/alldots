@@ -77,7 +77,8 @@ class MergedCollectionWrites(
         val projects = shared.projects()
         val project = projects.firstOrNull { Tenant.Space(it.space.id) == tenant }
         var values = changes
-        if (database.key == PROJECTS_DATABASE_KEY && projects.isNotEmpty() && pins(changes)) {
+        val merged = projects.isNotEmpty() && (tenant == Tenant.Personal || project != null)
+        if (database.key == PROJECTS_DATABASE_KEY && merged && pins(changes)) {
             values = changes + (PINNED_ORDER_KEY to FieldValue.Number(nextPinnedOrder(database)))
         }
         val place = project != null && database.key == PROJECTS_DATABASE_KEY && WorkKeys.TAGS in values
@@ -143,6 +144,9 @@ class MergedCollectionWrites(
                 ProjectMoveOutcome.RefusedBySharing(ItemMoveRefusal.PROJECT_SHARED),
             )
             from == to -> writes(from).moveProject(projectId, parentId, over)
+            // A project of a space made by hand has no parent outside it to ask about.
+            parentId == null && projects.none { Tenant.Space(it.space.id) == from } ->
+                writes(from).moveProject(projectId, null, over)
             // A project leaves a shared one for none where the person moves it out, else to the one it is put under.
             else -> parentRef(parentId).map { ProjectMoveOutcome.NeedsItemMove(it) }
         }

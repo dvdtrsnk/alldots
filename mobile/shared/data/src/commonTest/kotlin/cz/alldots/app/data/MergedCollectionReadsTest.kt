@@ -403,4 +403,78 @@ class MergedCollectionReadsTest {
         val target = assertIs<FieldValue.Targets>(read.values["project"]).targets.single()
         assertEquals("their-task" to Tenant.Space("s1"), target.title to target.tenant)
     }
+
+    @Test fun `a space made by hand lists and reads only what is in it`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add(MINE, project("mine"))
+            add("s1", project("root"))
+            add("hand", project("handmade"))
+        }
+        val reads = server.reads(Tenant.Space("hand"))
+
+        val listed = reads.page(server, "projects")
+
+        assertEquals(listOf("handmade"), listed.items.map { it.title() })
+        assertTrue(server.requests.none { it.startsWith("s1 ") || it.startsWith("$MINE POST") })
+    }
+
+    @Test fun `an item of a list of several tenants is read in its own, as undo reads it`() = runTest {
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            add("s1", project("root"), project("child", "root"))
+        }
+        val reads = server.reads()
+        val projects = server.database(reads, "projects")
+        reads.page(server, "projects")
+
+        val read = reads.item("child", emptyList()).value()
+
+        assertEquals(Tenant.Space("s1") to projects.id, read.tenant to read.databaseId)
+        assertEquals("1", read.version)
+    }
+
+    @Test fun `a relation choice only one tenant has still counts the facet of the others`() = runTest {
+        fun values(id: String, label: String) =
+            """{"facets":[{"property":"project","values":[{"value":"$id","label":"$label","count":1}]}]}"""
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            facets[MINE] = values("only", "Mine only")
+            facets["s1"] = values("theirs", "Theirs only")
+        }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+        reads.facets(events, CollectionQuery(), listOf("project")).value()
+
+        val filtered = reads.facets(
+            events,
+            CollectionQuery(selections = listOf(FacetSelection.OneOf("project", listOf("only")))),
+            listOf("project"),
+        ).value()
+
+        assertEquals(listOf("only", "theirs"), filtered.single().values.map { it.value })
+    }
+
+    @Test fun `a narrower count of a relation forgets no tenant's id of a choice`() = runTest {
+        fun values(id: String) =
+            """{"facets":[{"property":"project","values":[{"value":"$id","label":"Acme","count":1}]}]}"""
+        val server = ScriptedTenants().apply {
+            projects = listOf(Shared("s1", "root"))
+            facets[MINE] = values("mine")
+            facets["s1"] = values("theirs")
+        }
+        val reads = server.reads()
+        val events = server.database(reads, "events")
+        reads.facets(events, CollectionQuery(), listOf("project")).value()
+        server.facets["s1"] = """{"facets":[]}"""
+        reads.facets(events, CollectionQuery(), listOf("project")).value()
+        server.bodies.clear()
+
+        reads.query(
+            events,
+            CollectionQuery(selections = listOf(FacetSelection.OneOf("project", listOf("mine")))),
+        ).value()
+
+        assertTrue("\"theirs\"" in server.bodies.single { it.first.startsWith("s1 ") }.second)
+    }
 }
