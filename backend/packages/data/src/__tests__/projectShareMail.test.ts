@@ -50,7 +50,7 @@ let unrelated: Awaited<ReturnType<typeof receiveMail>>;
 
 const receive = (account: MailAccount, sent: Parameters<typeof receiveMail>[2]) => receiveMail(pool, account, sent);
 
-const inSpace = <T>(work: () => Promise<T>): Promise<T> => runInTenant(shared.spaceId, () => work();
+const inSpace = <T>(work: () => Promise<T>): Promise<T> => runInTenant(shared.spaceId, () => work());
 
 const spaceThreads = () => inSpace(() => listSpaceMailThreads(pool, new URL(`http://x/?projectId=${project}`)));
 
