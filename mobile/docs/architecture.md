@@ -1505,8 +1505,10 @@ A shared project lives in a tenant of its own and stays one of the person's proj
   shared project. When the places cannot be read the projects come without them.
 - `ItemTenants` holds which tenant an item is in, one per `HomeSDK`: the merged catalog and a finished move tell it,
   the latest word wins, and a lost space is forgotten. `TenantItemRepository` sends each call to the tenant of the item.
-- `TenantReads` sends the requests of the merged catalog, each through the api of its tenant, so its answer is kept under
-  that tenant, and the answer of a space lost meanwhile is a failure. `MergedCatalogRepository` reads every project of
+- `TenantReads` sends the requests of the merged catalog and reads the database ids they need, and it is the only place
+  that knows how many requests go to the server for those. Each goes through the api of its tenant, so its answer is kept
+  under that tenant, and the answer of a space lost meanwhile is a failure.
+  `MergedCatalogRepository` reads every project of
   every tenant through it: a shared tenant that cannot be read is left out; a failed personal read, that of
   `sharedProjects` included, fails.
 - A move of one item to a project of another tenant is `ItemMoveRepository` over `POST /api/items/:id/move-to-project`,
