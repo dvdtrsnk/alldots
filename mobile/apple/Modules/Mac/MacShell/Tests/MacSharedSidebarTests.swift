@@ -1,6 +1,8 @@
+import AppKit
 import CoreKit
 import MacKit
 @testable import MacShell
+import SwiftUI
 import XCTest
 
 /// What the sidebar shows of shared projects.
@@ -38,6 +40,24 @@ final class MacSharedSidebarTests: MacShellViewTestCase {
             }
         }
         try await wait { nodes().contains { identifier($0) == MacShellIdentifiers.unavailableProjects } }
+    }
+
+    func testTheChoiceOfAParentMarksTheRootOfASharedProject() async throws {
+        let picker = MovePicker(
+            projectId: "own", title: "Home", search: "",
+            candidates: [
+                MoveCandidate(id: "shared", title: "Cottage", path: ["Cottage"], spaceId: "s", isShared: true),
+                MoveCandidate(id: "plain", title: "Office", path: ["Office"])
+            ]
+        )
+        let host = NSHostingView(rootView: MacMoveProjectView(picker: picker, send: { _ in }, close: {}))
+        window.contentView = host
+        window.orderFrontRegardless()
+        try await settle()
+
+        let labels = nodes().compactMap { $0.accessibilityLabel?() }
+        XCTAssertTrue(labels.contains { $0.contains("Cottage") && $0 != "Cottage" }, "\(labels)")
+        XCTAssertFalse(labels.contains { $0.contains("Office") && $0 != "Office" }, "\(labels)")
     }
 
     // MARK: - Values
