@@ -3,18 +3,18 @@ schemaVersion: 1
 id: "sp-fff1bb0e-bcbd-42f5-bc48-c5c7236ddf42"
 title: "[shared-spaces-11 16/16] Give a new task of a shared project to who makes it"
 kind: "implementation"
-state: "open"
-stateReason: null
+state: "closed"
+stateReason: "completed"
 labels: ["spec:approved"]
 parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T15:59:04.682Z"
-updatedAt: "2026-12-25T16:46:13.616Z"
-closedAt: null
+updatedAt: "2026-12-25T21:48:04.310Z"
+closedAt: "2026-12-25T21:48:04.310Z"
 source: null
 approval: {"specSha256":"0105632715b764ba950007d4a7abdf07d7d91f31bc697624d21a578b7a93aad6","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T16:46:13.616Z"}
-resolution: null
+resolution: {"pullRequests":[],"commit":"870baa02e30227a765af669b56151ef68b02ca9a","at":"2026-12-25T21:48:04.310Z"}
 ---
 **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca
 
