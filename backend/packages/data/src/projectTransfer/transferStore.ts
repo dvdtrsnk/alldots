@@ -137,6 +137,119 @@ export async function insertShareTransfer(
   return toTransfer(requireSingleRow(rows, "project_transfers insert"));
 }
 
+/** Writes a `preparing` return; a project and a space each have at most one `preparing` transfer. */
+export async function insertReturnTransfer(
+  client: PoolClient,
+  input: {
+    ownerUserId: string;
+    personalTenantId: string;
+    spaceTenantId: string;
+    projectItemId: string;
+    trashAfter: boolean;
+  },
+): Promise<ProjectTransfer> {
+  const { rows } = await client.query<TransferDbRow>(
+    `INSERT INTO project_transfers
+       (owner_user_id, personal_tenant_id, space_tenant_id, project_item_id, direction, trash_after)
+     VALUES ($1, $2, $3, $4, 'return', $5)
+     RETURNING ${COLUMNS}`,
+    [input.ownerUserId, input.personalTenantId, input.spaceTenantId, input.projectItemId, input.trashAfter],
+  );
+  return toTransfer(requireSingleRow(rows, "project_transfers insert"));
+}
+
+/** The return of the owner's project that has not finished yet, if there is one. */
+export async function findUnfinishedReturn(
+  client: Pool | PoolClient,
+  ownerUserId: string,
+  projectId: string,
+): Promise<ProjectTransfer | null> {
+  const { rows } = await client.query<TransferDbRow>(
+    `SELECT ${COLUMNS} FROM project_transfers
+      WHERE owner_user_id = $1 AND project_item_id = $2 AND direction = 'return' AND finished_at IS NULL
+      ORDER BY created_at DESC, id LIMIT 1`,
+    [ownerUserId, projectId],
+  );
+  return rows[0] ? toTransfer(rows[0]) : null;
+}
+
+/** Whether a transfer of the space, in the given states, is under way. */
+export async function hasUnfinishedTransfer(
+  client: Pool | PoolClient,
+  spaceTenantId: string,
+  options: { returnInPreparationOnly: boolean },
+): Promise<boolean> {
+  const { rows } = await client.query<{ found: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM project_transfers
+       WHERE space_tenant_id = $1 AND finished_at IS NULL
+         AND (NOT $2::boolean OR (direction = 'return' AND state = 'preparing'))) AS found`,
+    [spaceTenantId, options.returnInPreparationOnly],
+  );
+  return requireSingleRow(rows, "unfinished transfer check").found;
+}
+
+/** The transfer that moved the project out of the space last, finished or not; `null` for any other space. */
+export async function findReturnOfSpace(
+  client: Pool | PoolClient,
+  spaceTenantId: string,
+): Promise<ProjectTransfer | null> {
+  const { rows } = await client.query<TransferDbRow>(
+    `SELECT ${COLUMNS} FROM project_transfers
+      WHERE space_tenant_id = $1 AND direction = 'return' AND state IN ('settling', 'done')
+      ORDER BY created_at DESC, id LIMIT 1`,
+    [spaceTenantId],
+  );
+  return rows[0] ? toTransfer(rows[0]) : null;
+}
+
+/** Ids of the unfinished transfers of an owner, locked to the end of the transaction. */
+export async function lockUnfinishedTransferIds(
+  client: PoolClient,
+  ownerUserId: string,
+  spaceTenantId: string | null = null,
+): Promise<string[]> {
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM project_transfers
+      WHERE owner_user_id = $1 AND finished_at IS NULL AND ($2::uuid IS NULL OR space_tenant_id = $2)
+      ORDER BY id FOR UPDATE`,
+    [ownerUserId, spaceTenantId],
+  );
+  return rows.map((row) => row.id);
+}
+
+/** Ends transfers the caller holds locked, for an account or a space that is being deleted. */
+export async function cancelTransfers(client: PoolClient, transferIds: readonly string[]): Promise<void> {
+  await client.query(
+    `UPDATE project_transfers
+        SET state = 'cancelled', error_code = 'space_closed', lease_id = NULL, lease_until = NULL, finished_at = now()
+      WHERE id = ANY($1::uuid[]) AND finished_at IS NULL`,
+    [transferIds],
+  );
+}
+
+/** Records, by kind, how much of a returned project could not be restored; counts add up. */
+export async function recordUnrestored(
+  client: PoolClient,
+  transferId: string,
+  counts: Readonly<Record<string, number>>,
+): Promise<void> {
+  requireAffectedRows(
+    await client.query(
+      `UPDATE project_transfers t
+          SET unrestored_counts = (
+                SELECT coalesce(jsonb_object_agg(key, total), '{}')
+                  FROM (SELECT key, sum(value::numeric) AS total
+                          FROM (SELECT * FROM jsonb_each_text(t.unrestored_counts)
+                                UNION ALL
+                                SELECT * FROM jsonb_each_text($2::jsonb)) entries
+                         GROUP BY key) totals)
+        WHERE t.id = $1`,
+      [transferId, JSON.stringify(counts)],
+    ),
+    "project_transfers unrestored counts",
+  );
+}
+
 /** The `preparing` transfers of the named projects, in no particular order. */
 export async function listPreparingTransfers(
   client: PoolClient,

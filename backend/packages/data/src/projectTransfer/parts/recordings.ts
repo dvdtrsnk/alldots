@@ -2,7 +2,8 @@
 // with a task a transcript keeps the state of, is refused.
 import { CORE_TASK_NAMES } from "@alldots/queue";
 import { requireDefinition } from "../systemSchema.js";
-import { finds, refusingPart } from "./part.js";
+import { TRANSCRIPTS_MODULE_ID } from "../../seed/tenDatabaseKeys.js";
+import { finds, holdsItemsOf, refusingPart } from "./part.js";
 
 export const recordingsPart = refusingPart(
   "recordings",
@@ -43,4 +44,7 @@ export const recordingsPart = refusingPart(
       `SELECT 1 FROM recording_requests WHERE tenant_id = app_tenant_default() AND project_item_id = ANY($1::uuid[])`,
       [itemIds],
     )),
+  async (client, schema) =>
+    (await holdsItemsOf(client, schema, TRANSCRIPTS_MODULE_ID)) ||
+    (await finds(client, "SELECT 1 FROM recording_requests WHERE tenant_id = app_tenant_default()", [])),
 );

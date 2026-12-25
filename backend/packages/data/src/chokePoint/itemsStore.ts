@@ -442,7 +442,8 @@ export async function lockItemsHoldingOption(
  * unless `keepVersion`, which only People's `lastContact` passes (`UpdateItemWithClientOptions.keepVersion`).
  * Throws when the row is gone or live. It runs no hook, so only the owner of the key or a system write that no hook
  * judges calls it, for a value that has to change while the row is in the trash: the option removal (a select value),
- * People's derived `lastContact` and an ownership transfer disconnecting a space's MCP servers.
+ * People's derived `lastContact`, an ownership transfer disconnecting a space's MCP servers and a returned project's
+ * proposal results.
  */
 export async function setTrashedItemProperty(
   client: Queryable,

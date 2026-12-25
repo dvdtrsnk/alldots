@@ -154,7 +154,7 @@ export async function takeViews(
     if (config === null && !lostCreator) continue;
     const parked = {
       id: view.id,
-      ...(config === null ? {} : { config: view.config }),
+      ...(config === null ? {} : { config: view.config, adapted: config }),
       ...(lostCreator ? { creator_project_item_id: creator } : {}),
     };
     changed.push({ itemId: null, row: JSON.stringify(parked) });

@@ -3198,6 +3198,7 @@ CREATE TABLE public.project_transfers (
     error_code text,
     bytes_total bigint DEFAULT 0 NOT NULL,
     bytes_done bigint DEFAULT 0 NOT NULL,
+    unrestored_counts jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     finished_at timestamp with time zone,
     CONSTRAINT project_transfers_direction_check CHECK ((direction = ANY (ARRAY['share'::text, 'return'::text]))),

@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -33,6 +34,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -69,6 +72,7 @@ internal data class ApiRequest(
     val requestTimeoutMillis: Long? = null,
     val space: String? = null,
     val shown: ShownValues? = null,
+    val readsOnly: Boolean = false,
 ) {
     /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
     val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path
@@ -163,7 +167,7 @@ class OfflineLayer internal constructor(
     private val reads = KeptReads(store, state, scope)
 
     /** The note pages read and written through the device. */
-    val pages = OfflinePages(store, state, writes::refusePageText) { writes.sender }
+    val pages = OfflinePages(store, state, writes::refusePageText, writes::losePageText) { writes.sender }
 
     /** The Inbox captures that wait for the server, sent through the window's sender; never removed by [clear]. */
     internal val captures = CaptureOutbox(store, scope, state, clock, newId) { writes.sender }
@@ -199,8 +203,16 @@ class OfflineLayer internal constructor(
     override val status: Flow<OfflineStatus> =
         combine(state.connectivity.offlineChanges, writes.status, captures.waiting) { offline, queue, captured ->
             val refused = queue.failures.map { failure ->
-                val values = failure.values.map { it.toDomain() }
-                RefusedChange(failure.id, failure.title, failure.change, failure.kind, failure.inboxItem, values)
+                RefusedChange(
+                    failure.id,
+                    failure.title,
+                    failure.change,
+                    failure.kind,
+                    failure.inboxItem,
+                    values = failure.values.map { it.toDomain() },
+                    text = failure.writtenText(),
+                    canRetry = failure.write != null,
+                )
             }
             OfflineStatus(offline, queue.waiting + captured, refused.size, refused)
         }.distinctUntilChanged()
@@ -256,6 +268,29 @@ class OfflineLayer internal constructor(
                 }
             }
         }
+
+    /**
+     * The item [itemId] of [account] is in the tenant [to] now and was in [from]: what waits for the server and the
+     * page kept of it are shown there, and the windows are told. It does not wait for a page under way, as it may run
+     * inside that page's own request.
+     */
+    internal suspend fun itemMoved(account: String, itemId: String, from: String?, to: String?) {
+        writes.moved(account, itemId, from, to)
+    }
+
+    /**
+     * The shared project of the space [space] came back to the tenant [to]: what the device keeps of the space goes
+     * there ([OfflineStore.moveSpace]).
+     */
+    internal suspend fun moveSpace(account: String, space: String, to: String?, projectId: String) {
+        writes.moveSpace(account, space, to, projectId)
+        state.signal()
+    }
+
+    /** Runs [block] behind the caller, in the scope of the layer. */
+    internal fun launch(block: suspend () -> Unit) {
+        scope.launch { block() }
+    }
 
     /** A request outside the offline set got [response]; whether any answer came tells whether the server is reached. */
     internal suspend fun observed(response: ApiResponse) {
@@ -442,7 +477,10 @@ private class KeptReads(
         }
         if (kept != null && served != null) {
             if (served.probe) probe(account, key, request, transmit)
-            if (served.readAgain) readAgain(account, key, request, transmit, kept)
+            if (served.readAgain) {
+                val carrier = currentCoroutineContext()[ReadCarrier] ?: EmptyCoroutineContext
+                readAgain(account, key, request, transmit, kept, carrier)
+            }
             return ReadAnswer(kept.toResponse(), kept.acknowledged)
         }
         val sent = sending(account, key)
@@ -524,15 +562,16 @@ private class KeptReads(
                 state.answered(response)
                 fallback(response, kept, copy)
             }
-            response.kind == FailureKind.UNAVAILABLE -> {
-                state.reached()
-                fallback(response, kept, copy)
-            }
-            response.status == NOT_FOUND_STATUS -> {
+            // Asked before the kind: a moved item is not one to answer from what is kept.
+            response.status == NOT_FOUND_STATUS || response.itemMoved() != null -> {
                 store.answers.forget(account, key)
                 state.locked { state.freshness.forgot(account, key) }
                 state.reached()
                 ReadAnswer(response, sent.acknowledged)
+            }
+            response.kind == FailureKind.UNAVAILABLE -> {
+                state.reached()
+                fallback(response, kept, copy)
             }
             else -> {
                 state.reached()
@@ -564,8 +603,9 @@ private class KeptReads(
         request: ApiRequest,
         transmit: suspend (ApiRequest) -> ApiResponse,
         kept: KeptAnswer,
+        context: CoroutineContext = EmptyCoroutineContext,
     ) {
-        scope.launch {
+        scope.launch(context) {
             var goesOn = true
             try {
                 var before = kept
@@ -576,7 +616,8 @@ private class KeptReads(
                     adopted(account, response)
                     val changed = when (response) {
                         is ApiResponse.Success -> response.body != before.body
-                        is ApiResponse.Failure -> response.status == NOT_FOUND_STATUS
+                        is ApiResponse.Failure ->
+                            response.status == NOT_FOUND_STATUS || response.itemMoved() != null
                     }
                     if (response is ApiResponse.Success) {
                         before = KeptAnswer(response.status, response.body, response.etag, sent.acknowledged)

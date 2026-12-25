@@ -31,6 +31,7 @@ internal object WorkKeys {
     const val RECURRENCE = "recurrence"
     const val RECURRENCE_END = "recurrenceEnd"
     const val COLOR = "color"
+    const val TAGS = "tags"
     const val PROJECT = "project"
     const val PARENT = "parent"
     const val FILES = "files"

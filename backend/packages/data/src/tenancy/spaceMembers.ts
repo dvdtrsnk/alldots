@@ -16,6 +16,7 @@ import {
   type SpaceMemberRow,
   type SpaceMembership,
 } from "./membershipsStore.js";
+import { assertNoReturnRunning, assertNoTransferRunning } from "../projectTransfer/transferRefusals.js";
 import { handOverSpaceAgents } from "./spaceAgentHandover.js";
 import { notifyMembershipChange } from "./spaceNotifications.js";
 import { endSpaceExports } from "./tenantExportsStore.js";
@@ -60,6 +61,7 @@ export async function changeSpaceMemberRole(pool: Pool, action: SpaceMemberActio
     const memberships = await lockSpaceMemberships(client, action.spaceId, [action.actorUserId, action.memberUserId]);
     requireSpaceOwner(memberships, action.actorUserId);
     requireActiveNonOwner(memberships, action.memberUserId);
+    await assertNoReturnRunning(client, action.spaceId);
     await setMembershipRole(client, action.spaceId, action.memberUserId, role);
     // A viewer changes no shared content, so no event follows their calendar as its source of truth any more; their
     // observer and attendee bindings write nothing and stay.
@@ -80,6 +82,7 @@ export async function removeSpaceMember(pool: Pool, action: SpaceMemberAction): 
     const memberships = await lockSpaceMemberships(client, action.spaceId, [action.actorUserId, action.memberUserId]);
     requireSpaceOwner(memberships, action.actorUserId);
     requireActiveNonOwner(memberships, action.memberUserId);
+    await assertNoReturnRunning(client, action.spaceId);
     await endMembership(client, action.spaceId, action.memberUserId, "removed");
   });
   await notifyMembershipChange(pool, {
@@ -107,6 +110,7 @@ export async function transferSpaceOwnership(
       ]);
       requireSpaceOwner(memberships, action.actorUserId);
       requireActiveNonOwner(memberships, action.newOwnerUserId);
+      await assertNoTransferRunning(client, action.spaceId);
       // The one-active-owner index admits no second owner, so the previous owner steps down first.
       await setMembershipRole(client, action.spaceId, action.actorUserId, "editor");
       await setMembershipRole(client, action.spaceId, action.newOwnerUserId, "owner");

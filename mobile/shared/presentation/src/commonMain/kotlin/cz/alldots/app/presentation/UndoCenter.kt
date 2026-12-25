@@ -2,6 +2,7 @@ package cz.alldots.app.presentation
 
 import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
+import cz.alldots.app.domain.FollowsMovedItems
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.RepositoryResult
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** What an undoable change was; native code names it in its own words ("Undo Delete Task"). */
 enum class UndoKind {
@@ -111,7 +113,8 @@ class UndoCenter internal constructor(scopeOf: () -> CoroutineScope) {
                 val storedBefore = storedChanges
                 val session = sessions
                 val answer = try {
-                    if (back) step.undo() else step.redo()
+                    // The item of a step may have moved since it was stored: its reads go after it.
+                    withContext(FollowsMovedItems) { if (back) step.undo() else step.redo() }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
