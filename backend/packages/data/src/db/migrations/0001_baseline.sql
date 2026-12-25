@@ -4191,7 +4191,7 @@ ALTER TABLE ONLY public.bound_event_sync_records
     ADD CONSTRAINT bound_event_sync_records_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);
 
 ALTER TABLE ONLY public.bound_event_sync_records
-    ADD CONSTRAINT bound_event_sync_records_binding_id_tenant_fkey FOREIGN KEY (tenant_id, binding_id) REFERENCES public.space_event_bindings(tenant_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT bound_event_sync_records_binding_id_fkey FOREIGN KEY (tenant_id, binding_id) REFERENCES public.space_event_bindings(tenant_id, id) ON DELETE CASCADE;
 
 ALTER TABLE ONLY public.calendar_event_push_state
     ADD CONSTRAINT calendar_event_push_state_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id);

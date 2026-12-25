@@ -378,7 +378,7 @@ const REFERENCES: Reference[] = [
   },
   {
     parent: "event binding",
-    constraint: "bound_event_sync_records_binding_id_tenant_fkey",
+    constraint: "bound_event_sync_records_binding_id_fkey",
     table: "bound_event_sync_records",
     column: "binding_id",
     parentId: (p) => p.eventBindingId,
