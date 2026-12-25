@@ -36,8 +36,7 @@ internal class AnsweredWrites {
         val answered = statuses[id]
         val waiting = ticks.lastOrNull { it.id == id }
         val seen = waiting?.wanted ?: answered ?: shown
-        // Behind a waiting tick the person looks at their own tap, so what it was made to is what they saw.
-        return Tick(id, wanted(seen), saw = answered ?: waiting?.saw ?: shown).also { ticks += it }
+        return Tick(id, wanted(seen), saw = answered ?: shown).also { ticks += it }
     }
 
     /**

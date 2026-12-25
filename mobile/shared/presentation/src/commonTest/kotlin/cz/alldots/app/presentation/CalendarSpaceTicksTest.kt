@@ -186,7 +186,7 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
         }
     }
 
-    @Test fun `a skip behind a waiting tick names what the tick was made to, whatever was read between`() =
+    @Test fun `a skip behind a waiting tick that wrote nothing is made over the status shown at the skip`() =
         runTest(dispatcher) {
             val vm = loaded()
             val write = CompletableDeferred<Unit>()
@@ -200,7 +200,7 @@ class CalendarSpaceTicksTest : MainDispatcherTest() {
             repository.writeGate = null
             write.complete(Unit)
             runCurrent()
-            assertEquals(listOf("skip t" to OPEN), writesOfTheTask())
+            assertEquals(listOf("skip t" to null), writesOfTheTask())
             vm.close()
         }
 
