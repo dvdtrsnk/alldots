@@ -11,7 +11,6 @@ import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
 import { NotFoundError } from "../errors.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { listActiveSpaceMemberships, lockActiveMembership, type MembershipRole } from "../tenancy/membershipsStore.js";
-import { inPersonalTenantOf } from "../tenancy/userTenants.js";
 import { deleteCopyRow, listFollowedOfSpace, lockCopyRows } from "./copiesStore.js";
 import { followCopy, hasNotes, makeCopy, readOriginal, type CopyRun } from "./copyRecord.js";
 import { withinBothTenants } from "./moveBetweenOwnTenants.js";
@@ -58,12 +57,12 @@ export async function handleSyncSharedCopyTask(pool: Pool, payload: unknown): Pr
   );
 }
 
-const memberPayloadSchema = z.object({ spaceId: z.uuid(), userId: z.uuid() }).strict();
+const memberPayloadSchema = z.object({ spaceId: z.uuid() }).strict();
 
-/** Queues every copy a returning member brought into the space, in the member's own tenant. */
+/** Queues every copy the returning member of the tenant in scope brought into the space. */
 export async function handleSyncSharedCopiesOfMemberTask(pool: Pool, payload: unknown): Promise<void> {
-  const { spaceId, userId } = memberPayloadSchema.parse(payload);
-  await inPersonalTenantOf(pool, userId, async (client) => {
+  const { spaceId } = memberPayloadSchema.parse(payload);
+  await withTransaction(pool, async (client) => {
     for (const originalId of await listFollowedOfSpace(client, spaceId)) {
       await enqueueSharedCopySync(client, spaceId, originalId);
     }

@@ -128,7 +128,9 @@ export const CORE_TASK_NAMES = {
   PROJECT_TRANSFER: "projectTransfer",
   // Enqueues every unfinished transfer that nobody works on and whose pause is over.
   PROJECT_TRANSFER_SWEEP: "projectTransferSweep",
+  // Brings a shared project's copy of one person or company up to its original; queued by writes of the original.
   SYNC_SHARED_COPY: "syncSharedCopy",
+  // Queues that for every copy a member brought into a space in which they can write again.
   SYNC_SHARED_COPIES_OF_MEMBER: "syncSharedCopiesOfMember",
   // Deletes standalone upload blobs nothing references 24 hours after creation.
   BLOBS_UNREFERENCED_SWEEP: "blobsUnreferencedSweep",
@@ -336,7 +338,7 @@ export const TASK_TENANCY: Record<CoreTaskName | AgentTaskName, TaskTenancy> = {
   [CORE_TASK_NAMES.PROJECT_TRANSFER]: "system",
   [CORE_TASK_NAMES.PROJECT_TRANSFER_SWEEP]: "system",
   [CORE_TASK_NAMES.SYNC_SHARED_COPY]: "tenant",
-  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "system",
+  [CORE_TASK_NAMES.SYNC_SHARED_COPIES_OF_MEMBER]: "tenant",
   [CORE_TASK_NAMES.BLOBS_UNREFERENCED_SWEEP]: "system",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_RECOMPUTE]: "tenant",
   [CORE_TASK_NAMES.PEOPLE_LAST_CONTACT_SWEEP]: "system",
