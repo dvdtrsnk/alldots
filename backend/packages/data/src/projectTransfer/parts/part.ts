@@ -92,6 +92,9 @@ export interface Frontier {
  */
 export type PartInsert = (half: TransferHalf, copies: ReadonlyMap<string, string>) => Promise<void>;
 
+/** Puts what a part took out of a space into the owner's tenant in scope. */
+export type PartReturn = (half: TransferHalf) => Promise<void>;
+
 export interface TransferPart {
   readonly name: PartName;
   readonly classes: PartClasses;
@@ -105,14 +108,27 @@ export interface TransferPart {
   /** What the part does in the source once every part has taken its rows, so the items are gone. */
   release?(half: TransferHalf): Promise<void>;
   /**
+   * Holds, before the move locks any row, what a sync of the source's own would hold while it writes the set's rows.
+   * Throws `NotPreparedError` when it is not free.
+   */
+  guard?(client: PoolClient, set: ProjectSet): Promise<void>;
+  /**
+   * For a part that brings its content back: reads and deletes its rows in the scope of the space, whose items are
+   * still there, and returns what puts them into the owner's tenant once the items are there.
+   */
+  takeBack?(half: TransferHalf, itemIds: readonly string[], space: SystemSchema): Promise<PartReturn>;
+  /**
    * Whether the space in scope holds content of the part, live or trashed. A part that cannot bring it back has this, so
    * that no return leaves such content in a space that is purged.
    */
   heldBySpace?(client: PoolClient, schema: SystemSchema): Promise<boolean>;
 }
 
+/** A kind of content that is refused on its own, within a part that otherwise moves. */
+export type RefusedKind = "calendarEvents" | "mailEvents";
+
 /** A project that cannot be shared because of what it holds; `details.part` names the part. */
-export function projectNotShareable(part: PartName): ConflictError {
+export function projectNotShareable(part: PartName | RefusedKind): ConflictError {
   return new ConflictError("The project has content that cannot be shared yet", { part }, "project_not_shareable");
 }
 
