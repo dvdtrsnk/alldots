@@ -230,7 +230,7 @@ class InboxDestinationTest : InboxSpaceFixture() {
         vm.close()
     }
 
-    @Test fun `a read of the shared projects under way when one is lost does not bring it back`() = runTest(dispatcher) {
+    @Test fun `a lost project stays lost when a read under way still lists it`() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
         var reads = 0
         projects.step = {

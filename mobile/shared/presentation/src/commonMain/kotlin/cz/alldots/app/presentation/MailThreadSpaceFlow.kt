@@ -17,8 +17,8 @@ import kotlin.uuid.Uuid
 
 /**
  * The links of a thread to shared projects, and the task the person makes there. [links] and [suggestion] read what
- * the shown thread has; [linked] and [unlinked] run once the server wrote a link or took one away, and the thread is
- * read again. [reread] reads the thread again, with `true` after the write of a link failed, which the server may have
+ * the shown thread has; [wrote] runs once the server wrote a link or took one away, and the thread is read again.
+ * [reread] reads the thread again, with `true` after the write of a link failed, which the server may have
  * carried out all the same. A failure is state of the sheet it was asked from, or of the thread when that is closed.
  */
 @Suppress("TooManyFunctions") // The one owner of the thread's links: each way they change is a function.
@@ -28,8 +28,7 @@ internal class MailThreadSpaceFlow(
     private val sharing: MailSpaceSharing,
     private val links: () -> List<MailSpaceProject>,
     private val suggestion: () -> MailSpaceProject?,
-    private val linked: (MailSpaceProject) -> Unit,
-    private val unlinked: (MailSpaceProject) -> Unit,
+    private val wrote: (MailSpaceProject, linked: Boolean) -> Unit,
     private val reread: (linkUnsure: Boolean) -> Unit,
 ) {
     private var writableJob: Job? = null
@@ -224,7 +223,7 @@ internal class MailThreadSpaceFlow(
         val project = host.state.space.question?.project?.project?.toDomain()
         if (project == null || linkJob?.isActive == true) return
         dismiss()
-        write({ sharing.link(threadId, project) }) { linked(project) }
+        write({ sharing.link(threadId, project) }) { wrote(project, true) }
     }
 
     private fun dismiss() {
@@ -233,7 +232,7 @@ internal class MailThreadSpaceFlow(
     }
 
     private fun unlink(project: MailSpaceProject) {
-        if (project in links()) write({ sharing.unlink(threadId, project) }) { unlinked(project) }
+        if (project in links()) write({ sharing.unlink(threadId, project) }) { wrote(project, false) }
     }
 
     /** Runs a write of a link, one at a time, and [done] when it went through. */

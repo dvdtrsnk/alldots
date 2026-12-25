@@ -15,8 +15,8 @@ enum class MailAttachmentSavePhase { IDLE, SAVING, SAVED, FAILED }
 /**
  * A file attached to a message; the project it is stored under follows the thread's until someone changes it.
  * [fileItemId] is the Files item it is saved as, which opens it; without one it can be saved. [saveFailure] and
- * [saveUnavailable] say why the last save failed. [spaceCopies] are its copies into the projects the thread is linked to,
- * by project; a project without an entry has none.
+ * [saveUnavailable] say why the last save failed. [spaceCopies] are its copies into
+ * the projects the thread is linked to, by project; a project without an entry has none.
  */
 data class MailAttachmentItem(
     val attachmentId: String,

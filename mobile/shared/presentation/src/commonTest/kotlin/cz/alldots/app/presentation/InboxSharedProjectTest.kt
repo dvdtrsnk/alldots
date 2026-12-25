@@ -125,6 +125,18 @@ class InboxSharedProjectTest : InboxSpaceFixture() {
         }
     }
 
+    @Test fun `a card Semp computes into a shared project starts there`() = runTest(dispatcher) {
+        val card = cardOf(InboxCardKind.EVENT)
+        val vm = viewModel(ScriptedInbox(stackOf(card), stackOf(proposing(card, "g1"))))
+        assertNull(vm.target())
+
+        vm.onAction(InboxAction.Refresh)
+        runCurrent()
+
+        assertEquals(HOME, vm.target())
+        vm.close()
+    }
+
     @Test fun `ownership lost while the picker is open takes option and destination away`() = runTest(dispatcher) {
         val vm = viewModel(ScriptedInbox(stackOf(card(), cardOf(InboxCardKind.EVENT).copy(id = "b"))))
         chooseGarden(vm)
