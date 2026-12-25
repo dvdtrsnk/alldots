@@ -27,7 +27,7 @@ private const val STATUS_DONE = "done"
 private const val STATUS_NOT_DONE = "notDone"
 
 /** The timeline and agenda fields an item change sets, by the item property that holds each. */
-private val ENTRY_FIELDS = mapOf(
+internal val ENTRY_FIELDS = mapOf(
     "name" to "title",
     "date" to "date",
     "endDate" to "endDate",
@@ -311,7 +311,7 @@ internal fun itemIdOf(read: ApiRequest): String? =
 
 private fun JsonObject.isItem(id: String) = text("id") == id && this["properties"] is JsonObject
 
-private fun JsonObject.isEntry(id: String?) = text("id") == id && text("kind") != null && this["properties"] == null
+internal fun JsonObject.isEntry(id: String?) = text("id") == id && text("kind") != null && this["properties"] == null
 
 internal fun JsonObject.objectAt(key: String): JsonObject? = this[key] as? JsonObject
 
@@ -354,7 +354,7 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         val related = writes.flatMap(::relatedIds).distinct().mapNotNull { id ->
             store.answers.newestObject(account, id, read.space)?.let { id to it }
         }.toMap()
-        val schema = schema(account, read.space)
+        val schema = store.keptSchema(account, read.space)
         val databases = schema.databases()
         val created = writes.mapNotNull { write ->
             val made = write.newId?.takeIf { write.route == QueuedRoute.CREATE_ITEM } ?: return@mapNotNull null
@@ -366,22 +366,6 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
         val titles = related.mapNotNull { (id, kept) -> kept.titleOf()?.let { id to it } }.toMap()
         val context = ProjectionContext(databases, day, titles, created, schema?.objectAt("tenant")?.text("timezone"))
         return QueuedWriteProjection.apply(read, answer, writes, context)
-    }
-
-    /** The kept `GET /api/schema`, or `null` when it is not kept. */
-    private suspend fun schema(account: String, space: String?): JsonObject? =
-        store.answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
-            ?.let { parseJsonObject(it.body) }
-
-    /** The database ids of [this] schema, by canonical key; none without one. */
-    private fun JsonObject?.databases(): Map<String, String> {
-        val databases = this?.get("databases") as? JsonArray ?: emptyList()
-        return databases.mapNotNull { element ->
-            val database = element as? JsonObject
-            val key = database?.text("key")
-            val id = database?.text("databaseId")
-            if (key != null && id != null) key to id else null
-        }.toMap()
     }
 
     /** The items a write names besides the one it writes: the targets of its relations. */
@@ -417,3 +401,19 @@ internal class QueuedViews(private val store: OfflineStore, private val today: (
 }
 
 private const val SCHEMA_PATH = "/api/schema"
+
+/** The kept `GET /api/schema` of the tenant [space] names, or `null` when it is not kept. */
+internal suspend fun OfflineStore.keptSchema(account: String, space: String?): JsonObject? =
+    answers.answer(account, ApiRequest(HttpMethod.Get, SCHEMA_PATH, space = space).key())
+        ?.let { parseJsonObject(it.body) }
+
+/** The database ids of [this] schema, by canonical key; none without one. */
+internal fun JsonObject?.databases(): Map<String, String> {
+    val databases = this?.get("databases") as? JsonArray ?: emptyList()
+    return databases.mapNotNull { element ->
+        val database = element as? JsonObject
+        val key = database?.text("key")
+        val id = database?.text("databaseId")
+        if (key != null && id != null) key to id else null
+    }.toMap()
+}

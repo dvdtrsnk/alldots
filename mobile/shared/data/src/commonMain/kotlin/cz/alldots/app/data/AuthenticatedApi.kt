@@ -212,7 +212,8 @@ class AuthenticatedApi(
      * one that moves an item away from the personal tenant, links mail to a space or makes something there from it,
      * confirms an Inbox card into a space or takes that back, deletes something with a credential, or decides an
      * approval request whose outcome is then followed. It is never queued and goes out only after every change that
-     * waits on the device ([OfflineLayer.sendLast]).
+     * waits on the device ([OfflineLayer.sendLast]). [shown] is what the screen shows where a write of a space writes,
+     * for the queue to compare with the server's item; it is not sent.
      */
     suspend fun send(
         method: HttpMethod,
@@ -223,11 +224,12 @@ class AuthenticatedApi(
         bodyContentType: ContentType = ContentType.Application.Json,
         requestTimeoutMillis: Long? = null,
         goesLast: Boolean = false,
+        shown: ShownValues? = null,
     ): ApiResponse {
         val stored = storage.load()
         val session = stored.servedFor(spaceId, path) ?: return refusalOf(stored)
         val request = ApiRequest(
-            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId,
+            method, path, query, body, extraHeaders, bodyContentType, requestTimeoutMillis, spaceId, shown,
         )
         val queued = QueuedRoute.of(method, path)?.takeIf { it.accepts(body) }
         val layer = offline

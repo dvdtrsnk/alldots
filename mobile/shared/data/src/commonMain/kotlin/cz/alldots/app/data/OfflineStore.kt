@@ -40,15 +40,26 @@ private const val HEX_RADIX = 16
 /**
  * An answer of the server as the device keeps it: the status, body and `ETag` of an [ApiResponse.Success], and how many
  * queued writes the server had acknowledged ([QueueState.acknowledged]) when its request went out, so the writes
- * acknowledged later are still shown in it ([QueuedViews]).
+ * acknowledged later are still shown in it ([QueuedViews]). [firstAcknowledged] is that number for the first read that
+ * brought this body: a screen may still show the answer as it was then, whatever later reads of the same body raised
+ * [acknowledged] to.
  */
-internal data class KeptAnswer(val status: Int, val body: String, val etag: String?, val acknowledged: Long = 0) {
+internal data class KeptAnswer(
+    val status: Int,
+    val body: String,
+    val etag: String?,
+    val acknowledged: Long = 0,
+    val firstAcknowledged: Long = acknowledged,
+) {
     fun toResponse(): ApiResponse.Success = ApiResponse.Success(status, body, etag)
 
     /** Whether [other] answers the same as this one, whenever their requests went out. */
     fun sameAs(other: KeptAnswer?): Boolean =
         other != null && status == other.status && body == other.body && etag == other.etag
 }
+
+/** The body of a kept answer that names an item, and how many writes were acknowledged when it was first read. */
+internal class KeptBody(val root: JsonElement, val since: Long)
 
 /**
  * What the device keeps for the signed-in account, in a directory the system does not empty: under
@@ -212,19 +223,22 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
     private var listOrder = 0L
 
     /** The answer kept for [key], or `null`. */
-    suspend fun answer(account: String, key: String): KeptAnswer? = store.using(account, keeping = false) {
-        memory[key]?.let { kept ->
-            remember(key, kept)
-            return@using kept
-        }
+    suspend fun answer(account: String, key: String): KeptAnswer? =
+        store.using(account, keeping = false) { answerNow(account, key) }
+
+    /** [answer] for a caller that holds the store's lock. */
+    private fun answerNow(account: String, key: String): KeptAnswer? {
+        val held = memory[key] ?: readAnswer(account, key)
+        return held?.also { remember(key, it) }
+    }
+
+    private fun readAnswer(account: String, key: String): KeptAnswer? {
         val path = path(account, keptAnswerFileName(key))
-        val text = readCacheFile(path) ?: return@using null
+        val text = readCacheFile(path) ?: return null
         val file = decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) }
-        if (file == null || !file.belongsTo(account, key)) {
-            deleteCachePath(path)
-            return@using null
-        }
-        KeptAnswer(file.status, file.body, file.etag, file.acknowledged).also { remember(key, it) }
+        if (file != null && file.belongsTo(account, key)) return file.toAnswer()
+        deleteCachePath(path)
+        return null
     }
 
     /**
@@ -256,7 +270,9 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
             // The same answer read again, as the reads behind an answer given at once mostly bring, is already on
             // disk: only its place in the index moves. The disk may then name fewer acknowledged writes than memory,
             // which after a restart only shows writes the answer already holds once more.
-            val unchanged = answer.sameAs(memory[key]) && name in names
+            val before = answerNow(account, key)?.takeIf { answer.sameAs(it) && name in names }
+            val unchanged = before != null
+            val since = before?.firstAcknowledged ?: answer.acknowledged
             val file = KeptAnswerFile(
                 OFFLINE_FILE_VERSION,
                 account,
@@ -265,12 +281,13 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
                 answer.body,
                 answer.etag,
                 answer.acknowledged,
+                since,
             )
             val kept = unchanged ||
                 writeCacheFile(path(account, name), store.json.encodeToString(KeptAnswerFile.serializer(), file))
             if (kept) {
                 if (key == SPACES_KEY) listOrder = order
-                remember(key, answer)
+                remember(key, answer.copy(firstAcknowledged = since))
                 names.remove(name)
                 names.add(0, name)
                 while (names.size > maxAnswers) deleteCachePath(path(account, names.removeAt(names.lastIndex)))
@@ -311,6 +328,24 @@ internal class KeptAnswers(private val store: OfflineStore, private val maxAnswe
                 ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
                 ?.takeIf { it.account == account }
                 ?.let { parsed(it.body)?.itemWithId(id, whole) }
+        }
+    }
+
+    /**
+     * The kept answers of the tenant [space] whose body holds the text [id], the most recently kept first, each read
+     * when the sequence reaches it. Called, and walked, with the store's lock held.
+     */
+    fun naming(account: String, id: String, space: String?): Sequence<KeptBody> {
+        val prefix = spaceFilePrefix(space)
+        val held = memory.entries.filter { keptSpaceOf(it.key) == space }
+            .associate { (key, answer) -> keptAnswerFileName(key) to answer }
+        return indexOf(account).toList().asSequence().filter { ofTenant(it, prefix) }.mapNotNull { name ->
+            val answer = held[name] ?: readCacheFile(path(account, name))?.takeIf { id in it }
+                ?.let { text -> decodeOrNull { store.json.decodeFromString(KeptAnswerFile.serializer(), text) } }
+                ?.takeIf { it.account == account && it.version == OFFLINE_FILE_VERSION }?.toAnswer()
+            answer?.takeIf { id in it.body }?.let { kept ->
+                parsed(kept.body)?.let { KeptBody(it, kept.firstAcknowledged) }
+            }
         }
     }
 
@@ -451,9 +486,13 @@ private data class KeptAnswerFile(
     val body: String,
     val etag: String? = null,
     val acknowledged: Long = 0,
+    /** [KeptAnswer.firstAcknowledged]; `null` in a file written before it was kept, whose answer counts from this read. */
+    val firstAcknowledged: Long? = null,
 ) {
     fun belongsTo(account: String, key: String) =
         version == OFFLINE_FILE_VERSION && this.account == account && this.key == key
+
+    fun toAnswer() = KeptAnswer(status, body, etag, acknowledged, firstAcknowledged ?: acknowledged)
 }
 
 /** Whether [key], a request key ([ApiRequest.key]), is the one of a personal `GET /api/databases`, whatever its query. */

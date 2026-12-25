@@ -57,7 +57,7 @@ private const val NOT_FOUND_STATUS = 404
 /**
  * One request as [AuthenticatedApi.send] got it, without the session it goes out with. [path] is always the personal
  * `/api/...` form, which every routing decision is made on; with a [space] the request goes to that space's form of it
- * ([wirePath]).
+ * ([wirePath]). [shown] is what the screen shows where a write of a space writes; it is not sent.
  */
 internal data class ApiRequest(
     val method: HttpMethod,
@@ -68,6 +68,7 @@ internal data class ApiRequest(
     val bodyContentType: ContentType = ContentType.Application.Json,
     val requestTimeoutMillis: Long? = null,
     val space: String? = null,
+    val shown: ShownValues? = null,
 ) {
     /** The path the request goes out with: [path] for the personal tenant, else the form `/api/spaces/<id>` + [path]. */
     val wirePath: String get() = space?.let { "$SPACES_PATH/$it$path" } ?: path
