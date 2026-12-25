@@ -281,6 +281,28 @@ class CalendarUseCasesTest {
         )
     }
 
+    @Test fun `the hidden tasks calendar hides the tasks of spaces too`() = runTest {
+        val family = Tenant.Space("s1")
+        val calendars = listOf(
+            calendar("c-tasks", hidden = true, kind = CalendarKind.SYSTEM).copy(systemKey = "tasks"),
+        )
+        val window = CalendarWindow(
+            timeline(
+                entry("shared-task", kind = CalendarEntryKind.TASK, calendarId = null).copy(tenant = family),
+                entry("shared-event", calendarId = null).copy(tenant = family),
+            ),
+            calendars,
+            0,
+        )
+
+        val shown = LoadCalendarWindow(RecordingCalendarRepository(window))(DAY, DAY)
+
+        assertEquals(
+            listOf("shared-event"),
+            assertIs<RepositoryResult.Content<CalendarWindow>>(shown).value.timeline.entries.map { it.id },
+        )
+    }
+
     @Test fun `an entry created without a calendar is put on the default one or on that of tasks`() {
         val tasks = calendar("t").copy(systemKey = "tasks")
         val default = calendar("d", isDefault = true)

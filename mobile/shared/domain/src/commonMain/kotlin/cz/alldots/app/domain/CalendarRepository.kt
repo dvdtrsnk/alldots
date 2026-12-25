@@ -78,6 +78,9 @@ sealed interface CalendarItemEditStep {
     data class Failed(override val edit: CalendarItemEdit) : CalendarItemEditStep
 }
 
+/** The colour of what a shared project holds when neither it nor the person's area gives one. */
+const val SHARED_EVENT_COLOR = "#FF9500"
+
 /**
  * A calendar of the tenant: the container of events, or one Alldots fills itself (tasks, birthdays, sleep). [version]
  * is the token an edit sends as `ifVersion`.
@@ -110,6 +113,8 @@ data class CalendarInfo(
     val tenant: Tenant = Tenant.Personal,
     val spaceName: String? = null,
     val memberReadOnly: Boolean = false,
+    /** The root of the shared project whose calendar this is; `null` for a calendar of no shared project. */
+    val sharedProjectId: String? = null,
 ) {
     /**
      * Whether a new event can be put on it: an own calendar or a writable one of an internet account of the person's
@@ -196,6 +201,12 @@ interface CalendarRepository : EventTaskRepository {
     ): RepositoryResult<Unit>
 
     /**
+     * [schedule], given to [entry], as the tenant of the entry stores it: what a write that goes past this repository,
+     * such as an undo, has to send.
+     */
+    suspend fun storedSchedule(entry: CalendarEntry, schedule: CalendarSchedule): CalendarSchedule = schedule
+
+    /**
      * Marks a task done or open again; an occurrence of a series is stored first. [over] is the status the person saw,
      * passed when the task holds another by now: in a space the write is refused when another member set it. The other
      * writes of a task's status take it too.
@@ -250,7 +261,8 @@ interface CalendarRepository : EventTaskRepository {
  * [calendarId], [url], [alertMinutes] and [travelMinutes] belong to an event, [flagged] to a task; [notes] and
  * [repeat] to both. [alertMinutes] counts the minutes before the start, [travelMinutes] the travel before it.
  * [repeatEnd] is the last day a repeating event occurs on, `null` for a series without an end. [tenant] is where the
- * item is created: the personal tenant, or a space, whose calendar [calendarId] names for an event.
+ * item is created: the personal tenant, or a space, whose calendar [calendarId] names for an event. [projectId] is the
+ * project of that tenant the item is created in, and [projectColor] the colour it is shown with until it is read.
  * [submissionKey] names the person's submission: the server creates at most one item per key, so sending the same
  * form again with the same key after a failure cannot create a second one.
  */
@@ -269,8 +281,11 @@ data class NewCalendarItem(
     val submissionKey: String,
     val repeatEnd: CalendarDay? = null,
     val tenant: Tenant = Tenant.Personal,
+    val projectId: String? = null,
+    val projectColor: String? = null,
 ) {
     companion object {
+
         /** An alert comes at most four weeks before the start, as the server allows. */
         const val MAX_ALERT_MINUTES = 40_320
 

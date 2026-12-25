@@ -27,7 +27,8 @@ private const val SYSTEM_BIRTHDAYS = "birthdays"
 
 /**
  * Sleep nights, the traces of carried-over tasks and a space's birthdays carry no calendar of their own: those of any
- * tenant follow the personal system calendars Sleep, Tasks and Birthdays, so hiding those hides them too.
+ * tenant follow the personal system calendars Sleep, Tasks and Birthdays, so hiding those hides them too. The tasks of
+ * a space follow the personal calendar Tasks as well.
  */
 private fun CalendarWindow.withoutHidden(): CalendarWindow {
     val hidden = calendars.filter { it.hidden }
@@ -36,7 +37,9 @@ private fun CalendarWindow.withoutHidden(): CalendarWindow {
     val shown = timeline.entries.filter { entry ->
         val byCalendar = entry.calendarId == null || (entry.tenant to entry.calendarId) !in hiddenIds
         val bySleep = entry.kind != CalendarEntryKind.SLEEP || SYSTEM_SLEEP !in hiddenKeys
-        val byTasks = entry.kind != CalendarEntryKind.TRACE || SYSTEM_TASKS !in hiddenKeys
+        val followsTasks = entry.kind == CalendarEntryKind.TRACE ||
+            (entry.kind == CalendarEntryKind.TASK && entry.tenant is Tenant.Space)
+        val byTasks = !followsTasks || SYSTEM_TASKS !in hiddenKeys
         val byBirthdays = entry.kind != CalendarEntryKind.BIRTHDAY || SYSTEM_BIRTHDAYS !in hiddenKeys
         byCalendar && bySleep && byTasks && byBirthdays
     }
@@ -271,8 +274,10 @@ internal fun NewCalendarItem.asEntry(id: String, firstOccurrence: CalendarDay = 
         occurrenceDate = firstOccurrence.takeIf { repeats },
         alertMinutes = alertMinutes,
         travelMinutes = travelMinutes,
+        projectColor = projectColor,
     )
 }
+
 
 /** An entry created without a calendar named is on the one the server puts it on: the default, or that of tasks. */
 fun CalendarEntry.onCalendarOf(calendars: List<CalendarInfo>): CalendarEntry {

@@ -494,6 +494,43 @@ class HttpCalendarRepositoryTest {
         assertTrue(requests.none { it.method == HttpMethod.Put })
     }
 
+    @Test fun `a new item of a project names the project in the one create`() = runTest {
+        val schedule = CalendarSchedule(DAY, null, null, null)
+        listOf(
+            Triple(CalendarEntryKind.EVENT, "db-ev", """{"propertyKey":"calendar","targetItemIds":["cal-w"]},"""),
+            Triple(CalendarEntryKind.TASK, "db-task", ""),
+        ).forEach { (kind, database, calendar) ->
+            requests.clear()
+            bodies.clear()
+            val draft =
+                NewCalendarItem(kind, "Lunch", schedule, null, "cal-w", submissionKey = "k", projectId = "house")
+
+            assertEquals(RepositoryResult.Content("new1"), repository { reads(it) }.create(draft))
+
+            val create = requests.indexOfFirst { it.path() == "/api/databases/$database/items" }
+            assertEquals(
+                Json.parseToJsonElement("""[$calendar{"propertyKey":"project","targetItemIds":["house"]}]"""),
+                sent(create)["relations"],
+                "$kind",
+            )
+            assertTrue(requests.none { it.method == HttpMethod.Put }, "$kind")
+        }
+    }
+
+    @Test fun `the entry of an item made on the device names its project without a colour`() {
+        fun made(relations: String) = Json.parseToJsonElement(
+            """{"id":"i1","version":"v","properties":{"name":"Lunch","date":"$DAY"},"relations":{$relations}}""",
+        ).jsonObject
+
+        val named = entryOf(made(""""project":[{"id":"house","title":"House"}]"""), "event")
+        val plain = entryOf(made(""), "event")
+
+        assertEquals(Json.parseToJsonElement("""{"id":"house","name":"House"}"""), named["project"])
+        assertEquals(null, plain["project"])
+        val entry = named.toEntryDto()?.toEntry(emptyMap())
+        assertEquals(listOf("house", null), listOf(entry?.projectId, entry?.projectColor))
+    }
+
     @Test fun `each create sends the key of its submission`() = runTest {
         val schedule = CalendarSchedule(DAY, null, null, null)
         val repository = repository { reads(it) }
