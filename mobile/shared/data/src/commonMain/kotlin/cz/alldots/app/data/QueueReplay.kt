@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicInt
 import kotlin.concurrent.atomics.AtomicReference
@@ -525,50 +527,32 @@ internal class QueueReplayer(
      * to its own address.
      */
     private suspend fun readAndSend(replaying: Replaying, request: ApiRequest, answered: Boolean): Boolean {
-        var reading = readingWrittenItem(request)
-        var current = replaying.sender.send(reading)
-        var followed = 0
-        while (followed < MAX_FOLLOWED_MOVES) {
-            val moved = (current as? ApiResponse.Failure)?.itemMoved() ?: break
-            reading = reading.copy(space = moved.to.space)
-            current = replaying.sender.send(reading)
-            followed += 1
-        }
+        val (reading, current) = ReadBack.read(replaying.sender, request)
         val outcome = replayOutcome(reading, current, retried = true)
         // A read without an answer does not make the process offline when the change just answered: flipping the state
         // back and forth would start a replay at once each time the change is answered again.
         if (!answered || outcome != ReplayOutcome.Unanswered) state.answered(current)
         val item = (current as? ApiResponse.Success)?.let { parseJsonObject(it.body) }
-        // A change queued in the personal tenant whose item is in a space now is compared there, with nothing known of
-        // what the person saw: it goes out where the server holds nothing or the same.
-        val joined = request.space == null && reading.space != null
-        val comparing = if (joined) request.copy(space = reading.space) else request
-        val write = replaying.write.let { if (joined && it.before == null) it.copy(before = emptyMap()) else it }
-        val compared = write.before != null
-        val ignored = if (request.space != null && reading.space == null) SPACE_ONLY_KEYS else emptySet()
-        val comparison = item?.takeIf { compared }?.let {
+        val back = ReadBack(request, reading, replaying.write, item)
+        val comparison = item?.takeIf { back.compared }?.let {
             val day = store.spaceDay(replaying.account, reading.space, clock.now())
-            ValueComparison(comparing, write, replaying.ids, it, day)
+            ValueComparison(back.comparing, back.write, replaying.ids, it, day)
         }
-        val replaced = comparison?.replaced().orEmpty() - ignored
-        val resent = if (compared) {
-            comparison?.conditional()?.copy(space = request.space)
-        } else {
-            item?.let(request::onVersionOf)
-        }
+        val replaced = back.replaced(comparison)
+        val resent = back.resent(comparison)
         return when {
             outcome is ReplayOutcome.Stays -> keepOrStop(replaying, outcome, current)
             item != null && replaced.isNotEmpty() -> {
-                val values = store.refusedValues(replaying.account, comparing, item, replaced)
+                val values = store.refusedValues(replaying.account, back.comparing, item, replaced)
                 val refusal = ApiResponse.Failure(FailureKind.REJECTED, CONFLICT_STATUS)
                 drop(replaying, FailureKind.REJECTED, refusal) {
                     // Sent again, it is compared with what the person is shown here.
-                    val seen = if (joined) it.write?.copy(before = write.before) else it.write
+                    val seen = if (back.joined) it.write?.copy(before = back.write.before) else it.write
                     it.copy(write = seen, replaced = replaced, values = values)
                 }
             }
             resent != null -> settle(replaying, resent, replaying.sender.send(resent), retried = true)
-            compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
+            back.compared && outcome is ReplayOutcome.Refused -> drop(replaying, outcome.kind, current)
             else -> drop(replaying, FailureKind.REJECTED, null)
         }
     }
@@ -748,4 +732,54 @@ private fun ApiRequest.withIdempotencyKey(route: QueuedRoute, key: String): ApiR
     val keyed = extraHeaders.any { (name, _) -> name.equals(IDEMPOTENCY_KEY_HEADER, ignoreCase = true) }
     if (!(route == QueuedRoute.CREATE_ITEM || route.keyed) || keyed) return this
     return copy(extraHeaders = extraHeaders + (IDEMPOTENCY_KEY_HEADER to key))
+}
+
+/**
+ * Reads the item [request] writes, in the tenant it is in now: the read and its answer, after at most
+ * [MAX_FOLLOWED_MOVES] moves.
+ */
+/**
+ * How [request], the write [queued], goes out against the [item] that [reading] answered. A change queued in the
+ * personal tenant whose item is in a space now is compared there, with nothing known of what the person saw: it goes
+ * out where the server holds nothing or the same.
+ */
+private class ReadBack(
+    private val request: ApiRequest,
+    private val reading: ApiRequest,
+    queued: QueuedWrite,
+    private val item: JsonObject?,
+) {
+    val joined = request.space == null && reading.space != null
+    val comparing = if (joined) request.copy(space = reading.space) else request
+    val write = if (joined && queued.before == null) queued.copy(before = emptyMap()) else queued
+    val compared = write.before != null
+
+    /** The server's values that [comparison] keeps the write from replacing. */
+    fun replaced(comparison: ValueComparison?): Map<String, JsonElement> {
+        val left = request.space != null && reading.space == null
+        return comparison?.replaced().orEmpty() - (if (left) SPACE_ONLY_KEYS else emptySet())
+    }
+
+    /** The write to send, to the address it was made with; `null` when there is nothing to send it against. */
+    fun resent(comparison: ValueComparison?): ApiRequest? = if (compared) {
+        comparison?.conditional()?.copy(space = request.space)
+    } else {
+        item?.let(request::onVersionOf)
+    }
+
+    companion object {
+        /** The item [request] writes, read in the space it is in by the moves the server answers. */
+        suspend fun read(sender: QueueSender, request: ApiRequest): Pair<ApiRequest, ApiResponse> {
+            var reading = readingWrittenItem(request)
+            var current = sender.send(reading)
+            var followed = 0
+            while (followed < MAX_FOLLOWED_MOVES) {
+                val moved = (current as? ApiResponse.Failure)?.itemMoved() ?: break
+                reading = reading.copy(space = moved.to.space)
+                current = sender.send(reading)
+                followed += 1
+            }
+            return reading to current
+        }
+    }
 }

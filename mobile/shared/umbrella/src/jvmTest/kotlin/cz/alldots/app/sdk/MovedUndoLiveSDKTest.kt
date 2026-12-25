@@ -65,6 +65,7 @@ private class Row(val database: String, var name: String, var project: String? =
  * A server whose every item is in one tenant at a time, personal or the space, and each tenant has database ids of its
  * own. A read of an item in the other tenant is answered `410`, a write follows the item and says so in the header.
  */
+@Suppress("CyclomaticComplexMethod") // A fake server: one branch per route.
 private class MovingServer(@Volatile var sharedIn: String?) {
     val rows = ConcurrentHashMap(
         mapOf(
@@ -242,8 +243,9 @@ class MovedUndoLiveSDKTest {
         )
         val status = sdk.sync.statusViewModel().also { closers += { it.closeAndJoin() } }
         val content = from?.let(sdk::space)
-        val list = (content?.tasksViewModel({ "2026-12-10" }, TasksStart())
-            ?: sdk.tasksViewModel({ "2026-12-10" }, TasksStart())).also { closers += { it.closeAndJoin() } }
+        val shown = content?.tasksViewModel({ "2026-12-10" }, TasksStart())
+        val list = shown ?: sdk.tasksViewModel({ "2026-12-10" }, TasksStart())
+        closers += { list.closeAndJoin() }
         val editor = (content?.noteEditor ?: sdk.noteEditor)
             .noteEditorViewModel(NoteEditorSource.Page(PAGE, false)).also { closers += { it.closeAndJoin() } }
         withTimeout(WAIT_MILLIS) { list.state.first { it.phase == TasksPhase.CONTENT } }
@@ -263,14 +265,14 @@ class MovedUndoLiveSDKTest {
             }
         }
         step(1) { list.onAction(TasksAction.Rename(EDITED, "Mine")) }
-        step(2) { list.onAction(TasksAction.Add("New", "", "2026-12-10", null, null, false, false)) }
-        step(3) { list.onAction(TasksAction.DeleteTask(DELETED)) }
-        step(4) { list.onAction(TasksAction.MoveToProject(MOVED, PROJECT)) }
-        step(5) {
+        step(2) { list.onAction(TasksAction.DeleteTask(DELETED)) }
+        step(3) { list.onAction(TasksAction.MoveToProject(MOVED, PROJECT)) }
+        step(4) {
             val block = editor.state.value.blocks.first().id
             editor.onAction(NoteEditorAction.SetRuns(block, listOf(NoteEditorRun("Base more"))))
             editor.onAction(NoteEditorAction.Flush)
         }
+        step(5) { list.onAction(TasksAction.Add("New", "", "2026-12-10", null, null, false, false)) }
         val after = server.seen()
         assertEquals(listOf("Mine", true, PROJECT, false, "Base more"), after)
 
@@ -279,7 +281,10 @@ class MovedUndoLiveSDKTest {
         repeat(5) { sdk.undo.undo() }
         until({ "undone: ${server.seen()} $failed ${server.unknown}" }) { server.seen() == before }
         repeat(5) { sdk.undo.redo() }
-        until({ "redone: ${server.seen()} $failed ${server.unknown}" }) { server.seen() == after }
+        // The creation is redone last and reports its refusal once it is over, so nothing still runs at the teardown.
+        until({ "redone: ${server.seen()} $failed ${server.unknown}" }) {
+            server.seen() == after && failed.isNotEmpty()
+        }
 
         // The redo of a creation restores the row and still reports a refusal, with or without a move: its step holds
         // the id the device made, and the answer of the restore names the server's.

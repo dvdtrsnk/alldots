@@ -62,14 +62,9 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         while (true) {
             val current = accesses.load()
             current[space]?.let { return it }
-            val created = SpaceAccess { fromServer -> if (fromServer) serverRoleIn(space) else roleIn(space) }
+            val created = SpaceAccess { fromServer -> if (fromServer) serverRoleIn(space) else api.listedRole(space) }
             if (accesses.compareAndSet(current, current + (space to created))) return created
         }
-    }
-
-    private suspend fun roleIn(space: String): SpaceRole? {
-        val listed = (HttpSpacesRepository(api).spaces() as? RepositoryResult.Content)?.value ?: return null
-        return listed.firstOrNull { it.id == space }?.role
     }
 
     private suspend fun serverRoleIn(space: String): SpaceRole? = if (refresh() == null) null else roles[space]
@@ -156,7 +151,7 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
 
     /** Ends the space [space], which the list does not name any more, by what became of it. */
     private suspend fun end(account: String, space: String) {
-        val fate = fateOf(account, space)
+        val fate = api.fateOf(account, space)
         when (fate) {
             Fate.Undecided -> return
             Fate.Lost -> api.offline?.forgetSpaces(account, setOf(space))
@@ -168,33 +163,46 @@ internal class SpaceMembership(private val api: AuthenticatedApi) {
         mutableLost.emit(space)
         if (fate == Fate.Lost) mutableGone.emit(space)
     }
+}
 
-    /**
-     * Whether the space [space] is lost or its shared project came back to the person, as its server tells of its root
-     * project, or of an item the device shows in it. Without an answer that says either, nothing is decided.
-     */
-    private suspend fun fateOf(account: String, space: String): Fate {
-        if (api.moves.tenantOf("", space) != space) return Fate.ReturnedBefore
-        val store = api.offline?.store ?: return Fate.Lost
-        val item = store.spaces.project(account, space) ?: store.itemShownIn(account, space) ?: return Fate.Lost
-        val answer = api.whereIs(space, item) as? ApiResponse.Failure ?: return Fate.Undecided
-        val moved = answer.itemMoved()
-        return when {
-            moved != null -> Fate.Returned(moved.to.space, item)
-            answer.status == AuthenticatedApi.NOT_FOUND_STATUS -> Fate.Lost
-            else -> Fate.Undecided
-        }
+/** The member's role in [space] by the list the device keeps of the spaces. */
+private suspend fun AuthenticatedApi.listedRole(space: String): SpaceRole? {
+    val listed = (HttpSpacesRepository(this).spaces() as? RepositoryResult.Content)?.value ?: return null
+    return listed.firstOrNull { it.id == space }?.role
+}
+
+/**
+ * Whether the space [space] is lost or its shared project came back to the person, as its server tells of its root
+ * project, or of an item the device shows in it. Without an answer that says either, nothing is decided.
+ */
+private suspend fun AuthenticatedApi.fateOf(account: String, space: String): Fate {
+    val store = offline?.store
+    val item = store?.let { it.spaces.project(account, space) ?: it.itemShownIn(account, space) }
+    return when {
+        moves.tenantOf("", space) != space -> Fate.ReturnedBefore
+        item == null -> Fate.Lost
+        else -> fateBy(whereIs(space, item), item)
     }
+}
 
-    private sealed interface Fate {
-        data object Lost : Fate
-
-        data object Undecided : Fate
-
-        data object ReturnedBefore : Fate
-
-        data class Returned(val to: String?, val itemId: String) : Fate
+private fun fateBy(answer: ApiResponse, item: String): Fate {
+    val failure = answer as? ApiResponse.Failure
+    val moved = failure?.itemMoved()
+    return when {
+        moved != null -> Fate.Returned(moved.to.space, item)
+        failure?.status == AuthenticatedApi.NOT_FOUND_STATUS -> Fate.Lost
+        else -> Fate.Undecided
     }
+}
+
+private sealed interface Fate {
+    data object Lost : Fate
+
+    data object Undecided : Fate
+
+    data object ReturnedBefore : Fate
+
+    data class Returned(val to: String?, val itemId: String) : Fate
 }
 
 /** The root project of each space of [body], a list of spaces; none where it names none. */

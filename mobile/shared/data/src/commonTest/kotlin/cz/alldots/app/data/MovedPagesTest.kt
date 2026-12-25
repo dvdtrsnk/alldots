@@ -120,10 +120,80 @@ class MovedPagesTest : MovedItemsFixture() {
         reopened.reconnect()
         reopened.layer.pages.writeWaiting()
         runCurrent()
-        assertEquals(listOf("Base", "Mine"), server.row(MOVED_NOTE).page?.lines()?.filter { it.isNotBlank() }, "step $step")
+        val written = server.row(MOVED_NOTE).page?.lines()?.filter { it.isNotBlank() }
+        assertEquals(listOf("Base", "Mine"), written, "step $step")
         assertTrue(reopened.waitingPages().isEmpty(), "step $step")
         return moved.isFailure
     }
+
+    @Test fun `a text a move brings into a page while it is saved stays and is sent`() = runTest {
+        val device = MovedDevice(this)
+        val opened = device.open(MOVED_NOTE)
+        device.disconnect()
+        device.type(MOVED_NOTE, "Base\nOld\n", opened)
+        server.reachable = true
+        server.share()
+        device.layer.observed(success())
+        val shared = device.open(MOVED_NOTE, FIRST_SPACE)
+        val held = CompletableDeferred<Unit>()
+        server.held = held
+        val write = async { device.type(MOVED_NOTE, "Base\nNew\n", shared, FIRST_SPACE) }
+        runCurrent()
+
+        device.layer.itemMoved(account, MOVED_NOTE, null, FIRST_SPACE)
+        held.complete(Unit)
+        write.await()
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(setOf("Base", "Old", "New"), server.lines(MOVED_NOTE))
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
+    @Test fun `a text a move brings into a page while it is read stays`() = runTest {
+        server.share()
+        val device = MovedDevice(this)
+        val opened = device.open(MOVED_NOTE, FIRST_SPACE)
+        device.disconnect()
+        device.type(MOVED_NOTE, TYPED, opened, FIRST_SPACE)
+        server.reachable = true
+        server.end()
+        device.layer.observed(success())
+        val held = CompletableDeferred<Unit>()
+        server.heldRead = held
+        val read = async { device.read(MOVED_NOTE) }
+        runCurrent()
+
+        device.layer.itemMoved(account, MOVED_NOTE, FIRST_SPACE, null)
+        held.complete(Unit)
+
+        assertEquals(TYPED, assertIs<RepositoryResult.Content<PageDocument>>(read.await()).value.markdown)
+        assertEquals(listOf(TYPED), device.waitingPages().map { it.second })
+    }
+
+    @Test fun `a page that moves while a stale save is merged keeps the lines of both`() = runTest {
+        val device = MovedDevice(this)
+        val opened = device.open(MOVED_NOTE)
+        server.row(MOVED_NOTE).page = "Base\nTheirs\n"
+        server.row(MOVED_NOTE).pageVersion = 2
+        val held = CompletableDeferred<Unit>()
+        server.heldRead = held
+        val write = async { device.type(MOVED_NOTE, TYPED, opened) }
+        runCurrent()
+
+        server.share()
+        device.layer.itemMoved(account, MOVED_NOTE, null, FIRST_SPACE)
+        held.complete(Unit)
+        write.await()
+        device.layer.pages.writeWaiting()
+        runCurrent()
+
+        assertEquals(setOf("Base", "Theirs", "Mine"), server.lines(MOVED_NOTE))
+        assertTrue(device.waitingPages().isEmpty())
+    }
+
+    private fun MovedServer.lines(itemId: String) =
+        row(itemId).page.orEmpty().lines().filter { it.isNotBlank() }.toSet()
 
     @Test fun `a viewer's refusal of a followed text lists it`() = runTest {
         val device = MovedDevice(this)
