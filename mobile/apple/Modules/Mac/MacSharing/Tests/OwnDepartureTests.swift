@@ -7,6 +7,9 @@ import XCTest
 @MainActor
 final class OwnDepartureTests: XCTestCase {
 
+    /// The departures are one list of the process, which the tests of the sheet fill too.
+    override func setUp() async throws { MacOwnDepartures.shared.clear() }
+
     func testLeavingBeginsADepartureAndEndingTheSharingWhichKeepsTheProjectDoesNot() async {
         for (question, departs) in [(SharingQuestion.leave, true), (.end, false)] {
             let model = ScriptedProjectSharingScreenModel(state: ProjectSharingState(phase: .shared))
