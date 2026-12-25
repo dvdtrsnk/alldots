@@ -50,10 +50,10 @@ import {
   type RemoteEventRef,
 } from "./adapter.js";
 import { exceptionDaysOf, fieldsOf } from "./boundEventCopy.js";
-import { asMergeBase, dayBaseOf, fieldsOfDayBase, ownSeriesFieldsOn } from "./boundEventDay.js";
+import { asMergeBase, dayBaseOf, ownSeriesFieldsOn } from "./boundEventDay.js";
 import { forgetKeptDay, keepBoundDay, type KeptDayKey } from "./boundEventKeptDayStore.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
-import { lastFieldsOf } from "./boundEventPatch.js";
+import { comparedBaseOf, lastFieldsOf } from "./boundEventPatch.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
 import { followsSeriesCancelled } from "./boundEventMove.js";
 import { readOpenSyncRecords } from "./boundEventOpenRecords.js";
@@ -709,16 +709,6 @@ async function keepDay(
     nonce: newSyncNonce(),
   };
   await storeInMemberTenant(context, plan, (client) => keepBoundDay(client, row, { onlyIfMissing: current === null }));
-}
-
-/**
- * What the version `kept` of an exception is compared with to tell what the member changed: the base of the day when the
- * space never had the version, which waits for its merge or is not settled, else the stored version.
- */
-function comparedBaseOf(state: BoundRemoteEvent, kept: RemoteEventFields): RemoteEventFields {
-  if (awaitsMerge(state)) return baseFieldsOf(snapshotFields(state.baseSnapshot));
-  const dayBase = dayBaseOf(state);
-  return dayBase === null ? lastFieldsOf(state) : asMergeBase(fieldsOfDayBase(dayBase), kept);
 }
 
 async function updateRemote(

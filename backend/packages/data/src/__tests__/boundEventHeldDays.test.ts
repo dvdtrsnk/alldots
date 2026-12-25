@@ -830,7 +830,10 @@ describe("a held day while the copy follows", () => {
       await worlds.pass(a);
 
       expect(await worlds.exceptionStates(a)).toEqual(named);
-      expect(await worlds.exceptionVersions(a)).toMatchObject([{ fields: { timeFrom: "11:00" } }]);
+      // The space takes nothing of a trashed item: the version is left beside what the day had.
+      expect(await worlds.exceptionVersions(a)).toMatchObject([
+        { fields: { timeFrom: "09:00" }, provided: { fields: { timeFrom: "11:00" } } },
+      ]);
     },
   );
 
@@ -1107,7 +1110,13 @@ describe("what the member had on a held day whose trash was sent", () => {
     { how: "as the pass read it", way: "viewer", between: null, text: "Dentist", name: "Dentist" },
     { how: "changed again before the trash was sent", way: "viewer", between: "change", text: "Newer", name: "Weekly" },
     { how: "set back before the trash was sent", way: "viewer", between: "delete", text: "Dentist", name: "Dentist" },
-    { how: "of a marked day of a second account's copy", way: "second", between: null, text: "Dentist", name: "Dentist" },
+    {
+      how: "of a marked day of a second account's copy",
+      way: "second",
+      between: null,
+      text: "Dentist",
+      name: "Dentist",
+    },
   ] as const)("comes back when the day is restored: $how", async ({ way, between, text, name }) => {
     const calendar = way === "second" ? "second" : "work";
     const f = await following(way);

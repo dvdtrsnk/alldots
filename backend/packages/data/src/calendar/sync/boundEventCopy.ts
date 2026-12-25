@@ -158,7 +158,14 @@ export function withPairedCopy(snapshot: Record<string, unknown>, pairedCopy: Pa
  * that is not offered yet (`unofferedSnapshot`).
  */
 export function withoutPairedCopy(marked: Record<string, unknown>): Record<string, unknown> {
-  const { pairedCopy: _record, dayBase: _named, sentRestore: _restored, unoffered: _new, ...snapshot } = marked;
+  const {
+    pairedCopy: _record,
+    dayBase: _named,
+    sentRestore: _restored,
+    unoffered: _new,
+    itemWhenLeft: _left,
+    ...snapshot
+  } = marked;
   return snapshot;
 }
 
@@ -311,7 +318,8 @@ export function ownSeriesDay({ boundOperations }: PassChanges, series: BoundRemo
  * day no pass has settled keeps its base and is still held back, or not offered yet, when it was.
  */
 export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, event: RemoteEvent): BoundRemoteEvent {
-  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack, unoffered } = row.baseSnapshot;
+  const { fields, detailsHidden, awaitsMerge, pairedCopy, dayBase, heldBack, unoffered, itemWhenLeft } =
+    row.baseSnapshot;
   return {
     ...row,
     remoteId: event.remoteId,
@@ -327,6 +335,7 @@ export function takenOver({ goneSince: _former, ...row }: BoundRemoteEvent, even
       ...(dayBase === undefined ? {} : { dayBase }),
       ...(heldBack === true ? { heldBack } : {}),
       ...(unoffered === true ? { unoffered } : {}),
+      ...(itemWhenLeft === undefined ? {} : { itemWhenLeft }),
     },
   };
 }

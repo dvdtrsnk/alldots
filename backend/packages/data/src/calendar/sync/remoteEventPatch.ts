@@ -212,6 +212,32 @@ export function mergeBaseSnapshot(event: RemoteEvent, mergeBase: RemoteEventFiel
   return { ...snapshotOf({ ...event, fields }), awaitsMerge: true, provided };
 }
 
+/** A version that is left because the space cannot take it now (`leftVersionState`). */
+export interface LeftVersion {
+  /** What the version is compared with to tell what the member changed. */
+  base: RemoteEventFields;
+  /**
+   * The item as it was when a version of this copy was first left, for one that no push merges: a field the item has
+   * another value of by the time the space takes it was chosen later. `null` when the push of the source merges it.
+   */
+  itemWhenLeft: RemoteEventFields | null;
+}
+
+/**
+ * The state of a version that is left: its merge base in place of the version, which is beside it (`providedVersion`),
+ * without an ETag, so that a push reads the event and merges. A newer version replaces the one beside it.
+ */
+export function leftVersionState(event: RemoteEvent, { base, itemWhenLeft }: LeftVersion) {
+  const snapshot = mergeBaseSnapshot(event, base);
+  return { etag: null, baseSnapshot: itemWhenLeft === null ? snapshot : { ...snapshot, itemWhenLeft } };
+}
+
+/** `LeftVersion.itemWhenLeft` of a state that every pass offers to the space again; `null` for any other. */
+export function itemWhenLeftOf({ baseSnapshot }: { baseSnapshot: Record<string, unknown> }): RemoteEventFields | null {
+  const { success, data } = remoteEventFieldsSchema.safeParse(baseSnapshot.itemWhenLeft);
+  return success ? data : null;
+}
+
 const providedSchema = z.object({
   fields: remoteEventFieldsSchema,
   etag: z.string().nullable(),

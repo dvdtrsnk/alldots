@@ -137,7 +137,7 @@ export async function recordChange(
   { state, open, ...options }: BoundChangeOptions & { state: BoundRemoteEvent | undefined; open: SyncRecord | null },
 ): Promise<void> {
   if (outcome.kind !== "applied" || outcome.spaceEventId === null || !mayWrite || state === undefined) return;
-  if (outcome.heldBack === true || outcome.mergeBase !== undefined) return;
+  if (outcome.heldBack === true || outcome.mergeBase !== undefined || outcome.left !== undefined) return;
   const { binding, row } = change.live;
   const isJoined = change.kind === "create" || row.spaceTenantId === binding.spaceId;
   if (!isJoined || (outcome.follows !== undefined && outcome.follows !== "brought")) return;
@@ -151,6 +151,9 @@ export async function recordChange(
     fingerprint: isGone ? {} : fingerprintOf(state, change.event, scope, broughtSince(change, outcome, options, open)),
     isGone,
     wasSource: isSource,
-    isNoticeDue: (options.takesWaiting === true && outcome.reset !== "earlier") || open?.isNoticeDue === true,
+    isNoticeDue:
+      (options.takesWaiting === true && outcome.reset !== "earlier") ||
+      outcome.keptInSpace === true ||
+      open?.isNoticeDue === true,
   });
 }

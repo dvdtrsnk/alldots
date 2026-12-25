@@ -112,6 +112,7 @@ import {
   snapshotFields,
   heldBackSnapshot,
   isHeldBack,
+  leftVersionState,
   snapshotOf,
   withSeriesDetails,
   withStoredDetails,
@@ -888,7 +889,8 @@ export async function applyBoundOperation(
     const untold = await tellLeftCancellations(pool, input, passId, pass, rows);
     if (untold !== null) return untold;
   }
-  if (outcome.kind === "applied" && change.kind === "update" && isNewSeriesVersion(row, change.event)) {
+  const isNewSeries = change.kind === "update" && isNewSeriesVersion(row, change.event);
+  if (outcome.kind === "applied" && outcome.left === undefined && isNewSeries) {
     if (outcome.follows === undefined) {
       const before = baseFieldsOf(snapshotFields(row.baseSnapshot));
       pass.appliedSeries.push({ calendarItemId: target.calendarItemId, before, event: change.event });
@@ -935,6 +937,13 @@ export async function applyBoundOperation(
       return null;
     }
     await tellResumed(client, input, change, resumedNotice(outcome));
+    const { left } = outcome;
+    if (outcome.keptInSpace === true && outcome.spaceEventId !== null) {
+      const { accountItemId, ids } = input;
+      const calendar = { ids, calendarItemId, accountItemId, spaceId: binding.spaceId };
+      const version = overwrittenVersionOf(event);
+      await notifyOverwritten(client, calendar, outcome.spaceEventId, event.fields.name, version);
+    }
     const isHeld = outcome.heldBack === true;
     const isBrought = follows === "brought";
     const insert = async (state: BoundRemoteEvent): Promise<void> => {
@@ -945,9 +954,19 @@ export async function applyBoundOperation(
       const known = resumed.live.row;
       const version = { isBrought, isSameVersion: sameSnapshot, current: ownDay, series: ownSeries };
       const baseSnapshot = follows === undefined ? snapshotOf(event) : followingSnapshot(known, event, version);
-      const stored = { ...answer, ...(mergeBase === undefined ? { baseSnapshot } : leftToMerge(event, mergeBase)) };
+      const stored = {
+        ...answer,
+        ...(left !== undefined
+          ? leftVersionState(event, left)
+          : mergeBase === undefined
+            ? { baseSnapshot }
+            : leftToMerge(event, mergeBase)),
+      };
       const { spaceTenantId, spaceEventId } = known;
       const former = stateOf(change);
+      // A version that is offered again and left again changes nothing.
+      const isAsStored = left !== undefined && known.etag === null && known.href === event.href;
+      if (isAsStored && isDeepStrictEqual(known.baseSnapshot, stored.baseSnapshot)) return null;
       if (former?.spaceTenantId !== spaceTenantId || former.spaceEventId !== spaceEventId) {
         await insert({ ...stored, spaceTenantId, spaceEventId, nonce: newSyncNonce() });
       } else if ((await updateBoundEventRemoteState(client, stored, { keepsNonce: sameSnapshot })) === 0) {
@@ -986,12 +1005,14 @@ export async function applyBoundOperation(
         : await followingExceptionSnapshot(client, resumed.live, event, isBrought);
     const base = unsettledBaseOf(resumed, outcome, { ownDay, isNamed });
     const marked = base === null ? snapshot : withDayBase(snapshot, base);
+    const unapplied = left === undefined ? null : leftVersionState(event, left);
     const isMarkedHeld = isHeld || (isUnapplied && outcome.isSecondCopy !== true);
     await insert({
       ...answer,
-      ...(mergeBase === undefined
-        ? { baseSnapshot: isMarkedHeld ? heldBackSnapshot(marked) : marked }
-        : leftToMerge(event, mergeBase)),
+      ...(unapplied ??
+        (mergeBase === undefined
+          ? { baseSnapshot: isMarkedHeld ? heldBackSnapshot(marked) : marked }
+          : leftToMerge(event, mergeBase))),
       ...(isNamed && outcome.spaceEventId !== null
         ? { spaceTenantId: binding.spaceId, spaceEventId: outcome.spaceEventId }
         : { spaceTenantId: ownTenantId(), spaceEventId: binding.masterEventId }),

@@ -69,6 +69,7 @@ import {
   ownSeriesFieldsOn,
   takenFields,
   withGiven,
+  withoutChosenSince,
   type ChosenFields,
   type DayBase,
   type DayComparison,
@@ -92,13 +93,16 @@ import {
   inSeriesZone,
   isHeldBack,
   isUnoffered,
-  providedVersion,
+  itemWhenLeftOf,
+  localEventFields,
+  type LeftVersion,
   REMOTE_EVENT_FIELD_KEYS,
   snapshotFields,
 } from "./remoteEventPatch.js";
 import {
   besideOf,
   CLEARED_BY_EXCEPTION_KEYS,
+  comparedBaseOf,
   contentOfNewItem,
   dropHeld,
   dropUnshared,
@@ -318,6 +322,10 @@ export type BoundSpaceOutcome =
       heldBack?: true;
       resumePush?: true;
       mergeBase?: RemoteEventFields;
+      /** The space cannot take the version now: the state keeps it beside its merge base. */
+      left?: LeftVersion;
+      /** A version that was left changes a value the space chose since, which stays. */
+      keptInSpace?: true;
       reset?: "done" | "earlier";
       lost?: PushedSpaceEvent[];
       overwritten?: OverwrittenChange[];
@@ -518,7 +526,13 @@ async function takeException(
   const followsSeries = hasOnlySeriesContent(item.properties, series, privateDetails);
   const pending = mayWrite ? await pendingPushTo(client, source, item.id) : null;
   if (!isSource) {
-    if (pending !== null) await enqueueCalendarBoundEventPush(client, item.id);
+    if (pending !== null) {
+      await enqueueCalendarBoundEventPush(client, item.id);
+      const chosen = held === null ? NOTHING_CHOSEN : await listPersonFields(client, item.id);
+      const day = { item: item.properties, series, privateDetails, chosen };
+      const itemWhenLeft = localEventFields(item.properties, await getSystemTimezone(client), true);
+      return { ...applied, left: { base: mergeBaseOfDay(event, base, held, day), itemWhenLeft } };
+    }
     if (followsSeries && !(mayWrite && isSecondCopy)) return HELD_BACK;
     return { ...applied, namedBeside: besideOf({ item: item.properties, series, privateDetails }) };
   }
@@ -597,6 +611,22 @@ async function createException(
         privateDetails: binding.privateDetails,
       });
       return { ...applied, resumePush: true, mergeBase: mergeBaseOfDay(event, base, held, day) };
+    }
+    // A copy that is not the source keeps its change of a trashed day until the day is back.
+    const isNews = held === null || isNewVersion(event, held);
+    if (!writer.isSource && !writer.isSecondCopy && writer.mayWrite && isNews) {
+      const named = { day: dayOfStart(recurrenceId), byStart: true };
+      const [goneId] = await trashedOccurrenceIds(client, eventsDatabaseId, master.id, named);
+      const gone = goneId === undefined ? null : await lockItemById(client, eventsDatabaseId, goneId);
+      if (gone !== null && gone.deletedAt !== null) {
+        const day = await dayWithChoices(client, eventsDatabaseId, gone.id, {
+          series: master,
+          privateDetails: binding.privateDetails,
+        });
+        const itemWhenLeft = localEventFields(gone.properties, await getSystemTimezone(client), true);
+        const left = { base: mergeBaseOfDay(event, base, held, day), itemWhenLeft };
+        return { kind: "applied", spaceEventId: gone.id, left };
+      }
     }
   }
   if (!writer.mayWrite) return HELD_BACK;
@@ -897,29 +927,29 @@ async function applyChange(
     return isSource || outcome.kind !== "applied" ? outcome : { follows: "stored", isSecondCopy, ...outcome };
   }
   const item = mayWrite ? await lockLiveItem(client, events, row.spaceEventId) : null;
+  const isException = seriesRemoteIdOf(row) !== null;
   if (item === null) {
     // A push writes nothing into a trashed item: what was made of it since, as its trash, has a push of its own.
     const { mergeOfRevision } = options;
     if (isPush && (await leavesToPush(client, source, row.spaceEventId, { isSource, mergeOfRevision }))) {
       return { kind: "pendingPush" };
     }
-    // The push of the trash, or of a restore before it, still needs what the state is to be merged with. After a move
-    // the trash waits for the former source's push.
-    if (
-      isSource &&
-      providedVersion(row) !== null &&
-      (await getPendingBoundEventPush(client, row.spaceEventId)) !== null
-    ) {
-      return { kind: "pendingPush" };
+    // The space takes nothing of a trashed item: its version is left until the item is back.
+    const isOfSeries = isException && row.spaceEventId === binding.masterEventId;
+    const trashed = mayWrite && !isPush && !isOfSeries ? await getItemById(client, events.id, row.spaceEventId) : null;
+    if (trashed !== null && trashed.deletedAt !== null) {
+      return { ...applied, left: await leftOf(client, change, trashed, isSource) };
     }
-    const isException = !isSource && seriesRemoteIdOf(row) !== null;
-    return isException &&
+    return !isSource &&
+      isException &&
       (await isDayWithoutItem(client, events.id, live, { source, isPairedSeries: change.isPairedSeries }))
       ? { ...HELD_BACK, follows: "stored" }
       : applied;
   }
   if (await leavesToPush(client, source, item.id, { isSource, mergeOfRevision: options.mergeOfRevision })) {
-    return isSource || options.mergeOfRevision !== undefined ? { kind: "pendingPush" } : applied;
+    return isSource || isPush
+      ? { kind: "pendingPush" }
+      : { ...applied, left: await leftOf(client, change, item, false) };
   }
   // A push stores its version before it settles, so with none pending here every version a settled one stored is seen.
   if (isSource && options.isStoredAnew !== undefined && (await options.isStoredAnew())) return { kind: "storedAnew" };
@@ -930,13 +960,23 @@ async function applyChange(
     await enqueueCalendarBoundEventPush(client, item.id);
     return { kind: "pendingPush" };
   }
-  const isException = seriesRemoteIdOf(row) !== null;
   // The push of a restore, or of a change that met the member's new exception, brings a cancelled day back merged.
   const isMerged = options.mergeOfRevision !== undefined && item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true;
+  const itemWhenLeft = isPush ? null : itemWhenLeftOf(row);
+  const now =
+    itemWhenLeft === null ? null : localEventFields(item.properties, await getSystemTimezone(client), isException);
+  const free =
+    itemWhenLeft === null || now === null
+      ? null
+      : withoutChosenSince(change.event.fields, {
+          base: baseFieldsOf(snapshotFields(row.baseSnapshot)),
+          itemWhenLeft,
+          now,
+        });
   const patch =
-    isSource && isException && options.mergeOfRevision === undefined
+    isSource && isException && !isPush && free === null
       ? await settledPatch(client, events.id, change, item.properties)
-      : spacePatch(live, change.event, item.properties);
+      : spacePatch(live, free === null ? change.event : { ...change.event, fields: free.fields }, item.properties);
   if (isException && isMerged) patch[EVENT_CANCELLED_PROPERTY_KEY] = null;
   await writeBoundItem(client, events.id, item.id, patch, binding.userId);
   if (!isException && changesDays(change.event.fields, snapshotFields(row.baseSnapshot))) {
@@ -944,7 +984,22 @@ async function applyChange(
     const keptDays = isSource ? options.exceptionDays : undefined;
     await cancelGoneDays(client, events.id, live.binding, { source, keptDays });
   }
-  return isSource ? applied : { ...applied, follows: "brought" };
+  const written: BoundSpaceOutcome = isSource ? applied : { ...applied, follows: "brought" };
+  return free?.isKept === true ? { ...written, keptInSpace: true } : written;
+}
+
+/** What is left of the change of `item`, live or trashed, which the space cannot take now. */
+async function leftOf(
+  client: PoolClient,
+  { live: { row }, event }: Exclude<BoundChange, { kind: "cancel" }>,
+  item: ItemRow,
+  isSource: boolean,
+): Promise<LeftVersion> {
+  const base = comparedBaseOf(row, event.fields);
+  const known = itemWhenLeftOf(row);
+  if (known !== null || isSource) return { base, itemWhenLeft: known };
+  const isException = seriesRemoteIdOf(row) !== null;
+  return { base, itemWhenLeft: localEventFields(item.properties, await getSystemTimezone(client), isException) };
 }
 
 /**

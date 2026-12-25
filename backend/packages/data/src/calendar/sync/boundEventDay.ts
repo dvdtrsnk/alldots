@@ -328,6 +328,39 @@ function pickKeys(from: RemoteEventFields, fields: readonly DayField[]): Partial
   return Object.fromEntries(fields.flatMap(keysOf).map((key) => [key, from[key]]));
 }
 
+/** The fields a left version is compared in one by one, the times and the zone as one. */
+const CHOSEN_GROUPS: readonly (readonly (keyof RemoteEventFields)[])[] = [
+  ["name"],
+  ["place"],
+  ["recurrenceRule"],
+  [...SCHEDULE_GROUP_KEYS, "timeZone"],
+  ["description"],
+  ["url"],
+];
+
+/**
+ * The version `fields` that was left, without what the space chose for the item since: a field the item holds `now`
+ * another value of than `itemWhenLeft` keeps the value of `base`, so that nothing of it is written. `isKept`: one of
+ * those has another value than the member's, whose change of it is lost.
+ */
+export function withoutChosenSince(
+  fields: RemoteEventFields,
+  { base, itemWhenLeft, now }: { base: RemoteEventFields; itemWhenLeft: RemoteEventFields; now: RemoteEventFields },
+): { fields: RemoteEventFields; isKept: boolean } {
+  const taken = { ...fields };
+  let isKept = false;
+  for (const group of CHOSEN_GROUPS) {
+    const differs = (one: RemoteEventFields, other: RemoteEventFields): boolean =>
+      group.includes("date")
+        ? !isSameSchedule(one, other)
+        : group.some((key) => textOf(one[key]) !== textOf(other[key]));
+    if (!differs(base, fields) || !differs(itemWhenLeft, now)) continue;
+    Object.assign(taken, Object.fromEntries(group.map((key) => [key, base[key]])));
+    if (differs(fields, now)) isKept = true;
+  }
+  return { fields: taken, isKept };
+}
+
 /**
  * The fields a push merges the exception `event` with a waiting change of the item against: the base where the member
  * changed them, else the exception's own. A value a person wrote last that is the base's own is a change too, so its
