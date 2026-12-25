@@ -137,7 +137,7 @@ it("names the same for a change that a pass lost with the event the provider del
   const eventId = await worlds.attachRemote(world, member, meeting("deleted", "Meeting"));
   await worlds.edit(world, member, eventId, { name: "Renamed in the space" });
   member.fake.deleteEvent("work", "deleted");
-  await worlds.pass(member);
+  await worlds.passUntilDecided(member);
 
   expect(await pushedData(eventId)).toEqual({
     event_id: eventId,
@@ -194,7 +194,7 @@ it("tells every change a cancelled series lost, and no day whose change was none
   for (const day of [FIRST, SECOND, THIRD]) member.fake.deleteEvent("work", `cancelled-${day}`);
   member.fake.deleteEvent("work", "cancelled");
 
-  await worlds.pass(member);
+  await worlds.passUntilDecided(member);
 
   const told = (await toldEvents()).filter((id) => !before.includes(id));
   expect(told).toEqual(changed);

@@ -4,12 +4,15 @@ import type { Pool, PoolClient } from "pg";
 import { isDeepStrictEqual } from "node:util";
 import { getItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { withTransaction } from "../../db/pool.js";
+import { inPersonalTenantScopeOf } from "../../tenancy/userTenants.js";
 import { endSpaceEventBindingsById, lockActiveEventBindings } from "../calendarBindingStore.js";
 import { logger } from "../logger.js";
 import type { CalendarSyncAdapter, CalendarSyncAdapterRegistry, CalendarSyncWindow, RemoteEvent } from "./adapter.js";
 import type { OverwritingCalendar, PushedSpaceEvent } from "./boundEventOverwritten.js";
 import {
   recordBoundEventPushOutcome,
+  recordBoundEventPushWait,
+  REMOTE_GONE_PUSH_CODE,
   restartBoundSeriesDayAttempts,
   type BoundEventPushOutcome,
 } from "./boundEventPushStore.js";
@@ -27,6 +30,7 @@ import {
 import type { CalendarEventPushResult } from "./eventPushJob.js";
 import type { Endpoint } from "./eventPushEndpoint.js";
 import { isRestoredDayCode } from "./eventPushStore.js";
+import { holdDeletion } from "./heldDeletions.js";
 import { hasUnseenDetails, snapshotOf, withSentRestore } from "./remoteEventPatch.js";
 
 /** How long storing a result waits for the account's guard (a running sync pass) before the attempt is retried. */
@@ -133,6 +137,34 @@ export function isStoredVersion(remote: RemoteEvent, state: BoundRemoteEvent): b
   return remote.etag === null
     ? isDeepStrictEqual(snapshotOf(remote), withoutPairedCopy(state.baseSnapshot))
     : remote.etag === state.etag;
+}
+
+/** The change waits until a pass decided the held deletion of the source's copy, with no attempt counted. */
+export async function waitForDeletion(context: PushContext): Promise<CalendarEventPushResult> {
+  const { pool, eventItemId, revision } = context;
+  const waits = await withTransaction(pool, (client) =>
+    recordBoundEventPushWait(client, eventItemId, revision, REMOTE_GONE_PUSH_CODE),
+  );
+  return waits ? { kind: "waiting", code: REMOTE_GONE_PUSH_CODE } : { kind: "superseded" };
+}
+
+/**
+ * The push found the source's copy of the Event deleted, `copy` being its series or single event: holds the deletion and
+ * waits for the pass that decides it. The wait is recorded first: a run that stops before the mark leaves the push to the
+ * account's next pass, after which it finds the copy deleted again.
+ */
+export async function holdFoundDeletion(
+  context: PushContext,
+  plan: { endpoint: Endpoint; ids: CalendarSyncIds },
+  copy: BoundRemoteEvent,
+): Promise<CalendarEventPushResult> {
+  const result = await waitForDeletion(context);
+  if (result.kind === "superseded") return result;
+  const isHeld = await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
+    storeInMemberTenant(context, plan, (client) => holdDeletion(client, copy)),
+  );
+  // Another event took the place of the deleted one meanwhile, or the binding ended.
+  return isHeld ? result : retryPush(context);
 }
 
 /** The change waits on and is queued again, for what the member's tenant and the space hold by now. */

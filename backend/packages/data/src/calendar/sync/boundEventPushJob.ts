@@ -52,7 +52,7 @@ import {
 import { baseOfNamedDay, fieldsOf, unsettledDaysOf } from "./boundEventCopy.js";
 import { CALENDAR_SYNC_ADAPTERS } from "./adapters/index.js";
 import { applyBoundChangeInSpace, seriesRemoteIdOf, type BoundSpaceOutcome } from "./boundEventSync.js";
-import { applyBoundChangeWithMove, followsSeriesCancelled, mergeBaseOf } from "./boundEventMove.js";
+import { followsSeriesCancelled, mergeBaseOf } from "./boundEventMove.js";
 import {
   boundDayOf,
   boundEventFields,
@@ -60,13 +60,12 @@ import {
   notifyOverwritten,
   overwrittenVersionOf,
   tellCancelledChange,
-  settleDeletedChanges,
 } from "./boundEventOverwritten.js";
 import { markSentDay, planDayPush, pushDay, type DayPlan } from "./boundEventDayPush.js";
-import { deleteReplacedCopy } from "./boundEventPass.js";
 import {
   adapterFor,
   calendarOf,
+  holdFoundDeletion,
   isStoredVersion,
   retryPush,
   sentSnapshot,
@@ -75,6 +74,7 @@ import {
   sourceBindingOf,
   storeInMemberTenant,
   storeVersion,
+  waitForDeletion,
   type BoundPushTarget,
   type ClaimedPush,
   type PushContext,
@@ -86,10 +86,9 @@ import {
   recordBoundEventPushAttemptFailure,
   recordBoundEventPushWait,
   releaseBoundEventPush,
-  REMOTE_GONE_PUSH_CODE,
   restoresDay,
 } from "./boundEventPushStore.js";
-import { enqueueCalendarAccountSync, enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
+import { enqueueCalendarBoundEventPush } from "./calendarAccountSyncEnqueue.js";
 import { failureRecordOf, recordCalendarAccountFailure } from "./calendarAccountSyncJob.js";
 import { syncWindow } from "./calendarSyncPass.js";
 import {
@@ -99,7 +98,6 @@ import {
   getBoundEventRemoteStateOfSpaceEvent,
   keepBoundSeriesDay,
   listBoundEventRemoteStates,
-  markBoundEventGone,
   resolveCalendarSyncIds,
   type BoundRemoteEvent,
   type CalendarSyncIds,
@@ -145,6 +143,8 @@ export interface CalendarBoundEventPushOptions {
 type Plan =
   | { kind: "failed"; code: string }
   | { kind: "nothing" }
+  /** The deletion of the source's copy is held. */
+  | { kind: "held" }
   | DayPlan
   | { kind: "delete"; endpoint: Endpoint; state: BoundRemoteEvent; ids: CalendarSyncIds }
   | {
@@ -160,6 +160,7 @@ type Executable = Extract<Plan, { kind: "delete" | "update" }>;
 /** What the member's tenant did; `merge` and `remoteGone` wait for the space Event to take the provider's answer. */
 type MemberResult =
   | { kind: "nothing" }
+  | { kind: "held" }
   | DayPlan
   | { kind: "failed"; code: string }
   /** `recurrenceId`: the original start of the exception the provider holds, `null` for any other event. */
@@ -167,17 +168,12 @@ type MemberResult =
   | { kind: "deleted" }
   | { kind: "conflict" }
   | { kind: "merge"; plan: Extract<Executable, { kind: "update" }>; remote: RemoteEvent; merge: EventMerge }
-  /** `deleted` is the remote event whose deletion the space takes: the plan's, or its series when that is gone too. */
-  | {
-      kind: "remoteGone";
-      plan: Extract<Executable, { kind: "update" }>;
-      deleted: BoundRemoteEvent;
-      isReset: boolean;
-    }
+  /** The exception is gone and its series is not; the space takes its deletion. */
+  | { kind: "remoteGone"; plan: Extract<Executable, { kind: "update" }>; isReset: boolean }
   /** The remote event is gone and the binding has another one with its UID by now, or the state of it is gone too. */
   | { kind: "replaced" }
-  /** The remote event is gone, which no sync has seen yet: it may have been replaced or moved. */
-  | { kind: "awaitsSync"; plan: Extract<Executable, { kind: "update" }> };
+  /** The series or single event `copy` is gone, which the sync has to decide on. */
+  | { kind: "copyGone"; plan: Extract<Executable, { kind: "update" }>; copy: BoundRemoteEvent };
 
 function isSeriesItem(item: ItemRow): boolean {
   return item.properties[EVENT_SERIES_ID_PROPERTY_KEY] === undefined;
@@ -415,6 +411,8 @@ async function executeInMemberTenant(
   switch (first.kind) {
     case "nothing":
       return settle(context, "sent", null, { kind: "nothing" });
+    case "held":
+      return waitForDeletion(context);
     case "failed":
       return settle(context, "failed", first.code, first);
     case "conflict":
@@ -429,8 +427,8 @@ async function executeInMemberTenant(
       return takeRemoteDeletion(context, first);
     case "replaced":
       return retryPush(context);
-    case "awaitsSync":
-      return waitForSync(context, first.plan);
+    case "copyGone":
+      return holdFoundDeletion(context, first.plan, first.copy);
     case "merge":
       return takeRemoteVersion(context, first);
     default:
@@ -505,6 +503,13 @@ async function planPush(client: PoolClient, context: PushContext): Promise<Plan>
   const { target, spaceId, eventItemId } = context;
   const ids = await resolveCalendarSyncIds(client);
   if (ids === null) return { kind: "nothing" };
+  // The trash of the whole Event is sent also then: it deletes what may still be there, and ends the bindings.
+  const isWholeTrash = target.item.id === target.masterId && target.item.deletedAt !== null;
+  if (!isWholeTrash && !isCancelledPushCode(context.lastErrorCode)) {
+    const { masterId, calendarItemId } = target;
+    const copy = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, masterId, calendarItemId);
+    if (copy?.goneSince !== undefined) return { kind: "held" };
+  }
   const state = await getBoundEventRemoteStateOfSpaceEvent(client, spaceId, eventItemId, target.calendarItemId);
   if (state === null)
     return target.item.id === target.masterId ? { kind: "nothing" } : planDayPush(client, context, ids);
@@ -665,12 +670,7 @@ async function updateRemote(
     const remote = await readRemoteVersion(context, plan, adapter);
     if (remote === null) return remoteGoneOf(context, plan, adapter);
     if (!isStoredVersion(remote, state)) return mergeOf(plan, remote);
-    if (nothingToSend) {
-      // One that a push found deleted is back: storing it ends the mark.
-      if (state.gone !== undefined)
-        await storeInMemberTenant(context, plan, (client) => storeVersion(client, state, state));
-      return { kind: "sent", recurrenceId: base.recurrenceId };
-    }
+    if (nothingToSend) return { kind: "sent", recurrenceId: base.recurrenceId };
     if (remote.detailsHidden === true) refuseHiddenWrite();
   }
   let ref;
@@ -707,9 +707,9 @@ function readRemoteVersion(
 
 /**
  * What the deletion of the remote event means. The push decides it for an exception of a series the provider still has:
- * the occurrence comes back as its series has it, or its day is cancelled. Any other deletion may be a move: it is taken
- * only when a sync pass read the calendar after a push met it and left the binding with this remote event. That of an
- * exception whose series is gone too is taken as the series'. When a pass gave the binding the event that replaced it,
+ * the occurrence comes back as its series has it, or its day is cancelled. Any other deletion may be a move, so the pass
+ * decides it: that of a series or single event, also when an exception is found gone with its series. When a pass gave
+ * the binding the event that replaced it,
  * or deleted its state, the push starts over with what is there by now. So does the restore of a day whose cancellation
  * was sent by a push that ended before it deleted the state: without the state it is sent as a new exception. The same
  * holds for the restore of a day that was cancelled in the space when the exception went back to its series.
@@ -743,10 +743,8 @@ async function remoteGoneOf(
     );
     return { kind: "replaced" };
   }
-  if (fate !== "seriesGone") return { kind: "remoteGone", plan, deleted: plan.state, isReset: fate === "reset" };
-  if (current === null) return { kind: "replaced" };
-  if (current.gone !== "confirmed") return { kind: "awaitsSync", plan };
-  return { kind: "remoteGone", plan, deleted: series ?? plan.state, isReset: false };
+  if (fate !== "seriesGone") return { kind: "remoteGone", plan, isReset: fate === "reset" };
+  return current === null ? { kind: "replaced" } : { kind: "copyGone", plan, copy: series ?? current };
 }
 
 /** The provider's version merged against the base; the provider wins what changed on both sides. */
@@ -757,58 +755,29 @@ function mergeOf(plan: Extract<Executable, { kind: "update" }>, remote: RemoteEv
 }
 
 /**
- * Leaves the change waiting for the account's next applied sync pass, which it queues, and marks the remote event, so
- * that the push after that pass may take its deletion (`confirmBoundEventsGone`). The wait is recorded first: a pass that
- * ends before the mark queues the push again, which then marks it.
- */
-async function waitForSync(
-  context: PushContext,
-  plan: Extract<Executable, { kind: "update" }>,
-): Promise<CalendarEventPushResult> {
-  const { pool, eventItemId, revision } = context;
-  const waits = await withTransaction(pool, (client) =>
-    recordBoundEventPushWait(client, eventItemId, revision, REMOTE_GONE_PUSH_CODE),
-  );
-  if (!waits) return { kind: "superseded" };
-  await inPersonalTenantScopeOf(pool, context.target.userId, () =>
-    storeInMemberTenant(context, plan, async (client) => {
-      await markBoundEventGone(client, plan.state.calendarItemId, plan.state.remoteId);
-      await enqueueCalendarAccountSync(client, plan.endpoint.account.accountItemId);
-    }),
-  );
-  return { kind: "waiting", code: REMOTE_GONE_PUSH_CODE };
-}
-
-/**
- * The provider deleted the Event while a change was waiting: its deletion wins, as the calendar sync applies it. The
- * member is told when that lost their change. An exception set back to its series keeps a change the member made since
- * the push read it for that change's own push. The changes a cancelled series or single Event loses, this push's own
- * included, were left to their queued pushes with the cancellation (`recordBoundEventPushCancelled`): those tell them
- * when this one does not get there, and settle them. When the source moved to the member's other copy, the space's
- * transaction left the waiting changes, this push's own included, to pushes for that copy's calendar (`carryOverMove`).
+ * The provider deleted an exception of the series while a change of its day was waiting: the deletion wins, as the
+ * calendar sync applies it. The member is told when that lost their change. One set back to its series keeps a change the
+ * member made since the push read it for that change's own push.
  */
 async function takeRemoteDeletion(
   context: PushContext,
-  { plan, deleted, isReset }: Extract<MemberResult, { kind: "remoteGone" }>,
+  { plan, isReset }: Extract<MemberResult, { kind: "remoteGone" }>,
 ): Promise<CalendarEventPushResult> {
   const { state } = plan;
   const overwritten = lostEventFields(baseFieldsOf(snapshotFields(state.baseSnapshot)), plan.fields);
-  const applied = await applyBoundChangeWithMove(
+  const applied = await applyBoundChangeInSpace(
     context.pool,
-    { kind: "cancel", live: { row: deleted, binding: sourceBindingOf(context) }, isReset },
+    { kind: "cancel", live: { row: state, binding: sourceBindingOf(context) }, isReset },
     { mergeOfRevision: context.revision },
   );
   if (applied.kind === "ended") return settle(context, "sent", null, { kind: "nothing" });
   if (applied.kind === "pendingPush") return { kind: "superseded" };
   const reset = applied.kind === "applied" ? applied.reset : undefined;
-  const lost = applied.kind === "applied" ? (applied.lost ?? []) : [];
-  const isWhole = seriesRemoteIdOf(deleted) === null;
   const calendar = calendarOf(plan.ids, plan.endpoint, context.spaceId);
   await inPersonalTenantScopeOf(context.pool, context.target.userId, () =>
     storeInMemberTenant(context, plan, async (client) => {
-      if (applied.kind === "applied") await settleDeletedChanges(client, calendar, applied);
-      await deleteReplacedCopy(client, deleted, applied.kind === "applied" ? applied : {});
-      if (!isWhole && overwritten.length > 0 && reset !== "earlier") {
+      await deleteBoundEventRemoteStates(client, state.calendarItemId, [state.remoteId]);
+      if (overwritten.length > 0 && reset !== "earlier") {
         await notifyOverwritten(client, calendar, context.eventItemId, plan.fields.name, deletedVersionOf(state));
       }
     }),
@@ -818,8 +787,7 @@ async function takeRemoteDeletion(
     await forgetRestoredDay(context, plan);
     return { kind: "merged", overwritten };
   }
-  if (lost.some(({ item }) => item.id === context.eventItemId)) return { kind: "merged", overwritten };
-  if (reset === "earlier" || isWhole) return settle(context, "sent", null, { kind: "nothing" });
+  if (reset === "earlier") return settle(context, "sent", null, { kind: "nothing" });
   return settle(context, "sent", null, { kind: "merged", overwritten });
 }
 

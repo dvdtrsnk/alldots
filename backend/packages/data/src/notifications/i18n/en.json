@@ -83,6 +83,7 @@
   "calendarChange.cancelled.allDayByPerson": "{person} cancelled {event}, {day}",
   "calendarChange.summary.few": "{count} changes",
   "calendarChange.summary.many": "{count} changes",
+  "calendarChange.seriesSplit": "The shared event {event} now ends earlier. The series that follows it is only in your calendar",
   "calendarChange.weekday.mon": "Mon",
   "calendarChange.weekday.tue": "Tue",
   "calendarChange.weekday.wed": "Wed",
