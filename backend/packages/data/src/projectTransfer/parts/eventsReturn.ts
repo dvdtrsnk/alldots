@@ -8,9 +8,7 @@ import { EVENT_SERIES_ID_PROPERTY_KEY } from "../../calendar/eventOccurrenceId.j
 import { takeBoundEventPushes, type TakenBoundEventPush } from "../../calendar/sync/boundEventPushStore.js";
 import { enqueueCalendarEventPush } from "../../calendar/sync/calendarAccountSyncEnqueue.js";
 import {
-  clearCursorOfTrackedCalendar,
   getAccountOfCalendar,
-  insertReturnedEventRemoteState,
   resolveCalendarSyncIds,
   takeBoundStatesOfSpace,
   type BoundRemoteEvent,
@@ -21,6 +19,10 @@ import {
   isRestoredDayCode,
   recordEventPushIntent,
 } from "../../calendar/sync/eventPushStore.js";
+import {
+  clearCursorOfTrackedCalendar,
+  insertReturnedEventRemoteState,
+} from "../../calendar/sync/returnedRemoteStateStore.js";
 import { CALENDARS_MODULE_ID } from "../../seed/calendarsKeys.js";
 import type { TransferHalf } from "../moveBetweenOwnTenants.js";
 import { readSystemSchema, requireDefinition, type SystemSchema } from "../systemSchema.js";

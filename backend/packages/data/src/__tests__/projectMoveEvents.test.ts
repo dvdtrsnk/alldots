@@ -1,7 +1,14 @@
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runAsSystem, runInTenant } from "@alldots/shared";
+import type { RemoteEvent } from "../calendar/sync/adapter.js";
+import { CALENDAR_MODULE_ID } from "../calendar/calendarModuleId.js";
+import { ensureEventPage } from "../calendar/eventPages.js";
+import { importSubscribedEvents } from "../calendar/subscribedEventsImport.js";
 import { createChokePoint } from "../chokePoint/chokePoint.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { withTransaction } from "../db/pool.js";
+import { CALENDARS_MODULE_ID, SUBSCRIBED_EVENTS_MODULE_ID } from "../seed/calendarsKeys.js";
 import { startProjectShareEnd } from "../projectTransfer/startProjectShareEnd.js";
 import type { ProjectTransfer } from "../projectTransfer/transferStore.js";
 import {
@@ -12,6 +19,7 @@ import {
   syncAccountCalendars,
   syncedEventId,
 } from "../testSupport/accountCalendarFixture.js";
+import { inviteGuestByEmail } from "../testSupport/eventGuestFixture.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import { changeSeriesDay, openSeriesDay } from "../testSupport/seriesDayFixture.js";
 import {
@@ -26,6 +34,7 @@ import {
   transfersOf,
   type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
+import { snapshotTenant } from "../testSupport/tenantSnapshot.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
 type Row = Record<string, unknown>;
@@ -243,26 +252,115 @@ describe("the events of a shared project", () => {
 describe("an event a move cannot take", () => {
   const guest = { email: "guest@example.test", name: null, role: null, status: null };
 
-  it.each([
-    ["a meeting of another organizer", { organizer: { ...guest, email: "boss@example.test" } }],
-    ["a meeting with a guest", { attendees: [guest] }],
-  ])("refuses the project with %s and changes nothing", async (_label, extra) => {
-    const owner = await newShareOwner(adminPool, pool);
-    const fake = provider();
-    fake.putEvent("work", remoteEvent("meeting", { name: "Meeting", date: "2027-01-07" }, extra));
+  /** An Event of an account calendar of the owner, not yet in a project. */
+  async function syncedMeeting(owner: ShareOwner, extra: Partial<RemoteEvent> = {}, readOnly = false) {
+    const fake = new FakeCalendarProvider();
+    fake.addCalendar({ remoteId: "work", url: "/cal/work/", name: "Work", color: null, readOnly, ctag: null });
+    const fields = { name: "Meeting", date: "2027-01-07", timeFrom: "10:00" };
+    fake.putEvent("work", remoteEvent("meeting", fields, extra));
     await syncAccountCalendars(pool, owner.tenantId, owner.userId, fake);
+    return syncedEventId(adminPool, owner.tenantId, "meeting");
+  }
+
+  const localEvent = async (owner: ShareOwner) =>
+    (
+      await owner.world.run(() =>
+        owner.world.cp.createItem({
+          databaseId: owner.world.databaseId("events"),
+          properties: { name: "Meeting", date: "2027-01-07" },
+        }),
+      )
+    ).id;
+
+  /** The page of an event of a subscribed calendar. */
+  const subscribedPage = (owner: ShareOwner) =>
+    runInTenant(owner.tenantId, () =>
+      withTransaction(pool, async (client) => {
+        const { id: calendarItemId } = await createItemWithClient(
+          client,
+          {
+            databaseId: owner.world.databaseId(CALENDARS_MODULE_ID),
+            properties: { name: "Feed", color: "#8E8E93", kind: "subscription" },
+          },
+          { allowedSystemKeys: ["kind"], systemOwnerProcess: CALENDAR_MODULE_ID },
+        );
+        await importSubscribedEvents(client, {
+          calendarItemId,
+          body: "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\nBEGIN:VEVENT\r\nUID:feed@example.test\r\nSUMMARY:Lunch\r\nDTSTART:20270107T120000\r\nDTEND:20270107T130000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        });
+        const { rows: imported } = await client.query<{ id: string }>(
+          `SELECT i.id FROM items i JOIN databases d ON d.id = i.database_id WHERE d.owner_module_id = $1`,
+          [SUBSCRIBED_EVENTS_MODULE_ID],
+        );
+        return (await ensureEventPage(client, imported[0]!.id, {})).eventId;
+      }),
+    );
+
+  /** Each makes the Event of the project; those of a series also name the other project its day is in. */
+  const CASES: [string, "calendarEvents" | "mailEvents", (owner: ShareOwner) => Promise<string>][] = [
+    [
+      "a meeting of another organizer",
+      "calendarEvents",
+      (owner) => syncedMeeting(owner, { organizer: { ...guest, email: "boss@example.test" } }),
+    ],
+    ["a meeting with a guest", "calendarEvents", (owner) => syncedMeeting(owner, { attendees: [guest] })],
+    ["an event of a read-only calendar", "calendarEvents", (owner) => syncedMeeting(owner, {}, true)],
+    ["the page of a subscribed event", "calendarEvents", subscribedPage],
+    [
+      "a guest invited by mail",
+      "mailEvents",
+      async (owner) => {
+        const eventId = await localEvent(owner);
+        await runInTenant(owner.tenantId, () => withTransaction(pool, (client) => inviteGuestByEmail(client, eventId)));
+        return eventId;
+      },
+    ],
+  ];
+
+  it.each(CASES)("refuses the project with %s and changes nothing", async (_label, part, newEvent) => {
+    const owner = await newShareOwner(adminPool, pool);
+    const eventId = await newEvent(owner);
     const projectId = (await owner.world.newChain(1))[0]!;
-    const eventId = await syncedEventId(adminPool, owner.tenantId, "meeting");
     await owner.world.link("events", "project", eventId, projectId);
-    const before = await itemsOf(owner.tenantId, [eventId, projectId]);
+    const before = await snapshotTenant(adminPool, owner.tenantId);
 
     expect(await shareRefusal(owner, projectId)).toMatchObject({
-      cause: { code: "project_not_shareable", details: { part: "calendarEvents" } },
+      cause: { code: "project_not_shareable", details: { part } },
     });
-    expect(await itemsOf(owner.tenantId, [eventId, projectId])).toEqual(before);
+    const after = await snapshotTenant(adminPool, owner.tenantId);
+    for (const table of ["items", "item_relations", "event_remote_state"]) {
+      expect(after.get(table)).toEqual(before.get(table));
+    }
     expect(await transfersOf(adminPool, projectId)).toMatchObject([
       { error_code: "project_not_shareable", finished: true },
     ]);
+  });
+});
+
+describe("a day of a series that has another project", () => {
+  it("stays with the owner, and the series in the space leaves its date out", async () => {
+    const owner = await newShareOwner(adminPool, pool);
+    const { world } = owner;
+    const [shared, other] = [(await world.newChain(1))[0]!, (await world.newChain(1))[0]!];
+    const series = await world.newLinkedItem("events", "project", shared, {
+      name: "Standup",
+      date: "2027-01-06",
+      timeFrom: "08:00",
+      recurrence: { kind: "weekdays", days: ["wed"] },
+    });
+    const day = await runInTenant(owner.tenantId, () => openSeriesDay(pool, series, "2027-01-13", owner.userId));
+    // The day starts with the project of its series, and an Event has one project at a time.
+    await adminPool.query(
+      "DELETE FROM item_relations WHERE tenant_id = $1 AND $2 IN (item_a, item_b) AND $3 IN (item_a, item_b)",
+      [owner.tenantId, day, shared],
+    );
+    await world.link("events", "project", day, other);
+
+    const share = await prepareShare(adminPool, pool, owner, shared);
+    await runTransferStrictly(pool, share.id);
+
+    expect([...(await itemsOf(owner.tenantId, [series, day])).keys()]).toEqual([day]);
+    expect((await itemsOf(share.spaceTenantId, [series])).get(series)?.exceptionDates).toEqual(["2027-01-13T08:00"]);
   });
 });
 
