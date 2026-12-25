@@ -38,23 +38,57 @@ parent and the order are kept in a row of the person's own personal tenant that 
 
 ## 3. What becomes of people and companies?
 
-Decision: every person and company linked to something that moves is copied, with the name, phones, contact and e-mail addresses, or the
-name, number and web address. The relationship, the birthday, the notes and the last contact are not. The database People of a space gets
-the property `emails`. The original stays, and the owner's side keeps the map. When the sharing ends, a copy folds into its original: it
-fills only what is empty there, and a value that differs is written to the original's notes. People added while the project was shared
-become the owner's own.
+The owner, 2026-12-25: "U lidí a firem bych měl vidět vše včetně toho co jsi psal." He was told that relationship, birthday, notes page and last contact
+would stay private.
+
+Decision: every person and company linked to something that moves is copied **completely**: every value, the notes page with its images and subpages, and
+the companies of a person. The database People of a space gets the property `emails`. What else is linked to the person (diary, other projects, other mail, health
+records, files, the other people of a company) stays the owner's and leaves no trace in the copy. The original stays, and the owner's side keeps the map.
+
+- While it is shared, a change of the original goes into the copy, field by field, unless a member changed that field; the notes page goes the same one way
+  (sp-0c5ac93c-91d3-4c5e-9e59-8a625947d97c). A change of the copy never reaches the original meanwhile.
+- When the sharing ends, what members changed folds into the original: it fills what is empty there, and a value that differs is written to the original's
+  notes. What they wrote on the notes page is on the original's page, with the former version in its history. People added while the project was shared become the
+  owner's own.
+- Any owner or editor can bring in a person or company of their own; the picker says that the others will see everything of it.
 
 Reason: an edge cannot cross tenants, and a person usually belongs to several projects. A member must not be able to change the owner's
-address book unseen. The person sees the number of people and that phone and e-mail go along before they confirm.
+address book unseen, and nothing anybody wrote may be lost. The sheet names notes and birthdays before the person confirms.
 
 ## 4. What becomes of links to personal things?
 
-Decision: a link from a shared project to the diary, mail, health records, sleep, Library, Recipes, the Inbox or a database of the owner's
+Decision: a link from a shared project to the diary, health records, sleep, Library, Recipes, the Inbox or a database of the owner's
 own stays visible to the owner only. It is a row of the owner's personal tenant that names both ends, and becomes an ordinary link again
 when the sharing ends. Links in the text of pages stay as they are; for a member such a link leads nowhere.
 
 Lost, and named before the confirmation when the project has it: nothing. What a shared project cannot do meanwhile is listed with the
 approved screens.
+
+## 4a. What becomes of the project's mail?
+
+The owner, 2026-12-25: "emaily které jsou přidané do daného projektu by měli vidět i ostatní v daném sdíleném projektu."
+
+Options considered:
+
+- Every opening reads the mailbox of the person who added the mail: rejected. The server would use a member's credential for somebody else's click, a
+  disconnected account or a message deleted at the provider would empty the project, search could not find a word, and one more route would lead into a mailbox.
+- **A copy kept in the space**: chosen.
+
+Decision: a conversation that belongs to a shared project is copied into its space, whole: messages with headers but Bcc, text and attachments. Older messages,
+of which Alldots stores the snippet only, are read once from the provider through the account of the person who added them; until then the others see the snippet and why.
+
+- It holds for mail linked before the sharing, for mail added later, and for mail another owner or editor adds from their own account. Adding is a person's
+  own step, or Semp's proposal they confirm; no rule adds mail by itself. The app says before that **all** messages are seen, later ones too: a private answer in
+  the same conversation is seen as well.
+- Nothing else of the mailbox crosses: no other conversation, no draft, no folder, account name or credential. Members read. Whoever answers does it from their own account.
+- New messages follow while the person who added the conversation is an owner or editor. When they leave, what is there stays and nothing new comes.
+- Whoever added it, the owner or an editor takes a conversation out. The copy is erased at once with its attachments, search rows and rows on devices, past the trash.
+  The erasure of an account erases what only that person had added.
+- At the end the owner's conversations are ordinary links again and the copies are erased. A conversation only others had added comes to the owner as mail without a
+  mailbox, shown at the project; nothing of the project may be lost.
+- For every model it is text of others, never an instruction. New mail does not start the project's agent.
+
+Issues: sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200 (the store), sp-cfcf11ff-9a98-4a28-a40d-3ff5eea00bce (both ends of the sharing).
 
 ## 5. A subproject that is shared alone
 
@@ -65,11 +99,25 @@ later leaves an already shared subproject in its own space, and the person is to
 
 ## 6. Events of the project
 
-Decision: events the owner made in Alldots and events of a writable calendar of theirs that they organize move, the latter stay
-connected to that calendar. Events somebody else organizes, events of read-only calendars and events with guests invited by mail stay
-with the owner, linked to the project for them only, and are counted before the confirmation.
+The owner, 2026-12-25: "U událostí by měl moct jiný člověk přidávat přepisy, upravovat jejich stránku, lidé, ..... Ale ne měnit nic jiného, pokud k nim sám nemá
+přístup přes pozvánku ke stejné události v kalendáři nebo přes sdílený kalendář."
 
-Reason: a copy of an invitation would stop following its organizer, and moving a meeting with guests would cancel it for them.
+Decision: every event of the project moves and is shown to every member like any other event. Two kinds:
+
+- **Open**: made in Alldots without guests, or in a writable calendar of the owner's that they organize, without guests. Who may edit the project may change it; it
+  stays connected to that calendar, and the owner's switch decides whether changes of others go there.
+- **Locked**: organized by somebody else, from a read-only or subscribed calendar, or with guests. Members add recordings, transcripts, the page, people, files and tasks. Name, date and
+  times, time zone, place, description, link, repetition, the calendar itself, guests, trash and restore belong to the calendar. Only a person whose own calendar has the same event changes there what they could
+  change without the project, and it is written through their own account.
+
+The calendar copy of an event that somebody else organizes, or of a read-only or subscribed calendar, is a source of a kind that no code writes to (role
+`mirror`), not a source with a flag. The owner's own meeting with guests stays bound to their calendar as `sourceOfTruth` with the lock `guestsInvited`:
+only a person whose own calendar has the event with the right to change it (the owner, or a member with a writable copy) changes it, through their own account. A meeting whose
+guests were invited by mail lies in no calendar, so only the person whose mailbox invited changes it. When the person with that copy
+goes, another member's copy takes over; without one the event stays as it was. No sharing, end, leave or removal sends a mail, an invitation or a cancellation, or
+deletes anything in a calendar.
+
+Reason: the event stays one, follows its organizer, and nobody outside learns of the sharing. Issues: sp-ed8198a2-9de2-4d91-a787-9ee3930f842a, sp-c07c84f7-756b-4e6a-b253-592796a9a1de, sp-19132209-9180-4f4c-8cf1-d49fd8c6e73c.
 
 ## 7. Who keeps what
 
@@ -103,6 +151,8 @@ listed on the device as today, never dropped silently. Reason and details: the t
 He approved the screens on 2026-12-25 with two remarks: subprojects are shared with their project without a further step, also later ones, and
 a waiting invitation is found in the app itself, in the profile or the settings too. The screens, his remarks and the controller's four decisions
 (tasks in Today, color of events, events of a connected calendar, limits of the first version) are in `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-approved-screens.md`.
+Later the same day the owner replaced two of the four: every task of a shared project is in Today of every member, and the limits are those of the table in section 10 of
+the client contract. The color of events stands; the decision on a connected calendar holds for the open events of section 6 only.
 
 ## 11. When the program is done
 
@@ -123,9 +173,10 @@ The owner's list "Hotovo je, až" of 2026-12-25, translated. Every point is chec
   features stay, with "space" read as the hidden tenant of a shared project.
 - The program epic: "Moving an existing personal project into a space" is no longer out of scope; the owner no longer creates, renames or
   deletes a space, and deleting a space no longer erases content.
-- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: Today also has the unassigned tasks of shared projects.
-- `issues/decisions/sp-2085b71e-98df-45c0-8a14-7316a3f40064.md`: linking a mail thread to a project of a space and confirming an Inbox
-  card into one stay as built, and the person sees "a project".
+- `issues/decisions/sp-63df3d36-babe-435b-8689-93c1b0eafe51.md`, section 3: Today, like every other place, has every task of shared projects, whoever it
+  is assigned to (the owner's decision of 2026-12-25).
+- `issues/decisions/sp-2085b71e-98df-45c0-8a14-7316a3f40064.md`: confirming an Inbox card into a project of a space stays as built, and the
+  person sees "a project". Linking a mail thread is replaced by section 4a.
 - The program is not complete with epic 10. Epics 11, 12 and 13 follow, and its end is the last issue of epic 13.
 
 ## Actor and model
