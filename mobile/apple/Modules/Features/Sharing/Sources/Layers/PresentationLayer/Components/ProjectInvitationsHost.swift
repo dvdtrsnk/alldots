@@ -32,6 +32,7 @@ struct ProjectInvitationsHost<Content: View>: View {
                 )
             ) {
                 Button(role: .cancel) {} label: { Text("common.ok", bundle: .module) }
+                    .accessibilityIdentifier(SharingIdentifiers.failureDismiss)
             } message: {
                 Text(viewModel.state.writeFailure?.message() ?? "")
             }

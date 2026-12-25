@@ -38,10 +38,13 @@ private extension ProjectInvitationsSection {
     @ViewBuilder var section: some View {
         if viewModel.state.phase == .error {
             Section {
-                Text(verbatim: FailureKind.message(for: viewModel.state.failure))
-                    .foregroundStyle(Theme.Colors.secondaryText)
-                Button { viewModel.retry() } label: { Text("common.retry", bundle: .module) }
-                    .accessibilityIdentifier(SharingIdentifiers.invitationsRetry)
+                // One row of the form: the message and, under it, the retry.
+                VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                    Text(verbatim: FailureKind.message(for: viewModel.state.failure))
+                        .foregroundStyle(Theme.Colors.secondaryText)
+                    Button { viewModel.retry() } label: { Text("common.retry", bundle: .module) }
+                        .accessibilityIdentifier(SharingIdentifiers.invitationsRetry)
+                }
             } header: {
                 Text("invitations.title", bundle: .module)
             }

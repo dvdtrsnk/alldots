@@ -83,12 +83,15 @@ private extension SharingPeopleForm {
                         Text(other == .editor ? "sharing.role.make.editor" : "sharing.role.make.viewer",
                              bundle: .module)
                     }
+                    .accessibilityIdentifier(SharingIdentifiers.changeRole)
                     Button { viewModel.confirmation = .handOver(person) } label: {
                         Text("sharing.handOver", bundle: .module)
                     }
+                    .accessibilityIdentifier(SharingIdentifiers.handOver)
                     Button(role: .destructive) { viewModel.confirmation = .remove(person) } label: {
                         Text("sharing.remove", bundle: .module)
                     }
+                    .accessibilityIdentifier(SharingIdentifiers.remove)
                 }
             }
         }
@@ -102,6 +105,7 @@ private extension SharingPeopleForm {
                 Button(role: .destructive) { viewModel.revoke(invitation) } label: {
                     Text("sharing.revoke", bundle: .module)
                 }
+                .accessibilityIdentifier(SharingIdentifiers.revoke)
             }
         }
         .accessibilityIdentifier(SharingIdentifiers.invitationPrefix + invitation.id)

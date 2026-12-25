@@ -27,6 +27,16 @@ final class ProjectInvitationsViewModelTests: XCTestCase {
     }
 
     @MainActor
+    func testClosingTheAlertOfARefusedAnswerDismissesTheFailure() {
+        let model = ScriptedProjectInvitationsScreenModel(state: ProjectInvitationsState(phase: .content))
+        let viewModel = ProjectInvitationsViewModel(model: model, router: SharingRouterSpy())
+
+        viewModel.dismissFailure()
+
+        XCTAssertEqual(model.actions, [.dismissFailure])
+    }
+
+    @MainActor
     func testAnAcceptedProjectReachesTheRouterOnce() async throws {
         let model = ScriptedProjectInvitationsScreenModel(state: ProjectInvitationsState(phase: .content))
         let router = SharingRouterSpy()

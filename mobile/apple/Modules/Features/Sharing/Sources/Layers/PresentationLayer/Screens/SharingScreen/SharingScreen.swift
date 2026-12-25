@@ -42,6 +42,7 @@ struct SharingScreen: View {
                     }
                     .accessibilityIdentifier(SharingIdentifiers.confirmationAction)
                     Button(role: .cancel) {} label: { Text("common.cancel", bundle: .module) }
+                        .accessibilityIdentifier(SharingIdentifiers.confirmationCancel)
                 } message: { confirmation in
                     Text(verbatim: confirmation.message())
                 }
@@ -54,6 +55,7 @@ struct SharingScreen: View {
             )
         ) {
             Button(role: .cancel) {} label: { Text("common.ok", bundle: .module) }
+                .accessibilityIdentifier(SharingIdentifiers.failureDismiss)
         } message: {
             Text(viewModel.state.writeFailure?.message() ?? "")
         }
