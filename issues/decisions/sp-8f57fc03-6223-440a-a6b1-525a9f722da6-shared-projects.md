@@ -107,7 +107,7 @@ one is shown. The copy has only that record: no other project, task or record is
 - The person it belongs to changes the original, also while it is shared, and the members see the change. Members link it to tasks of the project; what they have to say stands in
   the project's tasks, pages and files.
 - It holds for records linked before the sharing, with their number in the sheet, and for one an owner or editor adds later, after a question that says that everybody sees it, later
-  changes too. A link made without that question, by an offline device for one, and a record linked only to a task show nothing to anybody.
+  changes too. A link made without that question, by an offline device for one, and a record linked only to a task show nothing to anybody. In the notes a link to another item of the person loses its address; the words stay.
 - Taken out of the project, trashed by its owner, at a leave or removal of its owner, at the end: the copy is erased at once, with documents, search rows and rows on devices, past the
   trash. The original stays as it is. A record of another member never becomes the project owner's.
 - Health stays sensitive: no agent, automation or Semp of any member reads it in a shared project, and nobody can allow it there. A person can attach a record to one message to Semp, as today.

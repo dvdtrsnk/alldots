@@ -10,10 +10,10 @@ parent: "sp-2b40b0a0-dc8f-4aaf-884c-81d7e0258d2b"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T09:07:21.653Z"
-updatedAt: "2026-12-25T14:18:19.400Z"
+updatedAt: "2026-12-25T14:23:06.980Z"
 closedAt: null
 source: null
-approval: {"specSha256":"465aab3acf735f90bd15d8d34e7147b512aa1e8bc073d9affd2317fd66ccc5a3","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:18:19.400Z"}
+approval: {"specSha256":"89b6ae593eb4a1d62cb80487bf0e49a7c29a6b97f4450fbbd39679a6fd0ebe9c","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T14:23:06.980Z"}
 resolution: null
 ---
 **Blocked by:** sp-5ba81059-535d-4c56-b30e-f5b11f5880d3, sp-20cf1b6b-a500-4791-b4bb-f03bd0b4b200
@@ -36,7 +36,7 @@ Tenant table `shared_project_places` of a personal tenant: `space_tenant_id`, `p
 
 ### 2. Personal links
 
-- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`. An item shown to this project (a live row of `project_transfer_copies` for its space, as for a health record of sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) is left out: the project lists it for everybody.
+- `GET /api/projects/:projectId/personal-links`, with `?subprojects=true`, answers the person's own links to the project and to its content, grouped by database and item as `GET /api/items/:id/related` does, from their personal tenant only. `threadId` of the contract is `null`. A health record that is shown to everybody at this project (`shown_project_ids` of its row in `project_transfer_copies`, sp-09838d58-02a7-4449-ae5b-3ebc3f79698d) is left out there, and only there: the project lists it for everybody.
 - A relation read of a personal item (`include=relations`, the page of a diary entry, a mail thread, a health record) lists the target in a shared project with `spaceId` beside its id. A title is not read across tenants; the client has it.
 - `PUT` and `DELETE` of such a relation accept a target in a project the person is an active member of, and write or delete the row. The rules of the relation (one or many) hold over edges and rows together.
 - `journal/journalEventLinks.ts` keeps links of a diary page to events of shared projects as rows.
