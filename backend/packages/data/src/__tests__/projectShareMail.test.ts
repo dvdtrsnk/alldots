@@ -1,113 +1,52 @@
 import "../domainWriteHooks.js";
-import { Readable } from "node:stream";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runInTenant } from "@alldots/shared";
-import { createRelationWithClient } from "../chokePoint/relationOps.js";
+import { createRelationWithClient, deleteRelationWithClient } from "../chokePoint/relationOps.js";
 import { withTransaction } from "../db/pool.js";
 import { listMailThreads } from "../mail/mailThreadListQuery.js";
 import { getMailSummary } from "../mail/mailSummary.js";
 import { createMailThreadSpaceProjectSetRouteHandler } from "../mail/mailThreadSpaceProjectRoutes.js";
-import { handleShareMailThreadTask } from "../mail/sharedMail/shareMailThreadJob.js";
 import { getSpaceMailThreadDetail, listSpaceMailThreads } from "../mail/sharedMail/spaceReads.js";
 import { listProjectMailThreadIds } from "../projectTransfer/shareMail.js";
+import { moveBackFromSpace } from "../projectTransfer/returnMove.js";
 import { TRANSFER_STEPS } from "../projectTransfer/transferSteps.js";
 import { transferStorages } from "../projectTransfer/transferStorage.js";
 import {
-  createMoveFixtureIngest,
-  createMoveFixtureMailbox,
-  MOVE_FIXTURE_OWN_ADDRESS,
-  moveFixtureThreadOf,
-  type MoveFixtureMailbox,
-} from "../testSupport/mailThreadMoveFixtures.js";
+  addMailAccount,
+  copyConversations,
+  receiveMail,
+  type MailAccount,
+} from "../testSupport/projectMailFixtures.js";
 import { endShare, shareWithEditor, type SharedProject } from "../testSupport/projectReturnFixtures.js";
 import {
   newShareOwner,
-  queuedJobs,
+  letLeaseRunOut,
+  runTransfer,
   runTransferStrictly,
   transfersOf,
-  type ShareOwner,
 } from "../testSupport/projectTransferFixtures.js";
 import { createRuntimeRolePool, getTestPool, resetDatabase } from "../testSupport/testDb.js";
 
-const PDF = Buffer.from(`%PDF-1.4 ${"report ".repeat(50)}`);
-
-interface Account extends ShareOwner {
-  mailbox: MoveFixtureMailbox;
-}
-
 let admin: Pool;
 let pool: Pool;
-let owner: Account;
-let member: Account;
+let owner: MailAccount;
+let member: MailAccount;
 let shared: SharedProject;
 let project: string;
-let ingest: ReturnType<typeof createMoveFixtureIngest>;
 
-async function newAccount(): Promise<Account> {
-  const account = await newShareOwner(admin, pool);
-  const mailbox = await runInTenant(account.tenantId, () =>
-    createMoveFixtureMailbox(pool, { name: "Account", kind: "gmail", ownAddress: MOVE_FIXTURE_OWN_ADDRESS }),
-  );
-  return { ...account, mailbox };
-}
+const newAccount = async () => addMailAccount(pool, await newShareOwner(admin, pool));
 
-async function receive(
-  account: Account,
-  sent: { id: string; day: number; refs?: string[]; file?: boolean },
-): Promise<{ emailId: string; threadId: string; threadItemId: string }> {
-  return runInTenant(account.tenantId, async () => {
-    const emailId = await ingest({
-      id: sent.id,
-      day: sent.day,
-      mailbox: account.mailbox,
-      folders: ["inbox"],
-      refs: sent.refs ?? [],
-      subject: "Garden plan",
-      from: "writer@example.test",
-      content: {
-        contentState: "full",
-        bodyText: sent.id,
-        attachments: sent.file
-          ? [
-              {
-                filename: "plan.pdf",
-                contentType: "application/pdf",
-                contentId: null,
-                disposition: "attachment" as const,
-                openStream: () => Readable.from([PDF]),
-              },
-            ]
-          : [],
-      },
-    });
-    const threadId = await moveFixtureThreadOf(pool, emailId);
-    const { rows } = await pool.query<{ item_id: string }>("SELECT item_id FROM mail_threads WHERE id = $1", [
-      threadId,
-    ]);
-    return { emailId, threadId, threadItemId: rows[0]!.item_id };
-  });
-}
+let unrelated: Awaited<ReturnType<typeof receiveMail>>;
 
-const providers = () => {
-  const storage = transferStorages();
-  return { attachmentStorage: storage.mailAttachments, filesStorage: storage.files };
-};
-
-/** Runs the copy jobs the queue holds, each in the tenant that queued it. */
-async function copyConversations(): Promise<void> {
-  for (const job of await queuedJobs(admin)) {
-    if (job.task !== "shareMailThread" || job.tenantId === null) continue;
-    await runInTenant(job.tenantId, () => handleShareMailThreadTask(pool, { providers: providers() }, job.payload));
-  }
-}
+const receive = (account: MailAccount, sent: Parameters<typeof receiveMail>[2]) => receiveMail(pool, account, sent);
 
 const inSpace = <T>(work: () => Promise<T>): Promise<T> =>
   runInTenant(shared.spaceId, () => work()) as Promise<T>;
 
 const spaceThreads = () => inSpace(() => listSpaceMailThreads(pool, new URL(`http://x/?projectId=${project}`)));
 
-const list = (account: Account, filters: { box?: "inbox" | "all"; projectId?: string; unread?: boolean } = {}) =>
+const list = (account: MailAccount, filters: { box?: "inbox" | "all"; projectId?: string; unread?: boolean } = {}) =>
   runInTenant(account.tenantId, () =>
     withTransaction(pool, (client) =>
       listMailThreads(client, 50, null, {
@@ -134,7 +73,6 @@ beforeAll(async () => {
   admin = getTestPool();
   await resetDatabase(admin);
   pool = await createRuntimeRolePool(admin, "alldots_data");
-  ingest = createMoveFixtureIngest(pool, transferStorages().mailAttachments);
   owner = await newAccount();
   member = await newAccount();
   const { world } = owner;
@@ -143,6 +81,12 @@ beforeAll(async () => {
       (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Garden" } })).id,
   );
   linked = await receive(owner, { id: "<a@x>", day: 1 });
+  unrelated = await receive(owner, { id: "<planted-unrelated@x>", day: 1 });
+  await admin.query(
+    `UPDATE mail_message_meta SET envelope = envelope || '{"bcc":[{"address":"planted-bcc@example.test"}]}'
+      WHERE tenant_id = $1 AND item_id = $2`,
+    [owner.tenantId, linked.emailId],
+  );
   filed = await receive(owner, { id: "<b@x>", day: 2, file: true });
   await world.link("threads", "project", linked.threadItemId, project);
   await world.link("threads", "project", filed.threadItemId, project);
@@ -167,7 +111,7 @@ beforeAll(async () => {
   );
   ownerInbox = (await list(owner));
   shared = await shareWithEditor(admin, pool, owner, project, member);
-  await copyConversations();
+  await copyConversations(admin, pool);
 });
 
 afterAll(async () => {
@@ -207,10 +151,21 @@ describe("sharing a project with conversations", () => {
     // The project is in the space now, so the personal list names none; everything else of the rows is as before.
     const without = (rows: Awaited<ReturnType<typeof list>>) => rows.map((row) => ({ ...row, project: null, links: {} }));
     expect(without(await list(owner))).toEqual(without(ownerInbox));
-    expect(unread.unreadInbox).toBe(2);
+    expect(unread.unreadInbox).toBe(3);
   });
 
-  it("adds nothing twice when the step runs again", async () => {
+  it("carries nothing of the owner's other mail and no Bcc", async () => {
+    for (const table of ["items", "mail_message_meta", "mail_attachments", "mail_threads"]) {
+      expect(await count(shared.spaceId, `${table} x WHERE tenant_id = $1 AND x::text LIKE '%planted-%'`)).toBe(0);
+    }
+  });
+
+  it("adds each conversation once when the step runs again, also one it had left half-way", async () => {
+    // The state after the space's commit and before the personal one.
+    await admin.query("UPDATE personal_space_links SET metadata = '{}' WHERE tenant_id = $1 AND item_a = $2", [
+      owner.tenantId,
+      linked.threadItemId,
+    ]);
     const [transfer] = await transfersOf(admin, project);
     const step = TRANSFER_STEPS.share.settle.find((row) => row.name === "shareProjectMail");
     await step!.run({
@@ -228,7 +183,7 @@ describe("sharing a project with conversations", () => {
       bytes: async () => {},
       storage: transferStorages(),
     });
-    await copyConversations();
+    await copyConversations(admin, pool);
 
     expect((await spaceThreads()).threads).toHaveLength(2);
     expect(await count(shared.spaceId, "shared_mail_sources WHERE tenant_id = $1")).toBe(2);
@@ -238,6 +193,7 @@ describe("sharing a project with conversations", () => {
 describe("returning a project with conversations", () => {
   let added: Awaited<ReturnType<typeof receive>>;
   let memberMailBefore: number;
+  let readableAfterFailure: number;
 
   beforeAll(async () => {
     // The member has the first conversation too, with an answer only they received, and one of their own.
@@ -253,10 +209,21 @@ describe("returning a project with conversations", () => {
         }),
       );
     }
-    await copyConversations();
+    await copyConversations(admin, pool);
     memberMailBefore = await count(member.tenantId, "mail_message_meta WHERE tenant_id = $1");
     const transfer = await endShare(pool, owner, project);
+    // A move whose files nobody copied writes nothing.
+    await runTransfer(pool, transfer.id, {
+      ...TRANSFER_STEPS,
+      return: { prepare: [], move: moveBackFromSpace, settle: [] },
+    });
+    readableAfterFailure = (await spaceThreads()).threads.length;
+    await letLeaseRunOut(admin, transfer.id);
     await runTransferStrictly(pool, transfer.id);
+  });
+
+  it("kept the mail of the space readable while the move could not run", () => {
+    expect(readableAfterFailure).toBe(3);
   });
 
   it("leaves the owner their two threads and the member's third", async () => {
@@ -284,10 +251,10 @@ describe("returning a project with conversations", () => {
     const inbox = (await list(owner)).map((thread) => thread.threadId);
     const unread = await runInTenant(owner.tenantId, () => withTransaction(pool, getMailSummary));
     const all = (await list(owner, { box: "all" }));
-    const third = all.find((thread) => thread.threadId !== linked.threadId && thread.threadId !== filed.threadId);
+    const third = all.find((thread) => ![linked.threadId, filed.threadId, unrelated.threadId].includes(thread.threadId));
 
-    expect(inbox.sort()).toEqual([linked.threadId, filed.threadId].sort());
-    expect(unread.unreadInbox).toBe(2);
+    expect(inbox.sort()).toEqual([linked.threadId, filed.threadId, unrelated.threadId].sort());
+    expect(unread.unreadInbox).toBe(3);
     expect(third).toMatchObject({ unread: false, hasAttachment: true, mailboxes: [] });
   });
 
@@ -302,7 +269,7 @@ describe("returning a project with conversations", () => {
 
   it("trashes the third when it is taken out of its project", async () => {
     const third = (await list(owner, { projectId: project })).find(
-      (thread) => thread.threadId !== linked.threadId && thread.threadId !== filed.threadId,
+      (thread) => ![linked.threadId, filed.threadId, unrelated.threadId].includes(thread.threadId),
     )!;
     const { rows } = await admin.query<{ item_id: string }>("SELECT item_id FROM mail_threads WHERE id = $1", [
       third.threadId,
@@ -318,7 +285,7 @@ describe("returning a project with conversations", () => {
       });
     });
 
-    expect((await list(owner, { box: "all" }))).toHaveLength(2);
+    expect((await list(owner, { box: "all" }))).toHaveLength(3);
     expect(
       await count(owner.tenantId, "items WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NOT NULL", [
         rows[0]!.item_id,
@@ -326,6 +293,126 @@ describe("returning a project with conversations", () => {
     ).toBe(1);
 
     await world.run(() => world.cp.restoreItem(world.databaseId("threads"), rows[0]!.item_id));
-    expect((await list(owner, { box: "all" }))).toHaveLength(3);
+    expect(await list(owner, { box: "all" })).toHaveLength(4);
+  });
+
+  it("sends no write for the third to a provider", async () => {
+    for (const table of ["mail_message_flag_sync_state", "mail_message_move_sync_state"]) {
+      expect(
+        await count(
+          owner.tenantId,
+          `${table} s JOIN mail_message_meta m ON m.tenant_id = s.tenant_id AND m.item_id = s.message_item_id
+            WHERE s.tenant_id = $1 AND m.mailbox_item_id IS NULL`,
+        ),
+      ).toBe(0);
+    }
+  });
+
+  it("shares the third again, once", async () => {
+    const third = (await list(owner, { box: "all" })).find(
+      (thread) => ![linked.threadId, filed.threadId, unrelated.threadId].includes(thread.threadId),
+    )!;
+    const { rows } = await admin.query<{ item_id: string }>("SELECT item_id FROM mail_threads WHERE id = $1", [
+      third.threadId,
+    ]);
+    await owner.world.link("threads", "project", rows[0]!.item_id, project);
+    shared = await shareWithEditor(admin, pool, owner, project, member);
+    await copyConversations(admin, pool);
+
+    expect((await spaceThreads()).threads).toHaveLength(3);
+  });
+});
+
+describe("the place of a thread without a mailbox", () => {
+  const unplaced = async (name: string) => {
+    const { world } = owner;
+    return world.run(
+      async () => (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name } })).id,
+    );
+  };
+
+  /** A thread of the owner whose only message lost its mailbox, linked to `projectId`. */
+  async function mailboxless(id: string, projectId: string) {
+    const received = await receive(owner, { id, day: 5 });
+    await admin.query("UPDATE mail_message_meta SET mailbox_item_id = NULL WHERE tenant_id = $1 AND item_id = $2", [
+      owner.tenantId,
+      received.emailId,
+    ]);
+    await owner.world.link("threads", "project", received.threadItemId, projectId);
+    return received;
+  }
+
+  const stored = async (itemId: string) =>
+    (
+      await admin.query<{ trashed: boolean }>(
+        "SELECT deleted_at IS NOT NULL AS trashed FROM items WHERE tenant_id = $1 AND id = $2",
+        [owner.tenantId, itemId],
+      )
+    ).rows[0] ?? null;
+
+  it("stays when its project is replaced in one transaction", async () => {
+    const from = await unplaced("From");
+    const to = await unplaced("To");
+    const received = await mailboxless("<replace@x>", from);
+    const { world } = owner;
+
+    await world.run(async () => {
+      const property = await world.cp.getPropertyByKey(world.databaseId("threads"), "project");
+      await withTransaction(pool, async (client) => {
+        const edge = { relationPropertyId: property!.id, callerItemId: received.threadItemId };
+        await deleteRelationWithClient(client, { ...edge, targetItemId: from });
+        await createRelationWithClient(client, { ...edge, targetItemId: to });
+      });
+    });
+
+    expect(await stored(received.emailId)).toEqual({ trashed: false });
+  });
+
+  it("is erased when its last project is purged, and not while the project is only trashed", async () => {
+    const gone = await unplaced("Gone");
+    const received = await mailboxless("<purged@x>", gone);
+    const { world } = owner;
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("projects"), gone));
+    expect(await stored(received.emailId)).toEqual({ trashed: false });
+
+    await world.run(() => world.cp.purgeExpiredTrashSubtree(gone, new Date(Date.now() + 60_000)));
+
+    expect(await stored(received.emailId)).toBeNull();
+    expect(await stored(received.threadItemId)).toBeNull();
+  });
+
+  it("leaves a thread with a mailbox alone when its project is purged", async () => {
+    const gone = await unplaced("Also gone");
+    const received = await receive(owner, { id: "<kept@x>", day: 6 });
+    await owner.world.link("threads", "project", received.threadItemId, gone);
+    const { world } = owner;
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("projects"), gone));
+
+    await world.run(() => world.cp.purgeExpiredTrashSubtree(gone, new Date(Date.now() + 60_000)));
+
+    expect(await stored(received.emailId)).toEqual({ trashed: false });
+  });
+});
+
+describe("a return after the owner deleted the conversation", () => {
+  it("brings the copy back as a thread of its own", async () => {
+    const { world } = owner;
+    const root = await world.run(
+      async () =>
+        (await world.cp.createItem({ databaseId: world.databaseId("projects"), properties: { name: "Trash" } })).id,
+    );
+    const received = await receive(owner, { id: "<binned@x>", day: 7 });
+    await world.link("threads", "project", received.threadItemId, root);
+    await shareWithEditor(admin, pool, owner, root, member);
+    await copyConversations(admin, pool);
+    await world.run(() => world.cp.softDeleteItem(world.databaseId("emails"), received.emailId));
+
+    const transfer = await endShare(pool, owner, root);
+    await runTransferStrictly(pool, transfer.id);
+
+    const threads = await list(owner, { projectId: root });
+    expect(threads).toHaveLength(1);
+    expect(threads[0]).toMatchObject({ messageCount: 1, mailboxes: [] });
+    expect(threads[0]!.threadId).not.toBe(received.threadId);
   });
 });

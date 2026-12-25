@@ -101,12 +101,17 @@ export interface KeptMailPlan {
   messageItemIds: ReadonlySet<string>;
 }
 
+/**
+ * The owner's thread of the conversation while it still has a message; its item being in the trash hides none of them.
+ */
 async function readLiveOwnThread(client: PoolClient, sourceThreadId: string): Promise<OwnThread | null> {
   const thread = await readThreadWithAliases(client, sourceThreadId);
   if (thread === null) return null;
   const { rows } = await client.query(
-    "SELECT 1 FROM items WHERE tenant_id = app_tenant_default() AND id = $1 AND deleted_at IS NULL",
-    [thread.itemId],
+    `SELECT 1 FROM mail_message_meta m
+       JOIN items i ON i.tenant_id = m.tenant_id AND i.id = m.item_id AND i.deleted_at IS NULL
+      WHERE m.tenant_id = app_tenant_default() AND m.thread_id = $1 LIMIT 1`,
+    [thread.threadId],
   );
   return rows.length > 0 ? { threadId: thread.threadId, itemId: thread.itemId } : null;
 }
