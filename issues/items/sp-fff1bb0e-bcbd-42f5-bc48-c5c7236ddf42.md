@@ -10,10 +10,10 @@ parent: "sp-5c245428-a287-4510-a69a-8b09b356ad28"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T15:59:04.682Z"
-updatedAt: "2026-12-25T16:10:22.305Z"
+updatedAt: "2026-12-25T16:46:13.616Z"
 closedAt: null
 source: null
-approval: {"specSha256":"149296a5b9654771a245aa3f4cb5725238589d5b786ebcd15fc09441ebc9838f","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T16:10:22.305Z"}
+approval: {"specSha256":"0105632715b764ba950007d4a7abdf07d7d91f31bc697624d21a578b7a93aad6","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T16:46:13.616Z"}
 resolution: null
 ---
 **Blocked by:** sp-6ba8b9a9-92b6-4773-9fdb-4be2ed46ddca
@@ -35,7 +35,7 @@ Paths are under `backend/packages/data/src/` unless they start with `backend/` o
 `tasks/defaultAssignees.ts` (new), asked by the create of the choke point where the properties of a new item are settled, before the row is written, so that hooks, value links and the notification see it: a task created in a space **without** the key `assignees` gets the person who acts as its only assignee.
 
 - **An explicit choice wins.** The key with one or more people is taken as it is. The key with `[]` or `null` means nobody and stays so.
-- **Who acts** is `currentActingUserId()`: the member at every route (list, quick entry, calendar, subtask, a task of a mail conversation or a transcript, a change that an offline device sends later or that is forwarded after a move), who confirms an Inbox card, who asked Semp, and the user of an external client on `/mcp`.
+- **Who acts** is `currentActingUserId()`: the member at every route (list, quick entry, calendar, subtask, a task of a mail conversation or a transcript, a change that an offline device sends later or that is forwarded after a move), who confirms an Inbox card, who asked Semp (no tool of a chat writes into a space yet; the writer of a chat names the person from sp-e041f496-0481-4f23-9964-e2b9ced3bb7f on), and the user of an external client on `/mcp`.
 - **Nobody** for what no person makes: a write of the project's own agent (`agentProjectItemId` of the writer), of a heartbeat or a job, also when its approval was given by a person. Its tasks concern everybody until somebody takes them.
 - **An occurrence of a series is no new task.** It takes the assignees of the current one (`tasks/carriedAssignees.ts`). **Trap:** that function leaves the key out when nobody is carried, and the default would then give the task to whoever ticked the last one; a write of the process `taskSeries` gets no default.
 - A duplicate made by hand is a new task and belongs to who makes it.
@@ -79,13 +79,13 @@ When a membership ends and the space goes on (leave, removal, the deletion of an
 
 ## Acceptance criteria
 
-- A table over the ways to make a task in a space, each as an editor who is not the owner: `POST` of an item, of a subtask, with a series, from the calendar, a duplicate, from a mail conversation, from a transcript, a confirmed Inbox card, a call of Semp's tool on behalf of the person: `assignees` is that person alone. The same with two people named, with `[]` and with `null`: it is what was sent.
+- A table over the ways to make a task in a space, each as an editor who is not the owner, but a confirmed Inbox card and a task of a mail conversation as the owner, the only one who can make them in a space today: `POST` of an item, of a subtask, with a series, from the calendar, a duplicate, from a mail conversation, from a transcript, a confirmed Inbox card, a writer on the person's behalf (`onBehalfOfUserId` without a run, for no Semp chat tool writes into a space yet): `assignees` is that person alone. The same with two people named, with `[]` and with `null`: it is what was sent.
 - A task made by the project's agent, with and without an approval, by a heartbeat and by a job has nobody.
 - A repeated request with the same create key by another member answers the first task with its first assignee.
 - The next occurrence of a series keeps two assignees, whoever completes it, and stays with nobody when it had nobody; the nightly rollover the same.
 - In a personal tenant no task gets the key, by the same table.
 - A project with open, finished and repeating tasks, a subtask and a subproject is shared: every one is assigned to the owner alone, the finished ones too, and no notification is written. The timeline of the owner is what it was, past days included, and that of an invited member holds none of them. Ended and shared again by the same owner it is the same; after the end no task has the key.
-- A member with a task of their own, one together with another member and a finished one leaves, and another is removed: the first has nobody, the second the other member, the third is unchanged; the timeline of the others holds the first.
+- A member with a task of their own, one together with another member and a finished one leaves, and another is removed: the first has nobody, the second the other member, the third is unchanged.
 - A person who is no member cannot be named, as today.
 
 ## Execution
