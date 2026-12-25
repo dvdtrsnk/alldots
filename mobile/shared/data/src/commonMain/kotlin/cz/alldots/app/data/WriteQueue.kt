@@ -264,10 +264,11 @@ internal class KeptQueue(private val store: OfflineStore) {
 
     /** [write] shown where its item, or a target of what it creates, is known to be now. */
     private fun placed(write: QueuedWrite, ids: Map<String, String>): QueuedWrite {
+        // `null` is the personal tenant, so it cannot also stand for "nothing moved".
         val moved = write.subjects(ids).ifEmpty { listOf("") }
-            .map { store.moves.tenantOf(it, write.shownIn) }
-            .firstOrNull { it != write.shownIn }
-        return if (moved == write.shownIn) write else write.copy(movedTo = MovedTo(moved))
+            .map { MovedTo(store.moves.tenantOf(it, write.shownIn)) }
+            .firstOrNull { it.space != write.shownIn }
+        return if (moved == null) write else write.copy(movedTo = moved)
     }
 
     /**

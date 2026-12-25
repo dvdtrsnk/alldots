@@ -60,7 +60,9 @@ extension SharedSyncStatusScreenModel {
             kind: kind(row.kind),
             reason: FailureKind(row.reason),
             inboxItem: row.inboxItem?.refusal,
-            values: row.values.map { RefusedValue(property: $0.property, mine: $0.mine, theirs: $0.theirs) }
+            values: row.values.map { RefusedValue(property: $0.property, mine: $0.mine, theirs: $0.theirs) },
+            text: row.text,
+            canRetry: row.canRetry
         )
     }
 

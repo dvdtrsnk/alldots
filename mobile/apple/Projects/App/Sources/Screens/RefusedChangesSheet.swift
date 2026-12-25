@@ -44,12 +44,19 @@ private extension RefusedChangesSheet {
             Text(Self.reason(of: change))
                 .font(Theme.Typography.body)
                 .foregroundStyle(Theme.Colors.secondaryText)
+            if let text = change.text {
+                Text(verbatim: Self.written(text))
+                    .font(Theme.Typography.body)
+                    .textSelection(.enabled)
+            }
             ForEach(change.values.indices, id: \.self) { index in
                 values(change.values[index])
             }
             HStack(spacing: Theme.Spacing.medium) {
-                Button { viewModel.retry(change.id) } label: { Text("sync.refused.retry") }
-                    .accessibilityIdentifier(AppIdentifiers.syncRetry)
+                if change.canRetry {
+                    Button { viewModel.retry(change.id) } label: { Text("sync.refused.retry") }
+                        .accessibilityIdentifier(AppIdentifiers.syncRetry)
+                }
                 Button(role: .destructive) { viewModel.discard(change.id) } label: { Text("sync.refused.discard") }
                     .accessibilityIdentifier(AppIdentifiers.syncDiscard)
             }
@@ -88,6 +95,11 @@ private extension RefusedChangesSheet {
 
 // MARK: - Words
 extension RefusedChangesSheet {
+
+    /// A text the person wrote, whole, as their change.
+    static func written(_ text: String, bundle: Bundle = .main) -> String {
+        String(format: String(localized: "sync.refused.mine", bundle: bundle), locale: .current, text)
+    }
 
     /// What the change set and what is there instead; `nil` when the values have no words.
     static func words(of value: RefusedValue) -> (mine: String, theirs: String)? {
