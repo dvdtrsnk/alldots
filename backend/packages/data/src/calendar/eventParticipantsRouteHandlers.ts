@@ -182,7 +182,7 @@ export function createReplaceEventPeopleRouteHandler(pool: Pool) {
       return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
     }
     return withTransaction(pool, async (client) => {
-      if (inviter.invitedBy !== null) await assertGuestsKept(client, input);
+      if (inviter.guestsByMail) await assertGuestsKept(client, input);
       const counts = await replaceEventPeople(client, input);
       const people = await participantsAfterWrite(client, eventId.toLowerCase(), ctx.identity.user.locale);
       return { status: 200, body: { people, invited: counts.invited, linkedOnly: counts.linkedOnly } };
@@ -217,7 +217,7 @@ export function createInviteEventPersonRouteHandler(pool: Pool) {
       return { status: 200, body: { people } };
     }
     return withTransaction(pool, async (client) => {
-      if (inviter.invitedBy !== null) await assertBoundEventWritable(client, input.eventId, "user");
+      if (inviter.guestsByMail) await assertBoundEventWritable(client, input.eventId, "user");
       await inviteEventPerson(client, input);
       const people = await participantsAfterWrite(client, eventId.toLowerCase(), ctx.identity.user.locale);
       return { status: 200, body: { people } };

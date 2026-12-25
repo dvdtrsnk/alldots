@@ -160,20 +160,27 @@ export async function restateEventCalendarFacts(
   await putEventCalendarFacts(client, eventId, { ...copy, lock });
 }
 
-const mailFactsRow = z.object({ invited_by: z.uuid().nullable(), meeting_uid: z.string().nullable() });
+const mailFactsRow = z.object({
+  invited_by: z.uuid().nullable(),
+  meeting_uid: z.string().nullable(),
+  guests_by_mail: z.boolean(),
+});
 
-/** Who the mail of a meeting reached by mail belongs to, and the UID that mail names; both `null` for any other Event. */
+/**
+ * Who the mail of a meeting reached by mail belongs to and the UID that mail names, both `null` for any other Event.
+ * `guestsByMail` holds for a meeting whose guests were invited by mail, also once the account of `invitedBy` is erased.
+ */
 export async function getMailFacts(
   client: PoolClient,
   eventId: string,
-): Promise<{ invitedBy: string | null; meetingUid: string | null }> {
+): Promise<{ invitedBy: string | null; meetingUid: string | null; guestsByMail: boolean }> {
   const { rows } = await client.query<Record<string, unknown>>(
-    "SELECT invited_by, meeting_uid FROM event_calendar_facts WHERE event_id = $1",
+    "SELECT invited_by, meeting_uid, mail_revision IS NOT NULL AS guests_by_mail FROM event_calendar_facts WHERE event_id = $1",
     [eventId],
   );
-  if (rows[0] === undefined) return { invitedBy: null, meetingUid: null };
+  if (rows[0] === undefined) return { invitedBy: null, meetingUid: null, guestsByMail: false };
   const row = mailFactsRow.parse(rows[0]);
-  return { invitedBy: row.invited_by, meetingUid: row.meeting_uid };
+  return { invitedBy: row.invited_by, meetingUid: row.meeting_uid, guestsByMail: row.guests_by_mail };
 }
 
 /** The facts of a meeting reached by mail, as the move of its project writes them. */
@@ -236,4 +243,12 @@ export async function findMailMeetings(
 
 export async function deleteEventCalendarFacts(client: PoolClient, eventIds: readonly string[]): Promise<void> {
   await client.query("DELETE FROM event_calendar_facts WHERE event_id = ANY($1::uuid[])", [eventIds]);
+}
+
+/** The account of the person who invited is erased: the meeting stays locked, with nobody who may change its guests. */
+export async function clearMailInviter(client: PoolClient, userId: string): Promise<number> {
+  const result = await client.query("UPDATE event_calendar_facts SET invited_by = NULL WHERE invited_by = $1", [
+    userId,
+  ]);
+  return result.rowCount ?? 0;
 }

@@ -1626,6 +1626,7 @@ describe("deleting spaces and the accounts of their members", () => {
     /** The values of the user that `detachUsersFromSpaces` deletes or clears. */
     const NAMES_A_USER = [
       "credential_access_log.actor_id", // Cleared.
+      "event_calendar_facts.invited_by", // Cleared.
       "idempotent_responses.user_id", // Deleted.
       "sync_changes.user_id", // Deleted.
     ];

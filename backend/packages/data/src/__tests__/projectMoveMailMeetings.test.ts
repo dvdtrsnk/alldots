@@ -435,6 +435,18 @@ describe("the deletion of the inviter's account", () => {
     await purgeDeletedTenants(pool);
 
     expect(await rows("SELECT 1 FROM shared_event_mail WHERE tenant_id = $1", [owner.tenantId])).toEqual([]);
+    expect(
+      await rows("SELECT lock, invited_by FROM event_calendar_facts WHERE event_id = $1", [meeting.eventId]),
+    ).toEqual([{ lock: "guestsInvited", invited_by: null }]);
+    await expect(
+      inSpace(spaceId, { userId: heir.userId, role: "owner" }, () =>
+        createReplaceEventPeopleRouteHandler(pool)({
+          params: { id: meeting.eventId },
+          body: { people: [], sendInvites: false },
+          identity: { user: { id: heir.userId, locale: "en" } },
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "calendar_event_locked" });
     await edit(spaceId, { userId: heir.userId, role: "owner" }, meeting.eventId, { type: "meeting" });
     await expect(
       edit(spaceId, { userId: heir.userId, role: "owner" }, meeting.eventId, { timeFrom: "09:00" }),
