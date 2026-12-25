@@ -6,14 +6,23 @@ import { isSupportedLocale, type SupportedLocale } from "../auth/locales.js";
 import { getUserById } from "../auth/usersStore.js";
 import * as databasesStore from "../chokePoint/databasesStore.js";
 import * as itemsStore from "../chokePoint/itemsStore.js";
+import { ConflictError } from "../errors.js";
 import { withTransaction } from "../db/pool.js";
 import { toManifestLocale } from "../manifest/catalogResolution.js";
 import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { getSystemTimezone } from "../systemSettings.js";
 import { SPACE_NAME_MAX_LENGTH } from "../tenancy/createSpace.js";
 import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { blobOwnerIds } from "./parts/files.js";
+import { copyBlobs, settleBlobs } from "./prepareBlobs.js";
+import { preparePagesOfShare } from "./preparePages.js";
+import { readProjectSet, type ProjectSet } from "./projectSet.js";
 import { moveBackFromSpace, queueSearchAfterReturn } from "./returnMove.js";
+import { prepareReturnContent } from "./returnContent.js";
 import { moveIntoSpace, queueSearchAfterShare } from "./shareMove.js";
+import { deletePreparedPages } from "./transferPagesStore.js";
+import { TRANSFER_PARTS } from "./transferParts.js";
+import type { TransferStorages } from "./transferStorage.js";
 import { TransferFailedError, type ProjectTransfer, type TransferDirection } from "./transferStore.js";
 
 /** One run of the job on one transfer, as its steps see it. A step enters each tenant of `transfer` on its own. */
@@ -28,6 +37,10 @@ export interface TransferRun {
   readonly hold: (client: PoolClient) => Promise<void>;
   /** Records that the work advanced, in a transaction of its own; without progress a `preparing` transfer ends as `failed`. */
   readonly progress: () => Promise<void>;
+  /** `progress` together with how many bytes of files there are and how many are copied. */
+  readonly bytes: (total: number, done: number) => Promise<void>;
+  /** The disk the files of the transfer are on. */
+  readonly storage: TransferStorages;
 }
 
 /**
@@ -93,7 +106,63 @@ export const completeSpace: TransferStep = {
   },
 };
 
+/** The project of a share as it is now, read without locks; the move reads it again. */
+async function readSharedSet({ pool, transfer }: TransferRun): Promise<ProjectSet> {
+  return runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, async (client) => {
+      const set = await readProjectSet(client, transfer.projectItemId, TRANSFER_PARTS);
+      if (!set) throw new TransferFailedError("project_unavailable");
+      return set;
+    }),
+  );
+}
+
+/** Copies the files and prepares the pages of the project, which stays usable meanwhile. */
+export const prepareShareContent: TransferStep = {
+  name: "prepareShareContent",
+  async run(run) {
+    let set: ProjectSet;
+    try {
+      set = await readSharedSet(run);
+    } catch (error) {
+      if (error instanceof ConflictError && error.code === "project_not_shareable") {
+        throw new TransferFailedError("project_not_shareable", { cause: error });
+      }
+      throw error;
+    }
+    const tenants = { sourceTenantId: run.transfer.personalTenantId, targetTenantId: run.transfer.spaceTenantId };
+    await copyBlobs(run, tenants, blobOwnerIds(set));
+    await preparePagesOfShare(run, set);
+  },
+};
+
+/**
+ * Deletes the files the move left without a row, then forgets what was prepared. A share keeps the list of its pages,
+ * from which the return knows which originals lost their item in the space.
+ */
+export const settleTransferFiles: TransferStep = {
+  name: "settleTransferFiles",
+  async run({ pool, transfer, hold, storage }) {
+    await settleBlobs(pool, transfer, storage, hold);
+    if (transfer.direction === "share") return;
+    await runInTenant(transfer.personalTenantId, () =>
+      withTransaction(pool, async (client) => {
+        await hold(client);
+        await deletePreparedPages(client, transfer.id);
+      }),
+    );
+  },
+};
+
 export const TRANSFER_STEPS: TransferSteps = {
-  share: { prepare: [completeSpace], move: moveIntoSpace, settle: [queueSearchAfterShare] },
-  return: { prepare: [], move: moveBackFromSpace, settle: [queueSearchAfterReturn] },
+  share: {
+    prepare: [completeSpace, prepareShareContent],
+    move: moveIntoSpace,
+    settle: [queueSearchAfterShare, settleTransferFiles],
+  },
+  return: {
+    prepare: [prepareReturnContent],
+    move: moveBackFromSpace,
+    settle: [queueSearchAfterReturn, settleTransferFiles],
+  },
 };

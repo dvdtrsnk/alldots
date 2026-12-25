@@ -27,6 +27,7 @@ import { isSameSet, readProjectSet, type ProjectSet } from "./projectSet.js";
 import { readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
+import { NotPreparedError } from "./transferStorage.js";
 import type { TransferRun, TransferStep } from "./transferSteps.js";
 import { settleTransfer, TransferFailedError } from "./transferStore.js";
 import { listUnclassified, listUnclassifiedTasks } from "./transferTables.js";
@@ -58,6 +59,11 @@ export const moveIntoSpace: TransferStep = {
         await moveOnce(run, target);
         return;
       } catch (error) {
+        // The transfer stays `preparing`; the job prepares what is missing and comes again.
+        if (error instanceof NotPreparedError) {
+          logger.info({ transferId: run.transfer.id, errorName: error.name }, "Project is not prepared for its move");
+          return;
+        }
         if (error instanceof ProjectSetChangedError && attempt < SET_ATTEMPTS) continue;
         if (error instanceof ConflictError && error.code === "project_not_shareable") {
           logger.info({ transferId: run.transfer.id, details: error.details }, "Project cannot be shared yet");
@@ -85,13 +91,15 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
       await settleProposalsOfSharedProject(half.client, cardIds, set.itemIds, half.transfer.spaceTenantId);
       const inserts: PartInsert[] = [];
       for (const part of [...TRANSFER_PARTS].reverse()) inserts.unshift(await part.take(half, set, target));
+      for (const part of TRANSFER_PARTS) await part.release?.(half);
+      const copies = await readAllCopies(half);
       await publishSyncReset(half.client);
       await enqueueRemindersResync(half.client, half.transfer.personalTenantId);
-      return inserts;
+      return { inserts, copies };
     },
-    writeHalf: async (half, inserts) => {
+    writeHalf: async (half, { inserts, copies }) => {
       const { client, transfer: moving } = half;
-      for (const insert of inserts) await insert(half);
+      for (const insert of inserts) await insert(half, copies);
       await setSpaceProject(client, moving.projectItemId);
       await transitionTenantStatus(client, moving.spaceTenantId, ["provisioning"], "active");
       await publishSpaceActivated(client, moving.spaceTenantId);
@@ -101,6 +109,15 @@ async function moveOnce({ pool, transfer, hold }: TransferRun, target: SystemSch
       await enqueueProjectTransfer(client, moving.id, { runAt: await settleTransfer(client, moving.id) });
     },
   });
+}
+
+/** Every copy of the space, by original, as the owner's tenant keeps it. */
+async function readAllCopies({ client, transfer }: TransferHalf): Promise<Map<string, string>> {
+  const copies = new Map<string, string>();
+  for (const kind of ["person", "company", "file", "page"] as const) {
+    for (const [original, copy] of await listCopies(client, transfer.spaceTenantId, kind)) copies.set(original, copy);
+  }
+  return copies;
 }
 
 /**
@@ -180,7 +197,8 @@ async function listItemsThatLostAnEdge(pool: Pool, spaceTenantId: string): Promi
   return withTransaction(pool, async (client) => {
     const people = await listCopies(client, spaceTenantId, "person");
     const companies = await listCopies(client, spaceTenantId, "company");
+    const files = await listCopies(client, spaceTenantId, "file");
     const ends = await listOwnEndsOfSpaceLinks(client, spaceTenantId);
-    return [...new Set([...people.keys(), ...companies.keys(), ...ends])].sort();
+    return [...new Set([...people.keys(), ...companies.keys(), ...files.keys(), ...ends])].sort();
   });
 }

@@ -3,15 +3,20 @@
 // continued by the next one. A run is in a system scope; the steps enter the two tenants the transfer's row names.
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { errorName } from "@alldots/shared";
+import { errorName, runInTenant } from "@alldots/shared";
 import { retryingTransientConflicts, withTransaction } from "../db/pool.js";
 import { abandonProvisioningSpace, getTenantStatus, getUserTenantBinding } from "../tenancy/tenantsStore.js";
 import { publishTenantDeactivated } from "../tenancy/tenantStatusSignal.js";
 import { logger } from "./logger.js";
+import { discardBlobs } from "./prepareBlobs.js";
+import { deletePreparedPages } from "./transferPagesStore.js";
+import { TransferLeaseLostError, transferStorages, type TransferStorages } from "./transferStorage.js";
 import { enqueueProjectTransfer } from "./transferQueue.js";
 import {
   finishTransfer,
+  getTransfer,
   listDueTransferIds,
+  recordBytes,
   lockTransfer,
   MAX_TRANSFER_ATTEMPTS,
   pauseTransfer,
@@ -36,14 +41,6 @@ const EXHAUSTED_PAUSE_SECONDS = 3600;
 const INACTIVE_OWNER_PAUSE_SECONDS = 300;
 /** Before a move that was not ready, which is no failure, is asked again. */
 const MOVE_NOT_READY_PAUSE_SECONDS = 60;
-
-/** Another run may work on the transfer, or it ended: this run writes nothing more. */
-class TransferLeaseLostError extends Error {
-  constructor() {
-    super("The run no longer holds the transfer's lease");
-    this.name = "TransferLeaseLostError";
-  }
-}
 
 /**
  * 5 s after the first failed attempt, doubled by each one, at most 5 min; ten attempts fit into half an hour. A transfer
@@ -79,9 +76,21 @@ async function endTransfer(
       await publishTenantDeactivated(client, transfer.spaceTenantId);
     }
   }
+  // What was prepared for a transfer that does not happen is deleted by one more run of its job.
+  if (end.state !== "done") await enqueueProjectTransfer(client, transfer.id, {});
   logger.info(
     { transferId: transfer.id, direction: transfer.direction, state: end.state, errorCode: end.errorCode },
     "Project transfer ended",
+  );
+}
+
+/** Deletes what the preparation of a transfer that ended without its move left. */
+async function discardPrepared(pool: Pool, transferId: string, storage: () => TransferStorages): Promise<void> {
+  const transfer = await getTransfer(pool, transferId);
+  if (!transfer || transfer.finishedAt === null || transfer.state === "done") return;
+  await discardBlobs(pool, transfer, storage());
+  await runInTenant(transfer.personalTenantId, () =>
+    withTransaction(pool, (client) => deletePreparedPages(client, transfer.id)),
   );
 }
 
@@ -165,7 +174,13 @@ async function whileHeld<T>(
 }
 
 /** Works through the steps the transfer's state asks for, then finishes or pauses it. */
-async function advance(pool: Pool, claimed: ProjectTransfer, leaseId: string, steps: TransferSteps): Promise<void> {
+async function advance(
+  pool: Pool,
+  claimed: ProjectTransfer,
+  leaseId: string,
+  steps: TransferSteps,
+  storage: TransferStorages,
+): Promise<void> {
   const held = { transferId: claimed.id, leaseId };
   const renew = async (client: PoolClient, progress: boolean): Promise<ProjectTransfer> => {
     const renewed = await renewLease(client, claimed.id, { leaseId, minutes: LEASE_MINUTES, progress });
@@ -182,6 +197,13 @@ async function advance(pool: Pool, claimed: ProjectTransfer, leaseId: string, st
       progress: async () => {
         await withTransaction(pool, (client) => renew(client, true));
       },
+      bytes: async (total, done) => {
+        await withTransaction(pool, async (client) => {
+          await renew(client, true);
+          await recordBytes(client, claimed.id, { total, done });
+        });
+      },
+      storage,
     };
     await step.run(run);
   };
@@ -249,14 +271,18 @@ export async function handleProjectTransferTask(
   pool: Pool,
   payload: { transferId: string },
   steps: TransferSteps = TRANSFER_STEPS,
+  storages: () => TransferStorages = transferStorages,
 ): Promise<void> {
   await retryingTransientConflicts(async () => {
     const claimed = await claimTransfer(pool, payload.transferId);
-    if (!claimed?.leaseId) return;
+    if (!claimed?.leaseId) {
+      await discardPrepared(pool, payload.transferId, storages);
+      return;
+    }
     const leaseId = claimed.leaseId;
     try {
       try {
-        await advance(pool, claimed, leaseId, steps);
+        await advance(pool, claimed, leaseId, steps, storages());
       } catch (error) {
         if (error instanceof TransferLeaseLostError) throw error;
         await recordFailure(pool, claimed, leaseId, error);
