@@ -650,22 +650,26 @@ async function createException(
 
 /**
  * Marks the live Event `cancelled` as the calendar sync acting for the member and answers it as it is with its row held,
- * `null` when it is gone or trashed. A cancelled one stays as it is.
+ * `null` when it is gone or trashed. A cancelled one stays as it is, and is not `newly` cancelled.
  */
 export async function cancelItem(
   client: PoolClient,
   eventsDatabaseId: string,
   itemId: string,
   actingUserId: string,
-): Promise<ItemRow | null> {
-  const item = await liveItem(client, eventsDatabaseId, itemId);
-  if (item === null) return null;
-  if (item.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) return lockItemById(client, eventsDatabaseId, itemId);
-  return updateItemWithClient(
+): Promise<{ item: ItemRow; newly: boolean } | null> {
+  const read = await liveItem(client, eventsDatabaseId, itemId);
+  if (read === null) return null;
+  if (read.properties[EVENT_CANCELLED_PROPERTY_KEY] === true) {
+    const item = await lockItemById(client, eventsDatabaseId, itemId);
+    return item === null ? null : { item, newly: false };
+  }
+  const item = await updateItemWithClient(
     client,
     { databaseId: eventsDatabaseId, itemId, propertiesPatch: { [EVENT_CANCELLED_PROPERTY_KEY]: true } },
     { writer: CALENDAR_SYNC_WRITER, allowedSystemKeys: [EVENT_CANCELLED_PROPERTY_KEY], actingUserId },
   );
+  return { item, newly: true };
 }
 
 /**
@@ -997,13 +1001,13 @@ function isProviderException(properties: Record<string, unknown>): boolean {
 }
 
 /**
- * Runs `work` in one transaction of the space as the binding's member, again from the start when the Event's source
+ * Runs `work` in one transaction of the space as the member, again from the start when the Event's source
  * moved under it or a deadlock ended it; `null` when the user is no active member. The role that opens the scope is read
  * first, and the scope refuses to open when the membership ended since.
  */
-async function inSpaceOfBinding<T>(
+export async function inSpaceAsMember<T>(
   pool: Pool,
-  binding: BoundBinding,
+  binding: Pick<BoundBinding, "spaceId" | "userId">,
   work: (client: PoolClient) => Promise<T>,
 ): Promise<T | null> {
   const readMembership = () =>
@@ -1091,7 +1095,7 @@ export async function applyBoundChangeInSpace(
   change: BoundChange,
   options: BoundChangeOptions = {},
 ): Promise<BoundSpaceOutcome> {
-  const outcome = await inSpaceOfBinding(pool, change.live.binding, (client) => writeInSpace(client, change, options));
+  const outcome = await inSpaceAsMember(pool, change.live.binding, (client) => writeInSpace(client, change, options));
   return outcome ?? { kind: "ended" };
 }
 
@@ -1134,7 +1138,7 @@ export async function writeAsSource(
  * stored: before that, so that a pass that ends in between does it again.
  */
 export async function restartDayAttempts(pool: Pool, binding: BoundBinding): Promise<void> {
-  await inSpaceOfBinding(pool, binding, (client) => restartBoundSeriesDayAttempts(client, binding.masterEventId));
+  await inSpaceAsMember(pool, binding, (client) => restartBoundSeriesDayAttempts(client, binding.masterEventId));
 }
 
 /** `work` under the locks a sync's write takes before the items, while the binding is the Event's source. */
@@ -1143,7 +1147,7 @@ async function underSource(
   binding: BoundBinding,
   work: (client: PoolClient, events: DatabaseRow) => Promise<void>,
 ): Promise<void> {
-  await inSpaceOfBinding(pool, binding, async (client) => {
+  await inSpaceAsMember(pool, binding, async (client) => {
     const membership = await getActiveSpaceMembership(client, binding.spaceId, binding.userId, { lock: "share" });
     const events = await getDatabaseByModuleId(client, EVENTS_MODULE_ID);
     if (membership === null || events === null) return;

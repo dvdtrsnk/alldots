@@ -3447,14 +3447,16 @@ GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.space_calendar_feeds TO alldot
 -- space_event_bindings
 -- ----------------------------------------------------------------------------------------------------
 
--- Ids, roles, states and flags only: a member's calendar Event (`calendar_item_id`, a calendar of the member's personal
--- tenant) that follows the space Event (the series master of a series). `user_id` is null once that user's account is
--- purged. An Event has at most one active `sourceOfTruth` binding, the one whose provider receives its changes, and one
--- active binding per member and calendar. The provider identity is in the member's `bound_event_remote_state`. `merged` is
--- true for a binding made by an accepted merge proposal, whose copy was another event than the space Event, and for one
--- the sync made for a new copy, with the same UID, of a source of truth that was one, also after another event took the
--- place of that copy. Such a binding never takes over the choice to share the description and
--- link (`private_details`).
+-- Ids, roles, states, flags and the UID in `cancellation` only: a member's calendar Event (`calendar_item_id`, a
+-- calendar of the member's personal tenant) that follows the space Event (the series master of a series). `user_id`
+-- is null once that user's account is purged. An Event has at most one active `sourceOfTruth` binding, the one whose
+-- provider receives its changes, and one active binding per member and calendar. The provider identity is in the
+-- member's `bound_event_remote_state`. `merged` is true for a binding made by an accepted merge proposal, whose copy
+-- was another event than the space Event, and for one the sync made for a new copy, with the same UID, of a source of
+-- truth that was one, also after another event took the place of that copy. Such a binding never takes over the
+-- choice to share the description and link (`private_details`). `cancellation` is set on an ended `sourceOfTruth`
+-- binding through which the provider's deletion cancelled the Event: the UID of the deleted copy and the ids of the
+-- items the sync marked cancelled, by which the member's copy brings the Event back. It is cleared with `user_id`.
 CREATE TABLE public.space_event_bindings (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     tenant_id uuid NOT NULL,
@@ -3468,6 +3470,8 @@ CREATE TABLE public.space_event_bindings (
     state text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     ended_at timestamp with time zone,
+    cancellation jsonb,
+    CONSTRAINT space_event_bindings_cancellation_check CHECK (((cancellation IS NULL) OR ((state = 'ended'::text) AND (role = 'sourceOfTruth'::text) AND (user_id IS NOT NULL)))),
     CONSTRAINT space_event_bindings_ended_check CHECK (((state = 'ended'::text) = (ended_at IS NOT NULL))),
     CONSTRAINT space_event_bindings_role_check CHECK ((role = ANY (ARRAY['sourceOfTruth'::text, 'observer'::text, 'attendee'::text]))),
     CONSTRAINT space_event_bindings_state_check CHECK ((state = ANY (ARRAY['active'::text, 'ended'::text])))

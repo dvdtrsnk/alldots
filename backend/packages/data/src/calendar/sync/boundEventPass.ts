@@ -57,6 +57,7 @@ import {
   type EventCopy,
 } from "./boundEventCopy.js";
 import { applyBoundChangeWithMove } from "./boundEventMove.js";
+import { returnCancelledEvent } from "./boundEventReturn.js";
 import { tellCancelledChange, settleDeletedChanges, type PushedSpaceEvent } from "./boundEventOverwritten.js";
 import {
   listAccountWaitingBoundEventPushes,
@@ -238,6 +239,7 @@ export async function tellLeftCancellations(
  * member for the calendar (`attendee` when the account is an attendee of an event someone else organizes, `observer`
  * otherwise) and its remote state, and is no personal Event. An event with the UID of the member's own copy that is an
  * Event's source of truth is a copy of that Event too; a binding made for it is `merged` when the Event has another UID.
+ * An Event that the deletion of the member's copy cancelled comes back first (`returnCancelledEvent`).
  * The states the event and its overrides still have from a binding that ended are replaced; that of an override names the
  * member's own tenant, held back, until the change that applies it, so a pass that ends before it leaves the exception to
  * the next one. Beside the member's own source it is not held back, and names an item at once when the source's copy, of
@@ -276,7 +278,12 @@ export async function pairRemoteEvents(
   for (const candidate of pass.pairable) {
     const { calendar, calendarItemId } = candidate.target;
     const isWritable = !calendar.readOnly && invitationOf(candidate.event, pairing.ownAddresses) === null;
-    const match = matchFor(matches.get(uidOf(candidate.event) ?? ""), { calendarItemId, isWritable }, given);
+    const found = matches.get(uidOf(candidate.event) ?? "") ?? [];
+    let match = matchFor(found, { calendarItemId, isWritable }, given);
+    if (match?.returning != null && !(await returnCancelledEvent(pool, pairing.userId, match, candidate))) {
+      const others = found.filter(({ returning }) => returning === null);
+      match = matchFor(others, { calendarItemId, isWritable }, given);
+    }
     const deleted = deletedMasterFor(pass, candidate, match);
     // Its base is the source's copy, not the deleted one, which is another event.
     const isBesideSource = match?.sourceCopy != null && deleted?.row.baseSnapshot.icalUid !== uidOf(candidate.event);
@@ -518,7 +525,7 @@ async function pairOne(
       calendarItemId: target.calendarItemId,
       writable: !target.calendar.readOnly,
       privateDetails: true,
-      merged: match.sourceCopy !== null,
+      merged: match.merged,
     });
     const states = await listBoundEventRemoteStates(client, [target.calendarItemId]);
     const others = states.filter(

@@ -251,6 +251,74 @@ export async function listOwnBindingsOfEvents(
   );
 }
 
+const eventCancellation = z.strictObject({ icalUid: z.string().nullable(), itemIds: z.array(z.uuid()) });
+
+/** What the deletion of a source's copy cancelled: the copy's UID and the items that got `cancelled` by it. */
+export type EventCancellation = z.infer<typeof eventCancellation>;
+
+/** Stores on the binding, which ended as the Event's source of truth with the cancellation, what that cancelled. */
+export async function recordEventCancellation(
+  client: PoolClient,
+  spaceId: string,
+  bindingId: string,
+  cancellation: EventCancellation,
+): Promise<void> {
+  const result = await client.query(
+    `UPDATE space_event_bindings SET cancellation = $3
+      WHERE tenant_id = $1 AND id = $2 AND state = 'ended' AND role = 'sourceOfTruth'`,
+    [spaceId, bindingId, JSON.stringify(cancellation)],
+  );
+  requireAffectedRows(result, "the cancelled Event's source");
+}
+
+const cancellationRow = z.object({
+  event_id: z.uuid(),
+  calendar_item_id: z.uuid(),
+  ended_at: z.date(),
+  cancellation: eventCancellation,
+});
+
+export interface CancelledSource {
+  eventId: string;
+  calendarItemId: string;
+  endedAt: Date;
+  cancellation: EventCancellation;
+}
+
+/**
+ * The space Events without a source of truth whose latest one was a calendar of the user's and was ended by a
+ * cancellation: those among `eventIds` and those whose cancelling copy had one of `uids`.
+ */
+export async function listEventCancellations(
+  client: PoolClient,
+  spaceId: string,
+  userId: string,
+  { eventIds, uids }: { eventIds: readonly string[]; uids: readonly string[] },
+): Promise<CancelledSource[]> {
+  const { rows } = await client.query<Record<string, unknown>>(
+    `SELECT event_id, calendar_item_id, ended_at, cancellation FROM (
+       SELECT DISTINCT ON (b.event_id) b.event_id, b.user_id, b.calendar_item_id, b.state, b.ended_at, b.cancellation
+         FROM space_event_bindings b
+        WHERE b.tenant_id = $1 AND b.role = 'sourceOfTruth'
+          AND b.event_id IN (SELECT c.event_id FROM space_event_bindings c
+                              WHERE c.tenant_id = $1 AND c.user_id = $2 AND c.cancellation IS NOT NULL
+                                AND (c.event_id = ANY($3::uuid[]) OR c.cancellation->>'icalUid' = ANY($4::text[])))
+        ORDER BY b.event_id, (b.state = 'active') DESC, b.ended_at DESC, b.id) latest
+      WHERE user_id = $2 AND cancellation IS NOT NULL
+      ORDER BY event_id`,
+    [spaceId, userId, eventIds, uids],
+  );
+  return rows.map((raw) => {
+    const row = cancellationRow.parse(raw);
+    return {
+      eventId: row.event_id,
+      calendarItemId: row.calendar_item_id,
+      endedAt: row.ended_at,
+      cancellation: row.cancellation,
+    };
+  });
+}
+
 export interface NewSpaceEventBinding {
   spaceId: string;
   eventId: string;
@@ -558,7 +626,7 @@ export async function detachUserFromSpaceEventBindings(
   await endMemberSpaceEventBindings(client, spaceId, userId);
   const result = await client.query(
     `UPDATE space_event_bindings
-        SET user_id = NULL, state = 'ended', ended_at = COALESCE(ended_at, now())
+        SET user_id = NULL, state = 'ended', ended_at = COALESCE(ended_at, now()), cancellation = NULL
       WHERE tenant_id = $1 AND user_id = $2`,
     [spaceId, userId],
   );

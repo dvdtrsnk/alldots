@@ -12,6 +12,7 @@ import {
   getSpaceEventBindingById,
   lockActiveEventBindings,
   moveSourceToOwnCopy,
+  recordEventCancellation,
   type SpaceEventBinding,
 } from "../calendarBindingStore.js";
 import type { PushedSpaceEvent } from "./boundEventOverwritten.js";
@@ -30,8 +31,8 @@ import { filledText } from "./remoteEventPatch.js";
 /**
  * The provider deleted the series master or single Event of a `sourceOfTruth` binding: marks the space Event and the
  * occurrence items of the series `cancelled` and ends every binding of the Event. The Events stay. Answers those with a
- * change that waited for its push to the source, which is lost: the push is queued to tell it, also that of the push that
- * brings the deletion.
+ * change that waited for its push to the source, which is lost: the push is queued to tell it. The ended binding of the
+ * source keeps what was cancelled, for the return of the Event with the member's copy (`boundEventReturn.ts`).
  */
 async function cancelEvent(
   client: PoolClient,
@@ -41,9 +42,12 @@ async function cancelEvent(
 ): Promise<PushedSpaceEvent[]> {
   const spaceZone = await getSystemTimezone(client);
   const lost: PushedSpaceEvent[] = [];
+  const itemIds: string[] = [];
   const cancel = async (itemId: string, series: ItemRow | null): Promise<void> => {
-    const item = await cancelItem(client, eventsDatabaseId, itemId, binding.userId);
-    if (item === null) return;
+    const cancelled = await cancelItem(client, eventsDatabaseId, itemId, binding.userId);
+    if (cancelled === null) return;
+    const { item, newly } = cancelled;
+    if (newly) itemIds.push(itemId);
     const change = await recordBoundEventPushCancelled(client, itemId, source.id);
     if (change === null) return;
     await enqueueCalendarBoundEventPush(client, itemId);
@@ -54,6 +58,10 @@ async function cancelEvent(
   const series = await getItemById(client, eventsDatabaseId, row.spaceEventId);
   for (const itemId of await seriesItemIds(client, eventsDatabaseId, row.spaceEventId)) await cancel(itemId, series);
   await endAllEventBindings(client, binding.spaceId, binding.masterEventId);
+  await recordEventCancellation(client, binding.spaceId, source.id, {
+    icalUid: filledText(row.baseSnapshot.icalUid),
+    itemIds,
+  });
   return lost;
 }
 

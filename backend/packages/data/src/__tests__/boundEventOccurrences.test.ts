@@ -8,7 +8,7 @@ import {
   CalendarSyncWriteUnsupportedError,
 } from "../calendar/sync/adapter.js";
 import { MAX_EVENT_PUSH_ATTEMPTS } from "../calendar/sync/eventPushJob.js";
-import { remoteEvent } from "../testSupport/accountCalendarFixture.js";
+import { } from "../testSupport/accountCalendarFixture.js";
 import { updateSpace } from "../tenancy/updateSpace.js";
 import { writePageTextBlocks } from "../testSupport/pageFixtures.js";
 import {
@@ -363,26 +363,12 @@ describe("a provider's exception of a bound series", () => {
   });
 });
 
-it("a cancelled single Event stays cancelled when the provider restores it", async () => {
-  const world = await worlds.newWorld();
-  const lunch = remoteEvent("lunch", { name: "Lunch", date: DAY, timeFrom: "12:00", timeTo: "13:00" });
-  const eventId = await worlds.attachRemote(world, world.a, { ...lunch, icalUid: "lunch@provider.example" });
-  world.a.fake.deleteEvent("work", "lunch");
-  await worlds.passUntilDecided(world.a);
-  const cancelled = await worlds.stored(eventId);
-  expect(cancelled.properties.cancelled).toBe(true);
-
-  world.a.fake.putEvent("work", { ...lunch, icalUid: "lunch@provider.example" });
-  await worlds.pass(world.a);
-
-  expect(await worlds.stored(eventId)).toEqual(cancelled);
-});
-
-it("a cancelled series stays cancelled when the provider restores it", async () => {
+it("a cancelled series and its exception come back when the provider restores them", async () => {
   const world = await worlds.newWorld();
   const seriesId = await worlds.attachRemote(world, world.a, weekly("weekly"), {
     others: [exceptionOf("weekly", DAY)],
   });
+  const before = await onlyOccurrence(seriesId);
   world.a.fake.deleteEvent("work", `weekly-${DAY}`);
   world.a.fake.deleteEvent("work", "weekly");
   await worlds.passUntilDecided(world.a);
@@ -393,7 +379,10 @@ it("a cancelled series stays cancelled when the provider restores it", async () 
   world.a.fake.putEvent("work", exceptionOf("weekly", DAY));
   await worlds.pass(world.a);
 
-  expect([await worlds.stored(seriesId), await onlyOccurrence(seriesId)]).toEqual(cancelled);
+  expect((await worlds.stored(seriesId)).properties.cancelled ?? null).toBeNull();
+  const { id, properties } = await onlyOccurrence(seriesId);
+  expect(id).toBe(before.id);
+  expect(properties).toMatchObject({ cancelled: null, timeFrom: "10:00" });
 });
 
 describe("the page of an occurrence of a bound series", () => {
