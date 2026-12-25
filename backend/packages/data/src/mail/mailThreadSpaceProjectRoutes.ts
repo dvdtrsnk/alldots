@@ -11,24 +11,21 @@ import {
   type RouteUrl,
   type RouteUser,
 } from "../customRoute.js";
-import { spaceReadOnlyError, withTransaction } from "../db/pool.js";
-import { NotFoundError, ValidationError } from "../errors.js";
-import {
-  deleteMailThreadLinks,
-  listMailThreadLinks,
-  upsertMailThreadLink,
-} from "../projectTransfer/personalSpaceLinksStore.js";
+import { withTransaction } from "../db/pool.js";
+import { ValidationError } from "../errors.js";
+import { deleteMailThreadLinks, listMailThreadLinks } from "../projectTransfer/personalSpaceLinksStore.js";
 import { getActiveSpaceMembership } from "../tenancy/membershipsStore.js";
-import { announceMailThreadChanged, resolveMailThreadForAction } from "./mailThreadActions.js";
+import { announceMailThreadChanged } from "./mailThreadActions.js";
 import { lockMailThreadMutation } from "./mailThreadMutationGuard.js";
 import { readMailThreadSpaceProjects, type MailThreadSpaceProject } from "./mailThreadSpaceLinksStore.js";
+import { listKeptSourceMessages, type SourceMessage } from "./sharedMail/personalConversation.js";
 import {
-  listKeptSourceMessages,
-  readThreadWithAliases,
-  type SourceMessage,
-} from "./sharedMail/personalConversation.js";
-import { enqueueShareMailThread } from "./sharedMail/sharedMailQueue.js";
-import { openConversationInSpace, removeOwnConversation, requireKeeperRole } from "./sharedMail/threadSharing.js";
+  addThreadToSpaceProject,
+  openConversationInSpace,
+  removeOwnConversation,
+  requireKeeperRole,
+  requireThread,
+} from "./sharedMail/threadSharing.js";
 
 export interface MailThreadSpaceProjectBody {
   /** The live thread: a merged-away id is answered with its target. */
@@ -46,13 +43,6 @@ export interface MailThreadSpaceProjectPreview {
 async function readLinkedBody(client: PoolClient, threadId: string): Promise<MailThreadSpaceProjectBody> {
   const spaceProjects = (await readMailThreadSpaceProjects(client, [threadId])).get(threadId) ?? [];
   return { threadId, spaceProject: spaceProjects[0] ?? null, spaceProjects };
-}
-
-async function requireThread(client: PoolClient, requestedId: string) {
-  const threadId = await resolveMailThreadForAction(client, requestedId);
-  const thread = await readThreadWithAliases(client, threadId);
-  if (thread === null) throw new NotFoundError("Thread not found");
-  return thread;
 }
 
 function previewOf(messages: readonly SourceMessage[]): MailThreadSpaceProjectPreview {
@@ -88,27 +78,20 @@ export function createMailThreadSpaceProjectSetRouteHandler(pool: Pool) {
     }
     const { spaceId, projectId, dryRun = false } = parsed.data;
     const userId = ctx.identity.user.id;
-    const { thread, messages } = await withTransaction(pool, async (client) => {
-      const thread = await requireThread(client, requestedThreadId);
-      return { thread, messages: await listKeptSourceMessages(client, thread.threadId) };
-    });
-    await openConversationInSpace(
-      pool,
-      { spaceId, projectId, userId, sourceThreadIds: thread.ids, sourceThreadId: thread.threadId, messages },
-      { dryRun },
-    );
-    if (dryRun) return { status: 200, body: previewOf(messages) };
-    const body = await withTransaction(pool, async (client) => {
-      await lockMailThreadMutation(client);
-      const current = await requireThread(client, requestedThreadId);
-      const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
-      if (membership === null) throw new NotFoundError("Not found");
-      if (membership.role === "viewer") throw spaceReadOnlyError();
-      if (await upsertMailThreadLink(client, { threadItemId: current.itemId, spaceId, projectId }))
-        announceMailThreadChanged(client, current.threadId);
-      await enqueueShareMailThread(client, { spaceId, threadId: current.threadId });
-      return readLinkedBody(client, current.threadId);
-    });
+    if (dryRun) {
+      const { thread, messages } = await withTransaction(pool, async (client) => {
+        const thread = await requireThread(client, requestedThreadId);
+        return { thread, messages: await listKeptSourceMessages(client, thread.threadId) };
+      });
+      await openConversationInSpace(
+        pool,
+        { spaceId, projectId, userId, sourceThreadIds: thread.ids, sourceThreadId: thread.threadId, messages },
+        { dryRun },
+      );
+      return { status: 200, body: previewOf(messages) };
+    }
+    const added = await addThreadToSpaceProject(pool, { userId, requestedThreadId, spaceId, projectId });
+    const body = await withTransaction(pool, (client) => readLinkedBody(client, added.threadId));
     return { status: 200, body };
   };
 }

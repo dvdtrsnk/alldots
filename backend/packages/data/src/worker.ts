@@ -107,6 +107,7 @@ import {
   requireSharedMailRuntime,
   setSharedMailRuntime,
 } from "./mail/sharedMail/shareMailThreadJob.js";
+import { handleShareMailReplyTask } from "./mail/sharedMail/replyTo.js";
 import { handleSharedMailBytesTask, handleSharedMailSettleTask } from "./mail/sharedMail/sharedMailJobs.js";
 
 function requirePropertyType(payload: unknown, field: string): PropertyType {
@@ -322,6 +323,9 @@ export function createCoreTaskList(
     },
     [CORE_TASK_NAMES.SHARE_MAIL_THREAD]: async (payload) => {
       await handleShareMailThreadTask(pool, requireSharedMailRuntime(), payload);
+    },
+    [CORE_TASK_NAMES.SHARE_MAIL_REPLY]: async (payload) => {
+      await handleShareMailReplyTask(pool, payload);
     },
     [CORE_TASK_NAMES.SHARED_MAIL_SETTLE]: async () => {
       await handleSharedMailSettleTask(pool);

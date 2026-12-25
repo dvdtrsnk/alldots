@@ -56,3 +56,13 @@ export async function enqueueSharedMailBytes(
     { maxAttempts: BYTES_MAX_ATTEMPTS, runAt },
   );
 }
+
+export async function enqueueShareMailReply(
+  client: PoolClient,
+  reply: { spaceId: string; emailId: string; draftItemId: string },
+): Promise<void> {
+  await enqueueJob(client, CORE_TASK_NAMES.SHARE_MAIL_REPLY, reply, {
+    jobKey: `share-mail-reply:${reply.draftItemId}`,
+    maxAttempts: 8,
+  });
+}

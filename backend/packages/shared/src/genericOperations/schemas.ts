@@ -536,6 +536,8 @@ const SearchMailResultSchema = z
     itemId: canonicalUuid,
     databaseId: canonicalUuid,
     databaseKey: z.string().min(1),
+    /** In a space only: the reader's own thread of this conversation, `null` when they added none. */
+    mine: canonicalUuid.nullable().optional(),
     ...searchResultFields,
   })
   .strict();

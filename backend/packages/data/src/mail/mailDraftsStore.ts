@@ -33,6 +33,13 @@ export interface MailDraft {
   createdAt: Date;
   updatedAt: Date;
   sentAt: Date | null;
+  /** The message of a space this draft answers or forwards, as its member asked. */
+  replyTo: MailDraftReplyTo | null;
+}
+
+export interface MailDraftReplyTo {
+  spaceId: string;
+  emailId: string;
 }
 
 export interface InsertMailDraftInput {
@@ -50,6 +57,7 @@ export interface InsertMailDraftInput {
   createdBy: MailDraftActor;
   agentRunId?: string | null;
   conversationId?: string | null;
+  replyTo?: MailDraftReplyTo;
 }
 
 /** A field left `undefined` is unchanged; `null` clears a nullable field. */
@@ -96,11 +104,13 @@ type DraftDbRow = {
   created_at: Date;
   updated_at: Date;
   sent_at: Date | null;
+  reply_to_space_id: string | null;
+  reply_to_email_id: string | null;
 };
 
 const COLUMNS = `email_item_id, mailbox_item_id, thread_id, mode, source_email_item_id, in_reply_to,
   "references", from_address, to_recipients, cc_recipients, bcc_recipients, created_by, last_edited_by,
-  agent_run_id, conversation_id, created_at, updated_at, sent_at`;
+  agent_run_id, conversation_id, created_at, updated_at, sent_at, reply_to_space_id, reply_to_email_id`;
 
 function toRecipients(value: unknown, column: string): MailDraftRecipient[] {
   assertShape(
@@ -137,6 +147,10 @@ function toDraft(row: DraftDbRow): MailDraft {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     sentAt: row.sent_at,
+    replyTo:
+      row.reply_to_space_id === null || row.reply_to_email_id === null
+        ? null
+        : { spaceId: row.reply_to_space_id, emailId: row.reply_to_email_id },
   };
 }
 
@@ -156,8 +170,8 @@ export async function insertMailDraft(db: Queryable, input: InsertMailDraftInput
       `INSERT INTO mail_drafts
          (email_item_id, mailbox_item_id, thread_id, mode, source_email_item_id, in_reply_to, "references",
           from_address, to_recipients, cc_recipients, bcc_recipients, created_by, last_edited_by,
-          agent_run_id, conversation_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12, $12, $13, $14)
+          agent_run_id, conversation_id, reply_to_space_id, reply_to_email_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, $12, $12, $13, $14, $15, $16)
        RETURNING ${COLUMNS}`,
       [
         input.emailItemId,
@@ -174,6 +188,8 @@ export async function insertMailDraft(db: Queryable, input: InsertMailDraftInput
         input.createdBy,
         input.agentRunId ?? null,
         input.conversationId ?? null,
+        input.replyTo?.spaceId ?? null,
+        input.replyTo?.emailId ?? null,
       ],
     );
     const row = rows[0];

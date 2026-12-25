@@ -25,6 +25,10 @@ import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } f
 import { LocalFsBlobStorageWriter } from "../blobStorage.js";
 import type { MailContentProviders } from "../mailMessageContent.js";
 import { getMailThreadDetail } from "../mailThreadDetail.js";
+import { createMailDraftCreateRouteHandler, createMailDraftReadRouteHandler } from "../mailDraftRouteHandlers.js";
+import { sendMailDraft } from "../mailDraftSend.js";
+import { handleShareMailReplyTask } from "../sharedMail/replyTo.js";
+import { recordingTransport, sendAdapters, transportFor } from "../../testSupport/mailSendFakes.js";
 import {
   createMailThreadSpaceProjectClearRouteHandler,
   createMailThreadSpaceProjectSetRouteHandler,
@@ -395,5 +399,52 @@ describe("the mail of a shared project", () => {
     await expect(share(viewer, threadId)).rejects.toMatchObject({ code: "space_read_only" });
     const other = await receive(stranger, { id: "<s@x.test>", day: 1 });
     await expect(share(stranger, other.threadId)).rejects.toMatchObject({ code: "not_found" });
+  });
+  const replyContext = (member: Member) => ({
+    identity: { user: { id: member.userId, locale: "en" } },
+    params: {},
+  });
+
+  it("answers from the member's own account, and the sent answer joins the project for an editor only", async () => {
+    const threadId = await conversation();
+    await share(editor, threadId);
+    await runShare(editor, threadId);
+    const [first] = (await threadDetail(owner)).messages;
+    if (!first) throw new Error("No message");
+    const replyTo = { spaceId, emailId: first.emailId };
+    const created = await inMember(owner, () =>
+      createMailDraftCreateRouteHandler(pool)({
+        ...replyContext(owner),
+        body: { mailboxId: owner.mailbox.id, mode: "reply", body: "my answer", replyTo },
+      }),
+    );
+    expect(created.body).toMatchObject({
+      subject: "Re: Garden plan",
+      to: [{ address: "klient@example.test" }],
+      replyTo: { ...replyTo, projectIds: [project] },
+    });
+    expect(created.body.body).toContain("> first about the hedge");
+
+    const transport = recordingTransport();
+    const sent = await inMember(owner, () =>
+      sendMailDraft(pool, created.body.id, sendAdapters(transportFor(transport))),
+    );
+    expect(transport.sent).toHaveLength(1);
+    const { rows } = await admin.query<{ payload: { payload?: unknown } }>(
+      `SELECT j.payload FROM graphile_worker._private_jobs j JOIN graphile_worker._private_tasks t ON t.id = j.task_id
+        WHERE t.identifier = 'shareMailReply'`,
+    );
+    expect(rows).toHaveLength(1);
+    await inMember(owner, () => handleShareMailReplyTask(pool, rows[0]?.payload.payload));
+    if (!sent.threadId) throw new Error("The sent message has no thread");
+    await runShare(owner, sent.threadId);
+
+    const detail = await threadDetail(editor);
+    expect((await listThreads(editor)).threads).toHaveLength(1);
+    expect(detail.messages.map((message) => message.bodyText.split("\n")[0])).toContain("my answer");
+    const read = await inMember(owner, () =>
+      createMailDraftReadRouteHandler(pool)({ ...replyContext(owner), params: { id: created.body.id }, body: null }),
+    );
+    expect(read.body.replyTo).toEqual({ ...replyTo, projectIds: [project] });
   });
 });

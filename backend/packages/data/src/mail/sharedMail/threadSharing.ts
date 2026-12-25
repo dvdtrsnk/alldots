@@ -5,7 +5,17 @@ import { withTransaction, assertMemberMayWrite, spaceReadOnlyError } from "../..
 import { ConflictError, NotFoundError, ValidationError } from "../../errors.js";
 import { findProjectVisibleToPerson } from "../../scheduler/heartbeatRunScope.js";
 import { eraseSharedMailSources } from "./eraseSharedMail.js";
-import { identityOf, type SourceMessage } from "./personalConversation.js";
+import { upsertMailThreadLink } from "../../projectTransfer/personalSpaceLinksStore.js";
+import { getActiveSpaceMembership } from "../../tenancy/membershipsStore.js";
+import { announceMailThreadChanged, resolveMailThreadForAction } from "../mailThreadActions.js";
+import { lockMailThreadMutation } from "../mailThreadMutationGuard.js";
+import {
+  identityOf,
+  listKeptSourceMessages,
+  readThreadWithAliases,
+  type SourceMessage,
+} from "./personalConversation.js";
+import { enqueueShareMailThread } from "./sharedMailQueue.js";
 import { listSharedMailSources, openSharedMailSource, type SharedMailSource } from "./sharedMailStore.js";
 import { inKeptSpace, mayKeepMail, readKeeperRole } from "./sharedMailSpace.js";
 import { asSharedMailWriter } from "./sharedMailWriter.js";
@@ -33,6 +43,8 @@ export interface AddedConversation {
   sourceThreadIds: string[];
   sourceThreadId: string;
   messages: readonly SourceMessage[];
+  /** The kept thread an answer joins, whatever its messages are. */
+  intoThreadId?: string;
 }
 
 async function requireSpaceProject(client: PoolClient, projectId: string): Promise<void> {
@@ -75,7 +87,10 @@ export async function openConversationInSpace(
         const [first] = added.messages;
         if (first === undefined)
           throw new ConflictError("The thread has no message to share", undefined, "mail_thread_not_shareable");
-        const threadId = (await findKeptThreadOf(client, added)) ?? (await createKeptThread(client, first.subject));
+        const threadId =
+          added.intoThreadId ??
+          (await findKeptThreadOf(client, added)) ??
+          (await createKeptThread(client, first.subject));
         await openSharedMailSource(client, {
           threadId,
           userId: added.userId,
@@ -122,4 +137,51 @@ export async function removeKeptThread(pool: Pool, target: { threadId: string; p
     if (threadId === null || removed.length === 0) throw new NotFoundError("Thread not found");
     return threadId;
   });
+}
+
+/**
+ * Adds the thread to the project of the space: the source is opened there, then one transaction of the personal tenant
+ * writes the link and queues the copy.
+ */
+export async function addThreadToSpaceProject(
+  pool: Pool,
+  input: { userId: string; requestedThreadId: string; spaceId: string; projectId: string; intoThreadId?: string },
+): Promise<{ threadId: string; messages: SourceMessage[] }> {
+  const { userId, requestedThreadId, spaceId, projectId, intoThreadId } = input;
+  const { thread, messages } = await withTransaction(pool, async (client) => {
+    const thread = await requireThread(client, requestedThreadId);
+    return { thread, messages: await listKeptSourceMessages(client, thread.threadId) };
+  });
+  await openConversationInSpace(
+    pool,
+    {
+      spaceId,
+      projectId,
+      userId,
+      sourceThreadIds: thread.ids,
+      sourceThreadId: thread.threadId,
+      messages,
+      ...(intoThreadId === undefined ? {} : { intoThreadId }),
+    },
+    { dryRun: false },
+  );
+  const threadId = await withTransaction(pool, async (client) => {
+    await lockMailThreadMutation(client);
+    const current = await requireThread(client, requestedThreadId);
+    const membership = await getActiveSpaceMembership(client, spaceId, userId, { lock: "share" });
+    if (membership === null) throw new NotFoundError("Not found");
+    if (membership.role === "viewer") throw spaceReadOnlyError();
+    if (await upsertMailThreadLink(client, { threadItemId: current.itemId, spaceId, projectId }))
+      announceMailThreadChanged(client, current.threadId);
+    await enqueueShareMailThread(client, { spaceId, threadId: current.threadId });
+    return current.threadId;
+  });
+  return { threadId, messages };
+}
+
+export async function requireThread(client: PoolClient, requestedId: string) {
+  const threadId = await resolveMailThreadForAction(client, requestedId);
+  const thread = await readThreadWithAliases(client, threadId);
+  if (thread === null) throw new NotFoundError("Thread not found");
+  return thread;
 }

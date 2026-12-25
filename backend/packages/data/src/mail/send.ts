@@ -14,6 +14,7 @@ import { linkEmailEnvelopeToPeople } from "./personLinkingActions.js";
 import { retireSupersededSempDrafts } from "./draftRetirement.js";
 import { requestMailSendApproval } from "./mailSendApproval.js";
 import { getMailDraft, markMailDraftSent } from "./mailDraftsStore.js";
+import { enqueueShareMailReply } from "./sharedMail/sharedMailQueue.js";
 import { announceMailThreadChanged } from "./mailThreadActions.js";
 import {
   adoptProviderSentIdentity,
@@ -402,13 +403,16 @@ export async function sendDraftEmail(
 
     // Only Alldots-written drafts have a `mail_drafts` row. The item is already locked, so the row follows
     // the lock order.
-    if ((await getMailDraft(client, input.draftItemId)) !== null) {
-      await markMailDraftSent(client, input.draftItemId, sentAt);
-    }
+    const draft = await getMailDraft(client, input.draftItemId);
+    if (draft !== null) await markMailDraftSent(client, input.draftItemId, sentAt);
     // The claim row is the message's own: a thread merge since the claim moved it onto the live thread.
     const threadId = (await getMailMessageMetaByItemId(client, input.draftItemId))?.threadId;
     if (!threadId) throw new Error(`The claim of draft ${input.draftItemId} has no thread`);
     announceMailThreadChanged(client, threadId);
+    // An answer to the mail of a shared project joins it; a forward begins a conversation of its own.
+    if (draft?.replyTo && draft.mode !== "forward") {
+      await enqueueShareMailReply(client, { ...draft.replyTo, draftItemId: input.draftItemId });
+    }
     // The provider files no Sent copy: it is recorded with the send, and its job appends it after the commit.
     if (sentCopy !== null) {
       await recordPendingSentCopy(client, { mailboxItemId: input.mailboxItemId, messageId, raw: sentCopy });
