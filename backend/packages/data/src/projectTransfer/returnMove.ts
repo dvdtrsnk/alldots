@@ -26,6 +26,7 @@ import { logger } from "./logger.js";
 import { moveBetweenOwnTenants, type TransferHalf } from "./moveBetweenOwnTenants.js";
 import { insertRows } from "./movedRows.js";
 import { deleteParkedRows, insertParkedRows } from "./parkedRowsStore.js";
+import { bringAgent } from "./parts/agentReturn.js";
 import { enqueueRollups } from "./parts/items.js";
 import { enqueueMovedTaskJobs } from "./parts/series.js";
 import { replaceIds } from "./parts/viewConfigTransfer.js";
@@ -185,6 +186,13 @@ async function bringContent(half: TransferHalf, content: SpaceContent, first: bo
   await enqueueMovedTaskJobs(client, { itemIds: [...arrivingIds, ...hosted] }, hosted);
   await insertThreadProjectEdges(client, spaceTenantId, threads, unrestored);
   await settleReturnedValueLinks(client, parked.links);
+  const trashAfter = transfer.trashAfter === true;
+  await bringAgent(
+    client,
+    content.agent,
+    { spaceTenantId, ownerUserId, trashAfter, itemIds: arrivingIds, systemIds },
+    unrestored,
+  );
   if (first && transfer.trashAfter) await trashProject(client, target, transfer.projectItemId);
 
   await recordUnrestored(client, transfer.id, unrestored.counts);

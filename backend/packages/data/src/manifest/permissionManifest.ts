@@ -5,6 +5,7 @@ import { leaveOutClosedDatabaseOptions, listClosedAppModuleOwnerIds } from "../a
 import { visibleDatabaseIds } from "../chokePoint/itemsStore.js";
 import { listPropertiesByDatabase } from "../chokePoint/propertiesStore.js";
 import { parseHeartbeatRule, type AnyHeartbeatRule } from "../scheduler/rule.js";
+import { agentReadableHeartbeatSql } from "../scheduler/schedulerStore.js";
 import { closedAppModuleHeartbeatSql } from "../scheduler/closedAppModuleHeartbeats.js";
 import { ALLDOTS_READ_ONLY_MODULE_IDS } from "../seed/inboxPipelineKeys.js";
 import { getGrantedMcpAgentTools, type McpAgentToolProjection } from "../mcp/mcpAgentTools.js";
@@ -138,7 +139,7 @@ export async function generatePermissionManifest(
   // name nor the id of the database its rule watches reaches the run's context.
   const { rows: heartbeatRows } = await client.query<{ id: string; name: string; action_id: string; rule: unknown }>(
     `SELECT h.id, h.name, h.action_id, h.rule FROM project_heartbeats h
-     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")}
+     WHERE h.project_item_id = $1 AND NOT ${closedAppModuleHeartbeatSql("h")} AND ${agentReadableHeartbeatSql("h")}
      ORDER BY h.created_at, h.id`,
     [projectItemId],
   );
