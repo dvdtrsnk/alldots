@@ -3,6 +3,7 @@ import { runInTenant } from "@alldots/shared";
 import { getTenantOwnerUserId } from "../auth/usersStore.js";
 import { eraseUserFromItems } from "../chokePoint/itemsStore.js";
 import { detachUserFromSpaceEventBindings, endMemberSpaceEventBindings } from "../calendar/calendarBindingStore.js";
+import { clearMailInviter } from "../calendar/eventCalendarFactsStore.js";
 import { deleteSyncRecordsOfUser } from "../calendar/sync/boundEventSyncRecordStore.js";
 import { clearCredentialAccessActor } from "../credentials/externalCredentialsStore.js";
 import { withTransaction } from "../db/pool.js";
@@ -68,7 +69,8 @@ async function deleteAssignedNotifications(
  *   their id is removed from every `member` value, so the content stays;
  * - rows that name the user as the actor or owner of content (agent runs, agent guidance, space invitations) name the
  *   space's active owner instead, and a decision or resolution by the user (approvals, drift findings) and a credential
- *   access of theirs name nobody; the event bindings of the user stay, ended and without a member;
+ *   access of theirs name nobody; the event bindings of the user stay, ended and without a member, and a meeting whose
+ *   guests they invited by mail stays locked without an inviter;
  * - exports the user requested name the space's active owner and expire, so the expiry sweep deletes them with their
  *   files.
  * `mail_oauth_states` cascades with the membership.
@@ -136,6 +138,7 @@ export async function detachUsersFromSpaces(pool: Pool, userIds: readonly string
             endedEventBindings: await endMemberSpaceEventBindings(client, spaceId, userId),
             eventSyncRecords: await deleteSyncRecordsOfUser(client, spaceId, userId),
             eventBindings: await detachUserFromSpaceEventBindings(client, spaceId, userId),
+            mailInviters: await clearMailInviter(client, userId),
           };
           logger.info({ spaceId, step: "spaceMember", counts }, "tenant_purge_step");
         }
