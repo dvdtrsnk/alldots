@@ -674,6 +674,23 @@ it("says of the result of a confirmed card where it is, and refuses to undo it",
   expect(rows).toEqual([{ tenant_id: shared.spaceTenantId, deleted_at: null }]);
 });
 
+it("lets a card it closed be reopened, which is then invalid", async () => {
+  const { world } = owner;
+  const root = await world.newProject({ name: "Greenhouse" });
+  const cardId = await createTaskCard(pool, world, root);
+  const shared = await prepareShare(adminPool, pool, owner, root);
+  await runTransferStrictly(pool, shared.id);
+  const cardProperties = async () =>
+    (await adminPool.query<{ properties: Row }>("SELECT properties FROM items WHERE id = $1", [cardId])).rows[0]
+      ?.properties;
+  expect(await cardProperties()).toMatchObject({ status: "rejected", invalidReason: { code: "projectShared" } });
+
+  const identity = { user: { id: owner.userId } };
+  await world.run(() => createReopenProposalRouteHandler(pool)({ params: { id: cardId }, body: {}, identity }));
+
+  expect((await cardProperties())?.status).toBe("invalid");
+});
+
 it("leads the pointers of an earlier share to the space of an item that is shared later", async () => {
   const { projects, tasks } = project;
   const pointerTo = async (itemId: string) => {

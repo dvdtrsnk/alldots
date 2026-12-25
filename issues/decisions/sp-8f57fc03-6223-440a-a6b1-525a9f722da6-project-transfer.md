@@ -161,8 +161,9 @@ sp-74f39d4c-d2c0-45d2-b09e-6233d35aacfd cover them; a move that holds its locks 
 
 - It takes everything the space holds, not a walk from the root: what members added without a project comes too. It locks the space's
   tenant row and all its memberships first and ends them in the same commit, so nobody can write beside it.
-- A file, person or company that has an original folds into it. Only what a member changed counts; it fills an empty field of the original, and a differing value
-  is written to its notes. A member must not be able to change the owner's address book. The notes page returns as any page does. A blob whose bytes the owner's tenant already holds is
+- A file, person or company that has an original folds into it. Only what a member changed counts; it fills an empty field of the original. A differing value
+  and a notes page members wrote on come to a page of their own at the original, which no copy for a space ever takes along (sp-77fa143c-90d1-4e73-83ee-31b64361ebe4). A member must not be able to change the owner's
+  address book, and the members of one project must not read those of another. A blob whose bytes the owner's tenant already holds is
   mapped to that one.
 - A page gets its original document back with the changes of the shared time appended, so its history is whole.
 - Instructions that differ and were not last saved by the owner wait for the owner's review, and a heartbeat that is new or changed comes

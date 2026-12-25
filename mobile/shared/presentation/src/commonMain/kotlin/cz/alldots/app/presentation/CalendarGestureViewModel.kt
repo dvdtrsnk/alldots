@@ -30,6 +30,7 @@ import kotlinx.coroutines.sync.withLock
  * an event waits in a queue for the writes before it and their reloads, and then reads the item again, so quick taps
  * and drops one after another all happen, each on the version the earlier one left.
  */
+@Suppress("TooManyFunctions") // The one owner of the gestures: each kind of gesture and write is a function.
 abstract class CalendarGestureViewModel internal constructor(
     initialDay: String,
     loadWindow: LoadCalendarWindow,
@@ -141,6 +142,9 @@ abstract class CalendarGestureViewModel internal constructor(
      * when their turn comes, so the write names the version the earlier writes left. An item that is gone by then
      * is left alone. A refused write is made once more after the window is read again.
      *
+     * [repeats] says, once a write was refused, whether it may be made once more. [ended] is told once, when the turn
+     * is over and before the window is read again, whether the write succeeded.
+     *
      * The move or the delete [placing] the write makes is drawn at once when the item is one of the window, and the
      * drag that moved it ends; it goes back when the write does not happen. Any other write keeps the drag's preview
      * until the window read after it is shown.
@@ -149,6 +153,8 @@ abstract class CalendarGestureViewModel internal constructor(
         itemId: String,
         hostId: String?,
         placing: CalendarPlacing? = null,
+        repeats: () -> Boolean = { true },
+        ended: (Boolean) -> Unit = {},
         operation: suspend (CalendarEntry, CalendarEntry?) -> RepositoryResult<Unit>,
     ) {
         val drawn = writesShown.place(placing)
@@ -162,26 +168,15 @@ abstract class CalendarGestureViewModel internal constructor(
                     // Its move draws nothing on a window without the item.
                     writesShown.unplace(placing)
                     update { it.copy(drag = null) }
+                    ended(false)
                     return@withLock
                 }
                 update { it.copy(busy = true, problem = false, problemFailure = null) }
                 val first = guarded { operation(entry, host) }
-                // Refused, most often because the item changed elsewhere since the window was read: the window is read
-                // again and the change is made once more to the item as it is now.
-                val result = if (first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED) {
-                    reload()
-                    state.first { !it.busy }
-                    val fresh = entryOf(itemId)
-                    val freshHost = hostId?.let { entryOf(it) }
-                    if (fresh == null || (hostId != null && freshHost == null)) {
-                        first
-                    } else {
-                        update { it.copy(busy = true) }
-                        guarded { operation(fresh, freshHost) }
-                    }
-                } else {
-                    first
-                }
+                // Refused, most often because the item changed elsewhere since the window was read.
+                val refused = first is RepositoryResult.Failure && first.kind == FailureKind.REJECTED
+                val result = if (refused) again(itemId, hostId, first, repeats, operation) else first
+                ended(result is RepositoryResult.Content)
                 when (result) {
                     is RepositoryResult.Content -> {
                         writesShown.written(placing)
@@ -192,6 +187,30 @@ abstract class CalendarGestureViewModel internal constructor(
                 }
                 state.first { !it.busy }
             }
+        }
+    }
+
+    /**
+     * Reads the window again and makes the refused change once more to the item as it is now, when [repeats] allows it
+     * and the items are still there; answers [first] otherwise.
+     */
+    private suspend fun again(
+        itemId: String,
+        hostId: String?,
+        first: RepositoryResult<Unit>?,
+        repeats: () -> Boolean,
+        operation: suspend (CalendarEntry, CalendarEntry?) -> RepositoryResult<Unit>,
+    ): RepositoryResult<Unit>? {
+        reload()
+        state.first { !it.busy }
+        val fresh = entryOf(itemId)
+        val freshHost = hostId?.let { entryOf(it) }
+        val there = fresh != null && (hostId == null || freshHost != null)
+        return if (fresh != null && there && repeats()) {
+            update { it.copy(busy = true) }
+            guarded { operation(fresh, freshHost) }
+        } else {
+            first
         }
     }
 

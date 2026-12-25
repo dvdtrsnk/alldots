@@ -203,10 +203,16 @@ export async function findReturnOfSpace(
 }
 
 /** Ids of the unfinished transfers of an owner, locked to the end of the transaction. */
-export async function lockUnfinishedTransferIds(client: PoolClient, ownerUserId: string): Promise<string[]> {
+export async function lockUnfinishedTransferIds(
+  client: PoolClient,
+  ownerUserId: string,
+  spaceTenantId: string | null = null,
+): Promise<string[]> {
   const { rows } = await client.query<{ id: string }>(
-    "SELECT id FROM project_transfers WHERE owner_user_id = $1 AND finished_at IS NULL ORDER BY id FOR UPDATE",
-    [ownerUserId],
+    `SELECT id FROM project_transfers
+      WHERE owner_user_id = $1 AND finished_at IS NULL AND ($2::uuid IS NULL OR space_tenant_id = $2)
+      ORDER BY id FOR UPDATE`,
+    [ownerUserId, spaceTenantId],
   );
   return rows.map((row) => row.id);
 }

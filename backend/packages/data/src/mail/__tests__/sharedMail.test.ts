@@ -402,11 +402,57 @@ describe("the mail of a shared project", () => {
          jsonb_build_object('address', $2::text))) WHERE tenant_id = $1`,
       [editor.tenantId, BCC],
     );
+    const { rows: own } = await admin.query<{ email_id: string; thread_item_id: string }>(
+      `SELECT m.item_id AS email_id, t.item_id AS thread_item_id FROM mail_message_meta m
+         JOIN mail_threads t ON t.id = m.thread_id WHERE m.tenant_id = $1 AND m.message_id = '<1@x.test>'`,
+      [editor.tenantId],
+    );
+    const [source] = own;
+    if (!source) throw new Error("No source message");
+    await inMember(editor, () =>
+      createMailDraftCreateRouteHandler(pool)({
+        identity: { user: { id: editor.userId, locale: "en" } },
+        params: {},
+        body: { mailboxId: editor.mailbox.id, mode: "reply", body: "planted draft", sourceEmailId: source.email_id },
+      }),
+    );
+    await admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [
+      editor.mailbox.folders.inbox,
+      JSON.stringify({ name: "planted folder" }),
+    ]);
+    await admin.query("UPDATE items SET properties = properties || $2::jsonb WHERE id = $1", [
+      source.thread_item_id,
+      JSON.stringify({ summary: "planted summary" }),
+    ]);
+    // A personal task linked to the thread.
+    await inMember(editor, async () => {
+      const cp = createChokePoint(pool);
+      const tasks = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "tasks"));
+      const threads = await withTransaction(pool, (client) => getDatabaseByModuleId(client, "threads"));
+      const link = (await cp.listProperties(threads?.id ?? "")).find((property) => property.key === "tasks");
+      if (!tasks || !link) throw new Error("No tasks relation");
+      const task = await cp.createItem({ databaseId: tasks.id, properties: { name: "planted personal task" } });
+      await cp.createRelation({
+        relationPropertyId: link.id,
+        callerItemId: source.thread_item_id,
+        targetItemId: task.id,
+      });
+    });
     await share(editor, threadId);
     await runShare(editor, threadId);
 
     const rows = (await spaceRows()).join("\n");
-    for (const planted of [BCC, "planted junk", "planted trash", "planted other thread", "Secret account"]) {
+    for (const planted of [
+      BCC,
+      "planted junk",
+      "planted trash",
+      "planted other thread",
+      "Secret account",
+      "planted draft",
+      "planted folder",
+      "planted summary",
+      "planted personal task",
+    ]) {
       expect(rows).not.toContain(planted);
     }
   });

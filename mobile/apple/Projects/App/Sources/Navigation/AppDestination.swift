@@ -35,6 +35,8 @@ enum AppDestination: Hashable {
     case calendars
     /// The invitations sheet.
     case invitations
+    /// The sheet of a project's sharing, presented over the stack of `tab`.
+    case projectSharing(projectId: String, tab: AppTab)
     /// The new item sheet, opened for the day `YYYY-MM-DD`, starting at `startMinutes` of the day when it is given.
     case newItem(day: String, startMinutes: Int? = nil)
     /// The page of notes of an item (a project or a subpage), on the stack of `tab`. A subpage has the
@@ -85,7 +87,7 @@ extension AppDestination {
     var presentsAsSheet: Bool {
         switch self {
         case .profile, .details, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem,
-             .mailCompose, .itemSheet: true
+             .mailCompose, .itemSheet, .projectSharing: true
         case .pending, .space, .tasks, .collection, .collectionItem, .notes, .inbox, .mailList,
              .mailThread, .mailFolders, .projectMailSignals, .sempProjectAgent, .sempSpaceRun,
              .sempStatus, .appBlockingSettings, .habits, .recordings, .transcript, .calendarAgenda: false
@@ -110,7 +112,7 @@ extension AppDestination {
         case .mailList(let start, _, _): start.spaceProject?.spaceId
         case .pending, .profile, .sleepPlan, .sleepNight, .calendars, .invitations, .newItem, .inbox,
              .mailThread, .mailFolders, .mailCompose, .projectMailSignals, .sempStatus,
-             .appBlockingSettings, .habits, .calendarAgenda: nil
+             .appBlockingSettings, .habits, .calendarAgenda, .projectSharing: nil
         }
     }
 }

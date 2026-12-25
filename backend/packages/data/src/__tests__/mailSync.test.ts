@@ -2098,6 +2098,24 @@ describe("Graph reconcile core", () => {
     },
   );
 
+  tenantIt("goes by when Graph received a message, not by when it was sent, and stores it once", async () => {
+    const params = await reconcileParams();
+    const sent = new Date(Date.now() - 200 * 24 * 60 * 60 * 1000);
+    const graph = fakeGraphClient({
+      fetchDeltaPage: async () => lastPage("link-1", [change("late", { date: sent, receivedAt: new Date() })]),
+    });
+
+    await reconcile(graph, params);
+    await reconcile(graph, params);
+
+    const { rows } = await pool.query<{ content_state: string; date: string }>(
+      `SELECT m.content_state, i.properties ->> 'date' AS date FROM mail_message_meta m
+         JOIN items i ON i.id = m.item_id WHERE i.database_id = $1`,
+      [params.emailsDatabaseId],
+    );
+    expect(rows.map((row) => [row.content_state, new Date(row.date)])).toEqual([["full", sent]]);
+  });
+
   tenantIt(
     "keeps Graph item/reference annotations in the message body without creating placeholder Files rows on repeat reconcile",
     async () => {

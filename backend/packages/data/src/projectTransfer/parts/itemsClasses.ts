@@ -5,6 +5,16 @@ import type { ColumnClass, PartClasses } from "./part.js";
 const TRANSFER_TABLE = "written by the transfer alone, which knows both tenants";
 
 const transferItem = { holds: ["item"], never: TRANSFER_TABLE } as const satisfies ColumnClass;
+const transferCopy = { holds: ["item", "database"], never: TRANSFER_TABLE } as const satisfies ColumnClass;
+const parkedIds = {
+  holds: ["item", "database", "property", "relationDefinition", "view", "row"],
+  never: TRANSFER_TABLE,
+} as const satisfies ColumnClass;
+/** The key of a create that a job makes can have the id of what it was made from. */
+const createKey = {
+  holds: ["item", "row"],
+  never: "is compared with the key of a repeated create alone",
+} as const satisfies ColumnClass;
 const transferTenant = { holds: ["tenant"], never: TRANSFER_TABLE } as const satisfies ColumnClass;
 /** A card is found by what it names, and the move, which waits for its writer, ends or patches it. */
 const cardReference = {
@@ -114,6 +124,7 @@ export const ITEMS_CLASSES: PartClasses = {
       columns: {
         database_id: { holds: ["database"], never: "is written with the item, whose key to its database holds it" },
         item_id: "item",
+        key: createKey,
       },
     },
     value_links: {
@@ -186,6 +197,10 @@ export const ITEMS_CLASSES: PartClasses = {
       class: "stays",
       columns: {
         id: "row",
+        database_key: {
+          holds: ["database"],
+          never: "is the key of a database, or its id when it has none; " + TRANSFER_TABLE,
+        },
         item_a_tenant_id: transferTenant,
         item_a: transferItem,
         item_b_tenant_id: transferTenant,
@@ -197,16 +212,19 @@ export const ITEMS_CLASSES: PartClasses = {
       class: "stays",
       columns: {
         space_tenant_id: transferTenant,
-        original_id: transferItem,
-        copy_id: transferItem,
+        original_id: transferCopy,
+        copy_id: transferCopy,
         base: { holds: ["option"], never: "names options by key, for comparison alone" },
       },
     },
     project_transfer_parked_rows: {
       class: "stays",
-      columns: { id: "row", space_tenant_id: transferTenant, item_id: transferItem, parked_row: transferItem },
+      columns: { id: "row", space_tenant_id: transferTenant, item_id: transferItem, parked_row: parkedIds },
     },
-    moved_create_keys: { class: "stays", columns: { item_id: transferItem, space_tenant_id: transferTenant } },
+    moved_create_keys: {
+      class: "stays",
+      columns: { key: createKey, item_id: transferItem, space_tenant_id: transferTenant },
+    },
     task_habits: {
       class: "stays",
       columns: { series_id: { holds: ["row"], never: "names no item" }, schedule_epochs: [] },

@@ -36,6 +36,7 @@ import cz.alldots.app.data.HttpSpacesRepository
 import cz.alldots.app.data.InMemoryPlaceholderRepository
 import cz.alldots.app.data.OfflineLayer
 import cz.alldots.app.data.OfflineWarmup
+import cz.alldots.app.data.SharedContent
 import cz.alldots.app.data.SyncSocket
 import cz.alldots.app.data.WorkData
 import cz.alldots.app.domain.CalendarChanges
@@ -44,6 +45,7 @@ import cz.alldots.app.domain.EventSharing
 import cz.alldots.app.domain.InMemoryRecentSearches
 import cz.alldots.app.domain.InboxSpaces
 import cz.alldots.app.domain.ItemChanges
+import cz.alldots.app.domain.ItemRepository
 import cz.alldots.app.domain.LoadOverview
 import cz.alldots.app.domain.LoadPlaceholderItem
 import cz.alldots.app.domain.LoadPlaceholderItems
@@ -65,7 +67,10 @@ import cz.alldots.app.domain.SpaceZones
 import cz.alldots.app.domain.SyncChanges
 import cz.alldots.app.domain.SyncMailThreadList
 import cz.alldots.app.domain.SyncTopic
+import cz.alldots.app.domain.Tenant
+import cz.alldots.app.domain.TenantItemRepository
 import cz.alldots.app.domain.note.PageChanges
+import cz.alldots.app.domain.spaceId
 import cz.alldots.app.presentation.CollectionTarget
 import cz.alldots.app.presentation.CollectionViewModel
 import cz.alldots.app.presentation.CollectionViewModelFactory
@@ -101,6 +106,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -200,6 +206,17 @@ class HomeSDK(
 
     private val spacesRepository = auth.api.offeredSpaces(offersSpaces)
 
+    /** The shared projects among the person's own, what each tenant holds, and the move of an item between them. */
+    internal val shared: SharedContent =
+        SharedContent(auth.api, spacesRepository, offersSpaces) { space(it).api }
+
+    init {
+        // Unconfined, so that a lost space is forgotten before whoever found it out goes on.
+        CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).launch {
+            auth.api.lostSpaces.collect(shared.tenants::forget)
+        }
+    }
+
     // The schema is asked for each time rather than kept for the session, so a changed zone of the person is seen.
     private val spaceZones = SpaceZones(spacesRepository::spaces, collectionReads::refreshSchema)
     private val pageChanges = PageChanges(offline?.pages?.changed ?: emptyFlow())
@@ -215,6 +232,9 @@ class HomeSDK(
 
     /** The shared spaces of the person: the list with its invitations, and the settings of one space. */
     val spaces: SpacesSDK = SpacesSDK.create(auth.api)
+
+    /** The sharing of a project and the invitations to projects. */
+    val sharing: ProjectSharingSDK = ProjectSharingSDK.create(auth.api)
 
     /**
      * The id of each space the person lost, once, after the device deleted what it kept of it: the sync socket reads
@@ -251,6 +271,7 @@ class HomeSDK(
                 recorder,
                 playerSeats,
                 spaceZones,
+                shared,
             )
             if (spaceContents.compareAndSet(current, current + (spaceId to (epoch to created))) &&
                 auth.api.spaceEpoch(spaceId) == epoch
@@ -262,6 +283,13 @@ class HomeSDK(
 
     // The task lists and the Podrobnosti sheet; any write of the window reaches the open lists of the same window.
     private val work = WorkData(auth.api)
+
+    /** The items of every tenant, each read and changed in the one that holds it; an unknown one is personal. */
+    internal val tenantItems: ItemRepository = TenantItemRepository(
+        { tenant -> tenant.spaceId?.let { space(it).items } ?: work.details },
+        shared.tenants,
+        Tenant.Personal,
+    )
 
     /** What a shake of the phone takes back: the changes of tasks and the other screens of the window. */
     val undo: UndoCenter = UndoCenter()

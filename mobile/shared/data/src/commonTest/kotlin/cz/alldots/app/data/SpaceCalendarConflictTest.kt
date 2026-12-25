@@ -1,10 +1,12 @@
 package cz.alldots.app.data
 
+import cz.alldots.app.core.FailureKind
 import cz.alldots.app.core.ItemKind
 import cz.alldots.app.domain.CalendarDay
 import cz.alldots.app.domain.CalendarEntry
 import cz.alldots.app.domain.CalendarEntryKind
 import cz.alldots.app.domain.CalendarSchedule
+import cz.alldots.app.domain.ChangeKind
 import cz.alldots.app.domain.ClockTime
 import cz.alldots.app.domain.ItemChange
 import cz.alldots.app.domain.RepositoryResult
@@ -298,5 +300,185 @@ class SpaceCalendarConflictTest : SpaceConflictFixture() {
 
     @Test fun `an event occurrence stored by the choice of its project takes it over that of its series`() = runTest {
         storedByItsProject(ItemKind.EVENT)
+    }
+
+    private fun task() = entry(CalendarEntryKind.TASK, ClockTime(9 * 60)).copy(status = "notDone")
+
+    private fun event() = entry(CalendarEntryKind.EVENT, ClockTime(9 * 60)).copy(id = CONFLICT_EVENT)
+
+    private suspend fun Device.tickInEvent() {
+        assertIs<RepositoryResult.Content<Unit>>(calendar.completeTaskInEvent(task(), event(), over = "notDone"))
+    }
+
+    private suspend fun Device.skipInEvent(over: String = "notDone") {
+        assertIs<RepositoryResult.Content<Unit>>(calendar.skipTaskInEvent(task(), event(), over))
+    }
+
+    private suspend fun Device.tickThenSkip() {
+        assertIs<RepositoryResult.Content<Unit>>(calendar.setTaskDone(task(), done = true))
+        assertIs<RepositoryResult.Content<Unit>>(calendar.skipTask(task()))
+    }
+
+    /** Makes [writes] without a connection, lets [meanwhile] happen, and reconnects. */
+    private suspend fun TestScope.offlineTicks(
+        meanwhile: SpaceItemServer.() -> Unit,
+        inSpace: Boolean = true,
+        writes: suspend Device.() -> Unit,
+    ): Device = Device(this, inSpace).also { device ->
+        device.schema()
+        device.read()
+        device.disconnect()
+        device.writes()
+        server.meanwhile()
+        device.reconnect()
+    }
+
+    private fun theirs(mine: String, theirs: String) = listOf(Triple("Status", mine as String?, theirs as String?))
+
+    /** Makes [writes] while another member [set] the status, which stays and is listed beside [mine]. */
+    private suspend fun TestScope.refusedTick(
+        set: String,
+        mine: String,
+        theirs: String,
+        kind: ChangeKind = ChangeKind.OTHER,
+        writes: suspend Device.() -> Unit,
+    ) {
+        val device = offlineTicks({ edit("status" to set) }, writes = writes)
+
+        assertEquals(set, server.text("status"))
+        // A command is listed as another change, as a relation is.
+        assertEquals(listOf(kind to FailureKind.REJECTED), device.refused())
+        assertEquals(theirs(mine, theirs), device.refusedValues())
+    }
+
+    @Test fun `a tick in an event leaves the wont do another member set`() = runTest {
+        refusedTick("wontDo", "Done", "Won't do") { tickInEvent() }
+    }
+
+    @Test fun `a skip in an event leaves the done another member set`() = runTest {
+        refusedTick("done", "Won't do", "Done") { skipInEvent() }
+    }
+
+    @Test fun `a tick then a skip in an event leave the done another member set`() = runTest {
+        refusedTick("done", "Won't do", "Done") {
+            tickInEvent()
+            skipInEvent()
+        }
+    }
+
+    @Test fun `a tick then a skip on the own row leave the done another member set`() = runTest {
+        refusedTick("done", "Won't do", "Done", ChangeKind.CHANGED) { tickThenSkip() }
+    }
+
+    @Test fun `a tick then a skip of a day nobody stored leave the done of the one who stored it`() = runTest {
+        val device = Device(this)
+        device.schema()
+        device.disconnect()
+        val day = task().copy(
+            id = "series-1@2026-11-23",
+            readOnly = true,
+            version = null,
+            seriesId = "series-1",
+            occurrenceDate = CalendarDay(2026, 11, 23),
+        )
+        assertIs<RepositoryResult.Content<Unit>>(device.calendar.setTaskDone(day, done = true))
+        val made = device.layer.queued().writes.first().newId.orEmpty()
+        val shown = day.copy(id = made, readOnly = false, version = QUEUED_AT)
+        assertIs<RepositoryResult.Content<Unit>>(device.calendar.skipTask(shown))
+        server.occurrenceStored = true
+        server.edit("status" to "done")
+        device.reconnect()
+
+        assertEquals("done", server.text("status"))
+        assertEquals(listed, device.refused())
+        assertEquals(theirs("Won't do", "Done"), device.refusedValues())
+    }
+
+    @Test fun `a tick in an event is written over a done another property or the nightly run`() = runTest {
+        listOf("status" to "done", "description" to "Eva's", "status" to "missed").forEach { change ->
+            val space = SpaceCalendarConflictTest()
+            space.runWritten(this, change, "done") { it.tickInEvent() }
+        }
+    }
+
+    @Test fun `a tick then a skip are written when nobody else set the status`() = runTest {
+        listOf("name" to "Plan", "description" to "Eva's").forEach { change ->
+            val inEvent = SpaceCalendarConflictTest()
+            inEvent.runWritten(this, change, "wontDo") {
+                it.tickInEvent()
+                it.skipInEvent()
+            }
+            val own = SpaceCalendarConflictTest()
+            own.runWritten(this, change, "wontDo") { it.tickThenSkip() }
+        }
+    }
+
+    private suspend fun runWritten(
+        scope: TestScope,
+        change: Pair<String, String>,
+        status: String,
+        writes: suspend SpaceCalendarConflictTest.(Device) -> Unit,
+    ) {
+        val device = scope.offlineTicks({ edit(change) }) { writes(this@SpaceCalendarConflictTest, this) }
+
+        assertEquals(status, server.text("status"), "$change")
+        assertTrue(device.refused().isEmpty(), "$change")
+    }
+
+    @Test fun `a refused tick in an event that is sent again is written`() = runTest {
+        val device = offlineTicks({ edit("status" to "wontDo") }) { tickInEvent() }
+
+        device.sendRefusedAgain()
+
+        assertEquals("done", server.text("status"))
+        assertTrue(device.refused().isEmpty())
+    }
+
+    @Test fun `a status changed in the sheet behind an own command is written`() = runTest {
+        val device = Device(this)
+        device.schema()
+        val sheet = device.read()
+        device.tickInEvent()
+        device.change(sheet, ItemChange.WontDo)
+        device.reconnect()
+
+        assertEquals("wontDo", server.text("status"))
+        assertTrue(device.refused().isEmpty())
+    }
+
+    @Test fun `a tick or a skip over a status the server no longer holds is refused`() = runTest {
+        data class Case(val over: String, val set: String, val refused: Boolean, val skip: Boolean)
+        listOf(
+            Case("notDone", "notDone", refused = false, skip = false),
+            Case("notDone", "wontDo", refused = true, skip = false),
+            Case("notDone", "done", refused = true, skip = true),
+            Case("done", "done", refused = false, skip = true),
+        ).forEach { case ->
+            val space = SpaceCalendarConflictTest()
+            space.runOver(this, case.over, case.set, case.refused, case.skip)
+        }
+    }
+
+    private suspend fun runOver(scope: TestScope, over: String, set: String, refused: Boolean, skip: Boolean) {
+        val device = scope.offlineTicks({ edit("status" to set) }) {
+            val sent = if (skip) calendar.skipTask(task(), over) else calendar.setTaskDone(task(), true, over)
+            assertIs<RepositoryResult.Content<Unit>>(sent)
+        }
+        val written = if (skip) "wontDo" else "done"
+
+        assertEquals(if (refused) set else written, server.text("status"), "$over $set")
+        assertEquals(if (refused) listed else emptyList(), device.refused(), "$over $set")
+    }
+
+    @Test fun `the command of the personal tenant is sent and kept as it was`() = runTest {
+        val device = offlineTicks({ }, inSpace = false) {
+            assertIs<RepositoryResult.Content<Unit>>(calendar.completeTaskInEvent(task(), event()))
+            val kept = layer.queued().writes.single()
+            assertEquals(listOf(null, null, emptyMap<String, Any>()), listOf(kept.body, kept.before, kept.over))
+        }
+
+        assertEquals("", server.bodies.single())
+        assertEquals("done", server.text("status"))
+        assertTrue(device.refused().isEmpty())
     }
 }
