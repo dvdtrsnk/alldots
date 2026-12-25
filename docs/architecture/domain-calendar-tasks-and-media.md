@@ -2098,8 +2098,9 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   (`tasks/taskHostEventState.ts`), and recomputed by `recomputeTaskHostState` in the transaction of the write that
   makes them stale: a `hostEvents` edge change, an Event schedule update (tasks in id order), the Tasks transform on
   `date`. Time passing is not a trigger; readers compare `hiddenUntil` with the clock.
-- The recompute locks the task row only, never the Events (the routes lock task then edge; Event updates lock Event
-  then tasks).
+- The recompute locks the task row and reads the Events without a lock (the routes lock task then edge; Event updates
+  lock Event then tasks). Only the Event an edge change names in the task's trail is held `FOR KEY SHARE`, which no
+  update of the Event waits for.
 - Trashing an Event recomputes its hosted tasks and keeps the edges. Restoring an Event locks every hosted task row
   (id order) and then deletes their `hostedTasks` edges as the Tasks process; the task is not put back.
 - A task is done in an Event through its `completedInEvent` edge: written by the status hook when the task is
