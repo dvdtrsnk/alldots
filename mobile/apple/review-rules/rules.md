@@ -74,8 +74,10 @@
   scene's `NavigationContext` and its NavigatorUI stacks; a feature never
   imports NavigatorUI, owns a navigation path or presents another feature's
   screen. Navigation state belongs to one scene, so two windows never share it.
-  The scene view holds the root navigator in its `@State`; no closure handed to
-  NavigatorUI captures the scene view, and the destination provider captures
+  `SceneTabs`, the view of the tabs of a signed-in session, holds the root
+  navigator in its `@State`, so that the navigator lives as long as the tabs of
+  one session and one destination provider is registered with it; no closure
+  handed to NavigatorUI captures that view, and the destination provider captures
   the composition weakly, because NavigatorUI keeps it in the root navigation
   state and a strong path back would keep a closed window's composition and
   Kotlin SDK alive.

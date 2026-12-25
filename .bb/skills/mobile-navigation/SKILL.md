@@ -186,15 +186,20 @@ and a new adapter would forget what the stack holds.
   yet, and the registration of another navigator replaces the earlier one.
 - Each window's `AppScene` creates its own `AppComposition`, so each window has
   its own `NavigationContext` and windows never navigate each other.
-- `AppScene` holds the root `Navigator` in its own `@State`
-  (`.navigationRoot(rootNavigator)`); `AppComposition` never holds it.
-  `homeTab`, `settingsTab` and `destinationView` are `static`, every closure
-  in `body` captures only the composition, never `self`, and the
+- `SceneTabs`, the view of the tabs of a signed-in session, holds the root
+  `Navigator` in its own `@State` (`.navigationRoot(rootNavigator)`);
+  `AppScene` and `AppComposition` never hold it. So it lives as long as the
+  tabs of one session. Never replace it while the tabs are on screen, and never
+  keep it for the next session: NavigatorUI registers the provider of
+  `.onNavigationProvidedView` once, with the root navigator of that moment, so
+  under another one every page misses its provider, and a second provider for
+  the same navigator crashes.
+  `tabs`, `stack` and `AppScene.destinationView` are `static`, every closure
+  handed to NavigatorUI captures only the composition, never `self`, and the
   `.onNavigationProvidedView` provider captures it `[weak composition]`. Why:
   NavigatorUI keeps the provider in the root navigation state, with no way to
   unregister it, for as long as that state lives. Capturing `self` reaches the
-  `@State` and `@StateObject` storage that hold that state, so the state keeps
-  itself alive. And on macOS AppKit kept a closed window's tab bar
+  `@State` storage that holds that state, so the state keeps itself alive. And on macOS AppKit kept a closed window's tab bar
   environment, root navigator included, alive, so a provider that holds the
   composition strongly keeps it alive too. Either way every closed window would
   leak its composition and its Kotlin `HomeSDK`; `SceneLifetimeTests` checks

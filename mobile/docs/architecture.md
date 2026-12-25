@@ -402,10 +402,15 @@ already on top; it never uses `launchSingleTop`, which would keep the top entry'
 
 **Apple scene lifetime.** NavigatorUI keeps the destination provider of
 `.onNavigationProvidedView` in the root navigation state for as long as that state
-lives. `AppScene` therefore holds the root `Navigator` in its own `@State`, never in
-`AppComposition`. Every closure it hands NavigatorUI calls static functions and
-captures only the composition, never `self`, whose `@State` storage holds that
-root state. The destination provider captures the composition weakly as well,
+lives, and registers it once, in a task of the view the modifier is on, with the root
+navigator that view is under then. `SceneTabs`, the view of the tabs of a signed-in
+session, therefore holds the root `Navigator` in its own `@State`, never `AppScene` or
+`AppComposition`: the navigator begins and ends with the tabs of one session, and
+exactly one provider is registered with it. Tabs handed another root navigator would
+have no provider, so their pages would show nothing, and a second provider for the
+same navigator crashes NavigatorUI. Every closure `SceneTabs` hands NavigatorUI calls
+static functions and captures only the composition, never `self`, whose `@State`
+storage holds that root state. The destination provider captures the composition weakly as well,
 because on macOS AppKit kept a closed window's tab bar environment, root navigator
 included, alive in `SceneLifetimeTests`, which checks that a closed scene releases
 its composition and its screen model factory.
