@@ -12,7 +12,8 @@ and no client says the word.
 ## 1. The sharing of a project
 
 Server: sp-5ba81059-535d-4c56-b30e-f5b11f5880d3. The path takes the id of any project the person can read, in the personal tenant or in a
-space, at `/api/projects/...` without a space in the path.
+space, at `/api/projects/...` without a space in the path. A project that a space made by hand holds has no sharing: every route here
+answers `404 not_found`, also to a person who can read it.
 
 ### The state
 

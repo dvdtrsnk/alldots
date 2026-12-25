@@ -6,7 +6,7 @@ Question: thr_kjqw6gkj54 built `sp-5ba81059-535d-4c56-b30e-f5b11f5880d3` (11/08)
 - **A bound event whose later change needs a sign-in is a known limit** (chosen). The move waits for a locked series with a pending push and for a waiting change of guests (`parts/events.ts`), and ends after half an hour as `no_progress`. *Name it as `calendarSignIn` now* is rejected: the reason of a waiting change of guests is in its job, not in a push the function reads, and both need an account that lost its sign-in between a change and the share. *Move it without waiting* is rejected: a locked series records no change for its source at the move, so the change would be lost. Nothing is lost by the limit: nothing moves, and after the sign-in a new try goes through.
 - **An event that has not reached its calendar is not counted in `connectedCalendarEvents`** (chosen). *Count it* is rejected: whether it gets there is not known yet, and the count is made of the kind `bound`. The wording covers the whole kind `unsent`, so also an event whose calendar was changed. The criterion that compares the preview with the move leaves such events out, because the move waits until they are bound.
 
-The client contract says the last two as well, because a client reads `reason` and the count from it. The first one needs no change there: `404 not_found` is among the refusals of every route.
+The client contract says all three as well: it promised a sharing for any project the person can read, and a client reads `reason` and the count from it.
 
 ## Exact changes
 
@@ -19,6 +19,7 @@ The client contract says the last two as well, because a client reads `reason` a
 
 `issues/decisions/sp-8f57fc03-6223-440a-a6b1-525a9f722da6-client-contract.md`:
 
+- ````` space, at `/api/projects/...` without a space in the path. ````` became ````` space, at `/api/projects/...` without a space in the path. A project that a space made by hand holds has no sharing: every route here⏎answers `404 not_found`, also to a person who can read it. `````
 - ````` - `failure.reason` is `null` when nothing but a new try helps. ````` became ````` - `failure.reason` is `null` when nothing but a new try helps. One case is not told apart: an event already in its calendar whose later⏎  change waits for a sign-in (one that only its calendar changes, or a change of guests) ends the share as `no_progress` with the reason `null`. `````
 - ````` are the events among `shared.events` that stay in the owner's Google or⏎other connected calendar. ````` became ````` are the events among `shared.events` that stay in the owner's Google or⏎other connected calendar, without those still waiting to be saved there. `````
 

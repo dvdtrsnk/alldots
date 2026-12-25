@@ -10,10 +10,10 @@ parent: "sp-076b81db-7ecc-48fe-a6e5-04c085cd023e"
 assignees: []
 milestone: null
 createdAt: "2026-12-25T10:40:35.168Z"
-updatedAt: "2026-12-25T23:48:34.588Z"
+updatedAt: "2026-12-25T23:53:34.260Z"
 closedAt: null
 source: null
-approval: {"specSha256":"2d00701dc9f1064fb6d051e174c4f2fde0936b34e59fc8e27c75ed6216ff724d","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T23:48:34.588Z"}
+approval: {"specSha256":"edddb741e647bec09bd60da3de7ce014f9cdd06dbcc5b1af5555acd33696818e","source":"repository","actor":"claude-delegated-by-david","at":"2026-12-25T23:53:34.260Z"}
 resolution: null
 ---
 **Blocked by:** sp-31848f25-7f5b-47cb-a13b-abd86b416e1f, sp-384c97b9-5b1b-4a67-97d8-55cfd9709af0, sp-1870f753-d8e7-4272-a5c0-0581564535a7, sp-bd7ccdad-6a8a-406d-8421-d018e4ee8f99, sp-ee0b9151-87b8-4953-a412-f1c069d51c35
@@ -37,7 +37,7 @@ Paths are under `mobile/`. `App/` = `apple/Projects/App/Sources/`, `Ov/` and `Co
 
 NavigatorUI can neither tell nor replace the entries of a path, so an entry stays and what it shows changes.
 
-1. `App/Navigation/MovedScreens.swift` (new), `@MainActor final class MovedScreens: ObservableObject`, owned by `NavigationContext` as `let moved`: `@Published private(set) var moves: [MovedItem]`, `var count: Int`, `func record(_ item: MovedItem)` (a repetition of the last entry is left out, unless a screen was opened since it: only the repetition reaches one opened at the old address, step 1.8), `func address(of destination: AppDestination, openedAt: Int) -> AppDestination`, which applies every move after that position in order, and `reset()`, called by `NavigationContext.reset()`.
+1. `App/Navigation/MovedScreens.swift` (new), `@MainActor final class MovedScreens: ObservableObject`, owned by `NavigationContext` as `let moved`: `@Published private(set) var moves: [MovedItem]`, `var count: Int`, `func opened() -> Int` (the `count`, and it notes that a screen was opened since the last entry), `func record(_ item: MovedItem)` (a repetition of the last entry is left out, unless `opened()` was called since it: only the repetition reaches a screen opened at the old address, step 1.8), `func address(of destination: AppDestination, openedAt: Int) -> AppDestination`, which applies every move after that position in order, and `reset()`, called by `NavigationContext.reset()`.
 2. `App/Navigation/AppDestination+Moved.swift` (new): `func moved(by item: MovedItem) -> AppDestination`. A destination whose `space` is not `item.from` is returned as it is. The `switch` has no default.
 
 | Destination | It is moved when | Result |
@@ -54,7 +54,7 @@ NavigatorUI can neither tell nor replace the entries of a path, so an entry stay
 | every other | never | itself |
 
    **Trap:** database ids differ in each tenant, so a target that keeps its `databaseId` asks the new tenant for a database it does not have. `ofItem` has none.
-3. `NavigatorStackAdapter.swift` remembers with each pushed destination, and with the sheet it presents, the `moved.count` of that moment. `top`, `presented` and `holds(space:)` answer the current address. So no stack of any tab holds a dead address: a second tap on the item is still "already on top", and `closeLostSpaces()` compares with the project's present tenant. Its init gets, last, `moved: MovedScreens = MovedScreens()`; `NavigationContext.register(_:for:)` and `cover(_:with:)` in the same file pass the context's own.
+3. `NavigatorStackAdapter.swift` remembers with each pushed destination, and with the sheet it presents, what `moved.opened()` answers at that moment. `top`, `presented` and `holds(space:)` answer the current address. So no stack of any tab holds a dead address: a second tap on the item is still "already on top", and `closeLostSpaces()` compares with the project's present tenant. Its init gets, last, `moved: MovedScreens = MovedScreens()`; `NavigationContext.register(_:for:)` and `cover(_:with:)` in the same file pass the context's own.
 4. `App/Screens/MovedDestination.swift` (new), the view every destination goes through in `AppScene.destinationView`: `@State opened` (the `count` when it was made), `@State shown`, `@StateObject hold = ScreenHold()`. It shows `destinationContent(shown)` with `.id(shown.screen)` and `\.screenHold`. When the address changes, and each time `hold.changes` changes, `shown` takes the address unless `hold.isHeld`.
    - Until then the old screen goes on working: its writes and its page text follow the item (sp-d12a5b12-3d71-4865-86da-c070fb91a9c8), its reads answer `UNAVAILABLE` over what it shows. So typed text is never thrown away, and the exchange comes when the field is left, sent, or its sheet closed.
    - `.sempSheetBubble` and `.coveredByLaterScreens` stay outside the `.id`. **Trap:** `CoveredByLaterScreens` remembers the depth of the stack when the screen appeared; made anew under later screens it would take their depth and count as uncovered.
