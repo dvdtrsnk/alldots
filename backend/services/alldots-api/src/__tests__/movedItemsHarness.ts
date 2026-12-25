@@ -43,6 +43,8 @@ export interface Answer {
   space: string | null;
   body: unknown;
   etag: string | null;
+  /** Every response header but the time of the answer. */
+  headers: Record<string, string>;
 }
 
 /** Starts the HTTP and sync servers on a database of its own for the tests of the calling file. */
@@ -131,6 +133,7 @@ export function movedItemsHarness() {
       status: response.status,
       space: response.headers.get("x-alldots-space"),
       etag: response.headers.get("etag"),
+      headers: Object.fromEntries([...response.headers].filter(([name]) => name !== "date")),
       body: response.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text,
     };
   }

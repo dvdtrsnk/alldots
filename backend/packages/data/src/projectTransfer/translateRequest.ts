@@ -153,8 +153,10 @@ export async function adaptItemValues(
     named.set(column, Array.isArray(value) ? value.map(renamed) : renamed(value));
   }
 
-  if ("place" in source && databaseKey !== undefined) {
-    await bringOptions(pool, user, source.place, target, databaseKey, named);
+  // Past an ended space the request is in the owner's personal words, and an option it added is there.
+  const from = "place" in source ? source.place : personalPlace(user);
+  if (from.tenantId !== target.tenantId && databaseKey !== undefined) {
+    await bringOptions(pool, user, from, target, databaseKey, named);
   }
 
   const shared: Record<string, unknown> = {};

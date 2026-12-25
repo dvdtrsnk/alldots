@@ -3,7 +3,12 @@ import { WebSocket, type RawData } from "ws";
 import * as Y from "yjs";
 import { z } from "zod";
 import { runInSpace, runInTenant } from "@alldots/shared";
-import { endShare, shareWithEditor, type SharedProject } from "@alldots/data/testSupport/projectReturnFixtures";
+import {
+  endShare,
+  purgeDeletedTenants,
+  shareWithEditor,
+  type SharedProject,
+} from "@alldots/data/testSupport/projectReturnFixtures";
 import { runTransferStrictly } from "@alldots/data/testSupport/projectTransferFixtures";
 import { createDocStore } from "@alldots/data";
 import { appendClientUpdateId, buildBinaryFrame } from "@alldots/realtime";
@@ -159,6 +164,36 @@ describe("a request whose item moved", () => {
       ),
     );
 
+  /** What the day leaves behind, each write of it once, in the tenant the project is in. */
+  async function expectDayApplied(tenantId: string, project: Awaited<ReturnType<typeof newProject>>) {
+    const { rows } = await harness.adminPool.query<{ name: string; rows: string }>(
+      `SELECT properties->>'name' AS name, count(*) AS rows FROM items
+        WHERE tenant_id = $1 AND properties->>'name' IN ('Plant', 'Buy seeds') AND deleted_at IS NULL
+        GROUP BY 1 ORDER BY 1`,
+      [tenantId],
+    );
+    expect(rows).toEqual([
+      { name: "Buy seeds", rows: "1" },
+      { name: "Plant", rows: "1" },
+    ]);
+    const water = await harness.adminPool.query<{ status: string; deleted: boolean; people: string }>(
+      `SELECT properties->>'status' AS status, deleted_at IS NOT NULL AS deleted,
+              (SELECT count(*) FROM item_relations edge JOIN items person ON person.id IN (edge.item_a, edge.item_b)
+                WHERE edge.tenant_id = items.tenant_id AND items.id IN (edge.item_a, edge.item_b)
+                  AND person.tenant_id = items.tenant_id AND person.properties->>'name' = 'Bob') AS people
+         FROM items WHERE tenant_id = $1 AND id = $2`,
+      [tenantId, project.water],
+    );
+    expect(water.rows).toEqual([{ status: "done", deleted: true, people: "0" }]);
+    const assigned = await harness.adminPool.query(
+      `SELECT 1 FROM item_relations edge JOIN items person ON person.id IN (edge.item_a, edge.item_b)
+        WHERE edge.tenant_id = $1 AND $2 IN (edge.item_a, edge.item_b)
+          AND person.tenant_id = $1 AND person.properties->>'name' = 'Ada'`,
+      [tenantId, project.dig],
+    );
+    expect(assigned.rows).toHaveLength(1);
+  }
+
   it("applies a day of an offline device in the space, and after the return at home", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);
@@ -175,6 +210,7 @@ describe("a request whose item moved", () => {
     const renamed = itemBody.parse((await call(owner, "GET", `${space}/api/items/${project.id}`)).body);
     expect(renamed.properties).toMatchObject({ name: "Garden beds", pinned: true });
     expect((await call(owner, "GET", `${space}/api/items/${project.dig}/page.md`)).body).toBe("Offline text");
+    await expectDayApplied(shared.spaceId, project);
   });
 
   it("applies it at home when it is addressed to the space that ended", async () => {
@@ -188,6 +224,7 @@ describe("a request whose item moved", () => {
     const status = await statusOf(owner, space, spaceTasks);
     const transfer = await endShare(harness.runtimePool, owner, project.id);
     await runTransferStrictly(harness.runtimePool, transfer.id);
+    await purgeDeletedTenants(harness.runtimePool);
 
     const answers = await replayDay(owner, space, { ...project, tasks: spaceTasks, status });
     expect(statuses(answers)).toEqual(everyAnswer("personal"));
@@ -196,6 +233,27 @@ describe("a request whose item moved", () => {
     const renamed = itemBody.parse((await call(owner, "GET", `/api/items/${project.id}`)).body);
     expect(renamed.properties).toMatchObject({ name: "Garden beds", pinned: true });
     expect((await call(owner, "GET", `/api/items/${project.dig}/page.md`)).body).toBe("Offline text");
+    await expectDayApplied(owner.tenantId, project);
+  });
+
+  it("applies it in the second space when it is addressed to the first", async () => {
+    const owner = await newPerson();
+    const project = await newProject(owner);
+    const first = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id);
+    const space = `/api/spaces/${first.spaceId}`;
+    const listed = databaseList.parse((await call(owner, "GET", `${space}/api/databases`)).body);
+    const spaceTasks = listed.databases.find((database) => database.key === "tasks")?.id;
+    if (!spaceTasks) throw new Error("The space has no tasks");
+    const status = await statusOf(owner, space, spaceTasks);
+    const transfer = await endShare(harness.runtimePool, owner, project.id);
+    await runTransferStrictly(harness.runtimePool, transfer.id);
+    await purgeDeletedTenants(harness.runtimePool);
+    const second = await shareWithEditor(harness.adminPool, harness.runtimePool, owner, project.id, first.editor);
+
+    const answers = await replayDay(owner, space, { ...project, tasks: spaceTasks, status });
+    // As after the first sharing, the status property is at home and the option goes to the space with its first use.
+    expect(statuses(answers)).toEqual({ ...everyAnswer(second.spaceId), option: "personal" });
+    await expectDayApplied(second.spaceId, project);
   });
 
   it("tells an owner's open device where its page went, in both directions, and stores what it sends there", async () => {

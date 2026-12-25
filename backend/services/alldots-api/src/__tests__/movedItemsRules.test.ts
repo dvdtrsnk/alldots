@@ -41,6 +41,16 @@ describe("the rules of following a moved item", () => {
   const rename = (person: Person, prefix: string, itemId: string, name: string, version: string) =>
     call(person, "PATCH", `${prefix}/api/items/${itemId}`, { properties: { name }, ifVersion: version });
 
+  /** The headers of an agent of `person` that may write items, run in the project given. */
+  async function runCredential(person: Person, projectItemId: string) {
+    const credential = await runInTenant(person.tenantId, () =>
+      withTransaction(harness.runtimePool, (client) =>
+        mintMcpRunCredential(client, { projectItemId, capabilities: ["core.item.write"], userId: person.userId }),
+      ),
+    );
+    return { Authorization: `Bearer ${credential.token}` };
+  }
+
   const versionOf = async (person: Person, prefix: string, itemId: string) =>
     itemBody.parse((await call(person, "GET", `${prefix}/api/items/${itemId}`)).body).version;
 
@@ -108,32 +118,38 @@ describe("the rules of following a moved item", () => {
   it("does not repeat an action whose answer was lost, in either direction", async () => {
     const owner = await newPerson();
     const project = await newProject(owner);
-    const subpage = (prefix: string, key: string) =>
-      call(
-        owner,
-        "POST",
-        `${prefix}/api/items/${project.dig}/page/subpages`,
-        { title: "Notes" },
-        {
-          "Idempotency-Key": key,
-        },
-      );
-    const before = await subpage("", `before-${project.id}`);
-    expect(before.status).toBe(201);
+    /** A new subpage of the task and a copy of it, each under its own key. */
+    const act = async (prefix: string, when: string) => {
+      const items = `${prefix}/api/items`;
+      const post = (path: string, body: unknown, key: string) =>
+        call(owner, "POST", `${items}/${path}`, body, { "Idempotency-Key": `${when}-${key}-${project.id}` });
+      const subpage = await post(`${project.dig}/page/subpages`, { title: "Notes" }, "subpage");
+      const made = z.object({ pages: z.array(z.object({ pageItemId: z.string() })) }).parse(subpage.body);
+      return [subpage, await post(`${made.pages[0]?.pageItemId}/page/duplicate`, {}, "duplicate")];
+    };
+    const answered = (answers: Answer[]) => answers.map(({ status, body }) => ({ status, body }));
+    const items = async () =>
+      (await harness.adminPool.query<{ rows: string }>("SELECT count(*) AS rows FROM items")).rows[0]?.rows;
+
+    const before = await act("", "before");
+    expect(before.map((answer) => answer.status)).toEqual([201, 201]);
     const shared = await share(owner, project.id);
-    expect(await subpage("", `before-${project.id}`)).toMatchObject({ status: 201, body: before.body });
+    const afterMove = await items();
+    expect(answered(await act("", "before"))).toEqual(answered(before));
+    expect(await items()).toBe(afterMove);
 
     const space = `/api/spaces/${shared.spaceId}`;
-    const during = await subpage(space, `during-${project.id}`);
-    expect(during.status).toBe(201);
+    const during = await act(space, "during");
+    expect(during.map((answer) => answer.status)).toEqual([201, 201]);
     await takeBack(owner, project.id);
-    expect(await subpage(space, `during-${project.id}`)).toMatchObject({ status: 201, body: during.body });
+    await purgeDeletedTenants(harness.runtimePool);
+    const afterReturn = await items();
+    expect(answered(await act(space, "during"))).toEqual(answered(during));
+    expect(await items()).toBe(afterReturn);
     const again = await share(owner, project.id);
-    expect(await subpage(space, `during-${project.id}`)).toMatchObject({
-      status: 201,
-      space: again.spaceId,
-      body: during.body,
-    });
+    const repeated = await act(space, "during");
+    expect(answered(repeated)).toEqual(answered(during));
+    expect(repeated.map((answer) => answer.space)).toEqual([again.spaceId, again.spaceId]);
   });
 
   it("does not make the task of an action item twice after the project moved, in either direction", async () => {
@@ -174,8 +190,20 @@ describe("the rules of following a moved item", () => {
 
   it("lands a late write on the option and the person the return renamed or folded", async () => {
     const owner = await newPerson();
+    const member = await newPerson();
     const project = await newProject(owner);
-    const shared = await share(owner, project.id);
+    const other = await newProject(owner);
+    const { world } = owner;
+    // A file of two projects cannot move with one of them, so the space gets a copy.
+    const file = await world.newLinkedItem("files", "projects", project.id, { name: "Plan" });
+    await world.link("files", "projects", file, other.id);
+    const shared = await share(owner, project.id, member);
+    const copy = await harness.adminPool.query<{ copy_id: string }>(
+      "SELECT copy_id FROM project_transfer_copies WHERE tenant_id = $1 AND original_id = $2",
+      [owner.tenantId, file],
+    );
+    const spaceFile = copy.rows[0]?.copy_id;
+    if (!spaceFile) throw new Error("The file was not copied");
     const space = `/api/spaces/${shared.spaceId}`;
     const listed = async (prefix: string) =>
       schemaBody.parse((await call(owner, "GET", `${prefix}/api/databases`)).body).databases;
@@ -205,10 +233,20 @@ describe("the rules of following a moved item", () => {
     const theirs = await statusOf(space, spaceTasks);
     expect((await call(owner, "POST", theirs, { label: "Waiting" })).status).toBe(201);
     const transfer = await takeBack(owner, project.id);
-    await purgeDeletedTenants(harness.runtimePool);
     const kept = await movedIds(owner.tenantId);
+    // No write reaches a deleting space, so the late row is planted; the purge runs the return again for it.
+    const planted = randomUUID();
+    await harness.adminPool.query(
+      `INSERT INTO items (tenant_id, id, database_id, properties)
+       SELECT $1, $2, id, '{"name": "Late"}' FROM databases WHERE tenant_id = $1 AND owner_module_id = 'tasks'`,
+      [shared.spaceId, planted],
+    );
+    await purgeDeletedTenants(harness.runtimePool);
+    expect((await call(owner, "GET", `/api/items/${planted}`)).status).toBe(200);
+    await purgeDeletedTenants(harness.runtimePool);
     await runTransferStrictly(harness.runtimePool, transfer.id);
-    expect(await movedIds(owner.tenantId)).toEqual(kept);
+    expect(await movedIds(owner.tenantId)).toEqual(expect.arrayContaining(kept));
+    expect((await movedIds(owner.tenantId)).length).toBeGreaterThanOrEqual(kept.length);
 
     const late = await call(owner, "PATCH", `${space}/api/items/${project.dig}`, {
       properties: { status: "waiting" },
@@ -221,10 +259,35 @@ describe("the rules of following a moved item", () => {
     const recolored = await call(owner, "PATCH", `${theirs}/waiting`, { label: "Waiting for seeds" });
     expect(recolored).toMatchObject({ status: 200, body: { key: "waiting2", label: "Waiting for seeds" } });
 
+    expect(await rename(owner, space, spaceFile, "Plan B", await versionOf(owner, "", file))).toMatchObject({
+      status: 200,
+      body: { id: file, properties: { name: "Plan B" } },
+    });
+
+    const ids = z
+      .array(z.object({ kind: z.string(), old_id: z.string() }))
+      .parse(kept)
+      .filter((row) => row.kind !== "optionKey" && row.kind !== "propertyKey")
+      .map((row) => row.old_id);
+    expect(ids.length).toBeGreaterThan(0);
     const stranger = await newPerson();
-    const person = `${space}/api/items/${project.dig}/relations/people/${spaceAda}`;
-    expect((await call(stranger, "GET", `${space}/api/items/${project.dig}`)).status).toBe(404);
-    expect((await call(stranger, "PUT", person, {})).status).toBe(404);
+    for (const caller of [member, stranger]) {
+      for (const id of ids) {
+        const statuses = [];
+        for (const prefix of ["", space]) {
+          statuses.push((await call(caller, "GET", `${prefix}/api/items/${id}`)).status);
+          statuses.push(
+            (await call(caller, "PATCH", `${prefix}/api/items/${id}`, { properties: { name: "x" }, ifVersion: "1" }))
+              .status,
+          );
+          statuses.push((await call(caller, "GET", `${prefix}/api/databases/${id}/properties`)).status);
+          statuses.push(
+            (await call(caller, "POST", `${prefix}/api/properties/${id}/options`, { label: "Theirs" })).status,
+          );
+        }
+        expect([id, statuses]).toEqual([id, statuses.map(() => 404)]);
+      }
+    }
   });
 
   it("refuses a viewer as a viewer and a removed member as a stranger", async () => {
@@ -253,12 +316,13 @@ describe("the rules of following a moved item", () => {
     const shared = await share(owner, project.id);
     const stranger = await newPerson();
     // A refusal may echo the ids of its own request, so they are taken out before two answers are compared.
-    const told = async (method: string, path: string): Promise<Omit<Answer, "etag">> => {
-      const answer = await call(stranger, method, path, method === "GET" ? undefined : {});
+    const without = (ids: string, answer: Answer) => {
       let body = JSON.stringify(answer.body);
-      for (const id of path.match(/[0-9a-f-]{36}/g) ?? []) body = body.replaceAll(id, "<id>");
-      return { status: answer.status, space: answer.space, body };
+      for (const id of ids.match(/[0-9a-f-]{36}/g) ?? []) body = body.replaceAll(id, "<id>");
+      return { status: answer.status, headers: answer.headers, body };
     };
+    const told = async (method: string, path: string) =>
+      without(path, await call(stranger, method, path, method === "GET" ? undefined : {}));
     const routes = [
       ...FOLLOWING_ROUTES,
       "GET /api/items/:id",
@@ -282,6 +346,28 @@ describe("the rules of following a moved item", () => {
         await told(method, `/api/spaces/${randomUUID()}${path(randomUUID())}`),
       ]);
     }
+
+    const credential = await runCredential(stranger, (await newProject(stranger)).id);
+    const tools = (itemId: string): [string, Record<string, unknown>][] => [
+      ["alldots.item.get", { itemId }],
+      ["alldots.item.patch", { itemId, properties: { name: "Theirs" } }],
+      ["alldots.page.insert", { itemId, placement: "end", markdown: "x" }],
+    ];
+    for (const headers of [{}, credential]) {
+      const asked = async (itemId: string) => {
+        const answers = [];
+        for (const [name, args] of tools(itemId)) {
+          const body = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } };
+          const accept = { ...headers, Accept: "application/json, text/event-stream" };
+          answers.push(without(itemId, await call(stranger, "POST", "/mcp", body, accept)));
+        }
+        return answers;
+      };
+      expect(await asked(project.dig)).toEqual(await asked(randomUUID()));
+    }
+    const agent = async (itemId: string) =>
+      without(itemId, await call(stranger, "PATCH", `/api/items/${itemId}`, { properties: { name: "x" } }, credential));
+    expect(await agent(project.dig)).toEqual(await agent(randomUUID()));
   });
 
   it("does not follow for a run credential", async () => {
@@ -289,16 +375,7 @@ describe("the rules of following a moved item", () => {
     const project = await newProject(owner);
     const staying = await newProject(owner);
     await share(owner, project.id);
-    const credential = await runInTenant(owner.tenantId, () =>
-      withTransaction(harness.runtimePool, (client) =>
-        mintMcpRunCredential(client, {
-          projectItemId: staying.id,
-          capabilities: ["core.item.write"],
-          userId: owner.userId,
-        }),
-      ),
-    );
-    const headers = { Authorization: `Bearer ${credential.token}` };
+    const headers = await runCredential(owner, staying.id);
     const insert = (itemId: string) =>
       call(owner, "POST", `/api/items/${itemId}/page/insert`, { placement: { at: "end" }, markdown: "x" }, headers);
     const moved = await insert(project.dig);
