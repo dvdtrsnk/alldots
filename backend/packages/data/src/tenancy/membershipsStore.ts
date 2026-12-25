@@ -446,9 +446,13 @@ export async function listOwnedSpaces(client: Pool | PoolClient, userId: string)
  * Ends every `active` membership of the user in a space, `removed`, locking each space row and the user's membership
  * row in the order of the membership changes; a space that is being deleted is left to its own purge. A membership of
  * the `owner` is not ended: the spaces it belongs to, `provisioning` ones included, are returned, and a caller that
- * cannot leave them owned rolls back.
+ * cannot leave them owned rolls back. `onEnded` runs for each membership that was ended, in the caller's transaction.
  */
-export async function removeUserFromSpaces(client: PoolClient, userId: string): Promise<string[]> {
+export async function removeUserFromSpaces(
+  client: PoolClient,
+  userId: string,
+  onEnded: (spaceId: string) => Promise<void>,
+): Promise<string[]> {
   const { rows } = await client.query<{ tenant_id: string }>(
     "SELECT tenant_id FROM tenant_memberships WHERE user_id = $1 AND state = 'active' ORDER BY tenant_id",
     [userId],
@@ -459,7 +463,10 @@ export async function removeUserFromSpaces(client: PoolClient, userId: string): 
     const membership = (await lockSpaceMemberships(client, spaceId, [userId])).get(userId);
     if (membership?.state !== "active") continue;
     if (membership.role === "owner") ownedSpaceIds.push(spaceId);
-    else await endMembership(client, spaceId, userId, "removed");
+    else {
+      await endMembership(client, spaceId, userId, "removed");
+      await onEnded(spaceId);
+    }
   }
   // Also where the user is no longer a member: an erased account leaves no row that names a record of theirs.
   const { rows: former } = await client.query<{ tenant_id: string }>(

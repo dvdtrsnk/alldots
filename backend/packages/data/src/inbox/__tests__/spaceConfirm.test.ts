@@ -624,6 +624,15 @@ describe("confirming an Inbox card into a space", () => {
       });
     });
 
+    it("assigns the task of a confirmed card to who confirms it", async () => {
+      const { cardId } = await taskCard();
+
+      await confirm(cardId);
+
+      const [task] = await writtenItems(spaceId);
+      expect((await anyItem(spaceId, task!.id)).properties.assignees).toEqual([owner.userId]);
+    });
+
     it("writes the card's page sections to the created item", async () => {
       const { cardId } = await newCard("tasks", {
         properties: { name: "Order soil" },

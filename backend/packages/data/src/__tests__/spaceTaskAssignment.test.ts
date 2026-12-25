@@ -1,0 +1,440 @@
+import "../domainWriteHooks.js";
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { runAsSystem, runInSpace, runInTenant } from "@alldots/shared";
+import { createUser } from "../auth/usersStore.js";
+import { duplicateCalendarItem } from "../calendar/duplicateCalendarItem.js";
+import { createChokePoint, type ChokePoint } from "../chokePoint/chokePoint.js";
+import { getDatabaseByModuleId } from "../chokePoint/databasesStore.js";
+import { createItemWithRelationsWithClient } from "../chokePoint/itemCreateWithRelations.js";
+import { createItemWithClient } from "../chokePoint/itemWrites.js";
+import { getPropertyByKey } from "../chokePoint/propertiesStore.js";
+import type { WriterIdentity } from "../chokePoint/writerKind.js";
+import { withTransaction } from "../db/pool.js";
+import { createActionQueueAffinity } from "../scheduler/actions.js";
+import { TASKS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
+import { closeMissedOccurrence } from "../tasks/closeMissedOccurrences.js";
+import { createTaskRecurrenceSetRouteHandler } from "../tasks/taskRecurrenceRoutes.js";
+import { createSpace } from "../tenancy/createSpace.js";
+import { deleteAccountAsAdmin } from "../tenancy/deleteAccount.js";
+import { activateMembership } from "../tenancy/membershipsStore.js";
+import { provisionTenant } from "../tenancy/provisionTenant.js";
+import { leaveSpace, removeSpaceMember } from "../tenancy/spaceMembers.js";
+import { pinServerDay } from "../testSupport/pinServerDay.js";
+import { createRuntimeRolePool, createTestTenant, getTestPool, resetDatabase } from "../testSupport/testDb.js";
+import { writeTranscriptContent } from "../testSupport/transcriptFixtures.js";
+import { createActionItemTask } from "../transcription/transcriptActionItems.js";
+
+// Who a new task of a space is assigned to, by the way it is made, and what the end of a membership takes back.
+
+pinServerDay("2026-12-01");
+
+const DAY = "2026-12-02";
+const USER = { writerKind: "user" } as const;
+
+interface Space {
+  id: string;
+  tasks: string;
+  owner: string;
+  editor: string;
+  other: string;
+}
+
+let adminPool: Pool;
+let pool: Pool;
+let chokePoint: ChokePoint;
+
+async function newUser(): Promise<{ userId: string; tenantId: string }> {
+  const tenantId = await createTestTenant(adminPool, { status: "provisioning" });
+  const user = await createUser(adminPool, {
+    email: `${randomUUID()}@example.test`,
+    passwordHash: "unused",
+    tenantId,
+  });
+  await provisionTenant(pool, tenantId);
+  return { userId: user.id, tenantId };
+}
+
+async function databaseOf(tenantId: string, moduleId: string): Promise<string> {
+  const database = await runInTenant(tenantId, () =>
+    withTransaction(pool, (client) => getDatabaseByModuleId(client, moduleId)),
+  );
+  if (!database) throw new Error(`The tenant has no database of ${moduleId}`);
+  return database.id;
+}
+
+async function newSpace(): Promise<Space> {
+  const [owner, editor, other] = [(await newUser()).userId, (await newUser()).userId, (await newUser()).userId];
+  const id = await createSpace(pool, { ownerUserId: owner, name: "Shared" });
+  await runAsSystem("test", () =>
+    withTransaction(pool, async (client) => {
+      await activateMembership(client, id, editor, "editor");
+      await activateMembership(client, id, other, "editor");
+    }),
+  );
+  return { id, tasks: await databaseOf(id, TASKS_MODULE_ID), owner, editor, other };
+}
+
+const asEditor = <T>(space: Space, work: () => Promise<T>): Promise<T> =>
+  runInSpace(space.id, { userId: space.editor, role: "editor" }, work);
+
+const asOwner = <T>(space: Space, work: () => Promise<T>): Promise<T> =>
+  runInSpace(space.id, { userId: space.owner, role: "owner" }, work);
+
+async function create(
+  space: Space,
+  properties: Record<string, unknown>,
+  writer: WriterIdentity = USER,
+): Promise<string> {
+  const item = await asEditor(space, () =>
+    chokePoint.createItem({ databaseId: space.tasks, properties }, space.editor, space.editor, writer),
+  );
+  return item.id;
+}
+
+const storedSchema = z.object({ properties: z.record(z.string(), z.unknown()) });
+
+async function stored(itemId: string): Promise<Record<string, unknown>> {
+  const { rows } = await adminPool.query<{ properties: unknown }>("SELECT properties FROM items WHERE id = $1", [
+    itemId,
+  ]);
+  return storedSchema.parse(rows[0]).properties;
+}
+
+async function told(taskId: string): Promise<string[]> {
+  const { rows } = await adminPool.query<{ user_id: string }>(
+    "SELECT user_id FROM notifications WHERE kind = 'task_assigned' AND source_id = $1 ORDER BY user_id",
+    [taskId],
+  );
+  return rows.map((row) => row.user_id);
+}
+
+/** The ways a person makes a task in a space; each takes what the request says of `assignees`. */
+const WAYS: readonly {
+  way: string;
+  make: (space: Space, extra: Record<string, unknown>) => Promise<string>;
+}[] = [
+  { way: "the create of an item", make: (space, extra) => create(space, { name: "Bins", ...extra }) },
+  {
+    way: "a create from the calendar",
+    make: (space, extra) => create(space, { name: "Call", date: DAY, timeFrom: "09:00", ...extra }),
+  },
+  {
+    way: "a subtask",
+    make: async (space, extra) => {
+      const parent = await create(space, { name: "Parent" });
+      return asEditor(space, () =>
+        withTransaction(pool, async (client) => {
+          const property = await getPropertyByKey(client, space.tasks, "parent");
+          if (!property) throw new Error("Tasks has no parent");
+          const task = await createItemWithRelationsWithClient(
+            client,
+            {
+              databaseId: space.tasks,
+              properties: { name: "Child", ...extra },
+              relations: [{ kind: "resolved", relationPropertyId: property.id, targetItemIds: [parent] }],
+            },
+            { writer: USER, actingUserId: space.editor, humanWriterUserId: space.editor },
+          );
+          return task.id;
+        }),
+      );
+    },
+  },
+  {
+    way: "a task with a series",
+    make: async (space, extra) => {
+      const id = await create(space, { name: "Water", date: DAY, ...extra });
+      await asEditor(space, () =>
+        createTaskRecurrenceSetRouteHandler(pool)({
+          params: { id },
+          body: { preset: "daily" },
+          identity: { user: { id: space.editor } },
+        }),
+      );
+      return id;
+    },
+  },
+  {
+    way: "a call of a tool on behalf of the person",
+    make: (space, extra) =>
+      create(
+        space,
+        { name: "Asked", ...extra },
+        { writerKind: "agent", externalClient: true, onBehalfOfUserId: space.editor },
+      ),
+  },
+];
+
+beforeAll(async () => {
+  adminPool = getTestPool();
+  await resetDatabase(adminPool);
+  pool = await createRuntimeRolePool(adminPool, "alldots_data");
+  chokePoint = createChokePoint(pool);
+});
+
+afterAll(async () => {
+  await pool?.end();
+  await adminPool?.end();
+});
+
+describe.each(WAYS)("a task made by $way in a space", ({ make }) => {
+  it("belongs to the person when the request names no assignees, and tells nobody", async () => {
+    const space = await newSpace();
+
+    const id = await make(space, {});
+
+    expect((await stored(id)).assignees).toEqual([space.editor]);
+    expect(await told(id)).toEqual([]);
+  });
+
+  it.each([
+    ["two people", (space: Space) => [space.owner, space.other]],
+    ["nobody as an empty list", () => []],
+    ["nobody as null", () => null],
+  ] as const)("keeps %s", async (_what, assigneesOf) => {
+    const space = await newSpace();
+    const assignees = assigneesOf(space);
+
+    const id = await make(space, { assignees });
+
+    expect((await stored(id)).assignees).toEqual(assignees);
+  });
+});
+
+describe("other ways a task is made in a space", () => {
+  it("gives a duplicate to who makes it, whoever had the original", async () => {
+    const space = await newSpace();
+    const source = await create(space, { name: "Bins", date: DAY, assignees: [space.owner] });
+
+    const copy = await asEditor(space, () =>
+      withTransaction(pool, (client) =>
+        duplicateCalendarItem(client, { itemId: source, date: DAY, actor: { userId: space.editor } }),
+      ),
+    );
+
+    expect(copy.properties.assignees).toEqual([space.editor]);
+  });
+
+  it("gives a task of a transcript's action item to who adds it", async () => {
+    const space = await newSpace();
+    const transcripts = await databaseOf(space.id, "transcripts");
+    const transcript = await asOwner(space, () =>
+      withTransaction(pool, async (client) => {
+        const item = await createItemWithClient(client, { databaseId: transcripts, properties: {} });
+        await writeTranscriptContent(client, transcripts, item.id, {
+          segments: [{ speaker: "SPEAKER_00", text: "I will.", startsAt: 0, endsAt: 1 }],
+          meetingNotes: {
+            title: "Plan",
+            summary: "Plan.",
+            shortSummary: "Plan.",
+            decisions: [],
+            actionItems: [{ text: "Order soil", ownerSpeaker: null, due: null, startsAt: null }],
+          },
+        });
+        return item.id;
+      }),
+    );
+
+    const { taskId } = await asEditor(space, () =>
+      withTransaction(pool, (client) =>
+        createActionItemTask(client, {
+          transcriptId: transcript,
+          actionItemId: 0,
+          locale: "en",
+          userId: space.editor,
+          queueAffinity: createActionQueueAffinity(),
+        }),
+      ),
+    );
+
+    expect((await stored(taskId)).assignees).toEqual([space.editor]);
+  });
+
+  it.each([
+    ["the project's agent", true],
+    ["an approved write of the project's agent", false],
+  ])("gives nobody a task of %s", async (_who, ownRun) => {
+    const space = await newSpace();
+    const projects = await databaseOf(space.id, "projects");
+    const project = await asOwner(space, () =>
+      chokePoint.createItem({ databaseId: projects, properties: { name: "Garden" } }),
+    );
+    const writer: WriterIdentity = {
+      writerKind: "agent",
+      agentProjectItemId: project.id,
+      onBehalfOfUserId: space.editor,
+      ...(ownRun ? {} : { approvedRequestId: randomUUID() }),
+    };
+    await asOwner(space, () =>
+      withTransaction(pool, (client) =>
+        client.query(
+          "INSERT INTO agent_database_grants (project_item_id, database_id, access) VALUES ($1, $2, 'write')",
+          [project.id, space.tasks],
+        ),
+      ),
+    );
+
+    // A run of the agent has no acting user; an approved write runs in the request of who approved it.
+    const task = ownRun
+      ? await runInTenant(space.id, () =>
+          chokePoint.createItem(
+            { databaseId: space.tasks, properties: { name: "Prune" } },
+            undefined,
+            undefined,
+            writer,
+          ),
+        )
+      : await asEditor(space, () =>
+          chokePoint.createItem(
+            { databaseId: space.tasks, properties: { name: "Prune" } },
+            space.editor,
+            undefined,
+            writer,
+          ),
+        );
+
+    expect(await stored(task.id)).not.toHaveProperty("assignees");
+  });
+
+  it("gives a task to the person a run of the project's agent says asked for it", async () => {
+    const space = await newSpace();
+    const projects = await databaseOf(space.id, "projects");
+    const project = await asOwner(space, () =>
+      chokePoint.createItem({ databaseId: projects, properties: { name: "Garden" } }),
+    );
+    await asOwner(space, () =>
+      withTransaction(pool, (client) =>
+        client.query(
+          "INSERT INTO agent_database_grants (project_item_id, database_id, access) VALUES ($1, $2, 'write')",
+          [project.id, space.tasks],
+        ),
+      ),
+    );
+
+    const task = await runInTenant(space.id, () =>
+      chokePoint.createItem({ databaseId: space.tasks, properties: { name: "Prune" } }, undefined, undefined, {
+        writerKind: "agent",
+        agentProjectItemId: project.id,
+        requestedByUserId: space.editor,
+      }),
+    );
+
+    expect((await stored(task.id)).assignees).toEqual([space.editor]);
+  });
+
+  it("gives nobody a task of a job, which has no acting user", async () => {
+    const space = await newSpace();
+
+    const task = await runInTenant(space.id, () =>
+      chokePoint.createItem({ databaseId: space.tasks, properties: { name: "Nightly" } }),
+    );
+
+    expect(await stored(task.id)).not.toHaveProperty("assignees");
+  });
+
+  it("answers a repeated create of another member with the first task and its first assignee", async () => {
+    const space = await newSpace();
+    const input = { databaseId: space.tasks, properties: { name: "Once" }, idempotencyKey: randomUUID() };
+
+    const first = await asEditor(space, () => chokePoint.createItem(input, space.editor, space.editor, USER));
+    const second = await asOwner(space, () => chokePoint.createItem(input, space.owner, space.owner, USER));
+
+    expect(second.id).toBe(first.id);
+    expect(second.properties.assignees).toEqual([space.editor]);
+    expect((await stored(first.id)).assignees).toEqual([space.editor]);
+  });
+
+  it("does not name a person who is no member", async () => {
+    const space = await newSpace();
+    const stranger = (await newUser()).userId;
+
+    await expect(create(space, { name: "Bins", assignees: [stranger] })).rejects.toMatchObject({
+      code: "validation_failed",
+    });
+  });
+
+  it("keeps the next occurrence of a series with nobody when it had nobody, also at the rollover", async () => {
+    const space = await newSpace();
+    const id = await create(space, { name: "Bins", date: DAY, assignees: [] });
+    const { item } = await asEditor(space, () =>
+      createTaskRecurrenceSetRouteHandler(pool)({
+        params: { id },
+        body: { preset: "daily" },
+        identity: { user: { id: space.editor } },
+      }),
+    );
+    const seriesId = z.string().parse(item.properties.seriesId);
+    const current = async () => {
+      const { rows } = await adminPool.query<{ item_id: string }>(
+        "SELECT item_id FROM task_recurrence WHERE series_id = $1::uuid",
+        [seriesId],
+      );
+      return z.string().parse(rows[0]?.item_id);
+    };
+
+    await asEditor(space, () =>
+      chokePoint.updateItem(
+        { databaseId: space.tasks, itemId: id, propertiesPatch: { status: "done" } },
+        space.editor,
+        space.editor,
+        USER,
+      ),
+    );
+    const next = await current();
+    await runInTenant(space.id, () =>
+      withTransaction(pool, (client) => closeMissedOccurrence(client, space.tasks, next, "2026-12-09")),
+    );
+
+    expect(next).not.toBe(id);
+    expect(await stored(next)).not.toHaveProperty("assignees");
+    expect(await stored(await current())).not.toHaveProperty("assignees");
+  });
+
+  it("puts no assignee on a task of a personal tenant", async () => {
+    const { userId, tenantId } = await newUser();
+    const databaseId = await databaseOf(tenantId, TASKS_MODULE_ID);
+
+    const task = await runInTenant(
+      tenantId,
+      () => chokePoint.createItem({ databaseId, properties: { name: "Mine" } }, userId, userId, USER),
+      userId,
+    );
+
+    expect(await stored(task.id)).not.toHaveProperty("assignees");
+  });
+});
+
+describe.each([
+  ["leaves", (space: Space) => runAsSystem("test", () => leaveSpace(pool, space.id, space.editor))],
+  [
+    "is removed",
+    (space: Space) =>
+      runAsSystem("test", () =>
+        removeSpaceMember(pool, { spaceId: space.id, actorUserId: space.owner, memberUserId: space.editor }),
+      ),
+  ],
+  [
+    "deletes their account",
+    async (space: Space) => {
+      await runAsSystem("test", () =>
+        deleteAccountAsAdmin(pool, { actorUserId: space.owner, targetUserId: space.editor }),
+      );
+    },
+  ],
+])("a member who %s", (_how, end) => {
+  it("leaves the open tasks and keeps the finished ones", async () => {
+    const space = await newSpace();
+    const alone = await create(space, { name: "Alone", date: DAY });
+    const together = await create(space, { name: "Together", date: DAY, assignees: [space.editor, space.other] });
+    const finished = await create(space, { name: "Finished", date: DAY, status: "done" });
+
+    await end(space);
+
+    expect((await stored(alone)).assignees).toEqual([]);
+    expect((await stored(together)).assignees).toEqual([space.other]);
+    expect((await stored(finished)).assignees).toEqual([space.editor]);
+  });
+});
