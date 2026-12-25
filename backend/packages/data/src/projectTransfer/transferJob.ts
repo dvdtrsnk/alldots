@@ -131,10 +131,8 @@ async function claimTransfer(pool: Pool, transferId: string): Promise<ProjectTra
         else await endTransfer(client, transfer, { state: "cancelled", errorCode: "owner_inactive", attempts });
         return null;
       }
-      if (
-        transfer.direction === "share" &&
-        (await getTenantStatus(client, transfer.spaceTenantId)) !== "provisioning"
-      ) {
+      const expected = transfer.direction === "share" ? "provisioning" : "active";
+      if ((await getTenantStatus(client, transfer.spaceTenantId)) !== expected) {
         await endTransfer(client, transfer, { state: "cancelled", errorCode: "space_closed", attempts });
         return null;
       }

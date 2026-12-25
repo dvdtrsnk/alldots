@@ -16,6 +16,7 @@ import {
   recordAdminAction,
   type AdminAccountSummary,
 } from "./accountsAdminStore.js";
+import { cancelTransfers, lockUnfinishedTransferIds } from "../projectTransfer/transferStore.js";
 import { logger } from "./logger.js";
 import {
   lockAllSpaceMemberships,
@@ -130,6 +131,8 @@ async function lockUserAndGuardLastAdmin(
 async function deleteSpaceOwnedAlone(pool: Pool, spaceId: string, userId: string): Promise<void> {
   await runInTenant(spaceId, () =>
     withTransaction(pool, async (client) => {
+      // Before the tenant row, the order a move takes them in.
+      const transferIds = await lockUnfinishedTransferIds(client, userId);
       if (!(await lockSpaceRowForAccountDeletion(client, spaceId))) return;
       const memberships = await lockAllSpaceMemberships(client, spaceId);
       const own = memberships.get(userId);
@@ -137,6 +140,7 @@ async function deleteSpaceOwnedAlone(pool: Pool, spaceId: string, userId: string
       if ([...memberships].some(([memberUserId, m]) => memberUserId !== userId && m.state === "active")) {
         throw new SpaceOwnershipPendingError([spaceId]);
       }
+      await cancelTransfers(client, transferIds);
       await beginTenantDeletion(client, spaceId);
     }),
   );
@@ -157,17 +161,24 @@ interface AccountDeletion {
  * with another active member is refused. The spaces the user owns alone are returned and nothing is begun; with none,
  * the user's other memberships end and the deletion of the personal tenant begins.
  */
-async function attemptAccountDeletion(pool: Pool, deletion: AccountDeletion): Promise<string[]> {
+async function attemptAccountDeletion(
+  pool: Pool,
+  deletion: AccountDeletion,
+  confirm: AccountDeletion["confirm"],
+): Promise<string[]> {
   return runInTenant(deletion.tenantId, () =>
     withTransaction(pool, async (client) => {
+      // Before the user's row, the order a move takes them in.
+      const transferIds = await lockUnfinishedTransferIds(client, deletion.userId);
       const locked = await lockUserAndGuardLastAdmin(client, deletion.userId);
-      await deletion.confirm(client, locked);
+      await confirm(client, locked);
       const owned = await listOwnedSpaces(client, deletion.userId);
       const pending = owned.filter((space) => space.hasOtherActiveMembers);
       if (pending.length > 0) throw new SpaceOwnershipPendingError(pending.map((space) => space.spaceId));
       if (owned.length > 0) return owned.map((space) => space.spaceId);
       const stillOwned = await removeUserFromSpaces(client, deletion.userId);
       if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
+      await cancelTransfers(client, transferIds);
       await beginTenantDeletion(client, locked.tenantId);
       await deletion.afterBegin?.(client, locked.tenantId);
       return [];
@@ -180,15 +191,14 @@ async function attemptAccountDeletion(pool: Pool, deletion: AccountDeletion): Pr
  * then begins its deletion in its own transaction, in sequence, and a second attempt begins the deletion of the personal
  * tenant. Every step is repeatable. The caller runs in a system scope or none, never inside the personal tenant.
  *
- * Each attempt runs `confirm` again, so a confirmation that lapses between them (a session that stops being recently
- * re-authenticated, a changed password) fails the second attempt after the spaces owned alone have begun deleting; the
- * account stays active, and the repeated request finds those spaces already deleting and completes.
+ * The confirmation of the first attempt holds for the second: a session that stops being recently re-authenticated in
+ * between does not leave the account alive with its spaces deleted.
  */
 async function beginAccountDeletion(pool: Pool, deletion: AccountDeletion): Promise<void> {
-  const ownedAlone = await attemptAccountDeletion(pool, deletion);
+  const ownedAlone = await attemptAccountDeletion(pool, deletion, deletion.confirm);
   if (ownedAlone.length === 0) return;
   for (const spaceId of ownedAlone) await deleteSpaceOwnedAlone(pool, spaceId, deletion.userId);
-  const stillOwned = await attemptAccountDeletion(pool, deletion);
+  const stillOwned = await attemptAccountDeletion(pool, deletion, async () => {});
   if (stillOwned.length > 0) throw new SpaceOwnershipPendingError(stillOwned);
 }
 

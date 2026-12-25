@@ -243,6 +243,37 @@ export async function settleProposalsOfSharedProject(
   }
 }
 
+/**
+ * The results that name the space of a project that came back are in this tenant again. A card closed because the
+ * project was shared stays closed. Runs no write hooks, which nothing of a move does.
+ */
+export async function settleProposalsOfReturnedProject(client: PoolClient, spaceId: string): Promise<void> {
+  const config = await readConfig(client);
+  if (!config) return;
+  const { rows } = await client.query<{ id: string }>(
+    `SELECT id FROM items
+      WHERE tenant_id = app_tenant_default() AND database_id = $1
+        AND properties -> 'results' @> jsonb_build_array(jsonb_build_object('spaceId', $2::text))
+      ORDER BY id FOR NO KEY UPDATE`,
+    [config.processingProposalsDatabaseId, spaceId],
+  );
+  for (const { id } of rows) {
+    const card = await getItemById(client, config.processingProposalsDatabaseId, id);
+    // A card in the trash is left as it is: it says nothing until it is restored.
+    if (!card) continue;
+    const results = readConfirmationResults(card.properties).map(({ spaceId: named, ...result }) =>
+      named === spaceId ? result : { ...result, ...(named === undefined ? {} : { spaceId: named }) },
+    );
+    await updateItemProperties(client, {
+      databaseId: config.processingProposalsDatabaseId,
+      itemId: card.id,
+      propertiesPatch: { results },
+    });
+    publishInboxCardChange(client, card.id, "updated");
+    await enqueueJournalInboxRecomputeForProposal(client, card.id);
+  }
+}
+
 function resultsInSpace(
   card: ItemRow,
   moved: ReadonlySet<string>,

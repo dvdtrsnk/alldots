@@ -6,6 +6,7 @@ import {
   runInTenant,
   type TenantScope,
   type TransactionIsolationLevel,
+  isMemberlessContentWork,
 } from "@alldots/shared";
 import {
   addPreparedJob,
@@ -131,8 +132,33 @@ export function spaceReadOnlyError(): ForbiddenError {
  * is the same 404 as an unknown space, and a member of an owner-only request whose role is no longer `owner` is refused
  * `space_owner_required`. `null` when the scope carries no member.
  */
+/**
+ * Holds the space's tenant row for work no member asked for, so a move of the space waits for it and no new one starts
+ * on a space that is not `active`. A role that may not lock the row writes no content of a space.
+ */
+async function lockSpaceForMemberlessWork(client: PoolClient, tenantId: string): Promise<void> {
+  const { rows } = await client.query<{ lockable: boolean }>(
+    `SELECT has_any_column_privilege('tenants', 'UPDATE') AS lockable FROM tenants WHERE id = $1 AND kind = 'space'`,
+    [tenantId],
+  );
+  if (!rows[0]?.lockable) return;
+  const { rows: locked } = await client.query<{ status: string }>(
+    "SELECT status FROM tenants WHERE id = $1 FOR SHARE",
+    [tenantId],
+  );
+  if (locked[0]?.status !== "active") throw new NotFoundError("Not found");
+}
+
+/**
+ * The first lock of a transaction in a tenant: the acting member's membership, or for work without a member that may
+ * write content, the space's tenant row.
+ */
 async function lockScopeMember(client: PoolClient, scope: TenantScope): Promise<MembershipRole | null> {
-  if (scope.kind !== "tenant" || !scope.member) return null;
+  if (scope.kind !== "tenant") return null;
+  if (!scope.member) {
+    if (isMemberlessContentWork()) await lockSpaceForMemberlessWork(client, scope.tenantId);
+    return null;
+  }
   const membership = await lockActiveMembership(client, scope.tenantId, scope.member.userId);
   if (!membership) throw new NotFoundError("Not found");
   if (scope.member.ownerOnly) assertOwnerRole(membership.role);
