@@ -25,7 +25,11 @@ export type MovedTable =
   | "doc_snapshots"
   | "doc_updates"
   | "doc_history_updates"
-  | "doc_snapshot_history";
+  | "doc_snapshot_history"
+  | "mail_threads"
+  | "mail_message_meta"
+  | "mail_attachments"
+  | "mail_thread_aliases";
 
 const MAX_BATCH_ROWS = 1_000;
 const MAX_BATCH_CHARACTERS = 8_000_000;

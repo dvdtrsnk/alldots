@@ -7,6 +7,7 @@ import { PROJECTS_MODULE_ID } from "../seed/tenDatabaseKeys.js";
 import { SYSTEM_SETTINGS_MODULE_ID } from "../systemSettings.js";
 import {
   listBlobReferences,
+  listMailBlobIds,
   readPreparations,
   readSourceBlobs,
   type BlobReference,
@@ -14,6 +15,7 @@ import {
 } from "./blobReferences.js";
 import { assertUnreferenced, takeRows } from "./movedRows.js";
 import { projectNotShareable, SPACE_SEEDED_AT_SQL } from "./parts/part.js";
+import { takeMail, type TakenMail } from "./returnMail.js";
 import { readSpacePages, takeDocs, type SpacePage, type TakenDocs } from "./returnPages.js";
 import { DATABASE_KEY_SQL, readSystemSchema, type SystemSchema } from "./systemSchema.js";
 import { TRANSFER_PARTS } from "./transferParts.js";
@@ -89,6 +91,7 @@ export interface SpaceContent {
   blobs: readonly SourceBlob[];
   /** The preparations of transcriptions, as JSON text by item. */
   preparations: ReadonlyMap<string, string>;
+  mail: TakenMail;
 }
 
 /** Every item of the space but the settings item, the system project and the calendar its seed made. */
@@ -207,7 +210,10 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
     pages.map((page) => page.docId),
   );
   const blobReferences = await listBlobReferences(client, itemIds);
-  const blobs = await readSourceBlobs(client, [...new Set(blobReferences.map((reference) => reference.blobId))]);
+  const mailBlobs = await listMailBlobIds(client, itemIds);
+  const blobs = await readSourceBlobs(client, [
+    ...new Set([...blobReferences.map((reference) => reference.blobId), ...mailBlobs]),
+  ]);
   const preparations = await readPreparations(client, itemIds);
 
   const all = [itemIds];
@@ -223,6 +229,8 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
   ]);
   const origins = await takeWholeRows(client, "item_origins", "item_id", itemIds);
   const signals = await takeWholeRows(client, "project_mail_signals", "project_item_id", itemIds);
+
+  const mail = await takeMail(client);
 
   await deleteWhatReturnsAsNew(client, itemIds);
   await assertUnreferenced(client, "items", itemIds);
@@ -278,6 +286,7 @@ export async function takeSpaceContent(client: PoolClient, ownerUserId: string):
     blobReferences,
     blobs,
     preparations,
+    mail,
   };
 }
 
