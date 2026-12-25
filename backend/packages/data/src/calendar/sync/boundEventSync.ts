@@ -531,6 +531,7 @@ async function createException(
   const base = baseOfUnjoined(change, ownDay);
   const fields = inOwnZone(event.fields, base, master.properties);
   const recurrenceId = fields.recurrenceId;
+  const isSameHeld = held !== null && !isNewVersion(event, held);
   if (recurrenceId !== null) {
     const itemId = await findOccurrenceItemId(client, eventsDatabaseId, master.id, recurrenceId);
     if (itemId !== null) {
@@ -538,7 +539,8 @@ async function createException(
       return takeException(client, events, binding, itemId, exception, master.properties, writer);
     }
     const { source, isSecondCopy, sourceVersionOf } = writer;
-    if (!writer.isSource && writer.mayWrite) {
+    // A held version the provider has not changed stays held.
+    if (!writer.isSource && writer.mayWrite && !isSameHeld) {
       const found = await leftOfTrashedDay(
         client,
         eventsDatabaseId,
@@ -576,7 +578,6 @@ async function createException(
     }
   }
   if (!writer.mayWrite) return HELD_BACK;
-  const isSameHeld = held !== null && !isNewVersion(event, held);
   if (isSameHeld && recurrenceId !== null && (await isDayGivenUp(client, master, dayOfStart(recurrenceId)))) {
     return HELD_BACK;
   }

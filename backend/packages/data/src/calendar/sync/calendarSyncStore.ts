@@ -695,33 +695,35 @@ export async function updateBoundEventRemoteState(
 
 /**
  * Notes on the state the content of a version that a rule of the space refuses (`snapshotOf`), which wakes no push again.
- * The next version stored takes the note away.
+ * The next version stored takes the note away. Returns the rows changed, none when the state is gone by now.
  */
 export async function noteRefusedVersion(
   client: Queryable,
   { calendarItemId, remoteId }: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId">,
   content: Record<string, unknown>,
-): Promise<void> {
-  await client.query(
+): Promise<number> {
+  const result = await client.query(
     `UPDATE bound_event_remote_state SET base_snapshot = base_snapshot || jsonb_build_object('refused', $3::jsonb)
       WHERE calendar_item_id = $1 AND remote_id = $2`,
     [calendarItemId, remoteId, JSON.stringify(content)],
   );
+  return result.rowCount ?? 0;
 }
 
 /**
  * Removes the ETag of a state that still has the one that was `read`, so that the push that waits for it reads the
- * provider before it writes.
+ * provider before it writes. Returns the rows changed, none when another version was stored by now.
  */
 export async function forgetBoundEventEtag(
   client: Queryable,
   { calendarItemId, remoteId, etag }: Pick<BoundRemoteEvent, "calendarItemId" | "remoteId" | "etag">,
-): Promise<void> {
-  await client.query(
+): Promise<number> {
+  const result = await client.query(
     `UPDATE bound_event_remote_state SET etag = NULL
       WHERE calendar_item_id = $1 AND remote_id = $2 AND etag IS NOT DISTINCT FROM $3`,
     [calendarItemId, remoteId, etag],
   );
+  return result.rowCount ?? 0;
 }
 
 /**
