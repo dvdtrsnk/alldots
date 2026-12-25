@@ -127,6 +127,18 @@ describe("the seeded projects of the owner", () => {
     assert.ok(sent.indexOf(options.at(-1)) < sent.indexOf(items[0]), "every tag exists before a project holds it");
   });
 
+  it("have a subpage in the notes of the first, made on that project", async () => {
+    const { sent, send } = fakeServer();
+
+    await createOwnProjects("http://server", "token", send);
+
+    const first = sent.findIndex((request) => request.path === "/api/databases/db-projects/items");
+    assert.deepEqual(
+      sent.filter((request) => request.path.endsWith("/page/subpages")),
+      [{ method: "POST", path: `/api/items/item-${first + 1}/page/subpages`, body: { title: "UI test subpage" } }],
+    );
+  });
+
   it("lie at the top level and give the project flows what they look for", () => {
     const sections = Map.groupBy(OWN_PROJECTS, (project) => project.tag);
     assert.ok(sections.size >= 3, "three sections: one to leave, one to keep a project, one to drop on");

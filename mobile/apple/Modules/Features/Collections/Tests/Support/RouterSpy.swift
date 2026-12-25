@@ -7,9 +7,16 @@ import XCTest
 @MainActor
 final class RouterSpy: CollectionsRouting {
 
+    struct Page: Equatable {
+        let itemId: String
+        let trail: [String]
+        let focusTitle: Bool
+    }
+
     // MARK: - Properties
     var items: [String] = []
     var collections: [CollectionTarget] = []
+    var pages: [Page] = []
     var events: [String] = []
     var tasks: [String] = []
     var mail: [String] = []
@@ -26,6 +33,10 @@ final class RouterSpy: CollectionsRouting {
     }
 
     func showCollection(_ target: CollectionTarget) { collections.append(target) }
+    func showPage(itemId: String, trail: [String], focusTitle: Bool) {
+        pages.append(Page(itemId: itemId, trail: trail, focusTitle: focusTitle))
+    }
+
     func showEvent(itemId: String) { events.append(itemId) }
     func showProjectTasks(projectId: String, includeSubprojects: Bool) {
         tasks.append(projectId)

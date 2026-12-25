@@ -133,6 +133,35 @@ final class CollectionsNavigationTests: XCTestCase {
     }
 
     @MainActor
+    func testASubpageOfAProjectOpensItsPageOfNotesOnTheStackOfTheCollection() {
+        let context = NavigationContext()
+        let overview = StackSpy()
+        let calendarStack = StackSpy()
+        context.register(overview, for: .overview)
+        context.register(calendarStack, for: .calendar)
+        AppCollectionsRouter(context: context, tab: .calendar)
+            .showPage(itemId: "n1", trail: ["Garden"], focusTitle: true)
+        XCTAssertEqual(
+            calendarStack.pushed,
+            [.notes(itemId: "n1", tab: .calendar, trail: ["Garden"], focusTitle: true)]
+        )
+        XCTAssertTrue(overview.pushed.isEmpty)
+        XCTAssertEqual(calendarStack.dismissals, 0)
+    }
+
+    @MainActor
+    func testTheRouterOfAnItemSheetClosesTheSheetBeforeItPushesASubpage() {
+        let context = NavigationContext()
+        let overview = StackSpy()
+        context.register(overview, for: .overview)
+        AppCollectionsRouter(context: context, tab: .overview, closesSheet: true)
+            .showPage(itemId: "n1", trail: ["Garden"], focusTitle: false)
+        XCTAssertEqual(overview.dismissals, 1)
+        XCTAssertEqual(overview.pushed, [.notes(itemId: "n1", tab: .overview, trail: ["Garden"])])
+        XCTAssertEqual(overview.pushedAtLastDismissal, 0, "The sheet must close before the page is pushed")
+    }
+
+    @MainActor
     func testTheTasksOfAProjectOpenAllItsTasksOnTheStackOfTheCollection() {
         let context = NavigationContext()
         let overview = StackSpy()
@@ -253,6 +282,8 @@ private final class StackSpy: StackNavigating {
     var pushed: [AppDestination] = []
     var sheets: [AppDestination] = []
     var dismissals = 0
+    /// How many destinations were pushed when the last dismissal came.
+    var pushedAtLastDismissal: Int?
 
     // MARK: - Protocol conformance
     var top: AppDestination? { pushed.last }
@@ -267,5 +298,6 @@ private final class StackSpy: StackNavigating {
 
     func dismissPresented() {
         dismissals += 1
+        pushedAtLastDismissal = pushed.count
     }
 }

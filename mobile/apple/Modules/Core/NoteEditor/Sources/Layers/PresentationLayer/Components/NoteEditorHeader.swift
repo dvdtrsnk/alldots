@@ -38,8 +38,8 @@ struct NoteEditorHeader: View {
                     }
                     .onChange(of: isTitleFocused) { _, focused in if !focused { onRename(title) } }
                     .accessibilityIdentifier(NoteEditorIdentifiers.title)
-            } else if !state.title.isEmpty {
-                Text(verbatim: state.title)
+            } else if !state.ownTitle.isEmpty {
+                Text(verbatim: state.ownTitle)
                     .font(.largeTitle.bold())
                     .accessibilityAddTraits(.isHeader)
             }
@@ -48,10 +48,22 @@ struct NoteEditorHeader: View {
         .padding(.horizontal, NoteEditorMetrics.editorInset.width)
         .padding(.bottom, Theme.Spacing.small)
         .onAppear {
-            title = state.title
+            title = state.ownTitle
             if focusTitle { isTitleFocused = true }
         }
-        .onChange(of: state.title) { _, next in title = next }
+        .onChange(of: state.ownTitle) { shown, next in
+            title = Self.fieldTitle(title, shown: shown, next: next, isTyping: isTitleFocused)
+        }
+    }
+}
+
+// MARK: - Title field
+extension NoteEditorHeader {
+
+    /// What the title field holds once the page's title went from `shown` to `next`: a title being typed stays, and
+    /// everything else gives way to the page's title, a rename that was refused included.
+    static func fieldTitle(_ field: String, shown: String, next: String, isTyping: Bool) -> String {
+        isTyping && field != shown ? field : next
     }
 }
 
@@ -68,7 +80,7 @@ private extension NoteEditorHeader {
 
     /// The pages above this one and this one, as "Notes › Release checklist › …".
     var breadcrumb: some View {
-        Text(verbatim: (trail + [title.isEmpty ? "…" : title]).joined(separator: " › "))
+        Text(verbatim: (trail + [title]).map { $0.isEmpty ? "…" : $0 }.joined(separator: " › "))
             .font(.footnote)
             .foregroundStyle(Theme.Colors.secondaryText)
             .lineLimit(1)
