@@ -10,6 +10,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
+import { getTenantUserId } from "../../auth/usersStore.js";
 import { getItemById, lockItemById, lockItemForShare } from "../../chokePoint/itemsStore.js";
 import { itemDeleteWithClient } from "../../chokePoint/itemTrash.js";
 import { updateItemWithClient } from "../../chokePoint/itemWrites.js";
@@ -20,6 +21,7 @@ import { createActionQueueAffinity } from "../../scheduler/actions.js";
 import { getSystemTimezone } from "../../systemSettings.js";
 import { assertValidTimezone } from "../../timezone.js";
 import type { ItemRow } from "../../types.js";
+import { endMemberBindings } from "../calendarBindingStore.js";
 import { exceptionDatesWith, isRegularStartOf, occurrenceDayOf, originalStartOf } from "../cancelledOccurrences.js";
 import { EVENT_OCCURRENCE_DATE_PROPERTY_KEY, EVENT_SERIES_ID_PROPERTY_KEY } from "../eventOccurrenceId.js";
 import { readSyncedEventSeries } from "../eventSeries.js";
@@ -79,6 +81,10 @@ import {
   upsertEventRemoteState,
   type CalendarSyncIds,
   type StoredRemoteEvent as StoredRemoteEventRow,
+  clearCalendarCursor,
+  deleteBoundEventRemoteStatesOfSeries,
+  listBoundEventRemoteStates,
+  releaseCalendarSyncPass,
 } from "./calendarSyncStore.js";
 import {
   claimEventPush,
@@ -696,6 +702,59 @@ async function loseDay(
   return current ? { kind: "merged", overwritten } : { kind: "superseded" };
 }
 
+/**
+ * Stores what a push wrote as the state of its personal Event, which alone owns the remote event from then on: a
+ * personal Event the sync made for it (a pass that read the provider between the write and this store) is removed, and
+ * a binding such a pass made of it ends. `false`, with nothing written, when a personal Event with a change of its own
+ * holds it.
+ */
+async function storeOwnedEvent(
+  client: PoolClient,
+  context: PushContext,
+  accountItemId: string,
+  state: Parameters<typeof upsertEventRemoteState>[1],
+): Promise<boolean> {
+  const duplicate = await findEventByRemoteId(client, state.calendarItemId, state.remoteId);
+  if (duplicate !== null && duplicate !== context.eventItemId) {
+    await lockItemById(client, context.ids.eventsDatabaseId, duplicate);
+    if ((await getEventPushState(client, duplicate)) !== null) return false;
+    await deleteEventRemoteStates(client, [duplicate]);
+    await itemDeleteWithClient(client, context.ids.eventsDatabaseId, duplicate, {
+      queueAffinity: createActionQueueAffinity(),
+      writer: CALENDAR_SYNC_WRITER,
+    });
+  }
+  await endBindingOfOwnEvent(client, accountItemId, state.calendarItemId, state.remoteId);
+  await upsertEventRemoteState(client, state);
+  return true;
+}
+
+/**
+ * Ends the member's binding of the remote event and removes its bound states and those of its exceptions. When an
+ * exception's went, the next pass has to read it again: the calendar loses its cursor, a running pass its claim.
+ */
+async function endBindingOfOwnEvent(
+  client: PoolClient,
+  accountItemId: string,
+  calendarItemId: string,
+  remoteId: string,
+): Promise<void> {
+  const bound = await listBoundEventRemoteStates(client, [calendarItemId], [remoteId]);
+  const userId = await getTenantUserId(client);
+  if (userId !== null && bound.length > 0) {
+    await endMemberBindings(
+      client,
+      userId,
+      bound.map((row) => ({ spaceId: row.spaceTenantId, eventId: row.spaceEventId, calendarItemId })),
+    );
+  }
+  const removed = await deleteBoundEventRemoteStatesOfSeries(client, calendarItemId, remoteId);
+  if (removed === bound.length) return;
+  await clearCalendarCursor(client, calendarItemId);
+  await releaseCalendarSyncPass(client, accountItemId);
+  await enqueueCalendarAccountSync(client, accountItemId);
+}
+
 async function createRemote(
   context: PushContext,
   endpoint: Endpoint,
@@ -738,22 +797,7 @@ async function createRemote(
   const seriesRemoteId = series === null ? null : series.stored.remoteId;
   let taken = false;
   await storeResult(context, endpoint.account.accountItemId, async (client) => {
-    const duplicate = await findEventByRemoteId(client, endpoint.calendarItemId, ref.remoteId);
-    if (duplicate !== null && duplicate !== context.eventItemId) {
-      // Another Event here holds the provider's Event. Only one the sync made for it (a pass that read the provider
-      // between the write and this store), which no change here has touched since, is this Event twice.
-      await lockItemById(client, context.ids.eventsDatabaseId, duplicate);
-      if ((await getEventPushState(client, duplicate)) !== null) {
-        taken = true;
-        return "conflict";
-      }
-      await deleteEventRemoteStates(client, [duplicate]);
-      await itemDeleteWithClient(client, context.ids.eventsDatabaseId, duplicate, {
-        queueAffinity: createActionQueueAffinity(),
-        writer: CALENDAR_SYNC_WRITER,
-      });
-    }
-    await upsertEventRemoteState(client, {
+    taken = !(await storeOwnedEvent(client, context, endpoint.account.accountItemId, {
       eventItemId: context.eventItemId,
       calendarItemId: endpoint.calendarItemId,
       remoteId: ref.remoteId,
@@ -761,7 +805,8 @@ async function createRemote(
       etag: ref.etag,
       // The UID the provider holds: what a copy of the Event in another account is found by.
       baseSnapshot: snapshotOf({ fields, seriesRemoteId, organizer: null, attendees: [], icalUid: ref.icalUid }),
-    });
+    }));
+    if (taken) return "conflict";
     if (series !== null && isRestoredDayCode(context.lastErrorCode)) {
       await keepRestoredDay(client, context, series, fields.recurrenceId);
     }
@@ -1073,17 +1118,19 @@ async function moveRemote(
   if (sameAccount && adapter.moveEvent) {
     const moved = await adapter.moveEvent(from.remote, to.remote, refOf(stored), context.signal);
     const movedStored: StoredRemoteEvent = { ...stored, remoteId: moved.remoteId, href: moved.href, etag: moved.etag };
+    let taken = false;
     await storeResult(context, from.account.accountItemId, async (client) => {
-      await upsertEventRemoteState(client, {
+      taken = !(await storeOwnedEvent(client, context, to.account.accountItemId, {
         eventItemId: context.eventItemId,
         calendarItemId: to.calendarItemId,
         remoteId: moved.remoteId,
         href: moved.href,
         etag: moved.etag,
         baseSnapshot: stored.baseSnapshot,
-      });
-      return null;
+      }));
+      return taken ? "conflict" : null;
     });
+    if (taken) return { kind: "conflict" };
     return updateRemote(context, to, movedStored, fields, "move");
   }
   // The new event would have none of the details that nobody has seen, and a series no rule.

@@ -115,7 +115,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   rule, the new start time of a series on its `exceptionDates`, the zone and original start of an occurrence item, the
   zone and `exceptionDates` of a split's new series and, both written as `CALENDAR_BINDING_WRITER`, the original start of
   an occurrence that a split moves to another day and the day of a purged occurrence item on its series'
-  `exceptionDates`; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
+  `exceptionDates`, the start a restored occurrence item of a space takes off that list; and except the `timeZone` of an Event that an Inbox card creates in a space of another zone
   (`withZoneOfOtherTenant`; *Confirming a card into a space* in `domain-mail-and-inbox.md`). It judges the values for every
   writer (`400 validation_failed`): a valid IANA zone (no fixed offsets), non-blank RRULE text, a list of local starts,
   a local start; a raw rule never next to `recurrence` or on an occurrence item, `recurrenceId` only on one. A local
@@ -195,8 +195,9 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   occurrence, `nextOccurrenceDate` and the comparison of two series (*Merge proposals*). It is user-owned like the rule it ends, so a user may also set it through the
   generic item routes; in a series bound to a member's calendar the write guard judges it as it judges `recurrence`
   (*Writing a bound Event through*). It is not sent to an account calendar's provider.
-- The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, compared by day in
-  the series' zone, so a day with a time names its occurrence whatever time the series has. Such a series has the list
+- The same readers leave out the days that the `exceptionDates` of a series with `recurrence` name, where an entry names one start: a bare day, or a start at the series' own time, stands for the regular occurrence of its
+  day in the series' zone, and one at another time (an extra date, a day of a further `RRULE`) takes no regular occurrence
+  along. An entry is on the list only while the start is given up. Such a series has the list
   from its provider, the push of a cancelled occurrence, an attach, a split or the purge of a cancelled occurrence.
   A list holds at most 1000 entries; days added to a full one push out the oldest (`withinExceptionDatesLimit`).
 - `seriesId` and `occurrenceDate` are system-owned (owner process `calendar`); only
@@ -217,7 +218,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   the purge's transaction as `CALENDAR_BINDING_WRITER`, which records no push, once the purge pre-lock hook has locked
   what a write of the series locks first and the series row, before the item's. A day that is on the list already, or that
   a live occurrence item stands for, is not added, and a series that is in the trash or gone gets nothing: when it is
-  restored after that, it shows the day.
+  restored after that, it shows the day. The restore of an occurrence item in a space takes its entry off the list again
+  (`cancelledOccurrenceRestoreHook`), so the list names a start only while the space gives it up.
 - **Members' values of an Event series in a space.** The transaction that stores an occurrence, by materialization or by
   the bound sync for a new exception, copies every member's own values of the series to it (`copyItemMemberValues`)
   except `timelineVisibility`, which a read takes from the series while the occurrence has none. A split copies all of
@@ -283,7 +285,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
   wherever its own days are: in the timeline an item whose `occurrenceDate`, or the day of whose `recurrenceId`, is a
   rule day stands in for that day, for a series with `recurrence` and one with a raw rule alike, as neither starts twice
   a day. The item keeps its day when the series' start time changes. A raw rule compares `exceptionDates` with the exact
-  start, as the providers do, so `exceptionStartTransform` gives every entry the new start time in the write that changes
+  start, as the providers do, so `exceptionStartTransform` gives every regular entry the new start time, while any other keeps its start, in the write that changes
   a series' `timeFrom`, for either kind of rule, unless the calendar sync or the calendar binding writes, which name the
   list themselves.
   An override the provider deletes while its series still has the occurrence is set back to its series
@@ -806,12 +808,14 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     exceptions by `recurrenceId`: each exception's state names the occurrence item of the space series that replaces the
     same start, or is held back when that item has only what its series gives the day (*A day that is held back*); a plain
     day pairs with nothing. A retry, or a second job, finds no copy left, and one after a failure
-    between the space and the personal step writes the same `response`, pairs once and
-    leaves the alert and travel time it finds, whatever the copy has by then.
+    between the space and the personal step writes the same `response`, pairs once and leaves the alert and travel time the
+    member set, while a value the failed run wrote follows the copy.
   - The `alertMinutes` and `travelMinutes` of the copy become the member's own values in the space, whatever their role,
     in the transaction that writes their `response` (`writeMemberValues`). It locks the space Event and then its live
     occurrence items before it reads the member's values, and gives a value only to an item where the member had none of
-    that key: the series first, whose value its occurrence items take over (*Event series and occurrences*), then each
+    that key or one that a run of this pairing wrote (`member_property_values.copied_from` names one of the copies' personal
+    Events; every other write clears it, and no route or export answers it), which then follows the copy, also when the
+    value is gone there: the series first, whose value its occurrence items take over (*Event series and occurrences*), then each
     paired exception the value of its own copy, an empty one included. Of two copies, the first with a value counts.
   - A copy stays a personal Event, with its remote state and no binding, when it cannot pair as a whole: the Event or a
     live occurrence item has a `transcript`, `actionItems`, `hostedTasks`, `completedTasks` or `files` edge or content
@@ -1079,8 +1083,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     `timeTo`) is taken as a whole: when the provider changed one of the four, or `timeZone` to another named zone, all
     four values are the provider's, with the end the Event rules derive when it has none, and with its zone when it
     names one; a missing zone is written only when the provider changed the zone. A personal Event keeps its merge per
-    field. When the provider changed the `exceptionDates`, the rule or the schedule of a series, its list is merged by day
-    with the one the Event holds (`mergeExceptionDates` against the stored snapshot, *Write-back*), through whichever
+    field. When the provider changed the `exceptionDates`, the rule or the schedule of a series, its list is merged with the one the Event holds, regular entries by day and others by their start, (`mergeExceptionDates` against the stored snapshot, *Write-back*), through whichever
     binding the change came: a day cancelled in the space that this provider has not been told of stays cancelled. A rule
     changed at an `observer`'s provider is compared with that provider's last one alone, so it takes no day off the list.
     `alertMinutes` is never written (it is the member's personal value in a space), and with `privateDetails`
@@ -1338,8 +1341,7 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     calendar sync*, *Partial writes*), so what the space does not hold of the member's event stays as it is.
   - A conflict (the provider's etag moved) merges as a personal Event does, but with the schedule as a whole
     (`mergeBoundEventFields` against the base snapshot): when the provider moved the Event, by the rule of *The
-    binding's sync*, its schedule stands and what the member changed in it counts as overwritten. The `exceptionDates` are
-    merged by day and never count as overwritten. The remote's changes
+    binding's sync*, its schedule stands and what the member changed in it counts as overwritten. The `exceptionDates` are merged, regular entries by day and others by their start, and never count as overwritten. The remote's changes
     the space Event does not hold are written to it as `CALENDAR_SYNC_WRITER` acting for the member, unless the Event
     was changed again since the job read it, when that change's own push merges; the merged result is pushed when it
     still differs from the remote, both are stored with the ETag a personal push stores (*Internet account calendar
@@ -1428,9 +1430,10 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     Nothing is written to a provider for it, so a remote event the trash deleted is not made again. A copy that had been
     merged with another UID is proposed again and not merged on its own.
   - The restore of an occurrence the member's calendar has no exception of by then is sent as a new exception of its
-    series, whether the item differs from it or not and although the series excludes the day: the day stays on the
-    `exceptionDates`. The intent says so (`restoredDay`, `restoredDayRefused` once refused) through failed attempts,
-    waits and further changes of the item. When the provider's exception is still known here but gone there, its state
+    series, whether the item differs from it or not and although the calendar's series excludes the day. Its entry leaves the
+    space's list at the restore, or, for an item that names another start, with its push, and the calendar's exclusion stays
+    until the push of the day. The intent says so (`restoredDay`, `restoredDayRefused` once refused) through failed attempts,
+    waits and further changes of the item, and `restoredDayRefused` stays when the push ended. When the provider's exception is still known here but gone there, its state
     is deleted and the exception is made again. A provider that cannot bring the day back refuses it, and the push is
     `failed`. A restore merges the kept version with the item against the kept base: the
     item takes the shared fields of the merge first, the row then has the merged ones, and the provider gets the
@@ -1445,15 +1448,16 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     (`boundEventDayPush.ts`). Its push compares it with its series (`boundDayFields`):
     - A live item that equals what the series gives its day, but for the member's own `alertMinutes` and, with private
       details, the description and the link, is settled with nothing sent.
-    - One that differs is written as a new exception of the series at the item's original start, with these values from
+    - One that differs is written as a new exception of the series at the start of its day in this calendar's series, or at its own start for an extra
+      date, with these values from
       the snapshot of the series, or for a restore from the kept day. The member's tenant then stores its
       state and forgets a kept day, and after that the space clears its
       `occurrenceDate`. A repeat after a stop makes no second exception: it finds the state, or, when that was not
       stored yet, a pass brings the exception first and takes it for the same item.
     - A trashed item becomes an exception date of the series, sent with the fields of the snapshot, so a waiting change
-      of the series keeps its own push. The day is added to the `exceptionDates` of the space series and then to the
-      snapshot, so neither a pass nor a push of the series gives it back.
-      A push that read the series before that is run again. A kept day is forgotten after that write: it was of an
+      of the series keeps its own push. The item's start is added to the `exceptionDates` of the space series, unless the item was restored meanwhile, and then
+      to the snapshot, so neither a pass nor a push of the series gives it back.
+      A push that read the series before that is run again, also after a restore. A kept day is forgotten after that write: it was of an
       exception the day no longer had. When the provider's series excludes the day already, nothing is sent and the kept
       day stays.
     - An item that is `cancelled`, or whose day the space series no longer has, is sent nowhere, but for a restore: its
@@ -1483,7 +1487,8 @@ Rules live in `calendar/calendarRowHooks.ts` and `calendar/calendarTrashHooks.ts
     A change that waits when the member brings the day back at the provider with a new
     exception is merged with that one, and the day is back.
   - Not pushed: participants and replies. The guests of a day stay as the series has them. A day on the `exceptionDates`
-    of the series, one the attach or a purge put there included, goes with the next push of the series.
+    of the series, one the attach or a purge put there included, goes with the next push of the series, and one the calendar excludes and the list lacks stays excluded until the day
+    itself is sent.
 
 ### Subscribed events
 
@@ -1597,8 +1602,7 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   again when the calendar shows it. A role or a flag the provider does not name hides nothing. Before a marked Event is
   compared with anything or stored, it is completed (`withStoredDetails`, `remoteEventPatch.ts`): the title, place,
   description, link, participants, the account's own answer, whether guests may invite and a missing UID are those of
-  the stored version, and for a series the answer names no rule of, so are the rule and the `exceptionDates`, moved to
-  the start time of the answer. An answer without a rule names no `exceptionDates`: the adapters leave them out, for a
+  the stored version, and for a series the answer names no rule of, so are the rule and the `exceptionDates`, the regular ones moved to the start time of the answer. An answer without a rule names no `exceptionDates`: the adapters leave them out, for a
   provider may name them in one answer and not in the next. The schedule, the alert and a deletion are the provider's.
   So a hidden detail is never a change of the provider, and a change made here is merged with the stored one. A new
   exception of a known series is completed with the details of the series' stored version, and its new item gets the
@@ -1634,7 +1638,9 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   `EXDATE` values that can be read. What the other lines say (extra dates, `RDATE`; an `EXRULE`; a further `RRULE`; a line
   of an unknown name; an `EXDATE` value that cannot be read) the app does not show. So before a write with a recurrence
   onto an event Google has, the Google adapter reads the event (a repeated create has read it already) and sends these
-  lines as Google has them after its own (`keptRecurrenceLines`), a further `RRULE` only while the Event has a rule. An
+  lines as Google has them after its own (`keptRecurrenceLines`), a further `RRULE` only while the Event has a rule. What a further rule excludes stays excluded, although the list no
+  longer names it: an `EXDATE` value, and in CalDAV a cancelled override, at whose start the first rule as written has no
+  occurrence and no extra date is, is written again, at the series' new time as well when it was at its former one. An
   extra date whose start an `EXDATE` of the event names stays only while the Event's exclusions name that start too, by
   instant whatever the zones, a day only by a day. It was cancelled, and a write that moves or clears the exclusions, as
   when the series starts at another time, would bring it back. An extra date that Google cancelled as an instance stays.
@@ -1784,7 +1790,7 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   reported as changed; an Event whose `base_snapshot` (fields, series, organizer, attendees, and the iCalendar UID,
   `SEQUENCE` and the account's own answer where the provider reports them) equals the fetched one writes nothing, and
   only its remote state when its href or etag changed; otherwise the fields the provider changed since the snapshot are
-  written and other fields keep local edits. The `exceptionDates` of a series are merged by day with the ones it holds,
+  written and other fields keep local edits. The `exceptionDates` of a series are merged with the ones it holds,
   as in *Write-back*: a day whose cancellation the provider refused is on them once its item was purged. Overrides
   follow their series (`seriesId`, `recurrenceId`). A new override of an occurrence that already has a
   live item here without a remote state (an event page made before the provider had one, or an earlier override set back
@@ -1840,7 +1846,11 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   of its series, at the time the series starts then; once the provider has it, the day is also added to the
   `exceptionDates` the stored series holds by then, at the start time it has by then.
   After a push the sent fields are the new `base_snapshot`, so the next fetch of them is no change; a create stores the
-  UID the provider answered in it. A move to another calendar of the account is the adapter's `moveEvent` (Google) and
+  UID the provider answered in it. A create of a restored exception at its regular start also stores its `occurrenceDate`.
+  A create and a move by `moveEvent` store what they wrote in one transaction under the account's guard, and the personal
+  Event then alone owns the remote event: a personal Event the sync made of it is removed as above, and a binding a pass
+  made of it ends with its handover, with the bound states of the remote event and of its exceptions. When an exception's
+  state went, the calendar loses its cursor, a running pass its claim, and a sync of the account is queued. A move to another calendar of the account is the adapter's `moveEvent` (Google) and
   then the changes, otherwise a
   delete and a create with the Event's remote id as UID; across accounts a delete and a create; a series or an
   override is not moved (`failed`, `moveUnsupported`). A refused conditional write reads the provider's version
@@ -1848,7 +1858,7 @@ deletion and the time a pass read the calendars, which `heldDeletionStore.ts` wr
   where it changed; a field changed on both sides to different values takes the provider's and writes one
   `calendar_change_overwritten` notification (category `calendarChanges`, deduped by the provider's version).
   `exceptionDates` are never such a field: the result is the provider's list with the days added here since the base and
-  without the days removed here since then, each at the merged start time (`mergeExceptionDates`); only when the
+  without the days removed here since then, each regular one at the merged start time (`mergeExceptionDates`); only when the
   provider's rule replaces one changed here, or it ended the series, its list stands alone. The
   merge is applied here as `calendarSync`, then pushed once more; a second refusal is `conflict`. The version read and
   the one written are stored with their ETag, unless `getEvent` marked the series (`hasUnreadOverrides`, *Adapters*): then

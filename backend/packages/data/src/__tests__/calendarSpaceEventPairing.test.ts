@@ -1167,16 +1167,33 @@ describe("the alert and travel time of a paired copy", () => {
     });
   });
 
-  it("stay as a first run wrote them when the copy changes before the retry", async () => {
+  it.each([
+    {
+      what: "changed",
+      series: { alertMinutes: 60, travelMinutes: 45 },
+      day: { alertMinutes: 10 },
+      expected: { series: { alertMinutes: 60, travelMinutes: 45 }, first: { alertMinutes: 10 }, second: {} },
+    },
+    {
+      what: "removed",
+      series: { alertMinutes: null, travelMinutes: null },
+      day: { alertMinutes: null },
+      expected: { series: {}, first: {}, second: {} },
+    },
+  ])("follow a copy whose alert and travel time are $what before the retry", async ({ series, day, expected }) => {
     const { world, ids, read } = await reminderWorld();
     const copyId = await personalEventId(world.b, "weekly-b");
-    betweenTheTransactions(() => editPersonalEvent(world.b, copyId, { travelMinutes: 45 }));
+    const dayId = await personalEventId(world.b, "weekly-b-0");
+    betweenTheTransactions(async () => {
+      await editPersonalEvent(world.b, copyId, series);
+      await editPersonalEvent(world.b, dayId, day);
+    });
     await expect(runPairing(world, { eventId: ids.series })).rejects.toBeInstanceOf(ConflictError);
 
     await runPairing(world, { eventId: ids.series });
 
     expect(await boundRows(world.b)).toHaveLength(3);
-    expect((await read()).series).toEqual({ alertMinutes: 15, travelMinutes: 20 });
+    expect(await read()).toEqual(expected);
   });
 
   it.each(["series", "first"] as const)(
