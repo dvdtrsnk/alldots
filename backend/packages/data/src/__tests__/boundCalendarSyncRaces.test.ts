@@ -1084,6 +1084,31 @@ describe("a member's change that waits for its push", () => {
     return { world, eventId };
   }
 
+  it("keeps the source member's own details out of the state of an observer whose change waits", async () => {
+    const world = await worlds.newWorld();
+    const { a, b } = world;
+    await worlds.writeThrough(world, a, true);
+    const own = { description: "source-only text", url: "https://source-only.example", alertMinutes: 25 };
+    const eventId = await worlds.attachRemote(world, a, timed("lunch-a", "Lunch", own, LUNCH), {
+      privateDetails: true,
+    });
+    b.fake.putEvent("work", timed("lunch-b", "Lunch", {}, LUNCH));
+    await worlds.pass(b);
+
+    await worlds.edit(world, a, eventId, TWO);
+    b.fake.putEvent("work", timed("lunch-b", "Lunch", ONE, LUNCH));
+    await worlds.pass(b);
+
+    const { rows } = await admin.query<{ state: string }>(
+      "SELECT base_snapshot::text AS state FROM bound_event_remote_state WHERE tenant_id = $1",
+      [b.tenantId],
+    );
+    const states = rows.map((row) => row.state).join();
+    expect(states).toContain("waited");
+    expect(states).not.toContain("source-only");
+    expect(states).not.toContain('"alertMinutes": 25');
+  });
+
   it("is not replaced by the earlier change an observer's calendar brings", async () => {
     const { world, eventId } = await pairedLunch();
     const { a, b } = world;
