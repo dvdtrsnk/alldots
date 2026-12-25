@@ -657,6 +657,8 @@ export interface PageRequest {
 
 /** Where the page's item lives when the tenant the request names does not have it. */
 async function movedPage(pool: Pool, page: PageRequest) {
+  // A malformed id was refused as such and names nothing to look for.
+  if (uuidsIn(page.itemId)[0] !== page.itemId) return null;
   // In the space form a run credential is no session and stays the unknown-space 404.
   const session = await (page.spaceId === undefined
     ? authenticateRequest(pool, page.req)
