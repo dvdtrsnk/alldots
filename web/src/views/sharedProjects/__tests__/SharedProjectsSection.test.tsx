@@ -281,6 +281,43 @@ describe("SharedProjectsSection", () => {
     expect(screen.queryByRole("heading", { name: "Cottage" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["failed", "The sharing could not be ended."],
+    ["shared", null],
+  ] as const)("brings the controls back when a read during the end answers %s", async (state, alert) => {
+    const sharingState = vi
+      .fn<SharedProjectOperations["sharingState"]>()
+      .mockResolvedValueOnce("ending")
+      .mockResolvedValue(state);
+    renderSection([OWN], { sharingState });
+    await screen.findByText(/The sharing is ending\./);
+    await poll();
+
+    const own = await row("Cottage");
+    expect(await own.findByRole("button", { name: END })).toBeEnabled();
+    expect(own.queryByRole("alert")?.textContent ?? null).toEqual(alert && expect.stringContaining(alert));
+    await poll(3);
+    expect(sharingState).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the state the end itself answers", async () => {
+    renderSection([OWN], { endSharing: vi.fn(async (): Promise<ProjectSharingState> => "failed") });
+
+    await confirmEnd();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("The sharing could not be ended.");
+    expect(screen.queryByText(/The sharing is ending\./)).not.toBeInTheDocument();
+  });
+
+  it("disables the control while its request is unanswered", async () => {
+    renderSection([EDITED], { leaveProject: vi.fn(() => new Promise<void>(() => undefined)) });
+
+    await user().click(await screen.findByRole("button", { name: LEAVE }));
+    await user().click(screen.getByRole("button", { name: "Leave" }));
+
+    expect(screen.getByRole("button", { name: LEAVE })).toBeDisabled();
+  });
+
   it("offers a retry when a read fails while the sharing ends", async () => {
     const sharingState = vi
       .fn<SharedProjectOperations["sharingState"]>()

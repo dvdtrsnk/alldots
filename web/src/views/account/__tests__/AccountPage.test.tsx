@@ -322,25 +322,31 @@ describe("AccountPage with a shared project in the way of the deletion", () => {
     expect(screen.queryByText(en["account.delete.projects.alone"])).not.toBeInTheDocument();
   });
 
-  it("shows the refusal and the link also when none of the listed projects is the refused one", async () => {
-    const operations = makeOperations({
-      deleteAccount: vi.fn(async () => {
-        throw new SpaceOwnershipPendingError(["7e9f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b"], 409);
-      }),
-    });
-    renderPage(operations, vi.fn(), makeSharedProjectOperations({ listSharedProjects: vi.fn(async () => [HOME]) }));
+  it.each([
+    ["en", en, "Password", "Delete my account"],
+    ["cs", cs, "Heslo", "Smazat můj účet"],
+  ] as const)(
+    "shows in %s the refusal and the link also when none of the listed projects is the refused one",
+    async (locale, messages, password, submit) => {
+      const operations = makeOperations({
+        deleteAccount: vi.fn(async () => {
+          throw new SpaceOwnershipPendingError(["7e9f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b"], 409);
+        }),
+      });
+      const sharedProjects = makeSharedProjectOperations({ listSharedProjects: vi.fn(async () => [HOME]) });
+      renderPage(operations, vi.fn(), sharedProjects, locale);
 
-    await userEvent.type(screen.getByLabelText("Password"), "pw");
-    await userEvent.click(screen.getByRole("button", { name: "Delete my account" }));
+      await userEvent.type(screen.getByLabelText(password), "pw");
+      await userEvent.click(screen.getByRole("button", { name: submit }));
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(en["account.delete.projectsPending"]);
-    expect(within(alert).queryByRole("listitem")).not.toBeInTheDocument();
-    expect(within(alert).getByRole("link", { name: "Go to shared projects" })).toHaveAttribute(
-      "href",
-      "#shared-projects",
-    );
-  });
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(messages["account.delete.projectsPending"]);
+      expect(within(alert).queryByRole("listitem")).not.toBeInTheDocument();
+      expect(
+        within(alert).getByRole("link", { name: messages["account.delete.projectsPending.open"] }),
+      ).toHaveAttribute("href", "#shared-projects");
+    },
+  );
 });
 
 describe("AccountPage shared projects before the deletion", () => {
